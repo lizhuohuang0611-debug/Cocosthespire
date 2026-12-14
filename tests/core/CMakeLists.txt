@@ -1,13 +1,12 @@
+# 使用独立控制台程序，使核心测试不依赖游戏界面。
 add_executable(cts_core_tests
     TestMain.cpp
     TestSupport.h
+    ModelTests.cpp
 )
 
-target_link_libraries(cts_core_tests PRIVATE
-    cts_core
-)
+# 复用正式游戏所链接的同一份核心静态库。
+target_link_libraries(cts_core_tests PRIVATE cts_core)
 
-add_test(
-    NAME cts_core_tests
-    COMMAND cts_core_tests
-)
+# 向 CTest 注册测试程序，使其能够根据退出状态报告测试结果。
+add_test(NAME cts_core_tests COMMAND cts_core_tests)
