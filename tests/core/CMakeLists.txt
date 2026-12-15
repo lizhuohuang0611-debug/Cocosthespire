@@ -5,6 +5,12 @@ add_executable(cts_core_tests
     ModelTests.cpp
 )
 
+# P0.3 行为队列及执行器测试。
+target_sources(cts_core_tests PRIVATE
+    ActionQueueTests.cpp
+    ActionExecutorTests.cpp
+)
+
 # 复用正式游戏所链接的同一份核心静态库。
 target_link_libraries(cts_core_tests PRIVATE cts_core)
 

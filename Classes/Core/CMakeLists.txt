@@ -10,6 +10,18 @@ add_library(cts_core STATIC
     ../Model/BattleState.cpp
 )
 
+# P0.3 行为执行框架。
+target_sources(cts_core PRIVATE
+    ../Battle/Actions/ActionTypes.h
+    ../Battle/Actions/GameAction.h
+    ../Battle/Actions/ActionContext.h
+    ../Battle/Actions/ActionContext.cpp
+    ../Battle/Actions/ActionQueue.h
+    ../Battle/Actions/ActionQueue.cpp
+    ../Battle/Actions/ActionExecutor.h
+    ../Battle/Actions/ActionExecutor.cpp
+)
+
 # 将 Classes/ 设为链接 cts_core 的目标所使用的头文件搜索根目录。
 target_include_directories(cts_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/.."
