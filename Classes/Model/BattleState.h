@@ -1,0 +1,45 @@
+﻿#ifndef COCOSTHESPIRE_CLASSES_MODEL_BATTLE_STATE_H_
+#define COCOSTHESPIRE_CLASSES_MODEL_BATTLE_STATE_H_
+
+#include <optional>
+#include <vector>
+
+#include "Common/Ids.h"
+#include "Core/Contracts/BattleTypes.h"
+#include "Model/EnemyState.h"
+#include "Model/PlayerState.h"
+#include "Model/CardInstance.h"
+
+namespace cts::battle
+{
+
+    // 持有单场战斗的权威状态。这是核心内部的数据模型，
+    // 并非提供给 UI 或网络客户端的只读快照。
+    struct BattleState
+    {
+        BattleViewStamp stamp{};
+        BattlePhase phase = BattlePhase::Initialization;
+        std::optional<BattleOutcome> outcome; // 尚未产生结果时为空。
+
+        // 玩家按席位顺序存储，敌人按遭遇配置的站位顺序存储。
+        std::vector<PlayerState> players;
+        std::vector<EnemyState> enemies;
+
+        // 统一保存本场战斗中的全部卡牌实例。
+        // 玩家牌区使用实例 ID 引用这些对象。
+        std::vector<CardInstance> cardInstances;
+
+        // 返回 ID 匹配的玩家；若不存在，则返回 nullptr。
+        // 返回的指针不拥有对象，vector 发生变化时可能失效。
+        // 行为对象应保存 ID，并在需要时重新查找实体。
+        PlayerState *findPlayer(PlayerId id);
+        const PlayerState *findPlayer(PlayerId id) const;
+
+        // 返回 ID 匹配的敌人或 nullptr；指针的有效期限制与上面相同。
+        EnemyState *findEnemy(EntityId id);
+        const EnemyState *findEnemy(EntityId id) const;
+    };
+
+} // namespace cts::battle
+
+#endif // COCOSTHESPIRE_CLASSES_MODEL_BATTLE_STATE_H_

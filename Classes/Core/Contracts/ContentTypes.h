@@ -1,0 +1,186 @@
+/***************************************************************************
+  文件名称：ContentTypes.h
+  功    能：提供 A 与 B 共用的卡牌定义和效果规格。
+  调用关系：B 填写定义；EffectResolver 读取效果；后续出牌入口读取费用与目标。
+  说    明：字段沿用 core-api.md；未实现的效果只是契约，不代表可以执行。
+ ***************************************************************************/
+
+#ifndef COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_CONTENTTYPES_H_
+#define COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_CONTENTTYPES_H_
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "Common/Ids.h"
+#include "Core/Contracts/BattleTypes.h"
+
+namespace cts::battle {
+
+/***************************************************************************
+  类型名称：TargetDomain
+  功    能：描述卡牌合法目标的范围与数量。
+  说    明：由 B 填写，A 在出牌入口检查；本阶段只定义数据。
+ ***************************************************************************/
+enum class TargetDomain { None, Self, LivingPlayers, LivingEnemies, OwnHand };
+/***************************************************************************
+  类型名称：TargetRule
+  功    能：限制一次出牌所选对象的范围与数量。
+  说    明：minCount 和 maxCount 表示允许的最少与最多目标数。
+ ***************************************************************************/
+struct TargetRule {
+  TargetDomain domain = TargetDomain::None;
+  std::uint8_t minCount = 0;
+  std::uint8_t maxCount = 0;
+};
+
+/***************************************************************************
+  类型名称：TargetBinding
+  功    能：描述效果的目标从哪里获得。
+  说    明：与出牌时选择目标的规则不同；例如 Actor 表示效果作用于施放者。
+ ***************************************************************************/
+enum class TargetBinding {
+  Actor, CommandTargets, ChoiceTargets, IntentTargets,
+  AllLivingPlayers, AllLivingEnemies
+};
+
+/***************************************************************************
+  类型名称：DealDamageSpec
+  功    能：描述一种基础效果。
+  说    明：普通攻击的原始伤害值；P1 当前支持此规格。
+ ***************************************************************************/
+struct DealDamageSpec {
+  std::int32_t amount = 0;
+};
+
+/***************************************************************************
+  类型名称：PayHpSpec
+  功    能：描述一种基础效果。
+  说    明：消耗生命值；后续需要死亡取消规则。
+ ***************************************************************************/
+struct PayHpSpec {
+  std::int32_t amount = 0;
+};
+
+/***************************************************************************
+  类型名称：GainBlockSpec
+  功    能：描述一种基础效果。
+  说    明：增加格挡；P3 支持 Actor 格挡行为。
+ ***************************************************************************/
+struct GainBlockSpec {
+  std::int32_t amount = 0;
+};
+
+/***************************************************************************
+  类型名称：DrawCardsSpec
+  功    能：描述一种基础效果。
+  说    明：请求抽牌数量；P2 执行。
+ ***************************************************************************/
+struct DrawCardsSpec {
+  std::uint32_t count = 0;
+};
+
+/***************************************************************************
+  类型名称：ApplyStatusSpec
+  功    能：描述一种基础效果。
+  说    明：施加状态及层数；后续状态系统执行。
+ ***************************************************************************/
+struct ApplyStatusSpec {
+  StatusTypeId status{};
+  std::int32_t stacks = 0;
+};
+
+/***************************************************************************
+  类型名称：RequestChoiceSpec
+  功    能：描述一种基础效果。
+  说    明：中途选择的目标约束；等待恢复尚未实现。
+ ***************************************************************************/
+struct RequestChoiceSpec {
+  TargetRule rule{};
+};
+
+/***************************************************************************
+  类型名称：MoveChosenCardsSpec
+  功    能：描述一种基础效果。
+  说    明：将已选择的牌移到指定牌区；暂未执行。
+ ***************************************************************************/
+struct MoveChosenCardsSpec {
+  CardZone destination = CardZone::Discard;
+};
+
+/***************************************************************************
+  类型名称：PrimitiveEffect
+  功    能：统一表达基础效果及其目标来源。
+  说    明：variant 每次只保存一种基础效果；不是行为对象，也不会修改状态。
+ ***************************************************************************/
+using PrimitiveEffect = std::variant<
+    DealDamageSpec, PayHpSpec, GainBlockSpec, DrawCardsSpec,
+    ApplyStatusSpec, RequestChoiceSpec, MoveChosenCardsSpec>;
+
+/***************************************************************************
+  类型名称：PrimitiveEffectSpec
+  功    能：组合目标来源与基础效果的具体参数。
+  说    明：EffectResolver 先解析 targets，再识别 effect 保存的类型。
+ ***************************************************************************/
+struct PrimitiveEffectSpec {
+  TargetBinding targets = TargetBinding::Actor;
+  PrimitiveEffect effect{};
+};
+
+/***************************************************************************
+  类型名称：CustomEffectSpec
+  功    能：允许定义基础效果或内容扩展效果。
+  说    明：自定义规则在后续由内容接口求值；目前解析器会明确拒绝。
+ ***************************************************************************/
+struct CustomEffectSpec {
+  ContentRuleId rule{};
+  std::vector<std::int32_t> arguments;
+};
+
+/***************************************************************************
+  类型名称：EffectSpec
+  功    能：统一存储基础效果或自定义效果。
+  说    明：CardForm::effects 的每个元素都可以独立选择一种规格。
+ ***************************************************************************/
+using EffectSpec = std::variant<PrimitiveEffectSpec, CustomEffectSpec>;
+
+/***************************************************************************
+  类型名称：DeckEntry
+  功    能：描述永久牌组中的一份卡牌条目。
+  说    明：相同定义可以重复出现，每份条目在开战时产生独立实例。
+ ***************************************************************************/
+struct DeckEntry {
+  CardDefinitionId definition{};
+  bool upgraded = false;
+};
+
+/***************************************************************************
+  类型名称：CardForm
+  功    能：描述卡牌普通或升级形态的费用、目标与效果。
+  说    明：effects 按声明顺序解释，retain 和 exhaustOnPlay 只是定义标记。
+ ***************************************************************************/
+struct CardForm {
+  std::int32_t energyCost = 0;
+  TargetRule playTargets{};
+  bool exhaustOnPlay = false;
+  bool retain = false;
+  std::vector<EffectSpec> effects;
+};
+
+/***************************************************************************
+  类型名称：CardDefinition
+  功    能：描述一种静态卡牌，不代表手牌中的具体对象。
+  说    明：B 提供定义；A 只读使用。升级形态可不存在，不能凭空生成。
+ ***************************************************************************/
+struct CardDefinition {
+  CardDefinitionId id{};
+  std::string displayName;
+  CardForm base;
+  std::optional<CardForm> upgraded;
+};
+
+}  // namespace cts::battle
+
+#endif  // COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_CONTENTTYPES_H_

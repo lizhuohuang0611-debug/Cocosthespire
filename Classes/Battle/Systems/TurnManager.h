@@ -1,0 +1,135 @@
+/***************************************************************************
+  文件名称：TurnManager.h
+  功    能：提供最小同步回合入口与每场配置。
+  调用关系：可信的 Core 装配者创建；通过 StartFirstRound、TryPlay、EndTurn、CancelEndTurn 推进。
+  说    明：不接受客户端提供的配置；后续 BattleSystem 将接入真正的 ContentRegistry 和 AI。
+ ***************************************************************************/
+
+#ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_TURNMANAGER_H_
+#define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_TURNMANAGER_H_
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "Battle/Systems/PlayCardSystem.h"
+#include "Common/Ids.h"
+#include "Core/Contracts/ContentTypes.h"
+
+namespace cts::battle {
+
+class ActionExecutor;
+
+/***************************************************************************
+  类型名称：SeatRoundConfig
+  功    能：保存一个固定席位的轮初配置。
+  说    明：由可信内容装配者从角色定义取得；独立于当前剩余能量。
+ ***************************************************************************/
+struct SeatRoundConfig {
+  PlayerId player{};
+  int baseEnergy = 3;
+  std::uint32_t drawPerTurn = 5;
+};
+
+/***************************************************************************
+  类型名称：EnemyTurnConfig
+  功    能：保存测试用敌人固定攻击。
+  说    明：不是正式 AI 策略；每次行动时选择第一个存活玩家。
+ ***************************************************************************/
+struct EnemyTurnConfig {
+  EntityId enemy{};
+  int attack = 0;
+};
+
+/***************************************************************************
+  类型名称：TurnConfig
+  功    能：集中保存当前原型的可信回合数据。
+  说    明：卡牌定义供回合末保留判定；正式注册表、意图和随机 AI 后续接入。
+ ***************************************************************************/
+struct TurnConfig {
+  std::vector<SeatRoundConfig> seats;
+  std::vector<EnemyTurnConfig> enemies;
+  std::vector<CardDefinition> cards;
+};
+
+/***************************************************************************
+  类型名称：TurnResult
+  功    能：区分规则拒绝、正常动作及回合推进结果。
+  说    明：内部入口返回值，不替代公共 CommandResult。
+ ***************************************************************************/
+enum class TurnResult {
+  Applied, Advanced, NoTransition, Busy, BattleClosed, WrongPhase,
+  UnknownPlayer, PlayerDead, AlreadyReady, NotReady, VictoryLocked,
+  Defeat, InternalFault
+};
+
+/***************************************************************************
+  类型名称：TurnManager
+  功    能：在稳定结算点检查 Ready，并安排统一回合链。
+  说    明：引用同一执行器，拥有只读配置；动作持有 shared_ptr，避免配置悬空。
+ ***************************************************************************/
+class TurnManager {
+ public:
+  /***************************************************************************
+    函数名称：TurnManager
+    功    能：绑定一场战斗与可信回合配置。
+    输入参数：executor：权威执行器；config：本场配置。
+    返 回 值：无。
+    说    明：配置按值传入并保存；执行器必须比管理器活得更久。
+   ***************************************************************************/
+  TurnManager(ActionExecutor& executor, TurnConfig config);
+
+  /***************************************************************************
+    函数名称：StartFirstRound
+    功    能：从已建堆、已洗牌的 Initialization 状态进入首轮。
+    输入参数：无。
+    返 回 值：Advanced、规则拒绝或故障。
+    说    明：不负责自动建堆或种子初始化；round 必须为 0。
+   ***************************************************************************/
+  TurnResult StartFirstRound();
+
+  /***************************************************************************
+    函数名称：EndTurn
+    功    能：登记本人 Ready，然后在稳定点检查是否全员就绪。
+    输入参数：player：已认证的玩家。
+    返 回 值：Applied 表示仍等待队友；Advanced 表示已完成敌方和下一轮。
+    说    明：一旦最后一个存活席位 Ready，便关闭撤销窗口。
+   ***************************************************************************/
+  TurnResult EndTurn(PlayerId player);
+
+  /***************************************************************************
+    函数名称：CancelEndTurn
+    功    能：撤销尚未提交阶段切换的本人 Ready。
+    输入参数：player：已认证玩家。
+    返 回 值：Applied 或明确拒绝。
+    说    明：只在 PlayerAction 中允许；不移动牌或恢复能量。
+   ***************************************************************************/
+  TurnResult CancelEndTurn(PlayerId player);
+
+  /***************************************************************************
+    函数名称：AdvanceIfReady
+    功    能：稳定结算点检查所有存活席位是否 Ready。
+    输入参数：无。
+    返 回 值：NoTransition、Advanced、终局或故障等。
+    说    明：可在出牌导致队友死亡后调用；先检查终局。
+   ***************************************************************************/
+  TurnResult AdvanceIfReady();
+
+  /***************************************************************************
+    函数名称：TryPlay
+    功    能：使用可信配置查卡牌并调用已有 PlayCardSystem，再检查回合门槛。
+    输入参数：player/card：身份；targets：玩家选择的实体。
+    返 回 值：原 PlayCardResult，或后续回合终局/故障结果。
+    说    明：此原型入口封装 P1；不要绕开它执行需要自动推进的普通出牌。
+   ***************************************************************************/
+  PlayCardResult TryPlay(PlayerId player, CardInstanceId card,
+                         const std::vector<EntityId>& targets);
+
+ private:
+  ActionExecutor& executor_;
+  std::shared_ptr<const TurnConfig> config_;
+};
+
+}  // namespace cts::battle
+
+#endif  // COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_TURNMANAGER_H_
