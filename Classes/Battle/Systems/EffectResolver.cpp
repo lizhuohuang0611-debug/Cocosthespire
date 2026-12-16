@@ -15,6 +15,8 @@
 #include "Battle/Actions/DamageAction.h"
 #include "Battle/Actions/DrawCardsAction.h"
 #include "Battle/Actions/GainBlockAction.h"
+#include "Battle/Actions/StatusActions.h"
+#include "Battle/Systems/StatusSystem.h"
 
 namespace cts::battle
 {
@@ -45,7 +47,7 @@ namespace cts::battle
         {
           return ActionFault{ActionFaultCode::InvalidEffect};
         }
-        actions.push_back(std::make_unique<DamageAction>(
+        actions.push_back(std::make_unique<StatusDamageAction>(
             actor, command_targets.front(), damage->amount));
       }
       else if (const auto *cost =
@@ -67,7 +69,22 @@ namespace cts::battle
         }
         // 只保存施放者及张数。执行时才读取实时牌堆和随机状态。
         actions.push_back(std::make_unique<DrawCardsAction>(actor, draw->count));
+      } else if (const auto* status =
+                   std::get_if<ApplyStatusSpec>(&primitive->effect)) {
+      // CTS_P4_RESOLVER：在扣费前检查状态类型、层数和目标绑定。
+      if (!StatusSystem::IsSupported(status->status) || status->stacks < 0) {
+        return ActionFault{ActionFaultCode::InvalidEffect};
       }
+      EntityId target = actor;
+      if (primitive->targets == TargetBinding::CommandTargets &&
+          command_targets.size() == 1) {
+        target = command_targets.front();
+      } else if (primitive->targets != TargetBinding::Actor) {
+        return ActionFault{ActionFaultCode::InvalidEffect};
+      }
+      actions.push_back(std::make_unique<ApplyStatusAction>(
+          actor, target, status->status, status->stacks));
+    }
       else if (const auto* block =
                      std::get_if<GainBlockSpec>(&primitive->effect))
       {

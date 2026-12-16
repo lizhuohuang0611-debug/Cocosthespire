@@ -82,3 +82,15 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/TurnManager.h
     ../Battle/Systems/TurnManager.cpp
 )
+
+# CTS_P4_CORE：P4 状态与触发。
+target_sources(cts_core PRIVATE
+    Contracts/StatusIds.h
+    ../Model/StatusEffect.h
+    ../Battle/Systems/StatusSystem.h
+    ../Battle/Systems/StatusSystem.cpp
+    ../Battle/Actions/StatusActions.h
+    ../Battle/Actions/StatusActions.cpp
+    ../Battle/Systems/HookSystem.h
+    ../Battle/Systems/HookSystem.cpp
+)

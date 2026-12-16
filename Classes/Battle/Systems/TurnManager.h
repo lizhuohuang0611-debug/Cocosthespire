@@ -15,6 +15,7 @@
 #include "Battle/Systems/PlayCardSystem.h"
 #include "Common/Ids.h"
 #include "Core/Contracts/ContentTypes.h"
+#include "Battle/Systems/HookSystem.h"
 
 namespace cts::battle {
 
@@ -50,6 +51,9 @@ struct TurnConfig {
   std::vector<SeatRoundConfig> seats;
   std::vector<EnemyTurnConfig> enemies;
   std::vector<CardDefinition> cards;
+
+  // 可信角色与遗物注册项；由应用装配者按来源顺序填充。
+  std::vector<RegisteredHook> hooks;
 };
 
 /***************************************************************************
