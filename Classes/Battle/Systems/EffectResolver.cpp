@@ -1,9 +1,10 @@
 /***************************************************************************
   文件名称：EffectResolver.cpp
-  功    能：把基础效果转换成尚未执行的行为对象。
-  调用关系：PlayCardSystem 在扣费前解析全部效果，再交给 PlayCardAction。
-  说    明：只支持单目标攻击与施放者烧血；不认识的规格拒绝，不修改状态。
+  功    能：将基础效果转换为待执行的行为对象。
+  调用关系：PlayCardSystem 在扣费前解析；PlayCardAction 登记效果。
+  说    明：支持单目标攻击、Actor 烧血和 Actor 抽牌；其他规格明确拒绝。
  ***************************************************************************/
+
 #include "Battle/Systems/EffectResolver.h"
 
 #include <memory>
@@ -12,46 +13,66 @@
 #include <vector>
 
 #include "Battle/Actions/DamageAction.h"
+#include "Battle/Actions/DrawCardsAction.h"
 
-namespace cts::battle {
+namespace cts::battle
+{
 
-/***************************************************************************
-  函数名称：EffectResolver::Resolve
-  功    能：按声明顺序生成攻击或烧血行为。
-  输入参数：effects：效果；actor：施放者；command_targets：已校验的目标。
-  返 回 值：行为列表或 InvalidEffect。
-  说    明：烧血绑定 Actor，不需要额外选目标；原有单目标攻击契约保留。
- ***************************************************************************/
-EffectResolution EffectResolver::Resolve(
-    const std::vector<EffectSpec>& effects, EntityId actor,
-    const std::vector<EntityId>& command_targets) {
-  std::vector<std::unique_ptr<GameAction>> actions;
-  for (const auto& effect : effects) {
-    const auto* primitive = std::get_if<PrimitiveEffectSpec>(&effect);
-    if (!primitive) {
-      return ActionFault{ActionFaultCode::InvalidEffect};
-    }
-    if (const auto* damage = std::get_if<DealDamageSpec>(&primitive->effect)) {
-      if (primitive->targets != TargetBinding::CommandTargets ||
-          command_targets.size() != 1 || damage->amount < 0) {
+  /***************************************************************************
+    函数名称：EffectResolver::Resolve
+    功    能：按声明顺序构造攻击、烧血或抽牌行为。
+    输入参数：effects：效果规格；actor：施放者；command_targets：命令目标。
+    返 回 值：行为列表或 InvalidEffect。
+    说    明：抽牌绑定 Actor，不要求命令目标为空（攻击兼抽牌卡可以有敌人目标）。
+   ***************************************************************************/
+  EffectResolution EffectResolver::Resolve(
+      const std::vector<EffectSpec> &effects, EntityId actor,
+      const std::vector<EntityId> &command_targets)
+  {
+    std::vector<std::unique_ptr<GameAction>> actions;
+    for (const auto &effect : effects)
+    {
+      const auto *primitive = std::get_if<PrimitiveEffectSpec>(&effect);
+      if (!primitive)
+      {
         return ActionFault{ActionFaultCode::InvalidEffect};
       }
-      actions.push_back(std::make_unique<DamageAction>(
-          actor, command_targets.front(), damage->amount));
-    } else if (const auto* cost =
-                   std::get_if<PayHpSpec>(&primitive->effect)) {
-      if (primitive->targets != TargetBinding::Actor || cost->amount < 0) {
+      if (const auto *damage = std::get_if<DealDamageSpec>(&primitive->effect))
+      {
+        if (primitive->targets != TargetBinding::CommandTargets ||
+            command_targets.size() != 1 || damage->amount < 0)
+        {
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        }
+        actions.push_back(std::make_unique<DamageAction>(
+            actor, command_targets.front(), damage->amount));
+      }
+      else if (const auto *cost =
+                   std::get_if<PayHpSpec>(&primitive->effect))
+      {
+        if (primitive->targets != TargetBinding::Actor || cost->amount < 0)
+        {
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        }
+        actions.push_back(std::make_unique<DamageAction>(
+            actor, actor, cost->amount, DamageKind::HpCost));
+      }
+      else if (const auto *draw =
+                   std::get_if<DrawCardsSpec>(&primitive->effect))
+      {
+        if (primitive->targets != TargetBinding::Actor)
+        {
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        }
+        // 只保存施放者及张数。执行时才读取实时牌堆和随机状态。
+        actions.push_back(std::make_unique<DrawCardsAction>(actor, draw->count));
+      }
+      else
+      {
         return ActionFault{ActionFaultCode::InvalidEffect};
       }
-      // 来源与目标都是 actor；HpCost 绕过格挡，允许扣至零。
-      actions.push_back(std::make_unique<DamageAction>(
-          actor, actor, cost->amount, DamageKind::HpCost));
-    } else {
-      return ActionFault{ActionFaultCode::InvalidEffect};
     }
+    return EffectResolution{std::move(actions)};
   }
-  // 此时所有行为仍未执行；若中途解析失败，局部智能指针自动释放。
-  return EffectResolution{std::move(actions)};
-}
 
-}  // namespace cts::battle
+} // namespace cts::battle

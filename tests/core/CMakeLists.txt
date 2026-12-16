@@ -26,6 +26,12 @@ target_sources(cts_core_tests PRIVATE
     PlayCardTests.cpp
 )
 
+# P2：普通抽洗及实际出牌的集成检查。
+target_sources(cts_core_tests PRIVATE
+    DrawTests.cpp
+    DrawPlayTests.cpp
+)
+
 # 复用正式游戏所链接的同一份核心静态库。
 target_link_libraries(cts_core_tests PRIVATE cts_core)
 

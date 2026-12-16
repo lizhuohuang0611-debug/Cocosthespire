@@ -16,6 +16,23 @@ namespace cts::test
     bool runDamageTests();
     bool runCardFoundationTests();
     bool runPlayCardTests();
+    /***************************************************************************
+     函数名称：runDrawTests
+    功    能：运行普通抽牌、洗牌和依赖调度测试。
+    输入参数：无。
+    返 回 值：全部检查通过为 true。
+    说    明：由主测试入口调用，定义在 DrawTests.cpp。
+    ***************************************************************************/
+    bool runDrawTests();
+
+    /***************************************************************************
+      函数名称：runDrawPlayTests
+      功    能：运行真实 P1 出牌入口与 P2 的集成测试。
+      输入参数：无。
+      返 回 值：全部检查通过为 true。
+      说    明：由主测试入口调用，定义在 DrawPlayTests.cpp。
+     ***************************************************************************/
+    bool runDrawPlayTests();
 
 } // namespace cts::test
 
@@ -47,6 +64,9 @@ int main()
     // 验证完整出牌流程、死亡处理及终局控制。
     const bool play_card_passed =
         cts::test::runPlayCardTests();
+
+    const bool draw_passed = cts::test::runDrawTests();
+    const bool draw_play_passed = cts::test::runDrawPlayTests();
 
     // 每组测试独立运行，最后统一判断。
     // 避免逻辑与运算的短路特性导致部分测试未执行。

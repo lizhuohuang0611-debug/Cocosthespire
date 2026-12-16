@@ -51,6 +51,16 @@ target_sources(cts_core PRIVATE
     ../Battle/Actions/PlayCardAction.cpp
 )
 
+# P2：普通抽牌规则、抽牌行为、洗牌行为。
+target_sources(cts_core PRIVATE
+    ../Battle/Systems/DrawSystem.h
+    ../Battle/Systems/DrawSystem.cpp
+    ../Battle/Actions/DrawCardsAction.h
+    ../Battle/Actions/DrawCardsAction.cpp
+    ../Battle/Actions/ReshuffleAction.h
+    ../Battle/Actions/ReshuffleAction.cpp
+)
+
 # 将 Classes/ 设为链接 cts_core 的目标所使用的头文件搜索根目录。
 target_include_directories(cts_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/.."
