@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：EffectResolver.h
   功    能：把数据型效果规格转换成待执行的行为。
-  调用关系：后续 PlayCardAction 调用；生成的 DamageAction 交给 ActionContext。
-  说    明：P1 当前仅支持普通伤害和单个命令目标；其他规格明确返回内部故障。
+  调用关系：PlayCardSystem 在扣费前调用；PlayCardAction 登记生成的行为。
+  说    明：P1 支持单目标普通伤害及 Actor 烧血；其他规格明确返回内部故障。
  ***************************************************************************/
 
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_EFFECTRESOLVER_H_
@@ -37,7 +37,7 @@ class EffectResolver {
     功    能：按声明顺序解析一组效果。
     输入参数：effects：效果规格；actor：施放者实体；command_targets：命令目标。
     返 回 值：行为序列或 ActionFault。
-    说    明：目标是否合法由未来出牌入口检查；这里只有单目标攻击解析子集。
+    说    明：目标是否合法由 PlayCardSystem 检查；这里只解析单目标攻击与施放者烧血。
    ***************************************************************************/
   static EffectResolution Resolve(
       const std::vector<EffectSpec>& effects, EntityId actor,

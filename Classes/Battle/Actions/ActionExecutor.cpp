@@ -1,8 +1,9 @@
-// 文件职责：实现行为链的调度算法、对象释放和故障处理。
-// 调用关系：begin() 接收根行为，runUntilBlocked() 调用队列取出行为，
-// 为行为构造 ActionContext 并调用 advance()；随后根据结果继续或停止。
-// 后续计划栈保证某个效果及其派生行为完成后才执行下一个效果。
-
+/***************************************************************************
+  文件名称：ActionExecutor.cpp
+  功    能：实现同步调度、正常取消及故障停止。
+  调用关系：出牌入口启动根链；执行器构造上下文并调用行为。
+  说    明：取消只清理未执行步骤；已生效效果保留，故障仍为 Stopped。
+ ***************************************************************************/
 #include "Battle/Actions/ActionExecutor.h"
 
 #include <stdexcept>
@@ -12,6 +13,13 @@
 
 namespace cts::battle {
 
+/***************************************************************************
+  函数名称：ActionExecutor::ActionExecutor
+  功    能：初始化引用和上限。
+  输入参数：state：原始状态；step_limit：最大步数。
+  返 回 值：无。
+  说    明：零上限属于错误。
+ ***************************************************************************/
 ActionExecutor::ActionExecutor(BattleState& state, std::size_t step_limit)
     : state_(state), step_limit_(step_limit) {
   if (step_limit_ == 0) {
@@ -19,9 +27,16 @@ ActionExecutor::ActionExecutor(BattleState& state, std::size_t step_limit)
   }
 }
 
+/***************************************************************************
+  函数名称：ActionExecutor::begin
+  功    能：转移根行为所有权。
+  输入参数：root：根行为。
+  返 回 值：无。
+  说    明：先检查空闲，再入队。
+ ***************************************************************************/
 void ActionExecutor::begin(std::unique_ptr<GameAction> root) {
   // 一次只接受一条根行为链；出错停止后也不能开始新链。
-  if (active_ || fault_) {
+  if (!canBegin()) {
     throw std::logic_error("Executor is busy or stopped");
   }
   // 接管根行为。此时仅准备执行，尚未修改 BattleState。
@@ -30,6 +45,13 @@ void ActionExecutor::begin(std::unique_ptr<GameAction> root) {
   active_ = true;
 }
 
+/***************************************************************************
+  函数名称：ActionExecutor::PromoteNext
+  功    能：按依赖顺序入队。
+  输入参数：无。
+  返 回 值：无。
+  说    明：先处理最内层计划。
+ ***************************************************************************/
 void ActionExecutor::PromoteNext() {
   // 已有可执行行为时先运行它，不能越过 FIFO 中的行为。
   if (!queue_.empty()) {
@@ -53,6 +75,13 @@ void ActionExecutor::PromoteNext() {
   }
 }
 
+/***************************************************************************
+  函数名称：ActionExecutor::Fail
+  功    能：保存错误并停止。
+  输入参数：code：故障码。
+  返 回 值：无。
+  说    明：释放剩余行为，不回滚已执行状态。
+ ***************************************************************************/
 void ActionExecutor::Fail(ActionFaultCode code) noexcept {
   // 保存错误原因。清空所有持有行为的容器即释放对应对象，
   // 因此后续 runUntilBlocked() 不会继续执行原行为链。
@@ -63,6 +92,13 @@ void ActionExecutor::Fail(ActionFaultCode code) noexcept {
   active_ = false;
 }
 
+/***************************************************************************
+  函数名称：ActionExecutor::runUntilBlocked
+  功    能：执行行为链。
+  输入参数：无。
+  返 回 值：Idle 或 Stopped。
+  说    明：每步调用一次 advance，区别完成、取消与故障。
+ ***************************************************************************/
 ExecutorState ActionExecutor::runUntilBlocked() {
   if (running_) {
     throw std::logic_error("Executor cannot be reentered");
@@ -103,6 +139,16 @@ ExecutorState ActionExecutor::runUntilBlocked() {
         break;
       }
 
+      // 正常取消表示规则已经生效（例如最后一个敌人死亡）。
+      // 不能像故障那样锁死执行器，也不能执行原链的剩余步骤。
+      if (std::holds_alternative<StepCancelChain>(result)) {
+        current_.reset();
+        queue_.clear();
+        plans_.clear();
+        active_ = false;
+        break;
+      }
+
       // 当前行为结束不等于整条链结束。其子计划仍待展开。
       current_.reset();
       if (!follow_ups.empty()) {
@@ -119,8 +165,51 @@ ExecutorState ActionExecutor::runUntilBlocked() {
   return fault_ ? ExecutorState::Stopped : ExecutorState::Idle;
 }
 
+/***************************************************************************
+  函数名称：ActionExecutor::lastFault
+  功    能：读取故障码。
+  输入参数：无。
+  返 回 值：optional 故障码。
+  说    明：无故障返回空。
+ ***************************************************************************/
 std::optional<ActionFaultCode> ActionExecutor::lastFault() const {
   return fault_;
+}
+
+/***************************************************************************
+  函数名称：ActionExecutor::canBegin
+  功    能：查询是否可以接收根链。
+  输入参数：无。
+  返 回 值：空闲且无故障时为 true。
+  说    明：不改变队列或战斗数据。
+ ***************************************************************************/
+bool ActionExecutor::canBegin() const noexcept {
+  return !active_ && !running_ && !fault_;
+}
+
+/***************************************************************************
+  函数名称：ActionExecutor::state
+  功    能：取得所绑定的战斗状态。
+  输入参数：无。
+  返 回 值：原始状态引用。
+  说    明：入口与执行器访问同一个对象。
+ ***************************************************************************/
+BattleState& ActionExecutor::state() noexcept { return state_; }
+
+/***************************************************************************
+  函数名称：ActionExecutor::stopForFault
+  功    能：由核心入口报告不可继续的内部数据错误。
+  输入参数：code：故障原因。
+  返 回 值：无。
+  说    明：当前行为正在执行时禁止从外部销毁该对象。
+ ***************************************************************************/
+void ActionExecutor::stopForFault(ActionFaultCode code) {
+  if (running_) {
+    throw std::logic_error("Cannot stop during advance");
+  }
+  if (!fault_) {
+    Fail(code);
+  }
 }
 
 }  // namespace cts::battle
