@@ -16,8 +16,37 @@ namespace cts::test
     bool runDamageTests();
     bool runCardFoundationTests();
     bool runPlayCardTests();
+    /***************************************************************************
+     函数名称：runDrawTests
+    功    能：运行普通抽牌、洗牌和依赖调度测试。
+    输入参数：无。
+    返 回 值：全部检查通过为 true。
+    说    明：由主测试入口调用，定义在 DrawTests.cpp。
+    ***************************************************************************/
+    bool runDrawTests();
+
+    /***************************************************************************
+      函数名称：runDrawPlayTests
+      功    能：运行真实 P1 出牌入口与 P2 的集成测试。
+      输入参数：无。
+      返 回 值：全部检查通过为 true。
+      说    明：由主测试入口调用，定义在 DrawPlayTests.cpp。
+     ***************************************************************************/
+    bool runDrawPlayTests();
 
 } // namespace cts::test
+
+/***************************************************************************
+  函数名称：runTurnTests / runTurnPlayTests
+  功    能：声明 P3 回合与真实出牌集成测试入口。
+  输入参数：无。
+  返 回 值：每组全部通过时为 true。
+  说    明：与此前测试并列执行，不因前组失败而跳过。
+ ***************************************************************************/
+namespace cts::test {
+bool runTurnTests();
+bool runTurnPlayTests();
+}  // namespace cts::test
 
 int main()
 {
@@ -48,10 +77,18 @@ int main()
     const bool play_card_passed =
         cts::test::runPlayCardTests();
 
+    const bool draw_passed = cts::test::runDrawTests();
+    const bool draw_play_passed = cts::test::runDrawPlayTests();
+
     // 每组测试独立运行，最后统一判断。
     // 避免逻辑与运算的短路特性导致部分测试未执行。
-    return smoke_passed && model_passed && queue_passed &&
+    // CTS_P3_TEST_ENTRY：保留原有退出码，同时独立执行新增测试。
+  const int p3_previous_exit = (smoke_passed && model_passed && queue_passed &&
                    executor_passed && damage_passed
                ? 0
-               : 1;
+               : 1);
+  const bool p3_turn_passed = cts::test::runTurnTests();
+  const bool p3_turn_play_passed = cts::test::runTurnPlayTests();
+  return p3_previous_exit != 0 ? p3_previous_exit
+                              : (p3_turn_passed && p3_turn_play_passed ? 0 : 1);
 }

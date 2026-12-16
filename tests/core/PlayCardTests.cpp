@@ -283,11 +283,11 @@ bool runPlayCardTests() {
   {
     auto state = MakeBattle();
     auto bad = strike;
-    bad.base.effects.push_back(PrimitiveEffectSpec{TargetBinding::Actor,
+    bad.base.effects.push_back(PrimitiveEffectSpec{TargetBinding::CommandTargets,
                                                    GainBlockSpec{5}});
     passed = check(Rejects(state, kA, kCard, bad, {kEnemy},
                            PlayCardResult::InvalidContent),
-                   "Reject: unsupported later effect has no side effects") &&
+                   "Reject: invalid later effect binding has no side effects") &&
              passed;
     bad = strike;
     bad.id = CardDefinitionId{99};
