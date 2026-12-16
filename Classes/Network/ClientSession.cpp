@@ -1,0 +1,279 @@
+#include "Network/ClientSession.h"
+
+#include <type_traits>
+#include <utility>
+
+namespace cts::network
+{
+
+ClientSession::ClientSession(FramedConnection connection, protocol::RoomId roomId,
+                             std::string displayName)
+    : connection_(std::move(connection)),
+      roomId_(roomId),
+      displayName_(std::move(displayName))
+{
+}
+
+void ClientSession::Start()
+{
+    protocol::JoinRoomRequest request;
+    request.room = roomId_;
+    request.hasRoom = true;
+    request.displayName = displayName_;
+    connection_.Send(protocol::Message{request});
+}
+
+bool ClientSession::SendReady(bool ready)
+{
+    if (!connection_.IsOpen())
+    {
+        return false;
+    }
+    protocol::ReadyRequest request;
+    request.ready = ready;
+    if (!connection_.Send(protocol::Message{request}))
+    {
+        lastError_ = connection_.LastError();
+        return false;
+    }
+    return true;
+}
+
+ConnectionPollStatus ClientSession::Poll()
+{
+    std::vector<protocol::Message> messages;
+    const ConnectionPollStatus status = connection_.Poll(messages);
+    for (const protocol::Message& message : messages)
+    {
+        HandleMessage(message);
+    }
+    if (status != ConnectionPollStatus::Ok)
+    {
+        lastError_ = connection_.LastError();
+    }
+    return status;
+}
+
+protocol::CommandId ClientSession::Submit(const protocol::BattleViewStamp& observed,
+                                          const protocol::BattleCommand& command)
+{
+    if (!connection_.IsOpen())
+    {
+        return protocol::CommandId{0};
+    }
+    protocol::CommandEnvelope envelope;
+    envelope.observed = observed;
+    envelope.claimedPlayer = self_;
+    envelope.id = nextCommandId_;
+    envelope.clientSequence = nextSequence_;
+    envelope.command = command;
+    nextCommandId_ = protocol::CommandId{static_cast<std::uint64_t>(nextCommandId_) + 1};
+    ++nextSequence_;
+    pending_[static_cast<std::uint64_t>(envelope.id)] = envelope;
+    protocol::CommandEnvelopeMessage message;
+    message.envelope = envelope;
+    if (!connection_.Send(protocol::Message{message}))
+    {
+        lastError_ = connection_.LastError();
+        return protocol::CommandId{0};
+    }
+    return envelope.id;
+}
+
+bool ClientSession::Resend(protocol::CommandId id)
+{
+    const auto found = pending_.find(static_cast<std::uint64_t>(id));
+    if (found == pending_.end())
+    {
+        return false;
+    }
+    protocol::CommandEnvelopeMessage message;
+    message.envelope = found->second;
+    return connection_.Send(protocol::Message{message});
+}
+
+void ClientSession::HandleMessage(const protocol::Message& message)
+{
+    std::visit([this](const auto& value)
+    {
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, protocol::JoinRoomResponse>)
+        {
+            joinAccepted_ = value.accepted;
+            joinReason_ = value.reason;
+            if (value.accepted)
+            {
+                self_ = value.player;
+                HandleRoomState(value.state);
+            }
+        }
+        else if constexpr (std::is_same_v<T, protocol::RoomStateUpdate>)
+        {
+            HandleRoomState(value.state);
+        }
+        else if constexpr (std::is_same_v<T, protocol::StartBattleMessage>)
+        {
+            activeBattle_ = value.setup.battle;
+            currentSetup_ = value.setup;
+            sync_.Reset();
+            pending_.clear();
+            nextSequence_ = 1;
+            nextCommandId_ = protocol::CommandId{1};
+        }
+        else if constexpr (std::is_same_v<T, protocol::CommandResultMessage>)
+        {
+            if (value.routedTo != self_)
+            {
+                return;
+            }
+            const auto found = pending_.find(static_cast<std::uint64_t>(value.result.key.id));
+            if (found != pending_.end())
+            {
+                // 只有针对当前待回执命令的回执才调整序号；重发得到的旧回执不改变本地序号。
+                if (value.result.nextExpectedSequence != 0)
+                {
+                    nextSequence_ = value.result.nextExpectedSequence;
+                }
+                else
+                {
+                    nextSequence_ = found->second.clientSequence;
+                }
+                pending_.erase(found);
+            }
+            protocol::BattleUpdate update;
+            update.results.push_back(value.result);
+            updates_.push_back(update);
+        }
+        else if constexpr (std::is_same_v<T, protocol::BattleFrameMessage>)
+        {
+            const SyncOutcome outcome = sync_.ApplyFrame(value.frame);
+            if (outcome.gapDetected && !sync_.SnapshotRequestOutstanding() &&
+                sync_.CurrentBattle().has_value())
+            {
+                protocol::SnapshotRequestMessage request;
+                request.battle = *sync_.CurrentBattle();
+                connection_.Send(protocol::Message{request});
+                sync_.MarkSnapshotRequested();
+            }
+            if (outcome.accepted && sync_.LatestSnapshot().has_value())
+            {
+                protocol::BattleUpdate update;
+                protocol::BattleFrame applied;
+                applied.snapshot = *sync_.LatestSnapshot();
+                applied.events = outcome.orderedEvents;
+                update.frame = applied;
+                updates_.push_back(update);
+            }
+        }
+        else if constexpr (std::is_same_v<T, protocol::SnapshotResponseMessage>)
+        {
+            const SyncOutcome outcome = sync_.ApplySnapshot(value.snapshot);
+            if (outcome.accepted && sync_.LatestSnapshot().has_value())
+            {
+                protocol::BattleUpdate update;
+                protocol::BattleFrame refreshed;
+                refreshed.snapshot = *sync_.LatestSnapshot();
+                update.frame = refreshed;
+                updates_.push_back(update);
+            }
+        }
+        else if constexpr (std::is_same_v<T, protocol::BattleStoppedMessage>)
+        {
+            if (!activeBattle_.has_value() || value.battle != *activeBattle_)
+            {
+                return;
+            }
+            protocol::BattleUpdate update;
+            update.stopped = value.reason;
+            updates_.push_back(update);
+            activeBattle_.reset();
+            currentSetup_.reset();
+            pending_.clear();
+            sync_.Reset();
+        }
+        else if constexpr (std::is_same_v<T, protocol::PingMessage>)
+        {
+            protocol::PongMessage pong;
+            pong.nonce = value.nonce;
+            connection_.Send(protocol::Message{pong});
+        }
+        else if constexpr (std::is_same_v<T, protocol::ProtocolErrorMessage>)
+        {
+            lastError_ = "protocol error " + std::to_string(value.code) + ": " + value.detail;
+        }
+    }, message);
+}
+
+void ClientSession::HandleRoomState(const protocol::RoomState& state)
+{
+    room_ = state;
+}
+
+std::optional<protocol::BattleSnapshot> ClientSession::LatestSnapshot() const
+{
+    return sync_.LatestSnapshot();
+}
+
+std::vector<protocol::BattleUpdate> ClientSession::PollUpdates()
+{
+    std::vector<protocol::BattleUpdate> result;
+    result.swap(updates_);
+    return result;
+}
+
+bool ClientSession::HasPendingUpdates() const
+{
+    return !updates_.empty();
+}
+
+const std::optional<protocol::RoomState>& ClientSession::CurrentRoom() const
+{
+    return room_;
+}
+
+bool ClientSession::Connected() const
+{
+    return connection_.IsOpen();
+}
+
+bool ClientSession::JoinAccepted() const
+{
+    return joinAccepted_;
+}
+
+protocol::JoinRejectReason ClientSession::JoinReason() const
+{
+    return joinReason_;
+}
+
+protocol::PlayerId ClientSession::Self() const
+{
+    return self_;
+}
+
+std::optional<protocol::BattleId> ClientSession::ActiveBattle() const
+{
+    return activeBattle_;
+}
+
+const std::optional<protocol::BattleSetup>& ClientSession::CurrentSetup() const
+{
+    return currentSetup_;
+}
+
+const BattleSyncTracker& ClientSession::Sync() const
+{
+    return sync_;
+}
+
+protocol::ClientSequence ClientSession::NextClientSequence() const
+{
+    return nextSequence_;
+}
+
+const std::string& ClientSession::LastError() const
+{
+    return lastError_;
+}
+
+} // namespace cts::network
