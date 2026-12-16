@@ -1,0 +1,45 @@
+# 构建独立于游戏引擎的核心静态库，显式列出 A 成员负责的源文件。
+add_library(cts_core STATIC
+    CoreSmoke.cpp
+    CoreSmoke.h
+    ../Common/Ids.h
+    Contracts/BattleTypes.h
+    ../Model/PlayerState.h
+    ../Model/EnemyState.h
+    ../Model/BattleState.h
+    ../Model/BattleState.cpp
+)
+
+# P0.3 行为执行框架。
+target_sources(cts_core PRIVATE
+    ../Battle/Actions/ActionTypes.h
+    ../Battle/Actions/GameAction.h
+    ../Battle/Actions/ActionContext.h
+    ../Battle/Actions/ActionContext.cpp
+    ../Battle/Actions/ActionQueue.h
+    ../Battle/Actions/ActionQueue.cpp
+    ../Battle/Actions/ActionExecutor.h
+    ../Battle/Actions/ActionExecutor.cpp
+)
+
+# P0.4：将伤害行为和伤害规则编译进 Core 静态库。
+target_sources(cts_core PRIVATE
+    ../Battle/Actions/DamageAction.h
+    ../Battle/Actions/DamageAction.cpp
+    ../Battle/Systems/DamageResolver.h
+    ../Battle/Systems/DamageResolver.cpp
+)
+
+# 将 Classes/ 设为链接 cts_core 的目标所使用的头文件搜索根目录。
+target_include_directories(cts_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/.."
+)
+
+# 要求至少支持 C++17，并关闭编译器特有的语言扩展。
+target_compile_features(cts_core PUBLIC cxx_std_17)
+set_target_properties(cts_core PROPERTIES CXX_EXTENSIONS OFF)
+
+# MSVC 统一使用 UTF-8 处理源文件和字符串。
+if(MSVC)
+    target_compile_options(cts_core PUBLIC /utf-8)
+endif()
