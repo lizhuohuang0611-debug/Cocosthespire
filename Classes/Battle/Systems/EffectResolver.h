@@ -1,0 +1,49 @@
+/***************************************************************************
+  文件名称：EffectResolver.h
+  功    能：把数据型效果规格转换成待执行的行为。
+  调用关系：后续 PlayCardAction 调用；生成的 DamageAction 交给 ActionContext。
+  说    明：P1 当前仅支持普通伤害和单个命令目标；其他规格明确返回内部故障。
+ ***************************************************************************/
+
+#ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_EFFECTRESOLVER_H_
+#define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_EFFECTRESOLVER_H_
+
+#include <memory>
+#include <variant>
+#include <vector>
+
+#include "Battle/Actions/GameAction.h"
+#include "Core/Contracts/ContentTypes.h"
+
+namespace cts::battle {
+
+/***************************************************************************
+  类型名称：EffectResolution
+  功    能：返回行为序列或解析故障。
+  说    明：成功时调用方取得 unique_ptr 所有权；解析阶段不修改 BattleState。
+ ***************************************************************************/
+using EffectResolution = std::variant<
+    std::vector<std::unique_ptr<GameAction>>, ActionFault>;
+
+/***************************************************************************
+  类型名称：EffectResolver
+  功    能：从静态数据生成具有运行时参数的行为。
+  说    明：与 DamageResolver 不同，这里不负责实际伤害结算。
+ ***************************************************************************/
+class EffectResolver {
+ public:
+  /***************************************************************************
+    函数名称：EffectResolver::Resolve
+    功    能：按声明顺序解析一组效果。
+    输入参数：effects：效果规格；actor：施放者实体；command_targets：命令目标。
+    返 回 值：行为序列或 ActionFault。
+    说    明：目标是否合法由未来出牌入口检查；这里只有单目标攻击解析子集。
+   ***************************************************************************/
+  static EffectResolution Resolve(
+      const std::vector<EffectSpec>& effects, EntityId actor,
+      const std::vector<EntityId>& command_targets);
+};
+
+}  // namespace cts::battle
+
+#endif  // COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_EFFECTRESOLVER_H_

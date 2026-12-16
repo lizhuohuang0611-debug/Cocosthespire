@@ -14,6 +14,7 @@ namespace cts::test
     bool runActionQueueTests();
     bool runActionExecutorTests();
     bool runDamageTests();
+    bool runCardFoundationTests();
 
 } // namespace cts::test
 
@@ -38,6 +39,9 @@ int main()
     // P0.4：验证伤害规则和实际行为执行。
     const bool damage_passed =
         cts::test::runDamageTests();
+
+    const bool card_foundation_passed =
+        cts::test::runCardFoundationTests();
 
     // 每组测试独立运行，最后统一判断。
     // 避免逻辑与运算的短路特性导致部分测试未执行。

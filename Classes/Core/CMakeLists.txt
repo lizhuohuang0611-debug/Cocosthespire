@@ -30,6 +30,17 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/DamageResolver.cpp
 )
 
+# P1：卡牌基础模型、牌区管理与效果解析。
+target_sources(cts_core PRIVATE
+    Contracts/ContentTypes.h
+    ../Model/CardInstance.h
+    ../Model/CardPiles.h
+    ../Battle/Systems/CardPileSystem.h
+    ../Battle/Systems/CardPileSystem.cpp
+    ../Battle/Systems/EffectResolver.h
+    ../Battle/Systems/EffectResolver.cpp
+)
+
 # 将 Classes/ 设为链接 cts_core 的目标所使用的头文件搜索根目录。
 target_include_directories(cts_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/.."
