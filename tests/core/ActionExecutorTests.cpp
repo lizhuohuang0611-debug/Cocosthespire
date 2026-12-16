@@ -1,3 +1,7 @@
+// 文件职责：验证行为执行器的运行顺序、状态修改和故障停止。
+// 调用关系：TestMain.cpp 调用 runActionExecutorTests()；这里构造
+// 测试专用 GameAction 子类并交给执行器，检查实际结果是否符合预期。
+
 #include "Battle/Actions/ActionExecutor.h"
 
 #include <memory>
@@ -34,6 +38,7 @@ class TraceAction final : public GameAction {
       : trace_(trace), value_(value), children_(std::move(children)) {}
 
   StepResult advance(ActionContext& context, const ResumeInput&) override {
+    // 记录当前行为已经执行，再把预先准备的后续行为交给上下文。
     trace_.push_back(value_);
     for (auto& child : children_) {
       context.scheduleFollowUp(std::move(child));
@@ -96,6 +101,7 @@ class LoopProbeAction final : public GameAction {
   int& count_;
 };
 
+// 故意抛出异常，检查执行器能否把意外异常转化为内部故障。
 class ThrowProbeAction final : public GameAction {
  public:
   StepResult advance(ActionContext&, const ResumeInput&) override {
@@ -125,6 +131,7 @@ bool runActionExecutorTests() {
   executor.begin(
       std::make_unique<TraceAction>(trace, 0, std::move(children_root)));
 
+  // 根行为已入队但未运行，执行器应当拒绝第二条普通行为链。
   bool rejected_busy = false;
   try {
     executor.begin(std::make_unique<TraceAction>(trace, 99));
@@ -174,6 +181,7 @@ bool runActionExecutorTests() {
                      executor.lastFault() == ActionFaultCode::InvalidEffect &&
                      trace == std::vector<int>{6, 7},
                  "Fault discards remaining action chain") && passed;
+  // 内部故障不是普通的规则拒绝；停止后不能继续本场执行。
   bool rejected_stopped = false;
   try {
     executor.begin(std::make_unique<TraceAction>(trace, 10));
@@ -186,6 +194,7 @@ bool runActionExecutorTests() {
                  "Stopped executor cannot restart") && passed;
 
   int count = 0;
+  // 设置较小的执行上限，使无限生成行为的测试快速结束。
   ActionExecutor limited(state, 3);
   limited.begin(std::make_unique<TraceAction>(trace, 11));
   const auto first_chain = limited.runUntilBlocked();

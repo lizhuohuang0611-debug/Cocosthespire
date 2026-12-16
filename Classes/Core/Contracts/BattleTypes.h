@@ -28,6 +28,16 @@ namespace cts::battle
         Defeat
     };
 
+    // 伤害类别，用于区分不同的伤害结算规则。
+    // DamageAction 保存该类型，DamageResolver 根据类型决定
+    // 伤害是否需要经过格挡吸收。
+    enum class DamageKind
+    {
+        Attack, // 普通攻击，优先消耗格挡。
+        Poison, // 中毒伤害，直接扣除生命值。
+        HpCost  // HP 消耗，直接扣除生命值。
+    };
+
     // 标识客户端所观察到的战斗及已发布的状态版本。
     struct BattleViewStamp
     {

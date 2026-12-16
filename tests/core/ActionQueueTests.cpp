@@ -1,3 +1,7 @@
+// 文件职责：测试 FIFO、智能指针所有权、对象析构及非法入队处理。
+// 调用关系：TestMain.cpp 调用 runActionQueueTests()；测试用行为只验证
+// 队列，不实现任何正式游戏规则。
+
 #include "Battle/Actions/ActionQueue.h"
 
 #include <memory>
@@ -34,8 +38,10 @@ bool runActionQueueTests() {
   passed = check(queue.empty() && !queue.popFront(),
                  "Empty action queue") && passed;
 
+  // 创建两个独立行为，再观察入队、出队时指针所有权如何变化。
   auto first = std::make_unique<QueueProbeAction>(destroyed);
   auto second = std::make_unique<QueueProbeAction>(destroyed);
+  // get() 只借用地址，不接管对象；用地址判断出队是否保持顺序。
   const auto* first_id = first.get();
   const auto* second_id = second.get();
   queue.pushBack(std::move(first));
@@ -50,6 +56,7 @@ bool runActionQueueTests() {
                  "Queue preserves FIFO order") && passed;
   passed = check(destroyed == 0, "Popped actions remain alive") && passed;
 
+  // 直到持有行为的智能指针被释放，行为析构函数才会被调用。
   popped_first.reset();
   popped_second.reset();
   passed = check(destroyed == 2, "Virtual destruction releases actions") &&

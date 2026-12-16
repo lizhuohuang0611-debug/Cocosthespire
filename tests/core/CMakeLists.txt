@@ -11,6 +11,11 @@ target_sources(cts_core_tests PRIVATE
     ActionExecutorTests.cpp
 )
 
+# P0.4：将伤害规则和行为集成测试加入测试程序。
+target_sources(cts_core_tests PRIVATE
+    DamageTests.cpp
+)
+
 # 复用正式游戏所链接的同一份核心静态库。
 target_link_libraries(cts_core_tests PRIVATE cts_core)
 

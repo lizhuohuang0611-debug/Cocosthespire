@@ -22,6 +22,14 @@ target_sources(cts_core PRIVATE
     ../Battle/Actions/ActionExecutor.cpp
 )
 
+# P0.4：将伤害行为和伤害规则编译进 Core 静态库。
+target_sources(cts_core PRIVATE
+    ../Battle/Actions/DamageAction.h
+    ../Battle/Actions/DamageAction.cpp
+    ../Battle/Systems/DamageResolver.h
+    ../Battle/Systems/DamageResolver.cpp
+)
+
 # 将 Classes/ 设为链接 cts_core 的目标所使用的头文件搜索根目录。
 target_include_directories(cts_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/.."
