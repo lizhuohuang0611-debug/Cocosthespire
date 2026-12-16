@@ -1,13 +1,13 @@
 /***************************************************************************
   文件名称：EffectResolver.cpp
-  功    能：实现效果规格到实际 GameAction 的类型分派。
-  调用关系：后续 PlayCardAction 将解析成功的动作登记给 ActionContext。
-  说    明：此处只构造对象，实际状态变化由 ActionExecutor 推进时发生。
+  功    能：把基础效果转换成尚未执行的行为对象。
+  调用关系：PlayCardSystem 在扣费前解析全部效果，再交给 PlayCardAction。
+  说    明：只支持单目标攻击与施放者烧血；不认识的规格拒绝，不修改状态。
  ***************************************************************************/
-
 #include "Battle/Systems/EffectResolver.h"
 
 #include <memory>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -17,34 +17,40 @@ namespace cts::battle {
 
 /***************************************************************************
   函数名称：EffectResolver::Resolve
-  功    能：将普通伤害规格转换为 DamageAction。
-  输入参数：effects：静态效果；actor：来源；command_targets：已给定目标。
-  返 回 值：拥有所有行为的 vector，或 InvalidEffect 故障。
-  说    明：任意一项不支持就返回故障，局部行为自动销毁，不留下半套效果。
+  功    能：按声明顺序生成攻击或烧血行为。
+  输入参数：effects：效果；actor：施放者；command_targets：已校验的目标。
+  返 回 值：行为列表或 InvalidEffect。
+  说    明：烧血绑定 Actor，不需要额外选目标；原有单目标攻击契约保留。
  ***************************************************************************/
 EffectResolution EffectResolver::Resolve(
     const std::vector<EffectSpec>& effects, EntityId actor,
     const std::vector<EntityId>& command_targets) {
   std::vector<std::unique_ptr<GameAction>> actions;
   for (const auto& effect : effects) {
-    // 外层 variant 先区分基础效果与自定义效果。
     const auto* primitive = std::get_if<PrimitiveEffectSpec>(&effect);
-    if (!primitive || primitive->targets != TargetBinding::CommandTargets ||
-        command_targets.size() != 1) {
+    if (!primitive) {
       return ActionFault{ActionFaultCode::InvalidEffect};
     }
-
-    // 内层 variant 再判断具体效果类型。此阶段只支持普通攻击。
-    const auto* damage = std::get_if<DealDamageSpec>(&primitive->effect);
-    if (!damage || damage->amount < 0) {
+    if (const auto* damage = std::get_if<DealDamageSpec>(&primitive->effect)) {
+      if (primitive->targets != TargetBinding::CommandTargets ||
+          command_targets.size() != 1 || damage->amount < 0) {
+        return ActionFault{ActionFaultCode::InvalidEffect};
+      }
+      actions.push_back(std::make_unique<DamageAction>(
+          actor, command_targets.front(), damage->amount));
+    } else if (const auto* cost =
+                   std::get_if<PayHpSpec>(&primitive->effect)) {
+      if (primitive->targets != TargetBinding::Actor || cost->amount < 0) {
+        return ActionFault{ActionFaultCode::InvalidEffect};
+      }
+      // 来源与目标都是 actor；HpCost 绕过格挡，允许扣至零。
+      actions.push_back(std::make_unique<DamageAction>(
+          actor, actor, cost->amount, DamageKind::HpCost));
+    } else {
       return ActionFault{ActionFaultCode::InvalidEffect};
     }
-
-    // make_unique 创建行为对象并交给 vector，尚未执行扣血。
-    actions.push_back(std::make_unique<DamageAction>(
-        actor, command_targets.front(), damage->amount));
   }
-  // 按原声明顺序返回；C++17 允许将局部 vector 移入 variant。
+  // 此时所有行为仍未执行；若中途解析失败，局部智能指针自动释放。
   return EffectResolution{std::move(actions)};
 }
 

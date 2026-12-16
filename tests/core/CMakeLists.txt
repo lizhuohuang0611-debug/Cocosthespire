@@ -21,6 +21,11 @@ target_sources(cts_core_tests PRIVATE
     CardFoundationTests.cpp
 )
 
+# P1：完整出牌行为及终局控制测试。
+target_sources(cts_core_tests PRIVATE
+    PlayCardTests.cpp
+)
+
 # 复用正式游戏所链接的同一份核心静态库。
 target_link_libraries(cts_core_tests PRIVATE cts_core)
 

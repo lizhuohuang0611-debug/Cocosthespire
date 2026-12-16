@@ -41,6 +41,16 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/EffectResolver.cpp
 )
 
+# P1.6—P1.8：死亡与终局控制、出牌规则及出牌行为。
+target_sources(cts_core PRIVATE
+    ../Battle/Systems/BattleLifecycle.h
+    ../Battle/Systems/BattleLifecycle.cpp
+    ../Battle/Systems/PlayCardSystem.h
+    ../Battle/Systems/PlayCardSystem.cpp
+    ../Battle/Actions/PlayCardAction.h
+    ../Battle/Actions/PlayCardAction.cpp
+)
+
 # 将 Classes/ 设为链接 cts_core 的目标所使用的头文件搜索根目录。
 target_include_directories(cts_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/.."

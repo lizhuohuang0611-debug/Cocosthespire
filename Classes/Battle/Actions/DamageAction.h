@@ -1,7 +1,9 @@
-// 文件职责：定义一次具体的伤害行为，保存来源、目标、类别与伤害值。
-// 调用关系：未来 EffectResolver 会创建 DamageAction 并交给执行器；
-// 当前由测试创建。ActionExecutor 通过 GameAction::advance() 调用它，
-// 它再把伤害请求交给 DamageResolver 处理。
+/***************************************************************************
+  文件名称：DamageAction.h
+  功    能：声明一次伤害行为及其参数。
+  调用关系：EffectResolver 或核心测试创建；ActionExecutor 调用 advance。
+  说    明：实际伤害由 DamageResolver 计算，死亡和终局由 BattleLifecycle 处理。
+ ***************************************************************************/
 
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_ACTIONS_DAMAGE_ACTION_H_
 #define COCOSTHESPIRE_CLASSES_BATTLE_ACTIONS_DAMAGE_ACTION_H_
@@ -15,21 +17,35 @@
 
 namespace cts::battle {
 
-// 一次同步伤害行为。构造对象只记录参数，不会造成伤害。
-// 实际扣血必须等执行器调用 advance()；成功后执行器会销毁该对象。
+/***************************************************************************
+  类型名称：DamageAction
+  功    能：封装一次伤害或 HP 消耗。
+  说    明：构造仅保存参数，不复制战斗状态；执行时通过上下文查找实体。
+ ***************************************************************************/
 class DamageAction final : public GameAction {
  public:
-  // source 为伤害来源，target 为受伤实体，amount 为原始伤害。
-  // kind 默认普通攻击；中毒与 HP 消耗需显式指定类别。
+  /***************************************************************************
+    函数名称：DamageAction
+    功    能：初始化伤害请求。
+    输入参数：source：可选来源；target：目标；amount：数值；kind：类别。
+    返 回 值：无（构造函数）。
+    说    明：不立即扣血，默认类别为普通攻击。
+   ***************************************************************************/
   DamageAction(std::optional<EntityId> source, EntityId target, int amount,
                DamageKind kind = DamageKind::Attack);
 
-  // 从上下文获取真实状态，调用伤害规则，再将结果反馈给执行器。
+  /***************************************************************************
+    函数名称：advance
+    功    能：执行伤害并检查死亡和终局。
+    输入参数：context：权威状态及调度上下文；input：同步行为不用。
+    返 回 值：StepCompleted、StepCancelChain 或 ActionFault。
+    说    明：执行器据结果继续、正常取消或停止；不在行为中直接清队列。
+   ***************************************************************************/
   StepResult advance(ActionContext& context,
                      const ResumeInput& input) override;
 
  private:
-  DamageRequest request_;  // 本行为自己的参数，不是战斗状态的副本。
+  DamageRequest request_;  // 保存伤害参数，而不是整个战斗状态。
 };
 
 }  // namespace cts::battle

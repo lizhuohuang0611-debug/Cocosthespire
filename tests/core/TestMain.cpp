@@ -15,6 +15,7 @@ namespace cts::test
     bool runActionExecutorTests();
     bool runDamageTests();
     bool runCardFoundationTests();
+    bool runPlayCardTests();
 
 } // namespace cts::test
 
@@ -42,6 +43,10 @@ int main()
 
     const bool card_foundation_passed =
         cts::test::runCardFoundationTests();
+
+    // 验证完整出牌流程、死亡处理及终局控制。
+    const bool play_card_passed =
+        cts::test::runPlayCardTests();
 
     // 每组测试独立运行，最后统一判断。
     // 避免逻辑与运算的短路特性导致部分测试未执行。
