@@ -2,6 +2,7 @@
 #define COCOSTHESPIRE_CLASSES_MODEL_PLAYER_STATE_H_
 
 #include "Common/Ids.h"
+#include "Model/CardPiles.h"
 
 namespace cts::battle
 {
@@ -12,6 +13,7 @@ namespace cts::battle
     {
         PlayerId player{}; // 冒险过程中的玩家身份。
         EntityId entity{}; // 行为及目标选择使用的战斗实体身份。
+        CardPiles piles;   // 当前玩家独立的五个牌区。
 
         int hp = 0;
         int maxHp = 0;

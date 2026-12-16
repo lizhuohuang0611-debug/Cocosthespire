@@ -16,6 +16,11 @@ target_sources(cts_core_tests PRIVATE
     DamageTests.cpp
 )
 
+# P1：卡牌基础模型与效果解析测试。
+target_sources(cts_core_tests PRIVATE
+    CardFoundationTests.cpp
+)
+
 # 复用正式游戏所链接的同一份核心静态库。
 target_link_libraries(cts_core_tests PRIVATE cts_core)
 

@@ -46,6 +46,20 @@ namespace cts::battle
         BattleVersion version = 0; // P0.2 暂不实现版本发布逻辑。
     };
 
+    /***************************************************************************
+      类型名称：CardZone
+      功    能：标识战斗中的五个牌区。
+      说    明：
+        CardPileSystem 根据该类型找到玩家对应的牌区容器。
+     ***************************************************************************/
+    enum class CardZone
+    {
+        Draw,
+        Hand,
+        Resolving,
+        Discard,
+        Exhaust
+    };
 } // namespace cts::battle
 
 #endif // COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_BATTLE_TYPES_H_

@@ -8,6 +8,7 @@
 #include "Core/Contracts/BattleTypes.h"
 #include "Model/EnemyState.h"
 #include "Model/PlayerState.h"
+#include "Model/CardInstance.h"
 
 namespace cts::battle
 {
@@ -23,6 +24,10 @@ namespace cts::battle
         // 玩家按席位顺序存储，敌人按遭遇配置的站位顺序存储。
         std::vector<PlayerState> players;
         std::vector<EnemyState> enemies;
+
+        // 统一保存本场战斗中的全部卡牌实例。
+        // 玩家牌区使用实例 ID 引用这些对象。
+        std::vector<CardInstance> cardInstances;
 
         // 返回 ID 匹配的玩家；若不存在，则返回 nullptr。
         // 返回的指针不拥有对象，vector 发生变化时可能失效。
