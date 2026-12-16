@@ -36,6 +36,18 @@ namespace cts::test
 
 } // namespace cts::test
 
+/***************************************************************************
+  函数名称：runTurnTests / runTurnPlayTests
+  功    能：声明 P3 回合与真实出牌集成测试入口。
+  输入参数：无。
+  返 回 值：每组全部通过时为 true。
+  说    明：与此前测试并列执行，不因前组失败而跳过。
+ ***************************************************************************/
+namespace cts::test {
+bool runTurnTests();
+bool runTurnPlayTests();
+}  // namespace cts::test
+
 int main()
 {
     // P0.1：验证静态库是否正确链接。
@@ -70,8 +82,13 @@ int main()
 
     // 每组测试独立运行，最后统一判断。
     // 避免逻辑与运算的短路特性导致部分测试未执行。
-    return smoke_passed && model_passed && queue_passed &&
+    // CTS_P3_TEST_ENTRY：保留原有退出码，同时独立执行新增测试。
+  const int p3_previous_exit = (smoke_passed && model_passed && queue_passed &&
                    executor_passed && damage_passed
                ? 0
-               : 1;
+               : 1);
+  const bool p3_turn_passed = cts::test::runTurnTests();
+  const bool p3_turn_play_passed = cts::test::runTurnPlayTests();
+  return p3_previous_exit != 0 ? p3_previous_exit
+                              : (p3_turn_passed && p3_turn_play_passed ? 0 : 1);
 }

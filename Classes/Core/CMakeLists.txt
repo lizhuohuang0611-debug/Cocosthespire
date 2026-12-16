@@ -74,3 +74,11 @@ set_target_properties(cts_core PROPERTIES CXX_EXTENSIONS OFF)
 if(MSVC)
     target_compile_options(cts_core PUBLIC /utf-8)
 endif()
+
+# CTS_P3_CORE：P3 回合与格挡模块。
+target_sources(cts_core PRIVATE
+    ../Battle/Actions/GainBlockAction.h
+    ../Battle/Actions/GainBlockAction.cpp
+    ../Battle/Systems/TurnManager.h
+    ../Battle/Systems/TurnManager.cpp
+)

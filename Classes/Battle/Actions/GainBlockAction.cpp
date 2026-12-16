@@ -1,0 +1,79 @@
+/***************************************************************************
+  文件名称：GainBlockAction.cpp
+  功    能：执行具体格挡变化。
+  调用关系：ActionExecutor 调用 GainBlockAction::advance。
+  说    明：状态修改发生在执行器内；敌人和玩家使用同一格挡规则。
+ ***************************************************************************/
+
+#include "Battle/Actions/GainBlockAction.h"
+
+#include <limits>
+
+#include "Battle/Actions/ActionContext.h"
+#include "Battle/Systems/BattleLifecycle.h"
+#include "Model/BattleState.h"
+
+namespace cts::battle {
+
+/***************************************************************************
+  函数名称：GainBlockAction::GainBlockAction
+  功    能：初始化行为参数。
+  输入参数：target：目标；amount：格挡量。
+  返 回 值：无。
+  说    明：ID 和数值按值保存。
+ ***************************************************************************/
+GainBlockAction::GainBlockAction(EntityId target, std::int32_t amount)
+    : target_(target), amount_(amount) {}
+
+/***************************************************************************
+  函数名称：GainBlockAction::advance
+  功    能：找到唯一目标，检查数值后增加格挡。
+  输入参数：context：执行上下文；恢复输入不用。
+  返 回 值：完成、取消或故障。
+  说    明：通过 int 指针指向原始 block 字段，不保存跨行为引用。
+ ***************************************************************************/
+StepResult GainBlockAction::advance(ActionContext& context,
+                                    const ResumeInput&) {
+  auto& state = context.state();
+  if (BattleLifecycle::IsClosed(state)) {
+    return StepCancelChain{};
+  }
+  if (amount_ < 0) {
+    return ActionFault{ActionFaultCode::InvalidEffect};
+  }
+  int* block = nullptr;
+  bool alive = false;
+  // EntityId 同时覆盖双方玩家和敌人，因此统一检查是否唯一。
+  for (auto& player : state.players) {
+    if (player.entity == target_) {
+      if (block) {
+        return ActionFault{ActionFaultCode::StateInvariant};
+      }
+      block = &player.block;
+      alive = player.isAlive();
+    }
+  }
+  for (auto& enemy : state.enemies) {
+    if (enemy.entity == target_) {
+      if (block) {
+        return ActionFault{ActionFaultCode::StateInvariant};
+      }
+      block = &enemy.block;
+      alive = enemy.isAlive();
+    }
+  }
+  if (!block || *block < 0) {
+    return ActionFault{ActionFaultCode::StateInvariant};
+  }
+  if (!alive) {
+    return StepCompleted{};
+  }
+  // 在执行加法前检查上界，避免有符号整数溢出。
+  if (amount_ > std::numeric_limits<int>::max() - *block) {
+    return ActionFault{ActionFaultCode::StateInvariant};
+  }
+  *block += amount_;
+  return StepCompleted{};
+}
+
+}  // namespace cts::battle

@@ -2,7 +2,7 @@
   文件名称：EffectResolver.cpp
   功    能：将基础效果转换为待执行的行为对象。
   调用关系：PlayCardSystem 在扣费前解析；PlayCardAction 登记效果。
-  说    明：支持单目标攻击、Actor 烧血和 Actor 抽牌；其他规格明确拒绝。
+  说    明：支持单目标攻击、Actor 烧血、Actor 抽牌与 Actor 格挡；其他规格明确拒绝。
  ***************************************************************************/
 
 #include "Battle/Systems/EffectResolver.h"
@@ -14,13 +14,14 @@
 
 #include "Battle/Actions/DamageAction.h"
 #include "Battle/Actions/DrawCardsAction.h"
+#include "Battle/Actions/GainBlockAction.h"
 
 namespace cts::battle
 {
 
   /***************************************************************************
     函数名称：EffectResolver::Resolve
-    功    能：按声明顺序构造攻击、烧血或抽牌行为。
+    功    能：按声明顺序构造攻击、烧血、抽牌或格挡行为。
     输入参数：effects：效果规格；actor：施放者；command_targets：命令目标。
     返 回 值：行为列表或 InvalidEffect。
     说    明：抽牌绑定 Actor，不要求命令目标为空（攻击兼抽牌卡可以有敌人目标）。
@@ -66,6 +67,16 @@ namespace cts::battle
         }
         // 只保存施放者及张数。执行时才读取实时牌堆和随机状态。
         actions.push_back(std::make_unique<DrawCardsAction>(actor, draw->count));
+      }
+      else if (const auto* block =
+                     std::get_if<GainBlockSpec>(&primitive->effect))
+      {
+        if (primitive->targets != TargetBinding::Actor || block->amount < 0)
+        {
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        }
+        // 格挡作用于施放者；实际加值发生在执行器推进时。
+        actions.push_back(std::make_unique<GainBlockAction>(actor, block->amount));
       }
       else
       {

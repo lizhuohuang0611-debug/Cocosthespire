@@ -37,3 +37,9 @@ target_link_libraries(cts_core_tests PRIVATE cts_core)
 
 # 向 CTest 注册测试程序，使其能够根据退出状态报告测试结果。
 add_test(NAME cts_core_tests COMMAND cts_core_tests)
+
+# CTS_P3_TESTS：P3 回合与格挡模块。
+target_sources(cts_core_tests PRIVATE
+    TurnTests.cpp
+    TurnPlayTests.cpp
+)
