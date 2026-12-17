@@ -72,6 +72,16 @@ namespace cts::test { bool runContentPlanningTests(); }
 
 namespace cts::test { bool runRuntimeEffectTests(); }
 
+
+/***************************************************************************
+  函数名称：runChoiceTests
+  功    能：声明选择规则测试入口。
+  输入参数：无。
+  返 回 值：全部通过时 true。
+  说    明：与旧测试并列执行。
+ ***************************************************************************/
+namespace cts::test { bool runChoiceTests(); }
+
 int main()
 {
     // P0.1：验证静态库是否正确链接。
@@ -125,5 +135,9 @@ int main()
   // CTS_P48B_TEST_ENTRY：独立执行新测试，不因旧失败而跳过。
   const int p48b_previous_exit = (p48_previous_exit != 0 ? p48_previous_exit : (p48_passed ? 0 : 1));
   const bool p48b_passed = cts::test::runRuntimeEffectTests();
-  return p48b_previous_exit != 0 ? p48b_previous_exit : (p48b_passed ? 0 : 1);
+  // CTS_P48C1_TEST_ENTRY：保留旧结果并独立执行选择规则测试。
+  const int p48c1_previous_exit = (p48b_previous_exit != 0 ? p48b_previous_exit : (p48b_passed ? 0 : 1));
+  const bool p48c1_passed = cts::test::runChoiceTests();
+  return p48c1_previous_exit != 0 ? p48c1_previous_exit
+                                  : (p48c1_passed ? 0 : 1);
 }

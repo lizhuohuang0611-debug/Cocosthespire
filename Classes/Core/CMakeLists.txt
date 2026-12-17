@@ -109,3 +109,9 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/RuntimeEffectSystem.h
     ../Battle/Systems/RuntimeEffectSystem.cpp
 )
+
+# CTS_P48C1_CORE：选择请求规则与测试。
+target_sources(cts_core PRIVATE
+    ../Battle/Systems/ChoiceSystem.h
+    ../Battle/Systems/ChoiceSystem.cpp
+)
