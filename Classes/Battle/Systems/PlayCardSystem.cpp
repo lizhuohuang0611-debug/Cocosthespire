@@ -18,6 +18,7 @@
 #include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/EffectResolver.h"
 #include "Model/BattleState.h"
+#include "Battle/Systems/RuntimeEffectSystem.h"
 
 namespace cts::battle {
 namespace {
@@ -101,7 +102,7 @@ PlayCardResult CheckTargets(const BattleState& state, const TargetRule& rule,
  ***************************************************************************/
 PlayCardResult PlayCardSystem::TryPlay(
     ActionExecutor& executor, PlayerId player_id, CardInstanceId card,
-    const CardDefinition& definition, const std::vector<EntityId>& targets) {
+    const CardDefinition& definition, const std::vector<EntityId>& targets, const ContentRegistry* registry) {
   if (executor.lastFault()) {
     return PlayCardResult::InternalFault;
   }
@@ -171,8 +172,7 @@ PlayCardResult PlayCardSystem::TryPlay(
   }
 
   // 在扣费前构造完整效果列表，避免后一个非法效果导致半张牌生效。
-  auto resolution = EffectResolver::Resolve(form.effects, player->entity,
-                                             targets);
+  auto resolution = RuntimeEffectSystem::Resolve(form.effects, player->entity, targets, registry) /* CTS_P48B_PLAY_SOURCE */;
   auto* effects = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
       &resolution);
   if (!effects) {

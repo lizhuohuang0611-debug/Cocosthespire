@@ -61,6 +61,9 @@ struct TurnConfig {
 
   // 首轮开战时派生敌人决策流的战斗种子。
   std::uint64_t enemyDecisionSeed = 0;
+
+  // 可信内容提供者必须比整场战斗及所有派生行为活得更久。
+  const ContentRegistry* registry = nullptr;
 };
 
 /***************************************************************************

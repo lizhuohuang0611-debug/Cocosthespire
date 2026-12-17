@@ -69,6 +69,9 @@ bool runStatusTurnTests();
  ***************************************************************************/
 namespace cts::test { bool runContentPlanningTests(); }
 
+
+namespace cts::test { bool runRuntimeEffectTests(); }
+
 int main()
 {
     // P0.1：验证静态库是否正确链接。
@@ -119,5 +122,8 @@ int main()
   const int p48_previous_exit = (p4_previous_exit != 0 ? p4_previous_exit
                               : (p4_status_passed && p4_turn_passed ? 0 : 1));
   const bool p48_passed = cts::test::runContentPlanningTests();
-  return p48_previous_exit != 0 ? p48_previous_exit : (p48_passed ? 0 : 1);
+  // CTS_P48B_TEST_ENTRY：独立执行新测试，不因旧失败而跳过。
+  const int p48b_previous_exit = (p48_previous_exit != 0 ? p48_previous_exit : (p48_passed ? 0 : 1));
+  const bool p48b_passed = cts::test::runRuntimeEffectTests();
+  return p48b_previous_exit != 0 ? p48b_previous_exit : (p48b_passed ? 0 : 1);
 }

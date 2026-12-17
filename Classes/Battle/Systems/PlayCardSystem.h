@@ -11,6 +11,7 @@
 
 #include "Common/Ids.h"
 #include "Core/Contracts/ContentTypes.h"
+#include "Core/Contracts/ContentProvider.h"
 
 namespace cts::battle {
 
@@ -57,7 +58,8 @@ class PlayCardSystem {
    ***************************************************************************/
   static PlayCardResult TryPlay(
       ActionExecutor& executor, PlayerId player, CardInstanceId card,
-      const CardDefinition& definition, const std::vector<EntityId>& targets);
+      const CardDefinition& definition, const std::vector<EntityId>& targets,
+      const ContentRegistry* registry = nullptr /* CTS_P48B_PLAY_HEADER */);
 };
 
 }  // namespace cts::battle

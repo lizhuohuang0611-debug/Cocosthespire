@@ -2,7 +2,7 @@
   文件名称：HookSystem.cpp
   功    能：实现安全基础钩子校验、优先级排序和逐个执行。
   调用关系：HookDispatchAction 由 TurnManager 登记；RunHookAction 使用 EffectResolver。
-  说    明：当前不实现自定义内容规则、等待选择、自伤钩子或跨实体效果。
+  说    明：支持运行时自定义规则；等待选择、自伤钩子和跨实体效果仍禁止。
  ***************************************************************************/
 
 #include "Battle/Systems/HookSystem.h"
@@ -18,6 +18,7 @@
 #include "Battle/Systems/EffectResolver.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
+#include "Battle/Systems/RuntimeEffectSystem.h"
 
 namespace cts::battle {
 namespace {
@@ -42,29 +43,8 @@ std::optional<std::size_t> Seat(const BattleState& state, EntityId owner) {
   return result;
 }
 
-/***************************************************************************
-  函数名称：Supported
-  功    能：检查当前钩子允许的基础效果。
-  输入参数：effect：内容定义的效果规格。
-  返 回 值：支持则 true。
-  说    明：只允许 Actor 自身的非致死效果；将来需支持局部取消再扩展。
- ***************************************************************************/
-bool Supported(const EffectSpec& effect) {
-  const auto* primitive = std::get_if<PrimitiveEffectSpec>(&effect);
-  if (!primitive || primitive->targets != TargetBinding::Actor) {
-    return false;
-  }
-  if (const auto* block = std::get_if<GainBlockSpec>(&primitive->effect)) {
-    return block->amount >= 0;
-  }
-  if (std::holds_alternative<DrawCardsSpec>(primitive->effect)) {
-    return true;
-  }
-  if (const auto* status = std::get_if<ApplyStatusSpec>(&primitive->effect)) {
-    return status->stacks >= 0 && StatusSystem::IsSupported(status->status);
-  }
-  return false;
-}
+
+
 
 /***************************************************************************
   函数名称：Fault
@@ -110,7 +90,8 @@ class RunHookAction final : public GameAction {
     if (!state.players[*seat].isAlive()) {
       return StepCompleted{};
     }
-    auto resolved = EffectResolver::Resolve(hook_.hook.effects, hook_.owner, {});
+    auto resolved = RuntimeEffectSystem::Resolve(
+        hook_.hook.effects, hook_.owner, {}, hook_.registry, hook_.hook.point);
     auto* actions = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
         &resolved);
     if (!actions) {
@@ -149,8 +130,10 @@ bool HookSystem::Valid(const BattleState& state,
       default:
         return false;
     }
-    if (!std::all_of(registered.hook.effects.begin(),
-                     registered.hook.effects.end(), Supported)) {
+    if (std::holds_alternative<ActionFault>(
+            RuntimeEffectSystem::Resolve(registered.hook.effects,
+                registered.owner, {}, registered.registry,
+                registered.hook.point)) /* CTS_P48B_HOOKS */) {
       return false;
     }
   }

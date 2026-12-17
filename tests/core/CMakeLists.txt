@@ -54,3 +54,8 @@ target_sources(cts_core_tests PRIVATE
 target_sources(cts_core_tests PRIVATE
     ContentPlanningTests.cpp
 )
+
+# CTS_P48B_TESTS：运行时内容规则。
+target_sources(cts_core_tests PRIVATE
+    RuntimeEffectTests.cpp
+)

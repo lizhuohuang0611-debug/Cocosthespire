@@ -12,6 +12,7 @@
 #include "Battle/Systems/EffectResolver.h"
 #include "Battle/Systems/HookSystem.h"
 #include "Model/BattleState.h"
+#include "Battle/Systems/RuntimeEffectSystem.h"
 
 namespace cts::battle {
 namespace {
@@ -43,7 +44,7 @@ const T* Unique(const std::vector<T>& items, Key key, Key T::*member) {
   返 回 值：支持则 true。
   说    明：占位 ID 仅用于解析器形状检查；不创建真实状态、不执行行为。
  ***************************************************************************/
-bool ValidForm(const CardForm& form) {
+bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
   const auto& rule = form.playTargets;
   if (form.energyCost < 0 || rule.minCount > rule.maxCount ||
       rule.maxCount > 1) {
@@ -65,7 +66,7 @@ bool ValidForm(const CardForm& form) {
       rule.maxCount == 0 ? std::vector<EntityId>{}
                          : std::vector<EntityId>{EntityId{2}};
   return !std::holds_alternative<ActionFault>(
-      EffectResolver::Resolve(form.effects, EntityId{1}, targets));
+      RuntimeEffectSystem::Resolve(form.effects, EntityId{1}, targets, &registry));
 }
 }  // namespace
 
@@ -87,6 +88,8 @@ std::optional<TurnConfig> ContentAssembly::Build(
     return std::nullopt;
   }
   TurnConfig config;
+  // CTS_P48B_ASSEMBLY：注册表由可信装配者保持整场有效。
+  config.registry = &registry;
   config.enemyDecisionSeed = seed;
   std::vector<PlayerId> players;
   std::vector<EntityId> entities;
@@ -106,13 +109,13 @@ std::optional<TurnConfig> ContentAssembly::Build(
     config.seats.push_back({player.player, character->baseEnergy,
                             character->drawPerTurn});
     for (const auto& hook : character->hooks) {
-      config.hooks.push_back({player.entity, hook});
+      config.hooks.push_back({player.entity, hook, &registry});
     }
     for (const auto id : binding->relics) {
       const auto* relic = registry.findRelic(id);
       if (!relic || relic->id != id) return std::nullopt;
       for (const auto& hook : relic->hooks) {
-        config.hooks.push_back({player.entity, hook});
+        config.hooks.push_back({player.entity, hook, &registry});
       }
     }
   }
@@ -146,8 +149,8 @@ std::optional<TurnConfig> ContentAssembly::Build(
     }
     const auto* definition = registry.findCard(instance.definition);
     if (!definition || definition->id != instance.definition ||
-        !ValidForm(definition->base) ||
-        (definition->upgraded && !ValidForm(*definition->upgraded)) ||
+        !ValidForm(definition->base, registry) ||
+        (definition->upgraded && !ValidForm(*definition->upgraded, registry)) ||
         (instance.upgraded && !definition->upgraded)) {
       return std::nullopt;
     }
