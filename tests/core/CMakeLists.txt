@@ -67,3 +67,6 @@ target_sources(cts_core_tests PRIVATE
 
 # P4.8C2：真实选择恢复集成。
 target_sources(cts_core_tests PRIVATE ChoiceResumeTests.cpp)
+
+# P5A：通过公开接口进行真实房主集成测试。
+target_sources(cts_core_tests PRIVATE BattleSystemTests.cpp)
