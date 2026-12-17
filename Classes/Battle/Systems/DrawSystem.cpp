@@ -184,4 +184,15 @@ ShuffleResult DrawSystem::Reshuffle(BattleState& state, PlayerId player) {
   return ShuffleResult::Shuffled;
 }
 
+/***************************************************************************
+  函数名称：DrawSystem::ShuffleInitialDeck
+  功    能：复用同一确定性洗牌算法排列初始抽牌堆。
+  输入参数：player：已播种且已建堆的玩家。
+  返 回 值：无。
+  说    明：不通过普通抽牌需求触发，不改变其他牌区。
+ ***************************************************************************/
+void DrawSystem::ShuffleInitialDeck(PlayerState& player) {
+  Shuffle(player.piles.draw, player.shuffleRandom);
+}
+
 }  // namespace cts::battle

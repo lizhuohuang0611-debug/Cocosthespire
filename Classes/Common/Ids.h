@@ -67,6 +67,17 @@ namespace cts::battle
   说    明：由房主 Core 单调分配，跨场配合 BattleId 使用。
  ***************************************************************************/
 enum class ChoiceRequestId : std::uint64_t {};
+/***************************************************************************
+  类型名称：CommandId
+  功    能：标识一个席位的一条客户端命令
+  说    明：同一 BattleId 与 PlayerId 内唯一。
+ ***************************************************************************/
+enum class CommandId : std::uint64_t {};
+
+// 以下计数器用于房主受理顺序、每席位连续序号及公开事件序号。
+using ClientSequence = std::uint64_t;
+using HostOrder = std::uint64_t;
+using EventSequence = std::uint64_t;
 } // namespace cts::battle
 
 #endif // COCOSTHESPIRE_CLASSES_COMMON_IDS_H_

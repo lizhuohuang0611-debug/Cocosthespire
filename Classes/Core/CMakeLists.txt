@@ -121,3 +121,10 @@ target_sources(cts_core PRIVATE
     ../Battle/Actions/ChoiceActions.h
     ../Battle/Actions/ChoiceActions.cpp
 )
+
+# P5A：公开战斗协议及房主入口。
+target_sources(cts_core PRIVATE
+    Contracts/BattleProtocol.h
+    Contracts/BattleSystem.h
+    ../Battle/Systems/BattleSystem.cpp
+)
