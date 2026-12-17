@@ -2,6 +2,10 @@
 #define COCOSTHESPIRE_CLASSES_MODEL_ENEMY_STATE_H_
 
 #include "Common/Ids.h"
+#include <vector>
+
+#include "Model/StatusEffect.h"
+#include "Core/Contracts/ContentProvider.h"
 
 namespace cts::battle
 {
@@ -17,7 +21,16 @@ namespace cts::battle
 
         // 判断敌人是否仍然存活，能够继续参与战斗。
         bool isAlive() const noexcept { return hp > 0; }
-    };
+
+  // 本实体的状态记录；由 StatusSystem 统一维护。
+  std::vector<StatusEffect> statuses;
+
+  // 已公布意图的内部数据；P5 负责快照及变更事件。
+  std::optional<EnemyIntent> intent{};
+
+  // 与意图配对的可信计划，执行时重新核对存活目标。
+  std::optional<EnemyPlan> plannedMove{};
+};
 
 } // namespace cts::battle
 

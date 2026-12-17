@@ -1,0 +1,159 @@
+/***************************************************************************
+  文件名称：ContentAssembly.cpp
+  功    能：实现内容查询、校验、角色与遗物钩子登记及策略装配。
+  调用关系：可信开战装配层在建堆后、首轮之前调用。
+  说    明：拒绝尚未支持的卡牌效果；没有对 BattleState 的写入。
+ ***************************************************************************/
+#include "Battle/Systems/ContentAssembly.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "Battle/Systems/EffectResolver.h"
+#include "Battle/Systems/HookSystem.h"
+#include "Model/BattleState.h"
+
+namespace cts::battle {
+namespace {
+/***************************************************************************
+  函数名称：Unique
+  功    能：按成员键查找唯一绑定。
+  输入参数：items：绑定列表；key：键；member：成员指针。
+  返 回 值：唯一匹配的地址，否则 nullptr。
+  说    明：只在本次组装内读取。
+ ***************************************************************************/
+template <typename T, typename Key>
+const T* Unique(const std::vector<T>& items, Key key, Key T::*member) {
+  const T* result = nullptr;
+  for (const auto& item : items) {
+    if (item.*member == key) {
+      if (result) {
+        return nullptr;
+      }
+      result = &item;
+    }
+  }
+  return result;
+}
+
+/***************************************************************************
+  函数名称：ValidForm
+  功    能：预检查卡牌费用、目标规则与已支持的基础效果。
+  输入参数：form：普通或升级形态。
+  返 回 值：支持则 true。
+  说    明：占位 ID 仅用于解析器形状检查；不创建真实状态、不执行行为。
+ ***************************************************************************/
+bool ValidForm(const CardForm& form) {
+  const auto& rule = form.playTargets;
+  if (form.energyCost < 0 || rule.minCount > rule.maxCount ||
+      rule.maxCount > 1) {
+    return false;
+  }
+  switch (rule.domain) {
+    case TargetDomain::None:
+      if (rule.minCount != 0 || rule.maxCount != 0) return false;
+      break;
+    case TargetDomain::Self:
+    case TargetDomain::LivingPlayers:
+    case TargetDomain::LivingEnemies:
+      if (rule.minCount != 1 || rule.maxCount != 1) return false;
+      break;
+    default:
+      return false;
+  }
+  const std::vector<EntityId> targets =
+      rule.maxCount == 0 ? std::vector<EntityId>{}
+                         : std::vector<EntityId>{EntityId{2}};
+  return !std::holds_alternative<ActionFault>(
+      EffectResolver::Resolve(form.effects, EntityId{1}, targets));
+}
+}  // namespace
+
+/***************************************************************************
+  函数名称：ContentAssembly::Build
+  功    能：在正式开场前将内容定义组装为 TurnConfig。
+  输入参数：state、registry、席位和敌人绑定、种子。
+  返 回 值：完整配置或 nullopt。
+  说    明：按权威席位顺序注册角色钩子，再按遗物输入顺序注册。
+ ***************************************************************************/
+std::optional<TurnConfig> ContentAssembly::Build(
+    const BattleState& state, const ContentRegistry& registry,
+    const std::vector<SeatContentBinding>& seats,
+    const std::vector<EnemyContentBinding>& enemies, std::uint64_t seed) {
+  if (state.phase != BattlePhase::Initialization || state.stamp.round != 0 ||
+      state.players.empty() || state.players.size() > 2 ||
+      state.enemies.empty() || seats.size() != state.players.size() ||
+      enemies.size() != state.enemies.size()) {
+    return std::nullopt;
+  }
+  TurnConfig config;
+  config.enemyDecisionSeed = seed;
+  std::vector<PlayerId> players;
+  std::vector<EntityId> entities;
+  for (const auto& player : state.players) {
+    if (std::find(players.begin(), players.end(), player.player) != players.end()) {
+      return std::nullopt;
+    }
+    players.push_back(player.player);
+    entities.push_back(player.entity);
+    const auto* binding = Unique(seats, player.player, &SeatContentBinding::player);
+    if (!binding) return std::nullopt;
+    const auto* character = registry.findCharacter(binding->character);
+    if (!character || character->id != binding->character ||
+        character->baseMaxHp <= 0 || character->baseEnergy < 0) {
+      return std::nullopt;
+    }
+    config.seats.push_back({player.player, character->baseEnergy,
+                            character->drawPerTurn});
+    for (const auto& hook : character->hooks) {
+      config.hooks.push_back({player.entity, hook});
+    }
+    for (const auto id : binding->relics) {
+      const auto* relic = registry.findRelic(id);
+      if (!relic || relic->id != id) return std::nullopt;
+      for (const auto& hook : relic->hooks) {
+        config.hooks.push_back({player.entity, hook});
+      }
+    }
+  }
+  for (const auto& enemy : state.enemies) {
+    entities.push_back(enemy.entity);
+    const auto* binding = Unique(enemies, enemy.entity, &EnemyContentBinding::enemy);
+    if (!binding) return std::nullopt;
+    const auto* definition = registry.findEnemy(binding->definition);
+    if (!definition || definition->id != binding->definition || definition->maxHp <= 0) {
+      return std::nullopt;
+    }
+    const auto* policy = registry.findEnemyPolicy(definition->policy);
+    if (!policy) return std::nullopt;
+    config.enemies.push_back({enemy.entity, 0, policy});
+  }
+  std::sort(entities.begin(), entities.end());
+  if (std::adjacent_find(entities.begin(), entities.end()) != entities.end()) {
+    return std::nullopt;
+  }
+  for (const auto& instance : state.cardInstances) {
+    if (std::find(players.begin(), players.end(), instance.owner) == players.end()) {
+      return std::nullopt;
+    }
+    const auto it = std::find_if(config.cards.begin(), config.cards.end(),
+                                 [&](const auto& card) {
+      return card.id == instance.definition;
+    });
+    if (it != config.cards.end()) {
+      if (instance.upgraded && !it->upgraded) return std::nullopt;
+      continue;
+    }
+    const auto* definition = registry.findCard(instance.definition);
+    if (!definition || definition->id != instance.definition ||
+        !ValidForm(definition->base) ||
+        (definition->upgraded && !ValidForm(*definition->upgraded)) ||
+        (instance.upgraded && !definition->upgraded)) {
+      return std::nullopt;
+    }
+    config.cards.push_back(*definition);
+  }
+  if (!HookSystem::Valid(state, config.hooks)) return std::nullopt;
+  return config;
+}
+}  // namespace cts::battle

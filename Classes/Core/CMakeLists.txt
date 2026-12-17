@@ -82,3 +82,24 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/TurnManager.h
     ../Battle/Systems/TurnManager.cpp
 )
+
+# CTS_P4_CORE：P4 状态与触发。
+target_sources(cts_core PRIVATE
+    Contracts/StatusIds.h
+    ../Model/StatusEffect.h
+    ../Battle/Systems/StatusSystem.h
+    ../Battle/Systems/StatusSystem.cpp
+    ../Battle/Actions/StatusActions.h
+    ../Battle/Actions/StatusActions.cpp
+    ../Battle/Systems/HookSystem.h
+    ../Battle/Systems/HookSystem.cpp
+)
+
+# CTS_P48_CORE：P4.8 内容装配与敌人计划。
+target_sources(cts_core PRIVATE
+    Contracts/ContentProvider.h
+    ../Battle/Systems/ContentAssembly.h
+    ../Battle/Systems/ContentAssembly.cpp
+    ../Battle/Systems/EnemyPlanning.h
+    ../Battle/Systems/EnemyPlanning.cpp
+)

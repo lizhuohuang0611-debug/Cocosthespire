@@ -181,6 +181,24 @@ struct CardDefinition {
   std::optional<CardForm> upgraded;
 };
 
+/***************************************************************************
+  类型名称：HookPoint
+  功    能：标识核心触发角色与遗物效果的结算时机。
+  说    明：由 TurnManager 在确定的结算点发出，不依赖界面帧循环。
+ ***************************************************************************/
+enum class HookPoint { BattleStarted, TurnStarting, CardResolved, TurnEnding };
+
+/***************************************************************************
+  类型名称：HookSpec
+  功    能：描述一个触发时机、执行优先级及其效果序列。
+  说    明：priority 越小越先执行；effects 按声明顺序交由 EffectResolver 解析。
+ ***************************************************************************/
+struct HookSpec {
+  HookPoint point = HookPoint::BattleStarted;
+  std::int32_t priority = 0;
+  std::vector<EffectSpec> effects;
+};
+
 }  // namespace cts::battle
 
 #endif  // COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_CONTENTTYPES_H_

@@ -43,3 +43,14 @@ target_sources(cts_core_tests PRIVATE
     TurnTests.cpp
     TurnPlayTests.cpp
 )
+
+# CTS_P4_TESTS：P4 状态与触发。
+target_sources(cts_core_tests PRIVATE
+    StatusTests.cpp
+    StatusTurnTests.cpp
+)
+
+# CTS_P48_TESTS：P4.8 内容装配与敌人计划。
+target_sources(cts_core_tests PRIVATE
+    ContentPlanningTests.cpp
+)

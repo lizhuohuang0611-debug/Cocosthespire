@@ -4,6 +4,9 @@
 #include <random>
 #include "Common/Ids.h"
 #include "Model/CardPiles.h"
+#include <vector>
+
+#include "Model/StatusEffect.h"
 
 namespace cts::battle
 {
@@ -31,7 +34,10 @@ namespace cts::battle
         // 本玩家独立的洗牌随机引擎，只在开战时按战斗种子和席位初始化。
         // 由 DrawSystem 推进；不与队友或敌人的随机决策共享。
         std::mt19937_64 shuffleRandom{};
-    };
+
+  // 本实体的状态记录；由 StatusSystem 统一维护。
+  std::vector<StatusEffect> statuses;
+};
 
 } // namespace cts::battle
 

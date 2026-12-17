@@ -15,6 +15,8 @@
 #include "Battle/Systems/PlayCardSystem.h"
 #include "Common/Ids.h"
 #include "Core/Contracts/ContentTypes.h"
+#include "Battle/Systems/HookSystem.h"
+#include "Core/Contracts/ContentProvider.h"
 
 namespace cts::battle {
 
@@ -39,6 +41,9 @@ struct SeatRoundConfig {
 struct EnemyTurnConfig {
   EntityId enemy{};
   int attack = 0;
+
+  // nullptr 表示旧 P3 固定攻击；非空策略由注册表保持整场有效。
+  const IEnemyPolicy* policy = nullptr;
 };
 
 /***************************************************************************
@@ -50,6 +55,12 @@ struct TurnConfig {
   std::vector<SeatRoundConfig> seats;
   std::vector<EnemyTurnConfig> enemies;
   std::vector<CardDefinition> cards;
+
+  // 可信角色与遗物注册项；由应用装配者按来源顺序填充。
+  std::vector<RegisteredHook> hooks;
+
+  // 首轮开战时派生敌人决策流的战斗种子。
+  std::uint64_t enemyDecisionSeed = 0;
 };
 
 /***************************************************************************
