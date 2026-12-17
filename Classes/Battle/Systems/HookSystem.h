@@ -14,6 +14,7 @@
 
 #include "Battle/Actions/GameAction.h"
 #include "Core/Contracts/ContentTypes.h"
+#include "Core/Contracts/ContentProvider.h"
 
 namespace cts::battle {
 
@@ -27,12 +28,15 @@ struct BattleState;
 struct RegisteredHook {
   EntityId owner{};
   HookSpec hook{};
+
+  // 运行时自定义规则使用的可信注册表，非拥有型指针。
+  const ContentRegistry* registry = nullptr;
 };
 
 /***************************************************************************
   类型名称：HookSystem
   功    能：提供钩子内容验证和确定顺序。
-  说    明：不直接写状态；当前仅允许 Actor 格挡、抽牌、施加状态。
+  说    明：不直接写状态；允许 Actor 格挡、抽牌、施加状态及仅返回上述效果的自定义规则。
  ***************************************************************************/
 class HookSystem {
  public:

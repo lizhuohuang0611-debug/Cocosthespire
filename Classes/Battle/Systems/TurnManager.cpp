@@ -1070,7 +1070,7 @@ PlayCardResult TurnManager::TryPlay(
     return PlayCardResult::InternalFault;
   }
   const auto result = PlayCardSystem::TryPlay(executor_, player, card,
-                                              *definition, targets);
+                                              *definition, targets, config_->registry) /* CTS_P48B_TURN */;
   if (result != PlayCardResult::Resolved &&
       result != PlayCardResult::ActorDied) {
     return result;

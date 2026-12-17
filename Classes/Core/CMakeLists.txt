@@ -103,3 +103,9 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/EnemyPlanning.h
     ../Battle/Systems/EnemyPlanning.cpp
 )
+
+# CTS_P48B_CORE：运行时内容规则。
+target_sources(cts_core PRIVATE
+    ../Battle/Systems/RuntimeEffectSystem.h
+    ../Battle/Systems/RuntimeEffectSystem.cpp
+)
