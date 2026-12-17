@@ -1,0 +1,84 @@
+#include "Content/Cards/Definitions.h"
+
+namespace cts::content::cards {
+using battle::kVulnerableStatus;
+using battle::kWeakStatus;
+
+void Ronin(Pool cards) {
+  cards.Add(1, "打击", Attack, Basic, Enemy(1, {Hit(6)}), Enemy(1, {Hit(9)}));
+  cards.Add(2, "防御", Skill, Basic, Self(1, {Block(5)}), Self(1, {Block(8)}));
+  cards.Pending(3, "凝神", Skill, Basic, 1, 0);
+  cards.Pending(4, "预备", Skill, Basic, 1, 1);
+
+  cards.Pending(101, "袈裟斩", Attack, Common, 2, 2);
+  cards.Pending(102, "斗笠切击", Attack, Common, 1, 1);
+  cards.Pending(103, "二刀流", Attack, Common, 1, 1);
+  cards.Pending(104, "突刺", Attack, Common, 1, 1);
+  cards.Pending(105, "燕返", Attack, Common, 1, 1);
+  cards.Add(106, "突然一击", Attack, Common,
+            Enemy(2, {Hit(16), Draw(2)}), Enemy(2, {Hit(20), Draw(3)}));
+  cards.Pending(107, "醉剑术", Attack, Common, 1, 1);
+  cards.Pending(108, "凝神打击", Attack, Common, 1, 1);
+  cards.Pending(109, "连环斩击", Attack, Common, 1, 1);
+  cards.Pending(110, "手腕打击", Attack, Common, 1, 1);
+  cards.Pending(111, "招架", Skill, Common, 1, 1);
+  cards.Pending(112, "调节气息", Skill, Common, 1, 1);
+  cards.Pending(113, "见切", Skill, Common, 1, 1);
+  cards.Add(114, "讥讽", Skill, Common,
+            Enemy(1, {Give(kWeakStatus, 2), Draw(1)}),
+            Enemy(1, {Give(kWeakStatus, 3), Draw(1)}));
+  cards.Pending(115, "调节步伐", Skill, Common, 0, 0);
+  cards.Pending(116, "钝感", Skill, Common, 2, 2);
+  cards.Pending(117, "斗笠格挡", Skill, Common, 1, 1);
+  cards.Pending(118, "回气", Skill, Common, 0, 0);
+  cards.Pending(119, "纳刀", Skill, Common, 1, 1);
+  cards.Pending(120, "疾速", Skill, Common, 0, 0);
+
+  cards.Add(201, "舍身", Attack, Uncommon,
+            Enemy(2, {Gain(kVulnerableStatus, 2), Hit(25)}),
+            Enemy(2, {Gain(kVulnerableStatus, 1), Hit(28)}));
+  cards.Pending(202, "钻心", Attack, Uncommon, 1, 1);
+  cards.Pending(203, "顺势打击", Attack, Uncommon, 1, 1);
+  cards.Pending(204, "威胁", Attack, Uncommon, 1, 1);
+  cards.Pending(205, "剑鞘打击", Attack, Uncommon, 2, 2);
+  cards.Pending(206, "击破", Attack, Uncommon, 3, 3);
+  cards.Pending(207, "落井下石", Attack, Uncommon, 1, 1);
+  cards.Pending(208, "撒盐", Attack, Uncommon, 1, 1);
+  cards.Pending(209, "醉生梦死", Skill, Uncommon, 2, 1);
+  cards.Pending(210, "居合", Skill, Uncommon, 1, 1);
+  cards.Pending(211, "不动心", Skill, Uncommon, 1, 1);
+  cards.Pending(212, "恢复", Skill, Uncommon, 1, 1);
+  cards.Pending(213, "相持", Skill, Uncommon, 1, 1);
+  cards.Pending(214, "红鲱鱼", Skill, Uncommon, 1, 1);
+  cards.Pending(215, "饮鸩止渴", Skill, Uncommon, 1, 1);
+  cards.Pending(216, "稳心", Skill, Uncommon, 1, 1);
+  cards.Pending(217, "识破", Skill, Uncommon, 2, 2);
+  cards.Pending(218, "预演", Skill, Uncommon, 0, 0);
+  cards.Pending(219, "头脑风暴", Skill, Uncommon, 1, 0);
+  cards.Pending(220, "随机应变", Skill, Uncommon, 0, 0);
+  cards.Add(221, "畅饮", Skill, Uncommon,
+            Self(1, {Gain(kVulnerableStatus, 1), Draw(3)}),
+            Self(1, {Gain(kVulnerableStatus, 1), Draw(4)}));
+  cards.Pending(222, "节律", Skill, Uncommon, kUnplayable, kUnplayable);
+  cards.Pending(223, "遗忘", Skill, Uncommon, 0, 0);
+  cards.Pending(224, "聚神", Power, Uncommon, 1, 1);
+  cards.Pending(225, "似曾相识", Power, Uncommon, 2, 1);
+  cards.Pending(226, "化神为盾", Power, Uncommon, 1, 1);
+  cards.Pending(227, "真假难辨", Power, Uncommon, 1, 1);
+
+  cards.Pending(301, "势如破竹", Attack, Rare, 2, 2);
+  cards.Pending(302, "一闪", Attack, Rare, 2, 2);
+  cards.Pending(303, "劈砍风暴", Attack, Rare, kXCost, kXCost);
+  cards.Pending(304, "聚神为力", Skill, Rare, 2, 1);
+  cards.Pending(305, "黎明", Skill, Rare, 2, 2);
+  cards.Pending(306, "灵光一现", Skill, Rare, 2, 2);
+  cards.Pending(307, "佳酿", Skill, Rare, 2, 1);
+  cards.Pending(308, "心流", Power, Rare, 2, 2);
+  cards.Pending(309, "目中无人", Power, Rare, 1, 1);
+  cards.Pending(310, "无我形态", Power, Rare, 3, 2);
+  cards.Pending(311, "渐入佳境", Power, Rare, 2, 1);
+  cards.Pending(312, "一醉方休", Power, Rare, 2, 2);
+  cards.Pending(601, "佯攻", Skill, Special, 1, 1);
+}
+
+}  // namespace cts::content::cards

@@ -10,6 +10,7 @@ option(CTS_BUILD_GAME
 include(CTest)
 
 add_subdirectory(Classes/Core)
+add_subdirectory(Classes/Content)
 
 if(BUILD_TESTING)
     add_subdirectory(tests/core)
@@ -58,6 +59,7 @@ target_include_directories(CocosTheSpire PRIVATE Classes)
 target_link_libraries(CocosTheSpire
     cocos2d
     cts_core
+    cts_content
 )
 set_target_properties(CocosTheSpire PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/CocosTheSpire"
