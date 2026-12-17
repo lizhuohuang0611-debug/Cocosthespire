@@ -60,6 +60,15 @@ bool runStatusTests();
 bool runStatusTurnTests();
 }  // namespace cts::test
 
+/***************************************************************************
+  函数名称：runContentPlanningTests
+  功    能：声明内容装配与敌人计划测试。
+  输入参数：无。
+  返 回 值：全部通过为 true。
+  说    明：保留旧测试。
+ ***************************************************************************/
+namespace cts::test { bool runContentPlanningTests(); }
+
 int main()
 {
     // P0.1：验证静态库是否正确链接。
@@ -106,6 +115,9 @@ int main()
                               : (p3_turn_passed && p3_turn_play_passed ? 0 : 1));
   const bool p4_status_passed = cts::test::runStatusTests();
   const bool p4_turn_passed = cts::test::runStatusTurnTests();
-  return p4_previous_exit != 0 ? p4_previous_exit
-                              : (p4_status_passed && p4_turn_passed ? 0 : 1);
+  // CTS_P48_TEST_ENTRY：独立运行本阶段测试。
+  const int p48_previous_exit = (p4_previous_exit != 0 ? p4_previous_exit
+                              : (p4_status_passed && p4_turn_passed ? 0 : 1));
+  const bool p48_passed = cts::test::runContentPlanningTests();
+  return p48_previous_exit != 0 ? p48_previous_exit : (p48_passed ? 0 : 1);
 }

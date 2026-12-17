@@ -94,3 +94,12 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/HookSystem.h
     ../Battle/Systems/HookSystem.cpp
 )
+
+# CTS_P48_CORE：P4.8 内容装配与敌人计划。
+target_sources(cts_core PRIVATE
+    Contracts/ContentProvider.h
+    ../Battle/Systems/ContentAssembly.h
+    ../Battle/Systems/ContentAssembly.cpp
+    ../Battle/Systems/EnemyPlanning.h
+    ../Battle/Systems/EnemyPlanning.cpp
+)

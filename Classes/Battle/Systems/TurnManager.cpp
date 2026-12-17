@@ -24,6 +24,7 @@
 #include "Model/CardPiles.h"
 #include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/HookSystem.h"
+#include "Battle/Systems/EnemyPlanning.h"
 
 namespace cts::battle {
 namespace {
@@ -522,6 +523,8 @@ class PrepareRoundAction final : public GameAction {
       context.scheduleFollowUp(std::make_unique<StartPlayerTurnAction>(
           player.player, config_));
     }
+    // CTS_P48_PLAN：所有席位准备完成后再规划本轮意图。
+    context.scheduleFollowUp(std::make_unique<RefreshEnemyPlansAction>(config_, DecisionReason::RoundPlanning));
     context.scheduleFollowUp(std::make_unique<OpenPlayerPhaseAction>());
     if (!first_) {
       state.phase = BattlePhase::NextRound;
@@ -567,6 +570,8 @@ class BeginBattleHooksAction final : public GameAction {
         BattleLifecycle::IsClosed(state)) {
       return Fault();
     }
+    // CTS_P48_SEED：独立于每席位洗牌的敌人决策流。
+    context.state().enemyDecisionRandom.seed(config_->enemyDecisionSeed ^ 0x454E454D59524E47ULL);
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::BattleStarted, std::nullopt));
     context.scheduleFollowUp(std::make_unique<PrepareRoundAction>(config_, true));
@@ -623,8 +628,13 @@ class PerformEnemyAttackAction final : public GameAction {
     if (target == state.players.end()) {
       return Fault();
     }
-    context.scheduleFollowUp(std::make_unique<StatusDamageAction>(
+    // CTS_P48_EXECUTE：正式策略走完整计划；保留 P3 固定攻击原型。
+    if (plan->policy) {
+      context.scheduleFollowUp(std::make_unique<ExecuteEnemyPlanAction>(enemy_, config_));
+    } else {
+      context.scheduleFollowUp(std::make_unique<StatusDamageAction>(
         enemy_, target->entity, plan->attack));
+    }
     context.scheduleFollowUp(
         std::make_unique<DecayTimedStatusesAction>(enemy_));
     return StepCompleted{};
@@ -1098,6 +1108,15 @@ PlayCardResult TurnManager::TryPlay(
     }
   }
 
+  // CTS_P48_REFRESH：完整出牌和 CardResolved 后、Ready 门槛前更新失效意图。
+  if (std::any_of(config_->enemies.begin(), config_->enemies.end(),
+                  [](const auto& entry) { return entry.policy != nullptr; })) {
+    const auto refresh = Run(executor_, std::make_unique<RefreshEnemyPlansAction>(
+        config_, DecisionReason::BoardChanged), TurnResult::Applied);
+    if (refresh == TurnResult::Defeat) return PlayCardResult::Defeat;
+    if (refresh == TurnResult::VictoryLocked) return PlayCardResult::VictoryLocked;
+    if (refresh != TurnResult::Applied) return PlayCardResult::InternalFault;
+  }
   const auto next = AdvanceIfReady();
   if (next == TurnResult::InternalFault) {
     return PlayCardResult::InternalFault;

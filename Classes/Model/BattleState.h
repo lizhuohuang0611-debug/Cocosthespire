@@ -2,6 +2,7 @@
 #define COCOSTHESPIRE_CLASSES_MODEL_BATTLE_STATE_H_
 
 #include <optional>
+#include <random>
 #include <vector>
 
 #include "Common/Ids.h"
@@ -38,7 +39,10 @@ namespace cts::battle
         // 返回 ID 匹配的敌人或 nullptr；指针的有效期限制与上面相同。
         EnemyState *findEnemy(EntityId id);
         const EnemyState *findEnemy(EntityId id) const;
-    };
+
+  // 房主独立敌人决策流，不使用任何玩家的 shuffleRandom。
+  std::mt19937_64 enemyDecisionRandom{};
+};
 
 } // namespace cts::battle
 
