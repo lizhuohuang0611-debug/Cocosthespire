@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：ChoiceSystem.h
   功    能：声明中途选择的候选项、请求生命周期、回应校验与选牌移动规则。
-  调用关系：未来 ActionExecutor 持有 ChoiceSession；选择行为调用规则层。
-  说    明：不负责暂停调度，不读取网络或 UI，不改变战斗阶段。
+  调用关系：ActionExecutor 持有 ChoiceSession；选择行为调用规则层。
+  说    明：调度由执行器负责；本规则层不读取网络或 UI，不改变阶段。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CHOICE_SYSTEM_H_
 #define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CHOICE_SYSTEM_H_
@@ -133,6 +133,15 @@ class ChoiceSession {
     说    明：不可重新打开；新战斗创建新的会话。
    ***************************************************************************/
   void Abort() noexcept;
+
+  /***************************************************************************
+    函数名称：hasPending
+    功    能：查询是否有等待请求。
+    输入参数：无。
+    返 回 值：有等待则 true。
+    说    明：不复制候选列表。
+   ***************************************************************************/
+  bool hasPending() const noexcept { return pending_.has_value(); }
 
  private:
   BattleId battle_;

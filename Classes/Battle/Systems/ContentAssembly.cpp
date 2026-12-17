@@ -66,7 +66,8 @@ bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
       rule.maxCount == 0 ? std::vector<EntityId>{}
                          : std::vector<EntityId>{EntityId{2}};
   return !std::holds_alternative<ActionFault>(
-      RuntimeEffectSystem::Resolve(form.effects, EntityId{1}, targets, &registry));
+      RuntimeEffectSystem::Resolve(form.effects, EntityId{1}, targets, &registry,
+                                   std::nullopt, true));
 }
 }  // namespace
 

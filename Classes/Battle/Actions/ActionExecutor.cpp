@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：ActionExecutor.cpp
-  功    能：实现同步调度、正常取消及故障停止。
+  功    能：实现调度、选择挂起恢复、正常取消及故障停止。
   调用关系：出牌入口启动根链；执行器构造上下文并调用行为。
   说    明：取消只清理未执行步骤；已生效效果保留，故障仍为 Stopped。
  ***************************************************************************/
@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "Battle/Actions/ActionContext.h"
+#include "Model/BattleState.h"
 
 namespace cts::battle {
 
@@ -86,6 +87,9 @@ void ActionExecutor::Fail(ActionFaultCode code) noexcept {
   // 保存错误原因。清空所有持有行为的容器即释放对应对象，
   // 因此后续 runUntilBlocked() 不会继续执行原行为链。
   fault_ = code;
+  if (choices_) choices_->Abort();
+  resume_input_ = std::monostate{};
+  play_.reset();
   current_.reset();
   queue_.clear();
   plans_.clear();
@@ -96,7 +100,7 @@ void ActionExecutor::Fail(ActionFaultCode code) noexcept {
   函数名称：ActionExecutor::runUntilBlocked
   功    能：执行行为链。
   输入参数：无。
-  返 回 值：Idle 或 Stopped。
+  返 回 值：Idle、WaitingForChoice 或 Stopped。
   说    明：每步调用一次 advance，区别完成、取消与故障。
  ***************************************************************************/
 ExecutorState ActionExecutor::runUntilBlocked() {
@@ -107,13 +111,19 @@ ExecutorState ActionExecutor::runUntilBlocked() {
     return ExecutorState::Stopped;
   }
 
+  if (choices_ && choices_->hasPending()) {
+    return ExecutorState::WaitingForChoice;
+  }
   // 从这里开始禁止重入，直到本次推进函数返回。
   running_ = true;
   try {
     while (active_) {
       // 先展开一个满足前置条件的后续行为，再从 FIFO 取出。
-      PromoteNext();
-      current_ = queue_.popFront();
+      // 恢复时仍持有原行为，不从队列取走其兄弟步骤。
+      if (!current_) {
+        PromoteNext();
+        current_ = queue_.popFront();
+      }
       // 队列和后续计划都没有剩余工作，整条链才真正完成。
       if (!current_) {
         active_ = false;
@@ -130,12 +140,34 @@ ExecutorState ActionExecutor::runUntilBlocked() {
       std::vector<std::unique_ptr<GameAction>> follow_ups;
       // 上下文引用原始 BattleState 和本次局部列表，不复制状态。
       ActionContext context(state_, follow_ups);
-      const ResumeInput input{std::monostate{}};
+      const ResumeInput input = std::move(resume_input_);
+      resume_input_ = std::monostate{};
       // 多态调用：current_ 是 GameAction 指针，但实际运行具体子类。
       const StepResult result = current_->advance(context, input);
       if (const auto* fault = std::get_if<ActionFault>(&result)) {
         // 当前步骤失败时不提交它登记的后续行为。
         Fail(fault->code);
+        break;
+      }
+
+      if (const auto* wait = std::get_if<WaitForChoice>(&result)) {
+        // 等待步骤不能同时登记未提交的子计划，防止恢复时重复或丢失。
+        if (!follow_ups.empty()) {
+          Fail(ActionFaultCode::InvalidContinuation);
+          break;
+        }
+        if (!choices_) choices_.emplace(state_.stamp.battle);
+        const auto opened = choices_->Open(state_, wait->owner, wait->rule);
+        if (opened == ChoiceOpenResult::Opened) {
+          running_ = false;
+          return ExecutorState::WaitingForChoice;
+        }
+        if (opened == ChoiceOpenResult::Empty ||
+            opened == ChoiceOpenResult::Unavailable) {
+          resume_input_ = ChoiceSkipped{};
+          continue;
+        }
+        Fail(ActionFaultCode::InvalidContinuation);
         break;
       }
 
@@ -184,7 +216,7 @@ std::optional<ActionFaultCode> ActionExecutor::lastFault() const {
   说    明：不改变队列或战斗数据。
  ***************************************************************************/
 bool ActionExecutor::canBegin() const noexcept {
-  return !active_ && !running_ && !fault_;
+  return !active_ && !running_ && !fault_ && !play_;
 }
 
 /***************************************************************************
@@ -209,6 +241,42 @@ void ActionExecutor::stopForFault(ActionFaultCode code) {
   }
   if (!fault_) {
     Fail(code);
+  }
+}
+
+/***************************************************************************
+  函数名称：ActionExecutor::pendingChoice
+  功    能：查询会话。
+  输入参数：无。
+  返 回 值：等待请求副本。
+  说    明：不暴露内部可修改引用。
+ ***************************************************************************/
+std::optional<PendingChoice> ActionExecutor::pendingChoice() const {
+  return choices_ ? choices_->pending() : std::nullopt;
+}
+
+/***************************************************************************
+  函数名称：ActionExecutor::submitChoice
+  功    能：验证回应并保存一次恢复输入。
+  输入参数：battle/request/owner/values：可信入口提供。
+  返 回 值：校验结果。
+  说    明：非法回应不改变原行为和等待；成功后等待下一次推进。
+ ***************************************************************************/
+ChoiceReplyResult ActionExecutor::submitChoice(
+    BattleId battle, ChoiceRequestId request, PlayerId owner,
+    const std::vector<ChoiceOption>& values) {
+  if (running_ || fault_ || !choices_ || !current_ || !active_) {
+    return ChoiceReplyResult::NoPending;
+  }
+  try {
+    auto reply = choices_->Submit(state_, battle, request, owner, values);
+    if (reply.result == ChoiceReplyResult::Accepted) {
+      resume_input_ = std::move(*reply.selection);
+    }
+    return reply.result;
+  } catch (...) {
+    Fail(ActionFaultCode::StateInvariant);
+    return ChoiceReplyResult::InternalFault;
   }
 }
 

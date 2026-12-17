@@ -26,7 +26,8 @@ class RuntimeEffectSystem {
     函数名称：Resolve
     功    能：预检所有静态规格，创建尚未执行的行为。
     输入参数：effects：规格；actor：施放者；targets：已校验命令目标；
-              registry：可选可信内容库；hook：可选触发时机。
+              registry：可选可信内容库；hook：可选触发时机；
+              allow_choice：仅可信卡牌入口允许选牌配对。
     返 回 值：有序行为列表或 InvalidEffect。
     说    明：不求值自定义规则，不读取或修改战斗；没有内容库时拒绝自定义规则。
    ***************************************************************************/
@@ -34,7 +35,8 @@ class RuntimeEffectSystem {
       const std::vector<EffectSpec>& effects, EntityId actor,
       const std::vector<EntityId>& targets,
       const ContentRegistry* registry = nullptr,
-      std::optional<HookPoint> hook = std::nullopt);
+      std::optional<HookPoint> hook = std::nullopt,
+      bool allow_choice = false);
 };
 
 }  // namespace cts::battle

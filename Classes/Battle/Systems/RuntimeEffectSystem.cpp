@@ -13,6 +13,7 @@
 #include <variant>
 
 #include "Battle/Actions/ActionContext.h"
+#include "Battle/Actions/ChoiceActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
@@ -218,10 +219,31 @@ class CustomRuleAction final : public GameAction {
 EffectResolution RuntimeEffectSystem::Resolve(
     const std::vector<EffectSpec>& effects, EntityId actor,
     const std::vector<EntityId>& targets, const ContentRegistry* registry,
-    std::optional<HookPoint> hook) {
+    std::optional<HookPoint> hook, bool allow_choice) {
   std::vector<std::unique_ptr<GameAction>> actions;
-  for (const auto& effect : effects) {
+  for (std::size_t i = 0; i < effects.size(); ++i) {
+    const auto& effect = effects[i];
     if (const auto* primitive = std::get_if<PrimitiveEffectSpec>(&effect)) {
+      // P4.8C2 仅允许卡牌中紧邻的请求与移牌配对。
+      // 消费步骤由请求行为的子计划执行，避免跨选择泄露旧结果。
+      if (const auto* request = std::get_if<RequestChoiceSpec>(&primitive->effect)) {
+        if (!allow_choice || hook || primitive->targets != TargetBinding::Actor ||
+            request->rule.domain != TargetDomain::OwnHand ||
+            request->rule.minCount > request->rule.maxCount || i + 1 >= effects.size()) {
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        }
+        const auto* next = std::get_if<PrimitiveEffectSpec>(&effects[i + 1]);
+        const auto* move = next ? std::get_if<MoveChosenCardsSpec>(&next->effect) : nullptr;
+        if (!move || next->targets != TargetBinding::ChoiceTargets ||
+            (move->destination != CardZone::Discard &&
+             move->destination != CardZone::Exhaust)) {
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        }
+        actions.push_back(std::make_unique<RequestChoiceAction>(
+            actor, request->rule, move->destination));
+        ++i;
+        continue;
+      }
       if (hook && !SafeHookPrimitive(*primitive)) {
         return ActionFault{ActionFaultCode::InvalidEffect};
       }

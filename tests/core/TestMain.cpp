@@ -82,6 +82,8 @@ namespace cts::test { bool runRuntimeEffectTests(); }
  ***************************************************************************/
 namespace cts::test { bool runChoiceTests(); }
 
+namespace cts::test { bool runChoiceResumeTests(); }
+
 int main()
 {
     // P0.1：验证静态库是否正确链接。
@@ -118,7 +120,8 @@ int main()
     // 避免逻辑与运算的短路特性导致部分测试未执行。
     // CTS_P3_TEST_ENTRY：保留原有退出码，同时独立执行新增测试。
   const int p3_previous_exit = (smoke_passed && model_passed && queue_passed &&
-                   executor_passed && damage_passed
+                   executor_passed && damage_passed && card_foundation_passed &&
+                   play_card_passed && draw_passed && draw_play_passed
                ? 0
                : 1);
   const bool p3_turn_passed = cts::test::runTurnTests();
@@ -138,6 +141,7 @@ int main()
   // CTS_P48C1_TEST_ENTRY：保留旧结果并独立执行选择规则测试。
   const int p48c1_previous_exit = (p48b_previous_exit != 0 ? p48b_previous_exit : (p48b_passed ? 0 : 1));
   const bool p48c1_passed = cts::test::runChoiceTests();
+  const bool resume_passed = cts::test::runChoiceResumeTests();
   return p48c1_previous_exit != 0 ? p48c1_previous_exit
-                                  : (p48c1_passed ? 0 : 1);
+                                  : (p48c1_passed && resume_passed ? 0 : 1);
 }

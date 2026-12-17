@@ -64,3 +64,6 @@ target_sources(cts_core_tests PRIVATE
 target_sources(cts_core_tests PRIVATE
     ChoiceTests.cpp
 )
+
+# P4.8C2：真实选择恢复集成。
+target_sources(cts_core_tests PRIVATE ChoiceResumeTests.cpp)

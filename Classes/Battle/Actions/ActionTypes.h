@@ -9,14 +9,28 @@
 
 #include <variant>
 
+#include "Battle/Systems/ChoiceSystem.h"
+
 namespace cts::battle {
 
 /***************************************************************************
   类型名称：ResumeInput
   功    能：表示恢复输入。
-  说    明：当前同步子集只有空值；未来加入选择和信号。
+  说    明：空值表示首次执行；选择结果或跳过标记表示恢复。
  ***************************************************************************/
-using ResumeInput = std::variant<std::monostate>;
+// 空候选或数量不足时，由执行器传入跳过标记，不伪造合法回应。
+struct ChoiceSkipped {};
+using ResumeInput = std::variant<std::monostate, ChoiceSelection, ChoiceSkipped>;
+
+/***************************************************************************
+  类型名称：WaitForChoice
+  功    能：请求执行器依据最新状态建立选择会话。
+  说    明：当前对象及计划栈保持原样；请求 ID 由 ChoiceSession 分配。
+ ***************************************************************************/
+struct WaitForChoice {
+  PlayerId owner{};
+  TargetRule rule{};
+};
 
 /***************************************************************************
   类型名称：StepCompleted
@@ -58,14 +72,14 @@ struct ActionFault {
   功    能：统一保存行为结果。
   说    明：variant 每次只保存一种结果；新增正常取消分支。
  ***************************************************************************/
-using StepResult = std::variant<StepCompleted, ActionFault, StepCancelChain>;
+using StepResult = std::variant<StepCompleted, ActionFault, StepCancelChain, WaitForChoice>;
 
 /***************************************************************************
   类型名称：ExecutorState
   功    能：表示推进函数返回时的执行状态。
-  说    明：Idle 表示链已结束（包括正常取消）；Stopped 表示内部故障。
+  说    明：Idle 表示链结束；WaitingForChoice 表示挂起；Stopped 表示故障。
  ***************************************************************************/
-enum class ExecutorState { Idle, Stopped };
+enum class ExecutorState { Idle, Stopped, WaitingForChoice };
 
 }  // namespace cts::battle
 

@@ -1069,45 +1069,47 @@ PlayCardResult TurnManager::TryPlay(
     StopFault(executor_);
     return PlayCardResult::InternalFault;
   }
-  const auto result = PlayCardSystem::TryPlay(executor_, player, card,
-                                              *definition, targets, config_->registry) /* CTS_P48B_TURN */;
-  if (result != PlayCardResult::Resolved &&
-      result != PlayCardResult::ActorDied) {
+  std::unique_ptr<GameAction> after_finish;
+  const auto actor = owner->entity;
+  const bool has_hook = std::any_of(
+      config_->hooks.begin(), config_->hooks.end(), [&](const auto& entry) {
+        return entry.owner == actor && entry.hook.point == HookPoint::CardResolved;
+      });
+  if (has_hook) {
+    after_finish = std::make_unique<HookDispatchAction>(
+        Hooks(config_), HookPoint::CardResolved, actor);
+  }
+  return AfterPlay(PlayCardSystem::TryPlay(executor_, player, card, *definition,
+                                         targets, config_->registry,
+                                         std::move(after_finish)));
+}
+
+/***************************************************************************
+  函数名称：TurnManager::ResumePlay
+  功    能：通过原出牌入口恢复并处理结算后的门槛。
+  输入参数：battle/request/owner/values。
+  返 回 值：回应和出牌状态。
+  说    明：等待或拒绝不触发意图刷新。
+ ***************************************************************************/
+PlayResumeResult TurnManager::ResumePlay(
+    BattleId battle, ChoiceRequestId request, PlayerId owner,
+    const std::vector<ChoiceOption>& values) {
+  auto result = PlayCardSystem::Resume(executor_, battle, request, owner, values);
+  if (result.play) result.play = AfterPlay(*result.play);
+  return result;
+}
+
+/***************************************************************************
+  函数名称：TurnManager::AfterPlay
+  功    能：只在原出牌根链完成后刷新意图及检查 Ready。
+  输入参数：result：实际出牌结果。
+  返 回 值：最终出牌结果。
+  说    明：等待不进入稳定点检查；CardResolved 已在根链尾部。
+ ***************************************************************************/
+PlayCardResult TurnManager::AfterPlay(PlayCardResult result) {
+  if (result != PlayCardResult::Resolved && result != PlayCardResult::ActorDied) {
     return result;
   }
-  // 施放者烧血死亡也可能使存活队友全部 Ready，必须立即检查。
-  // P1 整条出牌链及最终移牌已完成。当前同步原型用同一命令中的
-  // 第二条根链运行 CardResolved；未来将钩子移入 P1 根链尾部，
-  // 以共享等待恢复、步数预算和事件发布边界。
-  if (result == PlayCardResult::Resolved) {
-    const auto* resolved_owner = executor_.state().findPlayer(player);
-    if (!resolved_owner || !resolved_owner->isAlive()) {
-      StopFault(executor_);
-      return PlayCardResult::InternalFault;
-    }
-    const bool has_hook = std::any_of(
-        config_->hooks.begin(), config_->hooks.end(), [&](const auto& entry) {
-          return entry.owner == resolved_owner->entity &&
-                 entry.hook.point == HookPoint::CardResolved;
-        });
-    if (has_hook) {
-      const auto hook_result = Run(
-          executor_, std::make_unique<HookDispatchAction>(
-                         Hooks(config_), HookPoint::CardResolved,
-                         resolved_owner->entity),
-          TurnResult::Applied);
-      if (hook_result == TurnResult::Defeat) {
-        return PlayCardResult::Defeat;
-      }
-      if (hook_result == TurnResult::VictoryLocked) {
-        return PlayCardResult::VictoryLocked;
-      }
-      if (hook_result != TurnResult::Applied) {
-        return PlayCardResult::InternalFault;
-      }
-    }
-  }
-
   // CTS_P48_REFRESH：完整出牌和 CardResolved 后、Ready 门槛前更新失效意图。
   if (std::any_of(config_->enemies.begin(), config_->enemies.end(),
                   [](const auto& entry) { return entry.policy != nullptr; })) {

@@ -115,3 +115,9 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/ChoiceSystem.h
     ../Battle/Systems/ChoiceSystem.cpp
 )
+
+# P4.8C2：选牌等待及移动行为。
+target_sources(cts_core PRIVATE
+    ../Battle/Actions/ChoiceActions.h
+    ../Battle/Actions/ChoiceActions.cpp
+)
