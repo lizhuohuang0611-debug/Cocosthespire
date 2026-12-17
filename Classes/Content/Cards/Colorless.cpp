@@ -1,0 +1,78 @@
+#include "Content/Cards/Definitions.h"
+#include "Model/CardPiles.h"
+
+namespace cts::content::cards {
+
+void Colorless(Pool cards) {
+  // 沿用文档 Cxxx 编号；移除和暂停的 24 项不进目录。
+  cards.Pending(1, "黑暗镣铐", Skill, Uncommon, 0, 0);
+  cards.Pending(2, "发现", Skill, Uncommon, 1, 1);
+  cards.Pending(3, "闪亮登场", Attack, Uncommon, 0, 0);
+  cards.Add(4, "妙计", Skill, Uncommon,
+            Self(0, {Block(4), Draw(1)}), Self(0, {Block(7), Draw(1)}));
+  cards.Add(5, "亮剑", Attack, Uncommon,
+            Enemy(0, {Hit(5), Draw(1)}), Enemy(0, {Hit(8), Draw(1)}));
+  cards.Add(6, "急躁", Skill, Uncommon,
+            Self(0, {Dynamic(Rule::DrawWithoutAttack, {2})}),
+            Self(0, {Dynamic(Rule::DrawWithoutAttack, {3})}));
+  cards.Pending(7, "花样百出", Skill, Uncommon, 0, 0);
+  cards.Pending(8, "心灵震慑", Attack, Uncommon, 1, 0);
+  cards.Pending(9, "应急按钮", Skill, Uncommon, 0, 0);
+  cards.Pending(10, "净化", Skill, Uncommon, 0, 0);
+  cards.Pending(16, "神气制胜", Power, Uncommon, 0, 0);
+  cards.Pending(17, "炸弹", Skill, Uncommon, 2, 2);
+  cards.Pending(18, "深谋远虑", Skill, Uncommon, 0, 0);
+  cards.BaseOnly(20, "致盲", Skill, Uncommon, Enemy(0, {Give(battle::kWeakStatus, 2)}), 0);
+  cards.Pending(21, "深呼吸", Skill, Uncommon, 0, 0);
+  cards.Pending(22, "开悟", Skill, Uncommon, 0, 0);
+  cards.Pending(23, "预谋", Skill, Uncommon, 0, 0);
+  cards.Add(24, "优秀直觉", Skill, Uncommon, Self(0, {Block(6)}), Self(0, {Block(9)}));
+  cards.Pending(25, "疯狂", Skill, Uncommon, 1, 0);
+  cards.Add(27, "迅捷打击", Attack, Uncommon, Enemy(0, {Hit(7)}), Enemy(0, {Hit(10)}));
+  cards.BaseOnly(28, "绊倒", Skill, Uncommon, Enemy(0, {Give(battle::kVulnerableStatus, 2)}), 0);
+  cards.Pending(36, "自动化", Power, Uncommon, 1, 0);
+  cards.Pending(38, "均衡", Skill, Uncommon, 2, 2);
+  cards.Pending(39, "勒紧", Power, Uncommon, 1, 1);
+  cards.Pending(40, "拳斗", Attack, Uncommon, 1, 1);
+  cards.Pending(41, "万向斩", Attack, Uncommon, 0, 0);
+  cards.Pending(43, "生产制造", Skill, Uncommon, 0, 0);
+  cards.Pending(44, "延伸", Skill, Uncommon, 0, 0);
+  cards.Pending(45, "非凡技艺", Power, Uncommon, 1, 1);
+  cards.Pending(46, "心神不宁", Skill, Uncommon, 0, 0);
+  cards.Pending(47, "箭雨", Attack, Uncommon, 1, 1);
+  cards.Pending(48, "探寻打击", Attack, Uncommon, 1, 1);
+  cards.Pending(49, "震荡波", Skill, Uncommon, 2, 2);
+  cards.Pending(50, "计策", Power, Uncommon, 1, 0);
+  cards.Pending(51, "无休手斧", Attack, Uncommon, 1, 1);
+  cards.Add(52, "究极防御", Skill, Uncommon, Self(1, {Block(11)}), Self(1, {Block(15)}));
+  cards.Add(53, "究极打击", Attack, Uncommon, Enemy(1, {Hit(14)}), Enemy(1, {Hit(20)}));
+  cards.Pending(54, "连射", Attack, Uncommon, kXCost, kXCost);
+
+  cards.Add(12, "战略大师", Skill, Rare,
+            Exhaust(Self(0, {Draw(3)})), Exhaust(Self(0, {Draw(4)})));
+  cards.Pending(13, "乱战", Power, Rare, 2, 1);
+  cards.Pending(14, "秘密技法", Skill, Rare, 0, 0);
+  cards.Pending(15, "秘密武器", Skill, Rare, 0, 0);
+  cards.Pending(31, "磁力", Power, Rare, 2, 1);
+  cards.Pending(33, "残虐天性", Power, Rare, 0, 0);
+  cards.Pending(35, "暴力", Skill, Rare, 0, 0);
+  cards.Pending(55, "炼制药水", Skill, Rare, 1, 0);
+  cards.Pending(56, "天选", Skill, Rare, 1, 1);
+  cards.Pending(58, "流星锤", Attack, Rare, 0, 0);
+  cards.Pending(59, "劫难", Power, Rare, 3, 2);
+  cards.Pending(60, "熵", Power, Rare, 1, 1);
+  cards.Pending(61, "永恒铠甲", Power, Rare, 3, 3);
+  cards.Pending(62, "金斧", Attack, Rare, 1, 1);
+  cards.Pending(63, "未掘宝石", Skill, Rare, 1, 1);
+  cards.Pending(64, "大奖", Attack, Rare, 3, 3);
+  cards.Pending(65, "怀旧", Power, Rare, 1, 0);
+  cards.Add(66, "撕碎", Attack, Rare,
+            Enemy(1, {Dynamic(Rule::DebuffDamage, {10, 5})}),
+            Enemy(1, {Dynamic(Rule::DebuffDamage, {12, 8})}));
+  cards.Pending(67, "滚石", Power, Rare, 3, 3);
+  // DrawSystem 在满手时先停止，不会为多余的请求洗牌。
+  const auto fill = Exhaust(Self(1, {Draw(battle::CardPiles::kMaxHandSize)}));
+  cards.Add(68, "潦草急就", Skill, Rare, fill, Retain(fill));
+}
+
+}  // namespace cts::content::cards
