@@ -59,3 +59,11 @@ target_sources(cts_core_tests PRIVATE
 target_sources(cts_core_tests PRIVATE
     RuntimeEffectTests.cpp
 )
+
+# CTS_P48C1_TESTS：选择请求规则与测试。
+target_sources(cts_core_tests PRIVATE
+    ChoiceTests.cpp
+)
+
+# P4.8C2：真实选择恢复集成。
+target_sources(cts_core_tests PRIVATE ChoiceResumeTests.cpp)

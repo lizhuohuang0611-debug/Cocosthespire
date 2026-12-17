@@ -102,7 +102,8 @@ PlayCardResult CheckTargets(const BattleState& state, const TargetRule& rule,
  ***************************************************************************/
 PlayCardResult PlayCardSystem::TryPlay(
     ActionExecutor& executor, PlayerId player_id, CardInstanceId card,
-    const CardDefinition& definition, const std::vector<EntityId>& targets, const ContentRegistry* registry) {
+    const CardDefinition& definition, const std::vector<EntityId>& targets, const ContentRegistry* registry,
+    std::unique_ptr<GameAction> after_finish) {
   if (executor.lastFault()) {
     return PlayCardResult::InternalFault;
   }
@@ -172,7 +173,8 @@ PlayCardResult PlayCardSystem::TryPlay(
   }
 
   // 在扣费前构造完整效果列表，避免后一个非法效果导致半张牌生效。
-  auto resolution = RuntimeEffectSystem::Resolve(form.effects, player->entity, targets, registry) /* CTS_P48B_PLAY_SOURCE */;
+  auto resolution = RuntimeEffectSystem::Resolve(form.effects, player->entity, targets, registry,
+                                                 std::nullopt, true);
   auto* effects = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
       &resolution);
   if (!effects) {
@@ -181,10 +183,30 @@ PlayCardResult PlayCardSystem::TryPlay(
   const auto destination = form.exhaustOnPlay ? CardZone::Exhaust
                                               : CardZone::Discard;
   executor.begin(std::make_unique<PlayCardAction>(
-      player_id, card, form.energyCost, destination, std::move(*effects)));
-  if (executor.runUntilBlocked() == ExecutorState::Stopped) {
-    return PlayCardResult::InternalFault;
-  }
+      player_id, card, form.energyCost, destination, std::move(*effects),
+      std::move(after_finish)));
+  executor.play_ = ActionExecutor::PlayContinuation{player_id, card, destination};
+  return Finish(executor);
+}
+
+/***************************************************************************
+  函数名称：PlayCardSystem::Finish
+  功    能：推进并在链最终完成时处理死亡或胜利收尾。
+  输入参数：executor：原执行器。
+  返 回 值：出牌结果（可能等待）。
+  说    明：暂停时保留收尾元数据；完成时取出并清除。
+ ***************************************************************************/
+PlayCardResult PlayCardSystem::Finish(ActionExecutor& executor) {
+  const auto execution = executor.runUntilBlocked();
+  if (execution == ExecutorState::Stopped) return PlayCardResult::InternalFault;
+  if (execution == ExecutorState::WaitingForChoice) return PlayCardResult::WaitingForChoice;
+  if (!executor.play_) return PlayCardResult::InternalFault;
+  const auto saved = *executor.play_;
+  executor.play_.reset();
+  const auto player_id = saved.player;
+  const auto card = saved.card;
+  const auto destination = saved.destination;
+  auto& state = executor.state();
 
   // 重新按 ID 查找，避免使用跨行为保存的容器元素地址。
   if (state.phase == BattlePhase::Defeat) {
@@ -206,6 +228,22 @@ PlayCardResult PlayCardSystem::TryPlay(
     return PlayCardResult::ActorDied;
   }
   return PlayCardResult::Resolved;
+}
+
+/***************************************************************************
+  函数名称：PlayCardSystem::Resume
+  功    能：接受匹配选择并推进出牌。
+  输入参数：executor、battle、request、owner、values。
+  返 回 值：校验与出牌结果。
+  说    明：拒绝时保留等待，合法时完成或继续等待。
+ ***************************************************************************/
+PlayResumeResult PlayCardSystem::Resume(
+    ActionExecutor& executor, BattleId battle, ChoiceRequestId request,
+    PlayerId owner, const std::vector<ChoiceOption>& values) {
+  if (!executor.play_) return {ChoiceReplyResult::NoPending, std::nullopt};
+  const auto reply = executor.submitChoice(battle, request, owner, values);
+  if (reply != ChoiceReplyResult::Accepted) return {reply, std::nullopt};
+  return {reply, Finish(executor)};
 }
 
 }  // namespace cts::battle

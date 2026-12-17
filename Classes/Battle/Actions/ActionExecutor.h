@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：ActionExecutor.h
-  功    能：声明行为调度器、计划栈与入口查询。
+  功    能：声明行为调度器、计划栈、选择挂起与恢复入口。
   调用关系：核心入口提交根行为；执行器调用 GameAction::advance。
-  说    明：P1 新增正常取消语义及安全入口查询；原有接口保留。
+  说    明：保留正常取消语义；等待期间同一根链及当前行为继续存活。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_ACTIONS_ACTION_EXECUTOR_H_
 #define COCOSTHESPIRE_CLASSES_BATTLE_ACTIONS_ACTION_EXECUTOR_H_
@@ -51,12 +51,32 @@ class ActionExecutor {
 
   /***************************************************************************
     函数名称：runUntilBlocked
-    功    能：推进整条同步链。
+    功    能：推进至整条链结束、等待选择或故障。
     输入参数：无。
-    返 回 值：Idle 或 Stopped。
+    返 回 值：Idle、WaitingForChoice 或 Stopped。
     说    明：不允许重入；正常取消返回 Idle。
    ***************************************************************************/
   ExecutorState runUntilBlocked();
+
+  /***************************************************************************
+  函数名称：pendingChoice
+  功    能：读取等待请求副本。
+  输入参数：无。
+  返 回 值：可选请求。
+  说    明：不改变会话。
+ ***************************************************************************/
+  std::optional<PendingChoice> pendingChoice() const;
+
+  /***************************************************************************
+  函数名称：submitChoice
+  功    能：验证并消费一次回应，登记恢复输入。
+  输入参数：battle/request/owner/values：已认证回应。
+  返 回 值：回应结果。
+  说    明：不立即推进；调用方须继续 runUntilBlocked。
+ ***************************************************************************/
+  ChoiceReplyResult submitChoice(BattleId battle, ChoiceRequestId request,
+                                 PlayerId owner,
+                                 const std::vector<ChoiceOption>& values);
 
   /***************************************************************************
     函数名称：lastFault
@@ -95,6 +115,22 @@ class ActionExecutor {
   void stopForFault(ActionFaultCode code);
 
  private:
+  // 出牌完成所需的值数据；只有 PlayCardSystem 读写。
+  friend class PlayCardSystem;
+  /***************************************************************************
+    类型名称：PlayContinuation
+    功    能：保存原出牌收尾所需的值数据。
+    说    明：等待期间不依赖 TryPlay 的栈变量。
+   ***************************************************************************/
+  struct PlayContinuation {
+    PlayerId player;
+    CardInstanceId card;
+    CardZone destination;
+  };
+  std::optional<PlayContinuation> play_;
+  // 会话跟随执行器整场存活；不在每次 begin 时重新编号。
+  std::optional<ChoiceSession> choices_;
+  ResumeInput resume_input_{std::monostate{}};
   /***************************************************************************
     类型名称：FollowUpPlan
     功    能：保存同一父步骤登记的兄弟行为。

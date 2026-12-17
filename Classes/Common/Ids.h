@@ -61,6 +61,12 @@ namespace cts::battle
     {
     };
 
+/***************************************************************************
+  类型名称：ChoiceRequestId
+  功    能：标识本场唯一的中途选择请求。
+  说    明：由房主 Core 单调分配，跨场配合 BattleId 使用。
+ ***************************************************************************/
+enum class ChoiceRequestId : std::uint64_t {};
 } // namespace cts::battle
 
 #endif // COCOSTHESPIRE_CLASSES_COMMON_IDS_H_
