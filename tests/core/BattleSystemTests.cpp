@@ -339,8 +339,9 @@ bool runBattleSystemTests() {
     passed = check(IsRejected(core.submit(kA, Envelope(stamp, kA, 7, 7, CancelEndTurnCommand{})),
                              CommandError::WrongRound, 8, true),
                    "P5: old round cancel cannot affect next round") && passed;
-    passed = check(core.snapshot().lastEvent == 0 && r2.frame->events.empty(),
-                   "P5A: no fabricated events before dispatcher integration") && passed;
+    passed = check(r2.frame && !r2.frame->events.empty() &&
+                       core.snapshot().lastEvent == r2.frame->events.back().sequence,
+                   "P5B: round frame publishes actual events") && passed;
   }
   {
     TestRegistry registry;

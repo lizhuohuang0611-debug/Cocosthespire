@@ -109,6 +109,7 @@ StepResult PlayCardAction::advance(ActionContext& context,
     return ActionFault{ActionFaultCode::StateInvariant};
   }
   player->energy -= cost_;
+  state.events.RecordCardPlayed(state, player_, card_, cost_);
   return StepCompleted{};
 }
 

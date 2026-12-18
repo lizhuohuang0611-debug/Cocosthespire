@@ -241,7 +241,10 @@ EnemyIntent MakeIntent(const EnemyPlan& plan, std::vector<EntityId> targets) {
 bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& policy,
                 DecisionReason reason) {
   if (!enemy.isAlive()) {
-    enemy.intent.reset();
+    if (enemy.intent) {
+      enemy.intent.reset();
+      state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
+    }
     enemy.plannedMove.reset();
     return true;
   }
@@ -262,9 +265,11 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
     auto plan = policy.plan(MakeView(state, enemy, reason), random);
     if (!ValidPlan(state, plan)) return false;
     auto intent = MakeIntent(plan, ChooseTargets(state, plan, random));
+    const bool changed = !SameIntent(enemy.intent, std::optional<EnemyIntent>{intent});
     enemy.plannedMove = std::move(plan);
     enemy.intent = std::move(intent);
     state.enemyDecisionRandom = engine;
+    if (changed) state.events.Record(EnemyIntentChangedEvent{enemy.entity, enemy.intent});
   } catch (...) {
     return false;
   }
@@ -314,7 +319,10 @@ bool EnemyPlanning::Refresh(BattleState& state, const TurnConfig& config,
     const auto* binding = FindConfig(config, enemy.entity);
     if (!binding) return false;
     if (!enemy.isAlive()) {
-      enemy.intent.reset();
+      if (enemy.intent) {
+        enemy.intent.reset();
+        state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
+      }
       enemy.plannedMove.reset();
     } else if (binding->policy && !RefreshOne(state, enemy, *binding->policy, reason)) {
       return false;
@@ -364,7 +372,10 @@ StepResult ExecuteEnemyPlanAction::advance(ActionContext& context,
     return ActionFault{ActionFaultCode::StateInvariant};
   }
   if (!enemy->isAlive()) {
-    enemy->intent.reset();
+    if (enemy->intent) {
+      enemy->intent.reset();
+      state.events.Record(EnemyIntentChangedEvent{enemy->entity, std::nullopt});
+    }
     enemy->plannedMove.reset();
     return StepCompleted{};
   }

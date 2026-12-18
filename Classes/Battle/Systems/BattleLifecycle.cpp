@@ -56,6 +56,10 @@ bool BattleLifecycle::IsClosed(const BattleState& state) {
 StepResult BattleLifecycle::AfterDamage(BattleState& state,
                                         const DamageRequest& request,
                                         const DamageResult& result) {
+  if (!result.skipped) {
+    state.events.Record(DamageAppliedEvent{request.source, request.target,
+        request.kind, result.block_absorbed, result.hp_lost});
+  }
   if (!result.target_died) {
     return StepCompleted{};
   }
@@ -64,11 +68,25 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
   bool actor_died = false;
   for (auto& player : state.players) {
     if (player.entity == request.target) {
+      const bool was_ready = player.ready;
       ClearDeadPlayer(state, player);
+      state.events.Record(PlayerDiedEvent{player.player});
+      if (!was_ready) state.events.Record(ReadyChangedEvent{player.player, true});
       actor_died = request.kind == DamageKind::HpCost &&
                    request.source == request.target;
       break;
     }
+  }
+
+  for (auto& enemy : state.enemies) {
+    if (enemy.entity != request.target) continue;
+    state.events.Record(EnemyDiedEvent{enemy.entity});
+    if (enemy.intent) {
+      enemy.intent.reset();
+      state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
+    }
+    enemy.plannedMove.reset();
+    break;
   }
 
   // 初始化应保证至少一名玩家与一名敌人；空容器不能被当成全灭。
@@ -77,12 +95,15 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
       std::none_of(state.players.begin(), state.players.end(), alive)) {
     state.phase = BattlePhase::Defeat;
     state.outcome = BattleOutcome::Defeat;
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+    state.events.Record(BattleEndedEvent{BattleOutcome::Defeat});
     return StepCancelChain{};
   }
   if (!state.players.empty() && !state.enemies.empty() &&
       std::any_of(state.players.begin(), state.players.end(), alive) &&
       std::none_of(state.enemies.begin(), state.enemies.end(), alive)) {
     state.phase = BattlePhase::VictorySettlement;
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
     return StepCancelChain{};
   }
 

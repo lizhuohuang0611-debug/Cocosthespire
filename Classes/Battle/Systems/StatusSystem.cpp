@@ -193,10 +193,12 @@ StatusResult StatusSystem::Apply(BattleState& state,
       entry.stacks += stacks;
       entry.remainingTurns = Duration(type, entry.stacks);
       entry.source = source;
+      state.events.Record(StatusChangedEvent{target, type, entry.stacks});
       return StatusResult::Changed;
     }
   }
   records.push_back({type, stacks, Duration(type, stacks), source});
+  state.events.Record(StatusChangedEvent{target, type, stacks});
   return StatusResult::Changed;
 }
 
@@ -222,11 +224,13 @@ StatusResult StatusSystem::Decay(BattleState& state, EntityId target,
   }
   for (auto it = records.begin(); it != records.end(); ++it) {
     if (it->type == type) {
-      if (--it->stacks == 0) {
+      const auto remaining = --it->stacks;
+      if (remaining == 0) {
         records.erase(it);
       } else {
-        it->remainingTurns = Duration(type, it->stacks);
+        it->remainingTurns = Duration(type, remaining);
       }
+      state.events.Record(StatusChangedEvent{target, type, remaining});
       return StatusResult::Changed;
     }
   }

@@ -181,6 +181,8 @@ ShuffleResult DrawSystem::Reshuffle(BattleState& state, PlayerId player) {
   // 不逐张移牌，因此不会因前几张合法、后一张非法而留下半套洗牌。
   owner->piles.draw.swap(owner->piles.discard);
   Shuffle(owner->piles.draw, owner->shuffleRandom);
+  state.events.Record(PileReshuffledEvent{player,
+      static_cast<std::uint32_t>(owner->piles.draw.size())});
   return ShuffleResult::Shuffled;
 }
 

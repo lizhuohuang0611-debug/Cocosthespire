@@ -128,3 +128,13 @@ target_sources(cts_core PRIVATE
     Contracts/BattleSystem.h
     ../Battle/Systems/BattleSystem.cpp
 )
+
+# P5B：真实事件收集和本地客户端。
+target_sources(cts_core PRIVATE
+    ../Battle/Systems/BattleEventDispatcher.h
+    ../Battle/Systems/BattleEventDispatcher.cpp
+    Contracts/LocalBattleClient.h
+    ../Battle/Systems/LocalBattleClient.cpp
+    Contracts/GameState.h
+    ../Model/GameState.cpp
+)

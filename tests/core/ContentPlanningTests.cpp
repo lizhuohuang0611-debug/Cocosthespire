@@ -320,8 +320,9 @@ bool runContentPlanningTests() {
     if (!config) return false;
     a.enemyDecisionRandom.seed(100);
     b.enemyDecisionRandom.seed(100);
-    b.players[0].shuffleRandom();
-    b.players[0].shuffleRandom();
+    // 有意推进 B 的洗牌随机流两次，只验证随机流隔离，不使用采样值。
+    static_cast<void>(b.players[0].shuffleRandom());
+    static_cast<void>(b.players[0].shuffleRandom());
     const auto shuffle = a.players[0].shuffleRandom;
     passed = check(EnemyPlanning::Refresh(a, *config, DecisionReason::RoundPlanning) &&
                        EnemyPlanning::Refresh(b, *config, DecisionReason::RoundPlanning) &&

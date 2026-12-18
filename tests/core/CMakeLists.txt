@@ -70,3 +70,6 @@ target_sources(cts_core_tests PRIVATE ChoiceResumeTests.cpp)
 
 # P5A：通过公开接口进行真实房主集成测试。
 target_sources(cts_core_tests PRIVATE BattleSystemTests.cpp)
+
+# P5B：实际事件与客户端回归。
+target_sources(cts_core_tests PRIVATE BattleEventTests.cpp BattleClientTests.cpp EventTestRegistry.h)

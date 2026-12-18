@@ -317,7 +317,7 @@ ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
     return ChoiceMoveResult::Moved;
   }
   // 当前 Core 状态是值模型。复制后调用已有受检移动，避免后项失败
-  // 留下半批结果；不发布事件，不复制回其他玩家或随机数状态。
+  // 留下半批结果；成功后提交牌区与事件缓冲，不复制其他玩家或随机数状态。
   BattleState staged = state;
   for (const auto& value : seen) {
     if (CardPileSystem::Move(staged, selection.owner,
@@ -332,6 +332,8 @@ ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
   }
   using std::swap;
   swap(player->piles, staged_player->piles);
+  // 仅在整批移牌验证成功后提交同一批值事件；原待发事件也随副本保留。
+  swap(state.events, staged.events);
   return ChoiceMoveResult::Moved;
 }
 

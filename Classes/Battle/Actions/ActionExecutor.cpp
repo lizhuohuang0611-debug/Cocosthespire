@@ -87,6 +87,7 @@ void ActionExecutor::Fail(ActionFaultCode code) noexcept {
   // 保存错误原因。清空所有持有行为的容器即释放对应对象，
   // 因此后续 runUntilBlocked() 不会继续执行原行为链。
   fault_ = code;
+  state_.events.Discard();
   if (choices_) choices_->Abort();
   resume_input_ = std::monostate{};
   play_.reset();
@@ -159,6 +160,9 @@ ExecutorState ActionExecutor::runUntilBlocked() {
         if (!choices_) choices_.emplace(state_.stamp.battle);
         const auto opened = choices_->Open(state_, wait->owner, wait->rule);
         if (opened == ChoiceOpenResult::Opened) {
+          const auto pending = choices_->pending();
+          state_.events.Record(ChoiceRequestedEvent{ChoiceView{pending->request,
+              pending->owner, pending->rule, pending->options}});
           running_ = false;
           return ExecutorState::WaitingForChoice;
         }
