@@ -86,6 +86,11 @@ namespace cts::test { bool runChoiceResumeTests(); }
 
 namespace cts::test { bool runBattleSystemTests(); }
 
+namespace cts::test {
+  bool runBattleEventTests();
+  bool runBattleClientTests();
+}
+
 int main()
 {
     // P0.1：验证静态库是否正确链接。
@@ -145,6 +150,8 @@ int main()
   const bool p48c1_passed = cts::test::runChoiceTests();
   const bool resume_passed = cts::test::runChoiceResumeTests();
   const bool p5_passed = cts::test::runBattleSystemTests();
+  const bool event_passed = cts::test::runBattleEventTests();
+  const bool client_passed = cts::test::runBattleClientTests();
   return p48c1_previous_exit != 0 ? p48c1_previous_exit
-                                  : (p48c1_passed && resume_passed && p5_passed ? 0 : 1);
+      : (p48c1_passed && resume_passed && p5_passed && event_passed && client_passed ? 0 : 1);
 }

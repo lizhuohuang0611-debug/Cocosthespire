@@ -133,6 +133,7 @@ namespace cts::battle
     // 若 push_back 分配失败，来源仍未改变。实例 ID 的删除不抛异常。
     destination->push_back(card);
     source->erase(position);
+    state.events.RecordCardMove(state, owner, card, from, to);
     return CardMoveResult::Moved;
   }
 

@@ -2,7 +2,7 @@
   文件名称：BattleSystem.cpp
   功    能：装配战斗、受理命令、发布快照并维护命令生命周期。
   调用关系：房主统一入口；复用 ContentAssembly、TurnManager、ActionExecutor。
-  说    明：P5A 不产生逐行为事件；P5B 接入真实事件生产者，禁止差分伪造。
+  说    明：P5B 从真实行为生效点收集事件，在公开边界统一编号发布。
  ***************************************************************************/
 #include "Core/Contracts/BattleSystem.h"
 
@@ -115,7 +115,7 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
   result.stamp = state.stamp;
   result.phase = state.phase;
   result.outcome = state.outcome;
-  result.lastEvent = 0;  // P5B 开始使用真实事件序号。
+  result.lastEvent = state.events.lastPublished();
   for (const auto& player : state.players) {
     PlayerView view{};
     view.player = player.player;
@@ -189,10 +189,13 @@ class FinishVictoryAction final : public GameAction {
         player.block = 0;
         player.energy = 0;
         player.statuses.clear();
+        state.events.Record(PlayerRevivedEvent{player.player, player.hp, player.maxHp});
       }
     }
     state.phase = BattlePhase::Victory;
     state.outcome = BattleOutcome::Victory;
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+    state.events.Record(BattleEndedEvent{BattleOutcome::Victory});
     return StepCompleted{};
   }
  private:
@@ -345,7 +348,7 @@ struct BattleSystem::Session {
     函数名称：Publish
     功    能：生成新版本及快照，返回本次更新帧。
     输入参数：无。
-    返 回 值：新帧（暂不含逐行为事件）。
+    返 回 值：新帧（包含本批真实生效事件）。
     说    明：拒绝和重传不得调用；先构造值数据，再提交公开版本。
    ***************************************************************************/
   BattleFrame Publish() {
@@ -354,9 +357,14 @@ struct BattleSystem::Session {
     }
     auto next = MakeSnapshot(state, cards, executor.pendingChoice());
     ++next.stamp.version;
+    auto events = state.events.BuildBatch(next.stamp);
+    if (!events.empty()) next.lastEvent = events.back().sequence;
+    // 所有可分配内存的复制均在提交公开版本之前完成。
+    auto saved = next;
+    published = std::move(saved);
     state.stamp.version = next.stamp.version;
-    published = next;
-    return {std::move(next), {}};
+    state.events.CommitBatch();
+    return {std::move(next), std::move(events)};
   }
 
   /***************************************************************************
@@ -419,6 +427,7 @@ struct BattleSystem::Session {
    ***************************************************************************/
   void Stop(BattleStopReason reason, BattleUpdate& update) {
     stopped = reason;
+    state.events.Discard();
     executor.stopForFault(ActionFaultCode::StateInvariant);
     update.stopped = reason;
     if (reason == BattleStopReason::RoomAborted && published &&
@@ -511,6 +520,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
   auto next = std::make_unique<Session>(std::move(initial), std::move(*config), setup.players);
   used_battles_.push_back(setup.battle);
   session_ = std::move(next);
+  session_->state.events.Enable(content_);
   BattleUpdate update;
   try {
     const auto result = session_->turns.StartFirstRound();

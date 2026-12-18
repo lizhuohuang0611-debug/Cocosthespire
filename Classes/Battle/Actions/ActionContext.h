@@ -14,6 +14,7 @@
 namespace cts::battle {
 
 struct BattleState;
+class BattleEventDispatcher;
 class ActionExecutor;
 
 // 为当前行为提供受控的执行环境。仅在一次 advance 调用内有效，
@@ -26,6 +27,15 @@ class ActionContext {
 
   // 返回实际战斗状态，而不是状态的副本。
   BattleState& state();
+
+  /***************************************************************************
+    函数名称：events
+    功    能：获取当前战斗唯一的事件收集器。
+    输入参数：无。
+    返 回 值：收集器引用。
+    说    明：仅在 advance 内使用，规则层也可访问同一个 state.events。
+   ***************************************************************************/
+  BattleEventDispatcher& events();
 
   // 按登记顺序转移后续行为的所有权。空行为属于内部使用错误。
   // 执行器将在当前步骤成功完成后按依赖顺序调度它们。

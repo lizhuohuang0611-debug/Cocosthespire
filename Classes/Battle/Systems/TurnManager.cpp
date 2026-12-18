@@ -220,6 +220,7 @@ class ReadyAction final : public GameAction {
       return Fault();
     }
     player->ready = ready_;
+    state.events.Record(ReadyChangedEvent{player_, ready_});
     return StepCompleted{};
   }
 
@@ -479,6 +480,7 @@ class OpenPlayerPhaseAction final : public GameAction {
       return Fault();
     }
     state.phase = BattlePhase::PlayerAction;
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
     return StepCompleted{};
   }
 };
@@ -530,8 +532,14 @@ class PrepareRoundAction final : public GameAction {
       state.phase = BattlePhase::NextRound;
     }
     ++state.stamp.round;
+    // PhaseChanged 同时携带轮次：首轮 Initialization 的轮次变化也记录。
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
     for (auto& player : state.players) {
-      player.ready = !player.isAlive();
+      const bool next_ready = !player.isAlive();
+      if (player.ready != next_ready) {
+        player.ready = next_ready;
+        state.events.Record(ReadyChangedEvent{player.player, next_ready});
+      }
     }
     return StepCompleted{};
   }
@@ -778,6 +786,7 @@ class BeginEnemyPhaseAction final : public GameAction {
     }
     context.scheduleFollowUp(std::make_unique<EnemySequenceAction>(config_, 0));
     state.phase = BattlePhase::EnemyAction;
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
     return StepCompleted{};
   }
 
@@ -820,6 +829,7 @@ class BeginEndTurnAction final : public GameAction {
     }
     context.scheduleFollowUp(std::make_unique<BeginEnemyPhaseAction>(config_));
     state.phase = BattlePhase::EndTurnSettlement;
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
     return StepCompleted{};
   }
 

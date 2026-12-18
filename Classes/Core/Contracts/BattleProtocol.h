@@ -3,7 +3,7 @@
   功    能：定义 A-C-D 共用命令、回执、快照、开场与事件值类型。
   调用关系：BattleSystem、IBattleClient、网络适配器与 UI 引用。
   说    明：复用 ContentProvider 和 BattleTypes；不暴露 BattleState。
-          P5A 只发布快照和回执，事件类型已声明但不生成事件。
+          P5B 在真实规则生效点记录事件并按公开边界发布。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_BATTLE_PROTOCOL_H_
 #define COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_BATTLE_PROTOCOL_H_
@@ -135,7 +135,7 @@ struct BattleSnapshot {
 /***************************************************************************
   类型名称：CardPlayedEvent
   功    能：描述 CardPlayed 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct CardPlayedEvent {
   PlayerId player;
@@ -145,7 +145,7 @@ struct CardPlayedEvent {
 /***************************************************************************
   类型名称：CardDrawnEvent
   功    能：描述 CardDrawn 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct CardDrawnEvent {
   PlayerId player;
@@ -155,7 +155,7 @@ struct CardDrawnEvent {
 /***************************************************************************
   类型名称：CardMovedEvent
   功    能：描述 CardMoved 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct CardMovedEvent {
   PlayerId player;
@@ -166,7 +166,7 @@ struct CardMovedEvent {
 /***************************************************************************
   类型名称：PileReshuffledEvent
   功    能：描述 PileReshuffled 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct PileReshuffledEvent {
   PlayerId player;
@@ -176,7 +176,7 @@ struct PileReshuffledEvent {
 /***************************************************************************
   类型名称：DamageAppliedEvent
   功    能：描述 DamageApplied 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct DamageAppliedEvent {
   std::optional<EntityId> source;
@@ -189,7 +189,7 @@ struct DamageAppliedEvent {
 /***************************************************************************
   类型名称：StatusChangedEvent
   功    能：描述 StatusChanged 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct StatusChangedEvent {
   EntityId target;
@@ -200,7 +200,7 @@ struct StatusChangedEvent {
 /***************************************************************************
   类型名称：EnemyIntentChangedEvent
   功    能：描述 EnemyIntentChanged 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct EnemyIntentChangedEvent {
   EntityId enemy;
@@ -210,7 +210,7 @@ struct EnemyIntentChangedEvent {
 /***************************************************************************
   类型名称：EnemyDiedEvent
   功    能：描述 EnemyDied 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct EnemyDiedEvent {
   EntityId enemy;
@@ -219,7 +219,7 @@ struct EnemyDiedEvent {
 /***************************************************************************
   类型名称：ReadyChangedEvent
   功    能：描述 ReadyChanged 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct ReadyChangedEvent {
   PlayerId player;
@@ -229,7 +229,7 @@ struct ReadyChangedEvent {
 /***************************************************************************
   类型名称：PhaseChangedEvent
   功    能：描述 PhaseChanged 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct PhaseChangedEvent {
   BattlePhase phase;
@@ -239,7 +239,7 @@ struct PhaseChangedEvent {
 /***************************************************************************
   类型名称：ChoiceRequestedEvent
   功    能：描述 ChoiceRequested 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct ChoiceRequestedEvent {
   ChoiceView choice;
@@ -248,7 +248,7 @@ struct ChoiceRequestedEvent {
 /***************************************************************************
   类型名称：PlayerDiedEvent
   功    能：描述 PlayerDied 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct PlayerDiedEvent {
   PlayerId player;
@@ -257,7 +257,7 @@ struct PlayerDiedEvent {
 /***************************************************************************
   类型名称：PlayerRevivedEvent
   功    能：描述 PlayerRevived 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct PlayerRevivedEvent {
   PlayerId player;
@@ -267,7 +267,7 @@ struct PlayerRevivedEvent {
 /***************************************************************************
   类型名称：BattleEndedEvent
   功    能：描述 BattleEnded 已发生事实
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct BattleEndedEvent {
   BattleOutcome outcome;
@@ -275,7 +275,7 @@ struct BattleEndedEvent {
 
 /***************************************************************************
   类型名称：BattleEventData
-  功    能：统一事件载荷（P5B 接入生产者）
+  功    能：统一事件载荷（P5B 已接入）
   说    明：公共值类型；不持有内部状态引用。
  ***************************************************************************/
 using BattleEventData = std::variant<
@@ -288,7 +288,7 @@ using BattleEventData = std::variant<
 /***************************************************************************
   类型名称：BattleEvent
   功    能：带版本和顺序的事件
-  说    明：按 core-api.md 公共契约定义；事件生产者在 P5B 接入。
+  说    明：按 core-api.md 公共契约定义；P5B 已接入真实事件生产者。
  ***************************************************************************/
 struct BattleEvent {
   BattleId battle;

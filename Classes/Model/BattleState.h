@@ -5,6 +5,7 @@
 #include <random>
 #include <vector>
 
+#include "Battle/Systems/BattleEventDispatcher.h"
 #include "Common/Ids.h"
 #include "Core/Contracts/BattleTypes.h"
 #include "Model/EnemyState.h"
@@ -18,6 +19,8 @@ namespace cts::battle
     // 并非提供给 UI 或网络客户端的只读快照。
     struct BattleState
     {
+        // 按值持有待发布事件；临时状态副本不会向真实战斗发事件。
+        BattleEventDispatcher events;
         BattleViewStamp stamp{};
         BattlePhase phase = BattlePhase::Initialization;
         std::optional<BattleOutcome> outcome; // 尚未产生结果时为空。
