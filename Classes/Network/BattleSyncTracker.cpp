@@ -95,7 +95,9 @@ SyncOutcome BattleSyncTracker::ApplySnapshot(const protocol::BattleSnapshot& sna
     }
     if (snapshot.stamp.version < appliedVersion_)
     {
+        // 过期的补发快照不影响当前视图，但视为本次请求结束，允许后续缺口重新请求。
         outcome.ignored = true;
+        snapshotRequested_ = false;
         return outcome;
     }
     if (!battle_.has_value())

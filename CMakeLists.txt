@@ -64,6 +64,8 @@ target_link_libraries(CocosTheSpire
     cocos2d
     cts_core
     cts_content
+    cts_network
+    cts_protocol
 )
 set_target_properties(CocosTheSpire PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/CocosTheSpire"

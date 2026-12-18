@@ -11,3 +11,17 @@ add_executable(cts_network_tests
 target_link_libraries(cts_network_tests PRIVATE cts_network)
 
 add_test(NAME cts_network_tests COMMAND cts_network_tests)
+
+add_executable(cts_real_network_tests
+    RealCoreTestMain.cpp
+    TestSupport.h
+    RealCoreIntegrationTests.cpp
+    RealCoreAdapterTests.cpp
+)
+
+target_include_directories(cts_real_network_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../core"
+)
+target_link_libraries(cts_real_network_tests PRIVATE cts_network cts_core cts_protocol)
+
+add_test(NAME cts_real_network_tests COMMAND cts_real_network_tests)

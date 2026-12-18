@@ -132,11 +132,30 @@ void ClientSession::HandleMessage(const protocol::Message& message)
                 // 只有针对当前待回执命令的回执才调整序号；重发得到的旧回执不改变本地序号。
                 if (value.result.nextExpectedSequence != 0)
                 {
-                    nextSequence_ = value.result.nextExpectedSequence;
+                    const bool resync =
+                        value.result.error == protocol::CommandError::SequenceGap ||
+                        value.result.error == protocol::CommandError::StaleSequence;
+                    if (resync || value.result.nextExpectedSequence > nextSequence_)
+                    {
+                        nextSequence_ = value.result.nextExpectedSequence;
+                    }
                 }
                 else
                 {
-                    nextSequence_ = found->second.clientSequence;
+                    bool hasLaterPending = false;
+                    for (const auto& entry : pending_)
+                    {
+                        if (entry.first != found->first &&
+                            entry.second.clientSequence > found->second.clientSequence)
+                        {
+                            hasLaterPending = true;
+                            break;
+                        }
+                    }
+                    if (!hasLaterPending)
+                    {
+                        nextSequence_ = found->second.clientSequence;
+                    }
                 }
                 pending_.erase(found);
             }
@@ -168,6 +187,14 @@ void ClientSession::HandleMessage(const protocol::Message& message)
         else if constexpr (std::is_same_v<T, protocol::SnapshotResponseMessage>)
         {
             const SyncOutcome outcome = sync_.ApplySnapshot(value.snapshot);
+            if (!outcome.accepted && sync_.NeedsResync() && !sync_.SnapshotRequestOutstanding() &&
+                sync_.CurrentBattle().has_value())
+            {
+                protocol::SnapshotRequestMessage request;
+                request.battle = *sync_.CurrentBattle();
+                connection_.Send(protocol::Message{request});
+                sync_.MarkSnapshotRequested();
+            }
             if (outcome.accepted && sync_.LatestSnapshot().has_value())
             {
                 protocol::BattleUpdate update;
