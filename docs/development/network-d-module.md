@@ -91,3 +91,8 @@ Debug 与 Release 均已构建并运行：
 2. 访客断线后的恢复策略：当前实现为房主自动中止旧战斗、等待访客重连（同一房间号、同一房主进程）、新 `BattleId = 旧 + 1` 后自动开场；是否需要宽限期、重连令牌或放弃房间的界面流程。
 3. 终局 `BattleResolution` 的消费方：目前只交给房主侧应用层；访客侧是否只依赖终局快照与事件，还是也需要收到结算数据（若需要，可在协议中增加专用消息）。
 4. 房间号、主机地址与端口的传递方式（大厅/直连/发现服务）以及是否需要密码或房间列表。
+
+
+## 后续更新：真实战斗核心接入
+
+`docs/development/network-real-core-integration.md` 记录了接入真实 `cts::battle::BattleSystem` 后的实现：`ProtocolConversions`、`BattleCoreAdapter`、`OnlineBattleClient`（`HostBattleClient` / `GuestBattleClient`）、`HostAdventure`（`GameState` + `RoomCheckpoint` 断线恢复与终局结算），以及 `cts_real_network_tests` 的 15 项检查。上文“尚未接入真实 `BattleSystem`”的描述仅代表该次提交时的状态；网络层现有 FakeBattleCore 与真实核心两套测试并行保留。

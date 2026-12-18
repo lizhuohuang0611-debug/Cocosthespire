@@ -13,12 +13,20 @@ add_library(cts_network STATIC
     ClientSession.cpp
     HostSession.h
     HostSession.cpp
+    ProtocolConversions.h
+    ProtocolConversions.cpp
+    BattleCoreAdapter.h
+    BattleCoreAdapter.cpp
+    OnlineBattleClient.h
+    OnlineBattleClient.cpp
+    HostAdventure.h
+    HostAdventure.cpp
 )
 
 target_include_directories(cts_network PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/.."
 )
-target_link_libraries(cts_network PUBLIC cts_protocol)
+target_link_libraries(cts_network PUBLIC cts_protocol cts_core)
 if(WIN32)
     target_link_libraries(cts_network PUBLIC ws2_32)
 endif()
