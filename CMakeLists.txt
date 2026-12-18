@@ -11,9 +11,13 @@ include(CTest)
 
 add_subdirectory(Classes/Core)
 add_subdirectory(Classes/Content)
+add_subdirectory(Classes/Protocol)
+add_subdirectory(Classes/Network)
 
 if(BUILD_TESTING)
     add_subdirectory(tests/core)
+    add_subdirectory(tests/protocol)
+    add_subdirectory(tests/network)
 endif()
 
 if(NOT CTS_BUILD_GAME)

@@ -1,0 +1,34 @@
+# 构建通信模块静态库：TCP 连接、房间状态机、房主/访客会话和同步跟踪器。
+add_library(cts_network STATIC
+    TcpSocket.h
+    TcpSocket.cpp
+    FramedConnection.h
+    FramedConnection.cpp
+    RoomStateMachine.h
+    RoomStateMachine.cpp
+    BattleCore.h
+    BattleSyncTracker.h
+    BattleSyncTracker.cpp
+    ClientSession.h
+    ClientSession.cpp
+    HostSession.h
+    HostSession.cpp
+)
+
+target_include_directories(cts_network PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/.."
+)
+target_link_libraries(cts_network PUBLIC cts_protocol)
+if(WIN32)
+    target_link_libraries(cts_network PUBLIC ws2_32)
+endif()
+
+target_compile_features(cts_network PUBLIC cxx_std_17)
+set_target_properties(cts_network PROPERTIES CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    target_compile_options(cts_network PUBLIC /utf-8)
+    target_compile_options(cts_network PRIVATE /W4)
+else()
+    target_compile_options(cts_network PRIVATE -Wall -Wextra -Wpedantic)
+endif()
