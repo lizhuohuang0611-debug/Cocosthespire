@@ -18,18 +18,28 @@ void Colorless(Pool cards) {
   cards.Pending(7, "花样百出", Skill, Uncommon, 0, 0);
   cards.Pending(8, "心灵震慑", Attack, Uncommon, 1, 0);
   cards.Pending(9, "应急按钮", Skill, Uncommon, 0, 0);
+#if defined(CTS_CONTENT_HAS_P5B)
+  cards.Add(10, "净化", Skill, Uncommon,
+            Retain(Exhaust(Self(0, {ChooseHand(0, 3), ExhaustChosen()}))),
+            Retain(Exhaust(Self(0, {ChooseHand(0, 5), ExhaustChosen()}))));
+#else
   cards.Pending(10, "净化", Skill, Uncommon, 0, 0);
+#endif
   cards.Pending(16, "神气制胜", Power, Uncommon, 0, 0);
   cards.Pending(17, "炸弹", Skill, Uncommon, 2, 2);
   cards.Pending(18, "深谋远虑", Skill, Uncommon, 0, 0);
-  cards.BaseOnly(20, "致盲", Skill, Uncommon, Enemy(0, {Give(battle::kWeakStatus, 2)}), 0);
+  cards.Add(20, "致盲", Skill, Uncommon,
+            Enemy(0, {Give(battle::kWeakStatus, 2)}),
+            Self(0, {GiveAll(battle::kWeakStatus, 2)}));
   cards.Pending(21, "深呼吸", Skill, Uncommon, 0, 0);
   cards.Pending(22, "开悟", Skill, Uncommon, 0, 0);
   cards.Pending(23, "预谋", Skill, Uncommon, 0, 0);
   cards.Add(24, "优秀直觉", Skill, Uncommon, Self(0, {Block(6)}), Self(0, {Block(9)}));
   cards.Pending(25, "疯狂", Skill, Uncommon, 1, 0);
   cards.Add(27, "迅捷打击", Attack, Uncommon, Enemy(0, {Hit(7)}), Enemy(0, {Hit(10)}));
-  cards.BaseOnly(28, "绊倒", Skill, Uncommon, Enemy(0, {Give(battle::kVulnerableStatus, 2)}), 0);
+  cards.Add(28, "绊倒", Skill, Uncommon,
+            Enemy(0, {Give(battle::kVulnerableStatus, 2)}),
+            Self(0, {GiveAll(battle::kVulnerableStatus, 2)}));
   cards.Pending(36, "自动化", Power, Uncommon, 1, 0);
   cards.Pending(38, "均衡", Skill, Uncommon, 2, 2);
   cards.Pending(39, "勒紧", Power, Uncommon, 1, 1);
@@ -41,7 +51,11 @@ void Colorless(Pool cards) {
   cards.Pending(46, "心神不宁", Skill, Uncommon, 0, 0);
   cards.Pending(47, "箭雨", Attack, Uncommon, 1, 1);
   cards.Pending(48, "探寻打击", Attack, Uncommon, 1, 1);
-  cards.Pending(49, "震荡波", Skill, Uncommon, 2, 2);
+  cards.Add(49, "震荡波", Skill, Uncommon,
+            Exhaust(Self(2, {GiveAll(battle::kWeakStatus, 3),
+                             GiveAll(battle::kVulnerableStatus, 3)})),
+            Exhaust(Self(2, {GiveAll(battle::kWeakStatus, 5),
+                             GiveAll(battle::kVulnerableStatus, 5)})));
   cards.Pending(50, "计策", Power, Uncommon, 1, 0);
   cards.Pending(51, "无休手斧", Attack, Uncommon, 1, 1);
   cards.Add(52, "究极防御", Skill, Uncommon, Self(1, {Block(11)}), Self(1, {Block(15)}));

@@ -11,7 +11,9 @@ void Ronin(Pool cards) {
   cards.Pending(4, "预备", Skill, Basic, 1, 1);
 
   cards.Pending(101, "袈裟斩", Attack, Common, 2, 2);
-  cards.Pending(102, "斗笠切击", Attack, Common, 1, 1);
+  cards.Add(102, "斗笠切击", Attack, Common,
+            Self(1, {HitAll(4), GiveAll(kWeakStatus, 1)}),
+            Self(1, {HitAll(6), GiveAll(kWeakStatus, 2)}));
   cards.Pending(103, "二刀流", Attack, Common, 1, 1);
   cards.Pending(104, "突刺", Attack, Common, 1, 1);
   cards.Pending(105, "燕返", Attack, Common, 1, 1);
@@ -19,7 +21,8 @@ void Ronin(Pool cards) {
             Enemy(2, {Hit(16), Draw(2)}), Enemy(2, {Hit(20), Draw(3)}));
   cards.Pending(107, "醉剑术", Attack, Common, 1, 1);
   cards.Pending(108, "凝神打击", Attack, Common, 1, 1);
-  cards.Pending(109, "连环斩击", Attack, Common, 1, 1);
+  cards.Add(109, "连环斩击", Attack, Common,
+            Enemy(1, {Hit(4), HitAll(3)}), Enemy(1, {Hit(6), HitAll(4)}));
   cards.Pending(110, "手腕打击", Attack, Common, 1, 1);
   cards.Pending(111, "招架", Skill, Common, 1, 1);
   cards.Pending(112, "调节气息", Skill, Common, 1, 1);

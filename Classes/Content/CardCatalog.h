@@ -12,7 +12,7 @@ namespace cts::content {
 
 // 高 16 位分池，低 16 位为稳定局部编号。无色 C004 的局部编号为 4，空号不复用。
 enum class CardPool : std::uint16_t {
-  Ironclad = 1, Silent = 2, Ronin = 3, Colorless = 4, Special = 5
+  Ironclad = 1, Silent = 2, Ronin = 3, Colorless = 4, Special = 5, Event = 6
 };
 enum class CardKind { Attack, Skill, Power, Status, Curse };
 enum class Rarity { Basic, Common, Uncommon, Rare, Ancient, Special };
@@ -44,6 +44,8 @@ struct CardInfo {
 // 目录含暂缺接口的牌。初始牌组保留所有副本，不能用删牌替代未实现的效果。
 const std::vector<CardInfo>& CardCatalog();
 const CardInfo* FindCardInfo(battle::CardDefinitionId id);
+// 返回可执行的下一阶。普通牌变为升级形态，T21 则前进一个定义，满级或无效返回空。
+std::optional<battle::DeckEntry> NextCardUpgrade(battle::DeckEntry entry);
 std::vector<battle::DeckEntry> StarterDeck(CardPool pool);
 
 // 仅向 core 发布可结算的定义。装配方可派生此类提供角色、遗物与敌人。

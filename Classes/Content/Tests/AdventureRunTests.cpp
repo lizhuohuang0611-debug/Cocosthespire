@@ -1,0 +1,419 @@
+#include <algorithm>
+#include <iostream>
+#include <map>
+#include <set>
+#include <stdexcept>
+
+#include "Content/AdventureRun.h"
+
+namespace {
+using namespace cts::battle;
+using namespace cts::content;
+constexpr PlayerId a{1}, b{2};
+constexpr BattleId first{101}, next{102};
+const AdventureSeat warrior{a, kIroncladCharacter};
+const AdventureSeat hunter{b, kSilentCharacter};
+
+void Check(bool ok, const char* message) {
+  if (!ok) throw std::runtime_error(message);
+}
+
+struct FirstPick final : DecisionRandom {
+  std::uint32_t uniformIndex(std::uint32_t count) override {
+    Check(count > 0, "奖励候选为空");
+    return 0;
+  }
+};
+
+StageMap Route(int stage, std::initializer_list<RoomType> types) {
+  StageMap map;
+  map.stage = stage;
+  map.boss = stage == 1 ? StageBoss::Taotie : StageBoss::Giant;
+  for (const auto type : types) {
+    const auto index = map.nodes.size();
+    if (index) map.nodes.back().next.push_back(index);
+    map.nodes.push_back({1, static_cast<int>(index + 1), type, {}});
+  }
+  return map;
+}
+
+std::set<EventId> Except(EventId id) {
+  std::set<EventId> seen;
+  for (const auto& entry : EventCatalog()) if (entry.id != id) seen.insert(entry.id);
+  return seen;
+}
+
+std::uint64_t EventSeed(const StageMap& map) {
+  for (std::uint64_t seed = 0; seed < 64; ++seed) {
+    StageEncounters rooms(map, seed);
+    if (rooms.Enter(0) && rooms.Enter(1)->type == RoomType::Event) return seed;
+  }
+  throw std::runtime_error("找不到正文测试种子");
+}
+
+BattleSnapshot Play(AdventureRun& run, bool attack = true) {
+  std::map<PlayerId, ClientSequence> seq;
+  for (int step = 0; step < 300; ++step) {
+    const auto s = run.Snapshot();
+    if (s.outcome) return s;
+    const auto seat = std::find_if(s.players.begin(), s.players.end(), [](const auto& p) {
+      return p.combatant.hp > 0 && !p.ready;
+    });
+    const auto enemy = std::find_if(s.enemies.begin(), s.enemies.end(), [](const auto& e) {
+      return e.combatant.hp > 0;
+    });
+    Check(seat != s.players.end() && enemy != s.enemies.end(), "缺少行动席位或目标");
+    BattleCommand cmd = EndTurnCommand{};
+    if (attack) {
+      for (const auto& card : seat->hand) {
+        const auto* info = FindCardInfo(card.definition);
+        if (info->kind == CardKind::Attack && card.energyCost <= seat->energy &&
+            (info->rarity == Rarity::Basic || card.definition == CardId(CardPool::Ironclad, 113))) {
+          cmd = PlayCardCommand{card.id, {enemy->combatant.id}};
+          break;
+        }
+      }
+    }
+    const auto n = ++seq[seat->player];
+    const auto update = run.Submit(seat->player, {s.stamp, seat->player, CommandId{n}, n, cmd});
+    Check(update.frame && !update.stopped && update.results.front().state == CommandState::Resolved,
+          "正式核心拒绝正常行动");
+  }
+  throw std::runtime_error("超出战斗轮次预算");
+}
+
+void CheckStage() {
+  AdventureRun run({warrior}, Route(1, {RoomType::Boss}), 4);
+  Check(!run.StartBattle(first, 42).update.frame && run.Enter(0) && run.StartBattle(first, 42).update.frame,
+        "未进房开战或正式入场错误");
+  const auto end = Play(run);
+  Check(end.outcome == BattleOutcome::Victory && end.players[0].combatant.hp < 74, "需要真实损血胜利");
+  const auto win = run.Finish();
+  const auto& p = run.Resources().Players()[0];
+  Check(win && win->burningBloodHealing.at(a) == 6 && !run.Finish() && p.hp == 80 && p.gold == 149 &&
+        run.Snapshot().players[0].combatant.hp == end.players[0].combatant.hp, "回满、金币或快照错误");
+  FirstPick rng;
+  const auto second = Route(2, {RoomType::Monster});
+  Check(!run.AdvanceStage(second) && run.OpenCards(first, a, rng) && run.ChooseCard(first, a, 0) &&
+        !run.ChooseCard(first, a, 0) && !run.StartBattle(next, 42).update.frame &&
+        !run.AdvanceStage(Route(3, {RoomType::Monster})) && run.AdvanceStage(second), "阶段门禁错误");
+  Check(run.Enter(0) && !run.StartBattle(first, 42).update.frame, "切换 GameState 后重用了战斗编号");
+  const auto opening = run.StartBattle(next, 42);
+  Check(opening.update.frame && opening.update.frame->snapshot.players[0].combatant.hp == 80 &&
+        opening.update.frame->snapshot.players[0].piles.draw == 6, "回满生命或奖励牌未带入新阶段");
+}
+
+void CheckResourcesAndReentry() {
+  const auto route = Route(1, {RoomType::Shop, RoomType::Event, RoomType::Campfire, RoomType::Monster});
+  AdventureRun run({warrior}, route, EventSeed(route), Except(EventId::T13));
+  Check(run.Enter(0) && run.Enter(1) && run.Vote(a, 0) && !run.SettleEvent({{a, {20}}}) &&
+        run.Resources().Players()[0].gold == 99 && run.SettleEvent({{a, {4}}}) && !run.SettleEvent() &&
+        run.Resources().Players()[0].gold == 54, "事件错误扣款或重复处理");
+  Check(run.Enter(2) && !run.Enter(3) && run.Camp(a, CampAction::Upgrade, 0) &&
+        !run.Camp(a, CampAction::Rest) && run.Enter(3), "未完成火堆就能前进或允许重复操作");
+  const auto start = run.StartBattle(first, 19);
+  Check(start.update.frame && start.update.frame->snapshot.players[0].piles.draw == 4 &&
+        run.Resources().Players()[0].deck.front().upgraded && !run.Cancel(next) && run.Cancel(first) &&
+        !run.Cancel(first) && !run.StartBattle(first, 19).update.frame &&
+        run.StartBattle(next, 19).update.frame && run.Resources().Players()[0].gold == 54,
+        "删牌、升级、取消重试未保持局外记录");
+}
+
+void CheckEventChoices() {
+  const auto route = Route(1, {RoomType::Shop, RoomType::Event, RoomType::Monster});
+  AdventureRun run({warrior, hunter}, route, EventSeed(route), Except(EventId::T07));
+  Check(run.Enter(0) && run.Enter(1) && run.Vote(a, 1) && run.Vote(b, 1) && run.SettleEvent(),
+        "双人书摊事件未结算");
+  for (const auto player : {a, b}) {
+    Check(!run.Enter(2) && run.ChooseEventCard(EventId::T07, player, 0, 0) &&
+          !run.ChooseEventCard(EventId::T07, player, 0, 0) &&
+          run.ChooseEventCard(EventId::T07, player, 1, std::nullopt), "赠牌选择重复或串位");
+  }
+  Check(run.Enter(2) && run.StartBattle(first, 42).update.frame, "赠牌后未能开战");
+  const auto s = run.Snapshot();
+  Check(s.players[0].piles.draw == 6 && s.players[1].hand.size() == 7 && s.players[1].piles.draw == 6,
+        "事件选牌或蛇戒未带入混合双人开局");
+}
+
+void CheckEventFight() {
+  const auto route = Route(1, {RoomType::Shop, RoomType::Event, RoomType::Monster});
+  AncientResult initial{ancient::B04, StarterDeck(CardPool::Ironclad), 65, 80};
+  AdventureRun run({{a, kIroncladCharacter, initial}}, route, EventSeed(route), Except(EventId::T06));
+  Check(run.Enter(0) && run.Enter(1) && run.Vote(a, 0) && run.StartBattle(first, 42).update.frame &&
+        run.Cancel(first) && run.StartBattle(next, 42).update.frame && run.Rooms().Rooms().NormalBattles() == 1,
+        "重试消耗普通保护");
+  const auto end = Play(run);
+  FirstPick rng;
+  Check(end.outcome == BattleOutcome::Victory && run.Finish() && !run.Finish() &&
+        !run.SettleEvent() && run.OpenCards(next, a, rng) && run.ChooseCard(next, a, 0) &&
+        !run.Enter(2) && run.SettleEvent() && !run.SettleEvent() && run.Resources().Players()[0].gold == 119,
+        "护送正常战利品和额外奖励未分开结算");
+  const auto expected = end.players[0].combatant.hp + 6;
+  Check(run.Resources().Players()[0].hp == expected && run.Enter(2) &&
+        run.StartBattle(BattleId{103}, 10).update.frame && run.Snapshot().players[0].combatant.hp == expected &&
+        run.Snapshot().players[0].piles.draw == 6, "战后治疗被奖励提交覆盖或未带入下一战");
+}
+
+void CheckRelicRooms() {
+  const auto path = Route(1, {RoomType::Chest, RoomType::Shop, RoomType::Chest});
+  AncientResult keys{ancient::C03, StarterDeck(CardPool::Ironclad), 80, 80};
+  AncientResult box{ancient::C04, StarterDeck(CardPool::Silent), 70, 70};
+  AdventureRun run({{a, kIroncladCharacter, keys}, {b, kSilentCharacter, box}}, path, 45);
+  Check(!run.OpenRelics(a) && run.Enter(0) && !run.OpenRelics(PlayerId{3}), "未进房或旁观者获取了奖励");
+  const auto left = run.OpenRelics(a).value();
+  const auto right = run.OpenRelics(b).value();
+  Check(left.slots.size() == 2 && left.slots[0].id != left.slots[1].id && right.slots.size() == 1 &&
+        run.Enter(0) && run.OpenRelics(a)->slots[1].id == left.slots[1].id &&
+        run.Resources().Players()[1].gold == 134, "宝箱重开重抽、重复发钱或双人串位");
+  Check(!run.ChooseRelic(a, 2, 0, 1) && !run.ChooseRelic(a, 1, 0, 2) && run.ChooseRelic(a, 1, 0, 1) &&
+        !run.ChooseRelic(a, 1, 0, 0) && run.OpenRelics(a)->closed &&
+        run.Resources().Assets(a)->relics.count(left.slots[1].id) &&
+        !run.Resources().Assets(a)->relics.count(left.slots[0].id) &&
+        run.ChooseRelic(b, 1, 0, std::nullopt) && !run.ChooseRelic(b, 1, 0, 0), "宝箱不得多拿或重复领取");
+  Check(run.Enter(1) && !run.ChooseRelic(a, 1, 0, 0), "旧房间交易未拒绝");
+  const auto shop = run.OpenRelics(a).value();
+  for (const auto& slot : shop.slots) {
+    Check(slot.id != left.slots[0].id && slot.id != left.slots[1].id, "放弃的宝箱物品返回商店");
+  }
+  Check(!run.ChooseRelic(b, 1, 1, 0) && run.Resources().Players()[1].gold == 134 &&
+        !run.OpenRelics(b)->slots[0].taken, "余额不足仍扣款或售罄");
+  Check(run.Enter(2) && run.Resources().Players()[1].gold == 169, "第二个宝箱未独立触发");
+  const auto nextOffer = run.OpenRelics(a).value();
+  for (const auto& slot : nextOffer.slots) {
+    for (const auto& old : shop.slots) Check(slot.id != old.id, "未购买的货架重新入池");
+  }
+}
+
+void CheckShopPurchases() {
+  // 古钱币提供 300 金币；没有这个拾取效果就不够在同店购买两件商品。
+  AncientResult start{ancient::A02, StarterDeck(CardPool::Ironclad), 38, 80};
+  start.gainedRelic = start.shownRelic = RareRelic(19);
+  const auto path = Route(1, {RoomType::Shop, RoomType::Shop});
+  std::set<RelicDefinitionId> tested;
+  for (unsigned seed = 0; seed < 64 && tested.size() < 3; ++seed) {
+    AdventureRun run({{a, kIroncladCharacter, start}}, path, seed);
+    Check(run.Enter(0) && run.Resources().Players()[0].gold == 399, "开局拾取未生效");
+    const auto shelf = run.OpenRelics(a).value();
+    const auto& item = shelf.slots.at(2);
+    if (!tested.insert(item.id).second) continue;
+    Check(run.RemovalPrice(a) == 75, "购买会员卡前删牌价格应为原价");
+    Check(item.price >= 158 && item.price <= 192 && !item.taken && !run.ChooseRelic(a, 1, 0, 2, 20) &&
+          run.Resources().Players()[0].gold == 399, "非法购买未原子拒绝");
+    const bool mirror = item.id == ShopRelic(4);
+    Check(run.ChooseRelic(a, 1, 0, 2, mirror ? std::optional<std::size_t>{0} : std::nullopt) &&
+          !run.ChooseRelic(a, 1, 0, 2) && run.Resources().Players()[0].gold == 399 - item.price &&
+          run.OpenRelics(a)->slots[2].taken && run.OpenRelics(a)->slots[0].price == shelf.slots[0].price,
+          "购买应只扣款一次且不刷新原价");
+    const auto& p = run.Resources().Players().front();
+    if (mirror) {
+      Check(p.deck.size() == 11 && p.deck.back().definition == p.deck[0].definition && !p.deck.back().upgraded,
+            "镜子不应强制升级或替换原牌");
+    } else if (item.id == ShopRelic(7)) {
+      Check(p.hp == 87 && p.maxHp == 87, "华夫饼未先提高上限再回满");
+    } else {
+      Check(item.id == ShopRelic(9) && run.RemovalPrice(a) == 38 && run.ChooseRelic(a, 1, 0, 0) &&
+            p.gold == 399 - item.price - (shelf.slots[0].price + 1) / 2, "商会会员卡应立即对本店剩余商品生效");
+    }
+    Check(run.Enter(1) && run.OpenRelics(a)->slots[2].id != item.id, "下家商店重复专属货架");
+  }
+  Check(tested.size() == 3, "未覆盖所有已接入商店专属遗物");
+}
+
+void CheckEliteRelic() {
+  AncientResult start{ancient::A02, StarterDeck(CardPool::Ironclad), 80, 80};
+  start.gainedRelic = start.shownRelic = CommonRelic(1);
+  AdventureRun run({{a, kIroncladCharacter, start}}, Route(1, {RoomType::Elite, RoomType::Shop}), 12);
+  Check(run.Enter(0) && !run.OpenRelics(a) && !run.ChooseRelic(a, 1, 0, 0), "精英战开始前不能领取");
+  const auto opening = run.StartBattle(first, 42);
+  Check(opening.update.frame && opening.update.frame->snapshot.players[0].combatant.block == 10 &&
+        !run.OpenRelics(a), "A02 的锚没有通过战斗注册表生效");
+  FirstPick rng;
+  Check(Play(run).outcome == BattleOutcome::Victory && run.Finish() && !run.OpenRelics(a) &&
+        run.OpenCards(first, a, rng) && run.ChooseCard(first, a, std::nullopt), "精英战胜利或奖励顺序错误");
+  const auto offer = run.OpenRelics(a).value();
+  Check(offer.slots.size() == 1 && offer.slots[0].id != CommonRelic(1) &&
+        run.ChooseRelic(a, 1, 0, 0) && !run.ChooseRelic(a, 1, 0, 0) &&
+        run.Resources().Assets(a)->relics.count(offer.slots.front().id) && run.Enter(1), "精英奖励未正确发放");
+}
+
+void CheckArenaRelic() {
+  const auto path = Route(1, {RoomType::Campfire, RoomType::Campfire, RoomType::Campfire,
+                              RoomType::Campfire, RoomType::Campfire, RoomType::Event});
+  for (unsigned seed = 0; seed < 32; ++seed) {
+    AdventureRun run({warrior}, path, seed, Except(EventId::T23));
+    for (int i = 0; i < 5; ++i) {
+      Check(run.Enter(i) && run.Camp(a, CampAction::Rest), "擂台前路线错误");
+    }
+    if (!run.Enter(5) || !run.Rooms().Current()) continue;
+    Check(run.Vote(a, 0) && run.StartBattle(first, 7).update.frame &&
+          Play(run).outcome == BattleOutcome::Victory && run.Finish() && !run.SettleEvent(),
+          "擂台首胜不应发放加赛奖励");
+    Check(run.Vote(a, 1) && run.StartBattle(next, 7).update.frame &&
+          Play(run).outcome == BattleOutcome::Victory && run.Finish() && run.SettleEvent() &&
+          !run.SettleEvent() && !run.OpenRelics(a), "擂台加赛未正确兑现或能重复领奖");
+    const auto& assets = *run.Resources().Assets(a);
+    const auto& reward = assets.relicOffers.at({1, 5});
+    const auto id = reward.slots.at(0).id;
+    Check(reward.closed && assets.pending.empty() && assets.pool.Seen(id) && assets.relics.count(id) &&
+          FindRelicInfo(id)->rarity == Rarity::Uncommon && run.Resources().Players()[0].gold == 99,
+          "擂台应从本人罕见池实际发放一次，不再记录未兑现请求");
+    return;
+  }
+  throw std::runtime_error("未命中地下擂台");
+}
+
+void CheckPersonalTrades() {
+  const auto route = Route(1, {RoomType::Campfire, RoomType::Event, RoomType::Shop});
+  AncientResult cash{ancient::C01, StarterDeck(CardPool::Ironclad), 80, 80};
+  cash.goldBonus = 150;
+  AdventureRun run({{a, kIroncladCharacter, cash}, hunter}, route, EventSeed(route), Except(EventId::T24));
+  Check(run.Enter(0) && run.Camp(a, CampAction::Rest) && run.Camp(b, CampAction::Rest) &&
+        run.Enter(1) && run.Rooms().Current() && run.Rooms().Current()->id == EventId::T24,
+        "未进入双人遗物摊");
+  const auto& players = run.Resources().Players();
+  Check(run.Vote(a, 1) && !run.Vote(b, 1) && !run.SettleEvent() && !run.Enter(2) &&
+        players[0].gold == 249 && players[1].gold == 99, "余额不足或队友未选时提前交易");
+  Check(run.Vote(b, 0) && run.SettleEvent() && !run.SettleEvent(), "双人不同选择未结算或重复扣款");
+  Check(players[0].gold == 139 && players[1].gold == 34 && !run.OpenRelics(a) &&
+        run.Rooms().Rooms().QuestionBattleChance() == 30, "私人价格、抽池或问号概率错误");
+  for (auto seat : {a, b}) {
+    const auto& assets = *run.Resources().Assets(seat);
+    const auto& offer = assets.relicOffers.at({1, 1});
+    const auto& item = offer.slots.front();
+    Check(offer.closed && offer.slots.size() == 1 && item.taken && !item.price &&
+          FindRelicInfo(item.id)->rarity == (seat == a ? Rarity::Uncommon : Rarity::Common) &&
+          assets.relics.count(item.id) && assets.pool.Seen(item.id) &&
+          !assets.spentInShop && assets.pending.empty(), "个人交易遗物未实际发放或被算作商店消费");
+  }
+  Check(run.Enter(2) && run.RemovalPrice(a) == 75, "交易后不能推进或改变了商店删牌价");
+
+  AncientResult anchor{ancient::A02, StarterDeck(CardPool::Ironclad), 80, 80};
+  anchor.shownRelic = anchor.gainedRelic = CommonRelic(1);
+  const auto path = Route(1, {RoomType::Shop, RoomType::Event, RoomType::Monster});
+  AdventureRun swap({{a, kIroncladCharacter, anchor}, hunter}, path, EventSeed(path), Except(EventId::T27));
+  Check(swap.Enter(0) && swap.Enter(1) && !swap.Vote(b, 0) && swap.Vote(b, 1) && swap.Vote(a, 0) &&
+        swap.SettleEvent({}, {{a, CommonRelic(1)}}) && swap.Enter(2), "队友离开不应阻止本人换物");
+  const auto start = swap.StartBattle(first, 42);
+  Check(start.update.frame && start.update.frame->snapshot.players[0].combatant.block == 0 &&
+        !swap.Resources().Assets(a)->relics.count(CommonRelic(1)), "交出的锚不应继续提供首回合格挡");
+}
+
+void CheckShopRemovalAndSavings() {
+  const auto route = Route(1, {RoomType::Shop, RoomType::Shop, RoomType::Shop});
+  AncientResult discount{ancient::C05, StarterDeck(CardPool::Ironclad), 80, 80};
+  AncientResult piggy{ancient::A02, StarterDeck(CardPool::Silent), 70, 70};
+  piggy.shownRelic = piggy.gainedRelic = CommonRelic(36);
+  AdventureRun run({{a, kIroncladCharacter, discount}, {b, kSilentCharacter, piggy}}, route, 2);
+  Check(!run.RemovalPrice(a) && run.Enter(0) && run.Enter(0) && run.RemovalPrice(a) == 25 &&
+        run.RemovalPrice(b) == 75 && run.Resources().Players()[1].gold == 111, "开局价格或进层重复");
+  Check(!run.RemoveAtShop(a, 1, 0, 50) && !run.RemoveAtShop(a, 1, 1, 0) &&
+        run.RemoveAtShop(a, 1, 0, 0) && !run.RemovalPrice(a) && !run.RemoveAtShop(a, 1, 0, 1) &&
+        run.Resources().Players()[0].gold == 74 && run.Resources().Players()[0].deck.size() == 9,
+        "越界或重复删牌未拒绝");
+  Check(run.Enter(1) && run.RemovalPrice(a) == 50 && run.Resources().Players()[1].gold == 123 &&
+        run.RemoveAtShop(b, 1, 1, 0) && run.Enter(2) && run.Resources().Players()[1].gold == 48 &&
+        run.RemovalPrice(b) == 100 && !run.RemoveAtShop(b, 1, 2, 0), "首次消费未停止储蓄或跨店计价串位");
+}
+
+void CheckCardAcquisition() {
+  FirstPick random;
+  const auto route = Route(1, {RoomType::Monster, RoomType::Monster});
+  for (auto relic : {CommonRelic(29), UncommonRelic(26), UncommonRelic(8), UncommonRelic(12)}) {
+    AncientResult start{ancient::A02, StarterDeck(CardPool::Ironclad), 80, 80};
+    start.gainedRelic = start.shownRelic = relic;
+    AdventureRun run({{a, kIroncladCharacter, start}}, route, 42);
+    Check(run.Enter(0) && run.StartBattle(first, 42).update.frame &&
+          Play(run).outcome == BattleOutcome::Victory && run.Finish(), "普通战未获胜");
+    const auto offer = run.OpenCards(first, a, random).value();
+    Check(offer.choices.size() == (relic == UncommonRelic(12) ? 4u : 3u) &&
+          !offer.choices.front().upgraded && run.Resources().Players()[0].gold == 99 &&
+          run.ChooseCard(first, a, 0) && !run.ChooseCard(first, a, 0), "奖励预览或重复领取错误");
+    const auto& player = run.Resources().Players()[0];
+    const int bonus = relic == CommonRelic(29) ? 9 : relic == UncommonRelic(26) ? 15 : 0;
+    Check(player.gold == 99 + bonus && player.deck.back().upgraded == (relic == UncommonRelic(8)) &&
+          player.deck.size() == 11 && !player.deck.front().upgraded, "入组触发不应修改已有卡牌或重复发钱");
+  }
+  AncientResult notes{ancient::C06, StarterDeck(CardPool::Ironclad), 80, 80};
+  AdventureRun run({{a, kIroncladCharacter, notes}}, route, 42);
+  for (auto id : {first, next}) {
+    Check(run.Enter(id == first ? 0 : 1) && run.StartBattle(id, 42).update.frame &&
+          Play(run).outcome == BattleOutcome::Victory && run.Finish(), "批注本两战联调失败");
+    const auto cards = run.OpenCards(id, a, random).value();
+    for (const auto& card : cards.choices) Check(card.upgraded == (id == next), "批注本升级时机不符");
+    Check(run.ChooseCard(id, a, id == first ? std::nullopt : std::optional<std::size_t>{0}) &&
+          run.Resources().Assets(a)->upgradeNextReward == (id == first), "批注本标记未跨战保留或领取后未清除");
+  }
+}
+
+void CheckMerchant() {
+  const auto path = Route(1, {RoomType::Shop, RoomType::Event, RoomType::Campfire,
+                              RoomType::Campfire, RoomType::Campfire, RoomType::Monster});
+  for (unsigned option : {0u, 1u}) {
+    AdventureRun run({warrior}, path, EventSeed(path), Except(EventId::T21));
+    Check(run.Enter(0) && run.Enter(1) && run.Vote(a, option) && run.SettleEvent() && !run.SettleEvent(),
+          "卡牌商人没有正确完成一次交易");
+    const auto base = option == 0 ? 11 : 21;
+    for (int tier = 0; tier < 3; ++tier) {
+      const auto& p = run.Resources().Players()[0];
+      Check(p.gold == (option == 0 ? 49 : 74) && p.deck.size() == 11 && !p.deck.back().upgraded &&
+            p.deck.back().definition == CardId(CardPool::Event, base + tier), "交易价格或阶段保存错误");
+      Check(run.Enter(2 + tier) && run.Camp(a, CampAction::Upgrade, 10) == (tier != 2),
+            "商人卡火堆升级次数错误");
+    }
+    Check(run.Camp(a, CampAction::Rest) && run.Enter(5) && run.StartBattle(first, 123).update.frame,
+          "三阶卡不能进入真实战斗");
+  }
+}
+
+void CheckPotionSupply() {
+  AncientResult kit{ancient::C08, StarterDeck(CardPool::Ironclad), 80, 80};
+  kit.extraPotionSlots = 1;
+  AdventureRun run({{a, kIroncladCharacter, kit}}, Route(1, {RoomType::Boss}), 4);
+  const auto* assets = run.Resources().Assets(a);
+  Check(assets && assets->potions.capacity() == 4 && assets->mapPotions.size() == 1 &&
+        !run.OfferPotion(a, PotionId::PoisonPotion) && run.OfferPotion(a, PotionId::BloodPotion) &&
+        run.ResolvePotion(a, true) && !run.ResolvePotion(a, true) && run.Enter(0) && run.Enter(0) &&
+        run.Resources().Assets(a)->mapPotions.empty(), "首图补给、重载或领取校验错误");
+  Check(run.StartBattle(first, 42).update.frame && !run.OfferPotion(a, PotionId::BloodPotion) &&
+        Play(run).outcome == BattleOutcome::Victory && run.Finish(), "携带药水战斗失败");
+  FirstPick random;
+  Check(run.OpenCards(first, a, random) && run.ChooseCard(first, a, std::nullopt) &&
+        run.AdvanceStage(Route(2, {RoomType::Monster})) && run.Resources().Assets(a)->potions.held().size() == 1 &&
+        run.Resources().Assets(a)->mapPotions.size() == 1 && run.OfferPotion(a, PotionId::BloodPotion) &&
+        run.ResolvePotion(a, false) && !run.OfferPotion(a, PotionId::BloodPotion), "跨图库存与新补给未分开");
+}
+
+void CheckLoss() {
+  AdventureRun run({warrior}, Route(1, {RoomType::Boss}), 42);
+  Check(run.Enter(0) && run.StartBattle(first, 42).update.frame && Play(run, false).outcome == BattleOutcome::Defeat,
+        "预期不行动战败");
+  const auto lost = run.Finish();
+  Check(lost && lost->outcome == BattleOutcome::Defeat && run.Resources().Players()[0].gold == 99 &&
+        run.Resources().Players()[0].hp == 0 && !run.StartBattle(next, 42).update.frame && !run.Finish(),
+        "战败后不应回满、发奖或重开");
+}
+}  // namespace
+
+int main() {
+  try {
+    CheckStage();
+    CheckResourcesAndReentry();
+    CheckEventChoices();
+    CheckEventFight();
+    CheckRelicRooms();
+    CheckShopPurchases();
+    CheckEliteRelic();
+    CheckArenaRelic();
+    CheckPersonalTrades();
+    CheckShopRemovalAndSavings();
+    CheckCardAcquisition();
+    CheckMerchant();
+    CheckPotionSupply();
+    CheckLoss();
+    std::cout << "[PASS] P5B 连续入场、跨图回满、事件奖励、混合双人及取消重试\n";
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "[FAIL] " << error.what() << '\n';
+    return 1;
+  }
+}

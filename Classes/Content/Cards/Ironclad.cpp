@@ -29,7 +29,8 @@ void Ironclad(Pool cards) {
   cards.Pending(101, "愤怒", Attack, Common, 0, 0);
   cards.Add(102, "全身撞击", Attack, Common,
             Enemy(1, {Dynamic(Rule::BlockDamage)}), Enemy(0, {Dynamic(Rule::BlockDamage)}));
-  cards.Pending(103, "突破", Attack, Common, 1, 1);
+  cards.Add(103, "突破", Attack, Common,
+            Self(1, {LoseHp(1), HitAll(9)}), Self(1, {LoseHp(1), HitAll(13)}));
   cards.Pending(104, "余烬", Attack, Common, 2, 2);
   cards.Pending(105, "头槌", Attack, Common, 1, 1);
   cards.Add(106, "铁斩波", Attack, Common,
@@ -42,7 +43,9 @@ void Ironclad(Pool cards) {
             Enemy(1, {Hit(9), Draw(1)}), Enemy(1, {Hit(10), Draw(2)}));
   cards.Pending(110, "预备打击", Attack, Common, 1, 1);
   cards.Pending(111, "飞剑回旋镖", Attack, Common, 1, 1);
-  cards.Pending(112, "闪电霹雳", Attack, Common, 1, 1);
+  cards.Add(112, "闪电霹雳", Attack, Common,
+            Self(1, {HitAll(4), GiveAll(kVulnerableStatus, 1)}),
+            Self(1, {HitAll(7), GiveAll(kVulnerableStatus, 1)}));
   cards.Add(113, "双重打击", Attack, Common,
             Enemy(1, {Hit(5), Hit(5)}), Enemy(1, {Hit(7), Hit(7)}));
   cards.Pending(114, "武装", Skill, Common, 1, 1);
@@ -84,7 +87,13 @@ void Ironclad(Pool cards) {
   cards.Pending(214, "旋风斩", Attack, Uncommon, kXCost, kXCost);
   cards.Pending(215, "战斗专注", Skill, Uncommon, 0, 0);
   cards.Pending(216, "放血", Skill, Uncommon, 0, 0);
+#if defined(CTS_CONTENT_HAS_P5B)
+  cards.Add(217, "燃烧契约", Skill, Uncommon,
+            Self(1, {ChooseHand(), ExhaustChosen(), Draw(2)}),
+            Self(1, {ChooseHand(), ExhaustChosen(), Draw(3)}));
+#else
   cards.Pending(217, "燃烧契约", Skill, Uncommon, 1, 1);
+#endif
   cards.Pending(218, "巨像", Skill, Uncommon, 1, 1);
   cards.Pending(219, "战鼓", Skill, Uncommon, 1, 1);
   cards.Pending(220, "邪眼", Skill, Uncommon, 1, 1);
@@ -106,14 +115,22 @@ void Ironclad(Pool cards) {
   cards.Pending(234, "岩石铠甲", Power, Uncommon, 1, 1);
   cards.Pending(235, "凶恶", Power, Uncommon, 1, 1);
 
-  cards.Pending(301, "焚烧", Attack, Rare, 1, 1);
+  cards.Add(301, "焚烧", Attack, Rare,
+            Self(1, std::vector<EffectSpec>(4, HitAll(2))),
+            Self(1, std::vector<EffectSpec>(5, HitAll(2))));
   cards.Pending(302, "狂宴", Attack, Rare, 1, 1);
   cards.Pending(303, "恶魔之焰", Attack, Rare, 2, 2);
   cards.Pending(304, "凌虐", Attack, Rare, 3, 3);
   cards.Pending(305, "契约终结", Attack, Rare, 0, 0);
   cards.Pending(306, "扯碎", Attack, Rare, 2, 2);
   cards.Pending(307, "痛殴", Attack, Rare, 1, 1);
+#if defined(CTS_CONTENT_HAS_P5B)
+  cards.Add(308, "烙印", Skill, Rare,
+            Self(0, {LoseHp(1), ChooseHand(), ExhaustChosen(), Gain(kStrengthStatus, 1)}),
+            Self(0, {LoseHp(1), ChooseHand(), ExhaustChosen(), Gain(kStrengthStatus, 2)}));
+#else
   cards.Pending(308, "烙印", Skill, Rare, 0, 0);
+#endif
   cards.Pending(309, "倾泻", Skill, Rare, kXCost, kXCost);
   // 必须先施加易伤，再用执行时视图读取总层数（包括原有易伤）。
   cards.Add(310, "主宰", Skill, Rare,
