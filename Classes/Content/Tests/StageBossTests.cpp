@@ -5,6 +5,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Battle/Actions/ActionExecutor.h"
@@ -44,7 +45,7 @@ struct Fight {
   std::optional<TurnManager> turns;
 
   explicit Fight(StageBoss boss, bool duo = false, std::vector<DeckEntry> deck = {},
-                 bool withRelics = false) {
+                 bool withRelics = false, std::vector<RelicDefinitionId> firstRelics = {}) {
     const auto& registry = BattleContent();
     const auto* def = BossDefinition(boss, duo ? 2 : 1);
     Check(def && registry.findEnemy(def->id) == def, "Boss 定义缺失");
@@ -62,6 +63,7 @@ struct Fight {
       player.hp = player.maxHp = character->baseMaxHp;
       DrawSystem::SeedShuffleRandom(player, 7, i);
       seats.push_back({player.player, hero, {}});
+      if (i == 0) seats.back().relics = std::move(firstRelics);
       if (withRelics && i == 1) seats.back().relics.push_back(kSnakeRing);
       for (const auto& entry : deck) {
         const auto id = static_cast<CardInstanceId>(state.cardInstances.size() + 1);
@@ -112,8 +114,12 @@ struct Fight {
 
 void RegistryAndOpening() {
   const auto& registry = BattleContent();
-  Check(!registry.findCharacter(kRoninCharacter) && FindCharacterInfo(kRoninCharacter) &&
-        !registry.findRelic(kMindsEye) && !registry.findRelic(kBurningBlood) &&
+  const auto* ronin = registry.findCharacter(kRoninCharacter);
+  const auto* info = FindCharacterInfo(kRoninCharacter);
+  Check(ronin && info && info->startingGold == 99 && ronin->baseMaxHp == 75 &&
+        ronin->baseEnergy == 3 && ronin->drawPerTurn == 5 && ronin->starterDeck.size() == 10 &&
+        info->starterRelic == kMindsEye && registry.findRelic(kMindsEye), "浪人试玩参数或心眼未发布");
+  Check(!registry.findCharacter(CharacterDefinitionId{}) && !registry.findRelic(kBurningBlood) &&
         !registry.findEnemy(EnemyDefinitionId{0}) && !registry.findEnemyPolicy(EnemyPolicyId{0}) &&
         !FindBossMove(606) && !BossDefinition(StageBoss::Giant, 3), "无效或不完整内容不应发布");
   Check(BurningBloodHealing(72, 80) == 6 && BurningBloodHealing(79, 80) == 1 &&
@@ -146,6 +152,21 @@ void RegistryAndOpening() {
   fight.Next();
   fight.Expect(kFirst, kVulnerableStatus, 0);
   fight.Expect(kFirst, kStrengthStatus, 0);
+}
+
+void BellNormalDraw() {
+  // 快照手牌总数相同不能区分正常抽牌和额外抽牌，直接核实核心实际计数。
+  Fight fight(StageBoss::Taotie, true, std::vector<DeckEntry>(12, {kStrike, false}), true,
+              {BossRelicId(StageBoss::Giant, 2)});
+  for (unsigned round = 1; round <= 4; ++round) {
+    if (round > 1) fight.Next();
+    const auto expected = round == 1 ? 4u : 7u;
+    const auto& owner = fight.First();
+    Check(owner.piles.hand.size() == expected && owner.roundHistory.normalDrawn == expected &&
+          owner.roundHistory.extraDrawn == 0 && fight.Second().roundHistory.normalDrawn == 5 &&
+          fight.Second().piles.hand.size() == (round == 1 ? 7u : 5u),
+          "迟鸣钟舌须只修正本人正常抽牌为 4/7/7/7，不能影响蛇戒");
+  }
 }
 
 void CatalogAndPlans() {
@@ -384,6 +405,7 @@ void AngelAndPoison() {
 int main() {
   try {
     RegistryAndOpening();
+    BellNormalDraw();
     CatalogAndPlans();
     Taotie();
     Medusa();

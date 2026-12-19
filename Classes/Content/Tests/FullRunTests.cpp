@@ -1,0 +1,264 @@
+#include <algorithm>
+#include <cstdint>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <variant>
+
+#include "Content/AdventureRun.h"
+#include "Content/Dragon.h"
+
+namespace {
+using namespace cts::battle;
+using namespace cts::content;
+
+constexpr std::uint64_t kSeed = 236;
+constexpr PlayerId kPlayer{1};
+constexpr auto kBreak = CardId(CardPool::Ironclad, 501);
+constexpr auto kSwift = CardId(CardPool::Colorless, 27);
+
+void Check(bool ok, const char* message) {
+  if (!ok) throw std::runtime_error(message);
+}
+
+// 仅验证整局流程，不是初始牌组平衡测试。通过已确认的开局记录提供强构筑及额外生命，
+// 战斗内只使用正式的破击+（先伤害再施加易伤）、迅捷打击+ 和结束回合命令。
+AdventureSeat TestWarrior() {
+  AncientResult start{ancient::A03, {{kBreak, true}, {kBreak, true}, {kSwift, true},
+                                    {kSwift, true}, {kSwift, true}}, 200, 200};
+  return {kPlayer, kIroncladCharacter, start};
+}
+
+struct FirstPick final : DecisionRandom {
+  std::uint32_t uniformIndex(std::uint32_t count) override {
+    Check(count > 0, "奖励池为空");
+    return 0;
+  }
+};
+
+// 第二条路线的先古、奖励品质与候选共享独立固定流；不重抽，也不指定候选内容。
+struct RunRandom final : DecisionRandom {
+  map_detail::Random stream{1099, 1, 0x43415244u};
+  std::uint32_t uniformIndex(std::uint32_t count) override {
+    Check(count > 0, "奖励池为空");
+    return static_cast<std::uint32_t>(stream.Below(static_cast<int>(count)));
+  }
+};
+
+AdventureSeat StarterWarrior(RunRandom& random) {
+  auto offer = AncientOffer::DrawPlayable(CardPool::Ironclad, false, random).value();
+  const auto& hero = FindCharacterInfo(kIroncladCharacter)->definition.value();
+  // 剪刀按原始牌组下标删两张防御，生命上限代价由 Confirm 扣除。
+  auto start = offer.Confirm({ancient::B03, {5, 6}}, hero.baseMaxHp, hero.baseMaxHp, random);
+  Check(start && start->deck.size() + 2 == hero.starterDeck.size() &&
+        start->hp == start->maxHp && start->maxHp == hero.baseMaxHp - 15, "正式先古剪刀开局失败");
+  return {kPlayer, kIroncladCharacter, start};
+}
+
+void TakeReward(AdventureRun& run, BattleId id, RoomType type, RunRandom& random) {
+  // 非首领奖励品质由上层决定：本例普通与罕见按 2:1 抽取，首领沿用正式稀有牌规则。
+  RewardOptions options;
+  if (type != RoomType::Boss && random.uniformIndex(3) == 0) options.rarity = Rarity::Uncommon;
+  const auto offer = run.OpenCards(id, kPlayer, random, options).value();
+  // 固定回放策略：只取本层展示的目标牌，否则按计划跳过。战栗、熔融之拳叠易伤，
+  // 欺凌转化为零费伤害，主宰转力量后由飞剑回旋镖、焚烧多次命中。
+  static const std::map<BattleId, std::uint16_t> picks{
+      {BattleId{1}, 119}, {BattleId{2}, 107}, {BattleId{3}, 203}, {BattleId{8}, 111},
+      {BattleId{12}, 203}, {BattleId{15}, 119}, {BattleId{22}, 310}, {BattleId{23}, 107},
+      {BattleId{25}, 205}, {BattleId{33}, 301}};
+  std::optional<std::size_t> slot;
+  if (const auto pick = picks.find(id); pick != picks.end()) {
+    for (std::size_t i = 0; i < offer.choices.size(); ++i) {
+      if (offer.choices[i].definition == CardId(CardPool::Ironclad, pick->second)) slot = i;
+    }
+    Check(slot.has_value(), "固定路线目标牌不在正式奖励中");
+  }
+  Check(run.ChooseCard(id, kPlayer, slot), "正式战后选牌失败");
+}
+
+BattleCommand NextCommand(const BattleSnapshot& state, bool starter) {
+  const auto& player = state.players.at(0);
+  const auto enemy = std::find_if(state.enemies.begin(), state.enemies.end(), [](const auto& e) {
+    return e.combatant.hp > 0;
+  });
+  Check(player.player == kPlayer && player.combatant.hp > 0 && !player.ready &&
+        enemy != state.enemies.end(), "缺少可行动的战士或存活目标");
+  if (starter) {
+    for (const auto number : {119, 107, 310, 301, 205, 111, 3, 203, 1, 2}) {
+      for (const auto& card : player.hand) {
+        if (card.definition != CardId(CardPool::Ironclad, number) || card.energyCost > player.energy) continue;
+        if (number == 301 || number == 111 || number == 2) return PlayCardCommand{card.id, {}};
+        return PlayCardCommand{card.id, {enemy->combatant.id}};
+      }
+    }
+    return EndTurnCommand{};
+  }
+  for (const auto id : {kBreak, kSwift}) {
+    for (const auto& card : player.hand) {
+      if (card.definition == id && card.energyCost <= player.energy) {
+        return PlayCardCommand{card.id, {enemy->combatant.id}};
+      }
+    }
+  }
+  return EndTurnCommand{};
+}
+
+void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom* starter) {
+  const BattleId id{floor};
+  const auto start = run.StartBattle(id, kSeed + floor);
+  Check(!start.error && !start.update.stopped && start.update.frame, "开战失败");
+  const auto& opening = start.update.frame->snapshot;
+  const auto* dragon = type == RoomType::Dragon ? DragonDefinition(1) : nullptr;
+  if (type == RoomType::Dragon) {
+    const auto& enemy = opening.enemies.at(0);
+    Check(dragon && dragon->secondPhaseHp && opening.enemies.size() == 1 && enemy.phase == 1 &&
+          enemy.combatant.hp == dragon->maxHp && enemy.intent &&
+          enemy.intent->moveId == static_cast<unsigned>(DragonMove::G1), "未进入真实巨龙第一阶段");
+  }
+
+  int transitions = 0, endings = 0;
+  ClientSequence sequence = 0;
+  auto state = opening;
+  while (!state.outcome) {
+    Check(++sequence <= 200, "战斗超出命令预算");
+    const auto update = run.Submit(kPlayer, {state.stamp, kPlayer, CommandId{sequence}, sequence,
+                                            NextCommand(state, starter != nullptr)});
+    Check(update.frame && !update.stopped && !update.results.empty() &&
+          update.results.front().state == CommandState::Resolved, "战斗命令未正常结算");
+    state = update.frame->snapshot;
+    for (const auto& event : update.frame->events) {
+      if (const auto* change = std::get_if<EnemyPhaseChangedEvent>(&event.data)) {
+        const auto& enemy = state.enemies.at(0);
+        Check(dragon && change->enemy == opening.enemies[0].combatant.id && change->phase == 2 &&
+              change->hp == dragon->secondPhaseHp && enemy.combatant.id == change->enemy &&
+              enemy.phase == 2 && enemy.combatant.hp == change->hp && !state.outcome && !run.Won(),
+              "巨龙第一条生命耗尽时未原地换阶段或提前通关");
+        ++transitions;
+      }
+      if (std::holds_alternative<BattleEndedEvent>(event.data)) ++endings;
+    }
+  }
+  Check(state.stamp.battle == id && state.outcome == BattleOutcome::Victory && endings == 1 &&
+        transitions == (dragon ? 1 : 0) && !run.Won(), "战斗胜利、换阶段或终局次数错误");
+  if (dragon) {
+    const auto& enemy = state.enemies.at(0);
+    Check(enemy.combatant.id == opening.enemies[0].combatant.id && enemy.phase == 2 &&
+          enemy.combatant.hp == 0, "终局未击杀同一巨龙的第二条生命");
+  }
+  const auto result = run.Finish();
+  Check(result && result->outcome == BattleOutcome::Victory && run.Won() == (dragon != nullptr),
+        "胜利未结算或通关时机错误");
+  if (dragon) {
+    FirstPick noReward;
+    Check(!run.OpenCards(id, kPlayer, noReward) && !run.OpenBossRelics(kPlayer) &&
+          !run.ChooseCard(id, kPlayer, std::nullopt), "巨龙胜利后不应再出现阶段奖励");
+    const auto save = run.Checkpoint();
+    Check(save && AdventureRun(*save).Won(), "重载终胜记录不能重新进入巨龙战");
+    return;
+  }
+
+  if (starter) return TakeReward(run, id, type, *starter);
+  FirstPick random;
+  Check(run.OpenCards(id, kPlayer, random) && run.ChooseCard(id, kPlayer, std::nullopt),
+        "战后未能展示并跳过选牌");
+}
+
+void StarterCamp(AdventureRun& run, std::uint64_t floor) {
+  if (floor == 32) {
+    Check(run.Camp(kPlayer, CampAction::Rest), "第三阶段首领前休息失败");
+    return;
+  }
+  const auto& deck = run.Resources().Players().at(0).deck;
+  const auto target = CardId(CardPool::Ironclad, floor == 34 ? 203 : floor == 4 ? 2 : 1);
+  const auto it = std::find_if(deck.begin(), deck.end(), [target](const auto& card) {
+    return card.definition == target && !card.upgraded;
+  });
+  Check(it != deck.end() && run.Camp(kPlayer, floor == 34 ? CampAction::Upgrade : CampAction::Remove,
+                                    static_cast<std::size_t>(it - deck.begin())), "火堆删牌或升级欺凌失败");
+}
+
+void FullRun(std::uint64_t& visited, RunRandom* starter = nullptr) {
+  visited = 0;
+  auto map = GenerateStageMap(1, kSeed).value();
+  AdventureRun run({starter ? StarterWarrior(*starter) : TestWarrior()}, map, kSeed);
+  int bosses = 0;
+  for (int stage = 1; stage <= 4; ++stage) {
+    // 此种子的三张常规图依次走第 1、3、1 条生成主路，均无问号；最终图走火堆入口。
+    const auto path = stage == 4 ? MapPath{1, 3} : map.mainPaths.at(stage == 2 ? 2 : 0);
+    Check(map.stage == stage && path.size() == (stage == 4 ? 2u : 11u), "地图阶段或层数错误");
+    int floor = 0;
+    for (const auto node : path) {
+      ++visited;
+      const auto& expected = map.nodes.at(node);
+      Check(!run.Won() && expected.floor == ++floor && expected.type != RoomType::Event,
+            "提前通关、跳层或固定路线出现问号");
+      const auto room = run.Enter(node);
+      Check(room && room->type == expected.type, "进房失败或房间类型错误");
+      switch (room->type) {
+        case RoomType::Shop:
+          if (starter) {
+            // 第一家删最后一张防御，第二家删打击，使用商店实时价格扣款。
+            const auto price = run.RemovalPrice(kPlayer).value();
+            const int gold = run.Resources().Players().at(0).gold;
+            Check(run.RemoveAtShop(kPlayer, stage, node, stage == 1 ? 5 : 0) &&
+                  run.Resources().Players().at(0).gold == gold - price, "商店付费删牌失败");
+          }
+          break;
+        case RoomType::Campfire:
+          if (starter) StarterCamp(run, visited);
+          else Check(run.Camp(kPlayer, CampAction::Rest), "火堆休息失败");
+          break;
+        case RoomType::Monster:
+        case RoomType::Elite:
+        case RoomType::Boss:
+        case RoomType::Dragon:
+          WinBattle(run, room->type, visited, starter);
+          break;
+        case RoomType::Chest: break;
+        case RoomType::Event: throw std::runtime_error("固定路线不应进入事件");
+      }
+      if (room->type == RoomType::Chest || room->type == RoomType::Elite) {
+        Check(run.ChooseRelic(kPlayer, stage, node, std::nullopt), "未能明确放弃房间遗物");
+      } else if (room->type == RoomType::Boss) {
+        const auto offer = run.OpenBossRelics(kPlayer);
+        Check(floor == 11 && offer && offer->boss == map.boss && !offer->selected,
+              "阶段首领或遗物候选错误");
+        if (starter && stage == 1) {
+          Check(run.ChooseBossRelic(kPlayer, offer->boss, GeneralBossRelicId(14), {0, 1}),
+                "空鸟笼未能删除两张打击");
+          ++bosses;
+          continue;
+        }
+        // 第三栏为专属；镜中人改选第一栏有代价的通用遗物，避免印章需要选牌。
+        const auto relic = offer->relics[offer->boss == StageBoss::Mirror ? 0 : 2];
+        Check(run.ChooseBossRelic(kPlayer, offer->boss, relic) &&
+              run.Resources().Assets(kPlayer)->relics.count(relic), "首领遗物未入库");
+        ++bosses;
+      }
+    }
+    if (stage < 4) {
+      map = GenerateStageMap(stage + 1, kSeed).value();
+      Check(bosses == stage && run.AdvanceStage(map), "未击败阶段首领或跨图失败");
+    }
+  }
+  Check(visited == 35 && bosses == 3 && run.Won() && run.Resources().Players().at(0).hp > 0 &&
+        !run.Finish() && !run.StartBattle(BattleId{36}, kSeed).update.frame && run.Won(),
+        "未通过全部 35 层或终局可重复结算、重开");
+}
+}  // namespace
+
+int main() {
+  std::uint64_t visited = 0;
+  try {
+    FullRun(visited);
+    std::cout << "[PASS] 固定种子 " << kSeed << "，35 层、三位阶段首领、双阶段巨龙，通关一次\n";
+    RunRandom random;
+    FullRun(visited, &random);
+    std::cout << "[PASS] 种子 236，正式战士剪刀开局、商店删牌与正式奖励，35 层通关一次" << std::endl;
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "[FAIL] seed=" << kSeed << " floor=" << visited << ' ' << error.what() << '\n';
+    return 1;
+  }
+}

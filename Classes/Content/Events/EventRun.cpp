@@ -29,9 +29,9 @@ std::vector<std::uint32_t> SpecifiedLineup(Id id, int stage, bool rematch) {
 }
 }  // namespace
 
-EventRun::EventRun(StageMap map, std::uint64_t seed, std::set<EventId> seen)
+EventRun::EventRun(StageMap map, std::uint64_t seed, std::set<EventId> seen, bool playableOnly)
     : rooms_(std::move(map), seed), random_(seed, rooms_.Map().stage, 0x45565400u),
-      seen_(std::move(seen)) {}
+      seen_(std::move(seen)), playableOnly_(playableOnly) {}
 
 const EventRoom* EventRun::Visited(MapNodeId node) const {
   const auto it = events_.find(node);

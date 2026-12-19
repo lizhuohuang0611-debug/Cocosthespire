@@ -18,16 +18,13 @@ void Colorless(Pool cards) {
   cards.Pending(7, "花样百出", Skill, Uncommon, 0, 0);
   cards.Pending(8, "心灵震慑", Attack, Uncommon, 1, 0);
   cards.Pending(9, "应急按钮", Skill, Uncommon, 0, 0);
-#if defined(CTS_CONTENT_HAS_P5B)
   cards.Add(10, "净化", Skill, Uncommon,
             Retain(Exhaust(Self(0, {ChooseHand(0, 3), ExhaustChosen()}))),
             Retain(Exhaust(Self(0, {ChooseHand(0, 5), ExhaustChosen()}))));
-#else
-  cards.Pending(10, "净化", Skill, Uncommon, 0, 0);
-#endif
   cards.Pending(16, "神气制胜", Power, Uncommon, 0, 0);
   cards.Pending(17, "炸弹", Skill, Uncommon, 2, 2);
-  cards.Pending(18, "深谋远虑", Skill, Uncommon, 0, 0);
+  const auto foresight = Self(0, {Draw(2), ChooseHand(), TopChosen()});
+  cards.Add(18, "深谋远虑", Skill, Uncommon, Exhaust(foresight), foresight);
   cards.Add(20, "致盲", Skill, Uncommon,
             Enemy(0, {Give(battle::kWeakStatus, 2)}),
             Self(0, {GiveAll(battle::kWeakStatus, 2)}));
@@ -44,11 +41,18 @@ void Colorless(Pool cards) {
   cards.Pending(38, "均衡", Skill, Uncommon, 2, 2);
   cards.Pending(39, "勒紧", Power, Uncommon, 1, 1);
   cards.Pending(40, "拳斗", Attack, Uncommon, 1, 1);
-  cards.Pending(41, "万向斩", Attack, Uncommon, 0, 0);
-  cards.Pending(43, "生产制造", Skill, Uncommon, 0, 0);
+  const auto slash = [](int damage) {
+    return Enemy(0, {Hit(damage), PrimitiveEffectSpec{TargetBinding::OtherLivingEnemies,
+                                                      battle::DealDamageSpec{damage}}});
+  };
+  cards.Add(41, "万向斩", Attack, Uncommon, slash(8), slash(11));
+  cards.Add(43, "生产制造", Skill, Uncommon,
+            Exhaust(Self(0, {Energy(2)})), Exhaust(Self(0, {Energy(3)})));
   cards.Pending(44, "延伸", Skill, Uncommon, 0, 0);
   cards.Pending(45, "非凡技艺", Power, Uncommon, 1, 1);
-  cards.Pending(46, "心神不宁", Skill, Uncommon, 0, 0);
+  cards.Add(46, "心神不宁", Skill, Uncommon,
+            Retain(Self(0, {Dynamic(Rule::EmptyHandBonus, {2})})),
+            Retain(Self(0, {Dynamic(Rule::EmptyHandBonus, {3})})));
   cards.Pending(47, "箭雨", Attack, Uncommon, 1, 1);
   cards.Pending(48, "探寻打击", Attack, Uncommon, 1, 1);
   cards.Add(49, "震荡波", Skill, Uncommon,
@@ -76,7 +80,8 @@ void Colorless(Pool cards) {
   cards.Pending(59, "劫难", Power, Rare, 3, 2);
   cards.Pending(60, "熵", Power, Rare, 1, 1);
   cards.Pending(61, "永恒铠甲", Power, Rare, 3, 3);
-  cards.Pending(62, "金斧", Attack, Rare, 1, 1);
+  const auto axe = Enemy(1, {Dynamic(Rule::PriorPlays)});
+  cards.Add(62, "金斧", Attack, Rare, axe, Retain(axe));
   cards.Pending(63, "未掘宝石", Skill, Rare, 1, 1);
   cards.Pending(64, "大奖", Attack, Rare, 3, 3);
   cards.Pending(65, "怀旧", Power, Rare, 1, 0);

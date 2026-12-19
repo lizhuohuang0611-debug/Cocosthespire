@@ -1,0 +1,78 @@
+#include "Content/Dragon.h"
+
+#include <algorithm>
+#include <utility>
+#include <vector>
+
+#include "Content/EnemyEffects.h"
+
+namespace cts::content {
+namespace {
+using namespace cts::battle;
+using namespace enemy;
+using Move = DragonMove;
+
+constexpr EnemyPolicyId kPolicy{901};
+constexpr int kSoloHp = 300;
+constexpr int kDuoHp = 500;  // 双人每条生命的独立试玩值，不套用普通怪的倍率。
+constexpr EnemyDefinition kSolo{EnemyDefinitionId{901}, kSoloHp, kPolicy, kSoloHp};
+constexpr EnemyDefinition kDuo{EnemyDefinitionId{902}, kDuoHp, kPolicy, kDuoHp};
+
+Move SelectMove(const EnemyDecisionView& view, const CombatantView& self) {
+  // 出牌后或行动前毒伤都可能换阶段。只有实际行动会由核心消费开场标志。
+  if (view.phase == 2 && view.phaseOpeningPending) return Move::W1;
+  const auto previous = view.previous ? static_cast<Move>(view.previous->moveId) : Move::G1;
+  if (view.reason != DecisionReason::RoundPlanning && view.previous) return previous;
+
+  if (view.phase == 2) return previous == Move::W2 ? Move::W3 : Move::W2;
+  // G1 只可能出现在前四轮。仅在轮初检查是否掉血，完全格挡不打断重复。
+  if (previous == Move::G1 && view.round <= 4 && self.hp == self.maxHp) return Move::G1;
+  if (previous == Move::G2) return Move::G3;
+  if (previous == Move::G3) return Move::G4;
+  return Move::G2;
+}
+
+EnemyPlan AttackAll(std::uint32_t id, const EnemyDecisionView& view, std::vector<EffectSpec> effects) {
+  EnemyPlan plan{id, EnemyTargetPolicy::Specified, {}, std::move(effects)};
+  for (const auto& player : view.players) {
+    if (player.hp > 0) plan.preferredTargets.push_back(player.id);
+  }
+  return plan;
+}
+
+class DragonPolicy final : public IEnemyPolicy {
+ public:
+  EnemyPlan plan(const EnemyDecisionView& view, DecisionRandom&) const override {
+    const auto self = std::find_if(view.enemies.begin(), view.enemies.end(), [&](const auto& e) {
+      return e.id == view.actor && e.hp > 0;
+    });
+    if (!view.round || self == view.enemies.end() || (view.phase != 1 && view.phase != 2)) return {};
+    const auto move = SelectMove(view, *self);
+    const auto id = static_cast<std::uint32_t>(move);
+    switch (move) {
+      case Move::G1: return {id, EnemyTargetPolicy::Fixed, {}, {Guard(30)}};
+      case Move::G2: return AttackAll(id, view, {Strike(15), Apply(kFrailStatus, 1)});
+      case Move::G3: return AttackAll(id, view, {Strike(8), Strike(8), Strike(8)});
+      case Move::G4: return {id, EnemyTargetPolicy::Fixed, {}, {Guard(20), Strength(4)}};
+      case Move::W1:
+        return AttackAll(id, view, {Strike(40), Apply(kWeakStatus, 99), Apply(kVulnerableStatus, 99)});
+      case Move::W2: return AttackAll(id, view, {Strike(15), Strike(15)});
+      case Move::W3: return {id, EnemyTargetPolicy::Fixed, {}, {Guard(30), Strength(3)}};
+    }
+    return {};
+  }
+};
+}  // namespace
+
+const battle::EnemyDefinition* DragonDefinition(std::size_t playerCount) {
+  if (playerCount == 1) return &kSolo;
+  if (playerCount == 2) return &kDuo;
+  return nullptr;
+}
+
+const battle::IEnemyPolicy* FindDragonPolicy(battle::EnemyPolicyId id) {
+  static const DragonPolicy policy;
+  return id == kPolicy ? &policy : nullptr;
+}
+
+}  // namespace cts::content

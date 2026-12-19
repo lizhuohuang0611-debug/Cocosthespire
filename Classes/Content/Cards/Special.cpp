@@ -9,7 +9,7 @@ void SpecialCards(Pool cards) {
             Exhaust(Enemy(0, {Hit(6)})));
 
   // 巨龙及首领遗物带入的牌。未给出升级形态时不补造升级数值。
-  cards.Pending(3, "金币", Skill, Special, 0, std::nullopt);
+  cards.Add(3, "金币", Skill, Special, Exhaust(Self(0, {Energy(2)})), std::nullopt);
   cards.Pending(4, "熔化金属", CardKind::Status, Special, kUnplayable, std::nullopt);
   cards.Pending(5, "灼伤", CardKind::Status, Special, kUnplayable, std::nullopt);
   cards.Pending(6, "直视", Skill, Special, 0, std::nullopt);

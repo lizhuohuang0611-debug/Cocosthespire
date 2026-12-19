@@ -47,7 +47,7 @@ bool GainRelic(EventPlayer& p, SeatAssets& assets, RelicDefinitionId id,
   }
   const auto* info = FindRelicInfo(id);
   if (!info || (info->character && info->character != p.character) || !HasRelicEffect(id) ||
-      !assets.relics.insert(id).second) return false;
+      !assets.AddRelic(id)) return false;
   assets.pool.MarkShown(id);
   if (copyTarget) {
     if (*copyTarget >= p.deck.size() || p.deck.size() >= kDeckLimit) return false;
@@ -102,6 +102,19 @@ bool IsCampfire(const EventRun& rooms) {
 }
 }  // namespace
 
+bool SeatAssets::AddRelic(RelicDefinitionId id) {
+  if (!relics.insert(id).second) return false;
+  acquisitionOrder.push_back(id);
+  return true;
+}
+
+bool SeatAssets::TradeIn(RelicDefinitionId id) {
+  if (!CanTradeInRelic(id) || !relics.erase(id)) return false;
+  acquisitionOrder.erase(std::remove(acquisitionOrder.begin(), acquisitionOrder.end(), id),
+                         acquisitionOrder.end());
+  return true;
+}
+
 // 只处理已经确认的新副本，不能在生成候选、重开货架或旧牌升级时执行。
 void AdventureResources::OnCardAdded(EventPlayer& player, SeatAssets& assets, DeckEntry& entry) {
   const auto& owned = assets.relics;
@@ -138,7 +151,8 @@ AdventureResources::AdventureResources(const std::vector<AdventureSeat>& seats, 
     p.deck = hero->definition->starterDeck;
     p.gold = *hero->startingGold;
     if (!seat.hasUncommonRelic) disabledUncommon_.insert(p.player);
-    SeatAssets assets{seat.character, {hero->starterRelic}};
+    SeatAssets assets{seat.character};
+    assets.AddRelic(hero->starterRelic);
     assets.potions = PotionInventory(hero->pool);
     if (seat.ancient) {
       const auto& start = *seat.ancient;
@@ -149,7 +163,7 @@ AdventureResources::AdventureResources(const std::vector<AdventureSeat>& seats, 
       p.maxHp = start.maxHp;
       p.deck = start.deck;
       p.gold += start.goldBonus;
-      assets.relics.insert(start.id);
+      assets.AddRelic(start.id);
       assets.potionSlots += start.extraPotionSlots;
       assets.potions.ExpandTo(assets.potionSlots);
       assets.startingPotion = start.potionRequest;
@@ -284,7 +298,7 @@ void AdventureResources::EnterMap(int stage) {
 
 std::optional<Rarity> AdventureResources::NextPotion(PlayerId player) const {
   const auto* assets = Assets(player);
-  if (!assets) return std::nullopt;
+  if (!assets || !assets->potions.canGainPotion) return std::nullopt;
   if (assets->startingPotion) return assets->startingPotion;
   if (!assets->mapPotions.empty()) return assets->mapPotions.front();
   for (const auto& request : assets->pending) {
@@ -297,14 +311,18 @@ bool AdventureResources::OfferPotion(PlayerId player, PotionId id) {
   const auto* p = Find(player);
   const auto* potion = FindPotionInfo(id);
   const auto rarity = NextPotion(player);
-  if (!p || p->hp <= 0 || !p->canGainPotion || !potion || !rarity || potion->rarity != rarity) return false;
+  if (!p || p->hp <= 0 || !p->canGainPotion || !potion || !rarity || potion->rarity != rarity ||
+      assets_.at(player).showingDrop) return false;
   return assets_.at(player).potions.Offer(id);
 }
 
 bool AdventureResources::ResolvePotion(PlayerId player, bool take, std::optional<std::size_t> replacement) {
   const auto* p = Find(player);
-  if (!p || !NextPotion(player) || (!take && replacement)) return false;
+  if (!p || (!take && replacement)) return false;
   auto& assets = assets_.at(player);
+  if (assets.showingDrop) {
+    if (assets.drops.empty() || assets.potions.pending() != assets.drops.front()) return false;
+  } else if (!NextPotion(player)) return false;
   if (take) {
     if (!p->canGainPotion) return false;
     const auto result = assets.potions.Take(replacement);
@@ -312,7 +330,10 @@ bool AdventureResources::ResolvePotion(PlayerId player, bool take, std::optional
   } else if (!assets.potions.Skip()) {
     return false;
   }
-  if (assets.startingPotion) assets.startingPotion.reset();
+  if (assets.showingDrop) {
+    assets.drops.erase(assets.drops.begin());
+    assets.showingDrop = false;
+  } else if (assets.startingPotion) assets.startingPotion.reset();
   else if (!assets.mapPotions.empty()) assets.mapPotions.erase(assets.mapPotions.begin());
   else {
     const auto it = std::find_if(assets.pending.begin(), assets.pending.end(),
@@ -369,11 +390,11 @@ bool AdventureResources::Apply(const EventResult& result) {
     }
     if (change.eventRelic) {
       const auto* relic = FindEventRelic(*change.eventRelic);
-      if (!relic || relic->source != result.id || !assets.relics.insert(relic->id).second) return false;
+      if (!relic || relic->source != result.id || !assets.AddRelic(relic->id)) return false;
     }
     if (change.tradedRelic) {
       const auto id = *change.tradedRelic;
-      if (result.id != EventId::T27 || !CanTradeInRelic(id) || !assets.relics.erase(id)) return false;
+      if (result.id != EventId::T27 || !assets.TradeIn(id)) return false;
       assets.pool.MarkShown(id);
     }
     if (change.request && change.request != EventRequest::UncommonRelic &&
@@ -439,8 +460,9 @@ bool AdventureResources::UseCampfire(const EventRun& rooms, PlayerId player, Cam
   auto* p = Find(player);
   if (!p || !camp_ || campChoices_.count(player) || !IsCampfire(rooms) ||
       *camp_ != RoomKey{rooms.Rooms().Map().stage, *rooms.Rooms().Current()}) return false;
+  const auto& owned = assets_.at(player).relics;
   if (action == CampAction::Rest) {
-    if (target) return false;
+    if (target || owned.count(GeneralBossRelicId(2))) return false;
     const auto bonus = assets_.at(player).relics.count(ancient::C07)
         ? AncientEventBonus(ancient::C07, AncientEvent::Rest).maxHp : 0;
     if (!InRange(p->maxHp, bonus, 1)) return false;
@@ -453,7 +475,7 @@ bool AdventureResources::UseCampfire(const EventRun& rooms, PlayerId player, Cam
     auto& entry = p->deck[*target];
     if (action == CampAction::Upgrade) {
       const auto next = NextCardUpgrade(entry);
-      if (!CanUpgradeEventCard(entry) || !next) return false;
+      if (owned.count(GeneralBossRelicId(5)) || !CanUpgradeEventCard(entry) || !next) return false;
       entry = *next;
     } else if (action == CampAction::Remove) {
       if (!CanRemoveEventCard(entry)) return false;

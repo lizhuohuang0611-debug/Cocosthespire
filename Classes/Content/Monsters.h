@@ -55,7 +55,8 @@ const MonsterInfo* MonsterForDefinition(battle::EnemyDefinitionId id);
 const std::vector<MonsterEncounter>& MonsterEncounters();
 const MonsterEncounter* FindMonsterEncounter(EncounterGroup group);
 
-// 从已揭示的组或当前房间取得开战配置，不再次抽取。非战斗、未知组、最终巨龙均返回空。
+// ResolveEncounter 只解析普通和精英组；CurrentEnemies 还按房间解析阶段 Boss 和最终巨龙。
+// 不重新抽取。非战斗、未知组或无效人数返回空。
 using EnemyLineup = std::vector<battle::EnemyDefinitionId>;
 std::optional<EnemyLineup> ResolveEncounter(EncounterGroup group, std::size_t playerCount);
 std::optional<EnemyLineup> CurrentEnemies(const StageEncounters& rooms, std::size_t playerCount);

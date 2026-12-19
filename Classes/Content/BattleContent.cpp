@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "Content/Dragon.h"
+#include "Content/Events/EventBenefits.h"
 #include "Content/Monsters.h"
 #include "Content/Relics/BattleRelics.h"
 #include "Content/Relics/RelicRegistry.h"
@@ -9,6 +11,17 @@
 namespace cts::content {
 namespace {
 using namespace cts::battle;
+
+constexpr ContentRuleId kMindsEyeRule{5010};
+
+struct MindsEye final : IContentRule {
+  std::vector<PrimitiveEffectSpec> evaluate(
+      const EffectReadView& view, const std::vector<std::int32_t>& args) const override {
+    if (!args.empty() || view.hook != HookPoint::AfterNormalDraw || view.stamp.round < 2 ||
+        view.previousRoundHistory.enemyAttackHpLost != 0) return {};
+    return {{TargetBinding::Actor, DrawCardsSpec{1}}};
+  }
+};
 
 class Registry final : public CardRegistry {
  public:
@@ -21,18 +34,29 @@ class Registry final : public CardRegistry {
     // 开战抽牌和每轮正常抽牌独立，不能把猎手的每轮抽牌改为 7。
     static const RelicDefinition ring{kSnakeRing, {{HookPoint::BattleStarted, 0, {
         PrimitiveEffectSpec{TargetBinding::Actor, DrawCardsSpec{2}}}}}};
-    return id == ring.id ? &ring : FindBattleRelic(id);
+    static const RelicDefinition eye{kMindsEye, {{HookPoint::AfterNormalDraw, 0, {
+        CustomEffectSpec{kMindsEyeRule, {}}}}}};
+    if (id == ring.id) return &ring;
+    if (id == eye.id) return &eye;
+    if (const auto* relic = FindBattleRelic(id)) return relic;
+    return FindEventBenefit(id);
   }
 
   const IContentRule* findRule(ContentRuleId id) const override {
+    static const MindsEye eye;
+    if (id == kMindsEyeRule) return &eye;
     if (const auto* rule = CardRegistry::findRule(id)) return rule;
-    return FindRelicRule(id);
+    if (const auto* rule = FindRelicRule(id)) return rule;
+    return FindEventBenefitRule(id);
   }
 
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
     for (const auto& boss : StageBosses()) {
       if (boss.solo.id == id) return &boss.solo;
       if (boss.duo.id == id) return &boss.duo;
+    }
+    for (const auto* dragon : {DragonDefinition(1), DragonDefinition(2)}) {
+      if (dragon && dragon->id == id) return dragon;
     }
     const auto* monster = MonsterForDefinition(id);
     if (!monster) return nullptr;
@@ -41,6 +65,7 @@ class Registry final : public CardRegistry {
 
   const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId id) const override {
     if (const auto* boss = FindBossPolicy(id)) return boss;
+    if (const auto* dragon = FindDragonPolicy(id)) return dragon;
     for (const auto& monster : Monsters()) {
       if (monster.solo.policy == id) return &monster;
     }
@@ -55,8 +80,9 @@ const std::array<CharacterInfo, 3>& Characters() {
        battle::CharacterDefinition{kIroncladCharacter, 80, 3, 5, StarterDeck(CardPool::Ironclad), {}}},
       {kSilentCharacter, CardPool::Silent, "静默猎手", kSnakeRing, "蛇之戒指", 99,
        battle::CharacterDefinition{kSilentCharacter, 70, 3, 5, StarterDeck(CardPool::Silent), {}}},
-      // 浪人设计尚未指定初始生命和每轮资源，不能借用其他角色的数值。
-      {kRoninCharacter, CardPool::Ronin, "浪人", kMindsEye, "心眼", std::nullopt, std::nullopt}
+      {kRoninCharacter, CardPool::Ronin, "浪人", kMindsEye, "心眼", kRoninStartingGold,
+       battle::CharacterDefinition{kRoninCharacter, kRoninMaxHp, kRoninBaseEnergy, kRoninDrawPerTurn,
+                                   StarterDeck(CardPool::Ronin), {}}}
   }};
   return heroes;
 }

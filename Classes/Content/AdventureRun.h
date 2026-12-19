@@ -7,11 +7,34 @@
 
 namespace cts::content {
 
+// 按阶段与席位派生独立随机流。未定稿的金币与药水参数仅用于试玩。
+struct AdventureBalance {
+  int normalGoldMin = 15, normalGoldMax = 25;
+  int eliteGoldMin = 35, eliteGoldMax = 45;
+  int potionChance = 40;
+};
+
+// 本机房主使用的值快照；不向访客暴露未来牌序或随机状态，也不是 v5 网络包。
+struct AdventureCheckpoint {
+  std::uint64_t seed;
+  AdventureResources resources;
+  EventRun rooms;
+  AdventureBalance balance;
+  std::set<battle::BattleId> usedBattles;
+  bool battleCleared;
+  bool won;
+  std::optional<std::uint64_t> retrySeed;
+};
+
 // 房主整局入口。房间外持有资源，战斗内只接受核心的命令回执及真实终局。
 class AdventureRun {
  public:
   AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
-               std::set<EventId> seen = {});
+               std::set<EventId> seen = {}, AdventureBalance balance = {});
+  explicit AdventureRun(AdventureCheckpoint checkpoint);
+  // 战斗中返回入场检查点；战后选牌尚未完成时不允许以旧战斗回滚永久收益。
+  std::optional<AdventureCheckpoint> Checkpoint() const;
+  bool Won() const { return won_; }
   AdventureRun(const AdventureRun&) = delete;
   AdventureRun& operator=(const AdventureRun&) = delete;
 
@@ -36,6 +59,18 @@ class AdventureRun {
   // 必须携带展示时的房间身份。空下标表示放弃余下的奖励；商店允许多次购买不同栏。
   bool ChooseRelic(battle::PlayerId player, int stage, MapNodeId node,
                    std::optional<std::size_t> slot, std::optional<std::size_t> copyTarget = std::nullopt);
+
+  // 商品按个人、地图和节点锁定。查询返回当前折扣价，购买时由房主重新核算。
+  std::optional<ShopStock> Stock(battle::PlayerId player) const;
+  bool BuyCard(battle::PlayerId player, int stage, MapNodeId node, std::size_t slot);
+  bool BuyPotion(battle::PlayerId player, int stage, MapNodeId node, std::size_t slot,
+                 std::optional<std::size_t> replace = std::nullopt);
+  bool UsePotionOutsideBattle(battle::PlayerId player, std::size_t slot);
+  std::optional<PotionId> RevealPotion(battle::PlayerId player);
+  std::optional<BossRelicOffer> OpenBossRelics(battle::PlayerId player);
+  // 印章选一张，星盘选三张，空鸟笼选两张；下标均按选择前永久牌组计算。
+  bool ChooseBossRelic(battle::PlayerId player, StageBoss boss, battle::RelicDefinitionId id,
+                       const std::vector<std::size_t>& targets = {});
 
   // 删牌服务按本人的成功交易次数定价，每家商店只能使用一次。
   std::optional<int> RemovalPrice(battle::PlayerId player) const;
@@ -64,6 +99,12 @@ class AdventureRun {
             battle::BattleId battle, RoomType room);
   };
   bool CanLeave() const;
+  bool CurrentShop(battle::PlayerId player, int stage, MapNodeId node) const;
+  bool PrepareShop(AdventureResources& resources, int stage, MapNodeId node) const;
+  bool IssueBossOffer(const EventPlayer& player, SeatAssets& assets, StageBoss boss) const;
+  bool RequiresBossChoice() const;
+  void PayCombatLoot(EventPlayer& player, RoomType type);
+  void ConsumeBenefits(EventPlayer& player, bool dragon, bool victory);
   void CompleteBattle();
   std::uint64_t seed_;
   AdventureResources resources_;
@@ -71,6 +112,11 @@ class AdventureRun {
   battle::BattleSystem core_{BattleContent()};
   std::optional<Session> session_;
   bool battleCleared_ = false;
+  bool won_ = false;
+  AdventureBalance balance_;
+  std::set<battle::BattleId> usedBattles_;
+  std::optional<std::uint64_t> retrySeed_;
+  std::optional<AdventureCheckpoint> entrance_;
 };
 
 }  // namespace cts::content

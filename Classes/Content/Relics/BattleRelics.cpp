@@ -13,6 +13,45 @@ namespace {
 using namespace cts::battle;
 
 constexpr ContentRuleId kRoundBlock{5001}, kBlockIfNone{5002}, kHandBlock{5003}, kEmptyDraw{5004};
+constexpr ContentRuleId kWhiteRobe{5005}, kRampart{5006}, kNormalDraw{5007}, kGiantPillow{5008};
+
+struct WhiteRobe final : IContentRule {
+  std::vector<PrimitiveEffectSpec> evaluate(
+      const EffectReadView& view, const std::vector<std::int32_t>& args) const override {
+    if (!args.empty() || view.hook != HookPoint::TurnStarting ||
+        (view.stamp.round != 1 && view.stamp.round != 2)) return {};
+    return {{TargetBinding::Actor, GainEnergySpec{2}}};
+  }
+};
+
+struct Rampart final : IContentRule {
+  std::vector<PrimitiveEffectSpec> evaluate(
+      const EffectReadView& view, const std::vector<std::int32_t>& args) const override {
+    // 只看本人清盾前的快照，不能计入其他轮初钩子刚获得的格挡。
+    if (!args.empty() || view.hook != HookPoint::TurnStarting || view.stamp.round < 2 ||
+        view.blockBeforeTurn < 5) return {};
+    return {{TargetBinding::Actor, GainEnergySpec{1}}};
+  }
+};
+
+struct NormalDraw final : IContentRule {
+  std::vector<PrimitiveEffectSpec> evaluate(
+      const EffectReadView& view, const std::vector<std::int32_t>& args) const override {
+    // 参数分别为首轮、后续轮的正常抽牌修正；核心合并修正后统一封底。
+    if (args.size() != 2 || view.hook != HookPoint::TurnStarting || !view.stamp.round) return {};
+    const auto delta = view.stamp.round == 1 ? args[0] : args[1];
+    if (!delta) return {};
+    return {{TargetBinding::Actor, AdjustNormalDrawSpec{delta}}};
+  }
+};
+
+struct GiantPillow final : IContentRule {
+  std::vector<PrimitiveEffectSpec> evaluate(
+      const EffectReadView& view, const std::vector<std::int32_t>& args) const override {
+    if (!args.empty() || view.hook != HookPoint::TurnEnding || view.roundHistory.cardsPlayed > 4) return {};
+    return {{TargetBinding::Actor, GainBlockSpec{10}}};
+  }
+};
 
 struct DrawOnEmpty final : IContentRule {
   std::vector<PrimitiveEffectSpec> evaluate(
@@ -60,6 +99,11 @@ struct HandBlock final : IContentRule {
 RelicDefinition On(RelicDefinitionId id, HookPoint point, EffectSpec effect, int priority = 0) {
   return {id, {{point, priority, {std::move(effect)}}}};
 }
+
+RelicDefinition BossEnergy(std::uint8_t number) {
+  return On(GeneralBossRelicId(number), HookPoint::TurnStarting,
+            PrimitiveEffectSpec{TargetBinding::Actor, GainEnergySpec{1}});
+}
 }  // namespace
 
 const battle::RelicDefinition* FindBattleRelic(battle::RelicDefinitionId id) {
@@ -73,6 +117,18 @@ const battle::RelicDefinition* FindBattleRelic(battle::RelicDefinitionId id) {
       On(CommonRelic(21), HookPoint::BattleStarted, Enemies(kVulnerableStatus, 1)),
       On(CommonRelic(27), HookPoint::BattleStarted, Enemies(kWeakStatus, 1)),
       On(kTwistedFunnel, HookPoint::BattleStarted, Enemies(kPoisonStatus, 4)),
+      {BossRelicId(StageBoss::Medusa, 2), {{HookPoint::TurnStarting, 0, {
+          PrimitiveEffectSpec{TargetBinding::Actor, GainEnergySpec{1}},
+          CustomEffectSpec{kNormalDraw, {-1, 0}}}}}},
+      On(BossRelicId(StageBoss::Giant, 1), HookPoint::TurnStarting, CustomEffectSpec{kRampart, {}}),
+      // 按交接的正常抽牌 4/7/7/7 口径，不将后续 +2 计为额外抽牌。
+      On(BossRelicId(StageBoss::Giant, 2), HookPoint::TurnStarting, CustomEffectSpec{kNormalDraw, {-1, 2}}),
+      On(BossRelicId(StageBoss::Giant, 3), HookPoint::TurnEnding, CustomEffectSpec{kGiantPillow, {}}),
+      On(BossRelicId(StageBoss::Angel, 3), HookPoint::TurnStarting, CustomEffectSpec{kWhiteRobe, {}}),
+      BossEnergy(1), BossEnergy(2), BossEnergy(4), BossEnergy(5), BossEnergy(8), BossEnergy(18),
+      {GeneralBossRelicId(6), {
+          {HookPoint::BattleStarted, 0, {Enemies(kStrengthStatus, 1)}},
+          {HookPoint::TurnStarting, 0, {PrimitiveEffectSpec{TargetBinding::Actor, GainEnergySpec{1}}}}}},
       {BossRelicId(StageBoss::Minotaur, 2), {{HookPoint::BattleStarted, 0, {
           PrimitiveEffectSpec{TargetBinding::Actor, ApplyStatusSpec{kStrengthStatus, 4}},
           Enemies(kStrengthStatus, 2)}}}},
@@ -91,6 +147,14 @@ const battle::IContentRule* FindRelicRule(battle::ContentRuleId id) {
   static const BlockIfNone blockIfNone;
   static const HandBlock handBlock;
   static const DrawOnEmpty drawOnEmpty;
+  static const WhiteRobe whiteRobe;
+  static const Rampart rampart;
+  static const NormalDraw normalDraw;
+  static const GiantPillow giantPillow;
+  if (id == kWhiteRobe) return &whiteRobe;
+  if (id == kRampart) return &rampart;
+  if (id == kNormalDraw) return &normalDraw;
+  if (id == kGiantPillow) return &giantPillow;
   if (id == kEmptyDraw) return &drawOnEmpty;
   if (id == kRoundBlock) return &roundBlock;
   if (id == kBlockIfNone) return &blockIfNone;

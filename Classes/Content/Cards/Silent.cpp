@@ -10,23 +10,15 @@ void Silent(Pool cards) {
   cards.Add(3, "中和", Attack, Basic,
             Enemy(0, {Hit(3), Give(kWeakStatus, 1)}),
             Enemy(0, {Hit(4), Give(kWeakStatus, 2)}));
-#if defined(CTS_CONTENT_HAS_P5B)
   cards.Add(4, "生存者", Skill, Basic,
             Self(1, {Block(8), ChooseHand(), DiscardChosen()}),
             Self(1, {Block(11), ChooseHand(), DiscardChosen()}));
-#else
-  cards.Pending(4, "生存者", Skill, Basic, 1, 1);
-#endif
 
   cards.Add(101, "匕首雨", Attack, Common,
             Self(1, {HitAll(4), HitAll(4)}), Self(1, {HitAll(6), HitAll(6)}));
-#if defined(CTS_CONTENT_HAS_P5B)
   cards.Add(102, "投掷匕首", Attack, Common,
             Enemy(1, {Hit(9), Draw(1), ChooseHand(), DiscardChosen()}),
             Enemy(1, {Hit(12), Draw(1), ChooseHand(), DiscardChosen()}));
-#else
-  cards.Pending(102, "投掷匕首", Attack, Common, 1, 1);
-#endif
   cards.Pending(103, "翻越撑击", Attack, Common, 1, 1);
   cards.Pending(104, "先制打击", Attack, Common, 1, 1);
   cards.Add(105, "带毒刺击", Attack, Common,
@@ -38,7 +30,9 @@ void Silent(Pool cards) {
   cards.Add(109, "突然一拳", Attack, Common,
             Enemy(1, {Hit(8), Give(kWeakStatus, 1)}),
             Enemy(1, {Hit(10), Give(kWeakStatus, 2)}));
-  cards.Pending(110, "预判", Skill, Common, 0, 0);
+  cards.Add(110, "预判", Skill, Common,
+            Self(0, {Gain(battle::kTemporaryDexterityStatus, 2)}),
+            Self(0, {Gain(battle::kTemporaryDexterityStatus, 4)}));
   cards.Add(111, "后空翻", Skill, Common,
             Self(1, {Block(5), Draw(2)}), Self(1, {Block(8), Draw(2)}));
   cards.Pending(112, "刀刃之舞", Skill, Common, 1, 1);
@@ -47,15 +41,13 @@ void Silent(Pool cards) {
             Enemy(1, {Give(kPoisonStatus, 5)}), Enemy(1, {Give(kPoisonStatus, 7)}));
   cards.Add(115, "偏折", Skill, Common, Self(0, {Block(4)}), Self(0, {Block(7)}));
   cards.Pending(116, "闪躲翻滚", Skill, Common, 1, 1);
-  cards.Pending(117, "尖啸", Skill, Common, 1, 1);
-#if defined(CTS_CONTENT_HAS_P5B)
+  cards.Add(117, "尖啸", Skill, Common,
+            Exhaust(Self(1, {GiveAll(battle::kTemporaryStrengthStatus, -6)})),
+            Exhaust(Self(1, {GiveAll(battle::kTemporaryStrengthStatus, -8)})));
   // 升级版分两次各选一张，否则不足两张时核心会跳过整个选择。
   cards.Add(118, "早有准备", Skill, Common,
             Self(0, {Draw(1), ChooseHand(), DiscardChosen()}),
             Self(0, {Draw(2), ChooseHand(), DiscardChosen(), ChooseHand(), DiscardChosen()}));
-#else
-  cards.Pending(118, "早有准备", Skill, Common, 0, 0);
-#endif
   cards.Add(119, "蛇咬", Skill, Common,
             Retain(Enemy(2, {Give(kPoisonStatus, 7)})),
             Retain(Enemy(2, {Give(kPoisonStatus, 10)})));
@@ -77,20 +69,22 @@ void Silent(Pool cards) {
             Enemy(0, {Dynamic(Rule::HandPenalty, {16, 2})}));
   cards.Pending(210, "串刺", Attack, Uncommon, kXCost, kXCost);
   cards.Pending(211, "紧勒", Attack, Uncommon, 1, 1);
-#if defined(CTS_CONTENT_HAS_P5B)
   cards.Add(212, "杂技", Skill, Uncommon,
             Self(1, {Draw(3), ChooseHand(), DiscardChosen()}),
             Self(1, {Draw(4), ChooseHand(), DiscardChosen()}));
-#else
-  cards.Pending(212, "杂技", Skill, Uncommon, 1, 1);
-#endif
   cards.Pending(213, "残影", Skill, Uncommon, 1, 1);
-  cards.Pending(214, "弹跳药瓶", Skill, Uncommon, 2, 2);
+  const PrimitiveEffectSpec randomPoison{TargetBinding::RandomLivingEnemy,
+                                         battle::ApplyStatusSpec{kPoisonStatus, 3}};
+  cards.Add(214, "弹跳药瓶", Skill, Uncommon,
+            Self(2, std::vector<EffectSpec>(3, randomPoison)),
+            Self(2, std::vector<EffectSpec>(4, randomPoison)));
   cards.Add(215, "咕嘟冒泡", Skill, Uncommon,
             Enemy(1, {Dynamic(Rule::PoisonIfPoisoned, {9})}),
             Enemy(1, {Dynamic(Rule::PoisonIfPoisoned, {12})}));
   cards.Pending(216, "计算下注", Skill, Uncommon, 0, 0);
-  cards.Pending(217, "逃脱计划", Skill, Uncommon, 0, 0);
+  cards.Add(217, "逃脱计划", Skill, Uncommon,
+            Self(0, {Draw(1), Dynamic(Rule::BlockOnDrawnSkill, {3})}),
+            Self(0, {Draw(1), Dynamic(Rule::BlockOnDrawnSkill, {5})}));
   cards.Pending(218, "独门技术", Skill, Uncommon, 1, 1);
   cards.Pending(219, "暴露", Skill, Uncommon, 0, 0);
   cards.Pending(220, "手上技法", Skill, Uncommon, 1, 1);
@@ -101,7 +95,8 @@ void Silent(Pool cards) {
   cards.Add(223, "扫腿", Skill, Uncommon,
             Enemy(2, {Give(kWeakStatus, 2), Block(11)}),
             Enemy(2, {Give(kWeakStatus, 3), Block(14)}));
-  cards.Pending(224, "蜃景", Skill, Uncommon, 1, 1);
+  const auto mirage = Self(1, {Dynamic(Rule::EnemyPoisonBlock)});
+  cards.Add(224, "蜃景", Skill, Uncommon, Exhaust(mirage), mirage);
   cards.Pending(225, "本能反应", Skill, Uncommon, 3, 3);
   cards.Pending(226, "侧步", Skill, Uncommon, 0, 0);
   cards.Pending(227, "战术大师", Skill, Uncommon, 3, 3);
@@ -118,7 +113,8 @@ void Silent(Pool cards) {
   cards.Pending(302, "华丽收场", Attack, Rare, 0, 0);
   cards.Pending(303, "谋杀", Attack, Rare, 3, 2);
   cards.Pending(304, "狩猎", Attack, Rare, 1, 1);
-  cards.Pending(305, "肾上腺素", Skill, Rare, 0, 0);
+  cards.Add(305, "肾上腺素", Skill, Rare,
+            Exhaust(Self(0, {Energy(1), Draw(2)})), Exhaust(Self(0, {Energy(2), Draw(2)})));
   cards.Pending(306, "墨之刃", Skill, Rare, 1, 1);
   cards.Pending(307, "子弹时间", Skill, Rare, 3, 2);
   cards.Pending(308, "爆发", Skill, Rare, 1, 1);
@@ -142,7 +138,11 @@ void Silent(Pool cards) {
 
   cards.Pending(401, "刀刃交响曲", Skill, Uncommon, 2, 1, true);
   cards.Pending(402, "调制", Skill, Uncommon, 0, 0, true);
-  cards.Pending(403, "消影", Skill, Uncommon, 0, 0, true);
+  const auto fade = [](int dexterity) {
+    return Retain(Ally(0, {PrimitiveEffectSpec{TargetBinding::CommandPlayer,
+        battle::ApplyStatusSpec{battle::kTemporaryDexterityStatus, dexterity}}}));
+  };
+  cards.Multiplayer(403, "消影", Skill, Uncommon, fade(6), fade(9));
   cards.Pending(404, "夹击", Skill, Rare, 2, 1, true);
   cards.Pending(405, "鬼祟", Power, Rare, 2, 2, true);
   cards.Pending(501, "压制", Attack, Ancient, 0, 0);

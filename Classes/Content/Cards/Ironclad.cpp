@@ -7,8 +7,7 @@ using battle::kVulnerableStatus;
 using battle::kWeakStatus;
 
 namespace {
-// 每次抽到的牌追加在手牌末尾。后一个规则在前一次抽牌（含洗牌）完成后才读取。
-// 当前 core 在抽牌期间不移走手牌，最多需要手牌上限次抽取。
+// 每段读前一次实际抽入的结果（含洗牌）；当前抽牌期间不会移走手牌。
 CardForm Plunder(int damage) {
   auto form = Enemy(1, {Hit(damage), Draw(1)});
   for (std::size_t i = 1; i < battle::CardPiles::kMaxHandSize; ++i) {
@@ -32,7 +31,9 @@ void Ironclad(Pool cards) {
   cards.Add(103, "突破", Attack, Common,
             Self(1, {LoseHp(1), HitAll(9)}), Self(1, {LoseHp(1), HitAll(13)}));
   cards.Pending(104, "余烬", Attack, Common, 2, 2);
-  cards.Pending(105, "头槌", Attack, Common, 1, 1);
+  cards.Add(105, "头槌", Attack, Common,
+            Enemy(1, {Hit(9), ChooseDiscard(), TopChosen()}),
+            Enemy(1, {Hit(12), ChooseDiscard(), TopChosen()}));
   cards.Add(106, "铁斩波", Attack, Common,
             Enemy(1, {Block(5), Hit(5)}), Enemy(1, {Block(7), Hit(7)}));
   cards.Add(107, "熔融之拳", Attack, Common,
@@ -41,8 +42,13 @@ void Ironclad(Pool cards) {
   cards.Pending(108, "完美打击", Attack, Common, 2, 2);
   cards.Add(109, "剑柄打击", Attack, Common,
             Enemy(1, {Hit(9), Draw(1)}), Enemy(1, {Hit(10), Draw(2)}));
-  cards.Pending(110, "预备打击", Attack, Common, 1, 1);
-  cards.Pending(111, "飞剑回旋镖", Attack, Common, 1, 1);
+  cards.Add(110, "预备打击", Attack, Common,
+            Enemy(1, {Hit(7), Gain(battle::kTemporaryStrengthStatus, 3)}),
+            Enemy(1, {Hit(9), Gain(battle::kTemporaryStrengthStatus, 4)}));
+  const PrimitiveEffectSpec randomHit{TargetBinding::RandomLivingEnemy, battle::DealDamageSpec{3}};
+  cards.Add(111, "飞剑回旋镖", Attack, Common,
+            Self(1, std::vector<EffectSpec>(3, randomHit)),
+            Self(1, std::vector<EffectSpec>(4, randomHit)));
   cards.Add(112, "闪电霹雳", Attack, Common,
             Self(1, {HitAll(4), GiveAll(kVulnerableStatus, 1)}),
             Self(1, {HitAll(7), GiveAll(kVulnerableStatus, 1)}));
@@ -62,7 +68,9 @@ void Ironclad(Pool cards) {
             Exhaust(Enemy(1, {Give(kVulnerableStatus, 4)})));
   cards.Pending(120, "坚毅", Skill, Common, 1, 1);
 
-  cards.Pending(201, "灰烬打击", Attack, Uncommon, 1, 1);
+  cards.Add(201, "灰烬打击", Attack, Uncommon,
+            Enemy(1, {Dynamic(Rule::ExhaustDamage, {6, 3})}),
+            Enemy(1, {Dynamic(Rule::ExhaustDamage, {6, 4})}));
   cards.Add(202, "重锤", Attack, Uncommon, Enemy(3, {Hit(32)}), Enemy(3, {Hit(42)}));
   cards.Add(203, "欺凌", Attack, Uncommon,
             Enemy(0, {Dynamic(Rule::VulnerableDamage, {4, 2})}),
@@ -86,14 +94,11 @@ void Ironclad(Pool cards) {
             Enemy(2, {Hit(13), Give(kWeakStatus, 2), Give(kVulnerableStatus, 2)}));
   cards.Pending(214, "旋风斩", Attack, Uncommon, kXCost, kXCost);
   cards.Pending(215, "战斗专注", Skill, Uncommon, 0, 0);
-  cards.Pending(216, "放血", Skill, Uncommon, 0, 0);
-#if defined(CTS_CONTENT_HAS_P5B)
+  cards.Add(216, "放血", Skill, Uncommon,
+            Self(0, {LoseHp(3), Energy(2)}), Self(0, {LoseHp(3), Energy(3)}));
   cards.Add(217, "燃烧契约", Skill, Uncommon,
             Self(1, {ChooseHand(), ExhaustChosen(), Draw(2)}),
             Self(1, {ChooseHand(), ExhaustChosen(), Draw(3)}));
-#else
-  cards.Pending(217, "燃烧契约", Skill, Uncommon, 1, 1);
-#endif
   cards.Pending(218, "巨像", Skill, Uncommon, 1, 1);
   cards.Pending(219, "战鼓", Skill, Uncommon, 1, 1);
   cards.Pending(220, "邪眼", Skill, Uncommon, 1, 1);
@@ -101,7 +106,8 @@ void Ironclad(Pool cards) {
             Self(3, {Dynamic(Rule::StrengthBlock, {15, 5})}),
             Self(3, {Dynamic(Rule::StrengthBlock, {16, 8})}));
   cards.Pending(222, "火焰屏障", Skill, Uncommon, 2, 2);
-  cards.Pending(223, "被遗忘的仪式", Skill, Uncommon, 1, 1);
+  cards.Add(223, "被遗忘的仪式", Skill, Uncommon,
+            Exhaust(Self(1, {Energy(3)})), Exhaust(Self(1, {Energy(4)})));
   cards.Pending(224, "地狱之刃", Skill, Uncommon, 1, 0);
   cards.Pending(225, "狂怒", Skill, Uncommon, 0, 0);
   cards.Pending(226, "重振精神", Skill, Uncommon, 1, 1);
@@ -120,17 +126,17 @@ void Ironclad(Pool cards) {
             Self(1, std::vector<EffectSpec>(5, HitAll(2))));
   cards.Pending(302, "狂宴", Attack, Rare, 1, 1);
   cards.Pending(303, "恶魔之焰", Attack, Rare, 2, 2);
-  cards.Pending(304, "凌虐", Attack, Rare, 3, 3);
-  cards.Pending(305, "契约终结", Attack, Rare, 0, 0);
+  cards.Add(304, "凌虐", Attack, Rare,
+            Enemy(3, {Hit(20), Give(battle::kTemporaryStrengthStatus, -10)}),
+            Enemy(3, {Hit(26), Give(battle::kTemporaryStrengthStatus, -15)}));
+  cards.Add(305, "契约终结", Attack, Rare,
+            Self(0, {Dynamic(Rule::ExhaustThreshold, {3, 18})}),
+            Self(0, {Dynamic(Rule::ExhaustThreshold, {3, 24})}));
   cards.Pending(306, "扯碎", Attack, Rare, 2, 2);
   cards.Pending(307, "痛殴", Attack, Rare, 1, 1);
-#if defined(CTS_CONTENT_HAS_P5B)
   cards.Add(308, "烙印", Skill, Rare,
             Self(0, {LoseHp(1), ChooseHand(), ExhaustChosen(), Gain(kStrengthStatus, 1)}),
             Self(0, {LoseHp(1), ChooseHand(), ExhaustChosen(), Gain(kStrengthStatus, 2)}));
-#else
-  cards.Pending(308, "烙印", Skill, Rare, 0, 0);
-#endif
   cards.Pending(309, "倾泻", Skill, Rare, kXCost, kXCost);
   // 必须先施加易伤，再用执行时视图读取总层数（包括原有易伤）。
   cards.Add(310, "主宰", Skill, Rare,
@@ -138,8 +144,11 @@ void Ironclad(Pool cards) {
             Exhaust(Enemy(1, {Give(kVulnerableStatus, 2), Dynamic(Rule::VulnerableStrength)})));
   cards.Add(311, "岿然不动", Skill, Rare,
             Exhaust(Self(2, {Block(30)})), Exhaust(Self(2, {Block(40)})));
-  cards.Pending(312, "时候未到", Skill, Rare, 2, 2);
-  cards.Pending(313, "祭品", Skill, Rare, 0, 0);
+  cards.Add(312, "时候未到", Skill, Rare,
+            Exhaust(Self(2, {Heal(10)})), Exhaust(Self(2, {Heal(13)})));
+  cards.Add(313, "祭品", Skill, Rare,
+            Exhaust(Self(0, {LoseHp(6), Energy(2), Draw(3)})),
+            Exhaust(Self(0, {LoseHp(6), Energy(2), Draw(5)})));
   cards.Pending(314, "连环拳", Skill, Rare, 1, 1);
   cards.Pending(315, "原始力量", Skill, Rare, 0, 0);
   cards.Pending(316, "添柴", Skill, Rare, 1, 1);
@@ -154,8 +163,13 @@ void Ironclad(Pool cards) {
   cards.Pending(325, "坚定不移", Power, Rare, 2, 1);
 
   cards.Pending(401, "群情激愤", Attack, Uncommon, 0, 0, true);
-  cards.Pending(402, "炽焰", Skill, Uncommon, 2, 2, true);
-  cards.Pending(403, "恶魔护盾", Skill, Uncommon, 0, 0, true);
+  const auto blaze = [](int strength) {
+    return Ally(2, {PrimitiveEffectSpec{TargetBinding::CommandPlayer,
+                                       battle::ApplyStatusSpec{kStrengthStatus, strength}}});
+  };
+  cards.Multiplayer(402, "炽焰", Skill, Uncommon, blaze(5), blaze(7));
+  const auto shield = Ally(0, {LoseHp(1), Dynamic(Rule::AllyBlock)});
+  cards.Multiplayer(403, "恶魔护盾", Skill, Uncommon, Exhaust(shield), shield);
   cards.Pending(404, "午夜", Attack, Rare, 12, 12, true);
   cards.Pending(405, "肉盾", Power, Rare, 1, 0, true);
   cards.Add(501, "破击", Attack, Ancient,

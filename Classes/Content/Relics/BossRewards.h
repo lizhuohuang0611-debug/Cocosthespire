@@ -75,6 +75,7 @@ class BossRewards {
                              battle::DecisionRandom& random,
                              const std::vector<battle::RelicDefinitionId>& unavailable = {});
   bool HasSeen(battle::RelicDefinitionId id) const;
+  const BossRelicOffer* Issued(StageBoss boss) const;
   // 仅首次合法确认返回结果。印章必须同时指定一张合法原牌，同名副本结果相同。
   std::optional<BossRelicChoice> Choose(StageBoss boss, battle::RelicDefinitionId relic,
       std::optional<battle::CardDefinitionId> stampTarget = std::nullopt);

@@ -1,0 +1,267 @@
+#include <algorithm>
+#include <iostream>
+#include <map>
+#include <set>
+#include <stdexcept>
+
+#include "Content/AdventureRun.h"
+#include "Content/Dragon.h"
+
+namespace {
+using namespace cts::battle;
+using namespace cts::content;
+constexpr PlayerId a{1}, b{2};
+constexpr BattleId first{1}, second{2}, third{3};
+const AdventureSeat warrior{a, kIroncladCharacter};
+
+void Check(bool ok, const char* message) {
+  if (!ok) throw std::runtime_error(message);
+}
+
+struct FirstPick final : DecisionRandom {
+  std::uint32_t uniformIndex(std::uint32_t n) override {
+    Check(n > 0, "空候选不应抽取");
+    return 0;
+  }
+};
+
+StageMap Map(int stage, std::initializer_list<RoomType> types, StageBoss boss = StageBoss::Taotie) {
+  StageMap map;
+  map.stage = stage;
+  map.boss = boss;
+  for (auto type : types) {
+    const auto i = map.nodes.size();
+    if (i) map.nodes.back().next.push_back(i);
+    map.nodes.push_back({1, static_cast<int>(i + 1), type, {}});
+  }
+  return map;
+}
+
+// 压测构筑仅为稳定复现交易、奖励和转阶段；每一击都由正式的打击+结算。
+AdventureSeat Fixture(PlayerId player, int hp = 600) {
+  AncientResult initial{ancient::C01, std::vector<DeckEntry>(10, {CardId(CardPool::Ironclad, 1), true}),
+                        hp, 600};
+  initial.goldBonus = 150;
+  return {player, kIroncladCharacter, initial};
+}
+
+void Win(AdventureRun& run) {
+  std::map<PlayerId, ClientSequence> seq;
+  for (int i = 0; i < 500; ++i) {
+    const auto s = run.Snapshot();
+    if (s.outcome) {
+      Check(*s.outcome == BattleOutcome::Victory && run.Finish() && !run.Finish(), "真实战斗胜利应只提交一次");
+      return;
+    }
+    const auto seat = std::find_if(s.players.begin(), s.players.end(), [](const auto& p) {
+      return p.combatant.hp && !p.ready;
+    });
+    const auto enemy = std::find_if(s.enemies.begin(), s.enemies.end(), [](const auto& e) {
+      return e.combatant.hp > 0;
+    });
+    Check(seat != s.players.end() && enemy != s.enemies.end(), "缺少攻击者或目标");
+    BattleCommand cmd = EndTurnCommand{};
+    for (const auto& card : seat->hand) {
+      if (card.definition == CardId(CardPool::Ironclad, 1) && card.energyCost <= seat->energy) {
+        cmd = PlayCardCommand{card.id, {enemy->combatant.id}};
+        break;
+      }
+    }
+    const auto n = ++seq[seat->player];
+    const auto u = run.Submit(seat->player, {s.stamp, seat->player, CommandId{n}, n, cmd});
+    Check(u.frame && !u.stopped && u.results.front().state == CommandState::Resolved, "出牌或结束回合失败");
+  }
+  throw std::runtime_error("战斗步数超限");
+}
+
+void Skip(AdventureRun& run, BattleId battle, PlayerId player) {
+  FirstPick random;
+  Check(run.OpenCards(battle, player, random) && run.ChooseCard(battle, player, std::nullopt) &&
+        !run.ChooseCard(battle, player, std::nullopt), "战后选牌重复确认");
+}
+
+void CheckTransactions() {
+  AdventureRun run({Fixture(a, 510), Fixture(b)}, Map(1, {RoomType::Shop, RoomType::Monster}), 97);
+  Check(!run.Stock(a) && run.Enter(0), "未到商店不应有库存");
+  const auto stock = run.Stock(a).value();
+  const auto original = run.Resources().Players()[0];
+  Check(stock.cards.size() == 6 && stock.potions.size() == 3 && !run.BuyCard(a, 2, 0, 0) &&
+        !run.BuyPotion(a, 1, 0, 0, 0) && !run.BuyCard(a, 1, 0, 6) &&
+        run.Resources().Players()[0].gold == original.gold, "非法商店操作扣款");
+  const auto cheapest = std::min_element(stock.cards.begin(), stock.cards.end(),
+      [](const auto& x, const auto& y) { return x.price < y.price; });
+  const auto index = static_cast<std::size_t>(cheapest - stock.cards.begin());
+  Check(run.BuyCard(a, 1, 0, index) && !run.BuyCard(a, 1, 0, index) &&
+        run.BuyPotion(a, 1, 0, 0) && !run.BuyPotion(a, 1, 0, 0), "同一商品重复购买");
+  Check(run.Enter(0) && run.Stock(a)->cards[index].sold && run.Stock(a)->potions[0].sold &&
+        !run.Stock(b)->cards[index].sold && !run.Stock(b)->potions[0].sold &&
+        run.Resources().Players()[0].gold == original.gold - cheapest->price - stock.potions[0].price &&
+        run.Resources().Players()[1].gold == 249 && run.Resources().Players()[0].deck.size() == 11,
+        "售罄、价格或个人库存错误");
+  AdventureRun restored(run.Checkpoint().value());
+  Check(!restored.BuyCard(a, 1, 0, index) && !restored.UsePotionOutsideBattle(b, 0) &&
+        restored.UsePotionOutsideBattle(a, 0) && !restored.UsePotionOutsideBattle(a, 0) &&
+        restored.Resources().Players()[0].hp == original.hp + FindPotionInfo(stock.potions[0].potion)->outsideBattleHeal,
+        "房间检查点重复发货或药水重复核销");
+  Check(restored.Enter(1) && !restored.Stock(a) && !restored.BuyPotion(a, 1, 0, 1), "离店仍可购买");
+}
+
+void CheckBossGate() {
+  const auto map = Map(1, {RoomType::Boss});
+  AdventureRun run({Fixture(a), Fixture(b)}, map, 292);
+  Check(run.Enter(0) && run.StartBattle(first, 86).update.frame, "双人首领无法开战");
+  Win(run);
+  Check(!run.Checkpoint() && !run.OpenBossRelics(a), "战后待选牌不应回滚或提前领首领奖励");
+  Skip(run, first, a);
+  Check(!run.OpenBossRelics(a), "队友未选牌");
+  Skip(run, first, b);
+  const auto left = run.OpenBossRelics(a).value();
+  const auto right = run.OpenBossRelics(b).value();
+  const auto stage2 = Map(2, {RoomType::Monster}, StageBoss::Giant);
+  Check(!run.AdvanceStage(stage2) && !run.ChooseBossRelic(a, StageBoss::Medusa, left.relics[2]) &&
+        !run.ChooseBossRelic(a, StageBoss::Taotie, RelicDefinitionId{999}) &&
+        run.ChooseBossRelic(a, StageBoss::Taotie, left.relics[2]) &&
+        !run.ChooseBossRelic(a, StageBoss::Taotie, left.relics[0]) && !run.AdvanceStage(stage2),
+        "首领奖励未按席位锁定或允许重复换图");
+  AdventureRun saved(run.Checkpoint().value());
+  Check(saved.OpenBossRelics(b)->relics == right.relics &&
+        saved.ChooseBossRelic(b, StageBoss::Taotie, right.relics[0]) && saved.AdvanceStage(stage2),
+        "首领候选未持久化或双方领取后仍无法换图");
+  Check(saved.Resources().Assets(a)->acquisitionOrder.back() == left.relics[2] &&
+        saved.Resources().Assets(b)->acquisitionOrder.back() == right.relics[0] &&
+        saved.Enter(0) && saved.StartBattle(second, 86).update.frame, "个人遗物未跨图继承");
+  const auto snap = saved.Snapshot();
+  Check(snap.players[0].energy == 3 && snap.players[1].energy == 4, "有代价的能量遗物影响错误席位");
+  Win(saved);
+  Skip(saved, second, a);
+  Skip(saved, second, b);
+  Check(saved.Resources().Players()[0].maxHp == 603 && saved.Resources().Players()[1].maxHp == 600,
+        "黑曜胃石未按本人普通战跳过触发");
+}
+
+void CheckEventRetry() {
+  const auto map = Map(1, {RoomType::Shop, RoomType::Event, RoomType::Monster, RoomType::Monster});
+  std::set<EventId> seen;
+  for (const auto& e : EventCatalog()) if (e.id != EventId::T05) seen.insert(e.id);
+  for (unsigned seed = 1; seed < 50; ++seed) {
+    AdventureRun run({warrior}, map, seed, seen, {15, 15, 35, 35, 100});
+    Check(run.Enter(0) && run.Enter(1), "事件路径不可达");
+    if (!run.Rooms().Current()) continue;
+    Check(run.Vote(a, 2) && run.SettleEvent() && run.Enter(2) && run.StartBattle(first, 55).update.frame &&
+          run.Snapshot().players[0].combatant.block == 10 && run.Resources().Assets(a)->pending.size() == 1,
+          "边料效果未在清盾后触发");
+    const auto checkpoint = run.Checkpoint().value();
+    Check(run.Cancel(first) && !run.Cancel(first) && run.Resources().Assets(a)->pending.size() == 1,
+          "取消不应核销增益");
+    AdventureRun retry(checkpoint);
+    Check(!retry.StartBattle(first, 55).update.frame && !retry.StartBattle(second, 99).update.frame &&
+          retry.StartBattle(second, 55).update.frame &&
+          retry.Snapshot().players[0].combatant.block == 10, "重试未重建同一增益或复用旧编号");
+    Win(retry);
+    Skip(retry, second, a);
+    const auto drop = retry.RevealPotion(a);
+    Check(drop && retry.RevealPotion(a) == drop && retry.Resources().Assets(a)->pending.empty() &&
+          retry.Resources().Players()[0].gold == 114 && !retry.Enter(3) && retry.ResolvePotion(a, true) &&
+          !retry.ResolvePotion(a, true) && !retry.RevealPotion(a) && retry.Enter(3) &&
+          retry.StartBattle(third, 55).update.frame && retry.Snapshot().players[0].combatant.block == 0,
+          "重复掉落、重复核销或已用增益带入下一场");
+    return;
+  }
+  throw std::runtime_error("测试种子未覆盖磨具摊");
+}
+
+void CheckMirrorAndPrices() {
+  AdventureRun run({Fixture(a)}, Map(1, {RoomType::Boss}), 293);
+  Check(run.Enter(0) && run.StartBattle(first, 42).update.frame, "印章测试开战失败");
+  Win(run);
+  Skip(run, first, a);
+  const auto stomach = BossRelicId(StageBoss::Taotie, 2);
+  Check(run.OpenBossRelics(a)->relics[2] == stomach && run.ChooseBossRelic(a, StageBoss::Taotie, stomach),
+        "未按阶段接入黑曜胃石");
+  Check(run.AdvanceStage(Map(2, {RoomType::Boss}, StageBoss::Mirror)) && run.Enter(0) &&
+        run.StartBattle(second, 43).update.frame, "镜中人缺少可用三栏");
+  Win(run);
+  FirstPick rng;
+  const auto reward = run.OpenCards(second, a, rng);
+  Check(reward && run.ChooseCard(second, a, 0), "未能领取镜中人稀有牌");
+  const auto offer = run.OpenBossRelics(a).value();
+  const auto stamp = BossRelicId(StageBoss::Mirror, 3);
+  const auto index = run.Resources().Players()[0].deck.size() - 1;
+  Check(offer.relics[2] == stamp && !run.ChooseBossRelic(a, StageBoss::Mirror, stamp) &&
+        !run.ChooseBossRelic(a, StageBoss::Mirror, stamp, {index + 1}) &&
+        !run.OpenBossRelics(a)->selected && run.ChooseBossRelic(a, StageBoss::Mirror, stamp, {index}),
+        "印章非法目标锁死奖励或未允许新领的稀有牌");
+  const auto& deck = run.Resources().Players()[0].deck;
+  Check(deck.size() == index + 2 && !deck[index].upgraded && deck.back().upgraded &&
+        deck.back().definition == deck[index].definition && deck.back().definition == reward->choices[0].definition,
+        "印章改变原牌或未生成独立的升级副本");
+
+  // 对照同一货架的锁定原价和会员折扣，避免对特价牌连续四舍五入。
+  const auto shop = Map(1, {RoomType::Shop});
+  for (unsigned seed = 0; seed < 60; ++seed) {
+    AdventureRun buyer({Fixture(a)}, shop, seed);
+    Check(buyer.Enter(0).has_value(), "会员商店未开放");
+    const auto relics = buyer.OpenRelics(a).value();
+    if (relics.slots.at(2).id != ShopRelic(9)) continue;
+    const auto prices = buyer.Resources().Assets(a)->shops.at({1, 0});
+    Check(buyer.ChooseRelic(a, 1, 0, 2), "商会会员卡未能购买");
+    const auto after = buyer.Stock(a).value();
+    for (std::size_t i = 0; i < prices.cards.size(); ++i) {
+      const auto& item = prices.cards[i];
+      Check(after.cards[i].price == ShopPrice(item.price, true, item.halfPriceCard) &&
+            after.cards[i].card.definition == item.card.definition, "会员购买后重抽或重复取整");
+    }
+    Check(after.potions[0].price == ShopPrice(prices.potions[0].price, true), "会员折扣未覆盖药水");
+    return;
+  }
+  throw std::runtime_error("缺少会员货架样本");
+}
+
+void CheckFinalEvents() {
+  for (unsigned seed = 1; seed <= 16; ++seed) {
+    AdventureRun run({warrior}, GenerateStageMap(4, seed).value(), seed);
+    Check(run.Enter(2).has_value(), "最终备战事件没有可用选项");
+    const auto id = run.Rooms().Current()->id;
+    Check(id == EventId::F01 || id == EventId::F04, "不能抽到没有实机效果的备战事件");
+    if (id == EventId::F01) Check(!run.Vote(a, 1), "不可兑现的招式前格挡不应开放");
+    Check(run.Vote(a, 0) && run.SettleEvent() && run.Enter(3), "最终备战未完成");
+    const auto start = run.StartBattle(first, 42);
+    Check(start.update.frame.has_value(), "最终备战无法开战");
+    const auto& slot = start.update.frame->snapshot.players.front();
+    if (id == EventId::F01) Check(slot.energy == 5, "首轮巨龙能量未兑现");
+    else Check(!slot.combatant.statuses.empty(), "刻盾未发放人工制品");
+    Check(run.Cancel(first) && run.Resources().Assets(a)->pending.size() == 1,
+          "巨龙重试丢失已登记的个人奖励");
+  }
+}
+
+void CheckDragonDefeat() {
+  AdventureRun run({warrior}, GenerateStageMap(4, 7).value(), 7);
+  Check(run.Enter(1) && run.Camp(a, CampAction::Rest) && run.Enter(3) &&
+        run.StartBattle(first, 7).update.frame && !run.Won(), "最终地图未进入巨龙战");
+  for (unsigned i = 1; i <= 32 && !run.Snapshot().outcome; ++i) {
+    const auto u = run.Submit(a, {run.Snapshot().stamp, a, CommandId{i}, i, EndTurnCommand{}});
+    Check(u.frame && !u.stopped, "巨龙行动中断");
+  }
+  const auto loss = run.Finish();
+  Check(loss && loss->outcome == BattleOutcome::Defeat && !run.Won() && !run.Finish() &&
+        !run.StartBattle(second, 7).update.frame && run.Resources().Players()[0].gold == 99,
+        "巨龙战败不能通关或领奖");
+}
+}  // namespace
+
+int main() {
+  try {
+    CheckTransactions();
+    CheckBossGate();
+    CheckEventRetry();
+    CheckMirrorAndPrices();
+    CheckFinalEvents();
+    CheckDragonDefeat();
+    std::cout << "[PASS] 商店、首领双人门禁、局外药水、真实战斗重试与巨龙失败\n";
+    return 0;
+  } catch (const std::exception& ex) {
+    std::cerr << "[FAIL] " << ex.what() << '\n';
+    return 1;
+  }
+}

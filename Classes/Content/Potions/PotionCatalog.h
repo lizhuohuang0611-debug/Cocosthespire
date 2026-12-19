@@ -16,7 +16,8 @@ enum class PotionId : std::uint32_t {
   BloodPotion = 101, Ashwater = 102, SoldiersStew = 103,
   PoisonPotion = 201, CunningPotion = 202, GhostInAJar = 203,
   BottleOfWine = 301, FocusTincture = 302,
-  DuplicationPotion = 401, DistilledChaos = 402, IronHeartPotion = 403, RevivalPotion = 404
+  DuplicationPotion = 401, DistilledChaos = 402, IronHeartPotion = 403, RevivalPotion = 404,
+  DewTonic = 405, SpringTonic = 406, SunriseTonic = 407
 };
 
 struct PotionInfo {
@@ -25,16 +26,17 @@ struct PotionInfo {
   std::optional<CardPool> character;  // 空表示通用。
   std::optional<Rarity> rarity;       // 空表示品质未定；Special 仅限指定来源生成。
   std::string_view effect;            // 设计摘要，不代表已能使用。
+  int outsideBattleHeal = 0;          // 正值表示已实现的局外治疗，不代表可在战斗中使用。
 };
 
 const PotionInfo* FindPotionInfo(PotionId id);
 const std::vector<PotionInfo>& PotionCatalog();
-// 仅核对已定品质的设计条目。通用池尚不完整，不可据此进行正式随机抽取。
+// 已定常规品质的设计候选，包含尚未实现的角色药水。实机随机供给使用 RollPotion。
 std::vector<PotionId> PotionCandidates(CardPool character, Rarity rarity);
 
 enum class PotionResult { Added, Replaced, Full, Blocked, Invalid };
 
-// 每人一份，由上层传入实际容量和禁得状态。只接收已指定的品种，不抽取、不结算使用效果。
+// 每人一份，由上层传入实际容量和禁得状态，并校验是否处于允许用药的战斗外时机。
 class PotionInventory {
  public:
   explicit PotionInventory(CardPool character, std::size_t capacity = 3)
@@ -51,6 +53,9 @@ class PotionInventory {
   bool Offer(PotionId id);
   PotionResult Take(std::optional<std::size_t> replace = std::nullopt);
   bool Skip();
+
+  // 只在存活且实际恢复生命时消耗指定槽位；禁得不禁用，不改变待领取品种。
+  bool UseOutsideBattle(std::size_t slot, int& hp, int& maxHp);
 
   // 炼制药水接收外部指定的非特殊品种；仅佳酿能生成一瓶酒。满栏均不留待领记录。
   PotionResult Generate(PotionId id);

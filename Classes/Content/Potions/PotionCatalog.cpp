@@ -1,5 +1,7 @@
 #include "Content/Potions/PotionCatalog.h"
 
+#include <algorithm>
+
 namespace cts::content {
 namespace {
 
@@ -34,6 +36,10 @@ const std::vector<PotionInfo>& PotionCatalog() {
        "获得与护喉甲共用的覆甲，每轮减 1 层；药水提供的层数未定。"},
       {Id::RevivalPotion, "复生药水", std::nullopt, std::nullopt,
        "濒死时复生，恢复量未定；建议先于蜥蜴尾巴判定。"},
+      // 原创试玩配置：仅限战斗外使用，不推断原有药水的使用时机。
+      {Id::DewTonic, "凝露饮", std::nullopt, Rarity::Common, "战斗外恢复 6 点生命。", 6},
+      {Id::SpringTonic, "暖泉饮", std::nullopt, Rarity::Uncommon, "战斗外恢复 12 点生命。", 12},
+      {Id::SunriseTonic, "朝阳饮", std::nullopt, Rarity::Rare, "战斗外恢复 20 点生命。", 20},
   };
   return catalog;
 }
@@ -82,6 +88,15 @@ PotionResult PotionInventory::Take(std::optional<std::size_t> replace) {
 bool PotionInventory::Skip() {
   if (!pending_) return false;
   pending_.reset();
+  return true;
+}
+
+bool PotionInventory::UseOutsideBattle(std::size_t slot, int& hp, int& maxHp) {
+  if (slot >= held_.size() || hp <= 0 || hp >= maxHp) return false;
+  const auto* info = FindPotionInfo(held_[slot]);
+  if (!info || info->outsideBattleHeal <= 0) return false;
+  hp += std::min(info->outsideBattleHeal, maxHp - hp);
+  held_.erase(held_.begin() + slot);
   return true;
 }
 

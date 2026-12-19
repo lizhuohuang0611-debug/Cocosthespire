@@ -16,7 +16,8 @@
 namespace cts::content {
 
 // 接收地图已确定的遭遇，不负责抽取房间或决定路线。
-using BattleEncounter = std::variant<EncounterGroup, StageBoss>;
+struct DragonEncounter {};
+using BattleEncounter = std::variant<EncounterGroup, StageBoss, DragonEncounter>;
 
 struct BattleSettlement {
   battle::BattleOutcome outcome;
@@ -32,6 +33,7 @@ struct RewardOptions {
   RewardMode mode = RewardMode::RequireFull;
   const BossRewards* bossHistory = nullptr;  // 本席位已有的阶段奖励记录（如破碎金冠）。
   bool questionCard = false;  // 问号牌在破碎金冠调整后另加一个候选。
+  bool brokenCrown = false;
 };
 
 struct AdventureCardOffer {
@@ -86,6 +88,7 @@ class AdventureContent {
   std::optional<battle::BattleId> active_;
   std::optional<battle::BattleId> victory_;
   std::optional<StageBoss> boss_;
+  bool finalBattle_ = false;
   std::map<battle::PlayerId, SeatReward> rewards_;
 };
 

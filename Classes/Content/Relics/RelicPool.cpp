@@ -71,7 +71,8 @@ bool HasRelicEffect(RelicDefinitionId id) {
   switch (id) {
     case CommonRelic(10): case CommonRelic(11): case CommonRelic(12):
     case CommonRelic(16): case CommonRelic(17): case CommonRelic(18):
-    case CommonRelic(23): case CommonRelic(29): case CommonRelic(36):
+    case CommonRelic(23): case CommonRelic(28): case CommonRelic(29): case CommonRelic(36):
+    case UncommonRelic(14):
     case UncommonRelic(6): case UncommonRelic(8): case UncommonRelic(12):
     case UncommonRelic(13): case UncommonRelic(17): case UncommonRelic(20): case UncommonRelic(26):
     case UncommonRelic(29): case RareRelic(18): case RareRelic(19):

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "Content/Dragon.h"
 #include "Content/EnemyEffects.h"
 
 namespace cts::content {
@@ -125,11 +126,14 @@ std::optional<EnemyLineup> CurrentEnemies(const StageEncounters& rooms, std::siz
   const auto result = rooms.Visited(*current);
   if (!result) return std::nullopt;
   if (result->encounter) return ResolveEncounter(*result->encounter, playerCount);
+  const EnemyDefinition* boss = nullptr;
   if (result->type == RoomType::Boss && rooms.Map().boss) {
-    const auto* boss = BossDefinition(*rooms.Map().boss, playerCount);
-    if (boss) return EnemyLineup{boss->id};
+    boss = BossDefinition(*rooms.Map().boss, playerCount);
+  } else if (result->type == RoomType::Dragon && rooms.Map().stage == 4) {
+    boss = DragonDefinition(playerCount);
   }
-  return std::nullopt;
+  if (!boss) return std::nullopt;
+  return EnemyLineup{boss->id};
 }
 
 }  // namespace cts::content
