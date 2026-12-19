@@ -1,0 +1,386 @@
+#include "UI/Theme.h"
+
+#include <algorithm>
+
+#include "Common/Constants.h"
+
+USING_NS_CC;
+
+namespace cocosthespire {
+namespace theme {
+
+const char* const kFontName = "Microsoft YaHei";
+
+const Color3B kText(232, 234, 242);
+const Color3B kTextDim(140, 147, 168);
+const Color3B kGold(242, 193, 78);
+const Color3B kHp(217, 83, 79);
+const Color3B kBlock(78, 155, 242);
+const Color3B kPoison(111, 207, 87);
+const Color3B kDisabled(110, 115, 130);
+const Color3B kAttackColor(214, 120, 110);
+const Color3B kSkillColor(110, 180, 220);
+const Color3B kPowerColor(170, 140, 220);
+
+const Color4F kPanelFill(0.117f, 0.133f, 0.188f, 1.0f);
+const Color4F kPanelBorder(0.227f, 0.259f, 0.337f, 1.0f);
+const Color4F kPanelFillLight(0.164f, 0.188f, 0.259f, 1.0f);
+
+void SetLabelColor(Label* label, const Color3B& color)
+{
+    if (label != nullptr)
+    {
+        label->setTextColor(Color4B(color.r, color.g, color.b, 255));
+    }
+}
+
+Label* MakeLabel(const std::string& text, float size, const Color3B& color)
+{
+    auto* label = Label::createWithSystemFont(text, kFontName, size);
+    SetLabelColor(label, color);
+    label->setAnchorPoint(Vec2(0.5f, 0.5f));
+    return label;
+}
+
+Label* MakeWrappedLabel(const std::string& text, float size, float width, const Color3B& color)
+{
+    auto* label = Label::createWithSystemFont(text, kFontName, size, Size(width, 0),
+                                              TextHAlignment::LEFT, TextVAlignment::TOP);
+    SetLabelColor(label, color);
+    label->setAnchorPoint(Vec2(0.5f, 1.0f));
+    return label;
+}
+
+Color4F ToColor4F(const Color3B& color, float alpha)
+{
+    return Color4F(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f, alpha);
+}
+
+Color3B LerpColor(const Color3B& a, const Color3B& b, float t)
+{
+    t = std::max(0.0f, std::min(1.0f, t));
+    return Color3B(static_cast<GLubyte>(a.r + (b.r - a.r) * t),
+                   static_cast<GLubyte>(a.g + (b.g - a.g) * t),
+                   static_cast<GLubyte>(a.b + (b.b - a.b) * t));
+}
+
+void FillRoundRect(DrawNode* node, const Rect& rect, float radius, const Color4F& color)
+{
+    const float max_radius = std::min(rect.size.width, rect.size.height) * 0.5f;
+    radius = std::min(radius, max_radius);
+    if (radius <= 0.5f)
+    {
+        node->drawSolidRect(rect.origin, Vec2(rect.getMaxX(), rect.getMaxY()), color);
+        return;
+    }
+    node->drawSolidRect(Vec2(rect.origin.x + radius, rect.origin.y),
+                        Vec2(rect.getMaxX() - radius, rect.getMaxY()), color);
+    node->drawSolidRect(Vec2(rect.origin.x, rect.origin.y + radius),
+                        Vec2(rect.getMaxX(), rect.getMaxY() - radius), color);
+    node->drawSolidCircle(Vec2(rect.origin.x + radius, rect.origin.y + radius), radius, 0, 18,
+                          color);
+    node->drawSolidCircle(Vec2(rect.getMaxX() - radius, rect.origin.y + radius), radius, 0, 18,
+                          color);
+    node->drawSolidCircle(Vec2(rect.origin.x + radius, rect.getMaxY() - radius), radius, 0, 18,
+                          color);
+    node->drawSolidCircle(Vec2(rect.getMaxX() - radius, rect.getMaxY() - radius), radius, 0, 18,
+                          color);
+}
+
+void StrokeRoundRect(DrawNode* node, const Rect& rect, float radius, const Color4F& color,
+                     float width)
+{
+    const float max_radius = std::min(rect.size.width, rect.size.height) * 0.5f;
+    radius = std::min(radius, max_radius);
+    if (radius <= 0.5f)
+    {
+        node->drawRect(rect.origin, Vec2(rect.getMaxX(), rect.getMaxY()), color);
+        return;
+    }
+    const Vec2 p0(rect.origin.x + radius, rect.origin.y);
+    const Vec2 p1(rect.getMaxX() - radius, rect.origin.y);
+    const Vec2 p2(rect.getMaxX(), rect.origin.y + radius);
+    const Vec2 p3(rect.getMaxX(), rect.getMaxY() - radius);
+    const Vec2 p4(rect.getMaxX() - radius, rect.getMaxY());
+    const Vec2 p5(rect.origin.x + radius, rect.getMaxY());
+    const Vec2 p6(rect.origin.x, rect.getMaxY() - radius);
+    const Vec2 p7(rect.origin.x, rect.origin.y + radius);
+    node->drawSegment(p0, p1, width, color);
+    node->drawSegment(p1, p2, width, color);
+    node->drawSegment(p2, p3, width, color);
+    node->drawSegment(p3, p4, width, color);
+    node->drawSegment(p4, p5, width, color);
+    node->drawSegment(p5, p6, width, color);
+    node->drawSegment(p6, p7, width, color);
+    node->drawSegment(p7, p0, width, color);
+}
+
+void DrawPanel(DrawNode* node, const Rect& rect, float radius, const Color4F& fill,
+               const Color4F& border)
+{
+    FillRoundRect(node, rect, radius, border);
+    Rect inner(rect.origin.x + 1.5f, rect.origin.y + 1.5f, rect.size.width - 3.0f,
+               rect.size.height - 3.0f);
+    FillRoundRect(node, inner, radius - 1.5f, fill);
+}
+
+Color3B CardColor(CardType type)
+{
+    switch (type)
+    {
+        case CardType::kAttack:
+            return Color3B(120, 52, 52);
+        case CardType::kSkill:
+            return Color3B(40, 84, 108);
+        case CardType::kPower:
+            return Color3B(84, 62, 124);
+        case CardType::kStatus:
+            return Color3B(70, 74, 86);
+        case CardType::kCurse:
+            return Color3B(58, 44, 60);
+    }
+    return Color3B(60, 64, 76);
+}
+
+void AddBackground(Node* parent)
+{
+    auto* gradient = DrawNode::create();
+    constexpr int kBandCount = 40;
+    const float band_height = kDesignHeight / kBandCount;
+    for (int i = 0; i < kBandCount; ++i)
+    {
+        const float t = static_cast<float>(i) / (kBandCount - 1);
+        const Color3B color = LerpColor(Color3B(10, 12, 18), Color3B(30, 36, 54), t);
+        gradient->drawSolidRect(Vec2(0, i * band_height),
+                                Vec2(kDesignWidth, (i + 1) * band_height + 1), ToColor4F(color));
+    }
+    gradient->setLocalZOrder(-100);
+    parent->addChild(gradient);
+
+    for (int i = 0; i < 12; ++i)
+    {
+        auto* diamond = DrawNode::create();
+        const float size = 10.0f + static_cast<float>((i * 37) % 22);
+        Vec2 points[4] = {Vec2(0, size), Vec2(size * 0.55f, 0), Vec2(0, -size),
+                          Vec2(-size * 0.55f, 0)};
+        diamond->drawPolygon(points, 4, Color4F(0.95f, 0.83f, 0.45f, 0.05f), 0,
+                             Color4F(0, 0, 0, 0));
+        diamond->setPosition(60.0f + static_cast<float>((i * 173) % 1160),
+                             40.0f + static_cast<float>((i * 97) % 620));
+        diamond->setLocalZOrder(-90);
+        parent->addChild(diamond);
+        const float duration = 5.0f + (i % 5) * 1.3f;
+        diamond->runAction(RepeatForever::create(Sequence::create(
+            MoveBy::create(duration, Vec2(0, 60)), MoveBy::create(0, Vec2(0, -60)), nullptr)));
+    }
+}
+
+}  // namespace theme
+
+FlatButton* FlatButton::Create(const std::string& text, const Size& size,
+                               const std::function<void()>& on_click)
+{
+    auto* button = new (std::nothrow) FlatButton();
+    if (button != nullptr && button->Init(text, size, on_click))
+    {
+        button->autorelease();
+        return button;
+    }
+    CC_SAFE_DELETE(button);
+    return nullptr;
+}
+
+bool FlatButton::Init(const std::string& text, const Size& size,
+                      const std::function<void()>& on_click)
+{
+    if (!Node::init())
+    {
+        return false;
+    }
+    setContentSize(size);
+    // 背景与文字都以本地原点为中心绘制，锚点必须为 (0,0)：
+    // 若用 (0.5,0.5)，cocos2d-x 会把原点移到 position - 半尺寸，整个按钮会向左下偏移。
+    setAnchorPoint(Vec2::ZERO);
+    local_rect_ = Rect(-size.width * 0.5f, -size.height * 0.5f, size.width, size.height);
+    on_click_ = on_click;
+
+    background_ = DrawNode::create();
+    addChild(background_);
+    label_ = theme::MakeLabel(text, font_size_);
+    addChild(label_);
+    Redraw();
+    return true;
+}
+
+void FlatButton::SetText(const std::string& text)
+{
+    if (label_ != nullptr)
+    {
+        label_->setString(text);
+    }
+}
+
+void FlatButton::SetEnabled(bool enabled)
+{
+    enabled_ = enabled;
+    if (!enabled)
+    {
+        pressed_ = false;
+        hovered_ = false;
+    }
+    Redraw();
+}
+
+void FlatButton::SetAccent(bool accent)
+{
+    accent_ = accent;
+    Redraw();
+}
+
+void FlatButton::SetFontSize(float size)
+{
+    font_size_ = size;
+    if (label_ != nullptr)
+    {
+        label_->setSystemFontSize(size);
+    }
+}
+
+void FlatButton::Redraw()
+{
+    if (background_ == nullptr)
+    {
+        return;
+    }
+    background_->clear();
+
+    Color4F fill = theme::kPanelFillLight;
+    Color4F border = theme::kPanelBorder;
+    Color3B text_color = theme::kText;
+
+    if (!enabled_)
+    {
+        fill = theme::ToColor4F(Color3B(34, 38, 50));
+        border = theme::ToColor4F(Color3B(58, 63, 78));
+        text_color = theme::kDisabled;
+    }
+    else if (accent_)
+    {
+        fill = theme::ToColor4F(
+            theme::LerpColor(theme::kGold, Color3B(255, 225, 140), hovered_ ? 1.0f : 0.0f));
+        border = theme::ToColor4F(Color3B(255, 226, 150));
+        text_color = Color3B(20, 22, 30);
+        if (pressed_)
+        {
+            fill = theme::ToColor4F(Color3B(205, 160, 55));
+        }
+    }
+    else if (pressed_)
+    {
+        fill = theme::ToColor4F(Color3B(30, 35, 48));
+        border = theme::ToColor4F(theme::kGold);
+        text_color = theme::kGold;
+    }
+    else if (hovered_)
+    {
+        fill = theme::ToColor4F(Color3B(50, 57, 80));
+        border = theme::ToColor4F(theme::kGold);
+        text_color = theme::kGold;
+    }
+
+    theme::DrawPanel(background_, local_rect_, 8.0f, fill, border);
+    if (label_ != nullptr)
+    {
+        theme::SetLabelColor(label_, text_color);
+        label_->setPosition(0, 0);
+    }
+}
+
+bool FlatButton::HitTest(const Vec2& world_point) const
+{
+    return local_rect_.containsPoint(convertToNodeSpace(world_point));
+}
+
+void FlatButton::onEnter()
+{
+    Node::onEnter();
+    auto* dispatcher = Director::getInstance()->getEventDispatcher();
+
+    touch_listener_ = EventListenerTouchOneByOne::create();
+    touch_listener_->setSwallowTouches(true);
+    touch_listener_->onTouchBegan = [this](Touch* touch, Event*) {
+        if (!enabled_ || !HitTest(touch->getLocation()))
+        {
+            return false;
+        }
+        pressed_ = true;
+        Redraw();
+        return true;
+    };
+    touch_listener_->onTouchMoved = [this](Touch* touch, Event*) {
+        if (!pressed_)
+        {
+            return;
+        }
+        const bool inside = HitTest(touch->getLocation());
+        if (inside != hovered_)
+        {
+            hovered_ = inside;
+            Redraw();
+        }
+    };
+    touch_listener_->onTouchEnded = [this](Touch* touch, Event*) {
+        if (!pressed_)
+        {
+            return;
+        }
+        pressed_ = false;
+        const bool inside = HitTest(touch->getLocation());
+        Redraw();
+        if (inside && enabled_ && on_click_)
+        {
+            on_click_();
+        }
+    };
+    touch_listener_->onTouchCancelled = [this](Touch*, Event*) {
+        pressed_ = false;
+        Redraw();
+    };
+    dispatcher->addEventListenerWithSceneGraphPriority(touch_listener_, this);
+
+    mouse_listener_ = EventListenerMouse::create();
+    mouse_listener_->onMouseMove = [this](Event* event) {
+        auto* mouse = dynamic_cast<EventMouse*>(event);
+        if (mouse == nullptr || !enabled_)
+        {
+            return;
+        }
+        // GLViewImpl 已经把鼠标位置换算成设计坐标写入 _point；
+        // getLocation() 会再调用一次 convertToGL，Y 被翻转，导致悬停高亮上下颠倒。
+        const bool inside = HitTest(mouse->getLocationInView());
+        if (inside != hovered_)
+        {
+            hovered_ = inside;
+            Redraw();
+        }
+    };
+    dispatcher->addEventListenerWithSceneGraphPriority(mouse_listener_, this);
+}
+
+void FlatButton::onExit()
+{
+    auto* dispatcher = Director::getInstance()->getEventDispatcher();
+    if (touch_listener_ != nullptr)
+    {
+        dispatcher->removeEventListener(touch_listener_);
+        touch_listener_ = nullptr;
+    }
+    if (mouse_listener_ != nullptr)
+    {
+        dispatcher->removeEventListener(mouse_listener_);
+        mouse_listener_ = nullptr;
+    }
+    Node::onExit();
+}
+
+}  // namespace cocosthespire

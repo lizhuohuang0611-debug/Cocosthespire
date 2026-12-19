@@ -2,8 +2,10 @@
 #define COCOSTHESPIRE_CLASSES_MODEL_BATTLE_STATE_H_
 
 #include <optional>
+#include <random>
 #include <vector>
 
+#include "Battle/Systems/BattleEventDispatcher.h"
 #include "Common/Ids.h"
 #include "Core/Contracts/BattleTypes.h"
 #include "Model/EnemyState.h"
@@ -17,6 +19,8 @@ namespace cts::battle
     // 并非提供给 UI 或网络客户端的只读快照。
     struct BattleState
     {
+        // 按值持有待发布事件；临时状态副本不会向真实战斗发事件。
+        BattleEventDispatcher events;
         BattleViewStamp stamp{};
         BattlePhase phase = BattlePhase::Initialization;
         std::optional<BattleOutcome> outcome; // 尚未产生结果时为空。
@@ -38,7 +42,10 @@ namespace cts::battle
         // 返回 ID 匹配的敌人或 nullptr；指针的有效期限制与上面相同。
         EnemyState *findEnemy(EntityId id);
         const EnemyState *findEnemy(EntityId id) const;
-    };
+
+  // 房主独立敌人决策流，不使用任何玩家的 shuffleRandom。
+  std::mt19937_64 enemyDecisionRandom{};
+};
 
 } // namespace cts::battle
 

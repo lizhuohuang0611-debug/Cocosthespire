@@ -1,0 +1,107 @@
+#include "Common/Constants.h"
+
+#include <algorithm>
+
+#include "Common/GameSession.h"
+#include "Common/SceneRouter.h"
+#include "Scenes/Scenes.h"
+#include "UI/Theme.h"
+
+USING_NS_CC;
+
+namespace cocosthespire {
+namespace {
+
+class ResultLayer : public Layer
+{
+public:
+    static ResultLayer* Create(bool victory)
+    {
+        auto* layer = new (std::nothrow) ResultLayer();
+        if (layer != nullptr && layer->init(victory))
+        {
+            layer->autorelease();
+            return layer;
+        }
+        CC_SAFE_DELETE(layer);
+        return nullptr;
+    }
+
+    bool init(bool victory)
+    {
+        if (!Layer::init())
+        {
+            return false;
+        }
+        theme::AddBackground(this);
+        auto& session = GameSession::Get();
+
+        auto* veil = DrawNode::create();
+        veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight),
+                            Color4F(0, 0, 0, victory ? 0.25f : 0.45f));
+        addChild(veil, -1);
+
+        auto* title = theme::MakeLabel(victory ? "尖塔已被征服" : "冒险结束", 58.0f,
+                                       victory ? theme::kGold : Color3B(200, 90, 86));
+        title->enableShadow(Color4B(0, 0, 0, 180), Size(3, -3));
+        title->setPosition(kDesignWidth * 0.5f, 540.0f);
+        title->setScale(0.6f);
+        title->runAction(EaseBackOut::create(ScaleTo::create(0.35f, 1.0f)));
+        addChild(title);
+
+        auto* subtitle = theme::MakeLabel(
+            victory ? "你击败了本章首领，冒险告一段落。" : "你倒在了尖塔之中，但故事仍会继续。",
+            20.0f, theme::kTextDim);
+        subtitle->setPosition(kDesignWidth * 0.5f, 486.0f);
+        addChild(subtitle);
+
+        const float panel_width = 520.0f;
+        const float panel_height = 190.0f;
+        const Rect rect(kDesignWidth * 0.5f - panel_width * 0.5f, 250.0f, panel_width,
+                        panel_height);
+        auto* panel = DrawNode::create();
+        theme::DrawPanel(panel, rect, 12.0f, theme::kPanelFill, theme::kPanelBorder);
+        addChild(panel);
+
+        const std::string stats[] = {
+            "到达层数：第 " + std::to_string(session.floor_number()) + " 层",
+            "出牌次数：" + std::to_string(session.cards_played()) + " 张",
+            "造成伤害：" + std::to_string(session.damage_dealt()) + " 点",
+            "剩余生命：" + std::to_string(std::max(0, session.hp())) + " / " +
+                std::to_string(session.max_hp()),
+        };
+        for (int i = 0; i < 4; ++i)
+        {
+            auto* label = theme::MakeLabel(stats[i], 19.0f);
+            label->setAnchorPoint(Vec2(0, 0.5f));
+            label->setPosition(rect.origin.x + 46.0f, rect.getMaxY() - 44.0f - i * 36.0f);
+            addChild(label);
+        }
+
+        auto* again = FlatButton::Create("再来一局", Size(230, 58),
+                                         []() { SceneRouter::GoToCharacterSelect(); });
+        again->SetAccent(true);
+        again->setPosition(kDesignWidth * 0.5f - 130.0f, 170.0f);
+        addChild(again);
+
+        auto* menu =
+            FlatButton::Create("返回主菜单", Size(230, 58), []() { SceneRouter::GoToMainMenu(); });
+        menu->setPosition(kDesignWidth * 0.5f + 130.0f, 170.0f);
+        addChild(menu);
+        return true;
+    }
+};
+
+}  // namespace
+
+Scene* CreateResultScene(bool victory)
+{
+    auto* scene = Scene::create();
+    if (auto* layer = ResultLayer::Create(victory))
+    {
+        scene->addChild(layer);
+    }
+    return scene;
+}
+
+}  // namespace cocosthespire

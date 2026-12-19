@@ -32,7 +32,8 @@ class PlayCardAction final : public GameAction {
    ***************************************************************************/
   PlayCardAction(PlayerId player, CardInstanceId card, int cost,
                  CardZone destination,
-                 std::vector<std::unique_ptr<GameAction>> effects);
+                 std::vector<std::unique_ptr<GameAction>> effects,
+                 std::unique_ptr<GameAction> after_finish = nullptr);
 
   /***************************************************************************
     函数名称：advance
@@ -50,6 +51,7 @@ class PlayCardAction final : public GameAction {
   int cost_;
   CardZone destination_;
   std::vector<std::unique_ptr<GameAction>> effects_;
+  std::unique_ptr<GameAction> after_finish_;  // 普通收尾后的触发行为。
 };
 
 }  // namespace cts::battle

@@ -1,0 +1,172 @@
+/***************************************************************************
+  文件名称：ChoiceSystem.h
+  功    能：声明中途选择的候选项、请求生命周期、回应校验与选牌移动规则。
+  调用关系：ActionExecutor 持有 ChoiceSession；选择行为调用规则层。
+  说    明：调度由执行器负责；本规则层不读取网络或 UI，不改变阶段。
+ ***************************************************************************/
+#ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CHOICE_SYSTEM_H_
+#define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CHOICE_SYSTEM_H_
+
+#include <cstdint>
+#include <optional>
+#include <variant>
+#include <vector>
+
+#include "Common/Ids.h"
+#include "Core/Contracts/ContentTypes.h"
+
+namespace cts::battle {
+struct BattleState;
+
+// 与公共 ChoiceView.options 一致；强类型 ID 防止把卡牌当作实体。
+using ChoiceOption = std::variant<EntityId, CardInstanceId>;
+
+/***************************************************************************
+  类型名称：PendingChoice
+  功    能：保存当前唯一尚未消费的选择请求。
+  说    明：全部是值数据；可由未来快照转换为公共 ChoiceView。
+ ***************************************************************************/
+struct PendingChoice {
+  BattleId battle{};
+  ChoiceRequestId request{};
+  PlayerId owner{};
+  TargetRule rule{};
+  std::vector<ChoiceOption> options;
+};
+
+/***************************************************************************
+  类型名称：ChoiceSelection
+  功    能：保存已通过 ChoiceSession 校验的一次回应。
+  说    明：仅供核心内部传递，不是网络身份认证凭据；恢复时按 ID 查找。
+ ***************************************************************************/
+struct ChoiceSelection {
+  BattleId battle{};
+  ChoiceRequestId request{};
+  PlayerId owner{};
+  TargetRule rule{};
+  std::vector<ChoiceOption> values;
+};
+
+/***************************************************************************
+  类型名称：ChoiceOpenResult
+  功    能：区分打开等待、空结果、无法满足以及错误。
+  说    明：Unavailable 表示候选不足最小值，未来行为须按内容空结果规则处理。
+ ***************************************************************************/
+enum class ChoiceOpenResult {
+  Opened, Empty, Unavailable, Busy, Closed, InvalidRule, InternalFault
+};
+
+/***************************************************************************
+  类型名称：ChoiceReplyResult
+  功    能：区分回应已接受或各种拒绝原因。
+  说    明：所有拒绝均不消费当前请求。
+ ***************************************************************************/
+enum class ChoiceReplyResult {
+  Accepted, NoPending, WrongBattle, WrongRequest, WrongOwner,
+  InvalidCount, InvalidOption, DuplicateOption, StaleOptions, Closed,
+  InternalFault
+};
+
+/***************************************************************************
+  类型名称：ChoiceReply
+  功    能：返回回应结果及可选的合法选择数据。
+  说    明：只有 Accepted 携带 selection；调用方不得使用未校验的网络值。
+ ***************************************************************************/
+struct ChoiceReply {
+  ChoiceReplyResult result = ChoiceReplyResult::NoPending;
+  std::optional<ChoiceSelection> selection;
+};
+
+/***************************************************************************
+  类型名称：ChoiceSession
+  功    能：维护一场战斗唯一等待请求及单调增长的请求 ID。
+  说    明：每场只创建一个，不可复制；房主执行线程串行调用。
+ ***************************************************************************/
+class ChoiceSession {
+ public:
+  /***************************************************************************
+    函数名称：ChoiceSession
+    功    能：绑定战斗身份。
+    输入参数：battle：本场唯一 BattleId。
+    返 回 值：无。
+    说    明：请求编号从 1 开始；跨场靠 BattleId 区分。
+   ***************************************************************************/
+  explicit ChoiceSession(BattleId battle) : battle_(battle) {}
+  ChoiceSession(const ChoiceSession&) = delete;
+  ChoiceSession& operator=(const ChoiceSession&) = delete;
+
+  /***************************************************************************
+    函数名称：Open
+    功    能：从当前真实状态生成合法候选并建立等待。
+    输入参数：state：战斗；owner：选择归属席位；rule：选择约束。
+    返 回 值：ChoiceOpenResult。
+    说    明：不自动降低 minCount；没有实际需要时不分配请求 ID。
+   ***************************************************************************/
+  ChoiceOpenResult Open(const BattleState& state, PlayerId owner,
+                        const TargetRule& rule);
+
+  /***************************************************************************
+    函数名称：Submit
+    功    能：验证回应并一次性消费匹配的请求。
+    输入参数：state：真实战斗；battle/request：回应标识；owner：已认证席位；values：选择值。
+    返 回 值：ChoiceReply。
+    说    明：同时核对原候选及实时候选；拒绝时保留等待。
+   ***************************************************************************/
+  ChoiceReply Submit(const BattleState& state, BattleId battle,
+                     ChoiceRequestId request, PlayerId owner,
+                     const std::vector<ChoiceOption>& values);
+
+  /***************************************************************************
+    函数名称：pending
+    功    能：复制当前待选择数据供可信入口读取。
+    输入参数：无。
+    返 回 值：可选请求副本。
+    说    明：不会泄露可修改内部请求的引用。
+   ***************************************************************************/
+  std::optional<PendingChoice> pending() const { return pending_; }
+
+  /***************************************************************************
+    函数名称：Abort
+    功    能：房间中止时清理请求并关闭本场选择会话。
+    输入参数：无。
+    返 回 值：无。
+    说    明：不可重新打开；新战斗创建新的会话。
+   ***************************************************************************/
+  void Abort() noexcept;
+
+  /***************************************************************************
+    函数名称：hasPending
+    功    能：查询是否有等待请求。
+    输入参数：无。
+    返 回 值：有等待则 true。
+    说    明：不复制候选列表。
+   ***************************************************************************/
+  bool hasPending() const noexcept { return pending_.has_value(); }
+
+ private:
+  BattleId battle_;
+  std::uint64_t last_request_ = 0;
+  bool aborted_ = false;
+  std::optional<PendingChoice> pending_;
+};
+
+/***************************************************************************
+  类型名称：ChoiceMoveResult
+  功    能：表达选牌移动结果。
+  说    明：非法数据不得产生部分移动；执行时故障由调用方停止核心。
+ ***************************************************************************/
+enum class ChoiceMoveResult { Moved, InvalidSelection, Closed, InternalFault };
+
+/***************************************************************************
+  函数名称：MoveSelectedHandCards
+  功    能：按回应声明顺序将合法选择的本人手牌弃置或消耗。
+  输入参数：state：真实战斗；selection：已接受回应；destination：Discard 或 Exhaust。
+  返 回 值：ChoiceMoveResult。
+  说    明：先验证全部 ID，再在牌区副本中通过统一 Move 规则准备，成功才提交。
+ ***************************************************************************/
+ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
+                                      const ChoiceSelection& selection,
+                                      CardZone destination);
+
+}  // namespace cts::battle
+#endif  // COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CHOICE_SYSTEM_H_

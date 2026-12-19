@@ -1,0 +1,148 @@
+﻿/***************************************************************************
+  文件名称：GameState.cpp
+  功    能：实现入场、终局提交、技术中止及一次性奖励写回。
+  调用关系：GameState 公共接口；应用从 BattleSystem 取得真实终局。
+  说    明：仅持有永久记录，不依赖内部 BattleState 或战斗实例 ID。
+ ***************************************************************************/
+#include "Core/Contracts/GameState.h"
+
+#include <algorithm>
+#include <stdexcept>
+#include <utility>
+
+namespace cts::battle {
+namespace {
+/***************************************************************************
+  函数名称：ValidCard
+  功    能：校验永久牌组条目引用的定义与升级形态。
+  输入参数：content、entry。
+  返 回 值：有效为 true。
+  说    明：不创建战斗实例。
+ ***************************************************************************/
+bool ValidCard(const ContentRegistry& content, const DeckEntry& entry) {
+  const auto* card = content.findCard(entry.definition);
+  return card && card->id == entry.definition && (!entry.upgraded || card->upgraded);
+}
+}  // namespace
+
+/***************************************************************************
+  函数名称：GameState
+  功    能：校验并持有可信永久冒险记录。
+  输入参数：见同名头文件声明。
+  返 回 值：见同名头文件声明。
+  说    明：保留既有公共契约，由可信调用方按声明使用。
+ ***************************************************************************/
+GameState::GameState(const ContentRegistry& content, std::vector<PlayerSetup> players)
+    : content_(content), players_(std::move(players)) {
+  if (players_.empty() || players_.size() > 2) throw std::invalid_argument("Invalid seats");
+  std::set<PlayerId> seen;
+  for (const auto& player : players_) {
+    const auto* character = content_.findCharacter(player.character);
+    if (!seen.insert(player.player).second || !character || character->id != player.character ||
+        player.maxHp <= 0 || player.hp < 0 || player.hp > player.maxHp ||
+        player.permanentDeck.size() > 4096) throw std::invalid_argument("Invalid adventure player");
+    for (const auto& card : player.permanentDeck) {
+      if (!ValidCard(content_, card)) throw std::invalid_argument("Invalid permanent card");
+    }
+    for (const auto id : player.relics) {
+      const auto* relic = content_.findRelic(id);
+      if (!relic || relic->id != id) throw std::invalid_argument("Invalid relic");
+    }
+  }
+}
+
+/***************************************************************************
+  函数名称：beginBattle
+  功    能：生成入场配置并锁定场次。
+  输入参数：见同名头文件声明。
+  返 回 值：见同名头文件声明。
+  说    明：保留既有公共契约，由可信调用方按声明使用。
+ ***************************************************************************/
+std::optional<BattleSetup> GameState::beginBattle(BattleId battle, std::uint64_t seed,
+    const std::vector<EnemyDefinitionId>& encounter) {
+  if (active_ || used_.count(battle) || encounter.empty() || encounter.size() > 64 ||
+      std::any_of(players_.begin(), players_.end(), [](const auto& p) { return p.hp <= 0; })) return std::nullopt;
+  for (const auto id : encounter) {
+    const auto* enemy = content_.findEnemy(id);
+    if (!enemy || enemy->id != id || enemy->maxHp <= 0) return std::nullopt;
+  }
+  BattleSetup setup{battle, seed, players_, encounter};
+  used_.insert(battle);
+  active_ = battle;
+  reward_battle_.reset();
+  rewarded_.clear();
+  return setup;
+}
+
+/***************************************************************************
+  函数名称：applyTerminal
+  功    能：一次性提交权威终局数据。
+  输入参数：见同名头文件声明。
+  返 回 值：见同名头文件声明。
+  说    明：保留既有公共契约，由可信调用方按声明使用。
+ ***************************************************************************/
+bool GameState::applyTerminal(const BattleSnapshot& snapshot) {
+  if (!active_ || *active_ != snapshot.stamp.battle || snapshot.stamp.version == 0 ||
+      snapshot.pendingChoice || !snapshot.outcome || snapshot.players.size() != players_.size()) return false;
+  const bool victory = *snapshot.outcome == BattleOutcome::Victory;
+  if ((victory && snapshot.phase != BattlePhase::Victory) ||
+      (!victory && (*snapshot.outcome != BattleOutcome::Defeat || snapshot.phase != BattlePhase::Defeat)) ||
+      snapshot.enemies.empty() || (victory && std::any_of(snapshot.enemies.begin(), snapshot.enemies.end(),
+          [](const auto& enemy) { return enemy.combatant.hp != 0; }))) return false;
+  auto staged = players_;
+  for (std::size_t i = 0; i < staged.size(); ++i) {
+    const auto& view = snapshot.players[i];
+    if (view.player != staged[i].player || view.combatant.maxHp <= 0 || view.combatant.hp < 0 ||
+        view.combatant.hp > view.combatant.maxHp || (victory ? view.combatant.hp == 0 : view.combatant.hp != 0)) return false;
+    staged[i].hp = view.combatant.hp;
+    staged[i].maxHp = view.combatant.maxHp;
+  }
+  players_.swap(staged);
+  reward_battle_ = victory ? active_ : std::nullopt;
+  active_.reset();
+  return true;
+}
+
+/***************************************************************************
+  函数名称：cancelBattle
+  功    能：取消本场，保留战斗前记录。
+  输入参数：见同名头文件声明。
+  返 回 值：见同名头文件声明。
+  说    明：保留既有公共契约，由可信调用方按声明使用。
+ ***************************************************************************/
+bool GameState::cancelBattle(BattleId battle) {
+  if (!active_ || *active_ != battle) return false;
+  active_.reset();
+  return true;
+}
+
+/***************************************************************************
+  函数名称：chooseCardReward
+  功    能：验证并提交一次奖励选择。
+  输入参数：见同名头文件声明。
+  返 回 值：见同名头文件声明。
+  说    明：保留既有公共契约，由可信调用方按声明使用。
+ ***************************************************************************/
+bool GameState::chooseCardReward(BattleId battle, PlayerId player,
+    const std::vector<DeckEntry>& offers, std::optional<std::size_t> selected) {
+  if (active_ || !reward_battle_ || *reward_battle_ != battle || rewarded_.count(player)) return false;
+  auto found = std::find_if(players_.begin(), players_.end(),
+      [player](const auto& entry) { return entry.player == player; });
+  if (found == players_.end() || (selected && (*selected >= offers.size() ||
+      !ValidCard(content_, offers[*selected]) || found->permanentDeck.size() >= 4096))) return false;
+  auto deck = found->permanentDeck;
+  if (selected) deck.push_back(offers[*selected]);
+  rewarded_.insert(player);
+  found->permanentDeck.swap(deck);
+  return true;
+}
+
+/***************************************************************************
+  函数名称：players
+  功    能：返回永久状态值副本。
+  输入参数：见同名头文件声明。
+  返 回 值：见同名头文件声明。
+  说    明：保留既有公共契约，由可信调用方按声明使用。
+ ***************************************************************************/
+std::vector<PlayerSetup> GameState::players() const { return players_; }
+}  // namespace cts::battle

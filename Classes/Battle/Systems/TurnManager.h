@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：TurnManager.h
-  功    能：提供最小同步回合入口与每场配置。
+  功    能：提供回合入口、选择恢复及每场配置。
   调用关系：可信的 Core 装配者创建；通过 StartFirstRound、TryPlay、EndTurn、CancelEndTurn 推进。
   说    明：不接受客户端提供的配置；后续 BattleSystem 将接入真正的 ContentRegistry 和 AI。
  ***************************************************************************/
@@ -15,6 +15,8 @@
 #include "Battle/Systems/PlayCardSystem.h"
 #include "Common/Ids.h"
 #include "Core/Contracts/ContentTypes.h"
+#include "Battle/Systems/HookSystem.h"
+#include "Core/Contracts/ContentProvider.h"
 
 namespace cts::battle {
 
@@ -39,6 +41,9 @@ struct SeatRoundConfig {
 struct EnemyTurnConfig {
   EntityId enemy{};
   int attack = 0;
+
+  // nullptr 表示旧 P3 固定攻击；非空策略由注册表保持整场有效。
+  const IEnemyPolicy* policy = nullptr;
 };
 
 /***************************************************************************
@@ -50,6 +55,15 @@ struct TurnConfig {
   std::vector<SeatRoundConfig> seats;
   std::vector<EnemyTurnConfig> enemies;
   std::vector<CardDefinition> cards;
+
+  // 可信角色与遗物注册项；由应用装配者按来源顺序填充。
+  std::vector<RegisteredHook> hooks;
+
+  // 首轮开战时派生敌人决策流的战斗种子。
+  std::uint64_t enemyDecisionSeed = 0;
+
+  // 可信内容提供者必须比整场战斗及所有派生行为活得更久。
+  const ContentRegistry* registry = nullptr;
 };
 
 /***************************************************************************
@@ -125,7 +139,25 @@ class TurnManager {
   PlayCardResult TryPlay(PlayerId player, CardInstanceId card,
                          const std::vector<EntityId>& targets);
 
+  /***************************************************************************
+  函数名称：ResumePlay
+  功    能：恢复本场等待中的出牌，并在最终完成后推进回合。
+  输入参数：battle、request、owner、values。
+  返 回 值：回应结果及出牌结果。
+  说    明：普通入口等待期间仍返回 Busy。
+ ***************************************************************************/
+  PlayResumeResult ResumePlay(BattleId battle, ChoiceRequestId request,
+                              PlayerId owner,
+                              const std::vector<ChoiceOption>& values);
  private:
+  /***************************************************************************
+    函数名称：AfterPlay
+    功    能：在出牌最终结算后刷新意图并检查 Ready。
+    输入参数：result：出牌结果。
+    返 回 值：最终出牌结果。
+    说    明：等待和拒绝不进入稳定点。
+   ***************************************************************************/
+  PlayCardResult AfterPlay(PlayCardResult result);
   ActionExecutor& executor_;
   std::shared_ptr<const TurnConfig> config_;
 };

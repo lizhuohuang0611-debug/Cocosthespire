@@ -1,0 +1,48 @@
+#include "Common/SceneRouter.h"
+
+#include "cocos2d.h"
+#include "Scenes/Scenes.h"
+
+namespace cocosthespire {
+
+void SceneRouter::Replace(cocos2d::Scene* scene, float fade_seconds)
+{
+    if (scene == nullptr)
+    {
+        return;
+    }
+    auto* director = cocos2d::Director::getInstance();
+    if (director->getRunningScene() == nullptr)
+    {
+        director->runWithScene(scene);
+        return;
+    }
+    director->replaceScene(cocos2d::TransitionFade::create(fade_seconds, scene));
+}
+
+void SceneRouter::GoToMainMenu()
+{
+    Replace(CreateMainMenuScene());
+}
+void SceneRouter::GoToCharacterSelect()
+{
+    Replace(CreateCharacterSelectScene());
+}
+void SceneRouter::GoToMap()
+{
+    Replace(CreateMapScene());
+}
+void SceneRouter::GoToBattle()
+{
+    Replace(CreateBattleScene(), 0.45f);
+}
+void SceneRouter::GoToReward()
+{
+    Replace(CreateRewardScene());
+}
+void SceneRouter::GoToResult(bool victory)
+{
+    Replace(CreateResultScene(victory), 0.5f);
+}
+
+}  // namespace cocosthespire

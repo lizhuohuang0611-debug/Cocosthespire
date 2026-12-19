@@ -18,6 +18,7 @@
 #include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/EffectResolver.h"
 #include "Model/BattleState.h"
+#include "Battle/Systems/RuntimeEffectSystem.h"
 
 namespace cts::battle {
 namespace {
@@ -71,19 +72,29 @@ class FinalizeVictoryCardAction final : public GameAction {
   返 回 值：Resolved 表示通过，否则为 InvalidContent 或 InvalidTarget。
   说    明：未支持的规则不能伪装成有效操作；暂只支持无目标和单敌人。
  ***************************************************************************/
-PlayCardResult CheckTargets(const BattleState& state, const TargetRule& rule,
+PlayCardResult CheckTargets(const BattleState& state, EntityId actor, const TargetRule& rule,
                             const std::vector<EntityId>& targets) {
   if (rule.domain == TargetDomain::None && rule.minCount == 0 &&
       rule.maxCount == 0) {
     return targets.empty() ? PlayCardResult::Resolved
                            : PlayCardResult::InvalidTarget;
   }
-  if (rule.domain != TargetDomain::LivingEnemies || rule.minCount != 1 ||
-      rule.maxCount != 1) {
+  if ((rule.domain != TargetDomain::LivingEnemies && rule.domain != TargetDomain::LivingPlayers &&
+       rule.domain != TargetDomain::Self && rule.domain != TargetDomain::OtherLivingPlayers) || rule.minCount != 1 || rule.maxCount != 1) {
     return PlayCardResult::InvalidContent;
   }
   if (targets.size() != 1) {
     return PlayCardResult::InvalidTarget;
+  }
+  if (rule.domain == TargetDomain::Self) {
+    return targets.front() == actor ? PlayCardResult::Resolved : PlayCardResult::InvalidTarget;
+  }
+  if (rule.domain == TargetDomain::LivingPlayers || rule.domain == TargetDomain::OtherLivingPlayers) {
+    const bool valid = std::any_of(state.players.begin(), state.players.end(), [&](const auto& p) {
+      return p.entity == targets.front() && p.isAlive() &&
+          (rule.domain != TargetDomain::OtherLivingPlayers || p.entity != actor);
+    });
+    return valid ? PlayCardResult::Resolved : PlayCardResult::InvalidTarget;
   }
   const auto* enemy = state.findEnemy(targets.front());
   return enemy && enemy->isAlive() ? PlayCardResult::Resolved
@@ -101,7 +112,8 @@ PlayCardResult CheckTargets(const BattleState& state, const TargetRule& rule,
  ***************************************************************************/
 PlayCardResult PlayCardSystem::TryPlay(
     ActionExecutor& executor, PlayerId player_id, CardInstanceId card,
-    const CardDefinition& definition, const std::vector<EntityId>& targets) {
+    const CardDefinition& definition, const std::vector<EntityId>& targets, const ContentRegistry* registry,
+    std::unique_ptr<GameAction> after_finish) {
   if (executor.lastFault()) {
     return PlayCardResult::InternalFault;
   }
@@ -165,14 +177,23 @@ PlayCardResult PlayCardSystem::TryPlay(
   if (player->energy < form.energyCost) {
     return PlayCardResult::InsufficientEnergy;
   }
-  const auto target_result = CheckTargets(state, form.playTargets, targets);
+  const auto target_result = CheckTargets(state, player->entity, form.playTargets, targets);
   if (target_result != PlayCardResult::Resolved) {
     return target_result;
   }
 
+  for (const auto& effect : form.effects) {
+    const auto* spec = std::get_if<PrimitiveEffectSpec>(&effect);
+    if (spec && spec->targets == TargetBinding::CommandPlayer &&
+        form.playTargets.domain != TargetDomain::LivingPlayers &&
+        form.playTargets.domain != TargetDomain::Self &&
+        form.playTargets.domain != TargetDomain::OtherLivingPlayers) return PlayCardResult::InvalidContent;
+    if (spec && spec->targets == TargetBinding::OtherLivingEnemies &&
+        form.playTargets.domain != TargetDomain::LivingEnemies) return PlayCardResult::InvalidContent;
+  }
   // 在扣费前构造完整效果列表，避免后一个非法效果导致半张牌生效。
-  auto resolution = EffectResolver::Resolve(form.effects, player->entity,
-                                             targets);
+  auto resolution = RuntimeEffectSystem::Resolve(form.effects, player->entity, targets, registry,
+                                                 std::nullopt, true);
   auto* effects = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
       &resolution);
   if (!effects) {
@@ -181,10 +202,30 @@ PlayCardResult PlayCardSystem::TryPlay(
   const auto destination = form.exhaustOnPlay ? CardZone::Exhaust
                                               : CardZone::Discard;
   executor.begin(std::make_unique<PlayCardAction>(
-      player_id, card, form.energyCost, destination, std::move(*effects)));
-  if (executor.runUntilBlocked() == ExecutorState::Stopped) {
-    return PlayCardResult::InternalFault;
-  }
+      player_id, card, form.energyCost, destination, std::move(*effects),
+      std::move(after_finish)));
+  executor.play_ = ActionExecutor::PlayContinuation{player_id, card, destination};
+  return Finish(executor);
+}
+
+/***************************************************************************
+  函数名称：PlayCardSystem::Finish
+  功    能：推进并在链最终完成时处理死亡或胜利收尾。
+  输入参数：executor：原执行器。
+  返 回 值：出牌结果（可能等待）。
+  说    明：暂停时保留收尾元数据；完成时取出并清除。
+ ***************************************************************************/
+PlayCardResult PlayCardSystem::Finish(ActionExecutor& executor) {
+  const auto execution = executor.runUntilBlocked();
+  if (execution == ExecutorState::Stopped) return PlayCardResult::InternalFault;
+  if (execution == ExecutorState::WaitingForChoice) return PlayCardResult::WaitingForChoice;
+  if (!executor.play_) return PlayCardResult::InternalFault;
+  const auto saved = *executor.play_;
+  executor.play_.reset();
+  const auto player_id = saved.player;
+  const auto card = saved.card;
+  const auto destination = saved.destination;
+  auto& state = executor.state();
 
   // 重新按 ID 查找，避免使用跨行为保存的容器元素地址。
   if (state.phase == BattlePhase::Defeat) {
@@ -206,6 +247,22 @@ PlayCardResult PlayCardSystem::TryPlay(
     return PlayCardResult::ActorDied;
   }
   return PlayCardResult::Resolved;
+}
+
+/***************************************************************************
+  函数名称：PlayCardSystem::Resume
+  功    能：接受匹配选择并推进出牌。
+  输入参数：executor、battle、request、owner、values。
+  返 回 值：校验与出牌结果。
+  说    明：拒绝时保留等待，合法时完成或继续等待。
+ ***************************************************************************/
+PlayResumeResult PlayCardSystem::Resume(
+    ActionExecutor& executor, BattleId battle, ChoiceRequestId request,
+    PlayerId owner, const std::vector<ChoiceOption>& values) {
+  if (!executor.play_) return {ChoiceReplyResult::NoPending, std::nullopt};
+  const auto reply = executor.submitChoice(battle, request, owner, values);
+  if (reply != ChoiceReplyResult::Accepted) return {reply, std::nullopt};
+  return {reply, Finish(executor)};
 }
 
 }  // namespace cts::battle

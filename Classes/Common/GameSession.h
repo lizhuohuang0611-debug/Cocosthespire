@@ -1,0 +1,203 @@
+// 一局冒险的共享上下文：由 B 的正式 AdventureRun 持有唯一永久状态。
+#ifndef COCOSTHESPIRE_FRAMEWORK_GAME_SESSION_H_
+#define COCOSTHESPIRE_FRAMEWORK_GAME_SESSION_H_
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "Common/GameTypes.h"
+#include "Common/UiRandom.h"
+#include "Content/AdventureBattleClient.h"
+#include "Content/AdventureRun.h"
+
+namespace cocosthespire {
+
+struct MapNode
+{
+    int id = 0;
+    int floor = 0;   // 常规地图 1..11，最终地图 1..2
+    int column = 2;  // 0..4，5 列网格
+    NodeType type = NodeType::kBattle;
+    std::vector<int> next;
+    bool cleared = false;
+};
+
+/// 地图显示投影：节点与连线来自 B 的 StageMap，实际进度以 AdventureRun 为准。
+class RunMap
+{
+public:
+    const std::vector<MapNode>& nodes() const
+    {
+        return nodes_;
+    }
+    const MapNode* Find(int id) const;
+    std::vector<int> AvailableNodes(int current_id) const;
+
+    void SetNodes(std::vector<MapNode> nodes)
+    {
+        nodes_ = std::move(nodes);
+    }
+
+private:
+    std::vector<MapNode> nodes_;
+};
+
+class GameSession
+{
+public:
+    static GameSession& Get();
+    static CharacterData BuildCharacterData(std::uint32_t definition_id);
+    static CardData BuildCardData(battle::DeckEntry entry);
+
+    void StartNewRun(const CharacterData& character, unsigned seed,
+                     std::optional<cts::content::AncientResult> ancient = std::nullopt);
+    void Reset();
+
+    bool HasRun() const
+    {
+        return run_ != nullptr;
+    }
+
+    const CharacterData& character() const
+    {
+        return character_;
+    }
+
+    const std::vector<CardData>& deck() const
+    {
+        return deck_;
+    }
+    const std::vector<std::string>& relics() const
+    {
+        return relics_;
+    }
+
+    int hp() const;
+    int max_hp() const;
+    int gold() const;
+    int floor_number() const;
+    int act() const;
+    int normal_battles() const;
+    bool IsFinalMap() const;
+    bool IsDead() const;
+
+    const RunMap& map() const
+    {
+        return map_;
+    }
+
+    int current_node() const
+    {
+        return current_node_;
+    }
+    NodeType current_node_type() const;
+
+    /// 进入 B 地图节点；成功后永久状态与地图投影同步刷新。
+    std::optional<cts::content::RoomResult> EnterNode(int id);
+
+    /// 用当前房间开始一场正式战斗。失败时返回 false，不构造假战斗。
+    bool BeginBattle();
+    /// 将真实终局交回 AdventureRun；成功后再进入奖励/失败流程。
+    bool FinishBattle();
+    bool HasActiveBattle() const
+    {
+        return active_battle_.has_value();
+    }
+    std::optional<cts::battle::BattleId> active_battle() const
+    {
+        return active_battle_;
+    }
+    std::optional<cts::battle::BattleId> finished_battle() const
+    {
+        return finished_battle_;
+    }
+    void ClearFinishedBattle()
+    {
+        finished_battle_.reset();
+    }
+
+    std::optional<cts::content::AdventureCardOffer> OpenCardRewards();
+    bool ChooseCard(std::optional<std::size_t> selected);
+    std::optional<cts::content::RelicOffer> OpenRelics();
+    bool ChooseRelic(std::optional<std::size_t> slot);
+    std::optional<cts::content::BossRelicOffer> OpenBossRelics();
+    bool ChooseBossRelic(cts::battle::RelicDefinitionId id,
+                         const std::vector<std::size_t>& targets = {});
+    bool AdvanceStage();
+    bool Camp(cts::content::CampAction action,
+              std::optional<std::size_t> target = std::nullopt);
+
+    bool Vote(std::size_t option);
+    bool SettleEvent();
+    const cts::content::EventRoom* current_event() const;
+    std::vector<cts::battle::DeckEntry> EventCardOffer(std::size_t group) const;
+    bool ChooseEventCard(std::size_t group, std::optional<std::size_t> selected);
+
+    cts::content::AdventureRun* run()
+    {
+        return run_.get();
+    }
+    const cts::content::AdventureRun* run() const
+    {
+        return run_.get();
+    }
+    cts::content::AdventureBattleClient* battle_client()
+    {
+        return battle_client_.get();
+    }
+    UiRandom& random()
+    {
+        return *random_;
+    }
+
+    /// 当前房间敌人显示名（按实体顺序，供战斗界面使用）。
+    std::vector<std::string> current_enemy_names() const;
+
+    int cards_played() const
+    {
+        return cards_played_;
+    }
+    void AddCardPlayed()
+    {
+        ++cards_played_;
+    }
+    int damage_dealt() const
+    {
+        return damage_dealt_;
+    }
+    void AddDamageDealt(int amount)
+    {
+        damage_dealt_ += amount;
+    }
+
+    unsigned seed() const
+    {
+        return seed_;
+    }
+
+private:
+    GameSession() = default;
+    void RefreshCaches();
+
+    CharacterData character_;
+    std::unique_ptr<cts::content::AdventureRun> run_;
+    std::unique_ptr<cts::content::AdventureBattleClient> battle_client_;
+    std::unique_ptr<UiRandom> random_;
+    RunMap map_;
+    std::vector<CardData> deck_;
+    std::vector<std::string> relics_;
+    unsigned seed_ = 0;
+    int current_node_ = -1;
+    std::uint64_t next_battle_id_ = 1;
+    std::optional<cts::battle::BattleId> active_battle_;
+    std::optional<cts::battle::BattleId> finished_battle_;
+    int cards_played_ = 0;
+    int damage_dealt_ = 0;
+};
+
+} // namespace cocosthespire
+
+#endif // COCOSTHESPIRE_FRAMEWORK_GAME_SESSION_H_

@@ -1,0 +1,207 @@
+// 基础类型与只读数据（不依赖 cocos2d，A/B 可直接包含）
+#ifndef COCOSTHESPIRE_FRAMEWORK_GAME_TYPES_H_
+#define COCOSTHESPIRE_FRAMEWORK_GAME_TYPES_H_
+
+#include <string>
+#include <vector>
+
+namespace cocosthespire {
+
+enum class CharacterId
+{
+    kIronclad,
+    kSilent,
+    kRonin
+};
+enum class CardType
+{
+    kAttack,
+    kSkill,
+    kPower,
+    kStatus,
+    kCurse
+};
+enum class CardRarity
+{
+    kBasic,
+    kCommon,
+    kUncommon,
+    kRare
+};
+enum class TargetType
+{
+    kNone,
+    kSingleEnemy,
+    kSelf,
+    kAllEnemies
+};
+enum class StatusType
+{
+    kStrength,
+    kDexterity,
+    kVulnerable,
+    kWeak,
+    kPoison,
+    kThorns,
+    kFrail,
+    kArtifact,
+    kTemporaryStrength,
+    kFocus,
+    kRend,
+    kTemporaryDexterity
+};
+enum class TurnPhase
+{
+    kPlayerTurn,
+    kEnemyTurn,
+    kBattleOver
+};
+enum class NodeType
+{
+    kBattle,
+    kElite,
+    kRest,
+    kTreasure,
+    kBoss,
+    kShop,
+    kEvent,
+    kDragon
+};
+enum class IntentKind
+{
+    kAttack,
+    kDefend,
+    kBuff,
+    kDebuff,
+    kUnknown
+};
+
+/// 卡牌静态数据（B 的 CardLibrary 产出，界面只读）。
+struct CardData
+{
+    std::string id;
+    std::string name;
+    std::string description;
+    std::uint32_t definition_id = 0; // B 的 CardDefinitionId
+    int cost = 0;
+    CardType type = CardType::kAttack;
+    CardRarity rarity = CardRarity::kBasic;
+    TargetType target = TargetType::kNone;
+    int value = 0;
+    int value2 = 0;
+    int damage = 0; // 攻击牌基础伤害（用于力量加成后的绿字显示）
+    bool upgraded = false;
+    bool exhaust = false;
+};
+
+/// 卡牌渲染投影（A 的 BattleSystem 提供）。
+struct CardViewData
+{
+    int instance_id = 0;
+    std::string name;
+    std::string description;
+    int cost = 0;
+    CardType type = CardType::kAttack;
+    CardRarity rarity = CardRarity::kBasic;
+    TargetType target = TargetType::kNone;
+    bool upgraded = false;
+    bool playable = true;
+    int damage = 0;             // 受力量加成后的显示伤害
+    bool damage_modified = false; // 是否受力量等修正（绿字显示）
+};
+
+struct StatusStack
+{
+    StatusType type = StatusType::kStrength;
+    int amount = 0;
+};
+
+struct CharacterData
+{
+    CharacterId id = CharacterId::kIronclad;
+    std::uint32_t definition_id = 1; // B 的 CharacterDefinitionId
+    std::string name;
+    std::string title;
+    std::string mechanic;
+    int max_hp = 80;
+    std::string starting_relic;
+    std::vector<CardData> starting_deck;
+};
+
+inline const char* ToDisplayName(StatusType type)
+{
+    switch (type)
+    {
+        case StatusType::kStrength:
+            return "力量";
+        case StatusType::kDexterity:
+            return "敏捷";
+        case StatusType::kVulnerable:
+            return "易伤";
+        case StatusType::kWeak:
+            return "虚弱";
+        case StatusType::kPoison:
+            return "中毒";
+        case StatusType::kThorns:
+            return "荆棘";
+        case StatusType::kFrail:
+            return "脆弱";
+        case StatusType::kArtifact:
+            return "人工制品";
+        case StatusType::kTemporaryStrength:
+            return "临时力量";
+        case StatusType::kFocus:
+            return "专注";
+        case StatusType::kRend:
+            return "撕裂";
+        case StatusType::kTemporaryDexterity:
+            return "临时敏捷";
+    }
+    return "状态";
+}
+
+inline const char* ToDisplayName(NodeType type)
+{
+    switch (type)
+    {
+        case NodeType::kBattle:
+            return "战斗";
+        case NodeType::kElite:
+            return "精英";
+        case NodeType::kRest:
+            return "休息";
+        case NodeType::kTreasure:
+            return "宝箱";
+        case NodeType::kBoss:
+            return "首领";
+        case NodeType::kShop:
+            return "商店";
+        case NodeType::kEvent:
+            return "事件";
+        case NodeType::kDragon:
+            return "巨龙";
+    }
+    return "未知";
+}
+
+inline const char* ToDisplayName(CardType type)
+{
+    switch (type)
+    {
+        case CardType::kAttack:
+            return "攻击";
+        case CardType::kSkill:
+            return "技能";
+        case CardType::kPower:
+            return "能力";
+        case CardType::kStatus:
+            return "状态";
+        case CardType::kCurse:
+            return "诅咒";
+    }
+    return "卡牌";
+}
+
+}  // namespace cocosthespire
+
+#endif  // COCOSTHESPIRE_FRAMEWORK_GAME_TYPES_H_

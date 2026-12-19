@@ -68,9 +68,11 @@ class FinishPlayCardAction final : public GameAction {
  ***************************************************************************/
 PlayCardAction::PlayCardAction(
     PlayerId player, CardInstanceId card, int cost, CardZone destination,
-    std::vector<std::unique_ptr<GameAction>> effects)
+    std::vector<std::unique_ptr<GameAction>> effects,
+    std::unique_ptr<GameAction> after_finish)
     : player_(player), card_(card), cost_(cost), destination_(destination),
-      effects_(std::move(effects)) {}
+      effects_(std::move(effects)),
+      after_finish_(std::move(after_finish)) {}
 
 /***************************************************************************
   函数名称：PlayCardAction::advance
@@ -99,6 +101,7 @@ StepResult PlayCardAction::advance(ActionContext& context,
     context.scheduleFollowUp(std::move(effect));
   }
   context.scheduleFollowUp(std::move(finish));
+  if (after_finish_) context.scheduleFollowUp(std::move(after_finish_));
 
   // 只有移牌成功才扣费；Move 会检查唯一归属及源区。
   if (CardPileSystem::Move(state, player_, card_, CardZone::Hand,
@@ -106,6 +109,13 @@ StepResult PlayCardAction::advance(ActionContext& context,
     return ActionFault{ActionFaultCode::StateInvariant};
   }
   player->energy -= cost_;
+  ++player->roundHistory.cardsPlayed;
+  ++player->battleHistory.cardsPlayed;
+  player->resolvingCard = card_;
+  player->paidEnergy = cost_;
+  player->lastDrawn.clear();
+  player->lastDamage.reset();
+  state.events.RecordCardPlayed(state, player_, card_, cost_);
   return StepCompleted{};
 }
 

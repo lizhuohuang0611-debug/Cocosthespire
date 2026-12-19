@@ -1,0 +1,303 @@
+/***************************************************************************
+  文件名称：ContentProvider.h
+  功    能：汇总 A-B 内容、敌人策略、只读视图契约。
+  调用关系：ContentAssembly、EnemyPlanning 与 B 的内容提供者包含本文件。
+  说    明：由接入工具按本地已有定义生成；未重复定义现有公共类型。
+ ***************************************************************************/
+#ifndef COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_CONTENTPROVIDER_H_
+#define COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_CONTENTPROVIDER_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "Common/Ids.h"
+#include "Core/Contracts/BattleTypes.h"
+#include "Core/Contracts/ContentTypes.h"
+
+namespace cts::battle {
+
+/***************************************************************************
+  类型名称：CharacterDefinitionId
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+enum class CharacterDefinitionId : std::uint32_t {};
+
+/***************************************************************************
+  类型名称：EnemyDefinitionId
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+enum class EnemyDefinitionId : std::uint32_t {};
+
+/***************************************************************************
+  类型名称：RelicDefinitionId
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+enum class RelicDefinitionId : std::uint32_t {};
+
+/***************************************************************************
+  类型名称：EnemyPolicyId
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+enum class EnemyPolicyId : std::uint32_t {};
+
+/***************************************************************************
+  类型名称：StatusView
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+struct StatusView {
+    StatusTypeId type;
+    std::int32_t stacks;
+    std::optional<std::uint32_t> remainingTurns;
+};
+
+/***************************************************************************
+  类型名称：CombatantView
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+struct CombatantView {
+    EntityId id;
+    std::int32_t hp;
+    std::int32_t maxHp;
+    std::int32_t block;
+    std::vector<StatusView> statuses;
+};
+
+/***************************************************************************
+  类型名称：CardView
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+struct CardView {
+    CardInstanceId id;
+    CardDefinitionId definition;
+    bool upgraded;
+    std::int32_t energyCost;
+};
+
+/***************************************************************************
+  类型名称：CharacterDefinition
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+struct CharacterDefinition {
+    CharacterDefinitionId id;
+    std::int32_t baseMaxHp;
+    std::int32_t baseEnergy;
+    std::uint32_t drawPerTurn;
+    std::vector<DeckEntry> starterDeck;
+    std::vector<HookSpec> hooks;
+};
+
+/***************************************************************************
+  类型名称：RelicDefinition
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+struct RelicDefinition { RelicDefinitionId id; std::vector<HookSpec> hooks; };
+
+/***************************************************************************
+  类型名称：EnemyDefinition
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+/***************************************************************************
+  类型名称：EnemyDefinition
+  功    能：静态敌人定义；可选第二条生命，使用同一策略读取 phase。
+  说    明：默认无阶段；第二阶段生命必须为正，转换丢弃溢出伤害。
+ ***************************************************************************/
+struct EnemyDefinition {
+    EnemyDefinitionId id;
+    std::int32_t maxHp;
+    EnemyPolicyId policy;
+    std::optional<std::int32_t> secondPhaseHp;
+};
+
+/***************************************************************************
+  类型名称：EnemyTargetPolicy
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+enum class EnemyTargetPolicy { Fixed, RandomLiving, LowestHp, Specified };
+
+/***************************************************************************
+  类型名称：EnemyPlan
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+struct EnemyPlan {
+    std::uint32_t moveId;
+    EnemyTargetPolicy targetPolicy;
+    std::vector<EntityId> preferredTargets;
+    std::vector<EffectSpec> effects;
+};
+
+/***************************************************************************
+  类型名称：IntentKind
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+enum class IntentKind { Attack, Block, Status, Special };
+
+/***************************************************************************
+  类型名称：IntentPreview
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+struct IntentPreview {
+    IntentKind kind;
+    std::int32_t amount;
+    std::uint32_t repetitions;
+    std::optional<StatusTypeId> status;
+};
+
+/***************************************************************************
+  类型名称：EnemyIntent
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+struct EnemyIntent {
+    std::uint32_t moveId;
+    std::vector<EntityId> targets;
+    std::vector<IntentPreview> previews;
+};
+
+/***************************************************************************
+  类型名称：DecisionReason
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+enum class DecisionReason { RoundPlanning, BoardChanged, BeforeAction };
+
+/***************************************************************************
+  类型名称：EnemyDecisionView
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+struct EnemyDecisionView {
+    std::uint32_t round;
+    EntityId actor;
+    DecisionReason reason;
+    std::optional<EnemyIntent> previous;
+    std::vector<CombatantView> players;
+    std::vector<CombatantView> enemies;
+    std::uint32_t phase = 1;
+    bool phaseOpeningPending = false;
+};
+
+/***************************************************************************
+  类型名称：EffectReadView
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+/***************************************************************************
+  类型名称：EffectHistory / DamageReadResult
+  功    能：战斗内实际已完成的资源与行为计数，以及最后一段伤害结果。
+  说    明：出牌次数含本次已付费出牌；本次付费与卡实例独立提供。
+ ***************************************************************************/
+struct EffectHistory {
+    std::uint64_t cardsPlayed = 0;
+    std::uint64_t normalDrawn = 0;
+    std::uint64_t extraDrawn = 0;
+    std::uint64_t cardsDiscarded = 0;
+    std::uint64_t cardsExhausted = 0;
+    std::uint64_t hpLost = 0;
+    std::uint64_t enemyAttackHpLost = 0;
+};
+struct DamageReadResult {
+    EntityId target{};
+    DamageKind kind = DamageKind::Attack;
+    std::int32_t blockAbsorbed = 0;
+    std::int32_t hpLost = 0;
+    bool depletedHp = false;  // 归零不等于真正击杀（可能转阶段）。
+    bool killed = false;
+};
+struct EffectReadView {
+    BattleViewStamp stamp;
+    BattlePhase phase;
+    EntityId actor;
+    std::optional<HookPoint> hook;
+    std::vector<EntityId> targets;
+    std::vector<CombatantView> combatants;
+    std::vector<CardView> ownHand;
+    // 分阵营视图与本人资源，均在实际规则执行时复制。
+    std::vector<CombatantView> players;
+    std::vector<CombatantView> enemies;
+    std::int32_t ownEnergy = 0;
+    std::int32_t blockBeforeTurn = 0;
+    std::optional<std::int64_t> normalDrawPending;
+    std::size_t ownDrawCount = 0;
+    std::size_t ownDiscardCount = 0;
+    std::size_t ownExhaustCount = 0;
+    EffectHistory roundHistory;
+    EffectHistory previousRoundHistory;
+    EffectHistory battleHistory;
+    std::optional<CardInstanceId> resolvingCard;
+    std::int32_t paidEnergy = 0;
+    std::vector<CardInstanceId> lastDrawn;
+    std::vector<CardView> lastDrawnCards;
+    std::vector<CardView> ownDraw;
+    std::vector<CardView> ownDiscard;
+    std::vector<CardView> ownExhaust;
+    std::optional<DamageReadResult> lastDamage;
+};
+
+/***************************************************************************
+  类型名称：DecisionRandom
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+class DecisionRandom {
+public:
+    virtual ~DecisionRandom() = default;
+    virtual std::uint32_t uniformIndex(std::uint32_t count) = 0;
+};
+
+/***************************************************************************
+  类型名称：IEnemyPolicy
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+class IEnemyPolicy {
+public:
+    virtual ~IEnemyPolicy() = default;
+    virtual EnemyPlan plan(const EnemyDecisionView&, DecisionRandom&) const = 0;
+};
+
+/***************************************************************************
+  类型名称：IContentRule
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+class IContentRule {
+public:
+    virtual ~IContentRule() = default;
+    virtual std::vector<PrimitiveEffectSpec> evaluate(
+        const EffectReadView&, const std::vector<std::int32_t>& arguments) const = 0;
+};
+
+/***************************************************************************
+  类型名称：ContentRegistry
+  功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
+  说    明：仅当本地尚未定义该类型时补齐。
+ ***************************************************************************/
+class ContentRegistry {
+public:
+    virtual ~ContentRegistry() = default;
+    virtual const CardDefinition* findCard(CardDefinitionId) const = 0;
+    virtual const CharacterDefinition* findCharacter(CharacterDefinitionId) const = 0;
+    virtual const RelicDefinition* findRelic(RelicDefinitionId) const = 0;
+    virtual const EnemyDefinition* findEnemy(EnemyDefinitionId) const = 0;
+    virtual const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId) const = 0;
+    virtual const IContentRule* findRule(ContentRuleId) const = 0;
+};
+
+}  // namespace cts::battle
+#endif  // COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_CONTENTPROVIDER_H_

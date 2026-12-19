@@ -1,0 +1,703 @@
+/***************************************************************************
+  文件名称：BattleSystem.cpp
+  功    能：装配战斗、受理命令、发布快照并维护命令生命周期。
+  调用关系：房主统一入口；复用 ContentAssembly、TurnManager、ActionExecutor。
+  说    明：P5B 从真实行为生效点收集事件，在公开边界统一编号发布。
+ ***************************************************************************/
+#include "Core/Contracts/BattleSystem.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <stdexcept>
+#include <utility>
+
+#include "Battle/Actions/ActionContext.h"
+#include "Battle/Actions/ActionExecutor.h"
+#include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/ContentAssembly.h"
+#include "Battle/Systems/DrawSystem.h"
+#include "Model/BattleState.h"
+
+namespace cts::battle {
+namespace {
+/***************************************************************************
+  函数名称：SameCommand
+  功    能：逐字段比较命令载荷，不以哈希碰撞代替相等。
+  输入参数：a、b：两条命令。
+  返 回 值：完全相同则 true。
+  说    明：选择列表顺序属于载荷；空命令按 variant 类型比较。
+ ***************************************************************************/
+bool SameCommand(const BattleCommand& a, const BattleCommand& b) {
+  if (a.index() != b.index()) return false;
+  if (const auto* x = std::get_if<PlayCardCommand>(&a)) {
+    const auto& y = std::get<PlayCardCommand>(b);
+    return x->card == y.card && x->targets == y.targets;
+  }
+  if (const auto* x = std::get_if<ChooseTargetCommand>(&a)) {
+    const auto& y = std::get<ChooseTargetCommand>(b);
+    return x->request == y.request && x->targets == y.targets;
+  }
+  if (const auto* x = std::get_if<ChooseCardsCommand>(&a)) {
+    const auto& y = std::get<ChooseCardsCommand>(b);
+    return x->request == y.request && x->cards == y.cards;
+  }
+  return true;
+}
+
+/***************************************************************************
+  函数名称：SameEnvelope
+  功    能：比较命令重传的完整原始信封。
+  输入参数：a、b：信封。
+  返 回 值：完全相同则 true。
+  说    明：同一个 ID 改动观察版本、序号或载荷均属于冲突。
+ ***************************************************************************/
+bool SameEnvelope(const CommandEnvelope& a, const CommandEnvelope& b) {
+  return a.observed.battle == b.observed.battle &&
+         a.observed.round == b.observed.round &&
+         a.observed.version == b.observed.version &&
+         a.claimedPlayer == b.claimedPlayer && a.id == b.id &&
+         a.clientSequence == b.clientSequence && SameCommand(a.command, b.command);
+}
+
+/***************************************************************************
+  函数名称：Combatant
+  功    能：复制玩家或敌人的可公开属性及状态。
+  输入参数：entity：原始实体。
+  返 回 值：独立 CombatantView。
+  说    明：死亡实体保留身份；状态来源、随机流不公开。
+ ***************************************************************************/
+template <typename Entity>
+CombatantView Combatant(const Entity& entity) {
+  CombatantView view{entity.entity, entity.hp, entity.maxHp, entity.block, {}};
+  for (const auto& status : entity.statuses) {
+    view.statuses.push_back({status.type, status.stacks, status.remainingTurns});
+  }
+  return view;
+}
+
+/***************************************************************************
+  函数名称：HandCard
+  功    能：从实例和已装配的定义生成手牌视图。
+  输入参数：state、cards、id：实例 ID。
+  返 回 值：包含实际升级形态费用的 CardView。
+  说    明：缺失实例或定义是内部不变量损坏，不虚构默认费用。
+ ***************************************************************************/
+CardView HandCard(const BattleState& state,
+                  const std::vector<CardDefinition>& cards, CardInstanceId id) {
+  const auto instance = std::find_if(state.cardInstances.begin(),
+      state.cardInstances.end(), [id](const auto& c) { return c.id == id; });
+  if (instance == state.cardInstances.end()) {
+    throw std::logic_error("Snapshot missing card instance");
+  }
+  const auto definition = std::find_if(cards.begin(), cards.end(),
+      [&](const auto& c) { return c.id == instance->definition; });
+  if (definition == cards.end() || (instance->upgraded && !definition->upgraded)) {
+    throw std::logic_error("Snapshot missing card definition");
+  }
+  const auto& form = instance->upgraded ? *definition->upgraded : definition->base;
+  return {id, instance->definition, instance->upgraded, form.energyCost};
+}
+
+/***************************************************************************
+  函数名称：MakeSnapshot
+  功    能：在可发布边界构造完整公开快照。
+  输入参数：state、cards、pending：实际选择请求。
+  返 回 值：值快照。
+  说    明：按文档双方手牌公开；仅公开其他牌区数量，不提供牌堆顺序。
+ ***************************************************************************/
+BattleSnapshot MakeSnapshot(const BattleState& state,
+    const std::vector<CardDefinition>& cards,
+    const std::optional<PendingChoice>& pending) {
+  BattleSnapshot result{};
+  result.stamp = state.stamp;
+  result.phase = state.phase;
+  result.outcome = state.outcome;
+  result.lastEvent = state.events.lastPublished();
+  for (const auto& player : state.players) {
+    PlayerView view{};
+    view.player = player.player;
+    view.combatant = Combatant(player);
+    view.energy = player.energy;
+    view.ready = player.ready;
+    for (const auto id : player.piles.hand) {
+      view.hand.push_back(HandCard(state, cards, id));
+    }
+    view.piles = {static_cast<std::uint32_t>(player.piles.draw.size()),
+                  static_cast<std::uint32_t>(player.piles.discard.size()),
+                  static_cast<std::uint32_t>(player.piles.exhaust.size())};
+    result.players.push_back(std::move(view));
+  }
+  for (const auto& enemy : state.enemies) {
+    result.enemies.push_back({Combatant(enemy),
+                              enemy.isAlive() ? enemy.intent : std::nullopt, enemy.phase});
+  }
+  if (pending) {
+    result.pendingChoice = ChoiceView{pending->request, pending->owner,
+                                      pending->rule, pending->options};
+    for (const auto& option : pending->options) {
+      if (const auto* id = std::get_if<CardInstanceId>(&option)) {
+        result.pendingChoice->cardOptions.push_back(HandCard(state, cards, *id));
+      }
+    }
+  }
+  return result;
+}
+
+/***************************************************************************
+  类型名称：FinishVictoryAction
+  功    能：执行已锁定的胜利结算，复活死亡席位并写入最终结果。
+  说    明：入场记录按值保存；死亡牌堆无需重建，永久牌组未被战斗修改。
+            P5B 补齐 PlayerRevivedEvent 与 BattleEndedEvent 和冒险交接。
+ ***************************************************************************/
+class FinishVictoryAction final : public GameAction {
+ public:
+  /***************************************************************************
+    函数名称：FinishVictoryAction
+    功    能：保存入场基准。
+    输入参数：baseline：可信开战玩家记录。
+    返 回 值：无。
+    说    明：不保留外部容器引用。
+   ***************************************************************************/
+  explicit FinishVictoryAction(std::vector<PlayerSetup> baseline)
+      : baseline_(std::move(baseline)) {}
+
+  /***************************************************************************
+    函数名称：advance
+    功    能：验证胜利前提并恢复死亡队友的 HP 和入场最大 HP。
+    输入参数：context：权威状态；恢复输入不用。
+    返 回 值：完成或内部故障。
+    说    明：仅在 VictorySettlement 执行；不触发普通回合或重建牌堆。
+   ***************************************************************************/
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    auto& state = context.state();
+    if (state.phase != BattlePhase::VictorySettlement ||
+        state.players.size() != baseline_.size() ||
+        std::none_of(state.players.begin(), state.players.end(),
+                     [](const auto& p) { return p.isAlive(); }) ||
+        std::any_of(state.enemies.begin(), state.enemies.end(),
+                    [](const auto& e) { return e.isAlive(); })) {
+      return ActionFault{ActionFaultCode::StateInvariant};
+    }
+    for (std::size_t i = 0; i < state.players.size(); ++i) {
+      if (state.players[i].player != baseline_[i].player || baseline_[i].maxHp <= 0) {
+        return ActionFault{ActionFaultCode::StateInvariant};
+      }
+    }
+    for (std::size_t i = 0; i < state.players.size(); ++i) {
+      auto& player = state.players[i];
+      if (!player.isAlive()) {
+        player.maxHp = baseline_[i].maxHp;
+        player.hp = 1;
+        player.block = 0;
+        player.energy = 0;
+        player.statuses.clear();
+        state.events.Record(PlayerRevivedEvent{player.player, player.hp, player.maxHp});
+      }
+    }
+    state.phase = BattlePhase::Victory;
+    state.outcome = BattleOutcome::Victory;
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+    state.events.Record(BattleEndedEvent{BattleOutcome::Victory});
+    return StepCompleted{};
+  }
+ private:
+  std::vector<PlayerSetup> baseline_;
+};
+
+/***************************************************************************
+  类型名称：DispatchResult
+  功    能：把内部出牌或回合结果映射为公共命令状态。
+  说    明：游戏规则拒绝和技术故障分开，不让错误内容冒充游戏失败。
+ ***************************************************************************/
+struct DispatchResult {
+  CommandState state = CommandState::Resolved;
+  CommandError error = CommandError::None;
+  bool fault = false;
+};
+
+/***************************************************************************
+  函数名称：Reject / Fault
+  功    能：生成统一拒绝或技术中断结果。
+  输入参数：error：拒绝原因（Fault 无参数）。
+  返 回 值：DispatchResult。
+  说    明：技术中断通过 stopped 上报，不扩充团队既有错误枚举。
+ ***************************************************************************/
+DispatchResult Reject(CommandError error) {
+  return {CommandState::Rejected, error, false};
+}
+DispatchResult Fault() {
+  return {CommandState::Interrupted, CommandError::None, true};
+}
+
+/***************************************************************************
+  函数名称：MapPlay
+  功    能：将真实 PlayCardResult 映射为公共结果。
+  输入参数：result：内部出牌结果。
+  返 回 值：统一结果。
+  说    明：错误归属、未知卡统一为 CardNotInHand，不泄露内部定义。
+ ***************************************************************************/
+DispatchResult MapPlay(PlayCardResult result) {
+  switch (result) {
+    case PlayCardResult::Resolved:
+    case PlayCardResult::ActorDied:
+    case PlayCardResult::VictoryLocked:
+    case PlayCardResult::Defeat: return {};
+    case PlayCardResult::WaitingForChoice:
+      return {CommandState::WaitingForInput, CommandError::None, false};
+    case PlayCardResult::Busy: return Reject(CommandError::WaitingForChoice);
+    case PlayCardResult::BattleClosed: return Reject(CommandError::BattleClosed);
+    case PlayCardResult::WrongPhase: return Reject(CommandError::WrongPhase);
+    case PlayCardResult::UnknownPlayer: return Reject(CommandError::WrongPlayer);
+    case PlayCardResult::PlayerDead: return Reject(CommandError::PlayerDead);
+    case PlayCardResult::AlreadyReady: return Reject(CommandError::AlreadyReady);
+    case PlayCardResult::UnknownCard:
+    case PlayCardResult::WrongOwner:
+    case PlayCardResult::CardNotInHand: return Reject(CommandError::CardNotInHand);
+    case PlayCardResult::InsufficientEnergy: return Reject(CommandError::InsufficientEnergy);
+    case PlayCardResult::InvalidTarget: return Reject(CommandError::InvalidTarget);
+    case PlayCardResult::InvalidContent:
+    case PlayCardResult::InternalFault: return Fault();
+  }
+  return Fault();
+}
+
+/***************************************************************************
+  函数名称：MapTurn
+  功    能：将回合入口结果映射为统一命令回执。
+  输入参数：result：内部回合结果。
+  返 回 值：DispatchResult。
+  说    明：Ready 和撤销成功均属于已结算命令。
+ ***************************************************************************/
+DispatchResult MapTurn(TurnResult result) {
+  switch (result) {
+    case TurnResult::Applied:
+    case TurnResult::Advanced:
+    case TurnResult::NoTransition:
+    case TurnResult::VictoryLocked:
+    case TurnResult::Defeat: return {};
+    case TurnResult::Busy: return Reject(CommandError::WaitingForChoice);
+    case TurnResult::BattleClosed: return Reject(CommandError::BattleClosed);
+    case TurnResult::WrongPhase: return Reject(CommandError::WrongPhase);
+    case TurnResult::UnknownPlayer: return Reject(CommandError::WrongPlayer);
+    case TurnResult::PlayerDead: return Reject(CommandError::PlayerDead);
+    case TurnResult::AlreadyReady: return Reject(CommandError::AlreadyReady);
+    case TurnResult::NotReady: return Reject(CommandError::NotReady);
+    case TurnResult::InternalFault: return Fault();
+  }
+  return Fault();
+}
+}  // namespace
+
+/***************************************************************************
+  类型名称：BattleSystem::Session
+  功    能：独占本场状态、执行器、回合管理、内容副本和回执缓存。
+  说    明：Session 固定地址；析构顺序先 turns、后 executor、最后 state。
+            回执按席位分开缓存，等待原命令只保存键，不缓存悬空指针。
+ ***************************************************************************/
+struct BattleSystem::Session {
+  /***************************************************************************
+    类型名称：Receipt
+    功    能：保留完整原始信封及最近一次回执。
+    说    明：原命令恢复后只更新 latest，不改变用于去重的 original。
+   ***************************************************************************/
+  struct Receipt {
+    CommandEnvelope original;
+    CommandResult latest;
+  };
+  /***************************************************************************
+    类型名称：Seat
+    功    能：保存一个认证席位的连续序号和独立去重表。
+    说    明：其他席位可使用同样的 CommandId；一场内不淘汰历史回执。
+   ***************************************************************************/
+  struct Seat {
+    ClientSequence next = 1;
+    std::map<CommandId, Receipt> receipts;
+  };
+  BattleState state;
+  ActionExecutor executor;
+  std::vector<CardDefinition> cards;
+  TurnManager turns;
+  std::vector<PlayerSetup> baseline;
+  std::map<PlayerId, Seat> seats;
+  HostOrder order = 0;
+  std::optional<CommandKey> waiting;
+  std::optional<BattleSnapshot> published;
+  std::optional<BattleStopReason> stopped;
+
+  /***************************************************************************
+    函数名称：Session
+    功    能：按正确生命周期顺序建立同一场战斗的所有权。
+    输入参数：initial、config、entry：已校验的开场数据。
+    返 回 值：无。
+    说    明：固定地址，执行器引用 state，turns 引用 executor。
+   ***************************************************************************/
+  Session(BattleState initial, TurnConfig config, std::vector<PlayerSetup> entry)
+      : state(std::move(initial)), executor(state), cards(config.cards),
+        turns(executor, std::move(config)), baseline(std::move(entry)) {
+    for (const auto& player : state.players) seats.try_emplace(player.player);
+  }
+
+  /***************************************************************************
+    函数名称：Closed
+    功    能：判断是否不再接受新的普通命令。
+    输入参数：无。
+    返 回 值：关闭或停止时 true。
+    说    明：重传在此检查之前处理。
+   ***************************************************************************/
+  bool Closed() const { return stopped || BattleLifecycle::IsClosed(state); }
+
+  /***************************************************************************
+    函数名称：Publish
+    功    能：生成新版本及快照，返回本次更新帧。
+    输入参数：无。
+    返 回 值：新帧（包含本批真实生效事件）。
+    说    明：拒绝和重传不得调用；先构造值数据，再提交公开版本。
+   ***************************************************************************/
+  BattleFrame Publish() {
+    if (state.stamp.version == std::numeric_limits<BattleVersion>::max()) {
+      throw std::overflow_error("Battle version exhausted");
+    }
+    auto next = MakeSnapshot(state, cards, executor.pendingChoice());
+    ++next.stamp.version;
+    auto events = state.events.BuildBatch(next.stamp);
+    if (!events.empty()) next.lastEvent = events.back().sequence;
+    // 所有可分配内存的复制均在提交公开版本之前完成。
+    auto saved = next;
+    published = std::move(saved);
+    state.stamp.version = next.stamp.version;
+    state.events.CommitBatch();
+    return {std::move(next), std::move(events)};
+  }
+
+  /***************************************************************************
+    函数名称：FinalizeVictory
+    功    能：将 P1 的胜利锁定推进到正式终局。
+    输入参数：无。
+    返 回 值：成功为 true。
+    说    明：仅在普通根链及原出牌收尾已经完成后执行。
+   ***************************************************************************/
+  bool FinalizeVictory() {
+    if (state.phase != BattlePhase::VictorySettlement) return true;
+    if (!executor.canBegin()) return false;
+    executor.begin(std::make_unique<FinishVictoryAction>(baseline));
+    return executor.runUntilBlocked() == ExecutorState::Idle &&
+           state.phase == BattlePhase::Victory;
+  }
+
+  /***************************************************************************
+    函数名称：Result
+    功    能：创建当前命令的基础回执。
+    输入参数：auth、envelope、next：认证玩家、信封、下一序号。
+    返 回 值：默认拒绝回执（未受理无 order）。
+    说    明：身份未核实时 next 为 0。
+   ***************************************************************************/
+  CommandResult Result(PlayerId auth, const CommandEnvelope& envelope,
+                       ClientSequence next) const {
+    return {{envelope.observed.battle, auth, envelope.id}, CommandState::Rejected,
+            CommandError::None, std::nullopt, next, state.stamp.version,
+            std::nullopt};
+  }
+
+  /***************************************************************************
+    函数名称：RefreshWaitingReceipt
+    功    能：更新原出牌缓存及本次增量回执。
+    输入参数：result、update：恢复后的最终或继续等待状态。
+    返 回 值：无。
+    说    明：原 HostOrder 保持不变；新请求 ID 随第二次等待更新。
+   ***************************************************************************/
+  void RefreshWaitingReceipt(CommandState result, BattleUpdate& update) {
+    if (!waiting) return;
+    auto& seat = seats.at(waiting->player);
+    auto& original = seat.receipts.at(waiting->id).latest;
+    original.state = result;
+    original.error = CommandError::None;
+    original.nextExpectedSequence = seat.next;
+    original.version = state.stamp.version;
+    const auto pending = executor.pendingChoice();
+    original.pendingChoice = pending ? std::optional<ChoiceRequestId>(pending->request)
+                                     : std::nullopt;
+    update.results.push_back(original);
+    if (result != CommandState::WaitingForInput) waiting.reset();
+  }
+
+  /***************************************************************************
+    函数名称：Stop
+    功    能：停止技术故障或房间中止的战斗。
+    输入参数：reason、update。
+    返 回 值：无。
+    说    明：停止内部链并清除等待，不伪造游戏结果。内部故障不发布可能损坏的数据。
+   ***************************************************************************/
+  void Stop(BattleStopReason reason, BattleUpdate& update) {
+    stopped = reason;
+    state.events.Discard();
+    executor.stopForFault(ActionFaultCode::StateInvariant);
+    update.stopped = reason;
+    if (reason == BattleStopReason::RoomAborted && published &&
+        state.stamp.version < std::numeric_limits<BattleVersion>::max()) {
+      // 使用最近合法帧，仅移除已取消等待；不把中止后的部分链当成新游戏结算。
+      auto next = *published;
+      next.pendingChoice.reset();
+      next.stamp.version = ++state.stamp.version;
+      published = next;
+      update.frame = BattleFrame{std::move(next), {}};
+    }
+    RefreshWaitingReceipt(CommandState::Interrupted, update);
+  }
+};
+
+/***************************************************************************
+  函数名称：BattleSystem / ~BattleSystem
+  功    能：初始化内容依赖并管理不透明 Session 的生命周期。
+  输入参数：content：可信内容库。
+  返 回 值：无。
+  说    明：析构放在 cpp 中，确保 Session 类型完整。
+ ***************************************************************************/
+BattleSystem::BattleSystem(const ContentRegistry& content) : content_(content) {}
+BattleSystem::~BattleSystem() = default;
+
+/***************************************************************************
+  函数名称：BattleSystem::start
+  功    能：验证并从永久牌组创建真实战斗，发布首个结算点。
+  输入参数：setup：房主可信入场数据。
+  返 回 值：SetupError 或初始 BattleUpdate。
+  说    明：无效配置不替换旧战斗；永久牌组为空不自动回退到 starterDeck。
+ ***************************************************************************/
+BattleStartResult BattleSystem::start(const BattleSetup& setup) {
+  if ((session_ && !session_->Closed()) || setup.players.empty() ||
+      setup.players.size() > 2 ||
+      std::find(used_battles_.begin(), used_battles_.end(), setup.battle) !=
+          used_battles_.end()) {
+    return {SetupError::InvalidParticipants, {}};
+  }
+  if (setup.encounter.empty() || setup.encounter.size() > 64) {
+    return {SetupError::InvalidEncounter, {}};
+  }
+  BattleState initial;
+  initial.stamp.battle = setup.battle;
+  std::vector<SeatContentBinding> seats;
+  std::vector<EnemyContentBinding> enemies;
+  std::optional<TurnConfig> config;
+  try {
+    std::uint64_t entity_id = 1;
+    std::uint64_t card_id = 1;
+    for (const auto& entry : setup.players) {
+      if (initial.findPlayer(entry.player)) return {SetupError::InvalidParticipants, {}};
+      if (entry.hp <= 0 || entry.maxHp <= 0 || entry.hp > entry.maxHp) {
+        return {SetupError::InvalidStats, {}};
+      }
+      // 原型上限避免异常规模；空永久牌组是实际空牌组，不是缺省值。
+      if (entry.permanentDeck.size() > 4096) return {SetupError::InvalidContent, {}};
+      PlayerState player;
+      player.player = entry.player;
+      player.entity = EntityId{entity_id++};
+      player.hp = entry.hp;
+      player.maxHp = entry.maxHp;
+      for (const auto& deck : entry.permanentDeck) {
+        const CardInstanceId id{card_id++};
+        initial.cardInstances.push_back({id, deck.definition, entry.player, deck.upgraded});
+        player.piles.draw.push_back(id);
+      }
+      DrawSystem::SeedShuffleRandom(player, setup.seed,
+                                    static_cast<std::uint32_t>(initial.players.size()));
+      DrawSystem::ShuffleInitialDeck(player);
+      initial.players.push_back(std::move(player));
+      seats.push_back({entry.player, entry.character, entry.relics});
+    }
+    for (const auto id : setup.encounter) {
+      const auto* definition = content_.findEnemy(id);
+      if (!definition || definition->id != id || definition->maxHp <= 0) {
+        return {SetupError::InvalidContent, {}};
+      }
+      EnemyState enemy;
+      enemy.entity = EntityId{entity_id++};
+      enemy.hp = enemy.maxHp = definition->maxHp;
+      if (definition->secondPhaseHp && *definition->secondPhaseHp <= 0) {
+        return {SetupError::InvalidContent, {}};
+      }
+      enemy.secondPhaseHp = definition->secondPhaseHp;
+      initial.enemies.push_back(enemy);
+      enemies.push_back({enemy.entity, id});
+    }
+    config = ContentAssembly::Build(initial, content_, seats, enemies, setup.seed);
+    if (!config) return {SetupError::InvalidContent, {}};
+  } catch (const std::exception&) {
+    return {SetupError::InvalidContent, {}};
+  }
+  auto next = std::make_unique<Session>(std::move(initial), std::move(*config), setup.players);
+  used_battles_.push_back(setup.battle);
+  session_ = std::move(next);
+  session_->state.events.Enable(content_);
+  BattleUpdate update;
+  try {
+    const auto result = session_->turns.StartFirstRound();
+    if (MapTurn(result).state != CommandState::Resolved || !session_->FinalizeVictory()) {
+      session_->Stop(BattleStopReason::InternalFault, update);
+    } else {
+      update.frame = session_->Publish();
+    }
+  } catch (const std::exception&) {
+    session_->Stop(BattleStopReason::InternalFault, update);
+  }
+  return {std::nullopt, std::move(update)};
+}
+
+/***************************************************************************
+  函数名称：BattleSystem::submit
+  功    能：按房主顺序验证、受理、执行和缓存命令。
+  输入参数：authenticatedPlayer、envelope：认证身份与客户端信封。
+  返 回 值：本次回执及可能更新的原等待回执、新帧或停止原因。
+  说    明：身份/战斗/冲突/序号拒绝不占号；受理后的规则拒绝占号不升版本。
+ ***************************************************************************/
+BattleUpdate BattleSystem::submit(PlayerId authenticatedPlayer,
+                                  const CommandEnvelope& envelope) {
+  BattleUpdate update;
+  const auto fail_unaccepted = [&](CommandError error, ClientSequence next,
+                                   BattleVersion version) {
+    CommandResult result{{envelope.observed.battle, authenticatedPlayer, envelope.id},
+        CommandState::Rejected, error, std::nullopt, next, version, std::nullopt};
+    BattleUpdate rejected;
+    rejected.results.push_back(result);
+    return rejected;
+  };
+  if (!session_ || envelope.observed.battle != session_->state.stamp.battle) {
+    return fail_unaccepted(CommandError::WrongBattle, 0, 0);
+  }
+  auto& s = *session_;
+  auto seat_it = s.seats.find(authenticatedPlayer);
+  if (authenticatedPlayer != envelope.claimedPlayer || seat_it == s.seats.end()) {
+    return fail_unaccepted(CommandError::WrongPlayer, 0, s.state.stamp.version);
+  }
+  auto& seat = seat_it->second;
+  const auto cached = seat.receipts.find(envelope.id);
+  if (cached != seat.receipts.end()) {
+    if (!SameEnvelope(cached->second.original, envelope)) {
+      return fail_unaccepted(CommandError::CommandIdConflict, seat.next, s.state.stamp.version);
+    }
+    update.results.push_back(cached->second.latest);
+    return update;
+  }
+  if (envelope.clientSequence != seat.next) {
+    return fail_unaccepted(envelope.clientSequence > seat.next ? CommandError::SequenceGap
+        : CommandError::StaleSequence, seat.next, s.state.stamp.version);
+  }
+  if (seat.next == std::numeric_limits<ClientSequence>::max() ||
+      s.order == std::numeric_limits<HostOrder>::max()) {
+    s.Stop(BattleStopReason::InternalFault, update);
+    return update;
+  }
+  // 已受理：先记录顺序和原信封，后续任何游戏规则拒绝都占用本次序号。
+  auto result = s.Result(authenticatedPlayer, envelope, seat.next + 1);
+  result.order = s.order + 1;
+  auto& receipt = seat.receipts.emplace(envelope.id, Session::Receipt{envelope, result}).first->second;
+  ++seat.next;
+  ++s.order;
+  DispatchResult dispatched;
+  bool resumed = false;
+  try {
+    const auto pending = s.executor.pendingChoice();
+    const auto* choose_cards = std::get_if<ChooseCardsCommand>(&envelope.command);
+    const auto* choose_target = std::get_if<ChooseTargetCommand>(&envelope.command);
+    const bool choice = choose_cards || choose_target;
+    if (s.Closed()) {
+      dispatched = Reject(CommandError::BattleClosed);
+    } else if (envelope.observed.round != s.state.stamp.round) {
+      dispatched = Reject(CommandError::WrongRound);
+    } else if (envelope.observed.version > s.state.stamp.version) {
+      dispatched = Reject(CommandError::FutureVersion);
+    } else if (pending && !choice) {
+      dispatched = Reject(CommandError::WaitingForChoice);
+    } else if (choice) {
+      if (!pending || !s.waiting) {
+        dispatched = Reject(CommandError::InvalidChoice);
+      } else {
+        std::vector<ChoiceOption> values;
+        ChoiceRequestId request{};
+        if (choose_cards) {
+          request = choose_cards->request;
+          for (const auto id : choose_cards->cards) values.emplace_back(id);
+        } else {
+          request = choose_target->request;
+          for (const auto id : choose_target->targets) values.emplace_back(id);
+        }
+        // 即使空选项，也必须使用与选择域匹配的命令类型。
+        if (IsCardChoiceDomain(pending->rule.domain) != (choose_cards != nullptr)) {
+          dispatched = Reject(CommandError::InvalidChoice);
+        } else {
+          const auto reply = s.turns.ResumePlay(s.state.stamp.battle, request,
+                                               authenticatedPlayer, values);
+          if (reply.reply == ChoiceReplyResult::InternalFault) {
+            dispatched = Fault();
+          } else if (reply.reply != ChoiceReplyResult::Accepted) {
+            dispatched = Reject(CommandError::InvalidChoice);
+          } else {
+            resumed = true;
+            dispatched = reply.play ? MapPlay(*reply.play) : Fault();
+            if (dispatched.state == CommandState::Rejected) dispatched = Fault();
+          }
+        }
+      }
+    } else if (const auto* play = std::get_if<PlayCardCommand>(&envelope.command)) {
+      dispatched = MapPlay(s.turns.TryPlay(authenticatedPlayer, play->card, play->targets));
+    } else if (std::holds_alternative<EndTurnCommand>(envelope.command)) {
+      dispatched = MapTurn(s.turns.EndTurn(authenticatedPlayer));
+    } else {
+      dispatched = MapTurn(s.turns.CancelEndTurn(authenticatedPlayer));
+    }
+    if (!dispatched.fault && dispatched.state != CommandState::Rejected) {
+      if (!s.FinalizeVictory()) dispatched = Fault();
+      else update.frame = s.Publish();
+    }
+  } catch (const std::exception&) {
+    dispatched = Fault();
+  }
+  result.state = dispatched.state;
+  result.error = dispatched.error;
+  if (dispatched.fault) {
+    s.Stop(BattleStopReason::InternalFault, update);
+  } else if (resumed) {
+    // 回应本身已消费；原始出牌可能等待第二次输入。
+    s.RefreshWaitingReceipt(dispatched.state, update);
+    result.state = CommandState::Resolved;
+  } else if (dispatched.state == CommandState::WaitingForInput) {
+    s.waiting = result.key;
+  }
+  result.version = s.state.stamp.version;
+  if (result.state == CommandState::WaitingForInput) {
+    const auto pending = s.executor.pendingChoice();
+    if (pending) result.pendingChoice = pending->request;
+  }
+  receipt.latest = result;
+  update.results.insert(update.results.begin(), result);
+  return update;
+}
+
+/***************************************************************************
+  函数名称：BattleSystem::snapshot
+  功    能：读取最近发布的快照。
+  输入参数：无。
+  返 回 值：快照副本。
+  说    明：开场失败或尚无帧时抛出，调用者不能猜测空快照。
+ ***************************************************************************/
+BattleSnapshot BattleSystem::snapshot() const {
+  if (!session_ || !session_->published) throw std::logic_error("No published battle");
+  return *session_->published;
+}
+
+/***************************************************************************
+  函数名称：BattleSystem::abort
+  功    能：停止匹配的活跃战斗。
+  输入参数：battle、reason。
+  返 回 值：停止更新及可能中断的命令回执。
+  说    明：不能中止另一场或已结束的战斗。
+ ***************************************************************************/
+BattleUpdate BattleSystem::abort(BattleId battle, BattleStopReason reason) {
+  BattleUpdate update;
+  if (session_ && session_->state.stamp.battle == battle && !session_->Closed()) {
+    session_->Stop(reason, update);
+  }
+  return update;
+}
+}  // namespace cts::battle

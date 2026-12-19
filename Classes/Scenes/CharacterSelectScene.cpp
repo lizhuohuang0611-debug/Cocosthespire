@@ -1,0 +1,711 @@
+#include "Common/Constants.h"
+
+#include <algorithm>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "Common/GameSession.h"
+#include "Common/SceneRouter.h"
+#include "Common/UiRandom.h"
+#include "Content/Characters.h"
+#include "Content/Relics/AncientRelics.h"
+#include "Scenes/Scenes.h"
+#include "UI/CardView.h"
+#include "UI/Theme.h"
+#include "UI/Toast.h"
+
+USING_NS_CC;
+
+namespace cocosthespire {
+namespace {
+
+constexpr float kPanelWidth = 380.0f;
+constexpr float kPanelHeight = 460.0f;
+constexpr unsigned kRunSeed = 20261206u;
+
+CardViewData ToCardViewData(const CardData& card)
+{
+    CardViewData data;
+    data.name = card.name;
+    data.description = card.description;
+    data.cost = card.cost;
+    data.type = card.type;
+    data.rarity = card.rarity;
+    data.target = card.target;
+    data.upgraded = card.upgraded;
+    data.damage = card.damage;
+    data.playable = true;
+    return data;
+}
+
+std::string BuildDeckSummary(const std::vector<CardData>& deck)
+{
+    std::vector<std::pair<std::string, int>> counts;
+    for (const auto& card : deck)
+    {
+        bool found = false;
+        for (auto& entry : counts)
+        {
+            if (entry.first == card.name)
+            {
+                ++entry.second;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+        {
+            counts.emplace_back(card.name, 1);
+        }
+    }
+    std::string summary = "初始牌组（" + std::to_string(deck.size()) + " 张）\n";
+    for (size_t i = 0; i < counts.size(); ++i)
+    {
+        summary += counts[i].first + " ×" + std::to_string(counts[i].second);
+        summary += (i % 2 == 1) ? "\n" : "   ";
+    }
+    return summary;
+}
+
+class CharacterPanel : public Node
+{
+public:
+    static CharacterPanel* Create(const CharacterData& data, const std::function<void()>& on_select)
+    {
+        auto* panel = new (std::nothrow) CharacterPanel();
+        if (panel != nullptr && panel->Init(data, on_select))
+        {
+            panel->autorelease();
+            return panel;
+        }
+        CC_SAFE_DELETE(panel);
+        return nullptr;
+    }
+
+    void SetSelected(bool selected)
+    {
+        selected_ = selected;
+        Redraw();
+    }
+
+    const CharacterData& data() const
+    {
+        return data_;
+    }
+
+private:
+    bool Init(const CharacterData& data, const std::function<void()>& on_select)
+    {
+        if (!Node::init())
+        {
+            return false;
+        }
+        data_ = data;
+        on_select_ = on_select;
+        setContentSize(Size(kPanelWidth, kPanelHeight));
+
+        background_ = DrawNode::create();
+        addChild(background_, -1);
+
+        auto* portrait = DrawNode::create();
+        portrait->drawSolidCircle(Vec2(0, 128), 58.0f, 0, 40,
+                                  theme::ToColor4F(theme::CardColor(CardType::kPower), 0.85f));
+        portrait->drawCircle(Vec2(0, 128), 58.0f, 0, 40, false,
+                             theme::ToColor4F(theme::kGold, 0.55f));
+        portrait->drawSolidCircle(Vec2(0, 150), 22.0f, 0, 24,
+                                  theme::ToColor4F(Color3B(226, 232, 245), 0.85f));
+        portrait->drawSolidCircle(Vec2(0, 96), 34.0f, 0, 28,
+                                  theme::ToColor4F(Color3B(226, 232, 245), 0.7f));
+        addChild(portrait);
+
+        auto* name = theme::MakeLabel(data.name, 28.0f);
+        name->setPosition(0, 44);
+        addChild(name);
+
+        auto* title = theme::MakeLabel(data.title, 14.0f, theme::kTextDim);
+        title->setPosition(0, 16);
+        addChild(title);
+
+        auto* hp = theme::MakeLabel("生命上限 " + std::to_string(data.max_hp), 17.0f, theme::kHp);
+        hp->setPosition(0, -12);
+        addChild(hp);
+
+        auto* relic = theme::MakeLabel("初始遗物：" + data.starting_relic, 14.0f, theme::kGold);
+        relic->setPosition(0, -40);
+        addChild(relic);
+
+        auto* mechanic =
+            theme::MakeWrappedLabel(data.mechanic, 13.0f, 310.0f, Color3B(178, 184, 200));
+        mechanic->setPosition(0, -60);
+        addChild(mechanic);
+
+        auto* deck = theme::MakeWrappedLabel(BuildDeckSummary(data.starting_deck), 13.0f, 310.0f,
+                                             theme::kTextDim);
+        deck->setPosition(0, -140);
+        addChild(deck);
+
+        auto* listener = EventListenerTouchOneByOne::create();
+        listener->setSwallowTouches(true);
+        listener->onTouchBegan = [this](Touch* touch, Event*) {
+            return local_rect_.containsPoint(convertToNodeSpace(touch->getLocation()));
+        };
+        listener->onTouchEnded = [this](Touch* touch, Event*) {
+            if (local_rect_.containsPoint(convertToNodeSpace(touch->getLocation())) && on_select_)
+            {
+                on_select_();
+            }
+        };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, this);
+
+        Redraw();
+        return true;
+    }
+
+    void Redraw()
+    {
+        background_->clear();
+        const Rect rect(-kPanelWidth * 0.5f, -kPanelHeight * 0.5f, kPanelWidth, kPanelHeight);
+        theme::DrawPanel(background_, rect, 14.0f,
+                         theme::ToColor4F(selected_ ? Color3B(34, 39, 54) : Color3B(26, 29, 40)),
+                         theme::ToColor4F(selected_ ? theme::kGold : Color3B(64, 70, 92)));
+        if (selected_)
+        {
+            Rect inner(rect.origin.x + 6, rect.origin.y + 6, rect.size.width - 12,
+                       rect.size.height - 12);
+            theme::StrokeRoundRect(background_, inner, 10.0f, theme::ToColor4F(theme::kGold, 0.35f),
+                                   1.0f);
+        }
+    }
+
+    CharacterData data_;
+    std::function<void()> on_select_;
+    DrawNode* background_ = nullptr;
+    Rect local_rect_ = Rect(-kPanelWidth * 0.5f, -kPanelHeight * 0.5f, kPanelWidth, kPanelHeight);
+    bool selected_ = false;
+};
+
+class CharacterSelectLayer : public Layer
+{
+public:
+    static CharacterSelectLayer* Create()
+    {
+        auto* layer = new (std::nothrow) CharacterSelectLayer();
+        if (layer != nullptr && layer->init())
+        {
+            layer->autorelease();
+            return layer;
+        }
+        CC_SAFE_DELETE(layer);
+        return nullptr;
+    }
+
+    bool init() override
+    {
+        if (!Layer::init())
+        {
+            return false;
+        }
+        theme::AddBackground(this);
+
+        auto* title = theme::MakeLabel("选择你的角色", 36.0f);
+        title->setPosition(kDesignWidth * 0.5f, 636.0f);
+        addChild(title);
+
+        auto* hint =
+            theme::MakeLabel("三名角色拥有不同的初始牌组与专属机制，策略差异明显。", 15.0f,
+                             theme::kTextDim);
+        hint->setPosition(kDesignWidth * 0.5f, 600.0f);
+        addChild(hint);
+
+        auto* back =
+            FlatButton::Create("← 返回", Size(120, 44), []() { SceneRouter::GoToMainMenu(); });
+        back->setPosition(90.0f, 660.0f);
+        addChild(back);
+
+        const auto& heroes = cts::content::Characters();
+        for (size_t i = 0; i < heroes.size(); ++i)
+        {
+            const CharacterData data =
+                GameSession::BuildCharacterData(static_cast<std::uint32_t>(heroes[i].id));
+            auto* panel = CharacterPanel::Create(data, [this, i]() { Select(i); });
+            panel->setPosition(kDesignWidth * 0.5f +
+                                   (static_cast<float>(i) - 1.0f) * 400.0f,
+                               350.0f);
+            addChild(panel);
+            panels_.push_back(panel);
+        }
+
+        start_button_ = FlatButton::Create("开始冒险", Size(300, 60), [this]() { StartRun(); });
+        start_button_->SetAccent(true);
+        start_button_->SetEnabled(false);
+        start_button_->SetOnDisabledClick([this]() { Toast::Show(this, "请先选择一名角色"); });
+        start_button_->setPosition(kDesignWidth * 0.5f, 78.0f);
+        addChild(start_button_);
+        return true;
+    }
+
+private:
+    void Select(size_t index)
+    {
+        selected_ = index;
+        for (size_t i = 0; i < panels_.size(); ++i)
+        {
+            panels_[i]->SetSelected(i == index);
+        }
+        start_button_->SetEnabled(true);
+    }
+
+    void StartRun()
+    {
+        if (selected_ >= panels_.size())
+        {
+            return;
+        }
+        selected_character_ = panels_[selected_]->data();
+        random_ = std::make_unique<UiRandom>(kRunSeed);
+        const auto* hero = cts::content::FindCharacterInfo(
+            static_cast<cts::battle::CharacterDefinitionId>(selected_character_.definition_id));
+        if (hero == nullptr)
+        {
+            Toast::Show(this, "角色资料不可用");
+            return;
+        }
+        ancient_offer_ = cts::content::AncientOffer::DrawPlayable(hero->pool, false, *random_);
+        if (!ancient_offer_)
+        {
+            // 先古抽取失败不阻断开局：由 B 的默认开局资源直接开始。
+            GameSession::Get().StartNewRun(selected_character_, kRunSeed, std::nullopt);
+            if (GameSession::Get().HasRun())
+            {
+                SceneRouter::GoToMap();
+            }
+            else
+            {
+                Toast::Show(this, "冒险初始化失败");
+            }
+            return;
+        }
+        ShowAncientModal();
+    }
+
+    void DeferRemove(Node* node)
+    {
+        if (node == nullptr)
+        {
+            return;
+        }
+        node->retain();
+        node->runAction(Sequence::create(
+            DelayTime::create(0.0f),
+            CallFunc::create([node]() {
+                node->removeFromParent();
+                node->release();
+            }),
+            nullptr));
+    }
+
+    void CloseAncientModal()
+    {
+        if (ancient_modal_ != nullptr)
+        {
+            DeferRemove(ancient_modal_);
+            ancient_modal_ = nullptr;
+        }
+    }
+
+    Node* CreateModal(const std::string& title, float width, float height,
+                      const std::string& hint)
+    {
+        CloseAncientModal();
+        auto* modal = Node::create();
+        modal->setLocalZOrder(100);
+        addChild(modal);
+        ancient_modal_ = modal;
+
+        auto* veil = DrawNode::create();
+        veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.6f));
+        modal->addChild(veil);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [](Touch*, Event*) { return true; };
+        veil->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+        const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
+                        kDesignHeight * 0.5f - height * 0.5f, width, height);
+        auto* panel = DrawNode::create();
+        theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+                         theme::ToColor4F(theme::kGold, 0.6f));
+        modal->addChild(panel);
+
+        auto* title_label = theme::MakeLabel(title, 24.0f);
+        title_label->setPosition(rect.getMidX(), rect.getMaxY() - 40.0f);
+        modal->addChild(title_label);
+        if (!hint.empty())
+        {
+            auto* hint_label =
+                theme::MakeWrappedLabel(hint, 13.0f, width - 60.0f, theme::kTextDim);
+            hint_label->setAnchorPoint(Vec2(0.5f, 1.0f));
+            hint_label->setPosition(rect.getMidX(), rect.getMaxY() - 64.0f);
+            modal->addChild(hint_label);
+        }
+        return modal;
+    }
+
+    void ShowAncientModal()
+    {
+        if (!ancient_offer_.has_value())
+        {
+            return;
+        }
+        pending_ancient_ = -1;
+        selected_starters_.clear();
+        selected_picks_.clear();
+
+        const float width = 680.0f;
+        const float height = 500.0f;
+        auto* modal = CreateModal("选择一件先古遗物（三选一）", width, height,
+                                  "需要删牌或变化的遗物会继续让你选择具体卡牌。");
+        const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
+                        kDesignHeight * 0.5f - height * 0.5f, width, height);
+
+        const auto& preview = ancient_offer_->preview();
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto& candidate = preview.candidates[static_cast<std::size_t>(i)];
+            const float y = rect.getMaxY() - 136.0f - i * 98.0f;
+            auto* button =
+                FlatButton::Create(std::string(candidate.name), Size(520, 48),
+                                   [this, i]() { BeginAncientChoice(i); });
+            button->SetAccent(i == 0);
+            button->setPosition(rect.getMidX(), y);
+            modal->addChild(button);
+
+            auto* effect = theme::MakeWrappedLabel(std::string(candidate.effect), 13.0f,
+                                                   width - 80.0f, theme::kTextDim);
+            effect->setPosition(rect.getMidX(), y - 32.0f);
+            modal->addChild(effect);
+        }
+
+        auto* tip = theme::MakeLabel("点击选择后继续下一步", 13.0f, theme::kTextDim);
+        tip->setPosition(rect.getMidX(), rect.origin.y + 28.0f);
+        modal->addChild(tip);
+    }
+
+    void BeginAncientChoice(int index)
+    {
+        if (!ancient_offer_ || index < 0 || index >= 3)
+        {
+            return;
+        }
+        pending_ancient_ = index;
+        selected_starters_.clear();
+        selected_picks_.clear();
+        const auto& candidate =
+            ancient_offer_->preview().candidates[static_cast<std::size_t>(index)];
+        if (candidate.starterCount > 0)
+        {
+            ShowStarterSelection();
+            return;
+        }
+        ContinueAfterStarters();
+    }
+
+    void ContinueAfterStarters()
+    {
+        if (!ancient_offer_ || pending_ancient_ < 0)
+        {
+            return;
+        }
+        const auto& preview = ancient_offer_->preview();
+        if (pending_ancient_ == 0 && !preview.groups.empty())
+        {
+            selected_picks_.assign(preview.groups.size(), std::nullopt);
+            ShowPickGroup(0);
+            return;
+        }
+        ConfirmAncient();
+    }
+
+    void ShowStarterSelection()
+    {
+        if (!ancient_offer_ || pending_ancient_ < 0)
+        {
+            return;
+        }
+        const auto& candidate =
+            ancient_offer_->preview().candidates[static_cast<std::size_t>(pending_ancient_)];
+        const int required = static_cast<int>(candidate.starterCount);
+        const auto& deck = selected_character_.starting_deck;
+
+        std::string title = "选择初始牌";
+        std::string hint = "已选 " + std::to_string(selected_starters_.size()) + " / " +
+                           std::to_string(required) + " 张";
+        if (candidate.id == cts::content::ancient::B05)
+        {
+            if (selected_starters_.empty())
+            {
+                title = "修订稿：选择要删除的牌";
+                hint = "先选择一张要删除的初始牌。";
+            }
+            else if (selected_starters_.size() == 1)
+            {
+                title = "修订稿：选择要变化的牌";
+                hint = "再选择一张要变化的牌，不能与删除的牌相同。";
+            }
+            else
+            {
+                title = "确认修订稿";
+                hint = "删除：" + deck[selected_starters_[0]].name +
+                       "；变化：" + deck[selected_starters_[1]].name;
+            }
+        }
+
+        const float width = 800.0f;
+        const float height = 640.0f;
+        auto* modal = CreateModal(title, width, height, hint);
+        const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
+                        kDesignHeight * 0.5f - height * 0.5f, width, height);
+
+        for (int i = 0; i < static_cast<int>(deck.size()); ++i)
+        {
+            if (candidate.id == cts::content::ancient::B05 &&
+                selected_starters_.size() == 1 && selected_starters_[0] == static_cast<std::size_t>(i))
+            {
+                continue;
+            }
+            const bool selected =
+                std::find(selected_starters_.begin(), selected_starters_.end(),
+                          static_cast<std::size_t>(i)) != selected_starters_.end();
+            const int row = i / 2;
+            const int column = i % 2;
+            auto* button = FlatButton::Create(
+                deck[static_cast<std::size_t>(i)].name +
+                    (deck[static_cast<std::size_t>(i)].upgraded ? "+" : ""),
+                Size(330, 48), [this, i]() { OnStarterClicked(i); });
+            button->SetAccent(selected);
+            button->setPosition(rect.getMidX() + (column == 0 ? -180.0f : 180.0f),
+                                rect.getMaxY() - 116.0f - row * 58.0f);
+            modal->addChild(button);
+        }
+
+        auto* confirm = FlatButton::Create("确认", Size(200, 50), [this]() { ContinueAfterStarters(); });
+        confirm->SetAccent(true);
+        confirm->SetEnabled(static_cast<int>(selected_starters_.size()) == required);
+        confirm->setPosition(rect.getMidX() - 140.0f, rect.origin.y + 60.0f);
+        modal->addChild(confirm);
+
+        auto* back =
+            FlatButton::Create("返回", Size(200, 50), [this]() { ShowAncientModal(); });
+        back->setPosition(rect.getMidX() + 140.0f, rect.origin.y + 60.0f);
+        modal->addChild(back);
+    }
+
+    void OnStarterClicked(int index)
+    {
+        if (!ancient_offer_ || pending_ancient_ < 0)
+        {
+            return;
+        }
+        const auto& candidate =
+            ancient_offer_->preview().candidates[static_cast<std::size_t>(pending_ancient_)];
+        if (candidate.id == cts::content::ancient::B05)
+        {
+            if (selected_starters_.empty())
+            {
+                selected_starters_.push_back(static_cast<std::size_t>(index));
+                ShowStarterSelection();
+            }
+            else if (selected_starters_.size() == 1 &&
+                     selected_starters_[0] != static_cast<std::size_t>(index))
+            {
+                selected_starters_.push_back(static_cast<std::size_t>(index));
+                ShowStarterSelection();
+            }
+            return;
+        }
+
+        const auto it = std::find(selected_starters_.begin(), selected_starters_.end(),
+                                  static_cast<std::size_t>(index));
+        if (it != selected_starters_.end())
+        {
+            selected_starters_.erase(it);
+        }
+        else if (selected_starters_.size() < candidate.starterCount)
+        {
+            selected_starters_.push_back(static_cast<std::size_t>(index));
+        }
+        ShowStarterSelection();
+    }
+
+    void ShowPickGroup(int group_index)
+    {
+        if (!ancient_offer_)
+        {
+            return;
+        }
+        const auto& preview = ancient_offer_->preview();
+        if (group_index < 0 || group_index >= static_cast<int>(preview.groups.size()))
+        {
+            ConfirmAncient();
+            return;
+        }
+        const auto& group = preview.groups[static_cast<std::size_t>(group_index)];
+        const bool can_skip = preview.candidates[0].id != cts::content::ancient::A03;
+
+        const float width = 820.0f;
+        const float height = 520.0f;
+        auto* modal = CreateModal(
+            "选择一张牌（第 " + std::to_string(group_index + 1) + " 组）", width, height,
+            can_skip ? "选择后加入牌组，也可以跳过这一组。" : "无字书必须选择一张无色牌。");
+        const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
+                        kDesignHeight * 0.5f - height * 0.5f, width, height);
+
+        for (int i = 0; i < 3; ++i)
+        {
+            const CardData card = GameSession::BuildCardData(
+                group[static_cast<std::size_t>(i)]);
+            auto* card_view = CardView::Create(ToCardViewData(card));
+            card_view->setScale(1.3f);
+            card_view->setPosition(kDesignWidth * 0.5f + (i - 1) * 230.0f, 330.0f);
+            modal->addChild(card_view, 5);
+
+            auto* listener = EventListenerTouchOneByOne::create();
+            listener->setSwallowTouches(true);
+            listener->onTouchBegan = [card_view](Touch* touch, Event*) {
+                return Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+                    .containsPoint(card_view->convertToNodeSpace(touch->getLocation()));
+            };
+            listener->onTouchEnded = [this, card_view, group_index, i](Touch* touch, Event*) {
+                if (Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+                        .containsPoint(card_view->convertToNodeSpace(touch->getLocation())))
+                {
+                    OnPickClicked(group_index, i);
+                }
+            };
+            card_view->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener,
+                                                                                   card_view);
+        }
+
+        auto* back =
+            FlatButton::Create("返回", Size(200, 48), [this]() { ShowAncientModal(); });
+        back->setPosition(rect.getMidX() - (can_skip ? 140.0f : 0.0f), rect.origin.y + 50.0f);
+        modal->addChild(back);
+        if (can_skip)
+        {
+            auto* skip = FlatButton::Create("跳过这组", Size(200, 48), [this, group_index]() {
+                SkipPickGroup(group_index);
+            });
+            skip->setPosition(rect.getMidX() + 140.0f, rect.origin.y + 50.0f);
+            modal->addChild(skip);
+        }
+    }
+
+    void OnPickClicked(int group_index, int card_index)
+    {
+        if (!ancient_offer_ || group_index < 0 ||
+            group_index >= static_cast<int>(selected_picks_.size()))
+        {
+            return;
+        }
+        selected_picks_[static_cast<std::size_t>(group_index)] =
+            static_cast<std::size_t>(card_index);
+        AdvancePickGroup(group_index);
+    }
+
+    void SkipPickGroup(int group_index)
+    {
+        if (!ancient_offer_ || group_index < 0 ||
+            group_index >= static_cast<int>(selected_picks_.size()))
+        {
+            return;
+        }
+        selected_picks_[static_cast<std::size_t>(group_index)] = std::nullopt;
+        AdvancePickGroup(group_index);
+    }
+
+    void AdvancePickGroup(int group_index)
+    {
+        if (!ancient_offer_)
+        {
+            return;
+        }
+        const auto& preview = ancient_offer_->preview();
+        if (group_index + 1 < static_cast<int>(preview.groups.size()))
+        {
+            ShowPickGroup(group_index + 1);
+            return;
+        }
+        ConfirmAncient();
+    }
+
+    void ConfirmAncient()
+    {
+        if (!ancient_offer_ || pending_ancient_ < 0 || pending_ancient_ >= 3)
+        {
+            return;
+        }
+        const auto& preview = ancient_offer_->preview();
+        const auto& candidate =
+            preview.candidates[static_cast<std::size_t>(pending_ancient_)];
+        cts::content::AncientChoice choice;
+        choice.id = candidate.id;
+        choice.starters = selected_starters_;
+        choice.picks = selected_picks_;
+        const auto* hero = cts::content::FindCharacterInfo(
+            static_cast<cts::battle::CharacterDefinitionId>(selected_character_.definition_id));
+        if (hero == nullptr || !hero->definition)
+        {
+            Toast::Show(this, "角色资料不可用");
+            return;
+        }
+        auto result = ancient_offer_->Confirm(choice, hero->definition->baseMaxHp,
+                                              hero->definition->baseMaxHp, *random_);
+        if (!result)
+        {
+            Toast::Show(this, "这件先古遗物无法确认，请重新选择");
+            ShowAncientModal();
+            return;
+        }
+        GameSession::Get().StartNewRun(selected_character_, kRunSeed, std::move(*result));
+        if (!GameSession::Get().HasRun())
+        {
+            // 先古组合若因资源越界被正式规则拒绝，退回该角色的默认正式开局。
+            GameSession::Get().StartNewRun(selected_character_, kRunSeed, std::nullopt);
+        }
+        if (GameSession::Get().HasRun())
+        {
+            SceneRouter::GoToMap();
+        }
+        else
+        {
+            Toast::Show(this, "冒险初始化失败");
+        }
+    }
+
+    std::vector<CharacterPanel*> panels_;
+    FlatButton* start_button_ = nullptr;
+    size_t selected_ = 999;
+    CharacterData selected_character_;
+    std::unique_ptr<UiRandom> random_;
+    std::optional<cts::content::AncientOffer> ancient_offer_;
+    Node* ancient_modal_ = nullptr;
+    int pending_ancient_ = -1;
+    std::vector<std::size_t> selected_starters_;
+    std::vector<std::optional<std::size_t>> selected_picks_;
+};
+
+} // namespace
+
+Scene* CreateCharacterSelectScene()
+{
+    auto* scene = Scene::create();
+    if (auto* layer = CharacterSelectLayer::Create())
+    {
+        scene->addChild(layer);
+    }
+    return scene;
+}
+
+} // namespace cocosthespire

@@ -82,3 +82,67 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/TurnManager.h
     ../Battle/Systems/TurnManager.cpp
 )
+
+# CTS_P4_CORE：P4 状态与触发。
+target_sources(cts_core PRIVATE
+    Contracts/StatusIds.h
+    ../Model/StatusEffect.h
+    ../Battle/Systems/StatusSystem.h
+    ../Battle/Systems/StatusSystem.cpp
+    ../Battle/Actions/StatusActions.h
+    ../Battle/Actions/StatusActions.cpp
+    ../Battle/Systems/HookSystem.h
+    ../Battle/Systems/HookSystem.cpp
+)
+
+# CTS_P48_CORE：P4.8 内容装配与敌人计划。
+target_sources(cts_core PRIVATE
+    Contracts/ContentProvider.h
+    ../Battle/Systems/ContentAssembly.h
+    ../Battle/Systems/ContentAssembly.cpp
+    ../Battle/Systems/EnemyPlanning.h
+    ../Battle/Systems/EnemyPlanning.cpp
+)
+
+# CTS_P48B_CORE：运行时内容规则。
+target_sources(cts_core PRIVATE
+    ../Battle/Systems/RuntimeEffectSystem.h
+    ../Battle/Systems/RuntimeEffectSystem.cpp
+)
+
+# CTS_P48C1_CORE：选择请求规则与测试。
+target_sources(cts_core PRIVATE
+    ../Battle/Systems/ChoiceSystem.h
+    ../Battle/Systems/ChoiceSystem.cpp
+)
+
+# P4.8C2：选牌等待及移动行为。
+target_sources(cts_core PRIVATE
+    ../Battle/Actions/ChoiceActions.h
+    ../Battle/Actions/ChoiceActions.cpp
+)
+
+# P5A：公开战斗协议及房主入口。
+target_sources(cts_core PRIVATE
+    Contracts/BattleProtocol.h
+    Contracts/BattleSystem.h
+    ../Battle/Systems/BattleSystem.cpp
+)
+
+# P5B：真实事件收集和本地客户端。
+target_sources(cts_core PRIVATE
+    ../Battle/Systems/BattleEventDispatcher.h
+    ../Battle/Systems/BattleEventDispatcher.cpp
+    Contracts/LocalBattleClient.h
+    ../Battle/Systems/LocalBattleClient.cpp
+    Contracts/GameState.h
+    ../Model/GameState.cpp
+)
+
+# P6：基础资源、状态移除与常规抽牌修正。
+target_sources(cts_core PRIVATE
+    ../Battle/Actions/ResourceActions.h
+    ../Battle/Actions/ResourceActions.cpp
+    ../Battle/Actions/GroupEffectAction.h
+    ../Battle/Actions/GroupEffectAction.cpp
+)

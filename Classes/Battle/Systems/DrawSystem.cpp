@@ -108,6 +108,9 @@ void DrawSystem::SeedShuffleRandom(PlayerState& player,
                      static_cast<std::uint32_t>(battle_seed >> 32), seat,
                      std::uint32_t{0x44524157}};
   player.shuffleRandom.seed(seed);
+  std::seed_seq effect_seed{static_cast<std::uint32_t>(battle_seed),
+      static_cast<std::uint32_t>(battle_seed >> 32), seat, std::uint32_t{0x45464658}};
+  player.effectRandom.seed(effect_seed);
 }
 
 /***************************************************************************
@@ -181,7 +184,20 @@ ShuffleResult DrawSystem::Reshuffle(BattleState& state, PlayerId player) {
   // 不逐张移牌，因此不会因前几张合法、后一张非法而留下半套洗牌。
   owner->piles.draw.swap(owner->piles.discard);
   Shuffle(owner->piles.draw, owner->shuffleRandom);
+  state.events.Record(PileReshuffledEvent{player,
+      static_cast<std::uint32_t>(owner->piles.draw.size())});
   return ShuffleResult::Shuffled;
+}
+
+/***************************************************************************
+  函数名称：DrawSystem::ShuffleInitialDeck
+  功    能：复用同一确定性洗牌算法排列初始抽牌堆。
+  输入参数：player：已播种且已建堆的玩家。
+  返 回 值：无。
+  说    明：不通过普通抽牌需求触发，不改变其他牌区。
+ ***************************************************************************/
+void DrawSystem::ShuffleInitialDeck(PlayerState& player) {
+  Shuffle(player.piles.draw, player.shuffleRandom);
 }
 
 }  // namespace cts::battle

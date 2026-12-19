@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "Model/BattleState.h"
+#include "Battle/Systems/StatusSystem.h"
 
 namespace cts::battle {
 namespace {
@@ -56,19 +57,89 @@ bool BattleLifecycle::IsClosed(const BattleState& state) {
 StepResult BattleLifecycle::AfterDamage(BattleState& state,
                                         const DamageRequest& request,
                                         const DamageResult& result) {
+  if (!result.skipped) {
+    state.events.Record(DamageAppliedEvent{request.source, request.target,
+        request.kind, result.block_absorbed, result.hp_lost});
+  }
+  if (!result.skipped) {
+    for (auto& player : state.players) {
+      if (request.source == player.entity) {
+        player.lastDamage = DamageReadResult{request.target, request.kind,
+            result.block_absorbed, result.hp_lost, result.target_died, result.target_died};
+      }
+      if (player.entity == request.target) {
+        player.roundHistory.hpLost += result.hp_lost;
+        player.battleHistory.hpLost += result.hp_lost;
+        if (request.kind == DamageKind::Attack && request.source && state.findEnemy(*request.source)) {
+          player.roundHistory.enemyAttackHpLost += result.hp_lost;
+          player.battleHistory.enemyAttackHpLost += result.hp_lost;
+        }
+      }
+    }
+  } else if (request.source) {
+    // 明确无本段有效伤害，不能让后续规则误读前一段。
+    for (auto& player : state.players) if (player.entity == *request.source) player.lastDamage.reset();
+  }
+  // 完全格挡、中毒、付血不清除专注；仅实际敌方攻击失血。
+  if (result.hp_lost > 0 && request.kind == DamageKind::Attack &&
+      request.source && state.findEnemy(*request.source)) {
+    for (auto& player : state.players) {
+      if (player.entity != request.target) continue;
+      if (player.isAlive() && StatusSystem::Remove(state, player.entity,
+              kFocusStatus, std::nullopt) == StatusResult::Fault) {
+        return ActionFault{ActionFaultCode::StateInvariant};
+      }
+      break;
+    }
+  }
   if (!result.target_died) {
     return StepCompleted{};
   }
 
+  // 第一条生命归零时先分流，不能登记死亡、击杀奖励或胜利。
+  for (auto& enemy : state.enemies) {
+    if (enemy.entity != request.target || enemy.phase != 1 || !enemy.secondPhaseHp) continue;
+    if (*enemy.secondPhaseHp <= 0 || enemy.hp != 0) return ActionFault{ActionFaultCode::StateInvariant};
+    for (auto& player : state.players) {
+      if (request.source == player.entity && player.lastDamage) player.lastDamage->killed = false;
+    }
+    enemy.phase = 2;
+    enemy.hp = enemy.maxHp = *enemy.secondPhaseHp;
+    enemy.block = 0;
+    enemy.phaseOpeningPending = true;
+    // 先恢复 HP，再用统一状态移除接口记录临时属性消失。永久力量及其他状态保留。
+    if (StatusSystem::Remove(state, enemy.entity, kTemporaryStrengthStatus, std::nullopt) == StatusResult::Fault ||
+        StatusSystem::Remove(state, enemy.entity, kTemporaryDexterityStatus, std::nullopt) == StatusResult::Fault) {
+      return ActionFault{ActionFaultCode::StateInvariant};
+    }
+    enemy.intent.reset();
+    enemy.plannedMove.reset();
+    state.events.Record(EnemyPhaseChangedEvent{enemy.entity, enemy.phase, enemy.hp, enemy.maxHp});
+    return StepCompleted{};
+  }
   // 玩家死亡和敌人死亡都由 HP 表示；只有玩家需要清理自己的牌区。
   bool actor_died = false;
   for (auto& player : state.players) {
     if (player.entity == request.target) {
+      const bool was_ready = player.ready;
       ClearDeadPlayer(state, player);
+      state.events.Record(PlayerDiedEvent{player.player});
+      if (!was_ready) state.events.Record(ReadyChangedEvent{player.player, true});
       actor_died = request.kind == DamageKind::HpCost &&
                    request.source == request.target;
       break;
     }
+  }
+
+  for (auto& enemy : state.enemies) {
+    if (enemy.entity != request.target) continue;
+    state.events.Record(EnemyDiedEvent{enemy.entity});
+    if (enemy.intent) {
+      enemy.intent.reset();
+      state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
+    }
+    enemy.plannedMove.reset();
+    break;
   }
 
   // 初始化应保证至少一名玩家与一名敌人；空容器不能被当成全灭。
@@ -77,12 +148,15 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
       std::none_of(state.players.begin(), state.players.end(), alive)) {
     state.phase = BattlePhase::Defeat;
     state.outcome = BattleOutcome::Defeat;
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+    state.events.Record(BattleEndedEvent{BattleOutcome::Defeat});
     return StepCancelChain{};
   }
   if (!state.players.empty() && !state.enemies.empty() &&
       std::any_of(state.players.begin(), state.players.end(), alive) &&
       std::none_of(state.enemies.begin(), state.enemies.end(), alive)) {
     state.phase = BattlePhase::VictorySettlement;
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
     return StepCancelChain{};
   }
 

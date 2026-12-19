@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "Model/BattleState.h"
+
 namespace cts::battle {
 
 ActionContext::ActionContext(
@@ -15,6 +17,8 @@ ActionContext::ActionContext(
     : state_(state), follow_ups_(follow_ups) {}
 
 BattleState& ActionContext::state() { return state_; }
+
+BattleEventDispatcher& ActionContext::events() { return state_.events; }
 
 void ActionContext::scheduleFollowUp(std::unique_ptr<GameAction> action) {
   if (!action) {

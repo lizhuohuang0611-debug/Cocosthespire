@@ -1,9 +1,15 @@
 ﻿#ifndef COCOSTHESPIRE_CLASSES_MODEL_PLAYER_STATE_H_
 #define COCOSTHESPIRE_CLASSES_MODEL_PLAYER_STATE_H_
 
+#include <cstdint>
+#include <optional>
 #include <random>
 #include "Common/Ids.h"
 #include "Model/CardPiles.h"
+#include <vector>
+
+#include "Model/StatusEffect.h"
+#include "Core/Contracts/ContentProvider.h"
 
 namespace cts::battle
 {
@@ -21,6 +27,11 @@ namespace cts::battle
         int block = 0;
         int energy = 0;
 
+        // 轮初清盾前值；仅作本轮规则只读输入，不保留格挡本身。
+        int blockBeforeTurn = 0;
+        // 仅从恢复基础能量至常规抽牌开始前有效，允许有符号修正。
+        std::optional<std::int64_t> normalDrawPending;
+
         // 表示玩家已请求结束当前回合。
         // 此时不代表回合结束结算已经执行。
         bool ready = false;
@@ -31,7 +42,19 @@ namespace cts::battle
         // 本玩家独立的洗牌随机引擎，只在开战时按战斗种子和席位初始化。
         // 由 DrawSystem 推进；不与队友或敌人的随机决策共享。
         std::mt19937_64 shuffleRandom{};
-    };
+        // 效果随机独立于洗牌及敌人决策，房主按席位派生。
+        std::mt19937_64 effectRandom{};
+        EffectHistory roundHistory;
+        EffectHistory previousRoundHistory;
+        EffectHistory battleHistory;
+        std::optional<CardInstanceId> resolvingCard;
+        std::int32_t paidEnergy = 0;
+        std::vector<CardInstanceId> lastDrawn;
+        std::optional<DamageReadResult> lastDamage;
+
+  // 本实体的状态记录；由 StatusSystem 统一维护。
+  std::vector<StatusEffect> statuses;
+};
 
 } // namespace cts::battle
 
