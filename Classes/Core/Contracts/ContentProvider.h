@@ -7,6 +7,7 @@
 #ifndef COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_CONTENTPROVIDER_H_
 #define COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_CONTENTPROVIDER_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -107,7 +108,17 @@ struct RelicDefinition { RelicDefinitionId id; std::vector<HookSpec> hooks; };
   功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
   说    明：仅当本地尚未定义该类型时补齐。
  ***************************************************************************/
-struct EnemyDefinition { EnemyDefinitionId id; std::int32_t maxHp; EnemyPolicyId policy; };
+/***************************************************************************
+  类型名称：EnemyDefinition
+  功    能：静态敌人定义；可选第二条生命，使用同一策略读取 phase。
+  说    明：默认无阶段；第二阶段生命必须为正，转换丢弃溢出伤害。
+ ***************************************************************************/
+struct EnemyDefinition {
+    EnemyDefinitionId id;
+    std::int32_t maxHp;
+    EnemyPolicyId policy;
+    std::optional<std::int32_t> secondPhaseHp;
+};
 
 /***************************************************************************
   类型名称：EnemyTargetPolicy
@@ -177,6 +188,8 @@ struct EnemyDecisionView {
     std::optional<EnemyIntent> previous;
     std::vector<CombatantView> players;
     std::vector<CombatantView> enemies;
+    std::uint32_t phase = 1;
+    bool phaseOpeningPending = false;
 };
 
 /***************************************************************************
@@ -184,6 +197,28 @@ struct EnemyDecisionView {
   功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
   说    明：仅当本地尚未定义该类型时补齐。
  ***************************************************************************/
+/***************************************************************************
+  类型名称：EffectHistory / DamageReadResult
+  功    能：战斗内实际已完成的资源与行为计数，以及最后一段伤害结果。
+  说    明：出牌次数含本次已付费出牌；本次付费与卡实例独立提供。
+ ***************************************************************************/
+struct EffectHistory {
+    std::uint64_t cardsPlayed = 0;
+    std::uint64_t normalDrawn = 0;
+    std::uint64_t extraDrawn = 0;
+    std::uint64_t cardsDiscarded = 0;
+    std::uint64_t cardsExhausted = 0;
+    std::uint64_t hpLost = 0;
+    std::uint64_t enemyAttackHpLost = 0;
+};
+struct DamageReadResult {
+    EntityId target{};
+    DamageKind kind = DamageKind::Attack;
+    std::int32_t blockAbsorbed = 0;
+    std::int32_t hpLost = 0;
+    bool depletedHp = false;  // 归零不等于真正击杀（可能转阶段）。
+    bool killed = false;
+};
 struct EffectReadView {
     BattleViewStamp stamp;
     BattlePhase phase;
@@ -192,6 +227,26 @@ struct EffectReadView {
     std::vector<EntityId> targets;
     std::vector<CombatantView> combatants;
     std::vector<CardView> ownHand;
+    // 分阵营视图与本人资源，均在实际规则执行时复制。
+    std::vector<CombatantView> players;
+    std::vector<CombatantView> enemies;
+    std::int32_t ownEnergy = 0;
+    std::int32_t blockBeforeTurn = 0;
+    std::optional<std::int64_t> normalDrawPending;
+    std::size_t ownDrawCount = 0;
+    std::size_t ownDiscardCount = 0;
+    std::size_t ownExhaustCount = 0;
+    EffectHistory roundHistory;
+    EffectHistory previousRoundHistory;
+    EffectHistory battleHistory;
+    std::optional<CardInstanceId> resolvingCard;
+    std::int32_t paidEnergy = 0;
+    std::vector<CardInstanceId> lastDrawn;
+    std::vector<CardView> lastDrawnCards;
+    std::vector<CardView> ownDraw;
+    std::vector<CardView> ownDiscard;
+    std::vector<CardView> ownExhaust;
+    std::optional<DamageReadResult> lastDamage;
 };
 
 /***************************************************************************

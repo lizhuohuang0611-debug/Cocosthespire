@@ -73,3 +73,28 @@ target_sources(cts_core_tests PRIVATE BattleSystemTests.cpp)
 
 # P5B：实际事件与客户端回归。
 target_sources(cts_core_tests PRIVATE BattleEventTests.cpp BattleClientTests.cpp EventTestRegistry.h)
+
+# P6 缺口回归：纯 Core + 生产网络值类型转换/编解码。
+add_executable(cts_gap_tests GapTests.cpp GapRuleTests.cpp)
+target_link_libraries(cts_gap_tests PRIVATE cts_core cts_network cts_protocol)
+add_test(NAME cts_gap_tests COMMAND cts_gap_tests)
+
+# P6-G2：独立生产核心机制验收。
+add_executable(cts_gap2_tests Gap2Tests.cpp)
+target_link_libraries(cts_gap2_tests PRIVATE cts_core)
+add_test(NAME cts_gap2_tests COMMAND cts_gap2_tests)
+
+# P6-G3：独立生产核心机制验收。
+add_executable(cts_gap3_tests Gap3Tests.cpp)
+target_link_libraries(cts_gap3_tests PRIVATE cts_core)
+add_test(NAME cts_gap3_tests COMMAND cts_gap3_tests)
+
+# P6-G4：独立生产核心机制验收。
+add_executable(cts_gap4_tests Gap4Tests.cpp)
+target_link_libraries(cts_gap4_tests PRIVATE cts_core)
+add_test(NAME cts_gap4_tests COMMAND cts_gap4_tests)
+
+# P6-G4：实际公共入口和协议往返。
+add_executable(cts_gap4_public_tests Gap4PublicTests.cpp)
+target_link_libraries(cts_gap4_public_tests PRIVATE cts_core cts_network cts_protocol)
+add_test(NAME cts_gap4_public_tests COMMAND cts_gap4_public_tests)

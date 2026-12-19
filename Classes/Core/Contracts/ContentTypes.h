@@ -24,7 +24,30 @@ namespace cts::battle {
   功    能：描述卡牌合法目标的范围与数量。
   说    明：由 B 填写，A 在出牌入口检查；本阶段只定义数据。
  ***************************************************************************/
-enum class TargetDomain { None, Self, LivingPlayers, LivingEnemies, OwnHand };
+enum class TargetDomain {
+  None, Self, LivingPlayers, LivingEnemies, OwnHand,
+  OwnDiscard, OwnExhaust, OwnDraw, OtherLivingPlayers
+};
+/***************************************************************************
+  函数名称：IsCardChoiceDomain / ChoiceSourceZone
+  功    能：统一选牌域与来源牌区，避免入口、恢复及内容验证各自猜测。
+  输入参数：domain：选择域。
+  返 回 值：是否为选牌 / 可选来源区。
+  说    明：永不允许选择 Resolving 中的牌。
+ ***************************************************************************/
+inline bool IsCardChoiceDomain(TargetDomain domain) {
+  return domain == TargetDomain::OwnHand || domain == TargetDomain::OwnDiscard ||
+         domain == TargetDomain::OwnExhaust || domain == TargetDomain::OwnDraw;
+}
+inline std::optional<CardZone> ChoiceSourceZone(TargetDomain domain) {
+  switch (domain) {
+    case TargetDomain::OwnHand: return CardZone::Hand;
+    case TargetDomain::OwnDiscard: return CardZone::Discard;
+    case TargetDomain::OwnExhaust: return CardZone::Exhaust;
+    case TargetDomain::OwnDraw: return CardZone::Draw;
+    default: return std::nullopt;
+  }
+}
 /***************************************************************************
   类型名称：TargetRule
   功    能：限制一次出牌所选对象的范围与数量。
@@ -43,7 +66,8 @@ struct TargetRule {
  ***************************************************************************/
 enum class TargetBinding {
   Actor, CommandTargets, ChoiceTargets, IntentTargets,
-  AllLivingPlayers, AllLivingEnemies
+  AllLivingPlayers, AllLivingEnemies,
+  OtherLivingEnemies, RandomLivingEnemy, CommandPlayer
 };
 
 /***************************************************************************
@@ -104,7 +128,7 @@ struct RequestChoiceSpec {
 /***************************************************************************
   类型名称：MoveChosenCardsSpec
   功    能：描述一种基础效果。
-  说    明：将已选手牌弃置或消耗；必须紧接 RequestChoiceSpec。
+  说    明：将已选手牌弃置、消耗或置于抽牌堆顶；必须紧接 RequestChoiceSpec。
  ***************************************************************************/
 struct MoveChosenCardsSpec {
   CardZone destination = CardZone::Discard;
@@ -115,9 +139,41 @@ struct MoveChosenCardsSpec {
   功    能：统一表达基础效果及其目标来源。
   说    明：variant 每次只保存一种基础效果；不是行为对象，也不会修改状态。
  ***************************************************************************/
+/***************************************************************************
+  类型名称：GainEnergySpec / HealSpec
+  功    能：提供非负回能与治疗规格；绑定 Actor（存活玩家）。
+  说    明：不修改基础能量、最大生命或永久状态；零是合法空操作。
+ ***************************************************************************/
+struct GainEnergySpec { std::int32_t amount = 0; };
+/***************************************************************************
+  类型名称：DirectDamageSpec
+  功    能：非攻击可格挡伤害，不经过力量、虚弱、易伤倍率。
+  说    明：仅允许 Actor、单个命令目标；反击和生命流失仍需明确来源。
+ ***************************************************************************/
+struct DirectDamageSpec { std::int32_t amount = 0; };
+struct HealSpec { std::int32_t amount = 0; };
+
+/***************************************************************************
+  类型名称：RemoveStatusSpec
+  功    能：移除指定状态的层数，空 count 表示清除全部。
+  说    明：负属性向零靠拢；与施加减益不同，不消耗人工制品。
+ ***************************************************************************/
+struct RemoveStatusSpec {
+  StatusTypeId status{};
+  std::optional<std::uint32_t> count;
+};
+
+/***************************************************************************
+  类型名称：AdjustNormalDrawSpec
+  功    能：在 TurnStarting 时修正常规补牌数量。
+  说    明：有符号增量，累计完成后一次封底；不改变额外抽牌。
+ ***************************************************************************/
+struct AdjustNormalDrawSpec { std::int32_t delta = 0; };
+
 using PrimitiveEffect = std::variant<
     DealDamageSpec, PayHpSpec, GainBlockSpec, DrawCardsSpec,
-    ApplyStatusSpec, RequestChoiceSpec, MoveChosenCardsSpec>;
+    ApplyStatusSpec, RequestChoiceSpec, MoveChosenCardsSpec,
+    GainEnergySpec, HealSpec, RemoveStatusSpec, AdjustNormalDrawSpec, DirectDamageSpec>;
 
 /***************************************************************************
   类型名称：PrimitiveEffectSpec
@@ -186,7 +242,9 @@ struct CardDefinition {
   功    能：标识核心触发角色与遗物效果的结算时机。
   说    明：由 TurnManager 在确定的结算点发出，不依赖界面帧循环。
  ***************************************************************************/
-enum class HookPoint { BattleStarted, TurnStarting, CardResolved, TurnEnding };
+enum class HookPoint {
+  BattleStarted, TurnStarting, CardResolved, TurnEnding, AfterNormalDraw
+};
 
 /***************************************************************************
   类型名称：HookSpec

@@ -184,7 +184,7 @@ void Write(BinaryWriter& writer, const TargetRule& value)
 TargetRule ReadTargetRule(BinaryReader& reader)
 {
     TargetRule value;
-    value.domain = ReadEnum(reader, TargetDomain::OwnHand);
+    value.domain = ReadEnum(reader, TargetDomain::OtherLivingPlayers);
     value.minCount = reader.U8();
     value.maxCount = reader.U8();
     return value;
@@ -266,6 +266,7 @@ void Write(BinaryWriter& writer, const EnemyView& value)
 {
     Write(writer, value.combatant);
     WriteOptional(writer, value.intent, [&](const EnemyIntent& intent) { Write(writer, intent); });
+    writer.U32(value.phase);
 }
 
 EnemyView ReadEnemyView(BinaryReader& reader)
@@ -273,6 +274,8 @@ EnemyView ReadEnemyView(BinaryReader& reader)
     EnemyView value;
     value.combatant = ReadCombatantView(reader);
     value.intent = ReadOptional<EnemyIntent>(reader, [&]() { return ReadEnemyIntent(reader); });
+    value.phase = reader.U32();
+    if (value.phase != 1 && value.phase != 2) reader.Fail();
     return value;
 }
 
@@ -294,6 +297,7 @@ void Write(BinaryWriter& writer, const ChoiceView& value)
             WriteId(writer, std::get<CardInstanceId>(option));
         }
     });
+    WriteVector(writer, value.cardOptions, [&](const CardView& card) { Write(writer, card); });
 }
 
 ChoiceView ReadChoiceView(BinaryReader& reader)
@@ -316,6 +320,7 @@ ChoiceView ReadChoiceView(BinaryReader& reader)
         reader.Fail();
         return EntityId{};
     });
+    value.cardOptions = ReadVector<CardView>(reader, [&]() { return ReadCardView(reader); });
     return value;
 }
 
@@ -563,7 +568,7 @@ DamageAppliedEvent ReadDamageAppliedEvent(BinaryReader& reader)
     DamageAppliedEvent value;
     value.source = ReadOptional<EntityId>(reader, [&]() { return ReadId<EntityId>(reader); });
     value.target = ReadId<EntityId>(reader);
-    value.kind = ReadEnum(reader, DamageKind::HpCost);
+    value.kind = ReadEnum(reader, DamageKind::Retaliation);
     value.blockAbsorbed = reader.I32();
     value.hpLost = reader.I32();
     return value;
@@ -691,6 +696,74 @@ BattleEndedEvent ReadBattleEndedEvent(BinaryReader& reader)
     return value;
 }
 
+/***************************************************************************
+  函数名称：Write / ReadEnergyGainedEvent
+  功    能：编解码玩家实际资源恢复事件。
+  输入参数：writer/reader、事件值。
+  返 回 值：无 / 解码事件。
+  说    明：实际增量必须为正。
+ ***************************************************************************/
+void Write(BinaryWriter& writer, const EnergyGainedEvent& value)
+{
+    WriteId(writer, value.player);
+    writer.I32(value.amount);
+}
+
+EnergyGainedEvent ReadEnergyGainedEvent(BinaryReader& reader)
+{
+    EnergyGainedEvent value;
+    value.player = ReadId<PlayerId>(reader);
+    value.amount = reader.I32();
+    if (value.amount <= 0) reader.Fail();
+    return value;
+}
+
+/***************************************************************************
+  函数名称：Write / ReadHpHealedEvent
+  功    能：编解码玩家实际资源恢复事件。
+  输入参数：writer/reader、事件值。
+  返 回 值：无 / 解码事件。
+  说    明：实际增量必须为正。
+ ***************************************************************************/
+void Write(BinaryWriter& writer, const HpHealedEvent& value)
+{
+    WriteId(writer, value.player);
+    writer.I32(value.amount);
+}
+
+HpHealedEvent ReadHpHealedEvent(BinaryReader& reader)
+{
+    HpHealedEvent value;
+    value.player = ReadId<PlayerId>(reader);
+    value.amount = reader.I32();
+    if (value.amount <= 0) reader.Fail();
+    return value;
+}
+
+/***************************************************************************
+  函数名称：Write / ReadEnemyPhaseChangedEvent
+  功    能：编解码同场第二生命转换事件。
+  输入参数：writer/reader、事件。
+  返 回 值：无 / 事件。
+  说    明：阶段固定 2，生命恢复至新的最大生命。
+ ***************************************************************************/
+void Write(BinaryWriter& writer, const EnemyPhaseChangedEvent& value)
+{
+    WriteId(writer, value.enemy);
+    writer.U32(value.phase);
+    writer.I32(value.hp);
+    writer.I32(value.maxHp);
+}
+EnemyPhaseChangedEvent ReadEnemyPhaseChangedEvent(BinaryReader& reader)
+{
+    EnemyPhaseChangedEvent value;
+    value.enemy = ReadId<EntityId>(reader);
+    value.phase = reader.U32();
+    value.hp = reader.I32();
+    value.maxHp = reader.I32();
+    if (value.phase != 2 || value.hp <= 0 || value.hp != value.maxHp) reader.Fail();
+    return value;
+}
 void Write(BinaryWriter& writer, const BattleEvent& value)
 {
     WriteId(writer, value.battle);
@@ -755,6 +828,18 @@ void Write(BinaryWriter& writer, const BattleEvent& value)
         {
             writer.U8(14);
         }
+        else if constexpr (std::is_same_v<T, EnergyGainedEvent>)
+        {
+            writer.U8(15);
+        }
+        else if constexpr (std::is_same_v<T, HpHealedEvent>)
+        {
+            writer.U8(16);
+        }
+        else if constexpr (std::is_same_v<T, EnemyPhaseChangedEvent>)
+        {
+            writer.U8(17);
+        }
         Write(writer, event);
     }, value.data);
 }
@@ -809,6 +894,15 @@ BattleEvent ReadBattleEvent(BinaryReader& reader)
         break;
     case 14:
         value.data = ReadBattleEndedEvent(reader);
+        break;
+    case 15:
+        value.data = ReadEnergyGainedEvent(reader);
+        break;
+    case 16:
+        value.data = ReadHpHealedEvent(reader);
+        break;
+    case 17:
+        value.data = ReadEnemyPhaseChangedEvent(reader);
         break;
     default:
         reader.Fail();

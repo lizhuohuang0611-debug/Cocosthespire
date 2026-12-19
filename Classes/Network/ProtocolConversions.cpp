@@ -191,6 +191,9 @@ protocol::DamageKind ToProtocol(cts::battle::DamageKind value)
     case cts::battle::DamageKind::Attack: return protocol::DamageKind::Attack;
     case cts::battle::DamageKind::Poison: return protocol::DamageKind::Poison;
     case cts::battle::DamageKind::HpCost: return protocol::DamageKind::HpCost;
+    case cts::battle::DamageKind::NonAttack: return protocol::DamageKind::NonAttack;
+    case cts::battle::DamageKind::HpLoss: return protocol::DamageKind::HpLoss;
+    case cts::battle::DamageKind::Retaliation: return protocol::DamageKind::Retaliation;
     }
     return protocol::DamageKind::Attack;
 }
@@ -202,6 +205,9 @@ cts::battle::DamageKind ToBattle(protocol::DamageKind value)
     case protocol::DamageKind::Attack: return cts::battle::DamageKind::Attack;
     case protocol::DamageKind::Poison: return cts::battle::DamageKind::Poison;
     case protocol::DamageKind::HpCost: return cts::battle::DamageKind::HpCost;
+    case protocol::DamageKind::NonAttack: return cts::battle::DamageKind::NonAttack;
+    case protocol::DamageKind::HpLoss: return cts::battle::DamageKind::HpLoss;
+    case protocol::DamageKind::Retaliation: return cts::battle::DamageKind::Retaliation;
     }
     return cts::battle::DamageKind::Attack;
 }
@@ -215,6 +221,10 @@ protocol::TargetDomain ToProtocol(cts::battle::TargetDomain value)
     case cts::battle::TargetDomain::LivingPlayers: return protocol::TargetDomain::LivingPlayers;
     case cts::battle::TargetDomain::LivingEnemies: return protocol::TargetDomain::LivingEnemies;
     case cts::battle::TargetDomain::OwnHand: return protocol::TargetDomain::OwnHand;
+    case cts::battle::TargetDomain::OwnDiscard: return protocol::TargetDomain::OwnDiscard;
+    case cts::battle::TargetDomain::OwnExhaust: return protocol::TargetDomain::OwnExhaust;
+    case cts::battle::TargetDomain::OwnDraw: return protocol::TargetDomain::OwnDraw;
+    case cts::battle::TargetDomain::OtherLivingPlayers: return protocol::TargetDomain::OtherLivingPlayers;
     }
     return protocol::TargetDomain::None;
 }
@@ -228,6 +238,10 @@ cts::battle::TargetDomain ToBattle(protocol::TargetDomain value)
     case protocol::TargetDomain::LivingPlayers: return cts::battle::TargetDomain::LivingPlayers;
     case protocol::TargetDomain::LivingEnemies: return cts::battle::TargetDomain::LivingEnemies;
     case protocol::TargetDomain::OwnHand: return cts::battle::TargetDomain::OwnHand;
+    case protocol::TargetDomain::OwnDiscard: return cts::battle::TargetDomain::OwnDiscard;
+    case protocol::TargetDomain::OwnExhaust: return cts::battle::TargetDomain::OwnExhaust;
+    case protocol::TargetDomain::OwnDraw: return cts::battle::TargetDomain::OwnDraw;
+    case protocol::TargetDomain::OtherLivingPlayers: return cts::battle::TargetDomain::OtherLivingPlayers;
     }
     return cts::battle::TargetDomain::None;
 }
@@ -514,6 +528,7 @@ protocol::ChoiceView ToProtocol(const cts::battle::ChoiceView& value)
     {
         result.options.push_back(ToProtocol(option));
     }
+    for (const auto& card : value.cardOptions) result.cardOptions.push_back(ToProtocol(card));
     return result;
 }
 
@@ -528,6 +543,7 @@ cts::battle::ChoiceView ToBattle(const protocol::ChoiceView& value)
     {
         result.options.push_back(ToBattle(option));
     }
+    for (const auto& card : value.cardOptions) result.cardOptions.push_back(ToBattle(card));
     return result;
 }
 
@@ -566,6 +582,7 @@ cts::battle::PlayerView ToBattle(const protocol::PlayerView& value)
 protocol::EnemyView ToProtocol(const cts::battle::EnemyView& value)
 {
     protocol::EnemyView result;
+    result.phase = value.phase;
     result.combatant = ToProtocol(value.combatant);
     if (value.intent.has_value())
     {
@@ -577,6 +594,7 @@ protocol::EnemyView ToProtocol(const cts::battle::EnemyView& value)
 cts::battle::EnemyView ToBattle(const protocol::EnemyView& value)
 {
     cts::battle::EnemyView result;
+    result.phase = value.phase;
     result.combatant = ToBattle(value.combatant);
     if (value.intent.has_value())
     {
@@ -1060,6 +1078,35 @@ cts::battle::BattleEndedEvent ToBattle(const protocol::BattleEndedEvent& value)
     return cts::battle::BattleEndedEvent{ToBattle(value.outcome)};
 }
 
+// P6：只做值转换，不重新结算资源。
+protocol::EnergyGainedEvent ToProtocol(const cts::battle::EnergyGainedEvent& value)
+{
+    return {ToProtocol(value.player), value.amount};
+}
+cts::battle::EnergyGainedEvent ToBattle(const protocol::EnergyGainedEvent& value)
+{
+    return {ToBattle(value.player), value.amount};
+}
+
+// P6：只做值转换，不重新结算资源。
+protocol::HpHealedEvent ToProtocol(const cts::battle::HpHealedEvent& value)
+{
+    return {ToProtocol(value.player), value.amount};
+}
+cts::battle::HpHealedEvent ToBattle(const protocol::HpHealedEvent& value)
+{
+    return {ToBattle(value.player), value.amount};
+}
+
+// G4：同场转阶段只转换事实，不重新触发胜利。
+protocol::EnemyPhaseChangedEvent ToProtocol(const cts::battle::EnemyPhaseChangedEvent& value)
+{
+    return {ToProtocol(value.enemy), value.phase, value.hp, value.maxHp};
+}
+cts::battle::EnemyPhaseChangedEvent ToBattle(const protocol::EnemyPhaseChangedEvent& value)
+{
+    return {ToBattle(value.enemy), value.phase, value.hp, value.maxHp};
+}
 protocol::BattleEventData ToProtocol(const cts::battle::BattleEventData& value)
 {
     return std::visit([](const auto& event) -> protocol::BattleEventData
@@ -1119,7 +1166,10 @@ protocol::BattleEventData ToProtocol(const cts::battle::BattleEventData& value)
         }
         else
         {
-            static_assert(std::is_same_v<T, cts::battle::BattleEndedEvent>, "unhandled event");
+            static_assert(std::is_same_v<T, cts::battle::BattleEndedEvent> ||
+                          std::is_same_v<T, cts::battle::EnergyGainedEvent> ||
+                          std::is_same_v<T, cts::battle::HpHealedEvent> ||
+                          std::is_same_v<T, cts::battle::EnemyPhaseChangedEvent>, "unhandled event");
             return ToProtocol(event);
         }
     }, value);
@@ -1184,7 +1234,10 @@ cts::battle::BattleEventData ToBattle(const protocol::BattleEventData& value)
         }
         else
         {
-            static_assert(std::is_same_v<T, protocol::BattleEndedEvent>, "unhandled event");
+            static_assert(std::is_same_v<T, protocol::BattleEndedEvent> ||
+                          std::is_same_v<T, protocol::EnergyGainedEvent> ||
+                          std::is_same_v<T, protocol::HpHealedEvent> ||
+                          std::is_same_v<T, protocol::EnemyPhaseChangedEvent>, "unhandled event");
             return ToBattle(event);
         }
     }, value);

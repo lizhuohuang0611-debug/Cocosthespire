@@ -138,3 +138,11 @@ target_sources(cts_core PRIVATE
     Contracts/GameState.h
     ../Model/GameState.cpp
 )
+
+# P6：基础资源、状态移除与常规抽牌修正。
+target_sources(cts_core PRIVATE
+    ../Battle/Actions/ResourceActions.h
+    ../Battle/Actions/ResourceActions.cpp
+    ../Battle/Actions/GroupEffectAction.h
+    ../Battle/Actions/GroupEffectAction.cpp
+)
