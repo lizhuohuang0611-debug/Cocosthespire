@@ -26,7 +26,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../Core/Contracts/GameState.h" AND
    EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../Core/Contracts/BattleSystem.h")
     set(CTS_CONTENT_HAS_P5B ON)
     target_compile_definitions(cts_content PUBLIC CTS_CONTENT_HAS_P5B=1)
-    target_sources(cts_content PRIVATE AdventureContent.h AdventureContent.cpp AdventureRun.h AdventureRun.cpp)
+    target_sources(cts_content PRIVATE AdventureContent.h AdventureContent.cpp AdventureRun.h AdventureRun.cpp
+        AdventureBattleClient.h AdventureBattleClient.cpp)
 endif()
 
 if(BUILD_TESTING)

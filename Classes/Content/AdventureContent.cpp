@@ -94,20 +94,38 @@ bool AdventureContent::CloseEvent(EventRun& events) {
   return true;
 }
 
-bool AdventureContent::CancelEvent(EventRun& events, BattleId id) {
+/***************************************************************************
+  函数名称：AdventureContent::CancelEvent
+  功    能：取消事件战并恢复事件的待开战状态。
+  输入参数：events、id、update（可选停止更新输出）。
+  返 回 值：是否成功。
+  说    明：保留真实中断回执及清除选择的停止帧；不重复发奖励。
+ ***************************************************************************/
+bool AdventureContent::CancelEvent(EventRun& events, BattleId id,
+                                  BattleUpdate* update) {
   if (!Matches(events) || active_ != id || core_.snapshot().outcome) return false;
-  core_.abort(id, BattleStopReason::RoomAborted);
+  auto stopped = core_.abort(id, BattleStopReason::RoomAborted);
   if (!game_.cancelBattle(id)) return false;
   active_.reset();
   event_.reset();
-  return events.RetryBattle(id);
+  if (!events.RetryBattle(id)) return false;
+  if (update) *update = std::move(stopped);
+  return true;
 }
 
-bool AdventureContent::Cancel(BattleId id) {
+/***************************************************************************
+  函数名称：AdventureContent::Cancel
+  功    能：取消普通战斗及局内临时 GameState。
+  输入参数：id、update（可选停止更新输出）。
+  返 回 值：是否成功。
+  说    明：成功时返回真实 Core 停止更新；此前技术停止时可能为空。
+ ***************************************************************************/
+bool AdventureContent::Cancel(BattleId id, BattleUpdate* update) {
   if (event_ || active_ != id || core_.snapshot().outcome) return false;
-  core_.abort(id, BattleStopReason::RoomAborted);
+  auto stopped = core_.abort(id, BattleStopReason::RoomAborted);
   if (!game_.cancelBattle(id)) return false;
   active_.reset();
+  if (update) *update = std::move(stopped);
   return true;
 }
 
