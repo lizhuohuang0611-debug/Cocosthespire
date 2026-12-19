@@ -1,0 +1,12 @@
+# P6：真实 A+B+D 集成验收；不依赖 Cocos2d-x 或内部战斗模型。
+add_executable(cts_content_network_tests ContentNetworkTests.cpp)
+target_link_libraries(cts_content_network_tests PRIVATE cts_content cts_network cts_core cts_protocol)
+target_compile_features(cts_content_network_tests PRIVATE cxx_std_17)
+set_target_properties(cts_content_network_tests PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(cts_content_network_tests PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(cts_content_network_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME cts_content_network_tests COMMAND cts_content_network_tests)
+set_tests_properties(cts_content_network_tests PROPERTIES TIMEOUT 60)
