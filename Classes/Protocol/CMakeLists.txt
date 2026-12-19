@@ -7,6 +7,9 @@ add_library(cts_protocol STATIC
     BinaryWriter.cpp
     Codec.h
     Codec.cpp
+    DiscoveryTypes.h
+    DiscoveryCodec.h
+    DiscoveryCodec.cpp
 )
 
 target_include_directories(cts_protocol PUBLIC
