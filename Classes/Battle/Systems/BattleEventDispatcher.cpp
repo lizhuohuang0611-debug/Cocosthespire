@@ -71,10 +71,10 @@ void BattleEventDispatcher::Record(BattleEventData data) {
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
 void BattleEventDispatcher::RecordCardMove(const BattleState& state,
-    PlayerId owner, CardInstanceId id, CardZone from, CardZone to) {
+    PlayerId owner, CardInstanceId id, CardZone from, CardZone to, bool draw_event) {
   if (!content_ || (from == CardZone::Hand && to == CardZone::Resolving)) return;
   const auto card = ReadCard(state, *content_, owner, id);
-  if (from == CardZone::Draw && to == CardZone::Hand) {
+  if (draw_event && from == CardZone::Draw && to == CardZone::Hand) {
     Record(CardDrawnEvent{owner, card});
   } else {
     Record(CardMovedEvent{owner, card, from, to});
@@ -88,6 +88,16 @@ void BattleEventDispatcher::RecordCardMove(const BattleState& state,
   返 回 值：见同名头文件声明。
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
+void BattleEventDispatcher::RecordChoiceRequested(const BattleState& state, ChoiceView choice) {
+  if (!content_) return;
+  for (const auto& option : choice.options) {
+    if (const auto* id = std::get_if<CardInstanceId>(&option)) {
+      choice.cardOptions.push_back(ReadCard(state, *content_, choice.owner, *id));
+    }
+  }
+  Record(ChoiceRequestedEvent{std::move(choice)});
+}
+
 void BattleEventDispatcher::RecordCardPlayed(const BattleState& state,
     PlayerId owner, CardInstanceId id, int cost) {
   if (!content_) return;

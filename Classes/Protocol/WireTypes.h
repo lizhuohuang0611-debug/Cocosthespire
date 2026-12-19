@@ -75,7 +75,10 @@ enum class DamageKind
 {
     Attack,
     Poison,
-    HpCost
+    HpCost,
+    NonAttack,
+    HpLoss,
+    Retaliation
 };
 
 enum class TargetDomain
@@ -84,7 +87,11 @@ enum class TargetDomain
     Self,
     LivingPlayers,
     LivingEnemies,
-    OwnHand
+    OwnHand,
+    OwnDiscard,
+    OwnExhaust,
+    OwnDraw,
+    OtherLivingPlayers
 };
 
 enum class IntentKind
@@ -205,6 +212,7 @@ struct EnemyView
 {
     CombatantView combatant;
     std::optional<EnemyIntent> intent;
+    std::uint32_t phase = 1;
 };
 
 using ChoiceOption = std::variant<EntityId, CardInstanceId>;
@@ -215,6 +223,7 @@ struct ChoiceView
     PlayerId owner{};
     TargetRule rule;
     std::vector<ChoiceOption> options;
+    std::vector<CardView> cardOptions;
 };
 
 struct BattleSnapshot
@@ -348,6 +357,17 @@ struct BattleEndedEvent
     BattleOutcome outcome = BattleOutcome::Victory;
 };
 
+// P6：追加资源实际变化事件；保持旧事件的编码标签。
+struct EnergyGainedEvent { PlayerId player{}; std::int32_t amount = 0; };
+struct HpHealedEvent { PlayerId player{}; std::int32_t amount = 0; };
+
+// 同场转阶段事件，编号固定为 17；不是 EnemyDiedEvent。
+struct EnemyPhaseChangedEvent
+{
+    EntityId enemy{};
+    std::uint32_t phase = 2;
+    std::int32_t hp = 0, maxHp = 0;
+};
 using BattleEventData = std::variant<
     CardPlayedEvent,
     CardDrawnEvent,
@@ -362,7 +382,10 @@ using BattleEventData = std::variant<
     ChoiceRequestedEvent,
     PlayerDiedEvent,
     PlayerRevivedEvent,
-    BattleEndedEvent>;
+    BattleEndedEvent,
+    EnergyGainedEvent,
+    HpHealedEvent,
+    EnemyPhaseChangedEvent>;
 
 struct BattleEvent
 {

@@ -19,7 +19,7 @@
 namespace cts::protocol
 {
 
-inline constexpr std::uint16_t kProtocolVersion = 1;
+inline constexpr std::uint16_t kProtocolVersion = 5;  // P6 新资源事件，拒绝混用旧客户端。
 inline constexpr std::size_t kFrameHeaderBytes = 12;
 
 enum class MessageType : std::uint16_t

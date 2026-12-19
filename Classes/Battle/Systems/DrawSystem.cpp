@@ -108,6 +108,9 @@ void DrawSystem::SeedShuffleRandom(PlayerState& player,
                      static_cast<std::uint32_t>(battle_seed >> 32), seat,
                      std::uint32_t{0x44524157}};
   player.shuffleRandom.seed(seed);
+  std::seed_seq effect_seed{static_cast<std::uint32_t>(battle_seed),
+      static_cast<std::uint32_t>(battle_seed >> 32), seat, std::uint32_t{0x45464658}};
+  player.effectRandom.seed(effect_seed);
 }
 
 /***************************************************************************

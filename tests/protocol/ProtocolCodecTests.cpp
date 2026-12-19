@@ -398,7 +398,7 @@ bool RunProtocolCodecTests()
     // 边界：不支持的协议版本。
     {
         std::vector<std::uint8_t> bytes = EncodeMessage(Message{PingMessage{1}});
-        bytes[4] = 2;
+        bytes[4] = 1;  // 旧版客户端必须明确拒绝。
         bytes[5] = 0;
         FrameDecoder decoder;
         decoder.Append(bytes.data(), bytes.size());

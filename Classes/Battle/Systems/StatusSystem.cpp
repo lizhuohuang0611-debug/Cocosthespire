@@ -64,7 +64,7 @@ auto Find(State& state, EntityId target) {
   说    明：中毒层数表示伤害而非普通持续回合；力量持续至战斗结束。
  ***************************************************************************/
 bool Timed(StatusTypeId type) {
-  return type == kWeakStatus || type == kVulnerableStatus;
+  return type == kWeakStatus || type == kVulnerableStatus || type == kFrailStatus;
 }
 
 /***************************************************************************
@@ -89,9 +89,26 @@ std::optional<std::uint32_t> Duration(StatusTypeId type,
   返 回 值：全部符合规则时 true。
   说    明：不允许未知状态进入本阶段规则层。
  ***************************************************************************/
+/***************************************************************************
+  函数名称：SignedStat / IsDebuff
+  功    能：区分有符号属性与会消耗人工制品的一次减益施加。
+  输入参数：type、stacks。
+  返 回 值：是否属于对应类别。
+  说    明：清除和自然衰减不调用减益抵消逻辑。
+ ***************************************************************************/
+bool SignedStat(StatusTypeId type) {
+  return type == kStrengthStatus || type == kDexterityStatus ||
+         type == kTemporaryStrengthStatus || type == kTemporaryDexterityStatus;
+}
+
+bool IsDebuff(StatusTypeId type, std::int32_t stacks) {
+  return (SignedStat(type) && stacks < 0) ||
+         (stacks > 0 && (type == kPoisonStatus || type == kRendStatus || Timed(type)));
+}
+
 bool Valid(const std::vector<StatusEffect>& records) {
   for (auto it = records.begin(); it != records.end(); ++it) {
-    if (!StatusSystem::IsSupported(it->type) || it->stacks <= 0 ||
+    if (!StatusSystem::CanApply(it->type, it->stacks) || it->stacks == 0 ||
         it->remainingTurns != Duration(it->type, it->stacks)) {
       return false;
     }
@@ -114,7 +131,21 @@ bool Valid(const std::vector<StatusEffect>& records) {
  ***************************************************************************/
 bool StatusSystem::IsSupported(StatusTypeId type) {
   return type == kPoisonStatus || type == kStrengthStatus ||
-         type == kWeakStatus || type == kVulnerableStatus;
+         type == kWeakStatus || type == kVulnerableStatus ||
+         type == kDexterityStatus || type == kFrailStatus ||
+         type == kArtifactStatus || type == kTemporaryStrengthStatus ||
+         type == kTemporaryDexterityStatus || type == kFocusStatus || type == kRendStatus;
+}
+
+/***************************************************************************
+  函数名称：StatusSystem::CanApply
+  功    能：供装配、敌人计划及实际状态写入共同检查。
+  输入参数：type、stacks。
+  返 回 值：合法为 true。
+  说    明：有符号属性以外的状态拒绝负层。
+ ***************************************************************************/
+bool StatusSystem::CanApply(StatusTypeId type, std::int32_t stacks) {
+  return IsSupported(type) && (stacks >= 0 || SignedStat(type));
 }
 
 /***************************************************************************
@@ -172,7 +203,7 @@ StatusResult StatusSystem::Apply(BattleState& state,
                                  EntityId target, StatusTypeId type,
                                  std::int32_t stacks) {
   auto found = Find(state, target);
-  if (!found.records || !IsSupported(type) || stacks < 0) {
+  if (!found.records || !CanApply(type, stacks)) {
     return StatusResult::Fault;
   }
   if (!found.alive) {
@@ -185,17 +216,34 @@ StatusResult StatusSystem::Apply(BattleState& state,
   if (stacks == 0) {
     return StatusResult::Skipped;
   }
-  for (auto& entry : records) {
-    if (entry.type == type) {
-      if (stacks > std::numeric_limits<std::int32_t>::max() - entry.stacks) {
-        return StatusResult::Fault;
-      }
-      entry.stacks += stacks;
-      entry.remainingTurns = Duration(type, entry.stacks);
-      entry.source = source;
-      state.events.Record(StatusChangedEvent{target, type, entry.stacks});
+  // 一次减益施加只消耗一层人工制品；不施加部分层数。
+  if (IsDebuff(type, stacks)) {
+    const auto artifact = std::find_if(records.begin(), records.end(),
+        [](const auto& entry) { return entry.type == kArtifactStatus; });
+    if (artifact != records.end()) {
+      const auto remaining = --artifact->stacks;
+      if (remaining == 0) records.erase(artifact);
+      state.events.Record(StatusChangedEvent{target, kArtifactStatus, remaining});
       return StatusResult::Changed;
     }
+  }
+  for (auto it = records.begin(); it != records.end(); ++it) {
+    if (it->type != type) continue;
+    const auto next = static_cast<std::int64_t>(it->stacks) + stacks;
+    if (next > std::numeric_limits<std::int32_t>::max() ||
+        next < std::numeric_limits<std::int32_t>::min()) {
+      return StatusResult::Fault;
+    }
+    const auto value = static_cast<std::int32_t>(next);
+    if (value == 0) {
+      records.erase(it);
+    } else {
+      it->stacks = value;
+      it->remainingTurns = Duration(type, value);
+      it->source = source;
+    }
+    state.events.Record(StatusChangedEvent{target, type, value});
+    return StatusResult::Changed;
   }
   records.push_back({type, stacks, Duration(type, stacks), source});
   state.events.Record(StatusChangedEvent{target, type, stacks});
@@ -211,28 +259,41 @@ StatusResult StatusSystem::Apply(BattleState& state,
  ***************************************************************************/
 StatusResult StatusSystem::Decay(BattleState& state, EntityId target,
                                  StatusTypeId type) {
+  return Remove(state, target, type, 1);
+}
+
+/***************************************************************************
+  函数名称：StatusSystem::Remove
+  功    能：按绝对值减少状态或清除整个记录。
+  输入参数：state、target、type、count（空值全部）。
+  返 回 值：变更、跳过或故障。
+  说    明：对 INT32_MIN 使用 64 位中间值；不经过减益抵消。
+ ***************************************************************************/
+StatusResult StatusSystem::Remove(BattleState& state, EntityId target,
+                                  StatusTypeId type,
+                                  std::optional<std::uint32_t> count) {
   auto found = Find(state, target);
-  if (!found.records || !IsSupported(type)) {
-    return StatusResult::Fault;
-  }
-  if (!found.alive) {
-    return StatusResult::Skipped;
-  }
+  if (!found.records || !IsSupported(type)) return StatusResult::Fault;
+  if (!found.alive) return StatusResult::Skipped;
   auto& records = *found.records;
-  if (!Valid(records)) {
-    return StatusResult::Fault;
-  }
+  if (!Valid(records)) return StatusResult::Fault;
   for (auto it = records.begin(); it != records.end(); ++it) {
-    if (it->type == type) {
-      const auto remaining = --it->stacks;
-      if (remaining == 0) {
-        records.erase(it);
-      } else {
-        it->remainingTurns = Duration(type, remaining);
-      }
-      state.events.Record(StatusChangedEvent{target, type, remaining});
-      return StatusResult::Changed;
+    if (it->type != type) continue;
+    const std::int64_t value = it->stacks;
+    const std::int64_t magnitude = value < 0 ? -value : value;
+    const std::int64_t removed = count
+        ? std::min<std::int64_t>(magnitude, *count) : magnitude;
+    if (removed == 0) return StatusResult::Skipped;
+    const auto remaining = static_cast<std::int32_t>(
+        value < 0 ? value + removed : value - removed);
+    if (remaining == 0) {
+      records.erase(it);
+    } else {
+      it->stacks = remaining;
+      it->remainingTurns = Duration(type, remaining);
     }
+    state.events.Record(StatusChangedEvent{target, type, remaining});
+    return StatusResult::Changed;
   }
   return StatusResult::Skipped;
 }
@@ -250,10 +311,15 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
   const auto strength = Stacks(state, actor, kStrengthStatus);
   const auto weak = Stacks(state, actor, kWeakStatus);
   const auto vulnerable = Stacks(state, target, kVulnerableStatus);
-  if (base < 0 || !strength || !weak || !vulnerable) {
+  const auto temporary = Stacks(state, actor, kTemporaryStrengthStatus);
+  const auto focus = Stacks(state, actor, kFocusStatus);
+  const auto rend = Stacks(state, target, kRendStatus);
+  if (base < 0 || !strength || !weak || !vulnerable || !temporary || !focus || !rend) {
     return std::nullopt;
   }
-  std::int64_t numerator = static_cast<std::int64_t>(base) + *strength;
+  std::int64_t numerator = std::max<std::int64_t>(0,
+      static_cast<std::int64_t>(base) + *strength + *temporary +
+      (*rend > 0 ? 2 * static_cast<std::int64_t>(*focus) : 0));
   std::int64_t denominator = 1;
   if (*weak > 0) {
     numerator *= 3;

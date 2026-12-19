@@ -72,19 +72,29 @@ class FinalizeVictoryCardAction final : public GameAction {
   返 回 值：Resolved 表示通过，否则为 InvalidContent 或 InvalidTarget。
   说    明：未支持的规则不能伪装成有效操作；暂只支持无目标和单敌人。
  ***************************************************************************/
-PlayCardResult CheckTargets(const BattleState& state, const TargetRule& rule,
+PlayCardResult CheckTargets(const BattleState& state, EntityId actor, const TargetRule& rule,
                             const std::vector<EntityId>& targets) {
   if (rule.domain == TargetDomain::None && rule.minCount == 0 &&
       rule.maxCount == 0) {
     return targets.empty() ? PlayCardResult::Resolved
                            : PlayCardResult::InvalidTarget;
   }
-  if (rule.domain != TargetDomain::LivingEnemies || rule.minCount != 1 ||
-      rule.maxCount != 1) {
+  if ((rule.domain != TargetDomain::LivingEnemies && rule.domain != TargetDomain::LivingPlayers &&
+       rule.domain != TargetDomain::Self && rule.domain != TargetDomain::OtherLivingPlayers) || rule.minCount != 1 || rule.maxCount != 1) {
     return PlayCardResult::InvalidContent;
   }
   if (targets.size() != 1) {
     return PlayCardResult::InvalidTarget;
+  }
+  if (rule.domain == TargetDomain::Self) {
+    return targets.front() == actor ? PlayCardResult::Resolved : PlayCardResult::InvalidTarget;
+  }
+  if (rule.domain == TargetDomain::LivingPlayers || rule.domain == TargetDomain::OtherLivingPlayers) {
+    const bool valid = std::any_of(state.players.begin(), state.players.end(), [&](const auto& p) {
+      return p.entity == targets.front() && p.isAlive() &&
+          (rule.domain != TargetDomain::OtherLivingPlayers || p.entity != actor);
+    });
+    return valid ? PlayCardResult::Resolved : PlayCardResult::InvalidTarget;
   }
   const auto* enemy = state.findEnemy(targets.front());
   return enemy && enemy->isAlive() ? PlayCardResult::Resolved
@@ -167,11 +177,20 @@ PlayCardResult PlayCardSystem::TryPlay(
   if (player->energy < form.energyCost) {
     return PlayCardResult::InsufficientEnergy;
   }
-  const auto target_result = CheckTargets(state, form.playTargets, targets);
+  const auto target_result = CheckTargets(state, player->entity, form.playTargets, targets);
   if (target_result != PlayCardResult::Resolved) {
     return target_result;
   }
 
+  for (const auto& effect : form.effects) {
+    const auto* spec = std::get_if<PrimitiveEffectSpec>(&effect);
+    if (spec && spec->targets == TargetBinding::CommandPlayer &&
+        form.playTargets.domain != TargetDomain::LivingPlayers &&
+        form.playTargets.domain != TargetDomain::Self &&
+        form.playTargets.domain != TargetDomain::OtherLivingPlayers) return PlayCardResult::InvalidContent;
+    if (spec && spec->targets == TargetBinding::OtherLivingEnemies &&
+        form.playTargets.domain != TargetDomain::LivingEnemies) return PlayCardResult::InvalidContent;
+  }
   // 在扣费前构造完整效果列表，避免后一个非法效果导致半张牌生效。
   auto resolution = RuntimeEffectSystem::Resolve(form.effects, player->entity, targets, registry,
                                                  std::nullopt, true);

@@ -30,6 +30,10 @@ namespace cts::battle
 
   // 与意图配对的可信计划，执行时重新核对存活目标。
   std::optional<EnemyPlan> plannedMove{};
+  // 只有配置了第二生命的敌人可转阶段；始终使用原实体 ID。
+  std::optional<std::int32_t> secondPhaseHp;
+  std::uint32_t phase = 1;
+  bool phaseOpeningPending = false;
 };
 
 } // namespace cts::battle

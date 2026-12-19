@@ -161,8 +161,8 @@ ExecutorState ActionExecutor::runUntilBlocked() {
         const auto opened = choices_->Open(state_, wait->owner, wait->rule);
         if (opened == ChoiceOpenResult::Opened) {
           const auto pending = choices_->pending();
-          state_.events.Record(ChoiceRequestedEvent{ChoiceView{pending->request,
-              pending->owner, pending->rule, pending->options}});
+          state_.events.RecordChoiceRequested(state_, ChoiceView{pending->request,
+              pending->owner, pending->rule, pending->options});
           running_ = false;
           return ExecutorState::WaitingForChoice;
         }

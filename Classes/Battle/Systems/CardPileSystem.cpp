@@ -78,7 +78,7 @@ namespace cts::battle
    ***************************************************************************/
   CardMoveResult CardPileSystem::Move(BattleState &state, PlayerId owner,
                                       CardInstanceId card, CardZone from,
-                                      CardZone to)
+                                      CardZone to, bool draw_event)
   {
     auto *player = state.findPlayer(owner);
     if (!player)
@@ -133,7 +133,16 @@ namespace cts::battle
     // 若 push_back 分配失败，来源仍未改变。实例 ID 的删除不抛异常。
     destination->push_back(card);
     source->erase(position);
-    state.events.RecordCardMove(state, owner, card, from, to);
+    // 普通出牌归弃牌堆不算弃置；消耗出牌仍是实际消耗。
+    if (from == CardZone::Hand && to == CardZone::Discard) {
+      ++player->roundHistory.cardsDiscarded;
+      ++player->battleHistory.cardsDiscarded;
+    }
+    if (to == CardZone::Exhaust) {
+      ++player->roundHistory.cardsExhausted;
+      ++player->battleHistory.cardsExhausted;
+    }
+    state.events.RecordCardMove(state, owner, card, from, to, draw_event);
     return CardMoveResult::Moved;
   }
 

@@ -16,6 +16,15 @@ inline constexpr StatusTypeId kPoisonStatus{1};
 inline constexpr StatusTypeId kStrengthStatus{2};
 inline constexpr StatusTypeId kWeakStatus{3};
 inline constexpr StatusTypeId kVulnerableStatus{4};
+// P6 扩展编号：保留 1～4；与 B 的私有目录编号合并前核对。
+inline constexpr StatusTypeId kDexterityStatus{5};
+inline constexpr StatusTypeId kFrailStatus{6};
+inline constexpr StatusTypeId kArtifactStatus{7};
+// G2：临时属性单独记账，到自身结束结算后清除，不冲抵永久属性。
+inline constexpr StatusTypeId kTemporaryStrengthStatus{8};
+inline constexpr StatusTypeId kFocusStatus{9};
+inline constexpr StatusTypeId kRendStatus{10};
+inline constexpr StatusTypeId kTemporaryDexterityStatus{11};
 
 }  // namespace cts::battle
 

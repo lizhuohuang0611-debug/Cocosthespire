@@ -6,6 +6,7 @@
  ***************************************************************************/
 #include "Battle/Actions/ChoiceActions.h"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -88,6 +89,12 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
       return ActionFault{ActionFaultCode::StateInvariant};
     }
     owner_ = actor->player;
+    if (destination_ == CardZone::Hand) {
+      if (actor->piles.hand.size() > CardPiles::kMaxHandSize) return ActionFault{ActionFaultCode::StateInvariant};
+      const auto space = CardPiles::kMaxHandSize - actor->piles.hand.size();
+      if (space < rule_.minCount || space == 0) return StepCompleted{};
+      rule_.maxCount = static_cast<std::uint8_t>(std::min<std::size_t>(rule_.maxCount, space));
+    }
     requested_ = true;
     return WaitForChoice{owner_, rule_};
   }

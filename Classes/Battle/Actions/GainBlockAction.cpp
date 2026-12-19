@@ -7,10 +7,12 @@
 
 #include "Battle/Actions/GainBlockAction.h"
 
+#include <algorithm>
 #include <limits>
 
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -22,8 +24,9 @@ namespace cts::battle {
   返 回 值：无。
   说    明：ID 和数值按值保存。
  ***************************************************************************/
-GainBlockAction::GainBlockAction(EntityId target, std::int32_t amount)
-    : target_(target), amount_(amount) {}
+GainBlockAction::GainBlockAction(EntityId target, std::int32_t amount,
+                                 bool card_modifier)
+    : target_(target), amount_(amount), card_modifier_(card_modifier) {}
 
 /***************************************************************************
   函数名称：GainBlockAction::advance
@@ -69,10 +72,19 @@ StepResult GainBlockAction::advance(ActionContext& context,
     return StepCompleted{};
   }
   // 在执行加法前检查上界，避免有符号整数溢出。
-  if (amount_ > std::numeric_limits<int>::max() - *block) {
+  std::int64_t actual = amount_;
+  if (card_modifier_) {
+    const auto dexterity = StatusSystem::Stacks(state, target_, kDexterityStatus);
+    const auto frail = StatusSystem::Stacks(state, target_, kFrailStatus);
+    const auto temporary = StatusSystem::Stacks(state, target_, kTemporaryDexterityStatus);
+    if (!dexterity || !frail || !temporary) return ActionFault{ActionFaultCode::StateInvariant};
+    actual = std::max<std::int64_t>(0, actual + *dexterity + *temporary);
+    if (*frail > 0) actual = actual * 3 / 4;
+  }
+  if (actual > std::numeric_limits<int>::max() - *block) {
     return ActionFault{ActionFaultCode::StateInvariant};
   }
-  *block += amount_;
+  *block += static_cast<int>(actual);
   return StepCompleted{};
 }
 
