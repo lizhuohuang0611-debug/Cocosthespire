@@ -1,0 +1,109 @@
+/***************************************************************************
+  文件名称：ChoiceActions.cpp
+  功    能：实现一次性选牌恢复与批量移动。
+  调用关系：ActionExecutor 多态推进 RequestChoiceAction 及其子行为。
+  说    明：合法回应先验证，再移动；无候选跳过这对效果。
+ ***************************************************************************/
+#include "Battle/Actions/ChoiceActions.h"
+
+#include <memory>
+#include <utility>
+
+#include "Battle/Actions/ActionContext.h"
+#include "Battle/Systems/BattleLifecycle.h"
+#include "Model/BattleState.h"
+
+namespace cts::battle {
+namespace {
+/***************************************************************************
+  类型名称：MoveChosenCardsAction
+  功    能：消费已经验证的选择值，按声明顺序移动手牌。
+  说    明：只由匹配的 RequestChoiceAction 创建；不接受外部命令。
+ ***************************************************************************/
+class MoveChosenCardsAction final : public GameAction {
+ public:
+  /***************************************************************************
+  函数名称：MoveChosenCardsAction
+  功    能：保存回应与去向。
+  输入参数：selection：已校验选择；destination：牌区。
+  返 回 值：无。
+  说    明：按值持有，避免悬空。
+ ***************************************************************************/
+  MoveChosenCardsAction(ChoiceSelection selection, CardZone destination)
+      : selection_(std::move(selection)), destination_(destination) {}
+  /***************************************************************************
+  函数名称：advance
+  功    能：调用批量牌区移动规则。
+  输入参数：context：真实战斗；input：不使用。
+  返 回 值：完成或故障。
+  说    明：失败不继续后续效果。
+ ***************************************************************************/
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    if (BattleLifecycle::IsClosed(context.state())) return StepCancelChain{};
+    if (MoveSelectedHandCards(context.state(), selection_, destination_) !=
+        ChoiceMoveResult::Moved) {
+      return ActionFault{ActionFaultCode::StateInvariant};
+    }
+    return StepCompleted{};
+  }
+ private:
+  ChoiceSelection selection_;
+  CardZone destination_;
+};
+}  // namespace
+
+/***************************************************************************
+  函数名称：RequestChoiceAction::RequestChoiceAction
+  功    能：保存参数。
+  输入参数：actor、rule、destination。
+  返 回 值：无。
+  说    明：候选到执行时才生成。
+ ***************************************************************************/
+RequestChoiceAction::RequestChoiceAction(EntityId actor, TargetRule rule,
+                                         CardZone destination)
+    : actor_(actor), rule_(rule), destination_(destination) {}
+
+/***************************************************************************
+  函数名称：RequestChoiceAction::advance
+  功    能：先请求，后恢复。
+  输入参数：context、input。
+  返 回 值：等待、完成或故障。
+  说    明：跳过标记不产生移牌，合法回应只生成一次移牌。
+ ***************************************************************************/
+StepResult RequestChoiceAction::advance(ActionContext& context,
+                                        const ResumeInput& input) {
+  auto& state = context.state();
+  if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
+  if (!requested_) {
+    if (!std::holds_alternative<std::monostate>(input)) {
+      return ActionFault{ActionFaultCode::InvalidContinuation};
+    }
+    const PlayerState* actor = nullptr;
+    for (const auto& player : state.players) {
+      if (player.entity != actor_) continue;
+      if (actor) return ActionFault{ActionFaultCode::StateInvariant};
+      actor = &player;
+    }
+    if (!actor || !actor->isAlive()) {
+      return ActionFault{ActionFaultCode::StateInvariant};
+    }
+    owner_ = actor->player;
+    requested_ = true;
+    return WaitForChoice{owner_, rule_};
+  }
+  if (std::holds_alternative<ChoiceSkipped>(input)) return StepCompleted{};
+  const auto* selection = std::get_if<ChoiceSelection>(&input);
+  if (!selection || selection->owner != owner_ ||
+      selection->battle != state.stamp.battle ||
+      selection->rule.domain != rule_.domain ||
+      selection->rule.minCount != rule_.minCount ||
+      selection->rule.maxCount != rule_.maxCount) {
+    return ActionFault{ActionFaultCode::InvalidContinuation};
+  }
+  if (!selection->values.empty()) {
+    context.scheduleFollowUp(std::make_unique<MoveChosenCardsAction>(
+        *selection, destination_));
+  }
+  return StepCompleted{};
+}
+}  // namespace cts::battle

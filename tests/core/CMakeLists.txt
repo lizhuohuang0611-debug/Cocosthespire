@@ -1,0 +1,75 @@
+# 使用独立控制台程序，使核心测试不依赖游戏界面。
+add_executable(cts_core_tests
+    TestMain.cpp
+    TestSupport.h
+    ModelTests.cpp
+)
+
+# P0.3 行为队列及执行器测试。
+target_sources(cts_core_tests PRIVATE
+    ActionQueueTests.cpp
+    ActionExecutorTests.cpp
+)
+
+# P0.4：将伤害规则和行为集成测试加入测试程序。
+target_sources(cts_core_tests PRIVATE
+    DamageTests.cpp
+)
+
+# P1：卡牌基础模型与效果解析测试。
+target_sources(cts_core_tests PRIVATE
+    CardFoundationTests.cpp
+)
+
+# P1：完整出牌行为及终局控制测试。
+target_sources(cts_core_tests PRIVATE
+    PlayCardTests.cpp
+)
+
+# P2：普通抽洗及实际出牌的集成检查。
+target_sources(cts_core_tests PRIVATE
+    DrawTests.cpp
+    DrawPlayTests.cpp
+)
+
+# 复用正式游戏所链接的同一份核心静态库。
+target_link_libraries(cts_core_tests PRIVATE cts_core)
+
+# 向 CTest 注册测试程序，使其能够根据退出状态报告测试结果。
+add_test(NAME cts_core_tests COMMAND cts_core_tests)
+
+# CTS_P3_TESTS：P3 回合与格挡模块。
+target_sources(cts_core_tests PRIVATE
+    TurnTests.cpp
+    TurnPlayTests.cpp
+)
+
+# CTS_P4_TESTS：P4 状态与触发。
+target_sources(cts_core_tests PRIVATE
+    StatusTests.cpp
+    StatusTurnTests.cpp
+)
+
+# CTS_P48_TESTS：P4.8 内容装配与敌人计划。
+target_sources(cts_core_tests PRIVATE
+    ContentPlanningTests.cpp
+)
+
+# CTS_P48B_TESTS：运行时内容规则。
+target_sources(cts_core_tests PRIVATE
+    RuntimeEffectTests.cpp
+)
+
+# CTS_P48C1_TESTS：选择请求规则与测试。
+target_sources(cts_core_tests PRIVATE
+    ChoiceTests.cpp
+)
+
+# P4.8C2：真实选择恢复集成。
+target_sources(cts_core_tests PRIVATE ChoiceResumeTests.cpp)
+
+# P5A：通过公开接口进行真实房主集成测试。
+target_sources(cts_core_tests PRIVATE BattleSystemTests.cpp)
+
+# P5B：实际事件与客户端回归。
+target_sources(cts_core_tests PRIVATE BattleEventTests.cpp BattleClientTests.cpp EventTestRegistry.h)

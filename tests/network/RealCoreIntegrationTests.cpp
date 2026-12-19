@@ -1,0 +1,1185 @@
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "EventTestRegistry.h"
+#include "Network/BattleCoreAdapter.h"
+#include "Network/ClientSession.h"
+#include "Network/FramedConnection.h"
+#include "Network/HostAdventure.h"
+#include "Network/OnlineBattleClient.h"
+#include "Network/ProtocolConversions.h"
+#include "Network/TcpSocket.h"
+#include "Protocol/Codec.h"
+#include "TestSupport.h"
+
+namespace cts::test
+{
+
+namespace
+{
+
+using namespace cts::network;
+namespace battle = cts::battle;
+namespace protocol = cts::protocol;
+using namespace cts::test::event_fixture;
+
+constexpr protocol::RoomId kRoom{42};
+constexpr protocol::RunId kRun{7};
+constexpr protocol::AdventureRoomId kFirstRoom{1};
+constexpr std::uint64_t kSeed = 2026;
+constexpr battle::PlayerId kHostSeat{1};
+constexpr battle::PlayerId kGuestSeat{2};
+
+std::vector<protocol::DeckEntry> Deck(std::initializer_list<protocol::CardDefinitionId> ids)
+{
+    std::vector<protocol::DeckEntry> result;
+    for (const protocol::CardDefinitionId id : ids)
+    {
+        result.push_back(protocol::DeckEntry{id, false});
+    }
+    return result;
+}
+
+std::vector<protocol::DeckEntry> DeckOf(std::initializer_list<battle::CardDefinitionId> ids)
+{
+    std::vector<protocol::DeckEntry> result;
+    for (const battle::CardDefinitionId id : ids)
+    {
+        result.push_back(protocol::DeckEntry{ToProtocol(id), false});
+    }
+    return result;
+}
+
+std::vector<battle::DeckEntry> BattleDeck(std::initializer_list<battle::CardDefinitionId> ids)
+{
+    std::vector<battle::DeckEntry> result;
+    for (const battle::CardDefinitionId id : ids)
+    {
+        result.push_back(battle::DeckEntry{id, false});
+    }
+    return result;
+}
+
+std::vector<protocol::EnemyDefinitionId> Encounter()
+{
+    return {protocol::EnemyDefinitionId{1}};
+}
+
+const battle::PlayerView* FindPlayer(const battle::BattleSnapshot& snapshot, battle::PlayerId id)
+{
+    for (const battle::PlayerView& view : snapshot.players)
+    {
+        if (view.player == id)
+        {
+            return &view;
+        }
+    }
+    return nullptr;
+}
+
+const battle::CardView* FindCard(const battle::BattleSnapshot& snapshot, battle::PlayerId owner,
+                                 battle::CardDefinitionId definition)
+{
+    const battle::PlayerView* player = FindPlayer(snapshot, owner);
+    if (player == nullptr)
+    {
+        return nullptr;
+    }
+    for (const battle::CardView& card : player->hand)
+    {
+        if (card.definition == definition)
+        {
+            return &card;
+        }
+    }
+    return nullptr;
+}
+
+bool SameStatuses(const std::vector<battle::StatusView>& left,
+                  const std::vector<battle::StatusView>& right)
+{
+    if (left.size() != right.size())
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < left.size(); ++i)
+    {
+        if (left[i].type != right[i].type || left[i].stacks != right[i].stacks ||
+            left[i].remainingTurns != right[i].remainingTurns)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool SameSnapshot(const battle::BattleSnapshot& left, const battle::BattleSnapshot& right)
+{
+    if (left.stamp.battle != right.stamp.battle || left.stamp.round != right.stamp.round ||
+        left.stamp.version != right.stamp.version || left.phase != right.phase ||
+        left.outcome != right.outcome || left.lastEvent != right.lastEvent)
+    {
+        return false;
+    }
+    if (left.pendingChoice.has_value() != right.pendingChoice.has_value())
+    {
+        return false;
+    }
+    if (left.pendingChoice.has_value())
+    {
+        const battle::ChoiceView& a = *left.pendingChoice;
+        const battle::ChoiceView& b = *right.pendingChoice;
+        if (a.request != b.request || a.owner != b.owner || a.rule.domain != b.rule.domain ||
+            a.rule.minCount != b.rule.minCount || a.rule.maxCount != b.rule.maxCount ||
+            a.options.size() != b.options.size())
+        {
+            return false;
+        }
+        for (std::size_t i = 0; i < a.options.size(); ++i)
+        {
+            if (a.options[i].index() != b.options[i].index())
+            {
+                return false;
+            }
+            if (std::holds_alternative<battle::EntityId>(a.options[i]))
+            {
+                if (std::get<battle::EntityId>(a.options[i]) != std::get<battle::EntityId>(b.options[i]))
+                {
+                    return false;
+                }
+            }
+            else if (std::get<battle::CardInstanceId>(a.options[i]) !=
+                     std::get<battle::CardInstanceId>(b.options[i]))
+            {
+                return false;
+            }
+        }
+    }
+    if (left.players.size() != right.players.size() || left.enemies.size() != right.enemies.size())
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < left.players.size(); ++i)
+    {
+        const battle::PlayerView& a = left.players[i];
+        const battle::PlayerView& b = right.players[i];
+        if (a.player != b.player || a.energy != b.energy || a.ready != b.ready ||
+            a.combatant.id != b.combatant.id || a.combatant.hp != b.combatant.hp ||
+            a.combatant.maxHp != b.combatant.maxHp || a.combatant.block != b.combatant.block ||
+            a.piles.draw != b.piles.draw || a.piles.discard != b.piles.discard ||
+            a.piles.exhaust != b.piles.exhaust || !SameStatuses(a.combatant.statuses, b.combatant.statuses) ||
+            a.hand.size() != b.hand.size())
+        {
+            return false;
+        }
+        for (std::size_t j = 0; j < a.hand.size(); ++j)
+        {
+            if (a.hand[j].id != b.hand[j].id || a.hand[j].definition != b.hand[j].definition ||
+                a.hand[j].energyCost != b.hand[j].energyCost || a.hand[j].upgraded != b.hand[j].upgraded)
+            {
+                return false;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < left.enemies.size(); ++i)
+    {
+        const battle::EnemyView& a = left.enemies[i];
+        const battle::EnemyView& b = right.enemies[i];
+        if (a.combatant.id != b.combatant.id || a.combatant.hp != b.combatant.hp ||
+            a.combatant.maxHp != b.combatant.maxHp || a.combatant.block != b.combatant.block ||
+            !SameStatuses(a.combatant.statuses, b.combatant.statuses) ||
+            a.intent.has_value() != b.intent.has_value())
+        {
+            return false;
+        }
+        if (a.intent.has_value())
+        {
+            if (a.intent->moveId != b.intent->moveId || a.intent->targets != b.intent->targets ||
+                a.intent->previews.size() != b.intent->previews.size())
+            {
+                return false;
+            }
+            for (std::size_t j = 0; j < a.intent->previews.size(); ++j)
+            {
+                const battle::IntentPreview& x = a.intent->previews[j];
+                const battle::IntentPreview& y = b.intent->previews[j];
+                if (x.kind != y.kind || x.amount != y.amount || x.repetitions != y.repetitions ||
+                    x.status.has_value() != y.status.has_value())
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+template <typename T>
+std::size_t CountEvents(const std::vector<battle::BattleUpdate>& updates,
+                        std::size_t fromIndex = 0)
+{
+    std::size_t count = 0;
+    for (std::size_t i = fromIndex; i < updates.size(); ++i)
+    {
+        if (!updates[i].frame.has_value())
+        {
+            continue;
+        }
+        for (const battle::BattleEvent& event : updates[i].frame->events)
+        {
+            if (std::holds_alternative<T>(event.data))
+            {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+const battle::CommandResult* FindResult(const std::vector<battle::BattleUpdate>& updates,
+                                        battle::CommandId id, std::size_t fromIndex = 0)
+{
+    for (std::size_t i = fromIndex; i < updates.size(); ++i)
+    {
+        for (const battle::CommandResult& result : updates[i].results)
+        {
+            if (result.key.id == id)
+            {
+                return &result;
+            }
+        }
+    }
+    return nullptr;
+}
+
+bool HasResultError(const std::vector<battle::BattleUpdate>& updates, battle::CommandId id,
+                    battle::CommandError error, std::size_t fromIndex = 0)
+{
+    const battle::CommandResult* result = FindResult(updates, id, fromIndex);
+    return result != nullptr && result->error == error;
+}
+
+std::vector<battle::BattleFrame> CollectFrames(const std::vector<battle::BattleUpdate>& updates)
+{
+    std::vector<battle::BattleFrame> frames;
+    for (const battle::BattleUpdate& update : updates)
+    {
+        if (update.frame.has_value())
+        {
+            frames.push_back(*update.frame);
+        }
+    }
+    return frames;
+}
+
+std::vector<std::uint8_t> EncodeFrame(const battle::BattleFrame& frame)
+{
+    protocol::BattleFrameMessage message;
+    message.frame = ToProtocol(frame);
+    return protocol::EncodeMessage(protocol::Message{message});
+}
+
+void AppendUpdates(std::vector<battle::BattleUpdate> incoming,
+                   std::vector<battle::BattleUpdate>& target)
+{
+    for (battle::BattleUpdate& update : incoming)
+    {
+        target.push_back(std::move(update));
+    }
+}
+
+std::string BytesOf(const std::vector<std::uint8_t>& bytes)
+{
+    return std::string(bytes.begin(), bytes.end());
+}
+
+struct OnlinePair
+{
+    Registry registry;
+    std::unique_ptr<HostSession> host;
+    std::unique_ptr<HostBattleClient> hostClient;
+    std::unique_ptr<HostAdventure> adventure;
+    std::unique_ptr<GuestBattleClient> guest;
+    std::vector<battle::BattleUpdate> hostUpdates;
+    std::vector<battle::BattleUpdate> guestUpdates;
+
+    OnlinePair()
+    {
+        std::string error;
+        TcpSocket listener = TcpSocket::Listen("127.0.0.1", 0, 8, &error);
+        host = std::make_unique<HostSession>(std::move(listener), kRoom, "HostPlayer",
+                                             std::make_unique<BattleCoreAdapter>(registry));
+        hostClient = std::make_unique<HostBattleClient>(*host);
+    }
+
+    void InitAdventure(std::vector<battle::DeckEntry> hostDeck,
+                       std::vector<battle::DeckEntry> guestDeck, int hostHp = 50,
+                       int hostMaxHp = 50, int guestHp = 50, int guestMaxHp = 50)
+    {
+        std::vector<battle::PlayerSetup> players;
+        players.push_back(battle::PlayerSetup{kHostSeat, kCharacter, hostHp, hostMaxHp,
+                                              std::move(hostDeck), {}});
+        players.push_back(battle::PlayerSetup{kGuestSeat, kCharacter, guestHp, guestMaxHp,
+                                              std::move(guestDeck), {}});
+        adventure = std::make_unique<HostAdventure>(registry, kRun, std::move(players),
+                                                    std::vector<protocol::AdventureRoomId>{});
+    }
+
+    bool ConnectGuest(const std::string& name = "Guest")
+    {
+        guest.reset();
+        std::string error;
+        TcpSocket socket = TcpSocket::Connect("127.0.0.1", host->Port(), 2000, &error);
+        if (!socket.IsValid())
+        {
+            return false;
+        }
+        guest = std::make_unique<GuestBattleClient>(
+            std::make_unique<ClientSession>(FramedConnection(std::move(socket)), kRoom, name));
+        guest->StartJoin();
+        return true;
+    }
+
+    void Step()
+    {
+        hostClient->Poll();
+        if (guest)
+        {
+            guest->Poll();
+        }
+        AppendUpdates(hostClient->pollUpdates(), hostUpdates);
+        if (guest)
+        {
+            AppendUpdates(guest->pollUpdates(), guestUpdates);
+        }
+    }
+
+    template <typename Done>
+    bool Pump(Done done, int timeoutMs = 4000)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        while (true)
+        {
+            Step();
+            if (done())
+            {
+                return true;
+            }
+            if (std::chrono::steady_clock::now() >= deadline)
+            {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+
+    bool BothSynced(protocol::BattleId id)
+    {
+        const std::optional<battle::BattleSnapshot> hostSnap = hostClient->latestSnapshot();
+        const std::optional<battle::BattleSnapshot> guestSnap = guest ? guest->latestSnapshot()
+                                                                      : std::nullopt;
+        return hostSnap.has_value() && guestSnap.has_value() &&
+               hostSnap->stamp.battle == ToBattle(id) &&
+               guestSnap->stamp.battle == ToBattle(id) &&
+               hostSnap->stamp.version == guestSnap->stamp.version &&
+               SameSnapshot(*hostSnap, *guestSnap);
+    }
+
+    bool JoinAndStart(protocol::BattleId battleId, protocol::AdventureRoomId room = kFirstRoom,
+                      std::uint64_t seed = kSeed)
+    {
+        if (!ConnectGuest())
+        {
+            return false;
+        }
+        if (!Pump([this]() { return host->GuestJoined() && guest->JoinAccepted(); }))
+        {
+            return false;
+        }
+        guest->SendReady(true);
+        hostClient->SetLocalReady(true);
+        const bool ready = Pump([this]() {
+            const protocol::RoomState roomState = host->CurrentRoom();
+            if (roomState.players.size() != 2)
+            {
+                return false;
+            }
+            return roomState.players[0].ready && roomState.players[1].ready;
+        });
+        if (!ready)
+        {
+            return false;
+        }
+        if (!adventure->StartRoomBattle(*host, battleId, room, seed, Encounter()))
+        {
+            return false;
+        }
+        return Pump([this, battleId]() { return BothSynced(battleId); });
+    }
+
+    battle::CommandId HostSubmit(battle::BattleViewStamp stamp, battle::BattleCommand command)
+    {
+        return hostClient->submit(stamp, std::move(command));
+    }
+
+    battle::CommandId GuestSubmit(battle::BattleViewStamp stamp, battle::BattleCommand command)
+    {
+        return guest->submit(stamp, std::move(command));
+    }
+};
+
+bool Test1StartIndependentHands()
+{
+    bool ok = true;
+    OnlinePair pair;
+    pair.InitAdventure(BattleDeck({kStrike, kDraw}), BattleDeck({kStrike, kDraw}));
+    ok = ok && pair.JoinAndStart(protocol::BattleId{100});
+    const battle::BattleSnapshot host = *pair.hostClient->latestSnapshot();
+    const battle::BattleSnapshot guest = *pair.guest->latestSnapshot();
+    ok = ok && host.stamp.version == 1 && host.stamp.round == 1 &&
+         host.phase == battle::BattlePhase::PlayerAction && SameSnapshot(host, guest);
+    const battle::PlayerView* hostView = FindPlayer(host, kHostSeat);
+    const battle::PlayerView* guestView = FindPlayer(host, kGuestSeat);
+    ok = ok && hostView != nullptr && guestView != nullptr && hostView->energy == 3 &&
+         guestView->energy == 3 && hostView->hand.size() == 2 && guestView->hand.size() == 2 &&
+         !hostView->ready && !guestView->ready;
+    bool distinctIds = true;
+    for (const battle::CardView& a : hostView->hand)
+    {
+        for (const battle::CardView& b : guestView->hand)
+        {
+            distinctIds = distinctIds && a.id != b.id;
+        }
+    }
+    ok = ok && distinctIds && FindCard(host, kHostSeat, kStrike) != nullptr &&
+         FindCard(host, kHostSeat, kDraw) != nullptr &&
+         FindCard(host, kGuestSeat, kStrike) != nullptr &&
+         FindCard(host, kGuestSeat, kDraw) != nullptr;
+    ok = ok && host.enemies.size() == 1 && host.enemies[0].intent.has_value() &&
+         host.enemies[0].intent->previews.size() == 1 &&
+         host.enemies[0].intent->previews[0].kind == battle::IntentKind::Attack &&
+         host.enemies[0].intent->previews[0].amount == 6;
+    ok = ok && CountEvents<battle::CardDrawnEvent>(pair.hostUpdates) == 4 &&
+         CountEvents<battle::EnemyIntentChangedEvent>(pair.hostUpdates) == 1 &&
+         CountEvents<battle::CardDrawnEvent>(pair.guestUpdates) == 4;
+    return ok;
+}
+
+bool Test2InterleavedPlays()
+{
+    bool ok = true;
+    OnlinePair pair;
+    pair.InitAdventure(BattleDeck({kStrike, kStrike}), BattleDeck({kStrike, kDraw}));
+    ok = ok && pair.JoinAndStart(protocol::BattleId{110});
+    battle::BattleSnapshot host = *pair.hostClient->latestSnapshot();
+    const battle::CardView* hostStrike = FindCard(host, kHostSeat, kStrike);
+    const battle::EntityId enemy = host.enemies[0].combatant.id;
+    ok = ok && hostStrike != nullptr;
+
+    const std::size_t hostResultMark = pair.hostUpdates.size();
+    const std::size_t guestResultMark = pair.guestUpdates.size();
+    const battle::CommandId hostId = pair.HostSubmit(
+        host.stamp, battle::PlayCardCommand{hostStrike->id, {enemy}});
+    ok = ok && pair.Pump([&pair]() {
+        return pair.BothSynced(protocol::BattleId{110}) &&
+               pair.hostClient->latestSnapshot()->enemies[0].combatant.hp == 30;
+    });
+    host = *pair.hostClient->latestSnapshot();
+    const battle::BattleSnapshot guest = *pair.guest->latestSnapshot();
+    ok = ok && FindPlayer(host, kHostSeat)->energy == 2 &&
+         FindPlayer(host, kHostSeat)->hand.size() == 1 &&
+         FindPlayer(host, kGuestSeat)->energy == 3 && host.enemies[0].combatant.hp == 30 &&
+         SameSnapshot(host, guest);
+    const battle::CommandResult* hostReceipt = FindResult(pair.hostUpdates, hostId, hostResultMark);
+    ok = ok && hostReceipt != nullptr && hostReceipt->state == battle::CommandState::Resolved &&
+         hostReceipt->key.player == kHostSeat && CountEvents<battle::CardPlayedEvent>(pair.hostUpdates, hostResultMark) == 1;
+    bool guestSawHostResult = false;
+    for (std::size_t i = guestResultMark; i < pair.guestUpdates.size(); ++i)
+    {
+        for (const battle::CommandResult& result : pair.guestUpdates[i].results)
+        {
+            guestSawHostResult = guestSawHostResult || result.key.player == kHostSeat;
+        }
+    }
+    ok = ok && !guestSawHostResult;
+
+    const std::size_t hostMark2 = pair.hostUpdates.size();
+    const battle::CardView* guestStrike = FindCard(host, kGuestSeat, kStrike);
+    const battle::CommandId guestId = pair.GuestSubmit(
+        host.stamp, battle::PlayCardCommand{guestStrike->id, {enemy}});
+    ok = ok && pair.Pump([&pair]() {
+        return pair.BothSynced(protocol::BattleId{110}) &&
+               pair.hostClient->latestSnapshot()->enemies[0].combatant.hp == 20;
+    });
+    const battle::BattleSnapshot host2 = *pair.hostClient->latestSnapshot();
+    const battle::BattleSnapshot guest2 = *pair.guest->latestSnapshot();
+    ok = ok && FindPlayer(host2, kGuestSeat)->energy == 2 &&
+         FindPlayer(host2, kGuestSeat)->hand.size() == 1 &&
+         FindPlayer(host2, kHostSeat)->energy == 2 && host2.enemies[0].combatant.hp == 20 &&
+         SameSnapshot(host2, guest2);
+    const battle::CommandResult* guestReceipt = FindResult(pair.guestUpdates, guestId);
+    ok = ok && guestReceipt != nullptr && guestReceipt->state == battle::CommandState::Resolved &&
+         guestReceipt->key.player == kGuestSeat;
+    bool hostSawGuestResult = false;
+    for (std::size_t i = hostMark2; i < pair.hostUpdates.size(); ++i)
+    {
+        for (const battle::CommandResult& result : pair.hostUpdates[i].results)
+        {
+            hostSawGuestResult = hostSawGuestResult || result.key.player == kGuestSeat;
+        }
+    }
+    ok = ok && !hostSawGuestResult &&
+         CountEvents<battle::DamageAppliedEvent>(pair.hostUpdates, hostMark2) == 2;
+    return ok;
+}
+
+bool Test3DuplicateCommand()
+{
+    bool ok = true;
+    OnlinePair pair;
+    pair.InitAdventure(BattleDeck({kStrike, kDraw}), BattleDeck({kStrike, kDraw}));
+    ok = ok && pair.JoinAndStart(protocol::BattleId{120});
+    battle::BattleSnapshot snap = *pair.hostClient->latestSnapshot();
+    const battle::CardView* hostStrike = FindCard(snap, kHostSeat, kStrike);
+    const battle::EntityId enemy = snap.enemies[0].combatant.id;
+    const battle::CommandId hostId = pair.HostSubmit(
+        snap.stamp, battle::PlayCardCommand{hostStrike->id, {enemy}});
+    ok = ok && pair.Pump([&pair]() {
+        return pair.BothSynced(protocol::BattleId{120}) &&
+               pair.hostClient->latestSnapshot()->enemies[0].combatant.hp == 30;
+    });
+    const battle::BattleSnapshot beforeHost = *pair.hostClient->latestSnapshot();
+    const battle::BattleSnapshot beforeGuest = *pair.guest->latestSnapshot();
+    const std::size_t hostMark = pair.hostUpdates.size();
+    ok = ok && pair.hostClient->Resend(hostId);
+    ok = ok && pair.Pump([&pair, hostMark, hostId]() {
+        return FindResult(pair.hostUpdates, hostId, hostMark) != nullptr;
+    });
+    const battle::CommandResult* hostDuplicate = FindResult(pair.hostUpdates, hostId, hostMark);
+    bool hostDuplicateHadFrame = false;
+    for (std::size_t i = hostMark; i < pair.hostUpdates.size(); ++i)
+    {
+        for (const battle::CommandResult& result : pair.hostUpdates[i].results)
+        {
+            if (result.key.id == hostId)
+            {
+                hostDuplicateHadFrame = hostDuplicateHadFrame || pair.hostUpdates[i].frame.has_value();
+            }
+        }
+    }
+    const battle::BattleSnapshot afterHost = *pair.hostClient->latestSnapshot();
+    ok = ok && hostDuplicate != nullptr && hostDuplicate->state == battle::CommandState::Resolved &&
+         hostDuplicate->error == battle::CommandError::None && !hostDuplicateHadFrame &&
+         SameSnapshot(beforeHost, afterHost) &&
+         FindPlayer(afterHost, kHostSeat)->energy == 2 &&
+         FindPlayer(afterHost, kHostSeat)->hand.size() == 1 &&
+         afterHost.enemies[0].combatant.hp == 30;
+
+    const battle::CardView* guestStrike = FindCard(afterHost, kGuestSeat, kStrike);
+    const std::size_t guestMark = pair.guestUpdates.size();
+    const battle::CommandId guestId = pair.GuestSubmit(
+        afterHost.stamp, battle::PlayCardCommand{guestStrike->id, {enemy}});
+    ok = ok && pair.guest->Resend(ToProtocol(guestId));
+    ok = ok && pair.Pump([&pair, guestMark, guestId]() {
+        std::size_t receipts = 0;
+        bool hasFrameInReceiptUpdate = false;
+        for (std::size_t i = guestMark; i < pair.guestUpdates.size(); ++i)
+        {
+            for (const battle::CommandResult& result : pair.guestUpdates[i].results)
+            {
+                if (result.key.id == guestId)
+                {
+                    ++receipts;
+                    hasFrameInReceiptUpdate =
+                        hasFrameInReceiptUpdate || pair.guestUpdates[i].frame.has_value();
+                }
+            }
+        }
+        return receipts >= 2 && !hasFrameInReceiptUpdate && pair.BothSynced(protocol::BattleId{120}) &&
+               pair.hostClient->latestSnapshot()->enemies[0].combatant.hp == 20;
+    });
+    std::size_t guestReceipts = 0;
+    bool guestReceiptHadFrame = false;
+    bool guestReceiptsResolved = true;
+    for (std::size_t i = guestMark; i < pair.guestUpdates.size(); ++i)
+    {
+        for (const battle::CommandResult& result : pair.guestUpdates[i].results)
+        {
+            if (result.key.id == guestId)
+            {
+                ++guestReceipts;
+                guestReceiptHadFrame = guestReceiptHadFrame || pair.guestUpdates[i].frame.has_value();
+                guestReceiptsResolved =
+                    guestReceiptsResolved && result.state == battle::CommandState::Resolved &&
+                    result.error == battle::CommandError::None;
+            }
+        }
+    }
+    const battle::BattleSnapshot afterGuestDup = *pair.guest->latestSnapshot();
+    const battle::BattleSnapshot hostAfterGuestDup = *pair.hostClient->latestSnapshot();
+    ok = ok && guestReceipts == 2 && !guestReceiptHadFrame && guestReceiptsResolved &&
+         SameSnapshot(afterGuestDup, hostAfterGuestDup) &&
+         FindPlayer(afterGuestDup, kGuestSeat)->energy == 2 &&
+         FindPlayer(afterGuestDup, kGuestSeat)->hand.size() == 1 &&
+         afterGuestDup.enemies[0].combatant.hp == 20 &&
+         CountEvents<battle::DamageAppliedEvent>(pair.hostUpdates, hostMark) == 2 &&
+         CountEvents<battle::DamageAppliedEvent>(pair.guestUpdates, guestMark) == 2;
+    return ok;
+}
+
+bool Test4EndTurnAndCancel()
+{
+    bool ok = true;
+    OnlinePair pair;
+    pair.InitAdventure(BattleDeck({kStrike, kDraw}), BattleDeck({kStrike, kDraw}));
+    ok = ok && pair.JoinAndStart(protocol::BattleId{130});
+    battle::BattleSnapshot snap = *pair.hostClient->latestSnapshot();
+    const battle::BattleVersion initialVersion = snap.stamp.version;
+    const battle::CommandId endId = pair.HostSubmit(snap.stamp, battle::EndTurnCommand{});
+    ok = ok && pair.Pump([&pair]() {
+        const std::optional<battle::BattleSnapshot> h = pair.hostClient->latestSnapshot();
+        return h.has_value() && FindPlayer(*h, kHostSeat)->ready &&
+               pair.BothSynced(protocol::BattleId{130});
+    });
+    snap = *pair.hostClient->latestSnapshot();
+    ok = ok && snap.stamp.round == 1 && FindPlayer(snap, kHostSeat)->ready &&
+         !FindPlayer(snap, kGuestSeat)->ready && FindResult(pair.hostUpdates, endId)->error ==
+         battle::CommandError::None;
+
+    const battle::CommandId cancelId = pair.HostSubmit(snap.stamp, battle::CancelEndTurnCommand{});
+    ok = ok && pair.Pump([&pair]() {
+        const std::optional<battle::BattleSnapshot> h = pair.hostClient->latestSnapshot();
+        return h.has_value() && !FindPlayer(*h, kHostSeat)->ready &&
+               pair.BothSynced(protocol::BattleId{130});
+    });
+    snap = *pair.hostClient->latestSnapshot();
+    ok = ok && snap.stamp.round == 1 && snap.stamp.version > initialVersion &&
+         FindResult(pair.hostUpdates, cancelId)->error == battle::CommandError::None &&
+         CountEvents<battle::ReadyChangedEvent>(pair.hostUpdates) == 2;
+
+    const battle::CommandId endAgain = pair.HostSubmit(snap.stamp, battle::EndTurnCommand{});
+    ok = ok && pair.Pump([&pair]() {
+        const std::optional<battle::BattleSnapshot> h = pair.hostClient->latestSnapshot();
+        return h.has_value() && FindPlayer(*h, kHostSeat)->ready &&
+               pair.BothSynced(protocol::BattleId{130});
+    });
+    snap = *pair.hostClient->latestSnapshot();
+    const battle::CommandId guestEnd = pair.GuestSubmit(snap.stamp, battle::EndTurnCommand{});
+    ok = ok && pair.Pump([&pair]() {
+        const std::optional<battle::BattleSnapshot> h = pair.hostClient->latestSnapshot();
+        return h.has_value() && h->stamp.round == 2 && pair.BothSynced(protocol::BattleId{130});
+    });
+    const battle::BattleSnapshot host = *pair.hostClient->latestSnapshot();
+    const battle::BattleSnapshot guest = *pair.guest->latestSnapshot();
+    const int hostHp = FindPlayer(host, kHostSeat)->combatant.hp;
+    const int guestHp = FindPlayer(host, kGuestSeat)->combatant.hp;
+    ok = ok && SameSnapshot(host, guest) && host.stamp.round == 2 &&
+         !FindPlayer(host, kHostSeat)->ready && !FindPlayer(host, kGuestSeat)->ready &&
+         hostHp + guestHp == 94 && FindPlayer(host, kHostSeat)->energy == 3 &&
+         FindPlayer(host, kGuestSeat)->energy == 3 &&
+         FindResult(pair.hostUpdates, endAgain) != nullptr &&
+         FindResult(pair.guestUpdates, guestEnd) != nullptr &&
+         CountEvents<battle::DamageAppliedEvent>(pair.guestUpdates) == 1;
+    return ok;
+}
+
+bool Test5ChoiceInvalidAndRecovery()
+{
+    bool ok = true;
+    OnlinePair pair;
+    pair.InitAdventure(BattleDeck({kStrike, kDraw}), BattleDeck({kChoice, kDraw}));
+    ok = ok && pair.JoinAndStart(protocol::BattleId{140});
+    battle::BattleSnapshot snap = *pair.hostClient->latestSnapshot();
+    const battle::CardView* choice = FindCard(snap, kGuestSeat, kChoice);
+    const battle::PlayerId hostBefore = kHostSeat;
+    ok = ok && choice != nullptr && FindPlayer(snap, hostBefore) != nullptr;
+
+    const battle::CommandId playId = pair.GuestSubmit(
+        snap.stamp, battle::PlayCardCommand{choice->id, {}});
+    ok = ok && pair.Pump([&pair]() {
+        const std::optional<battle::BattleSnapshot> h = pair.hostClient->latestSnapshot();
+        return h.has_value() && h->pendingChoice.has_value() &&
+               pair.BothSynced(protocol::BattleId{140});
+    });
+    snap = *pair.hostClient->latestSnapshot();
+    const battle::BattleSnapshot guestSnap = *pair.guest->latestSnapshot();
+    ok = ok && SameSnapshot(snap, guestSnap) && snap.pendingChoice.has_value() &&
+         snap.pendingChoice->owner == kGuestSeat &&
+         snap.pendingChoice->rule.domain == battle::TargetDomain::OwnHand &&
+         snap.pendingChoice->options.size() == 1 &&
+         std::holds_alternative<battle::CardInstanceId>(snap.pendingChoice->options[0]);
+    const battle::CommandResult* playResult = FindResult(pair.guestUpdates, playId);
+    ok = ok && playResult != nullptr &&
+         playResult->state == battle::CommandState::WaitingForInput &&
+         playResult->pendingChoice == snap.pendingChoice->request &&
+         CountEvents<battle::ChoiceRequestedEvent>(pair.hostUpdates) == 1;
+    bool hostSawGuestReceipt = false;
+    for (const battle::BattleUpdate& update : pair.hostUpdates)
+    {
+        for (const battle::CommandResult& result : update.results)
+        {
+            hostSawGuestReceipt = hostSawGuestReceipt || result.key.player == kGuestSeat;
+        }
+    }
+    ok = ok && !hostSawGuestReceipt;
+
+    const battle::ChoiceView pending = *snap.pendingChoice;
+    const battle::BattleVersion waitingVersion = snap.stamp.version;
+    const battle::EventSequence waitingEvent = snap.lastEvent;
+    const battle::ClientSequence seqBeforeInvalid = pair.guest->Session()->NextClientSequence();
+    const std::size_t invalidMark = pair.guestUpdates.size();
+    const battle::CommandId invalidId = pair.GuestSubmit(
+        snap.stamp, battle::ChooseCardsCommand{pending.request, {}});
+    ok = ok && pair.Pump([&pair, invalidMark, invalidId]() {
+        return FindResult(pair.guestUpdates, invalidId, invalidMark) != nullptr;
+    });
+    const battle::CommandResult* invalid = FindResult(pair.guestUpdates, invalidId, invalidMark);
+    ok = ok && invalid != nullptr && invalid->state == battle::CommandState::Rejected &&
+         invalid->error == battle::CommandError::InvalidChoice &&
+         invalid->nextExpectedSequence == seqBeforeInvalid + 1 &&
+         pair.guest->Session()->NextClientSequence() == seqBeforeInvalid + 1 &&
+         pair.Pump([&pair]() { return pair.BothSynced(protocol::BattleId{140}); });
+    snap = *pair.hostClient->latestSnapshot();
+    ok = ok && snap.stamp.version == waitingVersion && snap.lastEvent == waitingEvent &&
+         snap.pendingChoice.has_value() && snap.pendingChoice->request == pending.request;
+
+    const std::size_t wrongKindMark = pair.guestUpdates.size();
+    const battle::CommandId wrongKindId = pair.GuestSubmit(snap.stamp, battle::EndTurnCommand{});
+    ok = ok && pair.Pump([&pair, wrongKindMark, wrongKindId]() {
+        return FindResult(pair.guestUpdates, wrongKindId, wrongKindMark) != nullptr;
+    });
+    const battle::CommandResult* wrongKind =
+        FindResult(pair.guestUpdates, wrongKindId, wrongKindMark);
+    ok = ok && wrongKind != nullptr &&
+         wrongKind->error == battle::CommandError::WaitingForChoice &&
+         pair.Pump([&pair]() { return pair.BothSynced(protocol::BattleId{140}); });
+    snap = *pair.hostClient->latestSnapshot();
+    ok = ok && snap.pendingChoice.has_value() && snap.stamp.version == waitingVersion;
+
+    const battle::CardInstanceId selected =
+        std::get<battle::CardInstanceId>(pending.options.front());
+    const std::size_t replyMark = pair.guestUpdates.size();
+    const battle::CommandId replyId = pair.GuestSubmit(
+        snap.stamp, battle::ChooseCardsCommand{pending.request, {selected}});
+    ok = ok && pair.Pump([&pair, replyMark, replyId]() {
+        const std::optional<battle::BattleSnapshot> h = pair.hostClient->latestSnapshot();
+        const battle::CommandResult* result = FindResult(pair.guestUpdates, replyId, replyMark);
+        return h.has_value() && !h->pendingChoice.has_value() && result != nullptr &&
+               result->state == battle::CommandState::Resolved &&
+               pair.BothSynced(protocol::BattleId{140});
+    });
+    snap = *pair.hostClient->latestSnapshot();
+    const battle::BattleSnapshot guestAfter = *pair.guest->latestSnapshot();
+    ok = ok && SameSnapshot(snap, guestAfter) && !snap.pendingChoice.has_value() &&
+         snap.stamp.version > waitingVersion &&
+         CountEvents<battle::CardMovedEvent>(pair.guestUpdates, replyMark) == 2 &&
+         CountEvents<battle::StatusChangedEvent>(pair.guestUpdates, replyMark) == 1;
+    const battle::PlayerView* guestView = FindPlayer(snap, kGuestSeat);
+    bool hasStrength = false;
+    if (guestView != nullptr)
+    {
+        for (const battle::StatusView& status : guestView->combatant.statuses)
+        {
+            if (status.type == kStrengthStatus && status.stacks == 2)
+            {
+                hasStrength = true;
+            }
+        }
+    }
+    ok = ok && hasStrength && snap.phase == battle::BattlePhase::PlayerAction &&
+         snap.stamp.round == 1;
+    return ok;
+}
+
+bool Test6BothEndsConsistent()
+{
+    bool ok = true;
+    OnlinePair pair;
+    pair.InitAdventure(BattleDeck({kStrike, kStrike, kDraw}), BattleDeck({kStrike, kStrike, kDraw}));
+    ok = ok && pair.JoinAndStart(protocol::BattleId{150});
+    battle::BattleSnapshot snap = *pair.hostClient->latestSnapshot();
+    const battle::CardView* hostStrike = nullptr;
+    const battle::CardView* guestStrike = nullptr;
+    const battle::EntityId enemy = snap.enemies[0].combatant.id;
+    for (int round = 0; round < 2; ++round)
+    {
+        snap = *pair.hostClient->latestSnapshot();
+        hostStrike = FindCard(snap, kHostSeat, kStrike);
+        guestStrike = FindCard(snap, kGuestSeat, kStrike);
+        if (hostStrike == nullptr || guestStrike == nullptr)
+        {
+            return false;
+        }
+        pair.HostSubmit(snap.stamp, battle::PlayCardCommand{hostStrike->id, {enemy}});
+        ok = ok && pair.Pump([&pair]() { return pair.BothSynced(protocol::BattleId{150}); });
+        snap = *pair.hostClient->latestSnapshot();
+        guestStrike = FindCard(snap, kGuestSeat, kStrike);
+        pair.GuestSubmit(snap.stamp, battle::PlayCardCommand{guestStrike->id, {enemy}});
+        ok = ok && pair.Pump([&pair]() { return pair.BothSynced(protocol::BattleId{150}); });
+        snap = *pair.hostClient->latestSnapshot();
+        if (snap.outcome.has_value())
+        {
+            break;
+        }
+        pair.HostSubmit(snap.stamp, battle::EndTurnCommand{});
+        ok = ok && pair.Pump([&pair]() { return pair.BothSynced(protocol::BattleId{150}); });
+        snap = *pair.hostClient->latestSnapshot();
+        pair.GuestSubmit(snap.stamp, battle::EndTurnCommand{});
+        ok = ok && pair.Pump([&pair, round]() {
+            const std::optional<battle::BattleSnapshot> h = pair.hostClient->latestSnapshot();
+            return h.has_value() && pair.BothSynced(protocol::BattleId{150}) &&
+                   (h->stamp.round > static_cast<std::uint32_t>(round + 1) ||
+                    h->outcome.has_value());
+        });
+    }
+    const std::vector<battle::BattleFrame> hostFrames = CollectFrames(pair.hostUpdates);
+    const std::vector<battle::BattleFrame> guestFrames = CollectFrames(pair.guestUpdates);
+    ok = ok && hostFrames.size() == guestFrames.size() && hostFrames.size() >= 7 &&
+         SameSnapshot(*pair.hostClient->latestSnapshot(), *pair.guest->latestSnapshot()) &&
+         pair.hostClient->latestSnapshot()->stamp.battle == battle::BattleId{150} &&
+         pair.hostClient->latestSnapshot()->stamp.version ==
+             pair.guest->latestSnapshot()->stamp.version &&
+         pair.hostClient->latestSnapshot()->lastEvent ==
+             pair.guest->latestSnapshot()->lastEvent;
+    for (std::size_t i = 0; i < hostFrames.size() && i < guestFrames.size(); ++i)
+    {
+        ok = ok && BytesOf(EncodeFrame(hostFrames[i])) == BytesOf(EncodeFrame(guestFrames[i])) &&
+             hostFrames[i].snapshot.stamp.version >
+             (i == 0 ? battle::BattleVersion{0} : hostFrames[i - 1].snapshot.stamp.version);
+    }
+    ok = ok && pair.hostClient->FinalResolution().has_value() ==
+               pair.hostClient->latestSnapshot()->outcome.has_value() &&
+         pair.guest->FinalResolution().has_value() ==
+               pair.guest->latestSnapshot()->outcome.has_value();
+    return ok;
+}
+
+bool Test7DeadTeammateRevival()
+{
+    bool ok = true;
+    OnlinePair pair;
+    pair.InitAdventure(BattleDeck({kBurn, kStrike}), BattleDeck({kKill}), 2, 80, 50, 50);
+    ok = ok && pair.JoinAndStart(protocol::BattleId{160}, kFirstRoom);
+    battle::BattleSnapshot snap = *pair.hostClient->latestSnapshot();
+    ok = ok && FindPlayer(snap, kHostSeat)->combatant.hp == 2 &&
+         FindPlayer(snap, kHostSeat)->combatant.maxHp == 80;
+    const battle::CardView* burn = FindCard(snap, kHostSeat, kBurn);
+    const battle::CommandId burnId = pair.HostSubmit(snap.stamp, battle::PlayCardCommand{burn->id, {}});
+    ok = ok && pair.Pump([&pair]() {
+        const std::optional<battle::BattleSnapshot> h = pair.hostClient->latestSnapshot();
+        return h.has_value() && FindPlayer(*h, kHostSeat)->combatant.hp == 0 &&
+               pair.BothSynced(protocol::BattleId{160});
+    });
+    snap = *pair.hostClient->latestSnapshot();
+    ok = ok && FindResult(pair.hostUpdates, burnId) != nullptr &&
+         CountEvents<battle::PlayerDiedEvent>(pair.hostUpdates) == 1 &&
+         !snap.outcome.has_value() && pair.host->BattleRunning() &&
+         FindPlayer(*pair.guest->latestSnapshot(), kHostSeat)->combatant.hp == 0;
+
+    const battle::CardView* kill = FindCard(snap, kGuestSeat, kKill);
+    const battle::EntityId enemy = snap.enemies[0].combatant.id;
+    const std::size_t winMark = pair.guestUpdates.size();
+    const battle::CommandId killId = pair.GuestSubmit(
+        snap.stamp, battle::PlayCardCommand{kill->id, {enemy}});
+    ok = ok && pair.Pump([&pair]() {
+        const std::optional<battle::BattleSnapshot> h = pair.hostClient->latestSnapshot();
+        const std::optional<battle::BattleSnapshot> g = pair.guest->latestSnapshot();
+        return h.has_value() && g.has_value() && h->outcome.has_value() &&
+               pair.BothSynced(protocol::BattleId{160});
+    });
+    const battle::BattleSnapshot host = *pair.hostClient->latestSnapshot();
+    const battle::BattleSnapshot guest = *pair.guest->latestSnapshot();
+    ok = ok && SameSnapshot(host, guest) && host.outcome == battle::BattleOutcome::Victory &&
+         host.phase == battle::BattlePhase::Victory &&
+         FindPlayer(host, kHostSeat)->combatant.hp == 1 &&
+         FindPlayer(host, kHostSeat)->combatant.maxHp == 80 &&
+         FindPlayer(host, kGuestSeat)->combatant.hp == 50 &&
+         FindResult(pair.guestUpdates, killId) != nullptr &&
+         !pair.host->BattleRunning() &&
+         pair.host->CurrentRoom().phase == protocol::RoomPhase::Lobby;
+    const std::vector<battle::BattleFrame> frames = CollectFrames(pair.guestUpdates);
+    ok = ok && !frames.empty();
+    const battle::BattleFrame& terminal = frames.back();
+    std::size_t enemyDiedIndex = terminal.events.size();
+    std::size_t revivedIndex = terminal.events.size();
+    std::size_t battleEndedIndex = terminal.events.size();
+    for (std::size_t i = 0; i < terminal.events.size(); ++i)
+    {
+        if (std::holds_alternative<battle::EnemyDiedEvent>(terminal.events[i].data))
+        {
+            enemyDiedIndex = i;
+        }
+        if (const auto* revived = std::get_if<battle::PlayerRevivedEvent>(&terminal.events[i].data))
+        {
+            revivedIndex = i;
+            ok = ok && revived->player == kHostSeat && revived->hp == 1 && revived->maxHp == 80;
+        }
+        if (std::holds_alternative<battle::BattleEndedEvent>(terminal.events[i].data))
+        {
+            battleEndedIndex = i;
+        }
+    }
+    ok = ok && enemyDiedIndex < revivedIndex && revivedIndex < battleEndedIndex &&
+         battleEndedIndex + 1 == terminal.events.size() &&
+         CountEvents<battle::EnemyDiedEvent>(pair.guestUpdates, winMark) == 1 &&
+         CountEvents<battle::PlayerRevivedEvent>(pair.guestUpdates, winMark) == 1;
+
+    ok = ok && pair.adventure->ApplyTerminal(host) &&
+         !pair.adventure->ApplyTerminal(host) && pair.adventure->Defeated() == false &&
+         pair.adventure->LastOutcome() == protocol::BattleOutcome::Victory &&
+         pair.adventure->CompletedRooms().size() == 1 &&
+         pair.adventure->CompletedRooms()[0] == kFirstRoom;
+    const std::vector<protocol::PlayerSetup> saved = pair.adventure->Players();
+    ok = ok && saved.size() == 2 && saved[0].hp == 1 && saved[0].maxHp == 80 &&
+         saved[0].permanentDeck.size() == 2 && saved[1].hp == 50 &&
+         saved[1].permanentDeck.size() == 1;
+    const std::vector<protocol::DeckEntry> offers{
+        {ToProtocol(kStrike), true}, {ToProtocol(kDraw), false}};
+    ok = ok && !pair.adventure->ChooseReward(protocol::BattleId{160}, protocol::kHostPlayer,
+                                              offers, 9) &&
+         pair.adventure->ChooseReward(protocol::BattleId{160}, protocol::kHostPlayer, offers, 0) &&
+         !pair.adventure->ChooseReward(protocol::BattleId{160}, protocol::kHostPlayer, offers, 0) &&
+         pair.adventure->ChooseReward(protocol::BattleId{160}, protocol::kGuestPlayer, offers,
+                                      std::nullopt) &&
+         !pair.adventure->ChooseReward(protocol::BattleId{160}, protocol::kGuestPlayer, offers,
+                                       std::nullopt);
+    const std::vector<protocol::PlayerSetup> rewarded = pair.adventure->Players();
+    ok = ok && rewarded[0].permanentDeck.size() == 3 &&
+         rewarded[0].permanentDeck.back().definition == ToProtocol(kStrike) &&
+         rewarded[0].permanentDeck.back().upgraded && rewarded[1].permanentDeck.size() == 1;
+    return ok;
+}
+
+bool Test8DisconnectRestoreAndOldBattle()
+{
+    bool ok = true;
+    OnlinePair pair;
+    pair.InitAdventure(BattleDeck({kStrike, kStrike}), BattleDeck({kStrike, kDraw}));
+    ok = ok && pair.JoinAndStart(protocol::BattleId{200});
+    const std::vector<protocol::PlayerSetup> entryPlayers = pair.adventure->Players();
+    const protocol::RoomCheckpoint entryCheckpoint = *pair.adventure->SavedCheckpoint();
+    battle::BattleSnapshot snap = *pair.hostClient->latestSnapshot();
+    const battle::CardView* hostStrike = FindCard(snap, kHostSeat, kStrike);
+    const battle::EntityId enemy = snap.enemies[0].combatant.id;
+    pair.HostSubmit(snap.stamp, battle::PlayCardCommand{hostStrike->id, {enemy}});
+    ok = ok && pair.Pump([&pair]() {
+        return pair.BothSynced(protocol::BattleId{200}) &&
+               pair.hostClient->latestSnapshot()->enemies[0].combatant.hp == 30;
+    });
+    const battle::BattleViewStamp oldStamp = pair.hostClient->latestSnapshot()->stamp;
+    const std::size_t stopMark = pair.hostUpdates.size();
+    pair.guest.reset();
+    ok = ok && pair.Pump([&pair]() {
+        return !pair.host->BattleRunning() &&
+               pair.host->PendingRestoredBattle() == protocol::BattleId{201};
+    });
+    ok = ok && pair.host->PendingRestoredBattle() == protocol::BattleId{201} &&
+         pair.host->CurrentRoom().phase == protocol::RoomPhase::Lobby &&
+         !pair.host->GuestJoined() && pair.adventure->ActiveBattle() == protocol::BattleId{201} &&
+         pair.adventure->SavedCheckpoint().has_value() &&
+         pair.adventure->SavedCheckpoint()->entry.room == kFirstRoom &&
+         pair.adventure->SavedCheckpoint()->entry.battleSeed == kSeed;
+    bool sawStopped = false;
+    for (std::size_t i = stopMark; i < pair.hostUpdates.size(); ++i)
+    {
+        sawStopped = sawStopped || (pair.hostUpdates[i].stopped.has_value() &&
+                                    *pair.hostUpdates[i].stopped == battle::BattleStopReason::RoomAborted);
+    }
+    ok = ok && sawStopped;
+    const std::vector<protocol::PlayerSetup> afterAbort = pair.adventure->Players();
+    ok = ok && afterAbort.size() == 2 && afterAbort[0].hp == entryPlayers[0].hp &&
+         afterAbort[0].permanentDeck.size() == 2 && afterAbort[1].hp == entryPlayers[1].hp &&
+         afterAbort[1].permanentDeck.size() == 2 &&
+         entryCheckpoint.beforeRoom.players.size() == 2 &&
+         entryCheckpoint.entry.encounter == Encounter();
+
+    ok = ok && pair.ConnectGuest("GuestAgain");
+    ok = ok && pair.Pump([&pair]() { return pair.host->GuestJoined() && pair.guest->JoinAccepted(); });
+    ok = ok && pair.host->PendingRestoredBattle() == protocol::BattleId{201};
+    pair.guest->SendReady(true);
+    pair.hostClient->SetLocalReady(true);
+    ok = ok && pair.Pump([&pair]() { return pair.BothSynced(protocol::BattleId{201}); });
+    const battle::BattleSnapshot freshHost = *pair.hostClient->latestSnapshot();
+    const battle::BattleSnapshot freshGuest = *pair.guest->latestSnapshot();
+    ok = ok && SameSnapshot(freshHost, freshGuest) && freshHost.stamp.battle == battle::BattleId{201} &&
+         freshHost.stamp.version == 1 && freshHost.stamp.round == 1 &&
+         freshHost.enemies[0].combatant.hp == 40 && !freshHost.outcome.has_value() &&
+         FindPlayer(freshHost, kHostSeat)->combatant.hp == 50 &&
+         FindPlayer(freshHost, kGuestSeat)->combatant.hp == 50 &&
+         !pair.host->PendingRestoredBattle().has_value() && pair.host->BattleRunning() &&
+         pair.host->ActiveBattle() == protocol::BattleId{201} &&
+         pair.adventure->ActiveBattle() == protocol::BattleId{201};
+
+    const std::size_t hostOldMark = pair.hostUpdates.size();
+    const battle::CommandId hostOld = pair.HostSubmit(oldStamp, battle::EndTurnCommand{});
+    ok = ok && pair.Pump([&pair, hostOldMark, hostOld]() {
+        return HasResultError(pair.hostUpdates, hostOld, battle::CommandError::WrongBattle, hostOldMark);
+    });
+    ok = ok && pair.Pump([&pair]() { return pair.BothSynced(protocol::BattleId{201}); });
+    ok = ok && pair.hostClient->latestSnapshot()->stamp.version == 1 &&
+         pair.hostClient->latestSnapshot()->stamp.battle == battle::BattleId{201};
+    const std::size_t hostValidMark = pair.hostUpdates.size();
+    const battle::CommandId hostValid = pair.HostSubmit(freshHost.stamp, battle::EndTurnCommand{});
+    ok = ok && pair.Pump([&pair, hostValidMark, hostValid]() {
+        return FindResult(pair.hostUpdates, hostValid, hostValidMark) != nullptr &&
+               pair.BothSynced(protocol::BattleId{201});
+    });
+    const battle::CommandResult* hostValidResult = FindResult(pair.hostUpdates, hostValid, hostValidMark);
+    ok = ok && hostValidResult != nullptr && hostValidResult->error == battle::CommandError::None &&
+         hostValidResult->order.has_value() && *hostValidResult->order == 1 &&
+         hostValidResult->nextExpectedSequence == 2;
+
+    const std::size_t guestOldMark = pair.guestUpdates.size();
+    const battle::CommandId guestOld = pair.GuestSubmit(oldStamp, battle::EndTurnCommand{});
+    ok = ok && pair.Pump([&pair, guestOldMark, guestOld]() {
+        return HasResultError(pair.guestUpdates, guestOld, battle::CommandError::WrongBattle, guestOldMark);
+    });
+    ok = ok && pair.guest->Session()->NextClientSequence() == 1;
+    ok = ok && pair.Pump([&pair]() { return pair.BothSynced(protocol::BattleId{201}); });
+    const battle::BattleSnapshot cur = *pair.guest->latestSnapshot();
+    const battle::CardView* guestStrike = FindCard(cur, kGuestSeat, kStrike);
+    const std::size_t guestValidMark = pair.guestUpdates.size();
+    const battle::CommandId guestValid = pair.GuestSubmit(
+        cur.stamp, battle::PlayCardCommand{guestStrike->id, {cur.enemies[0].combatant.id}});
+    ok = ok && pair.Pump([&pair, guestValidMark, guestValid]() {
+        const battle::CommandResult* result =
+            FindResult(pair.guestUpdates, guestValid, guestValidMark);
+        return result != nullptr && pair.BothSynced(protocol::BattleId{201}) &&
+               pair.hostClient->latestSnapshot()->enemies[0].combatant.hp == 30;
+    });
+    const battle::CommandResult* guestValidResult =
+        FindResult(pair.guestUpdates, guestValid, guestValidMark);
+    ok = ok && guestValidResult != nullptr &&
+         guestValidResult->error == battle::CommandError::None &&
+         guestValidResult->order.has_value() && *guestValidResult->order == 2 &&
+         guestValidResult->nextExpectedSequence == 2 &&
+         pair.guest->Session()->NextClientSequence() == 2 &&
+         pair.adventure->Players()[0].hp == entryPlayers[0].hp &&
+         pair.adventure->Players()[0].permanentDeck.size() == 2 &&
+         pair.hostClient->latestSnapshot()->stamp.battle == battle::BattleId{201};
+    return ok;
+}
+
+bool Test10UnackedCommandsAndSequences()
+{
+    bool ok = true;
+    OnlinePair pair;
+    pair.InitAdventure(BattleDeck({kStrike, kDraw}), BattleDeck({kStrike, kDraw}));
+    ok = ok && pair.JoinAndStart(protocol::BattleId{300});
+    battle::BattleSnapshot snap = *pair.hostClient->latestSnapshot();
+    const battle::CardView* guestStrike = FindCard(snap, kGuestSeat, kStrike);
+    const battle::EntityId enemy = snap.enemies[0].combatant.id;
+    ok = ok && guestStrike != nullptr;
+
+    const std::size_t guestMark = pair.guestUpdates.size();
+    const battle::CommandId first = pair.GuestSubmit(
+        snap.stamp, battle::PlayCardCommand{guestStrike->id, {enemy}});
+    const battle::CommandId second = pair.GuestSubmit(snap.stamp, battle::EndTurnCommand{});
+    ok = ok && pair.Pump([&pair, guestMark, first, second]() {
+        return FindResult(pair.guestUpdates, first, guestMark) != nullptr &&
+               FindResult(pair.guestUpdates, second, guestMark) != nullptr &&
+               pair.BothSynced(protocol::BattleId{300}) &&
+               pair.hostClient->latestSnapshot()->enemies[0].combatant.hp == 30;
+    });
+    const battle::CommandResult* firstResult = FindResult(pair.guestUpdates, first, guestMark);
+    const battle::CommandResult* secondResult = FindResult(pair.guestUpdates, second, guestMark);
+    ok = ok && firstResult != nullptr && secondResult != nullptr &&
+         firstResult->state == battle::CommandState::Resolved && firstResult->order.has_value() &&
+         *firstResult->order == 1 && firstResult->nextExpectedSequence == 2 &&
+         secondResult->state == battle::CommandState::Resolved && secondResult->order.has_value() &&
+         *secondResult->order == 2 && secondResult->nextExpectedSequence == 3 &&
+         pair.guest->Session()->NextClientSequence() == 3;
+    snap = *pair.hostClient->latestSnapshot();
+    ok = ok && FindPlayer(snap, kGuestSeat)->energy == 2 &&
+         FindPlayer(snap, kGuestSeat)->ready && !FindPlayer(snap, kHostSeat)->ready;
+
+    const std::size_t thirdMark = pair.guestUpdates.size();
+    const battle::CommandId third = pair.GuestSubmit(snap.stamp, battle::CancelEndTurnCommand{});
+    ok = ok && pair.Pump([&pair, thirdMark, third]() {
+        const battle::CommandResult* result = FindResult(pair.guestUpdates, third, thirdMark);
+        return result != nullptr && !FindPlayer(*pair.hostClient->latestSnapshot(), kGuestSeat)->ready &&
+               pair.BothSynced(protocol::BattleId{300});
+    });
+    const battle::CommandResult* thirdResult = FindResult(pair.guestUpdates, third, thirdMark);
+    ok = ok && thirdResult != nullptr && thirdResult->state == battle::CommandState::Resolved &&
+         thirdResult->order.has_value() && *thirdResult->order == 3 &&
+         thirdResult->nextExpectedSequence == 4 &&
+         pair.guest->Session()->NextClientSequence() == 4;
+
+    snap = *pair.hostClient->latestSnapshot();
+    const std::size_t hostMark = pair.hostUpdates.size();
+    const battle::CommandId hostEnd = pair.HostSubmit(snap.stamp, battle::EndTurnCommand{});
+    ok = ok && pair.Pump([&pair, hostMark, hostEnd]() {
+        return FindResult(pair.hostUpdates, hostEnd, hostMark) != nullptr &&
+               pair.BothSynced(protocol::BattleId{300});
+    });
+    const battle::CommandResult* hostEndResult = FindResult(pair.hostUpdates, hostEnd, hostMark);
+    ok = ok && hostEndResult != nullptr && hostEndResult->error == battle::CommandError::None &&
+         hostEndResult->order.has_value() && *hostEndResult->order == 4 &&
+         hostEndResult->nextExpectedSequence == 2;
+
+    snap = *pair.hostClient->latestSnapshot();
+    const std::size_t invalidMark = pair.guestUpdates.size();
+    const battle::CommandId invalid = pair.GuestSubmit(
+        snap.stamp, battle::PlayCardCommand{battle::CardInstanceId{999999}, {enemy}});
+    ok = ok && pair.Pump([&pair, invalidMark, invalid]() {
+        return FindResult(pair.guestUpdates, invalid, invalidMark) != nullptr;
+    });
+    const battle::CommandResult* invalidResult = FindResult(pair.guestUpdates, invalid, invalidMark);
+    ok = ok && invalidResult != nullptr && invalidResult->state == battle::CommandState::Rejected &&
+         invalidResult->error == battle::CommandError::CardNotInHand &&
+         invalidResult->order.has_value() && *invalidResult->order == 5 &&
+         invalidResult->nextExpectedSequence == 5 &&
+         pair.guest->Session()->NextClientSequence() == 5;
+    ok = ok && pair.Pump([&pair]() { return pair.BothSynced(protocol::BattleId{300}); });
+    snap = *pair.hostClient->latestSnapshot();
+    ok = ok && snap.stamp.round == 1 && !FindPlayer(snap, kGuestSeat)->ready;
+
+    const std::size_t finalMark = pair.guestUpdates.size();
+    const battle::CommandId finalId = pair.GuestSubmit(snap.stamp, battle::EndTurnCommand{});
+    ok = ok && pair.Pump([&pair, finalMark, finalId]() {
+        const std::optional<battle::BattleSnapshot> h = pair.hostClient->latestSnapshot();
+        return FindResult(pair.guestUpdates, finalId, finalMark) != nullptr && h.has_value() &&
+               h->stamp.round == 2 && pair.BothSynced(protocol::BattleId{300});
+    });
+    const battle::CommandResult* finalResult = FindResult(pair.guestUpdates, finalId, finalMark);
+    ok = ok && finalResult != nullptr && finalResult->error == battle::CommandError::None &&
+         finalResult->order.has_value() && *finalResult->order == 6 &&
+         finalResult->nextExpectedSequence == 6 &&
+         pair.guest->Session()->NextClientSequence() == 6;
+    return ok;
+}
+
+} // namespace
+
+bool RunRealCoreIntegrationTests()
+{
+    Check(Test1StartIndependentHands(),
+          "real integration 1: two-player start with independent hands, energy and intents");
+    Check(Test2InterleavedPlays(),
+          "real integration 2: host and guest interleaved plays share one authoritative state");
+    Check(Test3DuplicateCommand(),
+          "real integration 3: duplicate command repeats no cost, hp or draw");
+    Check(Test4EndTurnAndCancel(),
+          "real integration 4: both end turn, cancel end turn, then round advances with enemy action");
+    Check(Test5ChoiceInvalidAndRecovery(),
+          "real integration 5: mid-battle choice, invalid response rejects, valid response recovers");
+    Check(Test6BothEndsConsistent(),
+          "real integration 6: both ends keep identical snapshots, versions, frames and events");
+    Check(Test7DeadTeammateRevival(),
+          "real integration 7: dead teammate revives on victory and host GameState records reward");
+    Check(Test8DisconnectRestoreAndOldBattle(),
+          "real integration 8+9: disconnect restores entry state with fresh battle; old battle commands invalid");
+    Check(Test10UnackedCommandsAndSequences(),
+          "real integration 10: multiple unacknowledged commands keep consecutive sequences and rule rejects consume sequence");
+    return FinishSuite("cts_real_network_tests/integration");
+}
+
+} // namespace cts::test

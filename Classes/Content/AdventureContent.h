@@ -1,0 +1,94 @@
+#ifndef COCOSTHESPIRE_CLASSES_CONTENT_ADVENTURECONTENT_H_
+#define COCOSTHESPIRE_CLASSES_CONTENT_ADVENTURECONTENT_H_
+
+#if defined(CTS_CONTENT_HAS_P5B)
+#include <map>
+#include <optional>
+#include <variant>
+
+#include "Content/BattleContent.h"
+#include "Content/Events/EventRun.h"
+#include "Content/Monsters.h"
+#include "Content/Relics/BossRewards.h"
+#include "Core/Contracts/BattleSystem.h"
+#include "Core/Contracts/GameState.h"
+
+namespace cts::content {
+
+// 接收地图已确定的遭遇，不负责抽取房间或决定路线。
+using BattleEncounter = std::variant<EncounterGroup, StageBoss>;
+
+struct BattleSettlement {
+  battle::BattleOutcome outcome;
+  // 仅报告战后应恢复的数值，不改写终局快照或假装已经恢复。
+  std::map<battle::PlayerId, int> burningBloodHealing;
+};
+
+enum class RewardMode { RequireFull, AllowShortfallForTesting };
+struct RewardOptions {
+  // 普通/精英战由上层决定品质及是否升级。阶段 Boss 固定为未升级稀有牌。
+  Rarity rarity = Rarity::Common;
+  bool upgraded = false;
+  RewardMode mode = RewardMode::RequireFull;
+  const BossRewards* bossHistory = nullptr;  // 本席位已有的阶段奖励记录（如破碎金冠）。
+  bool questionCard = false;  // 问号牌在破碎金冠调整后另加一个候选。
+};
+
+struct AdventureCardOffer {
+  std::vector<battle::DeckEntry> choices;
+  std::size_t required = 3;
+  bool resolved = false;
+  std::optional<std::size_t> selected;
+  bool HasShortfall() const { return choices.size() < required; }
+};
+
+// 房主每局持有一份。game 和 core 使用 BattleContent() 初始化，生命周期须覆盖本对象。
+// 只缓存本场身份和候选；永久 HP、牌组及已提交席位由 GameState 校验和写回。
+class AdventureContent {
+ public:
+  AdventureContent(battle::GameState& game, battle::BattleSystem& core) : game_(game), core_(core) {}
+  AdventureContent(const AdventureContent&) = delete;
+  AdventureContent& operator=(const AdventureContent&) = delete;
+
+  battle::BattleStartResult Start(battle::BattleId id, std::uint64_t seed, BattleEncounter encounter);
+  // 选项战斗与普通战斗共用实际核心。先 Finish，领取正常战利品后再 CloseEvent。
+  battle::BattleStartResult StartEvent(EventRun& events, battle::BattleId id, std::uint64_t seed);
+  std::optional<BattleSettlement> Finish();
+  bool CloseEvent(EventRun& events);
+  bool Cancel(battle::BattleId id);
+  bool CancelEvent(EventRun& events, battle::BattleId id);
+
+  // 每人每战只生成一次。严格模式候选不足返回空指针且不消耗随机数。
+  // 已领取或跳过的记录仍可查看，返回值有效至下一场成功开战。
+  const AdventureCardOffer* OpenCards(battle::BattleId id, battle::PlayerId player,
+      battle::DecisionRandom& random, RewardOptions options = {});
+  // 严格模式检测到缺额后，该席位仍可显式传 nullopt 跳过，不自动消耗选择权。
+  bool ChooseCard(battle::BattleId id, battle::PlayerId player, std::optional<std::size_t> index);
+
+ private:
+  struct SeatReward {
+    CardPool pool;
+    std::optional<AdventureCardOffer> offer;
+    bool shortfall = false;
+  };
+  struct EventBinding {
+    battle::BattleId battle;
+    EventId event;
+    bool specified;
+  };
+  std::optional<EventBinding> event_;
+  bool RewardsComplete() const;
+  bool Matches(const EventRun& events) const;
+  battle::BattleStartResult StartLineup(battle::BattleId id, std::uint64_t seed,
+      const EnemyLineup& lineup, std::optional<StageBoss> boss);
+  battle::GameState& game_;
+  battle::BattleSystem& core_;
+  std::optional<battle::BattleId> active_;
+  std::optional<battle::BattleId> victory_;
+  std::optional<StageBoss> boss_;
+  std::map<battle::PlayerId, SeatReward> rewards_;
+};
+
+}  // namespace cts::content
+#endif
+#endif  // COCOSTHESPIRE_CLASSES_CONTENT_ADVENTURECONTENT_H_

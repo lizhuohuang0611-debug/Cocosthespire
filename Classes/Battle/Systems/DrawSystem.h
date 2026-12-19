@@ -1,0 +1,91 @@
+/***************************************************************************
+  文件名称：DrawSystem.h
+  功    能：声明普通抽牌、洗牌与每席位随机流初始化的规则接口。
+  调用关系：DrawCardsAction 与 ReshuffleAction 调用；未来 BattleSystem 开战时初始化随机流。
+  说    明：只管理牌区及随机状态，不调度动作或发布事件。
+ ***************************************************************************/
+
+#ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_DRAWSYSTEM_H_
+#define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_DRAWSYSTEM_H_
+
+#include <cstdint>
+
+#include "Common/Ids.h"
+
+namespace cts::battle {
+
+struct BattleState;
+struct PlayerState;
+
+/***************************************************************************
+  类型名称：DrawStep
+  功    能：表示当前抽牌请求下一步应当做什么。
+  说    明：由 Inspect 根据实时状态判断；Fault 代表内部数据不变量破坏。
+ ***************************************************************************/
+enum class DrawStep { Stop, DrawOne, Reshuffle, Fault };
+
+/***************************************************************************
+  类型名称：ShuffleResult
+  功    能：区分实际洗牌、正常跳过与内部故障。
+  说    明：满手、死亡、终局或两堆皆空时可正常跳过。
+ ***************************************************************************/
+enum class ShuffleResult { Shuffled, Skipped, Fault };
+
+/***************************************************************************
+  类型名称：DrawSystem
+  功    能：把抽牌规则和具体行为对象分离。
+  说    明：无成员数据，所有变更发生在原始 BattleState 中。
+ ***************************************************************************/
+class DrawSystem {
+ public:
+  /***************************************************************************
+    函数名称：SeedShuffleRandom
+    功    能：根据战斗种子和固定席位初始化独立随机引擎。
+    输入参数：player：玩家状态；battle_seed：本场种子；seat：稳定席位，从 0 开始。
+    返 回 值：无。
+    说    明：仅开战初始化时调用一次，不可在每次抽牌或洗牌前重置。
+   ***************************************************************************/
+  static void SeedShuffleRandom(PlayerState& player, std::uint64_t battle_seed,
+                                std::uint32_t seat);
+
+  /***************************************************************************
+    函数名称：ShuffleInitialDeck
+    功    能：打乱已建立的初始抽牌堆。
+    输入参数：player：尚未开放行动的玩家。
+    返 回 值：无。
+    说    明：仅由开场装配者在建堆、播种之后调用；不属于普通重洗。
+   **************************************************************************/
+  static void ShuffleInitialDeck(PlayerState& player);
+
+  /***************************************************************************
+    函数名称：Inspect
+    功    能：按规则检查是否停止、抽一张或需要洗牌。
+    输入参数：state：只读战斗；player：玩家 ID；remaining：剩余请求数。
+    返 回 值：DrawStep。
+    说    明：容量检查在洗牌前；此函数不改变状态或消耗随机数。
+   ***************************************************************************/
+  static DrawStep Inspect(const BattleState& state, PlayerId player,
+                          std::uint32_t remaining);
+
+  /***************************************************************************
+    函数名称：DrawOne
+    功    能：把一张堆顶牌移入手牌。
+    输入参数：state：权威状态；player：玩家 ID。
+    返 回 值：实际成功移牌时为 true。
+    说    明：调用方先检查 Inspect 为 DrawOne；移牌由 CardPileSystem 校验。
+   ***************************************************************************/
+  static bool DrawOne(BattleState& state, PlayerId player);
+
+  /***************************************************************************
+    函数名称：Reshuffle
+    功    能：将本人的整个弃牌堆洗入空抽牌堆。
+    输入参数：state：权威状态；player：玩家 ID。
+    返 回 值：ShuffleResult。
+    说    明：只在仍有抽牌需求的行为链中调用；转移前验证全部来源 ID，避免部分移牌。
+   ***************************************************************************/
+  static ShuffleResult Reshuffle(BattleState& state, PlayerId player);
+};
+
+}  // namespace cts::battle
+
+#endif  // COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_DRAWSYSTEM_H_

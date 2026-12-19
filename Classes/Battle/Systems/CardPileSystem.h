@@ -1,0 +1,48 @@
+/***************************************************************************
+  文件名称：CardPileSystem.h
+  功    能：提供受检的单张牌区转移操作。
+  调用关系：后续 PlayCardAction、DrawSystem 和移牌行为调用 Move。
+  说    明：只负责位置与归属，不负责能量、抽牌顺序、触发或出牌合法性。
+ ***************************************************************************/
+
+#ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CARDPILESYSTEM_H_
+#define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CARDPILESYSTEM_H_
+
+#include "Common/Ids.h"
+#include "Core/Contracts/BattleTypes.h"
+
+namespace cts::battle {
+
+struct BattleState;
+
+/***************************************************************************
+  类型名称：CardMoveResult
+  功    能：描述移牌成功或失败的具体原因。
+  说    明：这是内部牌区操作结果，不是公共 CommandResult。
+ ***************************************************************************/
+enum class CardMoveResult {
+  Moved, UnknownPlayer, UnknownCard, WrongOwner, InvalidZone,
+  NotInSource, DuplicateMembership, HandFull
+};
+
+/***************************************************************************
+  类型名称：CardPileSystem
+  功    能：集中维护移牌时的身份和牌区不变量。
+  说    明：无成员状态，通过引用修改 BattleState 中的实际牌区。
+ ***************************************************************************/
+class CardPileSystem {
+ public:
+  /***************************************************************************
+    函数名称：CardPileSystem::Move
+    功    能：把指定玩家的一张牌由源区移至目标区。
+    输入参数：state：原始战斗；owner：玩家；card：实例；from/to：源区和目标区。
+    返 回 值：CardMoveResult；检查失败时不改变任何牌区。
+    说    明：同区移动视为错误，手牌上限为 10；不允许跨玩家移动。
+   ***************************************************************************/
+  static CardMoveResult Move(BattleState& state, PlayerId owner,
+                             CardInstanceId card, CardZone from, CardZone to);
+};
+
+}  // namespace cts::battle
+
+#endif  // COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CARDPILESYSTEM_H_
