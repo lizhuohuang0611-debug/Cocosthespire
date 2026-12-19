@@ -82,6 +82,7 @@ struct ChoiceView {
   PlayerId owner;
   TargetRule rule;
   std::vector<std::variant<EntityId, CardInstanceId>> options;
+  std::vector<CardView> cardOptions;  // 仅公开本次合法选牌候选；不公开牌堆顺序。
 };
 
 /***************************************************************************
@@ -115,6 +116,7 @@ struct PlayerView {
 struct EnemyView {
   CombatantView combatant;
   std::optional<EnemyIntent> intent;
+  std::uint32_t phase = 1;
 };
 
 /***************************************************************************
@@ -274,15 +276,34 @@ struct BattleEndedEvent {
 };
 
 /***************************************************************************
+  类型名称：EnergyGainedEvent / HpHealedEvent
+  功    能：通知一次已实际发生的回能或生命恢复。
+  说    明：amount 为正的实际增量，不是请求值；零增量无事件。
+ ***************************************************************************/
+struct EnergyGainedEvent { PlayerId player; std::int32_t amount; };
+struct HpHealedEvent { PlayerId player; std::int32_t amount; };
+
+/***************************************************************************
   类型名称：BattleEventData
   功    能：统一事件载荷（P5B 已接入）
   说    明：公共值类型；不持有内部状态引用。
  ***************************************************************************/
+/***************************************************************************
+  类型名称：EnemyPhaseChangedEvent
+  功    能：记录同一敌人恢复第二条生命的实际变化。
+  说    明：不是敌人死亡事件；客户端按快照恢复阶段。
+ ***************************************************************************/
+struct EnemyPhaseChangedEvent {
+  EntityId enemy;
+  std::uint32_t phase;
+  std::int32_t hp, maxHp;
+};
 using BattleEventData = std::variant<
   CardPlayedEvent, CardDrawnEvent, CardMovedEvent, PileReshuffledEvent,
   DamageAppliedEvent, StatusChangedEvent, EnemyIntentChangedEvent, EnemyDiedEvent,
   ReadyChangedEvent, PhaseChangedEvent, ChoiceRequestedEvent,
-  PlayerDiedEvent, PlayerRevivedEvent, BattleEndedEvent
+  PlayerDiedEvent, PlayerRevivedEvent, BattleEndedEvent,
+  EnergyGainedEvent, HpHealedEvent, EnemyPhaseChangedEvent
 >;
 
 /***************************************************************************

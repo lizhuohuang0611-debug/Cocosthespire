@@ -30,16 +30,19 @@ constexpr std::size_t kMaxRuleArguments = 128;
   功    能：验证钩子中允许的基础效果。
   输入参数：spec：基础规格。
   返 回 值：允许则 true。
-  说    明：开战可以施加全体敌人状态；不允许钩子直接攻击、付血或要求选牌。
+  说    明：延续 P4 约束，不能通过自定义规则绕开自伤或跨实体限制。
  ***************************************************************************/
 bool SafeHookPrimitive(const PrimitiveEffectSpec& spec, HookPoint point) {
-  if (point == HookPoint::BattleStarted && spec.targets == TargetBinding::AllLivingEnemies) {
-    return std::holds_alternative<ApplyStatusSpec>(spec.effect);
-  }
+  if (point == HookPoint::BattleStarted && spec.targets == TargetBinding::AllLivingEnemies &&
+      std::holds_alternative<ApplyStatusSpec>(spec.effect)) return true;
   return spec.targets == TargetBinding::Actor &&
          (std::holds_alternative<GainBlockSpec>(spec.effect) ||
           std::holds_alternative<DrawCardsSpec>(spec.effect) ||
-          std::holds_alternative<ApplyStatusSpec>(spec.effect));
+          std::holds_alternative<ApplyStatusSpec>(spec.effect) ||
+          std::holds_alternative<GainEnergySpec>(spec.effect) ||
+          std::holds_alternative<HealSpec>(spec.effect) ||
+          std::holds_alternative<RemoveStatusSpec>(spec.effect) ||
+          std::holds_alternative<AdjustNormalDrawSpec>(spec.effect));
 }
 
 /***************************************************************************
@@ -81,7 +84,8 @@ std::optional<EffectReadView> BuildReadView(
   view.targets = targets;
   const PlayerState* owner = nullptr;
   for (const auto& player : state.players) {
-    view.combatants.push_back(MakeCombatant(player));
+    view.players.push_back(MakeCombatant(player));
+    view.combatants.push_back(view.players.back());
     if (player.entity == actor) {
       if (owner) {
         return std::nullopt;
@@ -90,11 +94,29 @@ std::optional<EffectReadView> BuildReadView(
     }
   }
   for (const auto& enemy : state.enemies) {
-    view.combatants.push_back(MakeCombatant(enemy));
+    view.enemies.push_back(MakeCombatant(enemy));
+    view.combatants.push_back(view.enemies.back());
   }
   if (!owner) {
     return std::nullopt;  // 本阶段只接入玩家卡牌和玩家钩子。
   }
+  view.roundHistory = owner->roundHistory;
+  view.previousRoundHistory = owner->previousRoundHistory;
+  view.battleHistory = owner->battleHistory;
+  // 仅当本次牌仍在 Resolving 时暴露支付和实例。CardResolved 属于后置触发。
+  if (owner->resolvingCard && std::find(owner->piles.resolving.begin(),
+      owner->piles.resolving.end(), *owner->resolvingCard) != owner->piles.resolving.end()) {
+    view.resolvingCard = owner->resolvingCard;
+    view.paidEnergy = owner->paidEnergy;
+  }
+  view.lastDrawn = owner->lastDrawn;
+  view.lastDamage = owner->lastDamage;
+  view.ownEnergy = owner->energy;
+  view.blockBeforeTurn = owner->blockBeforeTurn;
+  view.normalDrawPending = owner->normalDrawPending;
+  view.ownDrawCount = owner->piles.draw.size();
+  view.ownDiscardCount = owner->piles.discard.size();
+  view.ownExhaustCount = owner->piles.exhaust.size();
   for (const auto id : owner->piles.hand) {
     const CardInstance* instance = nullptr;
     for (const auto& candidate : state.cardInstances) {
@@ -123,6 +145,23 @@ std::optional<EffectReadView> BuildReadView(
     view.ownHand.push_back({id, instance->definition, instance->upgraded,
                            form.energyCost});
   }
+  // 规则只能读自己的实际牌堆。费用仍为固定定义费用，未支持实例动态改费。
+  const auto read_pile = [&](const auto& ids, std::vector<CardView>& output) {
+    for (const auto id : ids) {
+      const auto it = std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
+          [id](const auto& c) { return c.id == id; });
+      if (it == state.cardInstances.end() || it->owner != owner->player) return false;
+      const auto* def = registry.findCard(it->definition);
+      if (!def || def->id != it->definition || (it->upgraded && !def->upgraded)) return false;
+      const auto& form = it->upgraded ? *def->upgraded : def->base;
+      output.push_back({id, it->definition, it->upgraded, form.energyCost});
+    }
+    return true;
+  };
+  if (!read_pile(owner->piles.draw, view.ownDraw) ||
+      !read_pile(owner->piles.discard, view.ownDiscard) ||
+      !read_pile(owner->piles.exhaust, view.ownExhaust) ||
+      !read_pile(owner->lastDrawn, view.lastDrawnCards)) return std::nullopt;
   return view;
 }
 
@@ -231,7 +270,7 @@ EffectResolution RuntimeEffectSystem::Resolve(
       // 消费步骤由请求行为的子计划执行，避免跨选择泄露旧结果。
       if (const auto* request = std::get_if<RequestChoiceSpec>(&primitive->effect)) {
         if (!allow_choice || hook || primitive->targets != TargetBinding::Actor ||
-            request->rule.domain != TargetDomain::OwnHand ||
+            !IsCardChoiceDomain(request->rule.domain) ||
             request->rule.minCount > request->rule.maxCount || i + 1 >= effects.size()) {
           return ActionFault{ActionFaultCode::InvalidEffect};
         }
@@ -239,7 +278,9 @@ EffectResolution RuntimeEffectSystem::Resolve(
         const auto* move = next ? std::get_if<MoveChosenCardsSpec>(&next->effect) : nullptr;
         if (!move || next->targets != TargetBinding::ChoiceTargets ||
             (move->destination != CardZone::Discard &&
-             move->destination != CardZone::Exhaust)) {
+             move->destination != CardZone::Exhaust &&
+             move->destination != CardZone::Draw && move->destination != CardZone::Hand) ||
+            ChoiceSourceZone(request->rule.domain) == move->destination) {
           return ActionFault{ActionFaultCode::InvalidEffect};
         }
         actions.push_back(std::make_unique<RequestChoiceAction>(
@@ -247,10 +288,15 @@ EffectResolution RuntimeEffectSystem::Resolve(
         ++i;
         continue;
       }
+      // 常规补牌数量只允许在指定轮初钩子修正；不允许卡牌直接修改。
+      if (std::holds_alternative<AdjustNormalDrawSpec>(primitive->effect) &&
+          hook != HookPoint::TurnStarting) {
+        return ActionFault{ActionFaultCode::InvalidEffect};
+      }
       if (hook && !SafeHookPrimitive(*primitive, *hook)) {
         return ActionFault{ActionFaultCode::InvalidEffect};
       }
-      auto resolved = EffectResolver::Resolve({effect}, actor, targets);
+      auto resolved = EffectResolver::Resolve({effect}, actor, targets, !hook.has_value());
       auto* batch = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
           &resolved);
       if (!batch) {

@@ -35,7 +35,10 @@ namespace cts::battle
     {
         Attack, // 普通攻击，优先消耗格挡。
         Poison, // 中毒伤害，直接扣除生命值。
-        HpCost  // HP 消耗，直接扣除生命值。
+        HpCost, // HP 消耗，直接扣除生命值。
+        NonAttack, // 非攻击、可格挡；不应用普通攻击倍率。
+        HpLoss, // 非付费生命流失，绕过格挡。
+        Retaliation // 反击，可格挡；不当作普通攻击。
     };
 
     // 标识客户端所观察到的战斗及已发布的状态版本。

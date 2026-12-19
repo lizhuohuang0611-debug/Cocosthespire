@@ -29,7 +29,8 @@ class DrawCardsAction final : public GameAction {
     返 回 值：无（构造函数）。
     说    明：创建时不修改牌区或随机状态。
    ***************************************************************************/
-  explicit DrawCardsAction(EntityId actor, std::uint32_t remaining);
+  explicit DrawCardsAction(EntityId actor, std::uint32_t remaining,
+                           bool normal_draw = false, bool continuation = false);
 
   /***************************************************************************
     函数名称：advance
@@ -43,6 +44,8 @@ class DrawCardsAction final : public GameAction {
 
  private:
   EntityId actor_;  // 施放者实体 ID，每次推进时重新查找玩家。
+  bool normal_draw_;
+  bool continuation_;
   std::uint32_t remaining_;  // 当前尚未满足的抽牌请求。
 };
 

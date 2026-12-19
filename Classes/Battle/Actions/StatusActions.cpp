@@ -138,6 +138,7 @@ StepResult StatusDamageAction::advance(ActionContext& context,
     return Fault();
   }
   if (!*actor_alive || !*target_alive) {
+    for (auto& player : state.players) if (player.entity == actor_) player.lastDamage.reset();
     return StepCompleted{};
   }
   const auto amount = StatusSystem::AttackAmount(state, actor_, target_, base_);
@@ -209,11 +210,15 @@ StepResult DecayTimedStatusesAction::advance(ActionContext& context,
     return StepCancelChain{};
   }
   if (!StatusSystem::Stacks(state, target_, kWeakStatus) ||
-      !StatusSystem::Stacks(state, target_, kVulnerableStatus)) {
+      !StatusSystem::Stacks(state, target_, kVulnerableStatus) ||
+      !StatusSystem::Stacks(state, target_, kFrailStatus)) {
     return Fault();
   }
   if (StatusSystem::Decay(state, target_, kWeakStatus) == StatusResult::Fault ||
-      StatusSystem::Decay(state, target_, kVulnerableStatus) == StatusResult::Fault) {
+      StatusSystem::Decay(state, target_, kVulnerableStatus) == StatusResult::Fault ||
+      StatusSystem::Decay(state, target_, kFrailStatus) == StatusResult::Fault ||
+      StatusSystem::Remove(state, target_, kTemporaryStrengthStatus, std::nullopt) == StatusResult::Fault ||
+      StatusSystem::Remove(state, target_, kTemporaryDexterityStatus, std::nullopt) == StatusResult::Fault) {
     return Fault();
   }
   return StepCompleted{};

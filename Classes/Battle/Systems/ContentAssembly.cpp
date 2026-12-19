@@ -56,6 +56,7 @@ bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
       break;
     case TargetDomain::Self:
     case TargetDomain::LivingPlayers:
+    case TargetDomain::OtherLivingPlayers:
     case TargetDomain::LivingEnemies:
       if (rule.minCount != 1 || rule.maxCount != 1) return false;
       break;

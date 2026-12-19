@@ -132,6 +132,12 @@ protocol::PlayerRevivedEvent ToProtocol(const cts::battle::PlayerRevivedEvent& v
 cts::battle::PlayerRevivedEvent ToBattle(const protocol::PlayerRevivedEvent& value);
 protocol::BattleEndedEvent ToProtocol(const cts::battle::BattleEndedEvent& value);
 cts::battle::BattleEndedEvent ToBattle(const protocol::BattleEndedEvent& value);
+protocol::EnergyGainedEvent ToProtocol(const cts::battle::EnergyGainedEvent& value);
+cts::battle::EnergyGainedEvent ToBattle(const protocol::EnergyGainedEvent& value);
+protocol::HpHealedEvent ToProtocol(const cts::battle::HpHealedEvent& value);
+cts::battle::HpHealedEvent ToBattle(const protocol::HpHealedEvent& value);
+protocol::EnemyPhaseChangedEvent ToProtocol(const cts::battle::EnemyPhaseChangedEvent& value);
+cts::battle::EnemyPhaseChangedEvent ToBattle(const protocol::EnemyPhaseChangedEvent& value);
 protocol::BattleEventData ToProtocol(const cts::battle::BattleEventData& value);
 cts::battle::BattleEventData ToBattle(const protocol::BattleEventData& value);
 protocol::BattleEvent ToProtocol(const cts::battle::BattleEvent& value);

@@ -132,11 +132,16 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
   }
   for (const auto& enemy : state.enemies) {
     result.enemies.push_back({Combatant(enemy),
-                              enemy.isAlive() ? enemy.intent : std::nullopt});
+                              enemy.isAlive() ? enemy.intent : std::nullopt, enemy.phase});
   }
   if (pending) {
     result.pendingChoice = ChoiceView{pending->request, pending->owner,
                                       pending->rule, pending->options};
+    for (const auto& option : pending->options) {
+      if (const auto* id = std::get_if<CardInstanceId>(&option)) {
+        result.pendingChoice->cardOptions.push_back(HandCard(state, cards, *id));
+      }
+    }
   }
   return result;
 }
@@ -509,6 +514,10 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
       EnemyState enemy;
       enemy.entity = EntityId{entity_id++};
       enemy.hp = enemy.maxHp = definition->maxHp;
+      if (definition->secondPhaseHp && *definition->secondPhaseHp <= 0) {
+        return {SetupError::InvalidContent, {}};
+      }
+      enemy.secondPhaseHp = definition->secondPhaseHp;
       initial.enemies.push_back(enemy);
       enemies.push_back({enemy.entity, id});
     }
@@ -614,7 +623,7 @@ BattleUpdate BattleSystem::submit(PlayerId authenticatedPlayer,
           for (const auto id : choose_target->targets) values.emplace_back(id);
         }
         // 即使空选项，也必须使用与选择域匹配的命令类型。
-        if ((pending->rule.domain == TargetDomain::OwnHand) != (choose_cards != nullptr)) {
+        if (IsCardChoiceDomain(pending->rule.domain) != (choose_cards != nullptr)) {
           dispatched = Reject(CommandError::InvalidChoice);
         } else {
           const auto reply = s.turns.ResumePlay(s.state.stamp.battle, request,

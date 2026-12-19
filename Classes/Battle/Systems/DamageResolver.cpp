@@ -29,7 +29,8 @@ DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
   }
 
   // 只有普通攻击消耗格挡；中毒与 HP 消耗直接影响生命值。
-  if (request.kind == DamageKind::Attack) {
+  if (request.kind == DamageKind::Attack || request.kind == DamageKind::NonAttack ||
+      request.kind == DamageKind::Retaliation) {
     result.block_absorbed = std::min(block, request.amount);
   }
   const int remaining = request.amount - result.block_absorbed;
@@ -56,6 +57,9 @@ DamageResolution DamageResolver::Resolve(BattleState& state,
     case DamageKind::Attack:
     case DamageKind::Poison:
     case DamageKind::HpCost:
+    case DamageKind::NonAttack:
+    case DamageKind::HpLoss:
+    case DamageKind::Retaliation:
       break;
     default:
       return ActionFault{ActionFaultCode::InvalidEffect};

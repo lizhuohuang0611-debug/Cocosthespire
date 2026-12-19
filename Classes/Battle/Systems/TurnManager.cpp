@@ -356,6 +356,44 @@ class EndPlayerTurnAction final : public GameAction {
   功    能：完成一个存活玩家的轮初准备。
   说    明：清除格挡、恢复基础能量，随后交给 P2 抽牌行为；状态和触发后续插入。
  ***************************************************************************/
+/***************************************************************************
+  类型名称：NormalDrawAction
+  功    能：轮初钩子完成后读取最终常规抽牌请求，并交给已有抽牌行为。
+  说    明：只处理本席位；额外抽牌不经过此入口。
+ ***************************************************************************/
+class NormalDrawAction final : public GameAction {
+ public:
+  /***************************************************************************
+    函数名称：NormalDrawAction / advance
+    功    能：保存席位；消费修正后的请求并登记 DrawCardsAction。
+    输入参数：player；context、恢复输入。
+    返 回 值：构造无；完成、取消或故障。
+    说    明：一次清空待处理值，常规抽牌数不跨轮保存。
+   ***************************************************************************/
+  explicit NormalDrawAction(PlayerId player) : player_(player) {}
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    auto& state = context.state();
+    if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
+    auto* player = state.findPlayer(player_);
+    if (!player) return Fault();
+    if (!player->isAlive()) {
+      player->normalDrawPending.reset();
+      return StepCompleted{};
+    }
+    if (!player->normalDrawPending ||
+        *player->normalDrawPending > std::numeric_limits<std::uint32_t>::max()) {
+      return Fault();
+    }
+    const auto count = static_cast<std::uint32_t>(
+        std::max<std::int64_t>(0, *player->normalDrawPending));
+    player->normalDrawPending.reset();
+    context.scheduleFollowUp(std::make_unique<DrawCardsAction>(player->entity, count, true));
+    return StepCompleted{};
+  }
+ private:
+  PlayerId player_;
+};
+
 class FinishStartPlayerTurnAction final : public GameAction {
  public:
   /***************************************************************************
@@ -394,10 +432,12 @@ class FinishStartPlayerTurnAction final : public GameAction {
     // 抽牌动作及其所有洗牌续接都结束后，才轮到下一席位。
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::TurnStarting, player->entity));
-    context.scheduleFollowUp(std::make_unique<DrawCardsAction>(
-        player->entity, seat->drawPerTurn));
+    context.scheduleFollowUp(std::make_unique<NormalDrawAction>(player_));
+    context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
+        Hooks(config_), HookPoint::AfterNormalDraw, player->entity));
     // 格挡已在毒伤前由 StartPlayerTurnAction 清除。
     player->energy = seat->baseEnergy;
+    player->normalDrawPending = seat->drawPerTurn;
     return StepCompleted{};
   }
 
@@ -446,7 +486,14 @@ class StartPlayerTurnAction final : public GameAction {
     context.scheduleFollowUp(std::make_unique<PoisonTickAction>(player->entity));
     context.scheduleFollowUp(
         std::make_unique<FinishStartPlayerTurnAction>(player_, config_));
+    player->blockBeforeTurn = player->block;
     player->block = 0;
+    player->previousRoundHistory = player->roundHistory;
+    player->roundHistory = {};
+    player->resolvingCard.reset();
+    player->paidEnergy = 0;
+    player->lastDrawn.clear();
+    player->lastDamage.reset();
     return StepCompleted{};
   }
 

@@ -88,6 +88,8 @@ EnemyDecisionView MakeView(const BattleState& state, const EnemyState& enemy,
   view.actor = enemy.entity;
   view.reason = reason;
   view.previous = enemy.intent;
+  view.phase = enemy.phase;
+  view.phaseOpeningPending = enemy.phaseOpeningPending;
   for (const auto& p : state.players) view.players.push_back(ToView(p));
   for (const auto& e : state.enemies) view.enemies.push_back(ToView(e));
   return view;
@@ -145,8 +147,7 @@ bool ValidPlan(const BattleState& state, const EnemyPlan& plan) {
     } else if (const auto* block = std::get_if<GainBlockSpec>(&primitive->effect)) {
       if (!actor || block->amount < 0) return false;
     } else if (const auto* status = std::get_if<ApplyStatusSpec>(&primitive->effect)) {
-      if ((!actor && !target) || status->stacks < 0 ||
-          !StatusSystem::IsSupported(status->status)) return false;
+      if ((!actor && !target) || !StatusSystem::CanApply(status->status, status->stacks)) return false;
     } else {
       return false;
     }
@@ -386,6 +387,8 @@ StepResult ExecuteEnemyPlanAction::advance(ActionContext& context,
   }
   std::vector<std::unique_ptr<GameAction>> actions;
   AppendEffects(*enemy, actions);
+  // 强制开场行动由 B 在 phaseOpeningPending=true 时返回；实际执行才消费。
+  enemy->phaseOpeningPending = false;
   for (auto& action : actions) context.scheduleFollowUp(std::move(action));
   return StepCompleted{};
 }

@@ -49,6 +49,10 @@ bool ValidRule(const TargetRule& rule) {
     case TargetDomain::LivingPlayers:
     case TargetDomain::LivingEnemies:
     case TargetDomain::OwnHand:
+    case TargetDomain::OwnDiscard:
+    case TargetDomain::OwnExhaust:
+    case TargetDomain::OwnDraw:
+    case TargetDomain::OtherLivingPlayers:
       return true;
   }
   return false;
@@ -62,7 +66,7 @@ bool ValidRule(const TargetRule& rule) {
   说    明：跨玩家、跨牌区重复也属于内部数据错误。
  ***************************************************************************/
 bool ValidHandCard(const BattleState& state, PlayerId owner,
-                   CardInstanceId id) {
+                   CardInstanceId id, CardZone source) {
   std::size_t records = 0;
   for (const auto& card : state.cardInstances) {
     if (card.id == id) {
@@ -82,8 +86,11 @@ bool ValidHandCard(const BattleState& state, PlayerId owner,
           std::count(zone->begin(), zone->end(), id));
     }
     if (player.player == owner) {
-      own_hand += static_cast<std::size_t>(
-          std::count(p.hand.begin(), p.hand.end(), id));
+      const auto* selected = &p.hand;
+      if (source == CardZone::Draw) selected = &p.draw;
+      if (source == CardZone::Discard) selected = &p.discard;
+      if (source == CardZone::Exhaust) selected = &p.exhaust;
+      own_hand += static_cast<std::size_t>(std::count(selected->begin(), selected->end(), id));
     }
   }
   return records == 1 && memberships == 1 && own_hand == 1;
@@ -143,14 +150,29 @@ std::optional<std::vector<ChoiceOption>> Candidates(
         }
       }
       break;
+    case TargetDomain::OtherLivingPlayers:
+      for (const auto& p : state.players) {
+        if (p.isAlive() && p.player != owner) options.emplace_back(p.entity);
+      }
+      break;
     case TargetDomain::OwnHand:
-      for (const auto id : player->piles.hand) {
-        if (!ValidHandCard(state, owner, id)) {
-          return std::nullopt;
-        }
+    case TargetDomain::OwnDiscard:
+    case TargetDomain::OwnExhaust:
+    case TargetDomain::OwnDraw: {
+      auto ids = player->piles.hand;
+      if (rule.domain == TargetDomain::OwnDiscard) ids = player->piles.discard;
+      if (rule.domain == TargetDomain::OwnExhaust) ids = player->piles.exhaust;
+      if (rule.domain == TargetDomain::OwnDraw) {
+        ids = player->piles.draw;
+        // 搜寻不披露实际抽牌顺序；用稳定实例 ID 排列候选。
+        std::sort(ids.begin(), ids.end());
+      }
+      for (const auto id : ids) {
+        if (!ValidHandCard(state, owner, id, *ChoiceSourceZone(rule.domain))) return std::nullopt;
         options.emplace_back(id);
       }
       break;
+    }
   }
   return options;
 }
@@ -290,11 +312,13 @@ ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
   }
   if (selection.battle != state.stamp.battle ||
       selection.request == ChoiceRequestId{} ||
-      selection.rule.domain != TargetDomain::OwnHand ||
+      !IsCardChoiceDomain(selection.rule.domain) ||
       !ValidRule(selection.rule) ||
       selection.values.size() < selection.rule.minCount ||
       selection.values.size() > selection.rule.maxCount ||
-      (destination != CardZone::Discard && destination != CardZone::Exhaust)) {
+      (destination != CardZone::Discard && destination != CardZone::Exhaust &&
+       destination != CardZone::Draw && destination != CardZone::Hand) ||
+      ChoiceSourceZone(selection.rule.domain) == destination) {
     return ChoiceMoveResult::InvalidSelection;
   }
   auto* player = state.findPlayer(selection.owner);
@@ -316,13 +340,14 @@ ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
   if (seen.empty()) {
     return ChoiceMoveResult::Moved;
   }
+  // Draw 的末端为堆顶：按提交顺序放置，最后一张成为新堆顶，不洗牌。
   // 当前 Core 状态是值模型。复制后调用已有受检移动，避免后项失败
   // 留下半批结果；成功后提交牌区与事件缓冲，不复制其他玩家或随机数状态。
   BattleState staged = state;
   for (const auto& value : seen) {
     if (CardPileSystem::Move(staged, selection.owner,
-                             std::get<CardInstanceId>(value), CardZone::Hand,
-                             destination) != CardMoveResult::Moved) {
+                             std::get<CardInstanceId>(value), *ChoiceSourceZone(selection.rule.domain),
+                             destination, false) != CardMoveResult::Moved) {
       return ChoiceMoveResult::InternalFault;
     }
   }
@@ -332,6 +357,8 @@ ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
   }
   using std::swap;
   swap(player->piles, staged_player->piles);
+  swap(player->roundHistory, staged_player->roundHistory);
+  swap(player->battleHistory, staged_player->battleHistory);
   // 仅在整批移牌验证成功后提交同一批值事件；原待发事件也随副本保留。
   swap(state.events, staged.events);
   return ChoiceMoveResult::Moved;

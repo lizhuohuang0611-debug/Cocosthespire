@@ -49,7 +49,15 @@ class BattleEventDispatcher {
               Draw→Hand 只产生抽牌事件，不重复产生通用移牌事件。
    ***************************************************************************/
   void RecordCardMove(const BattleState& state, PlayerId owner,
-                      CardInstanceId id, CardZone from, CardZone to);
+                      CardInstanceId id, CardZone from, CardZone to, bool draw_event = true);
+  /***************************************************************************
+    函数名称：RecordChoiceRequested
+    功    能：根据真实实例补齐选牌候选的值视图并记录一次选择事件。
+    输入参数：state、choice。
+    返 回 值：无。
+    说    明：仅已签发候选，不公开抽牌堆顺序。
+   ***************************************************************************/
+  void RecordChoiceRequested(const BattleState& state, ChoiceView choice);
   void RecordCardPlayed(const BattleState& state, PlayerId owner,
                         CardInstanceId id, int cost);
 
