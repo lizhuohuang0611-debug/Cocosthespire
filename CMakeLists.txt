@@ -18,6 +18,7 @@ if(BUILD_TESTING)
     add_subdirectory(tests/core)
     add_subdirectory(tests/protocol)
     add_subdirectory(tests/network)
+    add_subdirectory(tests/integration)
 endif()
 
 if(NOT CTS_BUILD_GAME)
