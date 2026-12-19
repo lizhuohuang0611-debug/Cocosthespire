@@ -244,10 +244,18 @@ BattleUpdate AdventureRun::Submit(PlayerId player, const CommandEnvelope& comman
   return core_.submit(player, command);
 }
 
-bool AdventureRun::Cancel(BattleId id) {
+/***************************************************************************
+  函数名称：AdventureRun::Cancel
+  功    能：释放指定战斗的冒险会话，并转发核心真实停止更新。
+  输入参数：id、update（可选输出）。
+  返 回 值：是否成功。
+  说    明：不写回战斗中的永久资源；既有调用省略输出参数即可。
+ ***************************************************************************/
+bool AdventureRun::Cancel(BattleId id, BattleUpdate* update) {
   if (!session_ || session_->finished || session_->id != id) return false;
   const bool canceled = session_->type == RoomType::Event
-      ? session_->content.CancelEvent(rooms_, id) : session_->content.Cancel(id);
+      ? session_->content.CancelEvent(rooms_, id, update)
+      : session_->content.Cancel(id, update);
   if (canceled) {
     session_.reset();
     entrance_.reset();

@@ -57,8 +57,16 @@ class AdventureContent {
   battle::BattleStartResult StartEvent(EventRun& events, battle::BattleId id, std::uint64_t seed);
   std::optional<BattleSettlement> Finish();
   bool CloseEvent(EventRun& events);
-  bool Cancel(battle::BattleId id);
-  bool CancelEvent(EventRun& events, battle::BattleId id);
+  /***************************************************************************
+    函数名称：Cancel / CancelEvent
+    功    能：取消活跃场次及对应 GameState，事件战恢复待开战状态。
+    输入参数：id、events（事件战）、update（可选停止更新输出）。
+    返 回 值：是否成功。
+    说    明：只在成功时输出 Core 实际返回的帧与回执；原调用兼容。
+   ***************************************************************************/
+  bool Cancel(battle::BattleId id, battle::BattleUpdate* update = nullptr);
+  bool CancelEvent(EventRun& events, battle::BattleId id,
+                   battle::BattleUpdate* update = nullptr);
 
   // 每人每战只生成一次。严格模式候选不足返回空指针且不消耗随机数。
   // 已领取或跳过的记录仍可查看，返回值有效至下一场成功开战。

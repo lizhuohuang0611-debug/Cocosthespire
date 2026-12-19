@@ -79,7 +79,14 @@ class AdventureRun {
   battle::BattleStartResult StartBattle(battle::BattleId id, std::uint64_t seed);
   battle::BattleUpdate Submit(battle::PlayerId player, const battle::CommandEnvelope& command);
   battle::BattleSnapshot Snapshot() const { return core_.snapshot(); }
-  bool Cancel(battle::BattleId id);
+  /***************************************************************************
+    函数名称：Cancel
+    功    能：取消当前战斗并释放冒险会话，可取得真实停止更新。
+    输入参数：id：场次；update：可选输出，成功时写入。
+    返 回 值：是否取消成功。
+    说    明：已技术停止时输出可能为空；不伪造游戏终局。
+   ***************************************************************************/
+  bool Cancel(battle::BattleId id, battle::BattleUpdate* update = nullptr);
   std::optional<BattleSettlement> Finish();
   std::optional<AdventureCardOffer> OpenCards(battle::BattleId id, battle::PlayerId player,
       battle::DecisionRandom& random, RewardOptions options = {});
