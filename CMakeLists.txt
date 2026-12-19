@@ -1,74 +1,100 @@
-cmake_minimum_required(VERSION 4.2)
-project(CocosTheSpire LANGUAGES C CXX)
-
-# Core and test configuration
-option(CTS_BUILD_GAME
-    "Build the Cocos2d-x game application"
-    ON
+# 使用独立控制台程序，使核心测试不依赖游戏界面。
+add_executable(cts_core_tests
+    TestMain.cpp
+    TestSupport.h
+    ModelTests.cpp
 )
 
-include(CTest)
-
-add_subdirectory(Classes/Core)
-
-if(BUILD_TESTING)
-    add_subdirectory(tests/core)
-endif()
-
-if(NOT CTS_BUILD_GAME)
-    return()
-endif()
-
-if(NOT CMAKE_GENERATOR STREQUAL "Visual Studio 18 2026"
-    OR NOT CMAKE_VS_PLATFORM_NAME STREQUAL "Win32"
-    OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
-    OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
-    message(FATAL_ERROR "CocosTheSpire requires Visual Studio 18 2026 with MSVC and -A Win32.")
-endif()
-
-set(COCOS2DX_ROOT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cocos2d-x"
-    CACHE PATH "Path to a Cocos2d-x 4.0 source tree with Win32 dependencies")
-
-if(NOT EXISTS "${COCOS2DX_ROOT_PATH}/cocos/CMakeLists.txt")
-    message(FATAL_ERROR
-        "Cocos2d-x 4.0 was not found at '${COCOS2DX_ROOT_PATH}'. "
-        "Run 'git submodule update --init -- third_party/cocos2d-x' or set COCOS2DX_ROOT_PATH.")
-endif()
-
-if(NOT EXISTS "${COCOS2DX_ROOT_PATH}/external/CMakeLists.txt")
-    message(FATAL_ERROR
-        "Cocos2d-x dependencies are missing at '${COCOS2DX_ROOT_PATH}/external'. "
-        "Run 'powershell -NoProfile -ExecutionPolicy Bypass -File scripts/init-cocos-deps.ps1' "
-        "for the submodule, or use an external engine directory with dependencies installed.")
-endif()
-
-list(PREPEND CMAKE_MODULE_PATH "${COCOS2DX_ROOT_PATH}/cmake/Modules")
-set(BUILD_LUA_LIBS OFF)
-include(CocosBuildSet)
-add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core")
-
-add_executable(CocosTheSpire WIN32
-    Classes/App/AppDelegate.cpp
-    Classes/App/AppDelegate.h
-    Classes/Scenes/HelloWorldScene.cpp
-    Classes/Scenes/HelloWorldScene.h
-    proj.win32/main.cpp
+# P0.3 行为队列及执行器测试。
+target_sources(cts_core_tests PRIVATE
+    ActionQueueTests.cpp
+    ActionExecutorTests.cpp
 )
-target_include_directories(CocosTheSpire PRIVATE Classes)
-target_link_libraries(CocosTheSpire
-    cocos2d
-    cts_core
-)
-set_target_properties(CocosTheSpire PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/CocosTheSpire"
-    VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:CocosTheSpire>"
-)
-cocos_copy_target_dll(CocosTheSpire)
 
-add_custom_target(CocosTheSpireResources
-    COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
-    "${CMAKE_CURRENT_SOURCE_DIR}/Resources"
-    "$<TARGET_FILE_DIR:CocosTheSpire>/Resources"
-    VERBATIM
+# P0.4：将伤害规则和行为集成测试加入测试程序。
+target_sources(cts_core_tests PRIVATE
+    DamageTests.cpp
 )
-add_dependencies(CocosTheSpire CocosTheSpireResources)
+
+# P1：卡牌基础模型与效果解析测试。
+target_sources(cts_core_tests PRIVATE
+    CardFoundationTests.cpp
+)
+
+# P1：完整出牌行为及终局控制测试。
+target_sources(cts_core_tests PRIVATE
+    PlayCardTests.cpp
+)
+
+# P2：普通抽洗及实际出牌的集成检查。
+target_sources(cts_core_tests PRIVATE
+    DrawTests.cpp
+    DrawPlayTests.cpp
+)
+
+# 复用正式游戏所链接的同一份核心静态库。
+target_link_libraries(cts_core_tests PRIVATE cts_core)
+
+# 向 CTest 注册测试程序，使其能够根据退出状态报告测试结果。
+add_test(NAME cts_core_tests COMMAND cts_core_tests)
+
+# CTS_P3_TESTS：P3 回合与格挡模块。
+target_sources(cts_core_tests PRIVATE
+    TurnTests.cpp
+    TurnPlayTests.cpp
+)
+
+# CTS_P4_TESTS：P4 状态与触发。
+target_sources(cts_core_tests PRIVATE
+    StatusTests.cpp
+    StatusTurnTests.cpp
+)
+
+# CTS_P48_TESTS：P4.8 内容装配与敌人计划。
+target_sources(cts_core_tests PRIVATE
+    ContentPlanningTests.cpp
+)
+
+# CTS_P48B_TESTS：运行时内容规则。
+target_sources(cts_core_tests PRIVATE
+    RuntimeEffectTests.cpp
+)
+
+# CTS_P48C1_TESTS：选择请求规则与测试。
+target_sources(cts_core_tests PRIVATE
+    ChoiceTests.cpp
+)
+
+# P4.8C2：真实选择恢复集成。
+target_sources(cts_core_tests PRIVATE ChoiceResumeTests.cpp)
+
+# P5A：通过公开接口进行真实房主集成测试。
+target_sources(cts_core_tests PRIVATE BattleSystemTests.cpp)
+
+# P5B：实际事件与客户端回归。
+target_sources(cts_core_tests PRIVATE BattleEventTests.cpp BattleClientTests.cpp EventTestRegistry.h)
+
+# P6 缺口回归：纯 Core + 生产网络值类型转换/编解码。
+add_executable(cts_gap_tests GapTests.cpp GapRuleTests.cpp)
+target_link_libraries(cts_gap_tests PRIVATE cts_core cts_network cts_protocol)
+add_test(NAME cts_gap_tests COMMAND cts_gap_tests)
+
+# P6-G2：独立生产核心机制验收。
+add_executable(cts_gap2_tests Gap2Tests.cpp)
+target_link_libraries(cts_gap2_tests PRIVATE cts_core)
+add_test(NAME cts_gap2_tests COMMAND cts_gap2_tests)
+
+# P6-G3：独立生产核心机制验收。
+add_executable(cts_gap3_tests Gap3Tests.cpp)
+target_link_libraries(cts_gap3_tests PRIVATE cts_core)
+add_test(NAME cts_gap3_tests COMMAND cts_gap3_tests)
+
+# P6-G4：独立生产核心机制验收。
+add_executable(cts_gap4_tests Gap4Tests.cpp)
+target_link_libraries(cts_gap4_tests PRIVATE cts_core)
+add_test(NAME cts_gap4_tests COMMAND cts_gap4_tests)
+
+# P6-G4：实际公共入口和协议往返。
+add_executable(cts_gap4_public_tests Gap4PublicTests.cpp)
+target_link_libraries(cts_gap4_public_tests PRIVATE cts_core cts_network cts_protocol)
+add_test(NAME cts_gap4_public_tests COMMAND cts_gap4_public_tests)
