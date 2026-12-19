@@ -5,6 +5,7 @@ namespace cts::test
 bool RunRoomStateMachineTests();
 bool RunBattleSyncTrackerTests();
 bool RunSessionIntegrationTests();
+bool RunDiscoveryTests();
 }
 
 int main()
@@ -12,5 +13,6 @@ int main()
     const bool room = cts::test::RunRoomStateMachineTests();
     const bool sync = cts::test::RunBattleSyncTrackerTests();
     const bool sessions = cts::test::RunSessionIntegrationTests();
-    return (room && sync && sessions) ? 0 : 1;
+    const bool discovery = cts::test::RunDiscoveryTests();
+    return (room && sync && sessions && discovery) ? 0 : 1;
 }

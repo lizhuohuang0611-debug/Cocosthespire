@@ -6,6 +6,7 @@ add_executable(cts_network_tests
     RoomStateMachineTests.cpp
     BattleSyncTrackerTests.cpp
     SessionIntegrationTests.cpp
+    DiscoveryTests.cpp
 )
 
 target_link_libraries(cts_network_tests PRIVATE cts_network)
@@ -17,6 +18,7 @@ add_executable(cts_real_network_tests
     TestSupport.h
     RealCoreIntegrationTests.cpp
     RealCoreAdapterTests.cpp
+    RealCoreDiscoveryTests.cpp
 )
 
 target_include_directories(cts_real_network_tests PRIVATE
