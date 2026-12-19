@@ -2,7 +2,7 @@
   文件名称：HookSystem.cpp
   功    能：实现安全基础钩子校验、优先级排序和逐个执行。
   调用关系：HookDispatchAction 由 TurnManager 登记；RunHookAction 使用 EffectResolver。
-  说    明：支持运行时自定义规则；等待选择、自伤钩子和跨实体效果仍禁止。
+  说    明：开战允许敌方群体状态；钩子仍禁止攻击、自伤和等待选择。
  ***************************************************************************/
 
 #include "Battle/Systems/HookSystem.h"

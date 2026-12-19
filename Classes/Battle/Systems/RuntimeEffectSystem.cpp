@@ -30,9 +30,12 @@ constexpr std::size_t kMaxRuleArguments = 128;
   功    能：验证钩子中允许的基础效果。
   输入参数：spec：基础规格。
   返 回 值：允许则 true。
-  说    明：延续 P4 约束，不能通过自定义规则绕开自伤或跨实体限制。
+  说    明：开战可以施加全体敌人状态；不允许钩子直接攻击、付血或要求选牌。
  ***************************************************************************/
-bool SafeHookPrimitive(const PrimitiveEffectSpec& spec) {
+bool SafeHookPrimitive(const PrimitiveEffectSpec& spec, HookPoint point) {
+  if (point == HookPoint::BattleStarted && spec.targets == TargetBinding::AllLivingEnemies) {
+    return std::holds_alternative<ApplyStatusSpec>(spec.effect);
+  }
   return spec.targets == TargetBinding::Actor &&
          (std::holds_alternative<GainBlockSpec>(spec.effect) ||
           std::holds_alternative<DrawCardsSpec>(spec.effect) ||
@@ -244,7 +247,7 @@ EffectResolution RuntimeEffectSystem::Resolve(
         ++i;
         continue;
       }
-      if (hook && !SafeHookPrimitive(*primitive)) {
+      if (hook && !SafeHookPrimitive(*primitive, *hook)) {
         return ActionFault{ActionFaultCode::InvalidEffect};
       }
       auto resolved = EffectResolver::Resolve({effect}, actor, targets);

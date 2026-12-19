@@ -18,7 +18,7 @@ namespace cts::battle {
 /***************************************************************************
   类型名称：RuntimeEffectSystem
   功    能：准备有序行为列表，并延迟求值 CustomEffectSpec。
-  说    明：基础效果复用 EffectResolver；钩子只允许安全的自身效果。
+  说    明：基础效果复用 EffectResolver；除自身效果外仅开战允许施加敌方群体状态。
  ***************************************************************************/
 class RuntimeEffectSystem {
  public:
