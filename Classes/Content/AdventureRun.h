@@ -1,0 +1,78 @@
+#ifndef COCOSTHESPIRE_CLASSES_CONTENT_ADVENTURERUN_H_
+#define COCOSTHESPIRE_CLASSES_CONTENT_ADVENTURERUN_H_
+
+#if defined(CTS_CONTENT_HAS_P5B)
+#include "Content/AdventureContent.h"
+#include "Content/AdventureResources.h"
+
+namespace cts::content {
+
+// 房主整局入口。房间外持有资源，战斗内只接受核心的命令回执及真实终局。
+class AdventureRun {
+ public:
+  AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
+               std::set<EventId> seen = {});
+  AdventureRun(const AdventureRun&) = delete;
+  AdventureRun& operator=(const AdventureRun&) = delete;
+
+  const AdventureResources& Resources() const { return resources_; }
+  const EventRun& Rooms() const { return rooms_; }
+  std::optional<RoomResult> Enter(MapNodeId node);
+  bool AdvanceStage(StageMap map);
+  bool Vote(battle::PlayerId player, std::size_t option);
+  bool SettleEvent(const EventTargets& targets = {}, const EventRelicTargets& tradeIns = {});
+  bool ChooseEventCard(EventId event, battle::PlayerId player, std::size_t group,
+                       std::optional<std::size_t> selected);
+  bool Camp(battle::PlayerId player, CampAction action,
+            std::optional<std::size_t> target = std::nullopt);
+
+  // 上层先按本人待领奖励的品质确定药水，不能把客户端指定的品种当作抽取结果。
+  bool OfferPotion(battle::PlayerId player, PotionId id);
+  bool ResolvePotion(battle::PlayerId player, bool take,
+                     std::optional<std::size_t> replacement = std::nullopt);
+
+  // 仅开放当前商店、已打开的宝箱或胜利并完成选牌后的精英房。价格由房主确定。
+  std::optional<RelicOffer> OpenRelics(battle::PlayerId player);
+  // 必须携带展示时的房间身份。空下标表示放弃余下的奖励；商店允许多次购买不同栏。
+  bool ChooseRelic(battle::PlayerId player, int stage, MapNodeId node,
+                   std::optional<std::size_t> slot, std::optional<std::size_t> copyTarget = std::nullopt);
+
+  // 删牌服务按本人的成功交易次数定价，每家商店只能使用一次。
+  std::optional<int> RemovalPrice(battle::PlayerId player) const;
+  bool RemoveAtShop(battle::PlayerId player, int stage, MapNodeId node, std::size_t deckIndex);
+
+  battle::BattleStartResult StartBattle(battle::BattleId id, std::uint64_t seed);
+  battle::BattleUpdate Submit(battle::PlayerId player, const battle::CommandEnvelope& command);
+  battle::BattleSnapshot Snapshot() const { return core_.snapshot(); }
+  bool Cancel(battle::BattleId id);
+  std::optional<BattleSettlement> Finish();
+  std::optional<AdventureCardOffer> OpenCards(battle::BattleId id, battle::PlayerId player,
+      battle::DecisionRandom& random, RewardOptions options = {});
+  bool ChooseCard(battle::BattleId id, battle::PlayerId player, std::optional<std::size_t> selected);
+
+ private:
+  // GameState 不提供通用局外编辑接口。每次从本局确认过的永久记录构造，
+  // 只在本场结束、经核心验证后将生命和已领取的卡牌带出。
+  struct Session {
+    battle::GameState game;
+    AdventureContent content;
+    battle::BattleId id;
+    RoomType type;
+    bool finished = false;
+    std::set<battle::PlayerId> awaitingCards;
+    Session(std::vector<battle::PlayerSetup> players, battle::BattleSystem& core,
+            battle::BattleId battle, RoomType room);
+  };
+  bool CanLeave() const;
+  void CompleteBattle();
+  std::uint64_t seed_;
+  AdventureResources resources_;
+  EventRun rooms_;
+  battle::BattleSystem core_{BattleContent()};
+  std::optional<Session> session_;
+  bool battleCleared_ = false;
+};
+
+}  // namespace cts::content
+#endif
+#endif  // COCOSTHESPIRE_CLASSES_CONTENT_ADVENTURERUN_H_

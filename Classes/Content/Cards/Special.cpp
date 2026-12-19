@@ -16,4 +16,21 @@ void SpecialCards(Pool cards) {
   cards.Pending(7, "铃铛的诅咒", CardKind::Curse, Special, std::nullopt, std::nullopt);
 }
 
+// T21 每阶单独登记，不使用普通升级布尔值。手牌、复制及存档均沿用已有定义 ID。
+void MerchantCards(Pool cards) {
+  const auto wave = [&](std::uint16_t number, const char* name, int amount) {
+    cards.Add(number, name, Attack, Special, Enemy(1, {Block(amount), Hit(amount)}), std::nullopt);
+  };
+  wave(11, "超级铁斩波", 7);
+  wave(12, "超级银斩波", 10);
+  wave(13, "超级金斩波", 14);
+  const auto bash = [&](std::uint16_t number, const char* name, int amount, int stacks) {
+    cards.Add(number, name, Attack, Special,
+              Enemy(2, {Hit(amount), Give(battle::kVulnerableStatus, stacks)}), std::nullopt);
+  };
+  bash(21, "超级痛击", 10, 2);
+  bash(22, "超级痛痛击", 14, 3);
+  bash(23, "超级痛痛痛击", 18, 4);
+}
+
 }  // namespace cts::content::cards

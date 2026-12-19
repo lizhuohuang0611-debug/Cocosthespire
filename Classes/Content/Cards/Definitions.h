@@ -32,7 +32,7 @@ struct Pool {
   void Pending(std::uint16_t number, const char* name, CardKind kind, Rarity rarity,
                std::optional<int> base, std::optional<int> upgraded,
                bool multiplayerOnly = false);
-  // 仅升级版依赖尚未实现的群体目标。
+  // 仅注册基础版，保留尚未实现的升级版费用。
   void BaseOnly(std::uint16_t number, const char* name, CardKind kind, Rarity rarity,
                 CardForm base, int upgradedCost);
 };
@@ -42,8 +42,9 @@ void Silent(Pool cards);
 void Ronin(Pool cards);
 void Colorless(Pool cards);
 void SpecialCards(Pool cards);
+void MerchantCards(Pool cards);
 
-// 出牌命令只能无目标或选择一个敌人。自身效果独立绑定 Actor。
+// Self 无须选目标，Enemy 选择一个敌人。自身与全体敌人效果均独立于命令目标。
 inline CardForm Self(int cost, std::vector<EffectSpec> effects) {
   return {cost, {}, false, false, std::move(effects)};
 }
@@ -62,17 +63,36 @@ inline CardForm Retain(CardForm form) {
 inline PrimitiveEffectSpec Hit(int amount) {
   return {TargetBinding::CommandTargets, battle::DealDamageSpec{amount}};
 }
+inline PrimitiveEffectSpec HitAll(int amount) {
+  return {TargetBinding::AllLivingEnemies, battle::DealDamageSpec{amount}};
+}
 inline PrimitiveEffectSpec Block(int amount) {
   return {TargetBinding::Actor, battle::GainBlockSpec{amount}};
 }
 inline PrimitiveEffectSpec Draw(std::uint32_t count) {
   return {TargetBinding::Actor, battle::DrawCardsSpec{count}};
 }
+#if defined(CTS_CONTENT_HAS_P5B)
+// 每次 ChooseHand 后须紧邻一个移牌效果；候选取自执行到此处时的本人手牌。
+inline PrimitiveEffectSpec ChooseHand(std::uint8_t minCount = 1, std::uint8_t maxCount = 1) {
+  return {TargetBinding::Actor,
+          battle::RequestChoiceSpec{{battle::TargetDomain::OwnHand, minCount, maxCount}}};
+}
+inline PrimitiveEffectSpec DiscardChosen() {
+  return {TargetBinding::ChoiceTargets, battle::MoveChosenCardsSpec{battle::CardZone::Discard}};
+}
+inline PrimitiveEffectSpec ExhaustChosen() {
+  return {TargetBinding::ChoiceTargets, battle::MoveChosenCardsSpec{battle::CardZone::Exhaust}};
+}
+#endif
 inline PrimitiveEffectSpec LoseHp(int amount) {
   return {TargetBinding::Actor, battle::PayHpSpec{amount}};
 }
 inline PrimitiveEffectSpec Give(battle::StatusTypeId id, int stacks) {
   return {TargetBinding::CommandTargets, battle::ApplyStatusSpec{id, stacks}};
+}
+inline PrimitiveEffectSpec GiveAll(battle::StatusTypeId id, int stacks) {
+  return {TargetBinding::AllLivingEnemies, battle::ApplyStatusSpec{id, stacks}};
 }
 inline PrimitiveEffectSpec Gain(battle::StatusTypeId id, int stacks) {
   return {TargetBinding::Actor, battle::ApplyStatusSpec{id, stacks}};

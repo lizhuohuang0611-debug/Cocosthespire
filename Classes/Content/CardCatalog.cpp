@@ -51,6 +51,7 @@ const std::vector<CardInfo>& CardCatalog() {
     cards::Ronin({CardPool::Ronin, entries});
     cards::Colorless({CardPool::Colorless, entries});
     cards::SpecialCards({CardPool::Special, entries});
+    cards::MerchantCards({CardPool::Event, entries});
     std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
       return a.id < b.id;
     });
@@ -64,6 +65,20 @@ const CardInfo* FindCardInfo(battle::CardDefinitionId id) {
   const auto it = std::lower_bound(entries.begin(), entries.end(), id,
       [](const CardInfo& card, battle::CardDefinitionId key) { return card.id < key; });
   return it != entries.end() && it->id == id ? &*it : nullptr;
+}
+
+std::optional<battle::DeckEntry> NextCardUpgrade(battle::DeckEntry entry) {
+  const auto* card = FindCardInfo(entry.definition);
+  if (!card || entry.upgraded || !card->CanPlayForm(false)) return std::nullopt;
+  if (card->pool == CardPool::Event) {
+    const auto number = static_cast<std::uint16_t>(entry.definition);
+    if (number != 11 && number != 12 && number != 21 && number != 22) return std::nullopt;
+    const auto* next = FindCardInfo(CardId(CardPool::Event, number + 1));
+    if (!next || !next->CanPlayForm(false)) return std::nullopt;
+    return battle::DeckEntry{next->id, false};
+  }
+  if (!card->CanPlayForm(true)) return std::nullopt;
+  return battle::DeckEntry{entry.definition, true};
 }
 
 std::vector<battle::DeckEntry> StarterDeck(CardPool pool) {
