@@ -21,6 +21,10 @@ add_library(cts_network STATIC
     OnlineBattleClient.cpp
     HostAdventure.h
     HostAdventure.cpp
+    UdpSocket.h
+    UdpSocket.cpp
+    RoomDiscovery.h
+    RoomDiscovery.cpp
 )
 
 target_include_directories(cts_network PUBLIC
@@ -28,7 +32,7 @@ target_include_directories(cts_network PUBLIC
 )
 target_link_libraries(cts_network PUBLIC cts_protocol cts_core)
 if(WIN32)
-    target_link_libraries(cts_network PUBLIC ws2_32)
+    target_link_libraries(cts_network PUBLIC ws2_32 iphlpapi)
 endif()
 
 target_compile_features(cts_network PUBLIC cxx_std_17)
