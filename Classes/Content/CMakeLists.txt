@@ -5,6 +5,8 @@ add_library(cts_content STATIC
     Events/EventRun.h Events/EventRun.cpp Events/EventEffects.cpp
     BattleContent.h BattleContent.cpp Characters.h
     AdventureResources.h AdventureResources.cpp
+    Dragon.h Dragon.cpp Shop.h Shop.cpp
+    Events/EventBenefits.h Events/EventBenefits.cpp
     EnemyEffects.h StageBoss.h StageBoss.cpp
     Monsters.h Monsters.cpp MonsterCatalog.cpp
     Relics/RelicCatalog.h Relics/RelicCatalog.cpp
@@ -21,13 +23,13 @@ add_library(cts_content STATIC
 target_link_libraries(cts_content PUBLIC cts_core)
 set_target_properties(cts_content PROPERTIES CXX_EXTENSIONS OFF)
 
-# 老核心也声明了选牌规格，但尚不能恢复执行。P5B 才提供完整的冒险入口。
+# 沿用原有冒险入口宏；当前正式卡牌和巨龙依赖 P6 G1～G4，不能回退到旧核心。
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../Core/Contracts/GameState.h" AND
    EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../Core/Contracts/BattleSystem.h")
     set(CTS_CONTENT_HAS_P5B ON)
     target_compile_definitions(cts_content PUBLIC CTS_CONTENT_HAS_P5B=1)
     target_sources(cts_content PRIVATE AdventureContent.h AdventureContent.cpp AdventureRun.h AdventureRun.cpp
-        AdventureBattleClient.h AdventureBattleClient.cpp)
+        AdventureRewards.cpp AdventureBattleClient.h AdventureBattleClient.cpp)
 endif()
 
 if(BUILD_TESTING)
@@ -49,8 +51,14 @@ if(BUILD_TESTING)
     cts_content_test(cts_event_catalog_tests EventCatalogTests.cpp)
     cts_content_test(cts_event_tests EventTests.cpp)
     cts_content_test(cts_resource_tests ResourceTests.cpp)
+    cts_content_test(cts_shop_tests ShopTests.cpp)
+    cts_content_test(cts_ancient_playable_tests AncientPlayableTests.cpp)
     if(CTS_CONTENT_HAS_P5B)
         cts_content_test(cts_battle_relic_tests BattleRelicTests.cpp)
+        cts_content_test(cts_event_benefit_tests EventBenefitTests.cpp)
+        cts_content_test(cts_dragon_tests DragonTests.cpp)
+        cts_content_test(cts_campaign_tests CampaignTests.cpp)
+        cts_content_test(cts_full_run_tests FullRunTests.cpp)
         cts_content_test(cts_adventure_run_tests AdventureRunTests.cpp)
         cts_content_test(cts_adventure_content_tests AdventureContentTests.cpp)
     endif()

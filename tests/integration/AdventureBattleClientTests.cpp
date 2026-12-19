@@ -238,6 +238,14 @@ void CheckVictoryAndNextRoom() {
               run.Resources().Players()[0].deck.back().definition == card.definition &&
               run.Resources().Players()[0].deck.back().upgraded == card.upgraded,
           "Permanent reward missing");
+  // 选牌与首领遗物是两次独立确认。遗物未领取前不得切换地图。
+  const auto relics = run.OpenBossRelics(kPlayer);
+  Require(relics && relics->boss == StageBoss::Taotie && !relics->selected &&
+              !run.AdvanceStage(Route(2, {RoomType::Monster})), "Boss relic gate missing");
+  const auto relic = relics->relics[2];
+  Require(run.ChooseBossRelic(kPlayer, relics->boss, relic) &&
+              !run.ChooseBossRelic(kPlayer, relics->boss, relic) &&
+              run.Resources().Assets(kPlayer)->relics.count(relic), "Boss relic not granted exactly once");
   Require(run.AdvanceStage(Route(2, {RoomType::Monster})) && run.Enter(0), "Next stage refused");
   Require(local.start(kFirst, 42).error.has_value(), "Old battle ID reused");
   const auto next = local.start(kNext, 42);
@@ -292,21 +300,15 @@ void CheckChoiceAndCancel() {
   IBattleClient& client = local;
   Require(run.Enter(0).has_value(), "Hunter cannot enter room");
   const auto initial_deck = run.Resources().Players()[0].deck;
-  std::uint64_t seed = 1;
-  BattleId battle{};
-  std::optional<CardInstanceId> survivor;
-  for (; seed <= 32; ++seed) {
-    battle = BattleId{200 + seed};
-    const auto start = local.start(battle, seed);
-    Require(!start.error && !start.update.stopped && start.update.frame, "Hunter start failed");
-    ConsumeOne(client);
-    Require(Current(client).players[0].hand.size() == 7, "Formal Snake Ring not applied");
-    survivor = FindSurvivor(Current(client));
-    if (survivor) break;
-    Require(local.cancel(battle), "Seed retry cancel failed");
-    Require(ConsumeOne(client).stopped == BattleStopReason::RoomAborted, "Missing actual abort");
-  }
-  Require(survivor.has_value(), "No Survivor in bounded seed search");
+  // 固定首轮能抽到生存者的种子；同一房间取消后不能换种子重抽。
+  constexpr std::uint64_t seed = 1;
+  constexpr BattleId battle{201};
+  const auto start = local.start(battle, seed);
+  Require(!start.error && !start.update.stopped && start.update.frame, "Hunter start failed");
+  ConsumeOne(client);
+  Require(Current(client).players[0].hand.size() == 7, "Formal Snake Ring not applied");
+  auto survivor = FindSurvivor(Current(client));
+  Require(survivor.has_value(), "Missing Survivor in fixed opening hand");
   auto play = client.submit(Current(client).stamp, PlayCardCommand{*survivor, {}});
   auto waiting = ConsumeOne(client);
   CheckReceipt(waiting, play, CommandState::WaitingForInput);
@@ -336,6 +338,8 @@ void CheckChoiceAndCancel() {
   RequireLogicError([&] { client.submit(Current(client).stamp, EndTurnCommand{}); }, "Stopped command accepted");
   Require(local.start(battle, seed).error.has_value(), "Canceled ID reused");
   const BattleId retry{300};
+  Require(local.start(retry, seed + 1).error.has_value() && client.pollUpdates().empty(),
+          "Cancel allowed a different seed or published a spurious update");
   const auto restarted = local.start(retry, seed);
   Require(!restarted.error && restarted.update.frame && !restarted.update.stopped, "Fresh retry failed");
   ConsumeOne(client);

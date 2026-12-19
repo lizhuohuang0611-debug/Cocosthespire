@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "Content/CardRewards.h"
+#include "Content/Dragon.h"
 
 namespace cts::content {
 using namespace cts::battle;
@@ -16,6 +17,13 @@ bool AdventureContent::RewardsComplete() const {
 
 BattleStartResult AdventureContent::Start(BattleId id, std::uint64_t seed, BattleEncounter encounter) {
   const auto count = game_.players().size();
+  if (std::holds_alternative<DragonEncounter>(encounter)) {
+    const auto* def = DragonDefinition(count);
+    if (!def) return {SetupError::InvalidEncounter, {}};
+    auto result = StartLineup(id, seed, {def->id}, std::nullopt);
+    if (result.update.frame && !result.error && !result.update.stopped) finalBattle_ = true;
+    return result;
+  }
   if (const auto* boss = std::get_if<StageBoss>(&encounter)) {
     const auto* def = BossDefinition(*boss, count);
     if (!def) return {SetupError::InvalidEncounter, {}};
@@ -76,6 +84,7 @@ BattleStartResult AdventureContent::StartLineup(BattleId id, std::uint64_t seed,
   victory_.reset();
   rewards_.clear();
   boss_ = boss;
+  finalBattle_ = false;
   return result;
 }
 
@@ -141,7 +150,7 @@ std::optional<BattleSettlement> AdventureContent::Finish() {
     victory_ = snapshot.stamp.battle;
     for (const auto& seat : game_.players()) {
       const auto& hero = *FindCharacterInfo(seat.character);
-      if (!event_ || !event_->specified) {
+      if (!finalBattle_ && (!event_ || !event_->specified)) {
         rewards_.emplace(seat.player, SeatReward{hero.pool, std::nullopt});
       }
       if (hero.starterRelic == kBurningBlood) {
@@ -172,6 +181,7 @@ const AdventureCardOffer* AdventureContent::OpenCards(BattleId id, PlayerId play
       offer.required = preview->rareCardChoices;
     }
   }
+  if (options.brokenCrown) offer.required = 1;
   if (options.questionCard) ++offer.required;
   if (options.rarity != Rarity::Common && options.rarity != Rarity::Uncommon &&
       options.rarity != Rarity::Rare) return nullptr;

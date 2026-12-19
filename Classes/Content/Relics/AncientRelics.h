@@ -40,7 +40,7 @@ struct RegularRelicCandidate {
 
 struct AncientPreview {
   std::array<AncientInfo, 3> candidates;
-  // 以下只属于 A 项。按设计目录展示，不能据此推断 CanPlayForm。
+  // 以下只属于 A 项。Draw 保留设计目录；DrawPlayable 保证展示的形态可执行。
   std::vector<battle::DeckEntry> gifts;
   std::vector<std::array<battle::DeckEntry, 3>> groups;
   std::optional<battle::RelicDefinitionId> shownRelic;  // A02 首次展示即由外部移出，与确认无关。
@@ -71,7 +71,8 @@ class AncientOffer {
  public:
   AncientOffer(AncientOffer&&) = default;
   AncientOffer& operator=(AncientOffer&&) = default;
-  // 正式开局按本人角色从已接入的常规池预览，确认后携带已见记录。
+  // 正式开局要求初始牌组可执行，先按原序排除无法兑现的选项再抽取。
+  // A02 按本人角色从已接入的常规池预览；成功确认的牌组保证 HasPlayableDeck()。
   static std::optional<AncientOffer> DrawPlayable(CardPool character, bool multiplayer,
                                                    battle::DecisionRandom& random);
   // 显式注入候选供设计预览或已有池使用；A02 空池不重抽、不补占位。
@@ -83,9 +84,11 @@ class AncientOffer {
                                        battle::DecisionRandom& random);
 
  private:
-  AncientOffer(CardPool character, bool multiplayer);
+  AncientOffer(CardPool character, bool multiplayer, bool playable);
+  bool Prepare(battle::DecisionRandom& random, const std::vector<RegularRelicCandidate>& regular);
   CardPool character_;
   bool multiplayer_;
+  bool playable_;
   std::vector<battle::DeckEntry> starters_;
   AncientPreview preview_{};
 };

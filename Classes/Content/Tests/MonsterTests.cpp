@@ -11,6 +11,7 @@
 #include "Battle/Systems/PlayCardSystem.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Content/BattleContent.h"
+#include "Content/Dragon.h"
 #include "Content/Monsters.h"
 #include "Core/Contracts/StatusIds.h"
 #include "Model/BattleState.h"
@@ -282,8 +283,20 @@ void CheckRooms() {
     }
   }
   Check(seen.size() == 3 && eventFight, "未覆盖全部池或事件战斗");
-  StageEncounters final(GenerateStageMap(4, 12).value(), 12);
-  Check(final.Enter(0) && final.Enter(3) && !CurrentEnemies(final, 1), "巨龙不能冒充普通遭遇");
+  for (MapNodeId start : {0, 1, 2}) {
+    StageEncounters final(GenerateStageMap(4, 12).value(), 12);
+    Check(final.Enter(start) && !CurrentEnemies(final, 1), "最终图准备房不能提前开战");
+    const auto room = final.Enter(3);
+    Check(room && room->type == RoomType::Dragon && !room->encounter && !final.Map().boss &&
+          !CurrentEnemies(final, 0) && !CurrentEnemies(final, 3), "巨龙分池或人数校验错误");
+    for (auto players : {1, 2}) {
+      const auto* dragon = DragonDefinition(players);
+      const auto lineup = CurrentEnemies(final, players);
+      Check(dragon && lineup && *lineup == EnemyLineup{dragon->id} && !MonsterForDefinition(dragon->id) &&
+            final.Enter(3) && CurrentEnemies(final, players) == lineup && !final.NormalBattles(),
+            "最终节点应按人数选择唯一巨龙，重载不重新抽取");
+    }
+  }
 }
 }  // namespace
 

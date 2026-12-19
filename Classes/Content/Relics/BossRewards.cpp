@@ -33,7 +33,7 @@ DeckTargets InspectDeck(const std::vector<battle::DeckEntry>& deck) {
   DeckTargets result;
   for (const auto& entry : deck) {
     const auto* card = FindCardInfo(entry.definition);
-    if (!card || card->pool == CardPool::Special || card->rarity == Rarity::Special ||
+    if (!card || card->pool == CardPool::Special || card->pool == CardPool::Event || card->rarity == Rarity::Special ||
         card->kind == CardKind::Status || card->kind == CardKind::Curse) continue;
 
     // 现有目录中可删、可变化的永久牌范围相同，按份数计。铃铛的诅咒不计。
@@ -43,7 +43,7 @@ DeckTargets InspectDeck(const std::vector<battle::DeckEntry>& deck) {
       result.hasStrikeOrDefend = true;
     }
     // 印章发的是实际升级形态，不能只按设计中的 upgradedCost 判断。
-    if (card->CanPlayForm(true) && !Contains(result.stamp, card->id)) {
+    if (deck.size() < 4096 && card->CanPlayForm(true) && !Contains(result.stamp, card->id)) {
       result.stamp.push_back(card->id);
     }
   }
@@ -156,6 +156,12 @@ bool BossRewards::ResolveCards(StageBoss boss, std::optional<std::size_t> index)
   record->resolved = true;
   record->selected = index;
   return true;
+}
+
+const BossRelicOffer* BossRewards::Issued(StageBoss boss) const {
+  const auto index = StageIndex(boss);
+  if (!index || !history_[*index]) return nullptr;
+  return &*history_[*index];
 }
 
 bool BossRewards::HasSeen(RelicDefinitionId id) const {

@@ -4,6 +4,8 @@
 #include <limits>
 
 #include "Content/CardRewards.h"
+#include "Content/Events/EventBenefits.h"
+#include "Content/Relics/RelicRegistry.h"
 #include "Content/Relics/RelicPool.h"
 
 namespace cts::content {
@@ -253,6 +255,20 @@ bool EventRun::ValidOption(const EventRoom& room, std::size_t option,
   const auto* event = FindEvent(id);
   const bool duo = players.size() == 2;
   if (!event || option >= event->options.size()) return false;
+  if (playableOnly_) {
+    if (id >= Id::F01 && id <= Id::F05 && !EventBenefitRelic(id, option, true)) return false;
+    if (option == 1 && (id == Id::T11 || id == Id::Y07 || id == Id::Z07 || id == Id::D06) &&
+        !EventBenefitRelic(id, option, false)) return false;
+    if (option == 0) {
+      for (const auto& relic : EventRelics()) {
+        if (relic.source != id) continue;
+        const auto* item = LookupRelic(relic.id);
+        if (!item || item->support == RelicSupport::CatalogOnly || item->support == RelicSupport::Partial) {
+          return false;
+        }
+      }
+    }
+  }
   // 入池条件不是离开条件。例如等候删牌时金币不足，仍可离开。
   if (id == Id::T21) {
     if (players.size() != 1) return false;

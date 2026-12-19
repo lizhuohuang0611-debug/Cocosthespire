@@ -10,6 +10,8 @@
 #include "Content/Characters.h"
 #include "Content/Events/EventRun.h"
 #include "Content/Relics/RelicPool.h"
+#include "Content/Relics/BossRewards.h"
+#include "Content/Shop.h"
 #include "Content/Potions/PotionCatalog.h"
 
 namespace cts::content {
@@ -44,6 +46,14 @@ struct SeatAssets {
   bool spentInShop = false;
   std::set<std::pair<int, MapNodeId>> removalShops;
   std::map<std::pair<int, MapNodeId>, RelicOffer> relicOffers;
+  std::vector<battle::RelicDefinitionId> acquisitionOrder;
+  BossRewards bosses;
+  std::map<std::pair<int, MapNodeId>, ShopStock> shops;
+  std::vector<PotionId> drops;  // 掉落时已锁定品种，不在领取时重抽。
+  bool showingDrop = false;
+  std::uint32_t potionRolls = 0;
+  bool AddRelic(battle::RelicDefinitionId id);
+  bool TradeIn(battle::RelicDefinitionId id);
 };
 
 enum class CampAction { Rest, Upgrade, Remove };

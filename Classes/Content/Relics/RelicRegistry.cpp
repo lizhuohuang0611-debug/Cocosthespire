@@ -23,18 +23,12 @@ Support EffectSupport(Id id, Family family) {
   if (family == Family::Regular || family == Family::Shop) {
     return HasRelicEffect(id) ? Support::Adventure : Support::CatalogOnly;
   }
-  if (family == Family::Ancient) {
-    // 需上层提供完整药水池；涉及随机赠牌/变牌的部分设计池仍包含待发布卡。
-    if (id == ancient::C04 || id == ancient::C08 || id == ancient::A01 || id == ancient::A03 ||
-        id == ancient::A04 || id == ancient::A05 || id == ancient::B02 || id == ancient::B04 ||
-        id == ancient::B05) return Support::Partial;
-    return Support::Adventure;
-  }
+  // 实机先古选择和药水补给只使用已经发布的候选。
+  if (family == Family::Ancient) return Support::Adventure;
   if (id == kBurningBlood || id == Id{4006}) return Support::Adventure;
-  if (id == GeneralBossRelicId(1) || id == GeneralBossRelicId(4) ||
-      id == GeneralBossRelicId(13) || id == BossRelicId(StageBoss::Mirror, 3)) {
-    return Support::Partial;
-  }
+  if (id == BossRelicId(StageBoss::Taotie, 2) || id == BossRelicId(StageBoss::Mirror, 3) ||
+      id == GeneralBossRelicId(12) || id == GeneralBossRelicId(13) ||
+      id == GeneralBossRelicId(14) || id == GeneralBossRelicId(15)) return Support::Adventure;
   return Support::CatalogOnly;
 }
 }  // namespace

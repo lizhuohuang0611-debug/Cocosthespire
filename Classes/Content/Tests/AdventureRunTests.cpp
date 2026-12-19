@@ -96,6 +96,9 @@ void CheckStage() {
   const auto second = Route(2, {RoomType::Monster});
   Check(!run.AdvanceStage(second) && run.OpenCards(first, a, rng) && run.ChooseCard(first, a, 0) &&
         !run.ChooseCard(first, a, 0) && !run.StartBattle(next, 42).update.frame &&
+        !run.AdvanceStage(second), "未选择首领遗物不可换图");
+  const auto bossRelic = run.OpenBossRelics(a).value().relics[2];
+  Check(run.ChooseBossRelic(a, StageBoss::Taotie, bossRelic) &&
         !run.AdvanceStage(Route(3, {RoomType::Monster})) && run.AdvanceStage(second), "阶段门禁错误");
   Check(run.Enter(0) && !run.StartBattle(first, 42).update.frame, "切换 GameState 后重用了战斗编号");
   const auto opening = run.StartBattle(next, 42);
@@ -144,10 +147,11 @@ void CheckEventFight() {
         "重试消耗普通保护");
   const auto end = Play(run);
   FirstPick rng;
-  Check(end.outcome == BattleOutcome::Victory && run.Finish() && !run.Finish() &&
-        !run.SettleEvent() && run.OpenCards(next, a, rng) && run.ChooseCard(next, a, 0) &&
-        !run.Enter(2) && run.SettleEvent() && !run.SettleEvent() && run.Resources().Players()[0].gold == 119,
-        "护送正常战利品和额外奖励未分开结算");
+  Check(end.outcome == BattleOutcome::Victory && run.Finish() && !run.Finish(), "护送战重复结算");
+  const int before = run.Resources().Players()[0].gold;
+  Check(before >= 114 && before <= 124 && !run.SettleEvent() && run.OpenCards(next, a, rng) &&
+        run.ChooseCard(next, a, 0) && !run.Enter(2) && run.SettleEvent() && !run.SettleEvent() &&
+        run.Resources().Players()[0].gold == before + 20, "护送正常战利品和额外奖励未分开结算");
   const auto expected = end.players[0].combatant.hp + 6;
   Check(run.Resources().Players()[0].hp == expected && run.Enter(2) &&
         run.StartBattle(BattleId{103}, 10).update.frame && run.Snapshot().players[0].combatant.hp == expected &&
@@ -325,12 +329,13 @@ void CheckCardAcquisition() {
     Check(run.Enter(0) && run.StartBattle(first, 42).update.frame &&
           Play(run).outcome == BattleOutcome::Victory && run.Finish(), "普通战未获胜");
     const auto offer = run.OpenCards(first, a, random).value();
+    const int before = run.Resources().Players()[0].gold;
     Check(offer.choices.size() == (relic == UncommonRelic(12) ? 4u : 3u) &&
-          !offer.choices.front().upgraded && run.Resources().Players()[0].gold == 99 &&
+          !offer.choices.front().upgraded && before >= 114 && before <= 124 &&
           run.ChooseCard(first, a, 0) && !run.ChooseCard(first, a, 0), "奖励预览或重复领取错误");
     const auto& player = run.Resources().Players()[0];
     const int bonus = relic == CommonRelic(29) ? 9 : relic == UncommonRelic(26) ? 15 : 0;
-    Check(player.gold == 99 + bonus && player.deck.back().upgraded == (relic == UncommonRelic(8)) &&
+    Check(player.gold == before + bonus && player.deck.back().upgraded == (relic == UncommonRelic(8)) &&
           player.deck.size() == 11 && !player.deck.front().upgraded, "入组触发不应修改已有卡牌或重复发钱");
   }
   AncientResult notes{ancient::C06, StarterDeck(CardPool::Ironclad), 80, 80};
@@ -378,6 +383,7 @@ void CheckPotionSupply() {
         Play(run).outcome == BattleOutcome::Victory && run.Finish(), "携带药水战斗失败");
   FirstPick random;
   Check(run.OpenCards(first, a, random) && run.ChooseCard(first, a, std::nullopt) &&
+        run.ChooseBossRelic(a, StageBoss::Taotie, run.OpenBossRelics(a).value().relics[2]) &&
         run.AdvanceStage(Route(2, {RoomType::Monster})) && run.Resources().Assets(a)->potions.held().size() == 1 &&
         run.Resources().Assets(a)->mapPotions.size() == 1 && run.OfferPotion(a, PotionId::BloodPotion) &&
         run.ResolvePotion(a, false) && !run.OfferPotion(a, PotionId::BloodPotion), "跨图库存与新补给未分开");

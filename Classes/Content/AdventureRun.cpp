@@ -4,6 +4,9 @@
 #include <limits>
 #include <stdexcept>
 
+#include "Content/Events/EventBenefits.h"
+#include "Content/Dragon.h"
+
 namespace cts::content {
 using namespace cts::battle;
 
@@ -12,19 +15,45 @@ AdventureRun::Session::Session(std::vector<PlayerSetup> players, BattleSystem& c
     : game(BattleContent(), std::move(players)), content(game, core), id(battle), type(room) {}
 
 AdventureRun::AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
-                           std::set<EventId> seen)
-    : seed_(seed), resources_(seats, seed), rooms_(std::move(map), seed, std::move(seen)) {
+                           std::set<EventId> seen, AdventureBalance balance)
+    : seed_(seed), resources_(seats, seed), rooms_(std::move(map), seed, std::move(seen), true), balance_(balance) {
+  if (balance.normalGoldMin < 0 || balance.normalGoldMin > balance.normalGoldMax ||
+      balance.eliteGoldMin < 0 || balance.eliteGoldMin > balance.eliteGoldMax ||
+      balance.normalGoldMax > 1000000 || balance.eliteGoldMax > 1000000 ||
+      balance.potionChance < 0 || balance.potionChance > 100) {
+    throw std::invalid_argument("冒险经济参数越界");
+  }
   resources_.EnterMap(rooms_.Rooms().Map().stage);
 }
 
+AdventureRun::AdventureRun(AdventureCheckpoint saved)
+    : seed_(saved.seed), resources_(std::move(saved.resources)), rooms_(std::move(saved.rooms)),
+      battleCleared_(saved.battleCleared), won_(saved.won), balance_(saved.balance),
+      usedBattles_(std::move(saved.usedBattles)), retrySeed_(saved.retrySeed) {}
+
+std::optional<AdventureCheckpoint> AdventureRun::Checkpoint() const {
+  if (session_) return session_->finished ? std::nullopt : entrance_;
+  return AdventureCheckpoint{seed_, resources_, rooms_, balance_, usedBattles_, battleCleared_, won_, retrySeed_};
+}
+
 bool AdventureRun::CanLeave() const {
-  if (session_ || !resources_.Ready()) return false;
+  if (session_ || won_ || !resources_.Ready() || RequiresBossChoice()) return false;
   const auto node = rooms_.Rooms().Current();
   if (!node) return true;
   const auto room = *rooms_.Rooms().Visited(*node);
   switch (room.type) {
     case RoomType::Event: return rooms_.Current() && rooms_.Current()->phase == EventPhase::Done;
-    case RoomType::Monster: case RoomType::Elite: case RoomType::Boss: return battleCleared_;
+    case RoomType::Elite:
+      if (!battleCleared_) return false;
+      [[fallthrough]];
+    case RoomType::Chest:
+      for (const auto& player : resources_.Players()) {
+        const auto& offers = resources_.Assets(player.player)->relicOffers;
+        const auto offer = offers.find({rooms_.Rooms().Map().stage, *node});
+        if (offer == offers.end() || !offer->second.closed) return false;
+      }
+      return true;
+    case RoomType::Monster: case RoomType::Boss: return battleCleared_;
     case RoomType::Dragon: return false;
     default: return true;
   }
@@ -55,6 +84,7 @@ std::optional<RoomResult> AdventureRun::Enter(MapNodeId node) {
       p.hp += std::min(15, p.maxHp - p.hp);
     }
   }
+  if (room->type == RoomType::Shop && !PrepareShop(resources, map.stage, node)) return std::nullopt;
   if (room->type == RoomType::Shop || room->type == RoomType::Chest) {
     const auto source = room->type == RoomType::Shop ? RelicRoom::Shop : RelicRoom::Chest;
     for (const auto& p : resources.Players()) {
@@ -73,7 +103,7 @@ bool AdventureRun::AdvanceStage(StageMap map) {
       map.stage > 4 || map.nodes.empty() || current.Visited(*current.Current())->type != RoomType::Boss) {
     return false;
   }
-  rooms_ = EventRun(std::move(map), seed_, rooms_.Seen());
+  rooms_ = EventRun(std::move(map), seed_, rooms_.Seen(), true);
   resources_.EnterMap(rooms_.Rooms().Map().stage);
   battleCleared_ = false;
   return true;
@@ -97,7 +127,7 @@ bool AdventureRun::Camp(PlayerId player, CampAction action, std::optional<std::s
 }
 
 bool AdventureRun::OfferPotion(PlayerId player, PotionId id) {
-  return !session_ && resources_.OfferPotion(player, id);
+  return !session_ && !won_ && resources_.OfferPotion(player, id);
 }
 
 bool AdventureRun::ResolvePotion(PlayerId player, bool take, std::optional<std::size_t> replacement) {
@@ -154,30 +184,59 @@ bool AdventureRun::RemoveAtShop(PlayerId player, int stage, MapNodeId node, std:
 
 BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
   const auto& rooms = rooms_.Rooms();
-  if (session_ || !resources_.Ready()) return {SetupError::InvalidParticipants, {}};
+  if (session_ || won_ || usedBattles_.count(id) || !resources_.Ready() ||
+      (retrySeed_ && *retrySeed_ != seed)) {
+    return {SetupError::InvalidParticipants, {}};
+  }
   if (!rooms.Current() || battleCleared_) return {SetupError::InvalidEncounter, {}};
   const auto room = *rooms.Visited(*rooms.Current());
-  if (room.type != RoomType::Event && !room.encounter &&
-      !(room.type == RoomType::Boss && rooms.Map().boss)) return {SetupError::InvalidEncounter, {}};
+  const bool dragon = room.type == RoomType::Dragon && rooms.Map().stage == 4;
+  const bool boss = room.type == RoomType::Boss && rooms.Map().boss.has_value();
+  if (!dragon && room.type != RoomType::Event && !room.encounter && !boss) {
+    return {SetupError::InvalidEncounter, {}};
+  }
 
   std::vector<PlayerSetup> players;
   for (const auto& p : resources_.Players()) {
     const auto& assets = *resources_.Assets(p.player);
     PlayerSetup seat{p.player, assets.character, p.hp, p.maxHp, p.deck, {}};
     // 遗物所有权不等于战斗触发器；未注册的局外遗物不能塞给 GameState。
-    for (const auto relic : assets.relics) {
+    for (const auto relic : assets.acquisitionOrder) {
+      if (relic == GeneralBossRelicId(18) && room.type != RoomType::Elite && !boss && !dragon) continue;
       if (BattleContent().findRelic(relic)) seat.relics.push_back(relic);
+    }
+    // 预检首领的三个实际候选池，不提前登记已见，也不消耗正式奖励的随机数。
+    if (boss) {
+      auto preview = assets;
+      if (!IssueBossOffer(p, preview, *rooms.Map().boss)) return {SetupError::InvalidContent, {}};
     }
     auto prepared = PreparePlayer(std::move(seat));
     if (!std::holds_alternative<PlayerSetup>(prepared)) return {SetupError::InvalidContent, {}};
-    players.push_back(std::get<PlayerSetup>(std::move(prepared)));
+    auto& entry = players.emplace_back(std::get<PlayerSetup>(std::move(prepared)));
+    // 只在本次入场副本附加已登记的事件效果，不把它当永久遗物。
+    for (const auto& benefit : assets.pending) {
+      if (benefit.request != EventRequest::NextBattle && benefit.request != EventRequest::DragonPreparation) continue;
+      if (const auto relic = EventBenefitRelic(benefit.event, benefit.option, dragon)) {
+        entry.relics.push_back(*relic);
+      }
+    }
   }
+  auto checkpoint = Checkpoint();
   session_.emplace(std::move(players), core_, id, room.type);
   auto& content = session_->content;
-  auto result = room.type == RoomType::Event ? content.StartEvent(rooms_, id, seed)
+  auto result = dragon ? content.Start(id, seed, DragonEncounter{})
+      : room.type == RoomType::Event ? content.StartEvent(rooms_, id, seed)
       : room.encounter ? content.Start(id, seed, *room.encounter)
                        : content.Start(id, seed, *rooms.Map().boss);
-  if (result.error || result.update.stopped || !result.update.frame) session_.reset();
+  if (result.error || result.update.stopped || !result.update.frame) {
+    session_.reset();
+  } else {
+    usedBattles_.insert(id);
+    retrySeed_ = seed;
+    checkpoint->retrySeed = seed;
+    checkpoint->usedBattles.insert(id);
+    entrance_ = std::move(checkpoint);
+  }
   return result;
 }
 
@@ -197,7 +256,10 @@ bool AdventureRun::Cancel(BattleId id, BattleUpdate* update) {
   const bool canceled = session_->type == RoomType::Event
       ? session_->content.CancelEvent(rooms_, id, update)
       : session_->content.Cancel(id, update);
-  if (canceled) session_.reset();
+  if (canceled) {
+    session_.reset();
+    entrance_.reset();
+  }
   return canceled;
 }
 
@@ -206,7 +268,11 @@ std::optional<BattleSettlement> AdventureRun::Finish() {
   auto result = session_->content.Finish();
   if (!result) return std::nullopt;
   session_->finished = true;
+  retrySeed_.reset();
+  entrance_.reset();
   const bool victory = result->outcome == BattleOutcome::Victory;
+  const bool dragon = session_->type == RoomType::Dragon;
+  won_ = victory && dragon;
   const bool specified = session_->type == RoomType::Event &&
       rooms_.Rooms().Visited(*rooms_.Rooms().Current())->outcome == QuestionOutcome::SpecifiedBattle;
   const auto players = session_->game.players();
@@ -214,6 +280,7 @@ std::optional<BattleSettlement> AdventureRun::Finish() {
     auto& p = *resources_.Find(seat.player);
     p.hp = seat.hp;
     p.maxHp = seat.maxHp;
+    ConsumeBenefits(p, dragon, victory);
     if (!victory) continue;
     const auto& relics = resources_.assets_.at(p.player).relics;
     if (relics.count(UncommonRelic(6)) && p.hp <= p.maxHp / 2) {
@@ -221,18 +288,19 @@ std::optional<BattleSettlement> AdventureRun::Finish() {
     }
     const auto heal = result->burningBloodHealing.find(p.player);
     if (heal != result->burningBloodHealing.end()) p.hp += std::min(p.maxHp - p.hp, heal->second);
-    if (session_->type == RoomType::Elite) {
-      ++p.eliteWins;
-      if (p.canGainGold && relics.count(ancient::C02)) {
-        p.gold += std::min(50, std::numeric_limits<int>::max() - p.gold);
-      }
-      resources_.OpenRelics(rooms_, p.player, RelicRoom::Elite);
-    }
+    if (dragon || specified) continue;
     if (session_->type == RoomType::Boss) {
       p.hp = p.maxHp;
-      if (p.canGainGold) p.gold += std::min(50, std::numeric_limits<int>::max() - p.gold);
+      const int gold = 50 + (relics.count(CommonRelic(28)) ? 15 : 0);
+      if (p.canGainGold) p.gold += std::min(gold, std::numeric_limits<int>::max() - p.gold);
+    } else {
+      PayCombatLoot(p, session_->type);
+      if (session_->type == RoomType::Elite) {
+        ++p.eliteWins;
+        resources_.OpenRelics(rooms_, p.player, RelicRoom::Elite);
+      }
     }
-    if (!specified) session_->awaitingCards.insert(p.player);
+    session_->awaitingCards.insert(p.player);
   }
   if (session_->awaitingCards.empty()) CompleteBattle();
   return result;
@@ -251,15 +319,20 @@ std::optional<AdventureCardOffer> AdventureRun::OpenCards(BattleId id, PlayerId 
     DecisionRandom& random, RewardOptions options) {
   if (!session_ || !session_->awaitingCards.count(player)) return std::nullopt;
   const auto& assets = resources_.assets_.at(player);
+  options.bossHistory = &assets.bosses;
   options.questionCard = assets.relics.count(UncommonRelic(12)) != 0;
+  options.brokenCrown = assets.relics.count(GeneralBossRelicId(1)) != 0;
   if (session_->type != RoomType::Boss && assets.upgradeNextReward) options.upgraded = true;
   const auto* offer = session_->content.OpenCards(id, player, random, options);
   return offer ? std::optional<AdventureCardOffer>{*offer} : std::nullopt;
 }
 
 bool AdventureRun::ChooseCard(BattleId id, PlayerId player, std::optional<std::size_t> selected) {
-  if (!session_ || !session_->awaitingCards.count(player) ||
-      !session_->content.ChooseCard(id, player, selected)) return false;
+  if (!session_ || !session_->awaitingCards.count(player)) return false;
+  // 镜中人目前唯一可兑现的专属遗物是印章。不能在选牌时耗尽最后一个复制名额。
+  if (selected && session_->type == RoomType::Boss && rooms_.Rooms().Map().boss == StageBoss::Mirror &&
+      resources_.Find(player)->deck.size() >= 4095) return false;
+  if (!session_->content.ChooseCard(id, player, selected)) return false;
   // 仅导出本席位已确认的牌组；不能用 GameState 的战斗结束 HP 覆盖局外恢复。
   for (auto& seat : session_->game.players()) {
     if (seat.player != player) continue;
@@ -267,8 +340,11 @@ bool AdventureRun::ChooseCard(BattleId id, PlayerId player, std::optional<std::s
     auto& assets = resources_.assets_.at(player);
     p.deck = std::move(seat.permanentDeck);
     if (selected) AdventureResources::OnCardAdded(p, assets, p.deck.back());
-    if (session_->type != RoomType::Boss && assets.relics.count(ancient::C06)) {
-      assets.upgradeNextReward = !selected;
+    if (session_->type != RoomType::Boss) {
+      if (assets.relics.count(ancient::C06)) assets.upgradeNextReward = !selected;
+      if (!selected && assets.relics.count(BossRelicId(StageBoss::Taotie, 2))) {
+        p.maxHp += std::min(3, std::numeric_limits<int>::max() - p.maxHp);
+      }
     }
     p.canAddCard = p.deck.size() < 4096;
     break;

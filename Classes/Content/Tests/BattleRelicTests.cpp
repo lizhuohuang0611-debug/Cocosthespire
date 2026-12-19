@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -36,9 +38,9 @@ struct Fight {
   std::map<PlayerId, ClientSequence> sequences;
   BattleSnapshot state{};
 
-  explicit Fight(std::vector<PlayerSetup> players) {
-    const auto* boss = BossDefinition(StageBoss::Taotie, players.size());
-    Check(boss != nullptr, "缺少饕餮定义");
+  explicit Fight(std::vector<PlayerSetup> players, StageBoss encounter = StageBoss::Taotie) {
+    const auto* boss = BossDefinition(encounter, players.size());
+    Check(boss != nullptr, "缺少阶段首领定义");
     const auto start = core.start({BattleId{1}, 42, std::move(players), {boss->id}});
     Check(!start.error && !start.update.stopped && start.update.frame, "遗物装配或开战失败");
     state = start.update.frame->snapshot;
@@ -48,15 +50,21 @@ struct Fight {
   void Submit(PlayerId player, BattleCommand command) {
     const auto seq = ++sequences[player];
     const auto update = core.submit(player, {state.stamp, player, CommandId{seq}, seq, std::move(command)});
-    Check(!update.stopped && update.frame && update.results.size() == 1 &&
-          update.results.front().state == CommandState::Resolved, "战斗命令未正常结算");
+    if (update.stopped || !update.frame || update.results.size() != 1 ||
+        update.results.front().state != CommandState::Resolved) {
+      throw std::runtime_error("战斗命令未正常结算：轮次=" + std::to_string(state.stamp.round) +
+          " 玩家=" + std::to_string(static_cast<unsigned>(player)) + " 序号=" + std::to_string(seq) +
+          " 错误=" + std::to_string(update.results.empty() ? -1 : static_cast<int>(update.results[0].error)) +
+          " 结束=" + std::to_string(update.stopped.has_value()));
+    }
     state = update.frame->snapshot;
   }
 
   void Next() {
     const auto round = state.stamp.round;
-    Submit(kFirst, EndTurnCommand{});
-    if (state.players.size() == 2) Submit(kSecond, EndTurnCommand{});
+    // 单人场次也可能只绑定第二席位；以本次快照为准，不能假定玩家编号从 1 开始。
+    Submit(state.players.at(0).player, EndTurnCommand{});
+    if (state.players.size() == 2) Submit(state.players.at(1).player, EndTurnCommand{});
     Check(state.stamp.round == round + 1, "回合推进错误");
   }
 };
@@ -95,6 +103,7 @@ void EnemyStatusHooks() {
   const auto banner = BossRelicId(StageBoss::Minotaur, 2);
   auto hunter = std::get<PlayerSetup>(NewPlayer(kSecond, kSilentCharacter));
   hunter.relics.push_back(kTwistedFunnel);
+  hunter.relics.push_back(GeneralBossRelicId(6));
   auto hero = Warrior(kFirst, {CommonRelic(21), CommonRelic(27), banner});
   BattleSystem core{BattleContent()};
   auto lineup = ResolveEncounter({EncounterPool::Weak, 1, 3}, 2).value();
@@ -107,8 +116,8 @@ void EnemyStatusHooks() {
   for (const auto& enemy : s.enemies) {
     std::map<StatusTypeId, int> actual;
     for (const auto& status : enemy.combatant.statuses) actual[status.type] = status.stacks;
-    Check(actual == std::map<StatusTypeId, int>{{kStrengthStatus, 2}, {kPoisonStatus, 4},
-          {kVulnerableStatus, 1}, {kWeakStatus, 1}}, "敌人状态缺失或按玩家人数重复应用");
+    Check(actual == std::map<StatusTypeId, int>{{kStrengthStatus, 3}, {kPoisonStatus, 4},
+          {kVulnerableStatus, 1}, {kWeakStatus, 1}}, "每名敌人应分别获得战旗 2 力量与贤者之石 1 力量");
   }
   const auto denied = [&](PrimitiveEffect effect, HookPoint hook) {
     auto result = RuntimeEffectSystem::Resolve({PrimitiveEffectSpec{TargetBinding::AllLivingEnemies, effect}},
@@ -151,6 +160,119 @@ void RoundBlock() {
   }
 }
 
+void BossEnergyAndDraw() {
+  Fight robe({Warrior(kFirst, {}), Warrior(kSecond, {BossRelicId(StageBoss::Angel, 3)})});
+  for (int energy : {5, 5, 3}) {
+    Check(robe.state.players[0].energy == 3 && robe.state.players[1].energy == energy,
+          "洁白圣衣只能在本人前两轮各加 2 能量");
+    robe.Next();
+  }
+  for (const auto number : {1, 2, 4, 5, 6, 8, 18}) {
+    Fight bonus({Warrior(kFirst, {GeneralBossRelicId(number)}), Warrior(kSecond, {})});
+    for (unsigned round = 1; round <= 3; ++round) {
+      if (round > 1) bonus.Next();
+      Check(bonus.state.players[0].energy == 4 && bonus.state.players[1].energy == 3 &&
+            bonus.state.players[0].hand.size() == 5, "通用首领遗物只能每轮为本人加 1 能量");
+    }
+  }
+
+  const auto philosopher = GeneralBossRelicId(6);
+  Fight duo({Warrior(kFirst, {philosopher}), Warrior(kSecond, {philosopher})});
+  duo.Next();
+  const auto& enemy = duo.state.enemies.front().combatant;
+  Check(duo.state.players[0].combatant.hp == 70 && duo.state.players[1].combatant.hp == 70 &&
+        duo.state.players[0].energy == 4 && duo.state.players[1].energy == 4 &&
+        std::any_of(enemy.statuses.begin(), enemy.statuses.end(), [](const auto& status) {
+          return status.type == kStrengthStatus && status.stacks == 2;
+        }), "两枚贤者之石只在开战时各加一次敌方力量，每轮各自回能");
+
+  const auto heart = BossRelicId(StageBoss::Medusa, 2);
+  auto hunter = std::get<PlayerSetup>(NewPlayer(kSecond, kSilentCharacter));
+  hunter.relics.push_back(heart);
+  Fight stone({Warrior(kFirst, {}), hunter});
+  const auto& seats = stone.state.players;
+  Check(seats[0].hand.size() == 5 && seats[0].energy == 3 && seats[1].hand.size() == 6 &&
+        seats[1].energy == 4 && seats[1].combatant.statuses.empty(),
+        "石化心脏首轮只减 1 张正常牌，蛇戒仍额外抽 2 张且不施加状态");
+  stone.Next();
+  Check(seats[1].hand.size() == 5 && seats[1].energy == 4, "石化心脏不应持续扣牌");
+  hunter.relics.push_back(BossRelicId(StageBoss::Giant, 2));
+  Fight stacked({hunter});
+  Check(stacked.state.players[0].hand.size() == 5, "首轮两次减抽应与蛇戒额外抽牌叠加");
+  stacked.Next();
+  Check(stacked.state.players[0].hand.size() == 7 && stacked.state.players[0].energy == 4,
+        "第二轮钟舌加抽和心脏回能应同时生效");
+}
+
+void MindsEye() {
+  auto first = std::get<PlayerSetup>(NewPlayer(kFirst, kRoninCharacter));
+  auto second = std::get<PlayerSetup>(NewPlayer(kSecond, kRoninCharacter));
+  first.permanentDeck.assign(10, DeckEntry{CardId(CardPool::Ironclad, 115), false});  // 血墙：付 2 血，16 盾。
+  second.permanentDeck.assign(10, DeckEntry{CardId(CardPool::Ronin, 2), true});
+  Fight duel({first, second});
+  const auto& seats = duel.state.players;
+  Check(seats[0].hand.size() == 5 && seats[1].hand.size() == 5, "心眼首轮不触发");
+  duel.Submit(kFirst, PlayCardCommand{seats[0].hand.front().id, {}});
+  duel.Next();
+  Check(seats[0].combatant.hp == 73 && seats[0].hand.size() == 6 &&
+        seats[1].combatant.hp == 67 && seats[1].hand.size() == 5,
+        "心眼只检查本人敌方攻击造成的实际失血，不计付血或队友受击");
+  duel.Submit(kSecond, PlayCardCommand{seats[1].hand.front().id, {}});
+  duel.Next();
+  Check(seats[0].combatant.hp == 65 && seats[0].hand.size() == 5 &&
+        seats[1].combatant.hp == 67 && seats[1].hand.size() == 6,
+        "心眼应只查上一轮，两段全挡仍加抽");
+  duel.Next();
+  Check(seats[0].hand.size() == 6 && seats[1].hand.size() == 6, "饕餮未攻击时双方都触发心眼");
+}
+
+void RampartThreshold() {
+  const auto rampart = BossRelicId(StageBoss::Giant, 1);
+  auto low = Warrior(kFirst, {UncommonRelic(2), rampart});
+  auto high = Warrior(kSecond, {rampart});
+  low.permanentDeck.assign(2, DeckEntry{CardId(CardPool::Colorless, 24), false});
+  high.permanentDeck = {kDefend, {kDefend.definition, true}};
+  Fight fight({low, high});
+  const auto& seats = fight.state.players;
+  for (unsigned i = 0; i < 2; ++i) {
+    Check(seats[i].energy == 3, "壁垒残片首轮不能回能");
+    for (int n = 0; n < 2; ++n) {
+      fight.Submit(seats[i].player, PlayCardCommand{seats[i].hand.front().id, {}});
+    }
+  }
+  Check(seats[0].combatant.block == 12 && seats[1].combatant.block == 13, "旧盾边界准备错误");
+  // 饕餮打 8，余盾分别为 4/5；首席第二轮另有船夹板新给的 14 盾。
+  fight.Next();
+  Check(seats[0].energy == 3 && seats[0].combatant.block == 14 &&
+        seats[1].energy == 4 && seats[1].combatant.block == 0,
+        "壁垒残片须只读清除前的余盾，不能保留旧盾或算入新盾");
+  fight.Next();
+  Check(seats[0].energy == 4 && seats[0].combatant.block == 0 && seats[1].energy == 3,
+        "双段攻击后余盾 6 只加 1 点，上一轮回能不能残留");
+}
+
+void GiantPillow() {
+  const auto pillow = BossRelicId(StageBoss::Giant, 3);
+  const DeckEntry freeHit{CardId(CardPool::Colorless, 27), false};
+  Fight fight({Warrior(kFirst, {pillow}, freeHit), Warrior(kSecond, {pillow}, freeHit)}, StageBoss::Mirror);
+  const auto& seats = fight.state.players;
+  const auto target = fight.state.enemies[0].combatant.id;
+  for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned n = 0; n < 4 + i; ++n) {
+      fight.Submit(seats[i].player, PlayCardCommand{seats[i].hand.front().id, {target}});
+    }
+  }
+  fight.Submit(kFirst, EndTurnCommand{});
+  Check(seats[0].combatant.block == 0, "仅一人就绪时不能提前给枕石格挡");
+  fight.Submit(kFirst, CancelEndTurnCommand{});
+  fight.Next();
+  Check(seats[0].combatant.hp == 76 && seats[1].combatant.hp == 66,
+        "镜中人 7×2：第四张仍应给本人 10 盾，第五张则不给");
+  fight.Next();
+  Check(seats[0].combatant.hp == 72 && seats[1].combatant.hp == 62,
+        "新一轮出牌计数归零，双方未出牌均应获得枕石格挡");
+}
+
 void TurnEnding() {
   // 饕餮首轮对每人造成 8 点伤害。先装奥利哈钢，仍应先按清手前剩余的 4 张牌给盾。
   Fight f({Warrior(kFirst, {CommonRelic(9), RareRelic(10)}, kStrikePlus), Warrior(kSecond, {})});
@@ -184,6 +306,10 @@ int main() {
     EnemyStatusHooks();
     EmptyDraw();
     RoundBlock();
+    BossEnergyAndDraw();
+    MindsEye();
+    RampartThreshold();
+    GiantPillow();
     TurnEnding();
     std::cout << "Battle relic tests passed\n";
     return 0;

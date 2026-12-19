@@ -64,43 +64,40 @@ void ShopAndTransforms() {
 }
 
 void PlayablePools() {
-#if defined(CTS_CONTENT_HAS_P5B)
-  constexpr bool choicesEnabled = true;
-#else
-  constexpr bool choicesEnabled = false;
-#endif
-  // 新牌沿用原 ID，只扩充可执行池，不改变完整设计池或多人限制。
-  const auto checkPool = [=](CardPool pool, Rarity rarity, std::size_t legacyCount,
-                             const std::vector<std::uint16_t>& choices,
-                             const std::vector<std::uint16_t>& area = {}) {
+  // 发布清单独立于设计池；逐项检查多人限制、角色、品质和两种形态。
+  const auto checkPool = [](CardPool pool, Rarity rarity, const std::vector<std::uint16_t>& shared,
+                            const std::vector<std::uint16_t>& duoOnly = {}) {
     for (bool multiplayer : {false, true}) {
       const auto all = RewardCards(pool, multiplayer, rarity);
+      auto expected = shared;
+      if (multiplayer) expected.insert(expected.end(), duoOnly.begin(), duoOnly.end());
       for (bool upgraded : {false, true}) {
         const auto playable = PlayableRewardCards(pool, multiplayer, rarity, upgraded);
-        const auto expected = legacyCount + (choicesEnabled ? choices.size() : 0);
-        Check(playable.size() == expected, "可执行奖励池数量错误");
-        for (const auto& entry : playable) {
-          Check(entry.upgraded == upgraded && FindCardInfo(entry.definition)->CanPlayForm(upgraded),
-                "未发布的形态混入奖励池");
-        }
-        const auto checkCard = [&](std::uint16_t number, bool enabled) {
-          const auto matches = [=](const auto& entry) { return entry.definition == CardId(pool, number); };
+        Check(playable.size() == expected.size(), "可执行奖励池数量错误");
+        for (auto number : expected) {
+          const auto id = CardId(pool, number);
+          const auto matches = [=](const auto& entry) { return entry.definition == id; };
           Check(std::count_if(all.begin(), all.end(), matches) == 1 &&
-                std::count_if(playable.begin(), playable.end(), matches) == (enabled ? 1 : 0),
-                "选牌或群体效果卡的设计归属或可用性错误");
-        };
-        for (auto number : choices) checkCard(number, choicesEnabled);
-        for (auto number : area) checkCard(number, true);
+                std::count_if(playable.begin(), playable.end(), matches) == 1 &&
+                std::find_if(playable.begin(), playable.end(), matches)->upgraded == upgraded &&
+                FindCardInfo(id)->CanPlayForm(upgraded), "设计归属或发布形态错误");
+        }
       }
     }
   };
-  checkPool(CardPool::Ironclad, Rarity::Common, 11, {}, {103, 112});
-  checkPool(CardPool::Ironclad, Rarity::Rare, 3, {308}, {301});
-  checkPool(CardPool::Ironclad, Rarity::Uncommon, 8, {217});
-  checkPool(CardPool::Silent, Rarity::Common, 8, {102, 118}, {101});
-  checkPool(CardPool::Silent, Rarity::Uncommon, 6, {212}, {221});
-  checkPool(CardPool::Ronin, Rarity::Common, 4, {}, {102, 109});
-  checkPool(CardPool::Colorless, Rarity::Uncommon, 10, {10}, {20, 28, 49});
+  checkPool(CardPool::Ironclad, Rarity::Common,
+            {102, 103, 105, 106, 107, 109, 110, 111, 112, 113, 115, 117, 118, 119});
+  checkPool(CardPool::Ironclad, Rarity::Uncommon,
+            {201, 202, 203, 204, 205, 206, 208, 213, 216, 217, 221, 223}, {402, 403});
+  checkPool(CardPool::Ironclad, Rarity::Rare, {301, 304, 305, 308, 310, 311, 312, 313});
+  checkPool(CardPool::Silent, Rarity::Common, {101, 102, 105, 108, 109, 110, 111, 114, 115, 117, 118, 119});
+  checkPool(CardPool::Silent, Rarity::Uncommon, {202, 205, 209, 212, 214, 215, 217, 221, 223, 224}, {403});
+  checkPool(CardPool::Silent, Rarity::Rare, {305});
+  checkPool(CardPool::Ronin, Rarity::Common, {102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 114, 116});
+  checkPool(CardPool::Ronin, Rarity::Uncommon, {201, 202, 206, 207, 212, 215, 216, 217, 221});
+  checkPool(CardPool::Ronin, Rarity::Rare, {304, 305, 306});
+  checkPool(CardPool::Colorless, Rarity::Uncommon, {4, 5, 6, 10, 18, 20, 24, 27, 28, 41, 43, 46, 49, 52, 53});
+  checkPool(CardPool::Colorless, Rarity::Rare, {12, 62, 66, 68});
   const auto base = PlayableRewardCards(CardPool::Colorless, false, Rarity::Uncommon, false);
   const auto a = base.front().definition, b = base.back().definition;
   const std::vector<DeckEntry> duplicates{{a, false}, {a, true}, {b, false}, {a, false}};

@@ -1,0 +1,275 @@
+#include "Content/AdventureRun.h"
+
+#include <algorithm>
+#include <limits>
+
+#include "Content/CardRewards.h"
+#include "Content/Events/EventBenefits.h"
+
+namespace cts::content {
+namespace {
+using namespace cts::battle;
+
+// 每一来源按席位、阶段、节点独立派生，开店、掉落和首领奖励互不改变抽取顺序。
+class RoomRandom final : public DecisionRandom {
+ public:
+  RoomRandom(std::uint64_t seed, PlayerId player, int stage, MapNodeId node, unsigned domain)
+      : random_(seed ^ (static_cast<std::uint64_t>(player) * 0x9E3779B97F4A7C15ULL), stage,
+                domain + static_cast<unsigned>(node)) {}
+  std::uint32_t uniformIndex(std::uint32_t count) override {
+    return static_cast<std::uint32_t>(random_.Below(static_cast<int>(count)));
+  }
+ private:
+  map_detail::Random random_;
+};
+
+constexpr auto kStamp = BossRelicId(StageBoss::Mirror, 3);
+constexpr auto kStomach = BossRelicId(StageBoss::Taotie, 2);
+constexpr auto kAstrolabe = GeneralBossRelicId(12);
+constexpr auto kStar = GeneralBossRelicId(13);
+constexpr auto kCage = GeneralBossRelicId(14);
+constexpr auto kBox = GeneralBossRelicId(15);
+
+bool BasicStrikeOrDefend(const DeckEntry& entry, CardPool pool) {
+  return entry.definition == CardId(pool, 1) || entry.definition == CardId(pool, 2);
+}
+
+bool IsEditable(const DeckEntry& entry) {
+  const auto* card = FindCardInfo(entry.definition);
+  return card && card->pool != CardPool::Event && card->pool != CardPool::Special &&
+         card->rarity != Rarity::Special && CanRemoveEventCard(entry);
+}
+
+bool Transform(DeckEntry& entry, bool upgraded, bool duo, DecisionRandom& random) {
+  if (!IsEditable(entry)) return false;
+  auto pool = TransformCandidates(entry.definition, duo);
+  pool.erase(std::remove_if(pool.begin(), pool.end(), [upgraded](const auto& candidate) {
+    return !FindCardInfo(candidate.definition)->CanPlayForm(upgraded);
+  }), pool.end());
+  if (pool.empty()) return false;
+  entry = pool[random.uniformIndex(static_cast<unsigned>(pool.size()))];
+  entry.upgraded = upgraded;
+  return true;
+}
+
+bool HasBossEffect(RelicDefinitionId id) {
+  return id == kStamp || id == kStomach || id == kAstrolabe || id == kStar ||
+         id == kCage || id == kBox || BattleContent().findRelic(id);
+}
+}  // namespace
+
+bool AdventureRun::IssueBossOffer(const EventPlayer& p, SeatAssets& assets, StageBoss boss) const {
+  const auto& map = rooms_.Rooms().Map();
+  if (assets.bosses.Issued(boss)) return true;
+  std::vector<RelicDefinitionId> excluded;
+  const auto owns = [&](RelicDefinitionId id) { return assets.relics.count(id) != 0; };
+  const bool hasBasics = std::any_of(p.deck.begin(), p.deck.end(), [&](const auto& entry) {
+    return BasicStrikeOrDefend(entry, p.character);
+  });
+  for (const auto& relic : BossRelicCatalog()) {
+    const auto id = relic.id;
+    if (!HasBossEffect(id) || owns(id) || (id == kBox && !hasBasics) ||
+        (id == kStamp && !p.canAddCard) || (id == GeneralBossRelicId(8) && !p.canGainPotion) ||
+        (id == GeneralBossRelicId(2) && owns(GeneralBossRelicId(5))) ||
+        (id == GeneralBossRelicId(5) && owns(GeneralBossRelicId(2)))) excluded.push_back(id);
+  }
+  RoomRandom random(seed_, p.player, map.stage, *rooms_.Rooms().Current(), 0x424F5300u);
+  return assets.bosses.Open(boss, p.deck, random, excluded) != nullptr;
+}
+
+bool AdventureRun::RequiresBossChoice() const {
+  const auto& rooms = rooms_.Rooms();
+  if (!battleCleared_ || !rooms.Current() || rooms.Visited(*rooms.Current())->type != RoomType::Boss) return false;
+  if (!rooms.Map().boss) return true;
+  for (const auto& p : resources_.Players()) {
+    const auto* offer = resources_.Assets(p.player)->bosses.Issued(*rooms.Map().boss);
+    if (!offer || !offer->selected) return true;
+  }
+  return false;
+}
+
+std::optional<BossRelicOffer> AdventureRun::OpenBossRelics(PlayerId player) {
+  const auto& rooms = rooms_.Rooms();
+  const auto* p = resources_.Find(player);
+  if (session_ || !p || !battleCleared_ || !rooms.Current() || !rooms.Map().boss ||
+      resources_.Assets(player)->potions.pending() ||
+      rooms.Visited(*rooms.Current())->type != RoomType::Boss) return std::nullopt;
+  auto& assets = resources_.assets_.at(player);
+  if (!IssueBossOffer(*p, assets, *rooms.Map().boss)) return std::nullopt;
+  return *assets.bosses.Issued(*rooms.Map().boss);
+}
+
+bool AdventureRun::ChooseBossRelic(PlayerId player, StageBoss boss, RelicDefinitionId id,
+                                    const std::vector<std::size_t>& targets) {
+  auto* current = resources_.Find(player);
+  if (session_ || !battleCleared_ || !current || rooms_.Rooms().Map().boss != boss ||
+      !rooms_.Rooms().Current() || rooms_.Rooms().Visited(*rooms_.Rooms().Current())->type != RoomType::Boss ||
+      resources_.Assets(player)->potions.pending()) return false;
+  const auto* offer = resources_.Assets(player)->bosses.Issued(boss);
+  if (!offer || offer->selected || !HasBossEffect(id)) return false;
+  const std::size_t count = id == kAstrolabe ? 3 : id == kCage ? 2 : id == kStamp ? 1 : 0;
+  if (targets.size() != count || std::set<std::size_t>(targets.begin(), targets.end()).size() != count) return false;
+  for (const auto index : targets) {
+    if (index >= current->deck.size() || !IsEditable(current->deck[index])) return false;
+  }
+  // 先在个人副本上校验候选及目标；任一步失败都不锁死首次选择。
+  auto p = *current;
+  auto assets = *resources_.Assets(player);
+  const auto stamp = id == kStamp ? std::optional<CardDefinitionId>{p.deck[targets[0]].definition} : std::nullopt;
+  const auto choice = assets.bosses.Choose(boss, id, stamp);
+  if (!choice || !assets.AddRelic(id)) return false;
+  const auto& rooms = rooms_.Rooms();
+  RoomRandom random(seed_, player, rooms.Map().stage, *rooms.Current(), 0x434F5000u);
+  const bool duo = resources_.Players().size() == 2;
+  if (choice->upgradedCopy) {
+    if (!p.canAddCard || p.deck.size() >= 4096) return false;
+    p.deck.push_back(*choice->upgradedCopy);
+    AdventureResources::OnCardAdded(p, assets, p.deck.back());
+  } else if (id == kCage) {
+    p.deck.erase(p.deck.begin() + std::max(targets[0], targets[1]));
+    p.deck.erase(p.deck.begin() + std::min(targets[0], targets[1]));
+  } else if (id == kAstrolabe) {
+    for (const auto i : targets) if (!Transform(p.deck[i], true, duo, random)) return false;
+  } else if (id == kBox) {
+    for (auto& entry : p.deck) {
+      if (BasicStrikeOrDefend(entry, p.character) && !Transform(entry, false, duo, random)) return false;
+    }
+  } else if (id == GeneralBossRelicId(4)) {
+    p.canGainGold = false;
+  } else if (id == GeneralBossRelicId(8)) {
+    p.canGainPotion = false;
+    assets.potions.canGainPotion = false;
+    assets.drops.clear();
+    assets.mapPotions.clear();
+    assets.startingPotion.reset();
+    assets.pending.erase(std::remove_if(assets.pending.begin(), assets.pending.end(), [](const auto& x) {
+      return x.request == EventRequest::Potion;
+    }), assets.pending.end());
+  }
+  p.canAddCard = p.deck.size() < 4096;
+  *current = std::move(p);
+  resources_.assets_.at(player) = std::move(assets);
+  return true;
+}
+
+void AdventureRun::PayCombatLoot(EventPlayer& p, RoomType type) {
+  const auto& rooms = rooms_.Rooms();
+  auto& assets = resources_.assets_.at(p.player);
+  RoomRandom random(seed_, p.player, rooms.Map().stage, *rooms.Current(), 0x4C4F4F00u);
+  const bool elite = type == RoomType::Elite;
+  const int minimum = elite ? balance_.eliteGoldMin : balance_.normalGoldMin;
+  const int maximum = elite ? balance_.eliteGoldMax : balance_.normalGoldMax;
+  int gold = minimum + static_cast<int>(random.uniformIndex(maximum - minimum + 1));
+  if (elite && assets.relics.count(ancient::C02)) gold += 50;
+  if (assets.relics.count(CommonRelic(28))) gold += 15;
+  if (p.canGainGold) p.gold += std::min(gold, std::numeric_limits<int>::max() - p.gold);
+  if (p.canGainPotion && (assets.relics.count(UncommonRelic(14)) ||
+      random.uniformIndex(100) < static_cast<unsigned>(balance_.potionChance))) {
+    if (auto potion = RollPotion(p.character, std::nullopt, random)) assets.drops.push_back(*potion);
+  }
+}
+
+void AdventureRun::ConsumeBenefits(EventPlayer& p, bool dragon, bool victory) {
+  auto& pending = resources_.assets_.at(p.player).pending;
+  pending.erase(std::remove_if(pending.begin(), pending.end(), [&](const auto& bonus) {
+    if (bonus.request != EventRequest::NextBattle && bonus.request != EventRequest::DragonPreparation) return false;
+    if (bonus.event == EventId::T12 && bonus.option == 1) {
+      if (victory) p.hp += std::min(16, p.maxHp - p.hp);
+      return true;
+    }
+    return EventBenefitRelic(bonus.event, bonus.option, dragon).has_value();
+  }), pending.end());
+}
+
+bool AdventureRun::PrepareShop(AdventureResources& resources, int stage, MapNodeId node) const {
+  for (const auto& p : resources.Players()) {
+    auto& shops = resources.assets_.at(p.player).shops;
+    RoomRandom random(seed_, p.player, stage, node, 0x53485000u);
+    auto shop = GenerateShop(p.character, resources.Players().size() == 2, stage, random);
+    if (shop.cards.size() != 6 || shop.potions.size() != 3) return false;
+    shops.emplace(std::make_pair(stage, node), std::move(shop));
+  }
+  return true;
+}
+
+bool AdventureRun::CurrentShop(PlayerId player, int stage, MapNodeId node) const {
+  const auto& rooms = rooms_.Rooms();
+  const auto* assets = resources_.Assets(player);
+  return !session_ && resources_.Ready() && assets && rooms.Map().stage == stage &&
+         rooms.Current() == node && rooms.Visited(node)->type == RoomType::Shop && assets->shops.count({stage, node});
+}
+
+std::optional<ShopStock> AdventureRun::Stock(PlayerId player) const {
+  const auto stage = rooms_.Rooms().Map().stage;
+  const auto node = rooms_.Rooms().Current();
+  if (!node || !CurrentShop(player, stage, *node)) return std::nullopt;
+  const auto& assets = *resources_.Assets(player);
+  auto stock = assets.shops.at({stage, *node});
+  const bool member = assets.relics.count(ShopRelic(9)) != 0;
+  for (auto& slot : stock.cards) if (!slot.sold) slot.price = ShopPrice(slot.price, member, slot.halfPriceCard);
+  for (auto& slot : stock.potions) if (!slot.sold) slot.price = ShopPrice(slot.price, member);
+  return stock;
+}
+
+bool AdventureRun::BuyCard(PlayerId player, int stage, MapNodeId node, std::size_t index) {
+  if (!CurrentShop(player, stage, node)) return false;
+  auto& assets = resources_.assets_.at(player);
+  auto& p = *resources_.Find(player);
+  auto& cards = assets.shops.at({stage, node}).cards;
+  if (index >= cards.size() || cards[index].sold || !p.canAddCard || p.deck.size() >= 4096) return false;
+  auto& slot = cards[index];
+  const int price = ShopPrice(slot.price, assets.relics.count(ShopRelic(9)) != 0, slot.halfPriceCard);
+  if (price > p.gold) return false;
+  p.deck.push_back(slot.card);
+  p.gold -= price;
+  AdventureResources::OnCardAdded(p, assets, p.deck.back());
+  p.canAddCard = p.deck.size() < 4096;
+  assets.spentInShop = true;
+  slot.price = price;
+  slot.sold = true;
+  return true;
+}
+
+bool AdventureRun::BuyPotion(PlayerId player, int stage, MapNodeId node, std::size_t index,
+                              std::optional<std::size_t> replace) {
+  if (!CurrentShop(player, stage, node)) return false;
+  auto& assets = resources_.assets_.at(player);
+  auto& p = *resources_.Find(player);
+  auto& potions = assets.shops.at({stage, node}).potions;
+  if (!p.canGainPotion || index >= potions.size() || potions[index].sold) return false;
+  auto& slot = potions[index];
+  const int price = ShopPrice(slot.price, assets.relics.count(ShopRelic(9)) != 0);
+  auto next = assets.potions;
+  if (price > p.gold || !next.Offer(slot.potion)) return false;
+  const auto result = next.Take(replace);
+  if (result != PotionResult::Added && result != PotionResult::Replaced) return false;
+  assets.potions = std::move(next);
+  p.gold -= price;
+  slot.price = price;
+  slot.sold = true;
+  assets.spentInShop = true;
+  return true;
+}
+
+bool AdventureRun::UsePotionOutsideBattle(PlayerId player, std::size_t slot) {
+  auto* p = resources_.Find(player);
+  if (session_ || won_ || !p) return false;
+  return resources_.assets_.at(player).potions.UseOutsideBattle(slot, p->hp, p->maxHp);
+}
+
+std::optional<PotionId> AdventureRun::RevealPotion(PlayerId player) {
+  const auto* p = resources_.Find(player);
+  if (session_ || won_ || !p || p->hp <= 0 || !p->canGainPotion) return std::nullopt;
+  auto& assets = resources_.assets_.at(player);
+  if (assets.potions.pending()) return assets.potions.pending();
+  if (const auto rarity = resources_.NextPotion(player)) {
+    RoomRandom random(seed_, player, rooms_.Rooms().Map().stage, assets.potionRolls, 0x50544E00u);
+    const auto id = RollPotion(p->character, rarity, random);
+    if (!id || !resources_.OfferPotion(player, *id)) return std::nullopt;
+    ++assets.potionRolls;
+  } else if (!assets.drops.empty() && assets.potions.Offer(assets.drops.front())) {
+    assets.showingDrop = true;
+  }
+  return assets.potions.pending();
+}
+}  // namespace cts::content

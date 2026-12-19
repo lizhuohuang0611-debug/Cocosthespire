@@ -130,18 +130,13 @@ void CheckPreview() {
 
 void CheckStarterDecks() {
   struct Example { CardPool pool; int hp; std::size_t strikes, defends; };
-  for (const auto& x : {Example{Ironclad, 80, 5, 4}, Example{Silent, 70, 5, 5}, Example{Ronin, 63, 4, 4}}) {
+  for (const auto& x : {Example{Ironclad, 80, 5, 4}, Example{Silent, 70, 5, 5}, Example{Ronin, 75, 4, 4}}) {
     const auto original = StarterDeck(x.pool);
     const auto copy = Choose({A06}, x.hp, x.hp, x.pool);
-#if defined(CTS_CONTENT_HAS_P5B)
-    const bool playable = x.pool == Ironclad || x.pool == Silent;
-#else
-    const bool playable = x.pool == Ironclad;
-#endif
     Require(copy.deck.size() == 2 * original.size() && copy.hp == x.hp + 30 && copy.maxHp == copy.hp &&
             std::equal(original.begin(), original.end(), copy.deck.begin(), SameCard) &&
             std::equal(original.begin(), original.end(), copy.deck.begin() + original.size(), SameCard) &&
-            copy.HasPlayableDeck() == playable, "A06 未保留完整初始牌或生命错误");
+            copy.HasPlayableDeck(), "A06 未保留完整可用的初始牌或生命错误");
     for (auto id : {A07, A08}) {
       const auto gift = Choose({id}, x.hp, x.hp, x.pool);
       Require(gift.deck.size() == original.size() + 1 &&

@@ -1,4 +1,5 @@
 #include <iostream>
+#include <limits>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -25,20 +26,21 @@ void Catalog() {
     Check(ids.insert(info.id).second && names.insert(info.name).second && !info.name.empty() &&
           !info.effect.empty() && FindPotionInfo(info.id) == &info, "药水编号、名称、效果或查找错误");
   }
-  Check(ids.size() == 12 && !FindPotionInfo(Id{}) && !FindPotionInfo(static_cast<Id>(999)),
+  Check(ids.size() == 15 && !FindPotionInfo(Id{}) && !FindPotionInfo(static_cast<Id>(999)),
         "药水目录数量或无效编号处理错误");
 
-  const auto regular = [](Id id, std::string_view name, CardPool hero, Rarity rarity) {
+  const auto regular = [](Id id, std::string_view name, CardPool hero, Rarity rarity, Id shared) {
     const auto* info = FindPotionInfo(id);
     Check(info && info->name == name && info->character == hero && info->rarity == rarity &&
-          PotionCandidates(hero, rarity) == std::vector<Id>{id}, "已定品质的角色药水错配或混池");
+          !info->outsideBattleHeal && PotionCandidates(hero, rarity) == std::vector<Id>{id, shared},
+          "角色设计池应只合并同品质通用药水，不自动开放局外使用");
   };
-  regular(Id::BloodPotion, "鲜血药水", iron, Rarity::Common);
-  regular(Id::Ashwater, "灰水", iron, Rarity::Uncommon);
-  regular(Id::SoldiersStew, "士兵炖汤", iron, Rarity::Rare);
-  regular(Id::PoisonPotion, "毒药水", silent, Rarity::Common);
-  regular(Id::CunningPotion, "狡诈药水", silent, Rarity::Uncommon);
-  regular(Id::GhostInAJar, "罐装幽灵", silent, Rarity::Rare);
+  regular(Id::BloodPotion, "鲜血药水", iron, Rarity::Common, Id::DewTonic);
+  regular(Id::Ashwater, "灰水", iron, Rarity::Uncommon, Id::SpringTonic);
+  regular(Id::SoldiersStew, "士兵炖汤", iron, Rarity::Rare, Id::SunriseTonic);
+  regular(Id::PoisonPotion, "毒药水", silent, Rarity::Common, Id::DewTonic);
+  regular(Id::CunningPotion, "狡诈药水", silent, Rarity::Uncommon, Id::SpringTonic);
+  regular(Id::GhostInAJar, "罐装幽灵", silent, Rarity::Rare, Id::SunriseTonic);
 
   const auto* wine = FindPotionInfo(Id::BottleOfWine);
   const auto* focus = FindPotionInfo(Id::FocusTincture);
@@ -49,9 +51,13 @@ void Catalog() {
     const auto* info = FindPotionInfo(id);
     Check(info && !info->character && !info->rarity, "通用药水不应指定角色或猜测品质");
   }
-  for (auto rarity : {Rarity::Common, Rarity::Uncommon, Rarity::Rare, Rarity::Special}) {
-    Check(PotionCandidates(ronin, rarity).empty() && PotionCandidates(CardPool::Colorless, rarity).empty() &&
-          PotionCandidates(CardPool::Special, rarity).empty(), "特殊来源或品质未定条目不应参与抽取");
+  Check(PotionCandidates(ronin, Rarity::Common) == std::vector<Id>{Id::DewTonic} &&
+        PotionCandidates(ronin, Rarity::Uncommon) == std::vector<Id>{Id::SpringTonic} &&
+        PotionCandidates(ronin, Rarity::Rare) == std::vector<Id>{Id::SunriseTonic} &&
+        PotionCandidates(ronin, Rarity::Special).empty(), "特殊来源或品质未定条目不应参与抽取");
+  for (auto rarity : {Rarity::Common, Rarity::Uncommon, Rarity::Rare}) {
+    Check(PotionCandidates(CardPool::Colorless, rarity).empty() &&
+          PotionCandidates(CardPool::Special, rarity).empty(), "非角色不能领取通用药水");
   }
 }
 
@@ -80,6 +86,42 @@ void Rewards() {
         "仅替换选中的栏位");
 }
 
+void OutsideBattle() {
+  PotionInventory bag(iron);
+  for (auto id : {Id::BloodPotion, Id::SpringTonic, Id::DewTonic}) {
+    Check(bag.Offer(id) && bag.Take() == Result::Added, "局外用药准备失败");
+  }
+  Check(bag.Offer(Id::SunriseTonic), "满栏应允许待领");
+  const auto original = bag.held();
+  int hp = 10, maxHp = 70;
+  Check(!bag.UseOutsideBattle(3, hp, maxHp) && !bag.UseOutsideBattle(0, hp, maxHp) &&
+        hp == 10 && maxHp == 70, "越界或时机未明确的药水不能使用");
+  for (int invalid : {-1, 0, 70, 71}) {
+    hp = invalid;
+    Check(!bag.UseOutsideBattle(1, hp, maxHp) && hp == invalid && maxHp == 70 &&
+          bag.held() == original && bag.pending() == Id::SunriseTonic,
+          "濒死、满血或非法生命值不得消耗药水或更改待领");
+  }
+  hp = 10;
+  bag.canGainPotion = false;
+  Check(bag.UseOutsideBattle(1, hp, maxHp) && hp == 22 && maxHp == 70 &&
+        bag.held() == std::vector<Id>{Id::BloodPotion, Id::DewTonic} &&
+        bag.pending() == Id::SunriseTonic && bag.Take() == Result::Blocked,
+        "添水仅阻止获得，成功使用应只移除指定槽位并保留待领");
+  bag.canGainPotion = true;
+  Check(bag.Take() == Result::Added && bag.UseOutsideBattle(1, hp, maxHp) && hp == 28 &&
+        bag.UseOutsideBattle(1, hp, maxHp) && hp == 48 && !bag.UseOutsideBattle(1, hp, maxHp) &&
+        bag.held() == std::vector<Id>{Id::BloodPotion}, "治疗量、腾位后领取或使用后压槽错误");
+
+  PotionInventory other(ronin);
+  maxHp = std::numeric_limits<int>::max();
+  hp = maxHp - 1;
+  Check(other.GenerateWine() == Result::Added && other.Generate(Id::SunriseTonic) == Result::Added &&
+        !other.UseOutsideBattle(0, hp, maxHp) && other.UseOutsideBattle(1, hp, maxHp) &&
+        hp == std::numeric_limits<int>::max() && hp == maxHp && other.held() == std::vector<Id>{Id::BottleOfWine},
+        "特殊药水不能局外使用；溢出治疗应封顶且不能整数回绕");
+}
+
 void Generation() {
   PotionInventory bag(ronin, 6), other(silent);
   Check(!bag.Offer(Id::BottleOfWine) && bag.Generate(Id::BottleOfWine) == Result::Invalid &&
@@ -105,8 +147,9 @@ int main() {
   try {
     Catalog();
     Rewards();
+    OutsideBattle();
     Generation();
-    std::cout << "[PASS] 药水设计目录、品质筛选、逐瓶领取和满栏处理\n";
+    std::cout << "[PASS] 药水设计目录、品质筛选、逐瓶领取、局外使用和满栏处理\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "[FAIL] " << error.what() << '\n';

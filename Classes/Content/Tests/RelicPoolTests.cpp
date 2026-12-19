@@ -54,6 +54,9 @@ void UnifiedRegistry() {
     Check(ids.insert(item.id).second && codes.insert(item.code).second &&
           !item.name.empty() && !item.code.empty() && LookupRelic(item.id) == &item &&
           LookupRelic(item.code) == &item, "跨来源的 ID 或设计号查找不一致");
+    if (item.family == RelicFamily::Ancient) {
+      Check(item.support == RelicSupport::Adventure, "先古开局效果须通过冒险层兑现");
+    }
     Check((item.support == RelicSupport::Battle) == (BattleContent().findRelic(item.id) != nullptr),
           "战斗发布状态与正式注册表不一致");
   }
@@ -61,12 +64,27 @@ void UnifiedRegistry() {
             << partial << " partial, " << pending << " catalog-only\n";
   Check(ids.size() == 206 && !LookupRelic(kRelicPlaceholder) && !LookupRelic("BG07") &&
         !LookupRelic("SH00") && !LookupRelic(Id{}), "目录总数或非法编号错误");
+  const auto* eye = LookupRelic("START-03");
+  Check(eye && eye->id == kMindsEye && eye->family == RelicFamily::Starter &&
+        eye->character == CardPool::Ronin && eye->support == RelicSupport::Battle,
+        "浪人心眼未按初始遗物发布");
+  for (const auto* code : {"B02-2", "B03-1", "B03-2", "B03-3", "B05-2", "B06-3",
+                           "BG01", "BG02", "BG04", "BG05", "BG06", "BG08", "BG18"}) {
+    const auto* item = LookupRelic(code);
+    Check(item && item->family == RelicFamily::Boss && item->support == RelicSupport::Battle &&
+          !HasRelicEffect(item->id), "首领战斗钩子缺失或进入了常规池");
+  }
+  for (const auto* code : {"B01-2", "B04-3", "BG12", "BG13", "BG14", "BG15"}) {
+    const auto* item = LookupRelic(code);
+    Check(item && item->family == RelicFamily::Boss && item->support == RelicSupport::Adventure,
+          "局外首领遗物不应注册空战斗钩子");
+  }
   Check(LookupRelic("B01")->id == ancient::B01 &&
         LookupRelic("B01-1")->id == BossRelicId(StageBoss::Taotie, 1) &&
         LookupRelic("ER06")->name == "铜饭盒" && LookupRelic("SH-S01")->character == silent &&
         LookupRelic("REPLACE-01")->support == RelicSupport::CatalogOnly &&
         LookupRelic(kBurningBlood)->support == RelicSupport::Adventure &&
-        LookupRelic("C04")->support == RelicSupport::Partial,
+        LookupRelic("C04")->id == ancient::C04,
         "编号前缀混淆或把设计条目冒充成已完成效果");
 }
 
@@ -80,7 +98,9 @@ void Catalog() {
           !FindBossRelicInfo(item.id) && !FindEventRelic(item.id), "目录缺失、编号重复或跨池冲突");
     if (HasRelicEffect(item.id)) ++playable;
   }
-  Check(ids.size() == 132 && playable == 33 && !FindRelicInfo(kRelicPlaceholder), "遗物目录发布范围不符");
+  // 原 33 件加局外金币与药水两项，不把新增首领和初始遗物算进常规/商店池。
+  Check(ids.size() == 132 && playable == 35 && HasRelicEffect(CommonRelic(28)) &&
+        HasRelicEffect(UncommonRelic(14)) && !FindRelicInfo(kRelicPlaceholder), "遗物目录发布范围不符");
   for (auto hero : {iron, silent, CardPool::Ronin}) {
     const auto deck = StarterDeck(hero);
     const RelicSet owned;
@@ -181,9 +201,11 @@ void Opening() {
   Script random({1, 0, 0, 0});
   auto offer = AncientOffer::DrawPlayable(iron, true, random).value();
   const auto id = offer.preview().shownRelic.value();
-  Check(id == CommonRelic(1) && random.bounds == std::vector<unsigned>{8, 8, 8, 29}, "A02 应逐件等概率抽取");
-  const auto deck = StarterDeck(silent);
   const RelicSet owned;
+  const auto candidates = RelicPool{}.Candidates({iron, StarterDeck(iron), owned}, regular);
+  Check(id == CommonRelic(1) && random.bounds ==
+        std::vector<unsigned>{8, 8, 8, static_cast<unsigned>(candidates.size())}, "A02 应逐件等概率抽取");
+  const auto deck = StarterDeck(silent);
   Check(Contains(RelicPool{}.Candidates({silent, deck, owned}, shop), kTwistedFunnel) &&
         !Contains(RelicPool{}.Candidates({iron, deck, owned}, shop), kTwistedFunnel),
         "扭曲漏斗只能出现在猎手实机商店");

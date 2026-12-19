@@ -6,6 +6,8 @@
 #include <utility>
 
 #include "Content/AdventureContent.h"
+#include "Content/CardRewards.h"
+#include "Core/Contracts/StatusIds.h"
 
 namespace {
 using namespace cts::battle;
@@ -30,6 +32,7 @@ struct FirstPick final : DecisionRandom {
 
 PlayerSetup Warrior() { return std::get<PlayerSetup>(NewPlayer(kFirst, kIroncladCharacter)); }
 PlayerSetup Hunter() { return std::get<PlayerSetup>(NewPlayer(kSecond, kSilentCharacter)); }
+PlayerSetup Ronin(PlayerId id = kFirst) { return std::get<PlayerSetup>(NewPlayer(id, kRoninCharacter)); }
 
 void CheckSetup() {
   auto hero = Warrior();
@@ -38,8 +41,18 @@ void CheckSetup() {
   const auto hunter = Hunter();
   Check(hunter.permanentDeck.size() == 12 && hunter.hp == 70 &&
         hunter.relics == std::vector<RelicDefinitionId>{kSnakeRing}, "猎手缺少完整初始牌组或蛇戒");
-  Check(std::get<PlayerSetupIssue>(NewPlayer(kFirst, kRoninCharacter)) ==
-        PlayerSetupIssue::CharacterUnavailable, "不能借用战士数值初始化浪人");
+  const auto ronin = Ronin();
+  const auto starters = StarterDeck(CardPool::Ronin);
+  Check(ronin.hp == 75 && ronin.maxHp == 75 && ronin.relics == std::vector<RelicDefinitionId>{kMindsEye} &&
+        ronin.permanentDeck.size() == 10 && std::equal(ronin.permanentDeck.begin(), ronin.permanentDeck.end(),
+            starters.begin(), starters.end(), [](const auto& actual, const auto& expected) {
+              return actual.definition == expected.definition && !actual.upgraded;
+            }), "浪人初始生命、心眼或完整初始牌组错误");
+  Check(std::get<PlayerSetupIssue>(NewPlayer(kFirst, CharacterDefinitionId{})) ==
+        PlayerSetupIssue::CharacterUnavailable, "不能创建未知角色");
+  hero.relics = {kMindsEye};
+  Check(std::get<PlayerSetupIssue>(PreparePlayer(hero)) == PlayerSetupIssue::RelicUnavailable,
+        "心眼只属于浪人");
   hero.hp = 39;
   hero.relics = {kBurningBlood};
   hero.permanentDeck = {{CardId(CardPool::Ironclad, 1), true}};
@@ -57,8 +70,12 @@ void CheckSetup() {
   hero.relics.clear();
   hero.permanentDeck = {{CardId(CardPool::Colorless, 20), true}};
   Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "已发布的致盲+应可装配");
-  for (auto card : {DeckEntry{CardId(CardPool::Colorless, 1), true},
-                    DeckEntry{CardId(CardPool::Ironclad, 101), false}}) {
+  // 不把某张待开发的普通牌固定为负例。T21 只能换定义升阶，不接受升级布尔值。
+  const auto pending = std::find_if(CardCatalog().begin(), CardCatalog().end(),
+      [](const auto& card) { return !card.playable; });
+  std::vector<DeckEntry> unavailable{{CardDefinitionId{}, false}, {CardId(CardPool::Event, 11), true}};
+  if (pending != CardCatalog().end()) unavailable.push_back({pending->id, false});
+  for (const auto& card : unavailable) {
     hero.permanentDeck = {card};
     Check(std::get<PlayerSetupIssue>(PreparePlayer(hero)) == PlayerSetupIssue::CardUnavailable,
           "不能跳过未发布的卡牌形态");
@@ -177,6 +194,131 @@ void CheckSurvivor() {
   throw std::runtime_error("完整初始牌组没有抽到生存者");
 }
 
+void CheckRoninPrep() {
+  const auto prep = CardId(CardPool::Ronin, 4);
+  for (bool upgraded : {false, true}) {
+    auto player = Ronin();
+    for (auto& entry : player.permanentDeck) if (entry.definition == prep) entry.upgraded = upgraded;
+    Run run({player});
+    bool exercised = false;
+    for (std::uint64_t seed = 1; seed <= 32; ++seed) {
+      const auto s = run.Start(StageBoss::Taotie, BattleId{seed}, seed);
+      const auto& seat = s.players.front();
+      Check(seat.energy == 3 && seat.hand.size() == 5 && seat.piles.draw == 5 && seat.combatant.hp == 75,
+            "浪人完整牌组首轮资源错误");
+      const auto card = std::find_if(seat.hand.begin(), seat.hand.end(),
+          [prep](const auto& c) { return c.definition == prep; });
+      if (card == seat.hand.end()) {
+        Check(run.content.Cancel(s.stamp.battle), "取消重试浪人开局失败");
+        continue;
+      }
+      const auto play = run.Submit(kFirst, PlayCardCommand{card->id, {}});
+      const auto& waiting = play.frame->snapshot;
+      const auto& choice = waiting.pendingChoice;
+      Check(play.results.front().state == CommandState::WaitingForInput && choice && choice->owner == kFirst &&
+            choice->rule.domain == TargetDomain::OwnHand && choice->options.size() == 4 &&
+            waiting.players[0].combatant.block == (upgraded ? 10 : 7), "预备应先给盾再等待本人选择");
+      const auto selected = std::get<CardInstanceId>(choice->options.front());
+      const auto reply = run.Submit(kFirst, ChooseCardsCommand{choice->request, {selected}});
+      const auto& done = reply.frame->snapshot.players.front();
+      Check(!reply.frame->snapshot.pendingChoice && reply.results.size() == 2 &&
+            reply.results.back().state == CommandState::Resolved && done.energy == 2 &&
+            done.hand.size() == 3 && done.piles.draw == 6 && done.piles.discard == 1,
+            "预备恢复后应只扣一次能量，选中牌进入抽牌堆而非弃牌堆");
+      const auto turn = run.Submit(kFirst, EndTurnCommand{});
+      const auto& next = turn.frame->snapshot.players.front();
+      Check(next.combatant.hp == (upgraded ? 75 : 74) && next.hand.size() == (upgraded ? 6u : 5u) &&
+            next.hand.front().id == selected && run.game.players().front().permanentDeck.size() == 10,
+            "预备应使指定实例最先抽回，差 1 盾失血和全挡对心眼的影响不同");
+      exercised = true;
+      break;
+    }
+    Check(exercised, "完整浪人牌组未找到预备");
+  }
+}
+
+int Stacks(const CombatantView& entity, StatusTypeId id) {
+  for (const auto& status : entity.statuses) if (status.type == id) return status.stacks;
+  return 0;
+}
+
+void CheckRoninCombat() {
+  // 小牌组保证首轮技能链到手；实战只经命令结算，不给内部状态或敌人手工加层。
+  auto attacker = Ronin();
+  auto defender = Ronin(kSecond);
+  const auto card = [](unsigned n) { return CardId(CardPool::Ronin, n); };
+  attacker.permanentDeck = {{card(3), false}, {card(104), false}, {card(1), false}};
+  defender.hp = 73;
+  defender.permanentDeck = {{card(3), true}, {card(2), true}, {card(215), false}, {card(215), true}};
+  Run run({attacker, defender});
+  const auto start = run.Start(StageBoss::Taotie);
+  const auto target = start.enemies.front().combatant.id;
+  const auto play = [&](std::size_t index, unsigned n, std::vector<EntityId> targets = {}) {
+    const auto snapshot = run.core.snapshot();
+    const auto& player = snapshot.players[index];
+    for (const auto& held : player.hand) {
+      if (held.definition == card(n)) return run.Submit(player.player, PlayCardCommand{held.id, targets});
+    }
+    throw std::runtime_error("浪人实战测试缺牌");
+  };
+  play(0, 3);
+  const auto thrust = play(0, 104, {target});
+  const auto& torn = thrust.frame->snapshot.enemies.front().combatant;
+  Check(Stacks(thrust.frame->snapshot.players[0].combatant, kFocusStatus) == 2 &&
+        Stacks(torn, kRendStatus) == 1 && start.enemies[0].combatant.hp - torn.hp == 8,
+        "凝神与突刺应先造成普通伤害再施加撕裂");
+  const auto hit = play(0, 1, {target});
+  Check(torn.hp - hit.frame->snapshot.enemies[0].combatant.hp == 10 &&
+        hit.frame->snapshot.players[0].energy == 0, "两层专注对撕裂目标的打击应造成 6+4 伤害");
+
+  play(1, 3);
+  for (const auto amount : {2, 0}) {
+    const auto drink = play(1, 215);
+    int events = 0;
+    for (const auto& event : drink.frame->events) {
+      if (const auto* heal = std::get_if<HpHealedEvent>(&event.data)) {
+        Check(heal->player == kSecond && heal->amount == amount, "治疗事件必须记录本人的实际增量");
+        ++events;
+      }
+    }
+    Check(drink.frame->snapshot.players[1].combatant.hp == 75 && events == (amount ? 1 : 0),
+          "治疗应封顶，满血不应再发布事件");
+  }
+  play(1, 2);
+  run.Submit(kFirst, EndTurnCommand{});
+  const auto turn = run.Submit(kSecond, EndTurnCommand{});
+  const auto& seats = turn.frame->snapshot.players;
+  Check(seats[0].combatant.hp == 67 && Stacks(seats[0].combatant, kFocusStatus) == 0 &&
+        seats[1].combatant.hp == 65 && Stacks(seats[1].combatant, kFocusStatus) == 2,
+        "本人敌方攻击失血才清专注；队友完全格挡后受毒伤仍保留专注");
+}
+
+void CheckMerchantCards() {
+  for (const bool wave : {true, false}) {
+    DeckEntry entry{CardId(CardPool::Event, wave ? 11 : 21), false};
+    for (int tier = 0; tier < 3; ++tier) {
+      auto hero = Warrior();
+      hero.permanentDeck = {entry};
+      Run run({hero});
+      const auto start = run.Start(StageBoss::Taotie);
+      const auto& enemy = start.enemies[0].combatant;
+      const auto& hand = start.players[0].hand;
+      Check(hand.size() == 1 && !hand[0].upgraded && hand[0].definition ==
+            CardId(CardPool::Event, (wave ? 11 : 21) + tier), "T21 应按定义升阶而非使用升级标志");
+      const auto play = run.Submit(kFirst, PlayCardCommand{hand.front().id, {enemy.id}});
+      const auto& s = play.frame->snapshot;
+      constexpr int waves[] = {7, 10, 14};
+      Check(enemy.hp - s.enemies[0].combatant.hp == (wave ? waves[tier] : 10 + tier * 4) &&
+            s.players[0].combatant.block == (wave ? waves[tier] : 0) && s.players[0].energy == (wave ? 2 : 1) &&
+            Stacks(s.enemies[0].combatant, kVulnerableStatus) == (wave ? 0 : tier + 2),
+            "T21 三阶实战伤害、格挡、易伤或费用不符");
+      const auto next = NextCardUpgrade(entry);
+      Check(next.has_value() == (tier < 2), "T21 不应跳阶或超出三阶");
+      if (next) entry = *next;
+    }
+  }
+}
+
 void CheckBossAndNextBattle() {
   Run run({Warrior()});
   FirstPick random;
@@ -239,11 +381,17 @@ void CheckShortfall() {
   FirstPick rng;
   run.Start(kOpening);
   Check(run.PlayToEnd(true).outcome == BattleOutcome::Victory && run.content.Finish(), "稀有奖励战斗未胜利");
-  Check(!run.content.ChooseCard(kBattle, kSecond, std::nullopt) &&
-        !run.content.OpenCards(kBattle, kSecond, rng, {Rarity::Rare}) && rng.calls == 0 &&
-        !run.content.ChooseCard(kBattle, kSecond, 0) &&
-        run.content.ChooseCard(kBattle, kSecond, std::nullopt) &&
-        !run.content.ChooseCard(kBattle, kSecond, std::nullopt), "缺额只能由本人显式跳过一次");
+  Check(!run.content.ChooseCard(kBattle, kSecond, std::nullopt), "检查候选前不能直接跳过");
+  const auto count = PlayableRewardCards(CardPool::Silent, true, Rarity::Rare, false).size();
+  const auto* offered = run.content.OpenCards(kBattle, kSecond, rng, {Rarity::Rare});
+  if (count < 3) {
+    Check(!offered && rng.calls == 0 && !run.content.ChooseCard(kBattle, kSecond, 0),
+          "严格模式缺额不能少发、跨池或消耗随机数");
+  } else {
+    Check(offered && offered->choices.size() == 3 && rng.calls == 3, "稀有池充足时应完整发放");
+  }
+  Check(run.content.ChooseCard(kBattle, kSecond, std::nullopt) &&
+        !run.content.ChooseCard(kBattle, kSecond, std::nullopt), "奖励只能由本人显式跳过一次");
   Check(run.content.Start(kNext, 42, kOpening).error &&
         run.content.OpenCards(kBattle, kFirst, rng, {Rarity::Rare}) &&
         run.content.ChooseCard(kBattle, kFirst, 1), "猎手缺额不应影响战士领奖");
@@ -348,15 +496,21 @@ void CheckFailurePaths() {
         limit.content.ChooseCard(kBattle, kFirst, std::nullopt) && offer->resolved && !offer->selected &&
         limit.game.players()[0].permanentDeck.size() == 4096, "拒绝写回后奖励被锁死");
 
-  Run empty({Hunter()});
-  empty.Start(kOpening);
-  Check(empty.PlayToEnd(true).outcome == BattleOutcome::Victory && empty.content.Finish(), "猎手单人战斗失败");
+  Run limited({Hunter()});
+  limited.Start(kOpening);
+  Check(limited.PlayToEnd(true).outcome == BattleOutcome::Victory && limited.content.Finish(), "猎手单人战斗失败");
+  const auto pool = PlayableRewardCards(CardPool::Silent, false, Rarity::Rare, false);
   const auto before = random.calls;
-  const auto* none = empty.content.OpenCards(kBattle, kSecond, random,
+  const auto* offerRare = limited.content.OpenCards(kBattle, kSecond, random,
       {Rarity::Rare, false, RewardMode::AllowShortfallForTesting});
-  Check(none && none->HasShortfall() && none->choices.empty() && random.calls == before &&
-        !empty.content.ChooseCard(kBattle, kSecond, 0) && empty.content.ChooseCard(kBattle, kSecond, std::nullopt),
-        "空池只能明确跳过，不可消耗随机数");
+  Check(offerRare && offerRare->required == 3 && offerRare->HasShortfall() == (pool.size() < 3) &&
+        offerRare->choices.size() == std::min(pool.size(), offerRare->required) &&
+        random.calls == before + offerRare->choices.size() &&
+        std::equal(offerRare->choices.begin(), offerRare->choices.end(), pool.begin(),
+                   [](const auto& a, const auto& b) { return a.definition == b.definition && !a.upgraded; }) &&
+        !limited.content.ChooseCard(kBattle, kSecond, offerRare->choices.size()) &&
+        limited.content.ChooseCard(kBattle, kSecond, std::nullopt),
+        "宽松模式只从实装猎手稀有牌中抽取，不得跨池、越界或额外耗随机数");
 }
 }  // namespace
 
@@ -365,6 +519,9 @@ int main() {
     CheckSetup();
     CheckEncounters();
     CheckSurvivor();
+    CheckRoninPrep();
+    CheckRoninCombat();
+    CheckMerchantCards();
     CheckBossAndNextBattle();
     CheckSeatRewards();
     CheckShortfall();

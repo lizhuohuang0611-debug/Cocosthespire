@@ -1,0 +1,95 @@
+#include "Content/Events/EventBenefits.h"
+
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+#include "Core/Contracts/StatusIds.h"
+
+namespace cts::content {
+namespace {
+using namespace cts::battle;
+using Id = EventId;
+
+// 按事件编号和选项分配稳定的战斗专用 ID；相同数值的不同来源也能同时装配。
+constexpr std::uint32_t kRelicBase = 810000, kRuleBase = 820000;
+
+struct Benefit final : IContentRule {
+  EventId event;
+  std::uint32_t option;
+  HookPoint point;
+  PrimitiveEffectSpec reward;
+  std::uint32_t lastRound;
+  ContentRuleId rule{};
+  RelicDefinition relic{};
+
+  Benefit(EventId source, std::uint32_t choice, HookPoint hook, PrimitiveEffect effect,
+          std::uint32_t rounds = 1, TargetBinding target = TargetBinding::Actor)
+      : event(source), option(choice), point(hook), reward{target, std::move(effect)},
+        lastRound(rounds) {
+    const auto key = static_cast<std::uint32_t>(event) * 10u + option;
+    relic.id = RelicDefinitionId{kRelicBase + key};
+    // 真正的开战状态直接交给核心；格挡和能量要等清盾、恢复基础能量之后再发。
+    if (point == HookPoint::BattleStarted) {
+      relic.hooks.push_back({point, 0, {reward}});
+    } else {
+      rule = ContentRuleId{kRuleBase + key};
+      relic.hooks.push_back({point, 0, {CustomEffectSpec{rule, {}}}});
+    }
+  }
+
+  std::vector<PrimitiveEffectSpec> evaluate(const EffectReadView& view,
+      const std::vector<std::int32_t>& args) const override {
+    if (view.hook != point || !args.empty() || !view.stamp.round || view.stamp.round > lastRound) return {};
+    return {reward};
+  }
+};
+
+const auto& Benefits() {
+  // 额外抽牌不改变正常补牌量；两者由核心分别统计，且都受实际手牌上限约束。
+  static const Benefit items[] = {
+      {Id::T04, 2, HookPoint::TurnStarting, GainBlockSpec{8}},
+      {Id::T05, 2, HookPoint::TurnStarting, GainBlockSpec{10}},
+      {Id::T15, 0, HookPoint::BattleStarted, ApplyStatusSpec{kStrengthStatus, 1}},
+      {Id::T20, 1, HookPoint::AfterNormalDraw, DrawCardsSpec{2}},
+      {Id::T22, 1, HookPoint::TurnStarting, GainBlockSpec{6}},
+      {Id::Y04, 0, HookPoint::TurnStarting, GainEnergySpec{1}},
+      {Id::Y05, 1, HookPoint::TurnStarting, GainBlockSpec{5}},
+      {Id::Z01, 1, HookPoint::TurnStarting, GainEnergySpec{1}, 2},
+      {Id::Z06, 1, HookPoint::BattleStarted, ApplyStatusSpec{kArtifactStatus, 1}},
+      {Id::Z07, 0, HookPoint::AfterNormalDraw, DrawCardsSpec{3}},
+      {Id::D02, 1, HookPoint::TurnStarting, GainBlockSpec{8}},
+      {Id::D05, 1, HookPoint::BattleStarted, ApplyStatusSpec{kWeakStatus, 1}, 1, TargetBinding::AllLivingEnemies},
+      {Id::D07, 1, HookPoint::BattleStarted, ApplyStatusSpec{kArtifactStatus, 2}},
+      {Id::F01, 0, HookPoint::TurnStarting, GainEnergySpec{2}},
+      {Id::F04, 0, HookPoint::BattleStarted, ApplyStatusSpec{kArtifactStatus, 1}},
+      {Id::F04, 1, HookPoint::BattleStarted, ApplyStatusSpec{kStrengthStatus, 2}},
+  };
+  return items;
+}
+}  // namespace
+
+std::optional<battle::RelicDefinitionId> EventBenefitRelic(EventId id, std::size_t option, bool dragon) {
+  if (!dragon && id >= EventId::F01 && id <= EventId::F05) return std::nullopt;
+  for (const auto& item : Benefits()) {
+    if (item.event == id && item.option == option) return item.relic.id;
+  }
+  // T12-1 在胜利写回时兑现。没有对应触发点、选牌或生成牌能力的分支不发占位遗物。
+  return std::nullopt;
+}
+
+const battle::RelicDefinition* FindEventBenefit(battle::RelicDefinitionId id) {
+  for (const auto& item : Benefits()) {
+    if (item.relic.id == id) return &item.relic;
+  }
+  return nullptr;
+}
+
+const battle::IContentRule* FindEventBenefitRule(battle::ContentRuleId id) {
+  for (const auto& item : Benefits()) {
+    if (item.point != battle::HookPoint::BattleStarted && item.rule == id) return &item;
+  }
+  return nullptr;
+}
+
+}  // namespace cts::content

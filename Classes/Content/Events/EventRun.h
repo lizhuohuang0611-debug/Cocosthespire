@@ -55,7 +55,8 @@ using EventRelicTargets = std::map<battle::PlayerId, battle::RelicDefinitionId>;
 // 每张地图一份，换图时传入上一张图的 Seen()。值复制可同时保存随机流、投票和房间进度。
 class EventRun {
  public:
-  EventRun(StageMap map, std::uint64_t seed, std::set<EventId> seen = {});
+  // 目录验证允许检查尚待核心支持的分支，正式冒险只开放能够兑现的结果。
+  EventRun(StageMap map, std::uint64_t seed, std::set<EventId> seen = {}, bool playableOnly = false);
   const StageEncounters& Rooms() const { return rooms_; }
   const std::set<EventId>& Seen() const { return seen_; }
   const EventRoom* Current() const;
@@ -89,6 +90,7 @@ class EventRun {
   StageEncounters rooms_;
   map_detail::Random random_;
   std::set<EventId> seen_;
+  bool playableOnly_;
   std::vector<battle::PlayerId> seats_;
   std::map<MapNodeId, EventRoom> events_;
   std::map<MapNodeId, EventResult> receipts_;
