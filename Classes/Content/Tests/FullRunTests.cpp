@@ -39,7 +39,7 @@ struct FirstPick final : DecisionRandom {
 
 // 第二条路线的先古、奖励品质与候选共享独立固定流；不重抽，也不指定候选内容。
 struct RunRandom final : DecisionRandom {
-  map_detail::Random stream{1099, 1, 0x43415244u};
+  map_detail::Random stream{651, 1, 0x43415244u};
   std::uint32_t uniformIndex(std::uint32_t count) override {
     Check(count > 0, "奖励池为空");
     return static_cast<std::uint32_t>(stream.Below(static_cast<int>(count)));
@@ -62,11 +62,11 @@ void TakeReward(AdventureRun& run, BattleId id, RoomType type, RunRandom& random
   if (type != RoomType::Boss && random.uniformIndex(3) == 0) options.rarity = Rarity::Uncommon;
   const auto offer = run.OpenCards(id, kPlayer, random, options).value();
   // 固定回放策略：只取本层展示的目标牌，否则按计划跳过。战栗、熔融之拳叠易伤，
-  // 欺凌转化为零费伤害，主宰转力量后由飞剑回旋镖、焚烧多次命中。
+  // 欺凌转化为零费伤害，主宰转力量后由飞剑回旋镖、与我一战！多次命中。
   static const std::map<BattleId, std::uint16_t> picks{
-      {BattleId{1}, 119}, {BattleId{2}, 107}, {BattleId{3}, 203}, {BattleId{8}, 111},
-      {BattleId{12}, 203}, {BattleId{15}, 119}, {BattleId{22}, 310}, {BattleId{23}, 107},
-      {BattleId{25}, 205}, {BattleId{33}, 301}};
+      {BattleId{2}, 119}, {BattleId{3}, 203}, {BattleId{6}, 107}, {BattleId{8}, 107},
+      {BattleId{11}, 310}, {BattleId{12}, 203}, {BattleId{15}, 119}, {BattleId{17}, 203},
+      {BattleId{23}, 111}, {BattleId{30}, 205}};
   std::optional<std::size_t> slot;
   if (const auto pick = picks.find(id); pick != picks.end()) {
     for (std::size_t i = 0; i < offer.choices.size(); ++i) {

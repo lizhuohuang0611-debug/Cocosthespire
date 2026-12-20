@@ -86,13 +86,13 @@ void PlayablePools() {
     }
   };
   checkPool(CardPool::Ironclad, Rarity::Common,
-            {102, 103, 105, 106, 107, 109, 110, 111, 112, 113, 115, 117, 118, 119});
+            {102, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 115, 117, 118, 119});
   checkPool(CardPool::Ironclad, Rarity::Uncommon,
-            {201, 202, 203, 204, 205, 206, 208, 213, 216, 217, 221, 223}, {402, 403});
+            {201, 202, 203, 204, 205, 206, 208, 210, 213, 216, 217, 220, 221, 223}, {402, 403});
   checkPool(CardPool::Ironclad, Rarity::Rare, {301, 304, 305, 308, 310, 311, 312, 313});
   checkPool(CardPool::Silent, Rarity::Common, {101, 102, 105, 108, 109, 110, 111, 114, 115, 117, 118, 119});
-  checkPool(CardPool::Silent, Rarity::Uncommon, {202, 205, 209, 212, 214, 215, 217, 221, 223, 224}, {403});
-  checkPool(CardPool::Silent, Rarity::Rare, {305});
+  checkPool(CardPool::Silent, Rarity::Uncommon, {202, 205, 206, 209, 212, 214, 215, 217, 221, 223, 224}, {403});
+  checkPool(CardPool::Silent, Rarity::Rare, {303, 305});
   checkPool(CardPool::Ronin, Rarity::Common, {102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 114, 116});
   checkPool(CardPool::Ronin, Rarity::Uncommon, {201, 202, 206, 207, 212, 215, 216, 217, 221});
   checkPool(CardPool::Ronin, Rarity::Rare, {304, 305, 306});
