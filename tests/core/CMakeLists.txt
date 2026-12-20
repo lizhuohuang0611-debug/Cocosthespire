@@ -98,3 +98,13 @@ add_test(NAME cts_gap4_tests COMMAND cts_gap4_tests)
 add_executable(cts_gap4_public_tests Gap4PublicTests.cpp)
 target_link_libraries(cts_gap4_public_tests PRIVATE cts_core cts_network cts_protocol)
 add_test(NAME cts_gap4_public_tests COMMAND cts_gap4_public_tests)
+
+# P7-E1：真实房主出牌前置条件。
+add_executable(cts_p7_e1_tests P7E1Tests.cpp)
+target_link_libraries(cts_p7_e1_tests PRIVATE cts_core)
+add_test(NAME cts_p7_e1_tests COMMAND cts_p7_e1_tests)
+
+# P7-K1：固有牌的首手安排。
+add_executable(cts_p7_k1_tests P7K1Tests.cpp)
+target_link_libraries(cts_p7_k1_tests PRIVATE cts_core)
+add_test(NAME cts_p7_k1_tests COMMAND cts_p7_k1_tests)

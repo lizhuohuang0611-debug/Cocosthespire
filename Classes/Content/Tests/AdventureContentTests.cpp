@@ -512,6 +512,30 @@ void CheckFailurePaths() {
         limited.content.ChooseCard(kBattle, kSecond, std::nullopt),
         "宽松模式只从实装猎手稀有牌中抽取，不得跨池、越界或额外耗随机数");
 }
+
+void CheckHunterBossReward() {
+  // 阶段首领强制未升级稀有牌；金冠与问号牌合用时恰好要求两个候选。
+  Run crowned({Hunter()});
+  crowned.Start(StageBoss::Taotie);
+  Check(crowned.PlayToEnd(true).outcome == BattleOutcome::Victory && crowned.content.Finish(),
+        "猎手阶段首领战斗失败");
+  RewardOptions options{Rarity::Common, true};
+  options.brokenCrown = true;
+  options.questionCard = true;
+  FirstPick picks;
+  const auto* duo = crowned.content.OpenCards(kBattle, kSecond, picks, options);
+  const auto murder = CardId(CardPool::Silent, 303);
+  Check(duo && duo->required == 2 && !duo->HasShortfall() && duo->choices.size() == 2 &&
+        duo->choices.front().definition == murder && !duo->choices.front().upgraded &&
+        duo->choices.back().definition == CardId(CardPool::Silent, 305) &&
+        crowned.content.OpenCards(kBattle, kSecond, picks, options) == duo && picks.calls == 2 &&
+        crowned.content.ChooseCard(kBattle, kSecond, 0) && !crowned.content.ChooseCard(kBattle, kSecond, 0),
+        "严格模式的两个稀有候选、重开或领取次数错误");
+  const auto next = crowned.Start(kOpening, kNext);
+  Check(crowned.game.players().front().permanentDeck.back().definition == murder &&
+        next.players.front().hand.size() + next.players.front().piles.draw == 13,
+        "猎手新稀有牌未带入下一战");
+}
 }  // namespace
 
 int main() {
@@ -523,6 +547,7 @@ int main() {
     CheckRoninCombat();
     CheckMerchantCards();
     CheckBossAndNextBattle();
+    CheckHunterBossReward();
     CheckSeatRewards();
     CheckShortfall();
     CheckEventBattles();

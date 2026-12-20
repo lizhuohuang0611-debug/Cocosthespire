@@ -1,0 +1,341 @@
+/***************************************************************************
+  文件名称：AdventureRunOnlineTests.cpp
+  功    能：验证 B 的 AdventureRun 作为联机房主唯一权威记录。
+  调用关系：独立 CTest 目标 cts_adventure_online_tests；真实 TCP 回环、真实内容。
+  说    明：覆盖权威开战装配、访客断线后的入口恢复、新场次与原命令失效、
+            真实终局写回和选牌奖励；不创建第二份访客战斗。
+ ***************************************************************************/
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "Content/AdventureRun.h"
+#include "Content/BattleContent.h"
+#include "Content/CardCatalog.h"
+#include "Network/AdventureRunHost.h"
+#include "Network/OnlineBattleClient.h"
+#include "Network/ProtocolConversions.h"
+#include "Network/TcpSocket.h"
+#include "Protocol/Codec.h"
+
+namespace {
+namespace battle = cts::battle;
+namespace content = cts::content;
+namespace network = cts::network;
+namespace protocol = cts::protocol;
+
+constexpr battle::PlayerId kHost{1};
+constexpr battle::PlayerId kGuest{2};
+constexpr protocol::RoomId kRoom{701};
+
+void Require(bool condition, const char* message) {
+  if (!condition) throw std::runtime_error(message);
+}
+
+content::StageMap MonsterRoute() {
+  content::StageMap map;
+  map.stage = 1;
+  map.boss = content::StageBoss::Taotie;
+  map.nodes.push_back({1, 1, content::RoomType::Monster, {}});
+  return map;
+}
+
+std::unique_ptr<content::AdventureRun> MakeRun() {
+  auto run = std::make_unique<content::AdventureRun>(
+      std::vector<content::AdventureSeat>{
+          {kHost, content::kIroncladCharacter}, {kGuest, content::kIroncladCharacter}},
+      MonsterRoute(), 20261220);
+  Require(run->Enter(0).has_value(), "Cannot enter first monster room");
+  return run;
+}
+
+class FirstPick final : public battle::DecisionRandom {
+ public:
+  std::uint32_t uniformIndex(std::uint32_t count) override {
+    Require(count > 0, "Reward pool empty");
+    return 0;
+  }
+};
+
+battle::PlayerView FindPlayer(const battle::BattleSnapshot& snapshot, battle::PlayerId player) {
+  for (const auto& view : snapshot.players) {
+    if (view.player == player) return view;
+  }
+  throw std::runtime_error("Missing player in snapshot");
+}
+
+bool SameSnapshot(const battle::BattleSnapshot& a, const battle::BattleSnapshot& b) {
+  return a.stamp.battle == b.stamp.battle && a.stamp.version == b.stamp.version &&
+         a.stamp.round == b.stamp.round && a.phase == b.phase && a.outcome == b.outcome &&
+         a.pendingChoice.has_value() == b.pendingChoice.has_value() &&
+         a.players.size() == b.players.size() && a.enemies.size() == b.enemies.size() &&
+         a.lastEvent == b.lastEvent;
+}
+
+class OnlineRunPair {
+ public:
+  explicit OnlineRunPair(content::AdventureRun& run)
+      : run_(run),
+        hostApi_(run, protocol::RunId{1}) {
+    std::string error;
+    auto listener = network::TcpSocket::Listen("127.0.0.1", 0, 8, &error);
+    Require(listener.IsValid(), "Loopback listener failed");
+    host_ = std::make_unique<network::HostSession>(std::move(listener), kRoom, "Host",
+        std::make_unique<network::AdventureRunBattleCore>(run_));
+    hostClient_ = std::make_unique<network::HostBattleClient>(*host_);
+    ConnectGuest("Guest");
+  }
+
+  void ConnectGuest(const std::string& name) {
+    guest_ = std::make_unique<network::GuestBattleClient>(
+        "127.0.0.1", host_->Port(), kRoom, name);
+    Require(guest_->Valid() && guest_->StartJoin(), "Guest connection/join failed");
+    Pump([&] { return host_->GuestJoined() && guest_->JoinAccepted(); });
+    Require(guest_->SendReady(true), "Guest ready failed");
+    Require(hostClient_->SetLocalReady(true), "Host ready failed");
+    Pump([&] {
+      const auto room = host_->CurrentRoom();
+      return room.players.size() == 2 && room.players[0].ready && room.players[1].ready;
+    });
+  }
+
+  bool Start(protocol::BattleId battle, std::uint64_t seed) {
+    if (!hostApi_.StartRoomBattle(*host_, battle, seed)) return false;
+    Pump([&] { return Synced(network::ToBattle(battle)); });
+    Require(SameSnapshot(*hostClient_->latestSnapshot(), *guest_->latestSnapshot()),
+            "Host and guest snapshots differ after start");
+    return true;
+  }
+
+  bool Synced(battle::BattleId battle) const {
+    const auto a = hostClient_->latestSnapshot();
+    const auto b = guest_->latestSnapshot();
+    return a && b && a->stamp.battle == battle && b->stamp.battle == battle &&
+           a->stamp.version == b->stamp.version && SameSnapshot(*a, *b);
+  }
+
+  battle::BattleSnapshot Snapshot() const {
+    const auto a = hostClient_->latestSnapshot();
+    const auto b = guest_->latestSnapshot();
+    Require(a && b && SameSnapshot(*a, *b), "Snapshots not synchronized");
+    return *a;
+  }
+
+  template <typename Predicate>
+  void Pump(Predicate done) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    do {
+      hostClient_->Poll();
+      if (guest_) guest_->Poll();
+      for (auto& update : hostClient_->pollUpdates()) hostUpdates_.push_back(std::move(update));
+      if (guest_) {
+        for (auto& update : guest_->pollUpdates()) guestUpdates_.push_back(std::move(update));
+      }
+      if (done()) return;
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    } while (std::chrono::steady_clock::now() < deadline);
+    std::cerr << "Host: " << host_->LastError();
+    if (guest_) std::cerr << " Guest: " << guest_->LastError();
+    std::cerr << '\n';
+    throw std::runtime_error("Timed out waiting for TCP synchronization");
+  }
+
+  bool Submit(battle::PlayerId player, battle::BattleViewStamp stamp,
+              battle::BattleCommand command) {
+    const auto before = Snapshot();
+    const auto id = player == kHost ? hostClient_->submit(stamp, std::move(command))
+                                     : guest_->submit(stamp, std::move(command));
+    Require(id != battle::CommandId{0}, "Submit rejected locally");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    do {
+      hostClient_->Poll();
+      guest_->Poll();
+      for (auto& update : hostClient_->pollUpdates()) hostUpdates_.push_back(std::move(update));
+      for (auto& update : guest_->pollUpdates()) guestUpdates_.push_back(std::move(update));
+      const auto now = hostClient_->latestSnapshot();
+      const auto other = guest_->latestSnapshot();
+      if (now && other && now->stamp.battle == before.stamp.battle &&
+          now->stamp.version > before.stamp.version &&
+          other->stamp.version == now->stamp.version &&
+          now->stamp.battle == other->stamp.battle) {
+        return true;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    } while (std::chrono::steady_clock::now() < deadline);
+    throw std::runtime_error("Timed out waiting for command result");
+  }
+
+  void FinishBattle() {
+    for (int step = 0; step < 400; ++step) {
+      const auto snap = Snapshot();
+      if (snap.outcome.has_value()) return;
+      const bool hostReady = FindPlayer(snap, kHost).ready;
+      const bool guestReady = FindPlayer(snap, kGuest).ready;
+      if (hostReady && guestReady) throw std::runtime_error("Both ready without advancing");
+      const battle::PlayerId actor = !hostReady ? kHost : kGuest;
+      const auto player = FindPlayer(snap, actor);
+      const auto enemy = std::find_if(snap.enemies.begin(), snap.enemies.end(),
+          [](const auto& value) { return value.combatant.hp > 0; });
+      Require(enemy != snap.enemies.end(), "No living enemy before terminal");
+      battle::BattleCommand command = battle::EndTurnCommand{};
+      for (const auto& card : player.hand) {
+        const auto* info = content::FindCardInfo(card.definition);
+        if (info != nullptr && info->kind == content::CardKind::Attack &&
+            card.energyCost <= player.energy) {
+          command = battle::PlayCardCommand{card.id, {enemy->combatant.id}};
+          break;
+        }
+      }
+      Require(Submit(actor, snap.stamp, std::move(command)), "Battle command failed");
+    }
+    throw std::runtime_error("Battle exceeded step budget");
+  }
+
+  content::AdventureRun& run_;
+  network::AdventureRunHost hostApi_;
+  std::unique_ptr<network::HostSession> host_;
+  std::unique_ptr<network::HostBattleClient> hostClient_;
+  std::unique_ptr<network::GuestBattleClient> guest_;
+  std::vector<battle::BattleUpdate> hostUpdates_;
+  std::vector<battle::BattleUpdate> guestUpdates_;
+};
+
+void CheckAuthorityRestoreAndStaleCommands() {
+  auto ownedRun = MakeRun();
+  auto& run = *ownedRun;
+  const auto entry = run.Checkpoint();
+  Require(entry.has_value(), "Missing room entry checkpoint");
+  const auto entryDeck = run.Resources().Players().at(0).deck;
+  const int entryGold = run.Resources().Players().at(0).gold;
+  OnlineRunPair pair(run);
+  Require(pair.Start(protocol::BattleId{100}, 777), "AdventureRun start failed");
+  const auto setup = run.StartedSetup();
+  Require(setup.has_value() && setup->battle == battle::BattleId{100} &&
+              setup->seed == 777 && setup->players.size() == 2 &&
+              setup->players[0].permanentDeck.size() == entryDeck.size() &&
+              !setup->encounter.empty(),
+          "AdventureRun did not assemble authoritative setup");
+  const auto guestSetup = pair.guest_->Session()->CurrentSetup();
+  Require(guestSetup.has_value() &&
+              protocol::EncodeMessage(protocol::StartBattleMessage{*guestSetup}) ==
+              protocol::EncodeMessage(protocol::StartBattleMessage{network::ToProtocol(*setup)}),
+          "Guest did not receive authoritative AdventureRun setup");
+  auto snap = pair.Snapshot();
+  Require(snap.players.size() == 2 && FindPlayer(snap, kHost).hand.size() == 5 &&
+              FindPlayer(snap, kGuest).hand.size() == 5 && snap.stamp.battle == battle::BattleId{100},
+          "AdventureRun snapshot not synchronized");
+  const auto oldStamp = snap.stamp;
+  Require(pair.Submit(kHost, snap.stamp, battle::EndTurnCommand{}), "Host end turn failed");
+  snap = pair.Snapshot();
+  Require(FindPlayer(snap, kHost).ready && snap.stamp.version > oldStamp.version,
+          "Battle did not advance before disconnect");
+  const auto beforeDisconnect = snap;
+  pair.guest_.reset();
+  pair.Pump([&] { return !pair.host_->BattleRunning() &&
+                         pair.host_->PendingRestoredBattle() == protocol::BattleId{101}; });
+  Require(!run.StartedSetup().has_value(), "Canceled battle leaked started setup");
+  Require(run.Resources().Players().at(0).deck.size() == entryDeck.size() &&
+              run.Resources().Players().at(0).gold == entryGold,
+          "Disconnect restore mutated permanent resources");
+  bool sawStopped = false;
+  for (const auto& update : pair.hostUpdates_) {
+    if (update.stopped.has_value() &&
+        *update.stopped == battle::BattleStopReason::RoomAborted) {
+      sawStopped = true;
+    }
+  }
+  Require(sawStopped, "Disconnect did not report real RoomAborted stop");
+  pair.ConnectGuest("GuestAgain");
+  pair.Pump([&] { return pair.Synced(battle::BattleId{101}); });
+  const auto fresh = pair.Snapshot();
+  Require(fresh.stamp.battle == battle::BattleId{101} && fresh.stamp.version == 1 &&
+              fresh.stamp.round == 1 && !fresh.outcome &&
+              FindPlayer(fresh, kHost).hand.size() == 5 && FindPlayer(fresh, kGuest).hand.size() == 5,
+          "Fresh battle did not restore room entry state");
+  const auto freshSetup = pair.guest_->Session()->CurrentSetup();
+  Require(freshSetup.has_value() && freshSetup->battle == protocol::BattleId{101} &&
+              freshSetup->players.size() == 2 &&
+              freshSetup->players[0].permanentDeck.size() == entryDeck.size(),
+          "Guest received wrong restored setup");
+  Require(beforeDisconnect.outcome == std::nullopt, "Precondition mismatch");
+
+  // 旧场次命令必须失败，且不推进新场次版本。
+  pair.hostUpdates_.clear();
+  const auto staleId = pair.hostClient_->submit(oldStamp, battle::EndTurnCommand{});
+  Require(staleId != battle::CommandId{0}, "Stale command not sent");
+  pair.Pump([&] {
+    for (const auto& update : pair.hostUpdates_) {
+      for (const auto& result : update.results) {
+        if (result.key.id == staleId && result.state == battle::CommandState::Rejected &&
+            result.error == battle::CommandError::WrongBattle) {
+          return true;
+        }
+      }
+    }
+    return false;
+  });
+  Require(pair.Snapshot().stamp.version == 1, "Stale command changed restored battle");
+  // 新场次使用全新命令序号，EndTurn 可正常推进。
+  Require(pair.Submit(kHost, pair.Snapshot().stamp, battle::EndTurnCommand{}),
+          "Valid command after restore failed");
+  Require(pair.Snapshot().stamp.version == 2 && FindPlayer(pair.Snapshot(), kHost).ready,
+          "Restored battle did not accept valid command");
+  std::cout << "[PASS] AdventureRun host: authoritative setup, disconnect restore and stale command\n";
+}
+
+void CheckTerminalFinishAndRewards() {
+  auto ownedRun = MakeRun();
+  auto& run = *ownedRun;
+  const int initialGold = run.Resources().Players().at(0).gold;
+  OnlineRunPair pair(run);
+  Require(pair.Start(protocol::BattleId{200}, 999), "Second AdventureRun start failed");
+  pair.FinishBattle();
+  const auto end = pair.Snapshot();
+  Require(end.outcome == battle::BattleOutcome::Victory, "Official duo battle should be victory");
+  const auto settled = pair.hostApi_.Finish();
+  Require(settled.has_value() && settled->outcome == battle::BattleOutcome::Victory &&
+              !pair.hostApi_.Finish(),
+          "Finish did not settle exactly once");
+  const auto afterFinish = run.Resources().Players();
+  Require(afterFinish.size() == 2 && afterFinish[0].gold > initialGold,
+          "Permanent victory loot not written back");
+  FirstPick rng;
+  for (const battle::PlayerId player : {kHost, kGuest}) {
+    const std::size_t before = run.Resources().Players().at(player == kHost ? 0 : 1).deck.size();
+    const auto offer = pair.hostApi_.OpenCards(protocol::BattleId{200}, network::ToProtocol(player), rng);
+    Require(offer.has_value() && !offer->choices.empty(), "Missing formal reward offer");
+    Require(pair.hostApi_.ChooseCard(protocol::BattleId{200}, network::ToProtocol(player), 0) &&
+                !pair.hostApi_.ChooseCard(protocol::BattleId{200}, network::ToProtocol(player), 0),
+            "Reward choice not exactly once");
+    Require(run.Resources().Players().at(player == kHost ? 0 : 1).deck.size() == before + 1,
+            "Chosen reward missing from permanent deck");
+  }
+  Require(run.Checkpoint().has_value() && run.Checkpoint()->battleCleared,
+          "Battle not marked cleared after rewards");
+  std::cout << "[PASS] AdventureRun host: real terminal settlement and both seats rewards\n";
+}
+
+}  // namespace
+
+int main() {
+  bool ok = true;
+  try { CheckAuthorityRestoreAndStaleCommands(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] AdventureRun restore: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckTerminalFinishAndRewards(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] AdventureRun terminal: " << e.what() << '\n';
+    ok = false;
+  }
+  return ok ? 0 : 1;
+}

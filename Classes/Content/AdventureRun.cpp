@@ -6,6 +6,7 @@
 
 #include "Content/Events/EventBenefits.h"
 #include "Content/Dragon.h"
+#include "Content/Monsters.h"
 
 namespace cts::content {
 using namespace cts::battle;
@@ -187,6 +188,7 @@ bool AdventureRun::RemoveAtShop(PlayerId player, int stage, MapNodeId node, std:
 }
 
 BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
+  startedSetup_.reset();
   const auto& rooms = rooms_.Rooms();
   if (session_ || won_ || usedBattles_.count(id) || !resources_.Ready() ||
       (retrySeed_ && *retrySeed_ != seed)) {
@@ -226,6 +228,8 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
     }
   }
   auto checkpoint = Checkpoint();
+  BattleSetup started{id, seed, players, {}};
+  if (const auto lineup = CurrentEnemies(rooms_.Rooms(), resources_.Players().size())) started.encounter = *lineup;
   session_.emplace(std::move(players), core_, id, room.type);
   auto& content = session_->content;
   auto result = dragon ? content.Start(id, seed, DragonEncounter{})
@@ -240,6 +244,7 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
     checkpoint->retrySeed = seed;
     checkpoint->usedBattles.insert(id);
     entrance_ = std::move(checkpoint);
+    startedSetup_ = std::move(started);
   }
   return result;
 }
@@ -263,6 +268,7 @@ bool AdventureRun::Cancel(BattleId id, BattleUpdate* update) {
   if (canceled) {
     session_.reset();
     entrance_.reset();
+    startedSetup_.reset();
   }
   return canceled;
 }
@@ -317,6 +323,7 @@ void AdventureRun::CompleteBattle() {
     battleCleared_ = core_.snapshot().outcome == BattleOutcome::Victory;
   }
   session_.reset();
+  startedSetup_.reset();
 }
 
 std::optional<AdventureCardOffer> AdventureRun::OpenCards(BattleId id, PlayerId player,

@@ -608,6 +608,216 @@ void CheckOnlineRealCards() {
   pair.Settle(snap);
   std::cout << "[PASS] TCP: Ready/cancel, real visitor lethal, terminal and host reward writeback\n";
 }
+
+/***************************************************************************
+  函数名称：CheckStarterChoice
+  功    能：检查本人手牌选择、拒绝、恢复及重发。返回实际移出的卡牌实例。
+  说    明：房主重发已完成的原出牌；访客在收到回执前重发出牌和选牌。
+ **************************************************************************/
+battle::CardInstanceId CheckStarterChoice(OnlinePair& pair, battle::PlayerId owner,
+                                          battle::CardDefinitionId definition, int block,
+                                          battle::CardZone destination) {
+  using State = battle::CommandState;
+  const auto other = owner == kHost ? kGuest : kHost;
+  const auto before = pair.Snapshot();
+  const auto card = FindCard(before, owner, definition);
+  const auto play = pair.Submit(owner, battle::PlayCardCommand{card.id, {}},
+                                State::WaitingForInput, owner == kGuest);
+  const auto waiting = pair.Snapshot();
+  const auto actor = FindPlayer(waiting, owner);
+  const auto& choice = waiting.pendingChoice;
+  Require(choice && play.pendingChoice == choice->request && choice->owner == owner &&
+              choice->rule.domain == battle::TargetDomain::OwnHand && choice->rule.minCount == 1 &&
+              choice->rule.maxCount == 1 && choice->options.size() == actor.hand.size() &&
+              choice->cardOptions.size() == actor.hand.size() && !actor.hand.empty() &&
+              actor.hand.size() + 1 == FindPlayer(before, owner).hand.size() &&
+              card.energyCost == 1 && actor.energy == 2 && actor.combatant.block == block &&
+              pair.CountHostEvents<battle::CardPlayedEvent>() == 1 &&
+              pair.CountHostEvents<battle::ChoiceRequestedEvent>() == 1,
+          "Starter play did not pause with the right cost, block and hand");
+  for (std::size_t i = 0; i < actor.hand.size(); ++i) {
+    const auto& option = choice->cardOptions[i];
+    const auto& hand = actor.hand[i];
+    Require(std::get<battle::CardInstanceId>(choice->options[i]) == hand.id && hand.id != card.id &&
+                option.id == hand.id && option.definition == hand.definition &&
+                option.energyCost == hand.energyCost && option.upgraded == hand.upgraded,
+            "v5 choice options differ from owner's remaining hand");
+  }
+  const auto selected = choice->cardOptions.back().id;
+  const battle::ChooseCardsCommand answer{choice->request, {selected}};
+  pair.Submit(other, answer, State::Rejected);
+  const auto invalid = pair.Submit(owner, battle::ChooseCardsCommand{
+      choice->request, {FindPlayer(waiting, other).hand.at(0).id}}, State::Rejected);
+  const auto reply = pair.Submit(owner, answer, State::Resolved, owner == kGuest);
+  const auto original = pair.Receipt(owner, play.key.id);
+  Require(original.state == State::Resolved && original.error == battle::CommandError::None &&
+              original.order == play.order && original.version == reply.version &&
+              !original.pendingChoice && !reply.pendingChoice &&
+              invalid.nextExpectedSequence == play.nextExpectedSequence + 1 &&
+              reply.nextExpectedSequence == invalid.nextExpectedSequence + 1 &&
+              original.nextExpectedSequence == reply.nextExpectedSequence,
+          "Selection did not resolve both commands exactly once");
+  const auto after = pair.Snapshot();
+  const auto player = FindPlayer(after, owner);
+  Require(!after.pendingChoice && after.phase == battle::BattlePhase::PlayerAction &&
+              after.stamp.round == 1 && player.energy == 2 && player.combatant.block == block &&
+              player.hand.size() + 1 == actor.hand.size() &&
+              std::none_of(player.hand.begin(), player.hand.end(),
+                           [&](const auto& c) { return c.id == selected || c.id == card.id; }) &&
+              pair.CountHostEvents<battle::CardPlayedEvent>() == 0 &&
+              pair.CountHostEvents<battle::CardMovedEvent>() == 2,
+          "Selection charged twice or failed to resume play");
+  const auto moved = [&](battle::CardInstanceId id, battle::CardZone from, battle::CardZone to) {
+    return std::any_of(pair.Events().begin(), pair.Events().end(), [&](const auto& event) {
+      const auto* move = std::get_if<battle::CardMovedEvent>(&event.data);
+      return move && move->player == owner && move->card.id == id && move->from == from && move->to == to;
+    });
+  };
+  Require(moved(selected, battle::CardZone::Hand, destination) &&
+              moved(card.id, battle::CardZone::Resolving, battle::CardZone::Discard),
+          "Wrong selected instance or final card zone");
+  if (owner == kHost) pair.ReplayHost(original);
+  return selected;
+}
+
+/***************************************************************************
+  函数名称：CheckOnlineStarters
+  功    能：三名正式角色中选择猎手、浪人，使用完整初始牌组和初始遗物。
+  说    明：种子 2026 首轮能同时抽到生存者和预备。由下一轮首抽核对置顶。
+ **************************************************************************/
+void CheckOnlineStarters() {
+  const auto& registry = content::BattleContent();
+  for (const auto& hero : content::Characters()) {
+    Require(registry.findCharacter(hero.id) && hero.startingGold == 99, "Incomplete character roster");
+  }
+  const auto* beetle = content::FindMonster(101);
+  Require(beetle, "Missing official opening monster");
+  OnlinePair pair(registry, {
+      std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kSilentCharacter)),
+      std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kRoninCharacter))});
+  const auto start = pair.Start(beetle->duo.id);
+  const auto hunter = FindPlayer(start, kHost);
+  const auto ronin = FindPlayer(start, kGuest);
+  Require(hunter.combatant.hp == 70 && hunter.combatant.maxHp == 70 && hunter.energy == 3 &&
+              hunter.hand.size() == 7 && hunter.piles.draw == 5 && ronin.combatant.hp == 75 &&
+              ronin.combatant.maxHp == 75 && ronin.energy == 3 && ronin.hand.size() == 5 &&
+              ronin.piles.draw == 5 && pair.CountHostEvents<battle::CardDrawnEvent>() == 12 &&
+              start.enemies.front().combatant.hp == beetle->duo.maxHp,
+          "Official Silent/Ronin entry, deck sizes or starter relics incorrect");
+  CheckStarterChoice(pair, kHost, kSurvivor, 8, battle::CardZone::Discard);
+  const auto top = CheckStarterChoice(pair, kGuest, kPrepare, 7, battle::CardZone::Draw);
+  const auto ready = pair.Send(kHost, battle::EndTurnCommand{});
+  Require(FindPlayer(ready, kHost).piles.discard == 2 && FindPlayer(ready, kHost).piles.draw == 5 &&
+              FindPlayer(ready, kGuest).piles.discard == 1 && FindPlayer(ready, kGuest).piles.draw == 6,
+          "Starter selections changed the wrong pile");
+  const auto next = pair.Send(kGuest, battle::EndTurnCommand{});
+  const auto guest = FindPlayer(next, kGuest);
+  Require(next.stamp.round == 2 && FindPlayer(next, kHost).hand.size() == 5 &&
+              guest.combatant.hp == 75 && guest.hand.size() == 6 && guest.hand.front().id == top &&
+              pair.CountHostEvents<battle::CardDrawnEvent>() == 11,
+          "Wrong draw order, repeated Snake Ring or missing Mind's Eye draw");
+  std::cout << "[PASS] TCP v5: official Silent/Ronin choices, rejects, replay, resume and next draw\n";
+}
+
+/***************************************************************************
+  函数名称：CheckOnlineHistory
+  功    能：从真实开场抽牌、付血和消耗事件验证两席位的计数互不污染。
+  说    明：访客重发同一出牌命令只应结算一次；使用正式角色及固定测试牌组。
+ **************************************************************************/
+void CheckOnlineHistory() {
+  constexpr auto murder = content::CardId(content::CardPool::Silent, 303);
+  constexpr auto offering = content::CardId(content::CardPool::Ironclad, 313);
+  constexpr auto spite = content::CardId(content::CardPool::Ironclad, 210);
+  constexpr auto eye = content::CardId(content::CardPool::Ironclad, 220);
+  auto hunter = std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kSilentCharacter));
+  auto warrior = std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kIroncladCharacter));
+  hunter.permanentDeck.assign(7, {murder, true});
+  warrior.permanentDeck = {{offering, false}, {spite, true}, {eye, false}};
+  OnlinePair pair(content::BattleContent(), {warrior, hunter});
+  const auto start = pair.Start(content::DragonDefinition(2)->id);
+  const auto target = start.enemies.front().combatant.id;
+  const auto hp = start.enemies.front().combatant.hp;
+  pair.Play(kHost, offering, false);
+  pair.Play(kHost, eye, false);
+  const auto before = pair.Play(kHost, spite, true);
+  Require(before.enemies.front().combatant.hp == hp - 15 &&
+              FindPlayer(before, kHost).combatant.block == 16 &&
+              FindPlayer(before, kGuest).hand.size() == 7, "Host round histories incorrect");
+  pair.Submit(kGuest, battle::PlayCardCommand{FindCard(before, kGuest, murder).id, {target}},
+              battle::CommandState::Resolved, true);
+  const auto after = pair.Snapshot();
+  Require(after.enemies.front().combatant.hp == hp - 15 - 8 &&
+              FindPlayer(after, kGuest).energy == 1 && FindPlayer(after, kGuest).piles.discard == 1 &&
+              pair.CountHostEvents<battle::DamageAppliedEvent>() == 1,
+          "Guest draw history, cost or duplicate command handling incorrect");
+  std::cout << "[PASS] TCP v5: per-seat draw, HP loss and exhaust histories, guest replay\n";
+}
+
+/***************************************************************************
+  函数名称：CheckOnlineDragon
+  功    能：以正式卡牌在同场打穿双人巨龙两条生命；转阶段的访客命令重发一次。
+  说    明：仅此场使用定制永久牌组。七张绊倒叠 14 易伤，三张熔融之拳翻至
+            112，欺凌+ 单次造成 510 伤害；不替换敌人、策略或伤害数值。
+ **************************************************************************/
+void CheckOnlineDragon() {
+  constexpr auto trip = content::CardId(content::CardPool::Colorless, 28);
+  constexpr auto fist = content::CardId(content::CardPool::Ironclad, 107);
+  constexpr auto bully = content::CardId(content::CardPool::Ironclad, 203);
+  const auto* dragon = content::DragonDefinition(2);
+  Require(dragon && dragon->maxHp == 500 && dragon->secondPhaseHp == 500, "Wrong duo dragon definition");
+  auto hunter = std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kSilentCharacter));
+  auto warrior = std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kIroncladCharacter));
+  hunter.permanentDeck.assign(7, {trip, false});
+  warrior.permanentDeck = {{fist, true}, {fist, true}, {fist, true}, {bully, true}, {bully, true}};
+  OnlinePair pair(content::BattleContent(), {hunter, warrior});
+  const auto start = pair.Start(dragon->id);
+  const auto& first = start.enemies.front();
+  Require(first.phase == 1 && first.combatant.hp == 500 && first.combatant.maxHp == 500 &&
+              first.intent->moveId == static_cast<std::uint32_t>(content::DragonMove::G1),
+          "Missing dragon first life or opening intent");
+  for (int i = 0; i < 7; ++i) pair.Play(kHost, trip, true);
+  for (int i = 0; i < 3; ++i) pair.Play(kGuest, fist, true);
+  const auto before = pair.Snapshot();
+  Require(before.enemies.front().combatant.hp == 437, "Wrong pre-transition damage");
+  pair.Submit(kGuest, battle::PlayCardCommand{FindCard(before, kGuest, bully).id, {first.combatant.id}},
+              battle::CommandState::Resolved, true);
+  const auto second = pair.Snapshot();
+  const auto& enemy = second.enemies.front();
+  Require(second.stamp.battle == start.stamp.battle && second.stamp.round == start.stamp.round &&
+              !second.outcome && second.phase == battle::BattlePhase::PlayerAction &&
+              enemy.phase == 2 && enemy.combatant.id == first.combatant.id &&
+              enemy.combatant.hp == 500 && enemy.combatant.maxHp == 500 && enemy.intent &&
+              enemy.intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W1) &&
+              pair.CountHostEvents<battle::EnemyPhaseChangedEvent>() == 1 &&
+              pair.CountHostEvents<battle::EnemyDiedEvent>() == 0 &&
+              pair.CountHostEvents<battle::BattleEndedEvent>() == 0,
+          "Dragon phase change restarted battle, carried over damage or ended battle early");
+  for (const auto& event : pair.Events()) {
+    if (const auto* phase = std::get_if<battle::EnemyPhaseChangedEvent>(&event.data)) {
+      Require(phase->enemy == enemy.combatant.id && phase->phase == 2 &&
+                  phase->hp == 500 && phase->maxHp == 500, "Wrong v5 phase event payload");
+    }
+  }
+  pair.Send(kHost, battle::EndTurnCommand{});
+  const auto next = pair.Send(kGuest, battle::EndTurnCommand{});
+  Require(next.stamp.round == 2 && next.enemies.front().intent &&
+              next.enemies.front().intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W2) &&
+              FindPlayer(next, kHost).combatant.hp == 30 && FindPlayer(next, kGuest).combatant.hp == 40 &&
+              pair.CountHostEvents<battle::DamageAppliedEvent>() == 2,
+          "W1 did not hit each seat once before advancing to W2");
+  // 一轮后剩 111 易伤，战士已虚弱；两张欺凌+ 各打 379，第一张不应致死。
+  const auto hit = pair.Play(kGuest, bully, true);
+  Require(!hit.outcome && hit.enemies.front().combatant.hp == 121, "Wrong phase-two damage");
+  const auto end = pair.Play(kGuest, bully, true);
+  Require(end.outcome == battle::BattleOutcome::Victory && end.enemies.front().phase == 2 &&
+              end.enemies.front().combatant.id == first.combatant.id && end.enemies.front().combatant.hp == 0 &&
+              pair.CountHostEvents<battle::EnemyPhaseChangedEvent>() == 0 &&
+              pair.CountHostEvents<battle::EnemyDiedEvent>() == 1 &&
+              pair.CountHostEvents<battle::BattleEndedEvent>() == 1,
+          "Second dragon life must finish exactly once");
+  std::cout << "[PASS] TCP v5: official duo dragon 500 + 500, same entity, replay and victory\n";
+}
+
 }  // namespace
 
 /***************************************************************************
@@ -627,5 +837,11 @@ int main() {
   catch (const std::exception& e) { std::cerr << "[FAIL] local: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineRealCards(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP: " << e.what() << '\n'; ok = false; }
+  try { CheckOnlineStarters(); }
+  catch (const std::exception& e) { std::cerr << "[FAIL] TCP starters: " << e.what() << '\n'; ok = false; }
+  try { CheckOnlineHistory(); }
+  catch (const std::exception& e) { std::cerr << "[FAIL] TCP history: " << e.what() << '\n'; ok = false; }
+  try { CheckOnlineDragon(); }
+  catch (const std::exception& e) { std::cerr << "[FAIL] TCP dragon: " << e.what() << '\n'; ok = false; }
   return ok ? 0 : 1;
 }

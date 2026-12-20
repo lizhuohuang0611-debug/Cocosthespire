@@ -61,7 +61,9 @@ void Silent(Pool cards) {
   cards.Add(205, "飞镖", Attack, Uncommon,
             Enemy(1, {Dynamic(Rule::HitsPerSkill, {5})}),
             Enemy(1, {Dynamic(Rule::HitsPerSkill, {7})}));
-  cards.Pending(206, "铭记死亡", Attack, Uncommon, 1, 1);
+  cards.Add(206, "铭记死亡", Attack, Uncommon,
+            Enemy(1, {Dynamic(Rule::RoundDiscardDamage, {9, 4})}),
+            Enemy(1, {Dynamic(Rule::RoundDiscardDamage, {11, 5})}));
   cards.Pending(207, "精密瞄准", Attack, Uncommon, 3, 3);
   cards.Pending(208, "猛扑", Attack, Uncommon, 2, 2);
   cards.Add(209, "精确切击", Attack, Uncommon,
@@ -111,7 +113,9 @@ void Silent(Pool cards) {
 
   cards.Pending(301, "刺杀", Attack, Rare, 0, 0);
   cards.Pending(302, "华丽收场", Attack, Rare, 0, 0);
-  cards.Pending(303, "谋杀", Attack, Rare, 3, 2);
+  cards.Add(303, "谋杀", Attack, Rare,
+            Enemy(3, {Dynamic(Rule::BattleDrawDamage)}),
+            Enemy(2, {Dynamic(Rule::BattleDrawDamage)}));
   cards.Pending(304, "狩猎", Attack, Rare, 1, 1);
   cards.Add(305, "肾上腺素", Skill, Rare,
             Exhaust(Self(0, {Energy(1), Draw(2)})), Exhaust(Self(0, {Energy(2), Draw(2)})));
