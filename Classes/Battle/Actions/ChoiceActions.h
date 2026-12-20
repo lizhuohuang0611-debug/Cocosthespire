@@ -24,7 +24,10 @@ class RequestChoiceAction final : public GameAction {
   返 回 值：无。
   说    明：不提前生成候选。
  ***************************************************************************/
-  RequestChoiceAction(EntityId actor, TargetRule rule, CardZone destination);
+  RequestChoiceAction(EntityId actor, TargetRule rule,
+                      std::optional<CardZone> destination,
+                      std::optional<std::vector<CardDefinitionId>> allowed_definitions =
+                          std::nullopt);
   /***************************************************************************
   函数名称：advance
   功    能：建立等待或消费可信恢复输入。
@@ -36,7 +39,8 @@ class RequestChoiceAction final : public GameAction {
  private:
   EntityId actor_;
   TargetRule rule_;
-  CardZone destination_;
+  std::optional<CardZone> destination_;
+  std::optional<std::vector<CardDefinitionId>> allowed_definitions_;
   bool requested_ = false;
   PlayerId owner_{};
 };

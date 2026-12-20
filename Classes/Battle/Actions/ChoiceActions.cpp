@@ -71,9 +71,11 @@ class MoveChosenCardsAction final : public GameAction {
   返 回 值：无。
   说    明：候选到执行时才生成。
  ***************************************************************************/
-RequestChoiceAction::RequestChoiceAction(EntityId actor, TargetRule rule,
-                                         CardZone destination)
-    : actor_(actor), rule_(rule), destination_(destination) {}
+RequestChoiceAction::RequestChoiceAction(
+    EntityId actor, TargetRule rule, std::optional<CardZone> destination,
+    std::optional<std::vector<CardDefinitionId>> allowed_definitions)
+    : actor_(actor), rule_(rule), destination_(destination),
+      allowed_definitions_(std::move(allowed_definitions)) {}
 
 /***************************************************************************
   函数名称：RequestChoiceAction::advance
@@ -111,7 +113,7 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
       rule_.maxCount = static_cast<std::uint8_t>(std::min<std::size_t>(rule_.maxCount, space));
     }
     requested_ = true;
-    return WaitForChoice{owner_, rule_};
+    return WaitForChoice{owner_, rule_, allowed_definitions_};
   }
   if (std::holds_alternative<ChoiceSkipped>(input)) return StepCompleted{};
   const auto* selection = std::get_if<ChoiceSelection>(&input);
@@ -123,8 +125,21 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
     return ActionFault{ActionFaultCode::InvalidContinuation};
   }
   if (!selection->values.empty()) {
-    context.scheduleFollowUp(std::make_unique<MoveChosenCardsAction>(
-        *selection, destination_));
+    if (destination_) {
+      context.scheduleFollowUp(std::make_unique<MoveChosenCardsAction>(
+          *selection, *destination_));
+    } else {
+      auto* owner = state.findPlayer(owner_);
+      const auto source = ChoiceSourceZone(rule_.domain);
+      if (!owner || !source) return ActionFault{ActionFaultCode::StateInvariant};
+      CardSelectionRecord record{*source, std::nullopt, {}};
+      for (const auto& value : selection->values) {
+        const auto* id = std::get_if<CardInstanceId>(&value);
+        if (!id) return ActionFault{ActionFaultCode::InvalidContinuation};
+        record.cards.push_back(*id);
+      }
+      owner->lastSelection = std::move(record);
+    }
   }
   return StepCompleted{};
 }

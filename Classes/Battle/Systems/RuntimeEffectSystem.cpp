@@ -256,6 +256,48 @@ class CustomRuleAction final : public GameAction {
   std::optional<HookPoint> hook_;
 };
 
+/***************************************************************************
+  类型名称：AutomaticCardSelectionAction
+  功    能：在真实执行时调用房主自动选择规则。
+  说    明：不读取 UI 或网络，不打开选择会话。
+ ***************************************************************************/
+class AutomaticCardSelectionAction final : public GameAction {
+ public:
+  /***************************************************************************
+    函数名称：AutomaticCardSelectionAction
+    功    能：保存可信规格和施放者。
+    输入参数：actor、spec。
+    返 回 值：无。
+    说    明：不提前取候选。
+   ***************************************************************************/
+  AutomaticCardSelectionAction(EntityId actor, AutomaticCardSelectionSpec spec)
+      : actor_(actor), spec_(std::move(spec)) {}
+
+  /***************************************************************************
+    函数名称：advance
+    功    能：完成一次实际自动选择及可选移牌。
+    输入参数：context、恢复输入（不使用）。
+    返 回 值：完成、取消或内部故障。
+    说    明：终局不追加效果；只操作施放者自己的牌区。
+   ***************************************************************************/
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    auto& state = context.state();
+    if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
+    for (const auto& player : state.players) {
+      if (player.entity != actor_) continue;
+      if (!player.isAlive()) return StepCompleted{};
+      return ApplyAutomaticCardSelection(state, player.player, spec_) ==
+                     ChoiceMoveResult::Moved
+                 ? StepResult{StepCompleted{}}
+                 : StepResult{ActionFault{ActionFaultCode::StateInvariant}};
+    }
+    return ActionFault{ActionFaultCode::StateInvariant};
+  }
+ private:
+  EntityId actor_;
+  AutomaticCardSelectionSpec spec_;
+};
+
 }  // namespace
 
 /***************************************************************************
@@ -284,15 +326,28 @@ EffectResolution RuntimeEffectSystem::Resolve(
         const auto* next = std::get_if<PrimitiveEffectSpec>(&effects[i + 1]);
         const auto* move = next ? std::get_if<MoveChosenCardsSpec>(&next->effect) : nullptr;
         if (!move || next->targets != TargetBinding::ChoiceTargets ||
-            (move->destination != CardZone::Discard &&
-             move->destination != CardZone::Exhaust &&
-             move->destination != CardZone::Draw && move->destination != CardZone::Hand) ||
-            ChoiceSourceZone(request->rule.domain) == move->destination) {
+            (!move->selectOnly &&
+             ((move->destination != CardZone::Discard &&
+               move->destination != CardZone::Exhaust &&
+               move->destination != CardZone::Draw && move->destination != CardZone::Hand) ||
+              ChoiceSourceZone(request->rule.domain) == move->destination))) {
           return ActionFault{ActionFaultCode::InvalidEffect};
         }
         actions.push_back(std::make_unique<RequestChoiceAction>(
-            actor, request->rule, move->destination));
+            actor, request->rule,
+            move->selectOnly ? std::nullopt : std::optional<CardZone>(move->destination),
+            request->allowedDefinitions));
         ++i;
+        continue;
+      }
+      if (const auto* automatic = std::get_if<AutomaticCardSelectionSpec>(
+              &primitive->effect)) {
+        if (hook || primitive->targets != TargetBinding::Actor ||
+            !ValidAutomaticCardSelection(*automatic)) {
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        }
+        actions.push_back(std::make_unique<AutomaticCardSelectionAction>(
+            actor, *automatic));
         continue;
       }
       // 常规补牌数量只允许在指定轮初钩子修正；不允许卡牌直接修改。
