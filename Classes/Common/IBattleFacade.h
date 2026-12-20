@@ -2,6 +2,7 @@
 #ifndef COCOSTHESPIRE_FRAMEWORK_I_BATTLE_FACADE_H_
 #define COCOSTHESPIRE_FRAMEWORK_I_BATTLE_FACADE_H_
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -64,6 +65,12 @@ public:
     virtual std::vector<BattleEvent> ConsumeEvents() = 0;
 
     virtual bool IsOver() const = 0;
+
+    virtual void Poll() {}
+    virtual std::uint64_t Revision() const
+    {
+        return 0;
+    }
 };
 
 }  // namespace cocosthespire

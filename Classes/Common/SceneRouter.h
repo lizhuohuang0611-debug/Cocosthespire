@@ -18,6 +18,7 @@ public:
     static void GoToReward();
     static void GoToResult(bool victory);
     static void GoToOnline();
+    static void GoToOnlineBattle();
 
 private:
     static void Replace(cocos2d::Scene* scene, float fade_seconds = 0.3f);

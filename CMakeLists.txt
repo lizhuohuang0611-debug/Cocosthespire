@@ -68,6 +68,8 @@ add_executable(CocosTheSpire WIN32
     Classes/Common/GameTypes.h
     Classes/Common/IBattleFacade.h
     Classes/Common/IBattleViewClient.h
+    Classes/Common/OnlineGame.cpp
+    Classes/Common/OnlineGame.h
     Classes/Common/RelicInfo.h
     Classes/Common/SceneRouter.cpp
     Classes/Common/SceneRouter.h
@@ -76,6 +78,8 @@ add_executable(CocosTheSpire WIN32
     Classes/Integration/AdventureBattleView.h
     Classes/Integration/LocalBattleView.cpp
     Classes/Integration/LocalBattleView.h
+    Classes/Integration/OnlineBattleView.cpp
+    Classes/Integration/OnlineBattleView.h
     Classes/Integration/TestContent.h
     Classes/Mock/MockBattleClient.cpp
     Classes/Mock/MockBattleClient.h
