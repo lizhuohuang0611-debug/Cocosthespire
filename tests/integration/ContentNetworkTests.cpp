@@ -853,6 +853,40 @@ void CheckOnlineStarters() {
 }
 
 /***************************************************************************
+  函数名称：CheckOnlineHistory
+  功    能：从真实开场抽牌、付血和消耗事件验证两席位的计数互不污染。
+  说    明：访客重发同一出牌命令只应结算一次；使用正式角色及固定测试牌组。
+ **************************************************************************/
+void CheckOnlineHistory() {
+  constexpr auto murder = content::CardId(content::CardPool::Silent, 303);
+  constexpr auto offering = content::CardId(content::CardPool::Ironclad, 313);
+  constexpr auto spite = content::CardId(content::CardPool::Ironclad, 210);
+  constexpr auto eye = content::CardId(content::CardPool::Ironclad, 220);
+  auto hunter = std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kSilentCharacter));
+  auto warrior = std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kIroncladCharacter));
+  hunter.permanentDeck.assign(7, {murder, true});
+  warrior.permanentDeck = {{offering, false}, {spite, true}, {eye, false}};
+  OnlinePair pair(content::BattleContent(), {warrior, hunter});
+  const auto start = pair.Start(content::DragonDefinition(2)->id);
+  const auto target = start.enemies.front().combatant.id;
+  const auto hp = start.enemies.front().combatant.hp;
+  pair.Play(kHost, offering, false);
+  pair.Play(kHost, eye, false);
+  const auto before = pair.Play(kHost, spite, true);
+  Require(before.enemies.front().combatant.hp == hp - 15 &&
+              FindPlayer(before, kHost).combatant.block == 16 &&
+              FindPlayer(before, kGuest).hand.size() == 7, "Host round histories incorrect");
+  pair.Submit(kGuest, battle::PlayCardCommand{FindCard(before, kGuest, murder).id, {target}},
+              battle::CommandState::Resolved, true);
+  const auto after = pair.Snapshot();
+  Require(after.enemies.front().combatant.hp == hp - 15 - 8 &&
+              FindPlayer(after, kGuest).energy == 1 && FindPlayer(after, kGuest).piles.discard == 1 &&
+              pair.CountHostEvents<battle::DamageAppliedEvent>() == 1,
+          "Guest draw history, cost or duplicate command handling incorrect");
+  std::cout << "[PASS] TCP v5: per-seat draw, HP loss and exhaust histories, guest replay\n";
+}
+
+/***************************************************************************
   函数名称：CheckOnlineDragon
   功    能：以正式卡牌在同场打穿双人巨龙两条生命；转阶段的访客命令重发一次。
   说    明：仅此场使用定制永久牌组。七张绊倒叠 14 易伤，三张熔融之拳翻至
@@ -938,6 +972,8 @@ int main() {
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineStarters(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP starters: " << e.what() << '\n'; ok = false; }
+  try { CheckOnlineHistory(); }
+  catch (const std::exception& e) { std::cerr << "[FAIL] TCP history: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineDragon(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP dragon: " << e.what() << '\n'; ok = false; }
   return ok ? 0 : 1;

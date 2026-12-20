@@ -39,7 +39,9 @@ void Ironclad(Pool cards) {
   cards.Add(107, "熔融之拳", Attack, Common,
             Exhaust(Enemy(1, {Hit(10), Dynamic(Rule::DoubleVulnerable)})),
             Exhaust(Enemy(1, {Hit(14), Dynamic(Rule::DoubleVulnerable)})));
-  cards.Pending(108, "完美打击", Attack, Common, 2, 2);
+  cards.Add(108, "完美打击", Attack, Common,
+            Enemy(2, {Dynamic(Rule::StrikeDamage, {6, 2})}),
+            Enemy(2, {Dynamic(Rule::StrikeDamage, {6, 3})}));
   cards.Add(109, "剑柄打击", Attack, Common,
             Enemy(1, {Hit(9), Draw(1)}), Enemy(1, {Hit(10), Draw(2)}));
   cards.Add(110, "预备打击", Attack, Common,
@@ -86,7 +88,9 @@ void Ironclad(Pool cards) {
   cards.Pending(207, "彼岸咆哮", Attack, Uncommon, 3, 3);
   cards.Add(208, "劫掠", Attack, Uncommon, Plunder(6), Plunder(9));
   cards.Pending(209, "暴走", Attack, Uncommon, 1, 1);
-  cards.Pending(210, "怨恨", Attack, Uncommon, 0, 0);
+  cards.Add(210, "怨恨", Attack, Uncommon,
+            Enemy(0, {Hit(5), Dynamic(Rule::ExtraHitsAfterHpLoss, {5, 1})}),
+            Enemy(0, {Hit(5), Dynamic(Rule::ExtraHitsAfterHpLoss, {5, 2})}));
   cards.Pending(211, "踩踏", Attack, Uncommon, 3, 3);
   cards.Pending(212, "无情猛攻", Attack, Uncommon, 2, 2);
   cards.Add(213, "上勾拳", Attack, Uncommon,
@@ -101,7 +105,9 @@ void Ironclad(Pool cards) {
             Self(1, {ChooseHand(), ExhaustChosen(), Draw(3)}));
   cards.Pending(218, "巨像", Skill, Uncommon, 1, 1);
   cards.Pending(219, "战鼓", Skill, Uncommon, 1, 1);
-  cards.Pending(220, "邪眼", Skill, Uncommon, 1, 1);
+  cards.Add(220, "邪眼", Skill, Uncommon,
+            Self(1, {Block(8), Dynamic(Rule::BlockAfterExhaust, {8})}),
+            Self(1, {Block(11), Dynamic(Rule::BlockAfterExhaust, {11})}));
   cards.Add(221, "跃跃欲试", Skill, Uncommon,
             Self(3, {Dynamic(Rule::StrengthBlock, {15, 5})}),
             Self(3, {Dynamic(Rule::StrengthBlock, {16, 8})}));
