@@ -231,6 +231,7 @@ struct CardForm {
   bool retain = false;
   std::vector<EffectSpec> effects;
   PlayCondition playCondition = PlayCondition::None;
+  bool innate = false;  // 固有：只影响本场初始抽牌堆的顺序。
 };
 
 /***************************************************************************

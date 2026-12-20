@@ -24,6 +24,37 @@
 namespace cts::battle {
 namespace {
 /***************************************************************************
+  函数名称：PrioritizeOpeningCards
+  功    能：把每个席位的固有实例稳定移到初始抽牌堆顶。
+  输入参数：state：已初始洗牌的战斗；config：已校验的内容定义。
+  返 回 值：无。
+  说    明：back() 为堆顶；组内保留原洗牌顺序，不消耗额外 RNG，
+    不创建抽牌事件或改变补牌次数。只由正式开场入口调用一次。
+ ***************************************************************************/
+void PrioritizeOpeningCards(BattleState& state, const TurnConfig& config) {
+  std::vector<CardInstanceId> innate_ids;
+  for (const auto& instance : state.cardInstances) {
+    const auto definition = std::find_if(config.cards.begin(), config.cards.end(),
+        [&](const auto& card) { return card.id == instance.definition; });
+    // ContentAssembly 已验证定义存在且升级形态可用。
+    if (definition == config.cards.end() ||
+        (instance.upgraded && !definition->upgraded)) {
+      throw std::logic_error("Invalid opening card definition");
+    }
+    const auto& form = instance.upgraded ? *definition->upgraded : definition->base;
+    if (form.innate) innate_ids.push_back(instance.id);
+  }
+  if (innate_ids.empty()) return;
+  std::sort(innate_ids.begin(), innate_ids.end());
+  for (auto& player : state.players) {
+    auto& draw = player.piles.draw;
+    std::stable_partition(draw.begin(), draw.end(), [&](CardInstanceId id) {
+      return !std::binary_search(innate_ids.begin(), innate_ids.end(), id);
+    });
+  }
+}
+
+/***************************************************************************
   函数名称：SameCommand
   功    能：逐字段比较命令载荷，不以哈希碰撞代替相等。
   输入参数：a、b：两条命令。
@@ -525,6 +556,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
     }
     config = ContentAssembly::Build(initial, content_, seats, enemies, setup.seed);
     if (!config) return {SetupError::InvalidContent, {}};
+    PrioritizeOpeningCards(initial, *config);
   } catch (const std::exception&) {
     return {SetupError::InvalidContent, {}};
   }
