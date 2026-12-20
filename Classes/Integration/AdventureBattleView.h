@@ -26,7 +26,6 @@ public:
     const CardData* FindCard(battle::CardDefinitionId definition) const override;
     const CardData* FindCardForm(battle::CardDefinitionId definition, bool upgraded) const override;
     std::string EnemyName(battle::EntityId entity) const override;
-    std::vector<battle::CardView> PileCards(battle::CardZone zone) const override;
 
 private:
     void BuildEnemyNames(const std::vector<std::string>& names);

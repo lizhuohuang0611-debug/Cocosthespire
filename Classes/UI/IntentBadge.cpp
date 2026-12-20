@@ -73,14 +73,6 @@ void IntentBadge::SetIntent(const IntentView& intent)
             text += "x" + std::to_string(intent.hits);
         }
     }
-    else if (!intent.text.empty())
-    {
-        text += " " + intent.text;
-        if (intent.value > 1)
-        {
-            text += " " + std::to_string(intent.value);
-        }
-    }
     label_->setString(text);
     theme::SetLabelColor(label_, theme::kText);
 

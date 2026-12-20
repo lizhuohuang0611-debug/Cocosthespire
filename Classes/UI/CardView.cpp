@@ -7,46 +7,6 @@
 USING_NS_CC;
 
 namespace cocosthespire {
-namespace {
-
-Color3B RarityColor(CardRarity rarity)
-{
-    switch (rarity)
-    {
-        case CardRarity::kBasic:
-            return Color3B(170, 176, 190);
-        case CardRarity::kCommon:
-            return Color3B(235, 238, 245);
-        case CardRarity::kUncommon:
-            return Color3B(86, 160, 242);
-        case CardRarity::kRare:
-            return Color3B(242, 193, 78);
-    }
-    return Color3B(170, 176, 190);
-}
-
-const char* RarityName(CardRarity rarity)
-{
-    switch (rarity)
-    {
-        case CardRarity::kBasic:
-            return "基础";
-        case CardRarity::kCommon:
-            return "普通";
-        case CardRarity::kUncommon:
-            return "罕见";
-        case CardRarity::kRare:
-            return "稀有";
-    }
-    return "普通";
-}
-
-std::string TypeAndRarity(const CardViewData& data)
-{
-    return std::string(ToDisplayName(data.type)) + " · " + RarityName(data.rarity);
-}
-
-} // namespace
 
 CardView* CardView::Create(const CardViewData& data)
 {
@@ -86,7 +46,7 @@ bool CardView::Init(const CardViewData& data)
     cost_label_->setPosition(-58, 78);
     addChild(cost_label_, 4);
 
-    type_label_ = theme::MakeLabel(TypeAndRarity(data), 12.0f, theme::kTextDim);
+    type_label_ = theme::MakeLabel(ToDisplayName(data.type), 12.0f, theme::kTextDim);
     type_label_->setPosition(0, -90);
     addChild(type_label_, 2);
 
@@ -109,7 +69,7 @@ void CardView::SetData(const CardViewData& data)
     data_ = data;
     name_label_->setString(data.name);
     cost_label_->setString(std::to_string(data.cost));
-    type_label_->setString(TypeAndRarity(data));
+    type_label_->setString(ToDisplayName(data.type));
     description_label_->setString(data.description);
     Redraw();
 }
@@ -124,10 +84,10 @@ void CardView::Redraw()
     const Color3B light = theme::LerpColor(base, Color3B(255, 255, 255), 0.08f);
     const Rect rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight);
 
-    Color4F border = theme::ToColor4F(RarityColor(data_.rarity));
+    Color4F border = theme::ToColor4F(Color3B(74, 82, 104));
     if (data_.upgraded)
     {
-        border = theme::ToColor4F(theme::LerpColor(RarityColor(data_.rarity), theme::kGold, 0.45f));
+        border = theme::ToColor4F(theme::kGold);
     }
     if (dimmed_ || !data_.playable)
     {
@@ -137,13 +97,6 @@ void CardView::Redraw()
     theme::FillRoundRect(body_, rect, 10.0f, border);
     Rect inner(rect.origin.x + 2, rect.origin.y + 2, rect.size.width - 4, rect.size.height - 4);
     theme::FillRoundRect(body_, inner, 8.0f, theme::ToColor4F(dark));
-    if (data_.upgraded && !dimmed_ && data_.playable)
-    {
-        Rect upgraded(rect.origin.x + 5, rect.origin.y + 5, rect.size.width - 10,
-                      rect.size.height - 10);
-        theme::StrokeRoundRect(body_, upgraded, 7.0f, theme::ToColor4F(theme::kGold, 0.85f),
-                               1.5f);
-    }
 
     Rect header(rect.origin.x + 2, 44.0f, rect.size.width - 4, 58.0f);
     theme::FillRoundRect(body_, header, 8.0f, theme::ToColor4F(light, 0.85f));

@@ -86,8 +86,6 @@ class AdventureResources {
 
  private:
   friend class AdventureRun;
-  friend struct SaveLoadAccess;
-  AdventureResources() = default;
   using RoomKey = std::pair<int, MapNodeId>;
   using OfferKey = std::pair<battle::PlayerId, std::size_t>;
   EventPlayer* Find(battle::PlayerId player);

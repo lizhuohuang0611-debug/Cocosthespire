@@ -81,7 +81,6 @@ class EventRun {
                                     const EventRelicTargets& tradeIns = {});
 
  private:
-  friend struct SaveLoadAccess;
   static std::optional<EventResult> ResolveEventEffects(const EventRoom& room,
       const std::vector<EventPlayer>& players, const EventTargets& targets,
       const EventRelicTargets& tradeIns, map_detail::Random& random);

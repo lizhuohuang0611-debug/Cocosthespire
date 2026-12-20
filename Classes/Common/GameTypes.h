@@ -75,12 +75,6 @@ enum class IntentKind
     kDebuff,
     kUnknown
 };
-enum class PileKind
-{
-    kDraw,
-    kDiscard,
-    kExhaust
-};
 
 /// 卡牌静态数据（B 的 CardLibrary 产出，界面只读）。
 struct CardData

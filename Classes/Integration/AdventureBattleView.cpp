@@ -4,7 +4,6 @@
 #include <utility>
 #include <variant>
 
-#include "Common/CardText.h"
 #include "Content/CardCatalog.h"
 
 namespace cocosthespire {
@@ -48,6 +47,69 @@ CardRarity ToCardRarity(cts::content::Rarity rarity)
             return CardRarity::kRare;
     }
     return CardRarity::kCommon;
+}
+
+std::string Describe(const PrimitiveEffect& effect)
+{
+    if (const auto* damage = std::get_if<battle::DealDamageSpec>(&effect))
+    {
+        return "造成 " + std::to_string(damage->amount) + " 点伤害";
+    }
+    if (const auto* direct = std::get_if<battle::DirectDamageSpec>(&effect))
+    {
+        return "造成 " + std::to_string(direct->amount) + " 点直接伤害";
+    }
+    if (const auto* block = std::get_if<battle::GainBlockSpec>(&effect))
+    {
+        return "获得 " + std::to_string(block->amount) + " 点格挡";
+    }
+    if (const auto* draw = std::get_if<battle::DrawCardsSpec>(&effect))
+    {
+        return "抽 " + std::to_string(draw->count) + " 张牌";
+    }
+    if (const auto* status = std::get_if<battle::ApplyStatusSpec>(&effect))
+    {
+        return "施加 " + std::to_string(status->stacks) + " 层状态";
+    }
+    if (const auto* hp = std::get_if<battle::PayHpSpec>(&effect))
+    {
+        return "失去 " + std::to_string(hp->amount) + " 点生命";
+    }
+    if (const auto* heal = std::get_if<battle::HealSpec>(&effect))
+    {
+        return "恢复 " + std::to_string(heal->amount) + " 点生命";
+    }
+    if (const auto* energy = std::get_if<battle::GainEnergySpec>(&effect))
+    {
+        return "获得 " + std::to_string(energy->amount) + " 点能量";
+    }
+    return "";
+}
+
+std::string DescribeForm(const CardForm& form)
+{
+    std::string text;
+    for (const auto& spec : form.effects)
+    {
+        if (const auto* primitive = std::get_if<PrimitiveEffectSpec>(&spec))
+        {
+            const std::string part = Describe(primitive->effect);
+            if (part.empty())
+            {
+                continue;
+            }
+            if (!text.empty())
+            {
+                text += "；";
+            }
+            text += part;
+        }
+    }
+    if (text.empty())
+    {
+        text = "（效果见正式卡牌数据）";
+    }
+    return text;
 }
 
 int DamageOf(const CardForm& form)
@@ -158,7 +220,7 @@ const CardData* AdventureBattleView::BuildCard(battle::CardDefinitionId definiti
         data.cost = form.energyCost;
         data.damage = DamageOf(form);
         data.target = TargetOf(form);
-        data.description = DescribeCard(*info, upgraded);
+        data.description = DescribeForm(form);
         data.exhaust = form.exhaustOnPlay;
     }
     else
@@ -193,11 +255,6 @@ std::string AdventureBattleView::EnemyName(battle::EntityId entity) const
 {
     const auto it = enemy_names_.find(static_cast<std::uint64_t>(entity));
     return it == enemy_names_.end() ? "敌人" : it->second;
-}
-
-std::vector<battle::CardView> AdventureBattleView::PileCards(battle::CardZone zone) const
-{
-    return client_.pileCards(zone);
 }
 
 } // namespace cocosthespire
