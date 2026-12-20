@@ -1,11 +1,8 @@
 #include "Common/Constants.h"
 
 #include <algorithm>
-#include <chrono>
-#include <cstdint>
 #include <memory>
 #include <optional>
-#include <random>
 #include <string>
 #include <vector>
 
@@ -26,16 +23,7 @@ namespace {
 
 constexpr float kPanelWidth = 380.0f;
 constexpr float kPanelHeight = 460.0f;
-
-unsigned MakeRunSeed()
-{
-    std::random_device device;
-    const std::uint64_t now = static_cast<std::uint64_t>(
-        std::chrono::high_resolution_clock::now().time_since_epoch().count());
-    const std::uint64_t mixed = now ^ (static_cast<std::uint64_t>(device()) << 32) ^
-                                (static_cast<std::uint64_t>(device()) << 1);
-    return static_cast<unsigned>(mixed);
-}
+constexpr unsigned kRunSeed = 20261206u;
 
 CardViewData ToCardViewData(const CardData& card)
 {
@@ -276,8 +264,7 @@ private:
             return;
         }
         selected_character_ = panels_[selected_]->data();
-        run_seed_ = MakeRunSeed();
-        random_ = std::make_unique<UiRandom>(run_seed_);
+        random_ = std::make_unique<UiRandom>(kRunSeed);
         const auto* hero = cts::content::FindCharacterInfo(
             static_cast<cts::battle::CharacterDefinitionId>(selected_character_.definition_id));
         if (hero == nullptr)
@@ -289,7 +276,7 @@ private:
         if (!ancient_offer_)
         {
             // 先古抽取失败不阻断开局：由 B 的默认开局资源直接开始。
-            GameSession::Get().StartNewRun(selected_character_, run_seed_, std::nullopt);
+            GameSession::Get().StartNewRun(selected_character_, kRunSeed, std::nullopt);
             if (GameSession::Get().HasRun())
             {
                 SceneRouter::GoToMap();
@@ -681,11 +668,11 @@ private:
             ShowAncientModal();
             return;
         }
-        GameSession::Get().StartNewRun(selected_character_, run_seed_, std::move(*result));
+        GameSession::Get().StartNewRun(selected_character_, kRunSeed, std::move(*result));
         if (!GameSession::Get().HasRun())
         {
             // 先古组合若因资源越界被正式规则拒绝，退回该角色的默认正式开局。
-            GameSession::Get().StartNewRun(selected_character_, run_seed_, std::nullopt);
+            GameSession::Get().StartNewRun(selected_character_, kRunSeed, std::nullopt);
         }
         if (GameSession::Get().HasRun())
         {
@@ -701,7 +688,6 @@ private:
     FlatButton* start_button_ = nullptr;
     size_t selected_ = 999;
     CharacterData selected_character_;
-    unsigned run_seed_ = 0;
     std::unique_ptr<UiRandom> random_;
     std::optional<cts::content::AncientOffer> ancient_offer_;
     Node* ancient_modal_ = nullptr;

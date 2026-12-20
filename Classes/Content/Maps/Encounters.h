@@ -10,8 +10,6 @@
 
 namespace cts::content {
 
-struct SaveLoadAccess;
-
 enum class EncounterPool { Weak, Strong, Elite };
 
 struct EncounterGroup {
@@ -38,13 +36,11 @@ class EncounterPools {
 
  private:
   friend class StageEncounters;
-  friend struct SaveLoadAccess;
   static constexpr int kInitialQuestionChance = 20;
   void IncreaseQuestionChance();
   void ResetQuestionChance() { questionBattleChance_ = kInitialQuestionChance; }
 
   struct Pool {
-    friend struct SaveLoadAccess;
     int remaining;
     std::array<int, 4> groups{1, 2, 3, 4};
     int Draw(map_detail::Random& random);
@@ -76,7 +72,6 @@ class StageEncounters {
   }
 
  private:
-  friend struct SaveLoadAccess;
   StageMap map_;
   EncounterPools pools_;
   std::vector<std::optional<RoomResult>> rooms_;

@@ -24,7 +24,6 @@ public:
     PlayResult ChooseCards(const std::vector<int>& card_instance_ids) override;
     PlayResult ChooseTargets(const std::vector<int>& entity_ids) override;
     std::vector<BattleEvent> ConsumeEvents() override;
-    std::vector<CardViewData> GetPileCards(PileKind pile) const override;
     bool IsOver() const override;
 
 private:

@@ -63,9 +63,6 @@ public:
 
     virtual std::vector<BattleEvent> ConsumeEvents() = 0;
 
-    /// 查看隐藏牌堆内容（按定义排序，不暴露真实顺序）。
-    virtual std::vector<CardViewData> GetPileCards(PileKind pile) const = 0;
-
     virtual bool IsOver() const = 0;
 };
 
