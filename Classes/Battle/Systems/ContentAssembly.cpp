@@ -45,6 +45,11 @@ const T* Unique(const std::vector<T>& items, Key key, Key T::*member) {
   说    明：占位 ID 仅用于解析器形状检查；不创建真实状态、不执行行为。
  ***************************************************************************/
 bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
+  // 只接受核心已知的条件；不在装配时判断尚未开始的牌堆状态。
+  if (form.playCondition != PlayCondition::None &&
+      form.playCondition != PlayCondition::OwnDrawEmpty) {
+    return false;
+  }
   const auto& rule = form.playTargets;
   if (form.energyCost < 0 || rule.minCount > rule.maxCount ||
       rule.maxCount > 1) {

@@ -407,6 +407,10 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
                 case battle::CommandError::CardNotInHand:
                     result = PlayResult::Fail(PlayCardError::kCardNotInHand, "这张牌不在手牌中");
                     break;
+                case battle::CommandError::InvalidChoice:
+                    // 此分支仅处理出牌回执，不用于选择回应。
+                    result = PlayResult::Fail(PlayCardError::kConditionNotMet, "出牌条件不满足");
+                    break;
                 case battle::CommandError::WrongPhase:
                     result = PlayResult::Fail(PlayCardError::kNotPlayerTurn, "现在不是你的回合");
                     break;
