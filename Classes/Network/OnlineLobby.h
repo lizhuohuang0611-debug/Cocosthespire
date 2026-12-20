@@ -1,0 +1,94 @@
+/***************************************************************************
+  文件名称：OnlineLobby.h
+  功    能：联机大厅控制器：房主建房与 UDP 房间发布、客机发现与加入、双方准备状态。
+  调用关系：C 的联机场景持有一个 OnlineLobby；每帧调用 Poll 并读取快照刷新界面。
+  说    明：只做真实 TCP/UDP 网络与状态管理，不创建 Cocos 节点。房主未注入
+            IBattleCore 时使用拒绝开战的占位核心，大厅仍可完成加入与准备。
+ ***************************************************************************/
+
+#ifndef COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_LOBBY_H_
+#define COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_LOBBY_H_
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "Network/BattleCore.h"
+#include "Network/HostSession.h"
+#include "Network/OnlineBattleClient.h"
+#include "Network/RoomDiscovery.h"
+#include "Protocol/WireTypes.h"
+
+namespace cts::network
+{
+
+class OnlineLobby
+{
+public:
+    OnlineLobby();
+    ~OnlineLobby();
+    OnlineLobby(const OnlineLobby&) = delete;
+    OnlineLobby& operator=(const OnlineLobby&) = delete;
+
+    // ---------- 房主 ----------
+    bool StartHost(const std::string& roomName, const std::string& hostName,
+                   std::unique_ptr<IBattleCore> core = nullptr,
+                   protocol::RoomId room = 0,
+                   const RoomDiscoveryConfig& config = {});
+    bool ReadyHost(bool ready);
+    void PollHost();
+    void StopHost();
+    bool Hosting() const;
+    protocol::RoomId HostRoomId() const;
+    std::uint16_t HostTcpPort() const;
+    std::uint16_t HostDiscoveryPort() const;
+    protocol::RoomState HostRoomState() const;
+    HostSession* Host() const;
+    bool BothReady() const;
+
+    // ---------- 客机 ----------
+    bool StartDiscovery(const std::string& displayName,
+                        const RoomDiscoveryConfig& config = {});
+    void PollGuest();
+    bool RefreshRooms();
+    std::vector<DiscoveredRoom> Rooms() const;
+    bool JoinRoom(const DiscoveredRoom& room);
+    bool JoinDirect(const std::string& address, std::uint16_t port,
+                    protocol::RoomId room);
+    bool ReadyGuest(bool ready);
+    void LeaveGuest();
+    void StopDiscovery();
+    bool Discovering() const;
+    bool GuestJoined() const;
+    bool GuestConnected() const;
+    protocol::JoinRejectReason GuestRejectReason() const;
+    std::optional<protocol::RoomState> GuestRoomState() const;
+    GuestBattleClient* GuestClient() const;
+
+    // ---------- 公共 ----------
+    void Poll();
+    void CloseAll();
+    const std::string& LastError() const;
+
+private:
+    static bool ParseJoinRejected(protocol::JoinRejectReason reason, std::string& message);
+
+    std::string hostName_;
+    std::string hostRoomName_;
+    protocol::RoomId hostRoomId_ = 0;
+    std::unique_ptr<HostSession> host_;
+    std::unique_ptr<RoomDiscoveryHost> discoveryHost_;
+
+    std::string guestDisplayName_;
+    std::unique_ptr<RoomDiscoveryClient> discoveryClient_;
+    std::unique_ptr<GuestBattleClient> guest_;
+    bool guestJoinedSeen_ = false;
+
+    std::string lastError_;
+};
+
+} // namespace cts::network
+
+#endif // COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_LOBBY_H_
