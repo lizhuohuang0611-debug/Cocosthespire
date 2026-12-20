@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "Common/OnlineGame.h"
 #include "Common/SceneRouter.h"
 #include "Network/OnlineLobby.h"
 #include "Scenes/Scenes.h"
@@ -86,6 +87,11 @@ bool ParseDirectInput(const std::string& input, std::string& address, std::uint1
 class OnlineLayer : public Layer
 {
 public:
+    OnlineLayer()
+        : lobby_(OnlineGame::Get().lobby())
+    {
+    }
+
     static OnlineLayer* Create()
     {
         auto* layer = new (std::nothrow) OnlineLayer();
@@ -139,14 +145,14 @@ public:
                 return;
             }
             host_ready_ = false;
-            if (!lobby_.StartHost("联机房间", "房主"))
+            if (!lobby_.StartAdventureHost("联机房间", "房主"))
             {
                 Toast::Show(this, lobby_.LastError());
             }
             RefreshUi();
         });
         host_create_->SetAccent(true);
-        host_create_->setPosition(330.0f, 360.0f);
+        host_create_->setPosition(330.0f, 350.0f);
         addChild(host_create_);
 
         host_ready_button_ = FlatButton::Create("准备", Size(220, 50), [this]() {
@@ -161,15 +167,22 @@ public:
             }
             RefreshUi();
         });
-        host_ready_button_->setPosition(330.0f, 290.0f);
+        host_ready_button_->setPosition(330.0f, 288.0f);
         addChild(host_ready_button_);
 
-        host_stop_ = FlatButton::Create("解散房间", Size(220, 48), [this]() {
+        host_start_ = FlatButton::Create("开始冒险", Size(220, 50), [this]() {
+            OnStartAdventureClick();
+        });
+        host_start_->SetAccent(true);
+        host_start_->setPosition(330.0f, 226.0f);
+        addChild(host_start_);
+
+        host_stop_ = FlatButton::Create("解散房间", Size(220, 46), [this]() {
             lobby_.StopHost();
             host_ready_ = false;
             RefreshUi();
         });
-        host_stop_->setPosition(330.0f, 222.0f);
+        host_stop_->setPosition(330.0f, 166.0f);
         addChild(host_stop_);
 
         auto* guest_title = theme::MakeLabel("加入房间（访客）", 24.0f, theme::kGold);
@@ -254,11 +267,38 @@ public:
     {
         unschedule("online_lobby");
         unschedule("online_rooms");
-        lobby_.CloseAll();
         Layer::onExit();
     }
 
 private:
+    void OnStartAdventureClick()
+    {
+        if (!lobby_.BothReady())
+        {
+            Toast::Show(this, "需要双方都准备后才能开始冒险");
+            RefreshUi();
+            return;
+        }
+        if (!lobby_.StartAdventureBattle())
+        {
+            Toast::Show(this, lobby_.LastError());
+            RefreshUi();
+            return;
+        }
+        EnterBattleScene();
+    }
+
+    void EnterBattleScene()
+    {
+        if (entering_)
+        {
+            return;
+        }
+        entering_ = true;
+        RefreshUi();
+        scheduleOnce([](float) { SceneRouter::GoToOnlineBattle(); }, 0.0f, "online_enter_battle");
+    }
+
     void OnKeyPressed(EventKeyboard::KeyCode code)
     {
         char ch = '\0';
@@ -333,12 +373,27 @@ private:
 
     void RefreshUi()
     {
+        if (entering_)
+        {
+            return;
+        }
+        if (lobby_.Hosting() && lobby_.HostBattleStarted())
+        {
+            EnterBattleScene();
+            return;
+        }
+        if (lobby_.GuestBattleStarted())
+        {
+            EnterBattleScene();
+            return;
+        }
         std::string host_text;
         if (!lobby_.Hosting())
         {
             host_text = "尚未创建房间。\n点击“创建房间”会在局域网发布本房间，并等待一名访客加入。";
             host_create_->SetEnabled(true);
             host_ready_button_->SetEnabled(false);
+            host_start_->SetEnabled(false);
             host_stop_->SetEnabled(false);
         }
         else
@@ -356,11 +411,12 @@ private:
                         "\n房主准备：" + (host_ready_ ? "是" : "否");
             if (lobby_.BothReady())
             {
-                host_text += "\n双方已准备，等待进入冒险。";
+                host_text += "\n双方已准备，点击“开始冒险”。";
             }
             host_create_->SetEnabled(false);
             host_ready_button_->SetEnabled(true);
             host_ready_button_->SetText(host_ready_ ? "取消准备" : "准备");
+            host_start_->SetEnabled(lobby_.BothReady());
             host_stop_->SetEnabled(true);
         }
         host_status_->setString(host_text);
@@ -371,6 +427,11 @@ private:
 
     void RefreshGuestUi()
     {
+        if (lobby_.GuestBattleStarted())
+        {
+            EnterBattleScene();
+            return;
+        }
         if (lobby_.GuestJoined())
         {
             const auto state = lobby_.GuestRoomState();
@@ -391,7 +452,7 @@ private:
                                std::to_string(ready) + " 人";
             if (lobby_.BothReady())
             {
-                text += "\n双方已准备，等待房主开始冒险。";
+                text += "\n双方已准备，等待房主点击“开始冒险”。";
             }
             if (!lobby_.LastError().empty())
             {
@@ -478,9 +539,10 @@ private:
         }
     }
 
-    cts::network::OnlineLobby lobby_;
+    cts::network::OnlineLobby& lobby_;
     bool host_ready_ = false;
     bool guest_ready_ = false;
+    bool entering_ = false;
     std::string direct_text_;
     std::string room_key_;
     bool rooms_rebuild_pending_ = false;
@@ -492,6 +554,7 @@ private:
     Label* direct_input_ = nullptr;
     FlatButton* host_create_ = nullptr;
     FlatButton* host_ready_button_ = nullptr;
+    FlatButton* host_start_ = nullptr;
     FlatButton* host_stop_ = nullptr;
     FlatButton* guest_refresh_ = nullptr;
     FlatButton* guest_leave_ = nullptr;

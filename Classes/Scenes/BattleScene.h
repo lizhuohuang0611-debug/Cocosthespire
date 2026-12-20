@@ -23,8 +23,10 @@ class BattleScene : public cocos2d::Layer
 {
 public:
     static BattleScene* Create();
+    static BattleScene* CreateOnline();
     bool init() override;
     void onEnter() override;
+    void onExit() override;
 
 private:
     struct EnemyWidget
@@ -55,6 +57,8 @@ private:
 
     void OnPlayRequested(int hand_index, int target_id);
     void OnEndTurn();
+    void OnlineTick();
+    void LeaveOnlineToMainMenu();
     void ResolveEvents();
     void PlayNextEvent(float dt);
     void FinishResolution();
@@ -85,6 +89,7 @@ private:
     cocos2d::Label* draw_label_ = nullptr;
     cocos2d::Label* discard_label_ = nullptr;
     cocos2d::Label* turn_label_ = nullptr;
+    cocos2d::Label* ally_label_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
     RelicBar* relic_bar_ = nullptr;
     BattleLogView* log_view_ = nullptr;
@@ -98,6 +103,9 @@ private:
     bool resolving_ = false;
     bool battle_finished_ = false;
     bool paused_ = false;
+    bool online_ = false;
+    bool online_host_ = false;
+    std::uint64_t last_revision_ = 0;
 };
 
 }  // namespace cocosthespire

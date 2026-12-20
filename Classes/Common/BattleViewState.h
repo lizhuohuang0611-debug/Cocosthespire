@@ -30,6 +30,18 @@ struct PlayerView
     bool alive = true;
 };
 
+struct AllyView
+{
+    bool present = false;
+    std::string name = "队友";
+    int hp = 0;
+    int max_hp = 0;
+    int block = 0;
+    bool ready = false;
+    bool alive = true;
+    std::vector<StatusStack> statuses;
+};
+
 struct EnemyView
 {
     int id = 100;
@@ -47,6 +59,7 @@ struct PendingChoiceView
 {
     bool active = false;
     bool card_choice = false; // true：选牌（手牌/牌堆）；false：选目标实体
+    bool read_only = false;   // 联机中由队友做出选择时本地只读展示
     int request_id = 0;
     int min_count = 0;
     int max_count = 0;
@@ -58,6 +71,7 @@ struct PendingChoiceView
 struct BattleViewState
 {
     PlayerView player;
+    AllyView ally;
     std::vector<EnemyView> enemies;
     std::vector<CardViewData> hand;
     int draw_pile_size = 0;

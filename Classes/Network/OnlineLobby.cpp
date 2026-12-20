@@ -1,8 +1,15 @@
 #include "Network/OnlineLobby.h"
 
 #include <chrono>
+#include <exception>
+#include <optional>
 #include <utility>
+#include <vector>
 
+#include "Content/AdventureRun.h"
+#include "Content/Characters.h"
+#include "Content/Maps/StageMap.h"
+#include "Network/AdventureRunHost.h"
 #include "Network/TcpSocket.h"
 
 namespace cts::network
@@ -87,8 +94,66 @@ bool OnlineLobby::StartHost(const std::string& roomName, const std::string& host
     hostName_ = hostName;
     hostRoomName_ = roomName;
     hostRoomId_ = actualRoom;
+    hostClient_ = std::make_unique<HostBattleClient>(*host_);
     lastError_.clear();
     return true;
+}
+
+bool OnlineLobby::StartAdventureHost(const std::string& roomName, const std::string& hostName,
+                                     std::uint64_t seed, protocol::RoomId room,
+                                     const RoomDiscoveryConfig& config)
+{
+    if (host_)
+    {
+        lastError_ = "房主房间已经创建";
+        return false;
+    }
+    std::optional<cts::content::StageMap> stageMap = cts::content::GenerateStageMap(1, seed);
+    if (!stageMap.has_value())
+    {
+        lastError_ = "生成冒险地图失败";
+        return false;
+    }
+    try
+    {
+        std::vector<cts::content::AdventureSeat> seats{
+            {cts::battle::PlayerId{1}, cts::content::kIroncladCharacter},
+            {cts::battle::PlayerId{2}, cts::content::kIroncladCharacter}};
+        auto run = std::make_unique<cts::content::AdventureRun>(
+            seats, std::move(*stageMap), seed);
+        const auto& nodes = run->Rooms().Rooms().Map().nodes;
+        std::optional<cts::content::MapNodeId> entry;
+        for (std::size_t i = 0; i < nodes.size(); ++i)
+        {
+            if (nodes[i].floor == 1 && nodes[i].type == cts::content::RoomType::Monster)
+            {
+                entry = i;
+                break;
+            }
+        }
+        if (!entry.has_value() || !run->Enter(*entry).has_value())
+        {
+            lastError_ = "无法进入第一层战斗房间";
+            return false;
+        }
+        auto adventure = std::make_unique<AdventureRunHost>(*run);
+        auto core = std::make_unique<AdventureRunBattleCore>(*run);
+        if (!StartHost(roomName, hostName, std::move(core), room, config))
+        {
+            return false;
+        }
+        hostRun_ = std::move(run);
+        hostAdventure_ = std::move(adventure);
+        runSeed_ = seed;
+        nextBattleId_ = 1;
+        lastError_.clear();
+        return true;
+    }
+    catch (const std::exception&)
+    {
+        lastError_ = "冒险初始化失败";
+        return false;
+    }
 }
 
 bool OnlineLobby::ReadyHost(bool ready)
@@ -112,7 +177,14 @@ void OnlineLobby::PollHost()
     {
         return;
     }
-    host_->Poll();
+    if (hostClient_)
+    {
+        hostClient_->Poll();
+    }
+    else
+    {
+        host_->Poll();
+    }
     if (discoveryHost_)
     {
         discoveryHost_->Poll();
@@ -126,11 +198,25 @@ void OnlineLobby::StopHost()
         discoveryHost_->Stop();
         discoveryHost_.reset();
     }
+    if (hostClient_)
+    {
+        hostClient_.reset();
+    }
+    if (hostAdventure_)
+    {
+        hostAdventure_.reset();
+    }
     if (host_)
     {
         host_->Close();
         host_.reset();
     }
+    if (hostRun_)
+    {
+        hostRun_.reset();
+    }
+    runSeed_ = 0;
+    nextBattleId_ = 1;
     hostName_.clear();
     hostRoomName_.clear();
     hostRoomId_ = 0;
@@ -170,6 +256,21 @@ HostSession* OnlineLobby::Host() const
     return host_.get();
 }
 
+HostBattleClient* OnlineLobby::HostClient() const
+{
+    return hostClient_.get();
+}
+
+AdventureRunHost* OnlineLobby::HostAdventureHost() const
+{
+    return hostAdventure_.get();
+}
+
+cts::content::AdventureRun* OnlineLobby::HostRun() const
+{
+    return hostRun_.get();
+}
+
 bool OnlineLobby::BothReady() const
 {
     if (!host_)
@@ -179,6 +280,55 @@ bool OnlineLobby::BothReady() const
     const protocol::RoomState state = host_->CurrentRoom();
     return state.phase == protocol::RoomPhase::Lobby && state.players.size() == 2 &&
            state.players[0].ready && state.players[1].ready;
+}
+
+bool OnlineLobby::StartAdventureBattle()
+{
+    if (!host_ || !hostAdventure_ || !hostRun_)
+    {
+        lastError_ = "尚未创建联机冒险房间";
+        return false;
+    }
+    if (host_->BattleRunning())
+    {
+        lastError_ = "战斗已经开始";
+        return false;
+    }
+    if (!BothReady())
+    {
+        lastError_ = "需要双方都准备后才能开始冒险";
+        return false;
+    }
+    const protocol::BattleId battle = protocol::BattleId{nextBattleId_};
+    const std::uint64_t battleSeed =
+        (runSeed_ ^ (nextBattleId_ * 0x9E3779B97F4A7C15ull)) ^ 0xA5A5A5A5C3C3C3C3ull;
+    if (!hostAdventure_->StartRoomBattle(*host_, battle, battleSeed))
+    {
+        lastError_ = "开始冒险失败";
+        return false;
+    }
+    ++nextBattleId_;
+    if (hostClient_)
+    {
+        hostClient_->Poll();
+    }
+    lastError_.clear();
+    return true;
+}
+
+bool OnlineLobby::HostBattleStarted() const
+{
+    return host_ && host_->ActiveBattle().has_value() && hostClient_ &&
+           hostClient_->latestSnapshot().has_value();
+}
+
+std::optional<protocol::BattleId> OnlineLobby::HostActiveBattle() const
+{
+    if (!host_)
+    {
+        return std::nullopt;
+    }
+    return host_->ActiveBattle();
 }
 
 bool OnlineLobby::StartDiscovery(const std::string& displayName,
@@ -386,6 +536,11 @@ std::optional<protocol::RoomState> OnlineLobby::GuestRoomState() const
 GuestBattleClient* OnlineLobby::GuestClient() const
 {
     return guest_.get();
+}
+
+bool OnlineLobby::GuestBattleStarted() const
+{
+    return guest_ && guest_->ActiveBattle().has_value() && guest_->latestSnapshot().has_value();
 }
 
 void OnlineLobby::Poll()

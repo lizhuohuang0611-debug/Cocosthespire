@@ -21,8 +21,15 @@
 #include "Network/RoomDiscovery.h"
 #include "Protocol/WireTypes.h"
 
+namespace cts::content
+{
+class AdventureRun;
+}
+
 namespace cts::network
 {
+
+class AdventureRunHost;
 
 class OnlineLobby
 {
@@ -37,6 +44,10 @@ public:
                    std::unique_ptr<IBattleCore> core = nullptr,
                    protocol::RoomId room = 0,
                    const RoomDiscoveryConfig& config = {});
+    bool StartAdventureHost(const std::string& roomName, const std::string& hostName,
+                            std::uint64_t seed = 20261220,
+                            protocol::RoomId room = 0,
+                            const RoomDiscoveryConfig& config = {});
     bool ReadyHost(bool ready);
     void PollHost();
     void StopHost();
@@ -46,7 +57,13 @@ public:
     std::uint16_t HostDiscoveryPort() const;
     protocol::RoomState HostRoomState() const;
     HostSession* Host() const;
+    HostBattleClient* HostClient() const;
+    AdventureRunHost* HostAdventureHost() const;
+    cts::content::AdventureRun* HostRun() const;
     bool BothReady() const;
+    bool StartAdventureBattle();
+    bool HostBattleStarted() const;
+    std::optional<protocol::BattleId> HostActiveBattle() const;
 
     // ---------- 客机 ----------
     bool StartDiscovery(const std::string& displayName,
@@ -66,6 +83,7 @@ public:
     protocol::JoinRejectReason GuestRejectReason() const;
     std::optional<protocol::RoomState> GuestRoomState() const;
     GuestBattleClient* GuestClient() const;
+    bool GuestBattleStarted() const;
 
     // ---------- 公共 ----------
     void Poll();
@@ -78,8 +96,13 @@ private:
     std::string hostName_;
     std::string hostRoomName_;
     protocol::RoomId hostRoomId_ = 0;
+    std::unique_ptr<cts::content::AdventureRun> hostRun_;
+    std::unique_ptr<AdventureRunHost> hostAdventure_;
+    std::unique_ptr<HostBattleClient> hostClient_;
     std::unique_ptr<HostSession> host_;
     std::unique_ptr<RoomDiscoveryHost> discoveryHost_;
+    std::uint64_t runSeed_ = 0;
+    std::uint64_t nextBattleId_ = 1;
 
     std::string guestDisplayName_;
     std::unique_ptr<RoomDiscoveryClient> discoveryClient_;

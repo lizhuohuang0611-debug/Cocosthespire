@@ -37,9 +37,14 @@ endif()
 add_test(NAME cts_adventure_online_tests COMMAND cts_adventure_online_tests)
 set_tests_properties(cts_adventure_online_tests PROPERTIES TIMEOUT 60)
 
-# 联机大厅：UDP 房间列表、点击加入、准备与手动直连。
-add_executable(cts_online_lobby_tests OnlineLobbyTests.cpp)
-target_link_libraries(cts_online_lobby_tests PRIVATE cts_network cts_core cts_protocol)
+# 联机大厅：UDP 房间列表、点击加入、准备、手动直连与联机开战/回合同步。
+add_executable(cts_online_lobby_tests
+    OnlineLobbyTests.cpp
+    ${CMAKE_SOURCE_DIR}/Classes/Common/BattleFacadeAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/Classes/Integration/OnlineBattleView.cpp
+)
+target_include_directories(cts_online_lobby_tests PRIVATE ${CMAKE_SOURCE_DIR}/Classes)
+target_link_libraries(cts_online_lobby_tests PRIVATE cts_network cts_content cts_core cts_protocol)
 target_compile_features(cts_online_lobby_tests PRIVATE cxx_std_17)
 set_target_properties(cts_online_lobby_tests PROPERTIES CXX_EXTENSIONS OFF)
 if(MSVC)

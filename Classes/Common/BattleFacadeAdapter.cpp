@@ -11,13 +11,6 @@ namespace {
 
 using battle::EntityId;
 
-constexpr std::uint64_t kPlayerEntity = 1;
-
-int ToMockEntity(EntityId id)
-{
-    return id == EntityId{kPlayerEntity} ? 0 : static_cast<int>(id);
-}
-
 StatusType FromStatusId(battle::StatusTypeId id)
 {
     // 与 A 的 StatusIds.h 对齐：Poison=1, Strength=2, Weak=3, Vulnerable=4。
@@ -68,8 +61,9 @@ IntentKind FromIntentKind(battle::IntentKind kind)
 
 }  // namespace
 
-BattleFacadeAdapter::BattleFacadeAdapter(std::unique_ptr<IBattleViewClient> client)
-    : client_(std::move(client))
+BattleFacadeAdapter::BattleFacadeAdapter(std::unique_ptr<IBattleViewClient> client,
+                                         battle::PlayerId local_player)
+    : client_(std::move(client)), local_player_(local_player)
 {
     // 开场帧（初始化阶段、首轮抽牌等）在这里消费掉，否则它们会留在客户端队列里，
     // 第一次出牌时才被 pollUpdates 取回并重播“敌方回合→你的回合”横幅。
@@ -89,15 +83,96 @@ const BattleViewState& BattleFacadeAdapter::GetState() const
     return view_;
 }
 
+const battle::PlayerView* BattleFacadeAdapter::LocalPlayer(
+    const battle::BattleSnapshot& snapshot) const
+{
+    for (const auto& player : snapshot.players)
+    {
+        if (player.player == local_player_)
+        {
+            return &player;
+        }
+    }
+    return snapshot.players.empty() ? nullptr : &snapshot.players.front();
+}
+
+int BattleFacadeAdapter::ToViewEntity(EntityId id) const
+{
+    if (id == local_entity_)
+    {
+        return 0;
+    }
+    if (IsAllyEntity(id))
+    {
+        return -1;
+    }
+    return static_cast<int>(id);
+}
+
+bool BattleFacadeAdapter::IsLocalEntity(EntityId id) const
+{
+    return id == local_entity_;
+}
+
+bool BattleFacadeAdapter::IsAllyEntity(EntityId id) const
+{
+    for (const EntityId ally : ally_entities_)
+    {
+        if (ally == id)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string BattleFacadeAdapter::TargetName(EntityId id) const
+{
+    if (IsLocalEntity(id))
+    {
+        return "你";
+    }
+    if (IsAllyEntity(id))
+    {
+        return "队友";
+    }
+    return client_->EnemyName(id);
+}
+
+void BattleFacadeAdapter::Poll()
+{
+    std::vector<battle::BattleUpdate> updates = client_->pollUpdates();
+    if (!updates.empty())
+    {
+        ApplyUpdates(std::move(updates));
+        ++revision_;
+    }
+}
+
+std::uint64_t BattleFacadeAdapter::Revision() const
+{
+    return revision_;
+}
+
 void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot) const
 {
     view_ = BattleViewState();
-    if (snapshot.players.empty())
+    const battle::PlayerView* local = LocalPlayer(snapshot);
+    if (local == nullptr)
     {
         return;
     }
 
-    const battle::PlayerView& player = snapshot.players.front();
+    const battle::PlayerView& player = *local;
+    local_entity_ = player.combatant.id;
+    ally_entities_.clear();
+    for (const auto& other : snapshot.players)
+    {
+        if (other.player != player.player)
+        {
+            ally_entities_.push_back(other.combatant.id);
+        }
+    }
     view_.player.id = 0;
     view_.player.name = "玩家";
     view_.player.hp = player.combatant.hp;
@@ -110,11 +185,30 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
     {
         view_.player.statuses.push_back(StatusStack{FromStatusId(status.type), status.stacks});
     }
+    for (const auto& other : snapshot.players)
+    {
+        if (other.player == player.player)
+        {
+            continue;
+        }
+        view_.ally.present = true;
+        view_.ally.name = "队友";
+        view_.ally.hp = other.combatant.hp;
+        view_.ally.max_hp = other.combatant.maxHp;
+        view_.ally.block = other.combatant.block;
+        view_.ally.ready = other.ready;
+        view_.ally.alive = other.combatant.hp > 0;
+        for (const auto& status : other.combatant.statuses)
+        {
+            view_.ally.statuses.push_back(StatusStack{FromStatusId(status.type), status.stacks});
+        }
+        break;
+    }
 
     for (const auto& enemy : snapshot.enemies)
     {
         EnemyView view;
-        view.id = ToMockEntity(enemy.combatant.id);
+        view.id = ToViewEntity(enemy.combatant.id);
         view.name = client_->EnemyName(enemy.combatant.id);
         view.hp = enemy.combatant.hp;
         view.max_hp = enemy.combatant.maxHp;
@@ -135,7 +229,8 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         view_.enemies.push_back(view);
     }
 
-    const bool player_turn = snapshot.phase == battle::BattlePhase::PlayerAction;
+    const bool player_turn = snapshot.phase == battle::BattlePhase::PlayerAction &&
+                             !player.ready && !snapshot.outcome && !snapshot.pendingChoice;
     int strength = 0;
     for (const auto& status : player.combatant.statuses)
     {
@@ -152,8 +247,7 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         data.cost = card.energyCost;
         data.upgraded = card.upgraded;
         data.target = TargetType::kNone;
-        data.playable = player_turn && player.energy >= card.energyCost && !snapshot.outcome &&
-                        !snapshot.pendingChoice;
+        data.playable = player_turn && player.energy >= card.energyCost;
         if (const CardData* definition = client_->FindCardForm(card.definition, card.upgraded))
         {
             data.name = definition->name;
@@ -176,8 +270,10 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
     if (snapshot.pendingChoice)
     {
         const battle::ChoiceView& choice = *snapshot.pendingChoice;
+        const bool owned = choice.owner == player.player;
         PendingChoiceView pending;
         pending.active = true;
+        pending.read_only = !owned;
         pending.request_id = static_cast<int>(choice.request);
         pending.min_count = choice.rule.minCount;
         pending.max_count = choice.rule.maxCount;
@@ -200,17 +296,41 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
                         break;
                     }
                 }
+                if (label == "卡牌")
+                {
+                    for (const auto& card_option : choice.cardOptions)
+                    {
+                        if (card_option.id == *card)
+                        {
+                            if (const CardData* def = client_->FindCardForm(
+                                    card_option.definition, card_option.upgraded))
+                            {
+                                label = def->name;
+                            }
+                            break;
+                        }
+                    }
+                }
                 pending.labels.push_back(label);
             }
             else if (const auto* entity = std::get_if<battle::EntityId>(&option))
             {
                 pending.option_ids.push_back(static_cast<int>(*entity));
-                pending.labels.push_back(client_->EnemyName(*entity));
+                pending.labels.push_back(TargetName(*entity));
             }
         }
-        pending.prompt = pending.card_choice
-                             ? ("选择 " + std::to_string(pending.min_count) + " 张手牌")
-                             : "选择目标";
+        if (!owned)
+        {
+            pending.prompt = "等待队友做出选择...";
+        }
+        else if (pending.card_choice)
+        {
+            pending.prompt = "选择 " + std::to_string(pending.min_count) + " 张手牌";
+        }
+        else
+        {
+            pending.prompt = "选择目标";
+        }
         view_.pending_choice = pending;
     }
 
@@ -232,11 +352,12 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
 
 void BattleFacadeAdapter::AppendBlockDiff(const battle::BattleSnapshot& snapshot)
 {
-    if (snapshot.players.empty())
+    const battle::PlayerView* local = LocalPlayer(snapshot);
+    if (local == nullptr)
     {
         return;
     }
-    const int player_block = snapshot.players.front().combatant.block;
+    const int player_block = local->combatant.block;
     if (prev_player_block_ >= 0 && player_block > prev_player_block_)
     {
         events_.push_back(BattleEvent{BattleEventType::kBlockGained, 0, 0,
@@ -246,7 +367,7 @@ void BattleFacadeAdapter::AppendBlockDiff(const battle::BattleSnapshot& snapshot
 
     for (const auto& enemy : snapshot.enemies)
     {
-        const int id = ToMockEntity(enemy.combatant.id);
+        const int id = ToViewEntity(enemy.combatant.id);
         const int block = enemy.combatant.block;
         const auto it = prev_enemy_block_.find(id);
         if (it != prev_enemy_block_.end() && block > it->second)
@@ -266,18 +387,17 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
         if (damage->blockAbsorbed > 0)
         {
             events_.push_back(BattleEvent{BattleEventType::kBlockAbsorbed, -1,
-                                          ToMockEntity(damage->target), damage->blockAbsorbed,
+                                          ToViewEntity(damage->target), damage->blockAbsorbed,
                                           "护盾抵挡。"});
         }
         if (damage->hpLost > 0)
         {
-            const int target = ToMockEntity(damage->target);
-            const std::string name =
-                target == 0 ? std::string("你") : client_->EnemyName(damage->target);
+            const int target = ToViewEntity(damage->target);
+            const std::string name = TargetName(damage->target);
             const bool poison = damage->kind == battle::DamageKind::Poison;
             events_.push_back(BattleEvent{
                 poison ? BattleEventType::kPoisonTick : BattleEventType::kDamage,
-                damage->source ? ToMockEntity(*damage->source) : -1, target, damage->hpLost,
+                damage->source ? ToViewEntity(*damage->source) : -1, target, damage->hpLost,
                 name + " 受到 " + std::to_string(damage->hpLost) + " 点伤害。"});
         }
         return;
@@ -285,13 +405,15 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
     if (std::holds_alternative<battle::EnemyDiedEvent>(event.data))
     {
         const auto& died = std::get<battle::EnemyDiedEvent>(event.data);
-        events_.push_back(BattleEvent{BattleEventType::kDeath, -1, ToMockEntity(died.enemy), 0,
+        events_.push_back(BattleEvent{BattleEventType::kDeath, -1, ToViewEntity(died.enemy), 0,
                                       client_->EnemyName(died.enemy) + " 被击败。"});
         return;
     }
-    if (std::holds_alternative<battle::PlayerDiedEvent>(event.data))
+    if (const auto* died = std::get_if<battle::PlayerDiedEvent>(&event.data))
     {
-        events_.push_back(BattleEvent{BattleEventType::kDeath, -1, 0, 0, "你倒下了。"});
+        const bool local = died->player == local_player_;
+        events_.push_back(BattleEvent{BattleEventType::kDeath, -1, local ? 0 : -1, 0,
+                                      local ? "你倒下了。" : "队友倒下了。"});
         return;
     }
     if (std::holds_alternative<battle::PileReshuffledEvent>(event.data))
@@ -309,10 +431,13 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
     }
     if (const auto* played = std::get_if<battle::CardPlayedEvent>(&event.data))
     {
-        if (const CardData* card = client_->FindCard(played->card.definition))
+        if (const CardData* card = client_->FindCardForm(played->card.definition,
+                                                         played->card.upgraded))
         {
-            events_.push_back(
-                BattleEvent{BattleEventType::kLog, 0, -1, 0, "打出【" + card->name + "】。"});
+            const bool local = played->player == local_player_;
+            events_.push_back(BattleEvent{BattleEventType::kLog, 0, -1, 0,
+                                          std::string(local ? "你" : "队友") + "打出【" +
+                                              card->name + "】。"});
         }
         return;
     }
@@ -343,8 +468,23 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
     }
     if (const auto* phase = std::get_if<battle::EnemyPhaseChangedEvent>(&event.data))
     {
-        events_.push_back(BattleEvent{BattleEventType::kLog, 0, ToMockEntity(phase->enemy), 0,
+        events_.push_back(BattleEvent{BattleEventType::kLog, 0, ToViewEntity(phase->enemy), 0,
                                       "敌人进入第 " + std::to_string(phase->phase) + " 阶段。"});
+        return;
+    }
+    if (const auto* ready = std::get_if<battle::ReadyChangedEvent>(&event.data))
+    {
+        const bool local = ready->player == local_player_;
+        std::string text;
+        if (local)
+        {
+            text = ready->ready ? "你已结束回合，等待队友。" : "你已取消结束回合。";
+        }
+        else
+        {
+            text = ready->ready ? "队友已结束回合。" : "队友已取消结束回合。";
+        }
+        events_.push_back(BattleEvent{BattleEventType::kLog, 0, -1, 0, text});
         return;
     }
     (void)snapshot;
@@ -424,11 +564,16 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
 PlayResult BattleFacadeAdapter::PlayCard(int hand_index, int target_enemy_id)
 {
     const auto snapshot = client_->latestSnapshot();
-    if (!snapshot || snapshot->players.empty())
+    if (!snapshot)
     {
         return PlayResult::Fail(PlayCardError::kBattleOver, "战斗尚未开始");
     }
-    const auto& hand = snapshot->players.front().hand;
+    const battle::PlayerView* local = LocalPlayer(*snapshot);
+    if (local == nullptr)
+    {
+        return PlayResult::Fail(PlayCardError::kBattleOver, "战斗尚未开始");
+    }
+    const auto& hand = local->hand;
     if (hand_index < 0 || hand_index >= static_cast<int>(hand.size()))
     {
         return PlayResult::Fail(PlayCardError::kCardNotInHand, "这张牌不在手牌中");
@@ -455,6 +600,10 @@ PlayResult BattleFacadeAdapter::ChooseCards(const std::vector<int>& card_instanc
     {
         return PlayResult::Fail(PlayCardError::kInvalidTarget, "当前没有等待中的选择");
     }
+    if (snapshot->pendingChoice->owner != local_player_)
+    {
+        return PlayResult::Fail(PlayCardError::kNotPlayerTurn, "等待队友做出选择");
+    }
     battle::ChooseCardsCommand command;
     command.request = snapshot->pendingChoice->request;
     for (int id : card_instance_ids)
@@ -470,6 +619,10 @@ PlayResult BattleFacadeAdapter::ChooseTargets(const std::vector<int>& entity_ids
     if (!snapshot || !snapshot->pendingChoice)
     {
         return PlayResult::Fail(PlayCardError::kInvalidTarget, "当前没有等待中的选择");
+    }
+    if (snapshot->pendingChoice->owner != local_player_)
+    {
+        return PlayResult::Fail(PlayCardError::kNotPlayerTurn, "等待队友做出选择");
     }
     battle::ChooseTargetCommand command;
     command.request = snapshot->pendingChoice->request;

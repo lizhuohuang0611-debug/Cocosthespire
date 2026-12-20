@@ -1,14 +1,20 @@
 #include "Scenes/BattleScene.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <memory>
 #include <string>
+#include <utility>
 
 #include "Common/BattleFacadeAdapter.h"
 #include "Common/Constants.h"
 #include "Common/GameSession.h"
+#include "Common/OnlineGame.h"
 #include "Common/SceneRouter.h"
 #include "Integration/AdventureBattleView.h"
+#include "Integration/OnlineBattleView.h"
 #include "Mock/MockBattleClient.h"
+#include "Network/AdventureRunHost.h"
 #include "Scenes/Scenes.h"
 #include "UI/HandLayout.h"
 #include "UI/RelicBar.h"
@@ -48,6 +54,23 @@ BattleScene* BattleScene::Create()
     return nullptr;
 }
 
+BattleScene* BattleScene::CreateOnline()
+{
+    auto* scene = new (std::nothrow) BattleScene();
+    if (scene != nullptr)
+    {
+        scene->online_ = true;
+        if (scene->init())
+        {
+            scene->autorelease();
+            return scene;
+        }
+        CC_SAFE_DELETE(scene);
+        return nullptr;
+    }
+    return nullptr;
+}
+
 bool BattleScene::init()
 {
     if (!Layer::init())
@@ -56,24 +79,57 @@ bool BattleScene::init()
     }
     theme::AddBackground(this);
 
-    auto& session = GameSession::Get();
-    // 正式单机流程：B 的 AdventureRun 已由地图进入当前房间，这里只启动/包装
-    // 同一场战斗客户端，不另建第二份永久状态或假战斗。
-    if (!session.HasActiveBattle())
+    if (online_)
     {
-        session.BeginBattle();
+        auto& lobby = OnlineGame::Get().lobby();
+        battle::IBattleClient* client = nullptr;
+        battle::PlayerId local_player{1};
+        if (lobby.Hosting() && lobby.HostClient() != nullptr && lobby.HostBattleStarted())
+        {
+            client = lobby.HostClient();
+            local_player = battle::PlayerId{1};
+            online_host_ = true;
+        }
+        else if (lobby.GuestClient() != nullptr)
+        {
+            client = lobby.GuestClient();
+            const std::uint64_t self =
+                static_cast<std::uint64_t>(lobby.GuestClient()->Self());
+            local_player = battle::PlayerId{self == 0 ? 2 : self};
+            online_host_ = false;
+        }
+        if (client == nullptr)
+        {
+            auto* error = theme::MakeLabel("联机战斗尚未开始，正在返回联机大厅", 26.0f, theme::kHp);
+            error->setPosition(kDesignWidth * 0.5f, kDesignHeight * 0.5f);
+            addChild(error);
+            scheduleOnce([](float) { SceneRouter::GoToOnline(); }, 1.5f, "battle_start_failed");
+            return true;
+        }
+        auto view = std::make_unique<OnlineBattleView>(*client);
+        facade_ = std::make_unique<BattleFacadeAdapter>(std::move(view), local_player);
     }
-    if (!session.HasActiveBattle() || session.battle_client() == nullptr)
+    else
     {
-        auto* error = theme::MakeLabel("战斗启动失败，正在返回地图", 30.0f, theme::kHp);
-        error->setPosition(kDesignWidth * 0.5f, kDesignHeight * 0.5f);
-        addChild(error);
-        scheduleOnce([](float) { SceneRouter::GoToMap(); }, 1.5f, "battle_start_failed");
-        return true;
+        auto& session = GameSession::Get();
+        // 正式单机流程：B 的 AdventureRun 已由地图进入当前房间，这里只启动/包装
+        // 同一场战斗客户端，不另建第二份永久状态或假战斗。
+        if (!session.HasActiveBattle())
+        {
+            session.BeginBattle();
+        }
+        if (!session.HasActiveBattle() || session.battle_client() == nullptr)
+        {
+            auto* error = theme::MakeLabel("战斗启动失败，正在返回地图", 30.0f, theme::kHp);
+            error->setPosition(kDesignWidth * 0.5f, kDesignHeight * 0.5f);
+            addChild(error);
+            scheduleOnce([](float) { SceneRouter::GoToMap(); }, 1.5f, "battle_start_failed");
+            return true;
+        }
+        auto view = std::make_unique<AdventureBattleView>(*session.battle_client(),
+                                                          session.current_enemy_names());
+        facade_ = std::make_unique<BattleFacadeAdapter>(std::move(view));
     }
-    auto view = std::make_unique<AdventureBattleView>(*session.battle_client(),
-                                                      session.current_enemy_names());
-    facade_ = std::make_unique<BattleFacadeAdapter>(std::move(view));
 
     BuildTopBar();
     BuildPlayerArea();
@@ -101,6 +157,11 @@ bool BattleScene::init()
         }
     };
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(keyboard, this);
+    if (online_)
+    {
+        last_revision_ = facade_->Revision();
+        schedule([this](float) { OnlineTick(); }, "online_battle_poll");
+    }
     return true;
 }
 
@@ -115,6 +176,14 @@ void BattleScene::onEnter()
     ResolveEvents();
 }
 
+void BattleScene::onExit()
+{
+    unschedule("online_battle_poll");
+    unschedule("battle_event");
+    unschedule("battle_end");
+    Layer::onExit();
+}
+
 void BattleScene::BuildTopBar()
 {
     auto* bar = DrawNode::create();
@@ -124,10 +193,11 @@ void BattleScene::BuildTopBar()
                      theme::ToColor4F(Color3B(64, 70, 92)));
     addChild(bar, 20);
 
-    const auto& session = GameSession::Get();
-    auto* title = theme::MakeLabel("第 " + std::to_string(session.floor_number()) + " 层 · " +
-                                       ToDisplayName(session.current_node_type()),
-                                   20.0f);
+    const std::string title_text =
+        online_ ? "联机合作 · 第 1 层 · 战斗"
+                : ("第 " + std::to_string(GameSession::Get().floor_number()) + " 层 · " +
+                   ToDisplayName(GameSession::Get().current_node_type()));
+    auto* title = theme::MakeLabel(title_text, 20.0f);
     title->setAnchorPoint(Vec2(0, 0.5f));
     title->setPosition(36.0f, 690.0f);
     addChild(title, 21);
@@ -152,22 +222,39 @@ void BattleScene::BuildTopBar()
     // 顶部遗物栏：悬停显示遗物说明。
     relic_bar_ = RelicBar::Create();
     relic_bar_->setPosition(770.0f, 690.0f);
-    relic_bar_->SetRelics(GameSession::Get().relics());
+    if (online_)
+    {
+        relic_bar_->SetRelics(std::vector<std::string>());
+    }
+    else
+    {
+        relic_bar_->SetRelics(GameSession::Get().relics());
+    }
     addChild(relic_bar_, 21);
 }
 
 void BattleScene::BuildPlayerArea()
 {
-    const auto& session = GameSession::Get();
+    Color3B color(122, 62, 62);
+    std::string player_name = "你";
+    if (online_)
+    {
+        player_name = online_host_ ? "你（房主）" : "你（访客）";
+    }
+    else
+    {
+        const auto& session = GameSession::Get();
+        color = session.character().id == CharacterId::kSilent ? Color3B(62, 104, 96)
+                : session.character().id == CharacterId::kRonin ? Color3B(88, 78, 132)
+                                                                : Color3B(122, 62, 62);
+        player_name = session.character().name;
+    }
 
     player_body_ = Node::create();
     player_body_->setPosition(kPlayerX, kPlayerY);
     addChild(player_body_, 10);
 
     auto* body = DrawNode::create();
-    const Color3B color = session.character().id == CharacterId::kSilent ? Color3B(62, 104, 96)
-                           : session.character().id == CharacterId::kRonin ? Color3B(88, 78, 132)
-                                                                           : Color3B(122, 62, 62);
     body->drawSolidCircle(Vec2(0, -70), 52.0f, 0, 32, Color4F(0, 0, 0, 0.22f));
     body->drawSolidCircle(Vec2::ZERO, 62.0f, 0, 40, theme::ToColor4F(color));
     body->drawCircle(Vec2::ZERO, 62.0f, 0, 40, false,
@@ -176,7 +263,7 @@ void BattleScene::BuildPlayerArea()
     body->drawSolidCircle(Vec2(20, 16), 5.0f, 0, 12, Color4F(0.95f, 0.95f, 0.98f, 0.9f));
     player_body_->addChild(body);
 
-    auto* name = theme::MakeLabel(session.character().name, 18.0f);
+    auto* name = theme::MakeLabel(player_name, 18.0f);
     name->setPosition(0, 92.0f);
     player_body_->addChild(name);
 
@@ -191,6 +278,14 @@ void BattleScene::BuildPlayerArea()
     energy_ = EnergyOrb::Create();
     energy_->setPosition(104.0f, 148.0f);
     addChild(energy_, 12);
+
+    if (online_)
+    {
+        ally_label_ = theme::MakeLabel("", 16.0f, Color3B(205, 210, 225));
+        ally_label_->setAnchorPoint(Vec2(0, 0.5f));
+        ally_label_->setPosition(36.0f, 612.0f);
+        addChild(ally_label_, 22);
+    }
 }
 
 void BattleScene::BuildEnemies()
@@ -325,8 +420,14 @@ void BattleScene::BuildPauseOverlay()
     resume->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 6.0f);
     pause_overlay_->addChild(resume);
 
-    auto* abandon =
-        FlatButton::Create("放弃本局", Size(260, 54), []() { SceneRouter::GoToMainMenu(); });
+    auto* abandon = FlatButton::Create("放弃本局", Size(260, 54), [this]() {
+        if (online_)
+        {
+            LeaveOnlineToMainMenu();
+            return;
+        }
+        SceneRouter::GoToMainMenu();
+    });
     abandon->setPosition(panel_rect.getMidX(), panel_rect.origin.y + 52.0f);
     pause_overlay_->addChild(abandon);
 }
@@ -363,6 +464,32 @@ void BattleScene::RefreshBars()
 
     draw_label_->setString("抽牌堆 " + std::to_string(state.draw_pile_size));
     discard_label_->setString("弃牌堆 " + std::to_string(state.discard_pile_size));
+
+    if (ally_label_ != nullptr)
+    {
+        if (state.ally.present)
+        {
+            std::string text = "队友 生命 " + std::to_string(state.ally.hp) + "/" +
+                               std::to_string(state.ally.max_hp);
+            if (state.ally.block > 0)
+            {
+                text += "  格挡 " + std::to_string(state.ally.block);
+            }
+            if (!state.ally.alive)
+            {
+                text += "  已倒下";
+            }
+            else
+            {
+                text += state.ally.ready ? "  已结束回合" : "  行动中";
+            }
+            ally_label_->setString(text);
+        }
+        else
+        {
+            ally_label_->setString("");
+        }
+    }
 }
 
 void BattleScene::RefreshHand()
@@ -456,7 +583,8 @@ void BattleScene::RefreshChoicePanel()
 
     const int count = static_cast<int>(pending.option_ids.size());
     const float width = 560.0f;
-    const float height = 140.0f + count * 58.0f;
+    const float height = pending.read_only ? (120.0f + count * 44.0f)
+                                           : (140.0f + count * 58.0f);
     const Rect panel_rect(kDesignWidth * 0.5f - width * 0.5f,
                           kDesignHeight * 0.5f - height * 0.5f, width, height);
     auto* panel = DrawNode::create();
@@ -467,6 +595,19 @@ void BattleScene::RefreshChoicePanel()
     auto* title = theme::MakeLabel(pending.prompt, 22.0f);
     title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 36.0f);
     overlay->addChild(title);
+
+    if (pending.read_only)
+    {
+        float y = panel_rect.getMaxY() - 88.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            auto* option = theme::MakeLabel(pending.labels[i], 18.0f, Color3B(205, 210, 225));
+            option->setPosition(panel_rect.getMidX(), y);
+            overlay->addChild(option);
+            y -= 44.0f;
+        }
+        return;
+    }
 
     float y = panel_rect.getMaxY() - 88.0f;
     for (int i = 0; i < count; ++i)
@@ -560,7 +701,10 @@ void BattleScene::OnPlayRequested(int hand_index, int target_id)
         }
         return;
     }
-    GameSession::Get().AddCardPlayed();
+    if (!online_)
+    {
+        GameSession::Get().AddCardPlayed();
+    }
     hand_->RemoveCardAnimated(hand_index, Vec2(1226.0f, 52.0f));
     ResolveEvents();
 }
@@ -631,7 +775,7 @@ float BattleScene::ApplyEvent(const BattleEvent& event)
             ShowFloating(PositionOf(event.target_id) + Vec2(0, 48),
                          "-" + std::to_string(event.value), theme::kHp);
             ShakeAt(PositionOf(event.target_id));
-            if (event.target_id != 0)
+            if (!online_ && event.target_id != 0)
             {
                 GameSession::Get().AddDamageDealt(event.value);
             }
@@ -816,9 +960,20 @@ void BattleScene::CheckBattleEnd()
         return;
     }
     battle_finished_ = true;
-    auto& session = GameSession::Get();
     const auto& state = facade_->GetState();
     const bool victory = state.victory;
+    if (online_)
+    {
+        auto& lobby = OnlineGame::Get().lobby();
+        if (online_host_ && lobby.HostAdventureHost() != nullptr)
+        {
+            lobby.HostAdventureHost()->Finish();
+        }
+        ShowBanner(victory ? "胜利" : "失败", victory ? theme::kGold : Color3B(200, 90, 86));
+        scheduleOnce([this](float) { LeaveOnlineToMainMenu(); }, 1.8f, "battle_end");
+        return;
+    }
+    auto& session = GameSession::Get();
     const NodeType room_type = session.current_node_type();
 
     // 把真实终局交回 AdventureRun：奖励、金币、回血和下一场地图都由 B 记录。
@@ -844,10 +999,96 @@ void BattleScene::CheckBattleEnd()
     }
 }
 
+void BattleScene::OnlineTick()
+{
+    if (!online_ || !facade_)
+    {
+        return;
+    }
+    OnlineGame::Get().lobby().Poll();
+    facade_->Poll();
+    if (battle_finished_ || paused_)
+    {
+        return;
+    }
+    const std::uint64_t revision = facade_->Revision();
+    if (revision != last_revision_)
+    {
+        last_revision_ = revision;
+        if (resolving_)
+        {
+            RefreshBars();
+        }
+        else
+        {
+            RefreshAll();
+        }
+    }
+    std::vector<BattleEvent> events = facade_->ConsumeEvents();
+    if (resolving_)
+    {
+        for (auto& event : events)
+        {
+            pending_events_.push_back(std::move(event));
+        }
+        return;
+    }
+    if (!events.empty())
+    {
+        pending_events_ = std::move(events);
+        pending_index_ = 0;
+        resolving_ = true;
+        hand_->SetInteractionEnabled(false);
+        if (end_turn_button_ != nullptr)
+        {
+            end_turn_button_->SetEnabled(false);
+        }
+        PlayNextEvent(0.0f);
+        return;
+    }
+    CheckBattleEnd();
+}
+
+void BattleScene::LeaveOnlineToMainMenu()
+{
+    unschedule("online_battle_poll");
+    unschedule("battle_event");
+    battle_finished_ = true;
+    paused_ = false;
+    if (pause_overlay_ != nullptr)
+    {
+        pause_overlay_->setVisible(false);
+    }
+    if (choice_overlay_ != nullptr)
+    {
+        choice_overlay_->setVisible(false);
+    }
+    if (hand_ != nullptr)
+    {
+        hand_->SetInteractionEnabled(false);
+    }
+    if (end_turn_button_ != nullptr)
+    {
+        end_turn_button_->SetEnabled(false);
+    }
+    OnlineGame::Get().Reset();
+    SceneRouter::GoToMainMenu();
+}
+
 Scene* CreateBattleScene()
 {
     auto* scene = Scene::create();
     if (auto* layer = BattleScene::Create())
+    {
+        scene->addChild(layer);
+    }
+    return scene;
+}
+
+Scene* CreateOnlineBattleScene()
+{
+    auto* scene = Scene::create();
+    if (auto* layer = BattleScene::CreateOnline())
     {
         scene->addChild(layer);
     }

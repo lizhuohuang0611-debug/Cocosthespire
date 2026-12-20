@@ -48,5 +48,9 @@ void SceneRouter::GoToOnline()
 {
     Replace(CreateOnlineScene());
 }
+void SceneRouter::GoToOnlineBattle()
+{
+    Replace(CreateOnlineBattleScene(), 0.45f);
+}
 
 }  // namespace cocosthespire

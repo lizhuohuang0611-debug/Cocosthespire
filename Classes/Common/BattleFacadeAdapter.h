@@ -16,7 +16,8 @@ namespace cocosthespire {
 class BattleFacadeAdapter : public IBattleFacade
 {
 public:
-    explicit BattleFacadeAdapter(std::unique_ptr<IBattleViewClient> client);
+    explicit BattleFacadeAdapter(std::unique_ptr<IBattleViewClient> client,
+                                 battle::PlayerId local_player = battle::PlayerId{1});
 
     const BattleViewState& GetState() const override;
     PlayResult PlayCard(int hand_index, int target_enemy_id) override;
@@ -25,8 +26,15 @@ public:
     PlayResult ChooseTargets(const std::vector<int>& entity_ids) override;
     std::vector<BattleEvent> ConsumeEvents() override;
     bool IsOver() const override;
+    void Poll() override;
+    std::uint64_t Revision() const override;
 
 private:
+    const battle::PlayerView* LocalPlayer(const battle::BattleSnapshot& snapshot) const;
+    int ToViewEntity(battle::EntityId id) const;
+    bool IsLocalEntity(battle::EntityId id) const;
+    bool IsAllyEntity(battle::EntityId id) const;
+    std::string TargetName(battle::EntityId id) const;
     PlayResult Submit(battle::BattleCommand command);
     void ApplyUpdates(std::vector<battle::BattleUpdate> updates);
     void ConvertSnapshot(const battle::BattleSnapshot& snapshot) const;
@@ -34,10 +42,14 @@ private:
     void AppendEvent(const battle::BattleEvent& event, const battle::BattleSnapshot& snapshot);
 
     std::unique_ptr<IBattleViewClient> client_;
+    battle::PlayerId local_player_;
     mutable BattleViewState view_;
     std::vector<BattleEvent> events_;
     mutable bool over_ = false;
     mutable bool victory_ = false;
+    mutable battle::EntityId local_entity_{1};
+    mutable std::vector<battle::EntityId> ally_entities_;
+    mutable std::uint64_t revision_ = 1;
     int prev_player_block_ = -1;
     std::unordered_map<int, int> prev_enemy_block_;
 };
