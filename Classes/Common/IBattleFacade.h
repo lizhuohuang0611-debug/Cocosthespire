@@ -18,9 +18,7 @@ enum class PlayCardError
     kTargetDead,
     kCardNotInHand,
     kBattleOver,
-    kWaitingForChoice,
-    kInvalidChoice,
-    kStaleState
+    kConditionNotMet
 };
 
 struct PlayResult

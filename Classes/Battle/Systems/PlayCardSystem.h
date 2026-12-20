@@ -44,7 +44,8 @@ enum class PlayCardResult {
   InvalidTarget,
   InvalidContent,
   InternalFault,
-  WaitingForChoice
+  WaitingForChoice,
+  ConditionNotMet
 };
 
 /***************************************************************************

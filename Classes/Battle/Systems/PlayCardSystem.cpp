@@ -182,6 +182,19 @@ PlayCardResult PlayCardSystem::TryPlay(
     return target_result;
   }
 
+  // 条件不满足是正常规则拒绝，不进入行为队列，也不推进随机流。
+  switch (form.playCondition) {
+    case PlayCondition::None:
+      break;
+    case PlayCondition::OwnDrawEmpty:
+      if (!player->piles.draw.empty()) {
+        return PlayCardResult::ConditionNotMet;
+      }
+      break;
+    default:
+      return PlayCardResult::InvalidContent;
+  }
+
   for (const auto& effect : form.effects) {
     const auto* spec = std::get_if<PrimitiveEffectSpec>(&effect);
     if (spec && spec->targets == TargetBinding::CommandPlayer &&

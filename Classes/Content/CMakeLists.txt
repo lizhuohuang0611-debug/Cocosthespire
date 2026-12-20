@@ -1,5 +1,6 @@
 add_library(cts_content STATIC
     CardCatalog.h CardCatalog.cpp CardRewards.h CardRewards.cpp
+    CardDescriptions.h CardDescriptions.cpp
     Maps/StageMap.h Maps/StageMap.cpp Maps/Encounters.h Maps/Encounters.cpp
     Events/EventCatalog.h Events/EventCatalog.cpp
     Events/EventRun.h Events/EventRun.cpp Events/EventEffects.cpp
@@ -41,6 +42,7 @@ if(BUILD_TESTING)
     endfunction()
 
     cts_content_test(cts_card_tests CardTests.cpp)
+    cts_content_test(cts_card_description_tests CardDescriptionTests.cpp)
     cts_content_test(cts_card_reward_tests CardRewardTests.cpp)
     cts_content_test(cts_stage_boss_tests StageBossTests.cpp)
     cts_content_test(cts_monster_tests MonsterTests.cpp)

@@ -77,6 +77,8 @@ class AdventureRun {
   bool RemoveAtShop(battle::PlayerId player, int stage, MapNodeId node, std::size_t deckIndex);
 
   battle::BattleStartResult StartBattle(battle::BattleId id, std::uint64_t seed);
+  // 最近一次成功开战时房主实际装配的入场配置，供网络层下发给访客。
+  const std::optional<battle::BattleSetup>& StartedSetup() const { return startedSetup_; }
   battle::BattleUpdate Submit(battle::PlayerId player, const battle::CommandEnvelope& command);
   battle::BattleSnapshot Snapshot() const { return core_.snapshot(); }
   std::vector<battle::CardView> PileCards(battle::PlayerId player, battle::CardZone zone) const;
@@ -125,6 +127,7 @@ class AdventureRun {
   std::set<battle::BattleId> usedBattles_;
   std::optional<std::uint64_t> retrySeed_;
   std::optional<AdventureCheckpoint> entrance_;
+  std::optional<battle::BattleSetup> startedSetup_;
 };
 
 }  // namespace cts::content

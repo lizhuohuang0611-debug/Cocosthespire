@@ -92,6 +92,7 @@ add_executable(CocosTheSpire WIN32
     Classes/Scenes/CharacterSelectScene.cpp
     Classes/Scenes/MainMenuScene.cpp
     Classes/Scenes/MapScene.cpp
+    Classes/Scenes/OnlineScene.cpp
     Classes/Scenes/ResultScene.cpp
     Classes/Scenes/RewardScene.cpp
     Classes/Scenes/Scenes.h

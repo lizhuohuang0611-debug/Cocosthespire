@@ -213,6 +213,13 @@ struct DeckEntry {
 };
 
 /***************************************************************************
+  类型名称：PlayCondition
+  功    能：定义可信卡牌形态的额外出牌前置条件。
+  说    明：由房主在扣费前读取本人实际状态；不属于效果或网络输入。
+ ***************************************************************************/
+enum class PlayCondition { None, OwnDrawEmpty };
+
+/***************************************************************************
   类型名称：CardForm
   功    能：描述卡牌普通或升级形态的费用、目标与效果。
   说    明：effects 按声明顺序解释，retain 和 exhaustOnPlay 只是定义标记。
@@ -223,6 +230,8 @@ struct CardForm {
   bool exhaustOnPlay = false;
   bool retain = false;
   std::vector<EffectSpec> effects;
+  PlayCondition playCondition = PlayCondition::None;
+  bool innate = false;  // 固有：只影响本场初始抽牌堆的顺序。
 };
 
 /***************************************************************************

@@ -34,6 +34,31 @@ int CountInHand(const EffectReadView& view, CardKind kind) {
       }));
 }
 
+// 以项目卡池的稳定编号标记打击，不从本地化显示名推断。重复副本逐张计数。
+bool IsStrike(const CardView& card) {
+  switch (card.definition) {
+    case CardId(CardPool::Ironclad, 1):
+    case CardId(CardPool::Ironclad, 108):
+    case CardId(CardPool::Ironclad, 109):
+    case CardId(CardPool::Ironclad, 110):
+    case CardId(CardPool::Ironclad, 113):
+    case CardId(CardPool::Ironclad, 201):
+    case CardId(CardPool::Silent, 1):
+    case CardId(CardPool::Silent, 104):
+    case CardId(CardPool::Ronin, 1):
+    case CardId(CardPool::Ronin, 108):
+    case CardId(CardPool::Ronin, 110):
+    case CardId(CardPool::Ronin, 203):
+    case CardId(CardPool::Ronin, 205):
+    case CardId(CardPool::Colorless, 27):
+    case CardId(CardPool::Colorless, 48):
+    case CardId(CardPool::Colorless, 53):
+      return true;
+    default:
+      return false;
+  }
+}
+
 // 统一检查数值范围，超出 int32 时交由核心的负值校验拒绝。
 int Amount(std::uint64_t value) {
   return value <= std::numeric_limits<std::int32_t>::max() ? static_cast<int>(value) : -1;
@@ -96,6 +121,35 @@ class CardRule final : public IContentRule {
       case Rule::AllyBlock:
         if (actor) return {{TargetBinding::CommandPlayer, GainBlockSpec{actor->block}}};
         break;
+      case Rule::ExtraHitsAfterHpLoss:
+        if (view.roundHistory.hpLost) {
+          return std::vector<PrimitiveEffectSpec>(args[1], Hit(args[0]));
+        }
+        break;
+      case Rule::BlockAfterExhaust:
+        if (view.roundHistory.cardsExhausted) return {Block(args[0])};
+        break;
+      case Rule::StrikeDamage: {
+        // 结算中的完美打击已离手，本身单独计一次。
+        std::int64_t count = 1;
+        for (const auto* pile : {&view.ownHand, &view.ownDraw, &view.ownDiscard, &view.ownExhaust}) {
+          count += std::count_if(pile->begin(), pile->end(), IsStrike);
+        }
+        return {Hit(Scaled(args, count))};
+      }
+      case Rule::RoundDiscardDamage: {
+        const int discarded = Amount(view.roundHistory.cardsDiscarded);
+        return {Hit(discarded < 0 ? -1 : Scaled(args, discarded))};
+      }
+      case Rule::BattleDrawDamage: {
+        // 按本人本场实抽计数，包含开场额外抽牌；不把检索、置顶或抽牌请求计入。
+        const auto& history = view.battleHistory;
+        constexpr auto limit = std::numeric_limits<std::int32_t>::max();
+        if (history.normalDrawn >= limit || history.extraDrawn >= limit - history.normalDrawn) {
+          return {Hit(-1)};  // 交由核心拒绝，避免无符号加法回绕。
+        }
+        return {Hit(Amount(1 + history.normalDrawn + history.extraDrawn))};
+      }
       case Rule::PoisonIfPoisoned:
         if (Stacks(enemy, kPoisonStatus) > 0) return {Give(kPoisonStatus, args[0])};
         break;
@@ -175,7 +229,9 @@ const CardRule kRules[] = {
     {Rule::ExtraHitIfVulnerable, 1}, {Rule::StrengthBlock, 2}, {Rule::VulnerableStrength, 0},
     {Rule::ContinueOnAttack, 0}, {Rule::PoisonIfPoisoned, 1}, {Rule::HitsPerSkill, 1},
     {Rule::HandPenalty, 2}, {Rule::ExhaustDamage, 2}, {Rule::ExhaustThreshold, 2},
-    {Rule::AllyBlock, 0}, {Rule::BlockOnDrawnSkill, 1}, {Rule::EnemyPoisonBlock, 0},
+    {Rule::AllyBlock, 0}, {Rule::ExtraHitsAfterHpLoss, 2}, {Rule::BlockAfterExhaust, 1},
+    {Rule::StrikeDamage, 2}, {Rule::BlockOnDrawnSkill, 1}, {Rule::EnemyPoisonBlock, 0},
+    {Rule::BattleDrawDamage, 0}, {Rule::RoundDiscardDamage, 2},
     {Rule::FocusBlock, 0}, {Rule::HitWithoutFocus, 1}, {Rule::FocusPenalty, 1},
     {Rule::FocusOnKill, 1}, {Rule::DrawOnRend, 1}, {Rule::GainWithoutFocus, 1},
     {Rule::SpendFocus, 2}, {Rule::ConvertFocus, 0}, {Rule::DrawnEnergy, 0},
