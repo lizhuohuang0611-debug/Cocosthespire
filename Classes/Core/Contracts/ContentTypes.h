@@ -123,6 +123,8 @@ struct ApplyStatusSpec {
  ***************************************************************************/
 struct RequestChoiceSpec {
   TargetRule rule{};
+  // nullopt = 不筛选；存在但为空 = 无合法定义。由 B 按类型/品质生成。
+  std::optional<std::vector<CardDefinitionId>> allowedDefinitions;
 };
 
 /***************************************************************************
@@ -132,6 +134,20 @@ struct RequestChoiceSpec {
  ***************************************************************************/
 struct MoveChosenCardsSpec {
   CardZone destination = CardZone::Discard;
+  bool selectOnly = false;  // true 时不移动，后续规则读取本次选择。
+};
+
+/***************************************************************************
+  类型名称：AutomaticCardSelectionSpec
+  功    能：由房主从本人牌区随机选一张或选择全部合法实例。
+  说    明：允许仅选择；不建立交互请求；不允许 All 批量入手。
+ ***************************************************************************/
+enum class CardSelectionMode { RandomOne, All };
+struct AutomaticCardSelectionSpec {
+  TargetDomain domain = TargetDomain::OwnHand;
+  CardSelectionMode mode = CardSelectionMode::RandomOne;
+  std::optional<CardZone> destination = CardZone::Exhaust;
+  std::optional<std::vector<CardDefinitionId>> allowedDefinitions;
 };
 
 /***************************************************************************
@@ -173,7 +189,7 @@ struct AdjustNormalDrawSpec { std::int32_t delta = 0; };
 using PrimitiveEffect = std::variant<
     DealDamageSpec, PayHpSpec, GainBlockSpec, DrawCardsSpec,
     ApplyStatusSpec, RequestChoiceSpec, MoveChosenCardsSpec,
-    GainEnergySpec, HealSpec, RemoveStatusSpec, AdjustNormalDrawSpec, DirectDamageSpec>;
+    GainEnergySpec, HealSpec, RemoveStatusSpec, AdjustNormalDrawSpec, DirectDamageSpec, AutomaticCardSelectionSpec>;
 
 /***************************************************************************
   类型名称：PrimitiveEffectSpec

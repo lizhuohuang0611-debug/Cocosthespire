@@ -30,6 +30,7 @@ using ResumeInput = std::variant<std::monostate, ChoiceSelection, ChoiceSkipped>
 struct WaitForChoice {
   PlayerId owner{};
   TargetRule rule{};
+  std::optional<std::vector<CardDefinitionId>> allowedDefinitions;
 };
 
 /***************************************************************************

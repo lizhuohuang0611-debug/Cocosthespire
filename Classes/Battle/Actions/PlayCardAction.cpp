@@ -6,6 +6,9 @@
  ***************************************************************************/
 #include "Battle/Actions/PlayCardAction.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <iterator>
 #include <memory>
 #include <utility>
 
@@ -103,6 +106,14 @@ StepResult PlayCardAction::advance(ActionContext& context,
   context.scheduleFollowUp(std::move(finish));
   if (after_finish_) context.scheduleFollowUp(std::move(after_finish_));
 
+  // 在离手前获取实际位置，不能用实例 ID 推断手牌下标。
+  const auto position = std::find(player->piles.hand.begin(),
+                                  player->piles.hand.end(), card_);
+  if (position == player->piles.hand.end()) {
+    return ActionFault{ActionFaultCode::StateInvariant};
+  }
+  const auto hand_index = static_cast<std::size_t>(
+      std::distance(player->piles.hand.begin(), position));
   // 只有移牌成功才扣费；Move 会检查唯一归属及源区。
   if (CardPileSystem::Move(state, player_, card_, CardZone::Hand,
                            CardZone::Resolving) != CardMoveResult::Moved) {
@@ -112,6 +123,8 @@ StepResult PlayCardAction::advance(ActionContext& context,
   ++player->roundHistory.cardsPlayed;
   ++player->battleHistory.cardsPlayed;
   player->resolvingCard = card_;
+  player->resolvingHandIndex = hand_index;
+  player->lastSelection.reset();
   player->paidEnergy = cost_;
   player->lastDrawn.clear();
   player->lastDamage.reset();

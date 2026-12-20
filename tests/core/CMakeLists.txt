@@ -108,3 +108,13 @@ add_test(NAME cts_p7_e1_tests COMMAND cts_p7_e1_tests)
 add_executable(cts_p7_k1_tests P7K1Tests.cpp)
 target_link_libraries(cts_p7_k1_tests PRIVATE cts_core)
 add_test(NAME cts_p7_k1_tests COMMAND cts_p7_k1_tests)
+
+# P7/P8 核心机制独立验收。
+add_executable(cts_p7_selection_tests P7SelectionTests.cpp)
+target_link_libraries(cts_p7_selection_tests PRIVATE cts_core)
+add_test(NAME cts_p7_selection_tests COMMAND cts_p7_selection_tests)
+
+# P7/P8 核心机制独立验收。
+add_executable(cts_p8_m2_tests P8M2Tests.cpp)
+target_link_libraries(cts_p8_m2_tests PRIVATE cts_core)
+add_test(NAME cts_p8_m2_tests COMMAND cts_p8_m2_tests)

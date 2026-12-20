@@ -1,6 +1,7 @@
 ﻿#ifndef COCOSTHESPIRE_CLASSES_MODEL_PLAYER_STATE_H_
 #define COCOSTHESPIRE_CLASSES_MODEL_PLAYER_STATE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <random>
@@ -16,6 +17,17 @@ namespace cts::battle
 
     // 存储一名玩家在单场战斗中可变的战斗状态。
     // 游戏运行期间，只有战斗核心应修改权威状态实例。
+    /***************************************************************************
+      类型名称：CardSelectionRecord
+      功    能：保存最近一组成功选择的实例 ID 和牌区。
+      说    明：只在当前出牌链有效；下一组选择覆盖，不持有容器指针。
+     ***************************************************************************/
+    struct CardSelectionRecord {
+        CardZone source = CardZone::Hand;
+        std::optional<CardZone> destination;
+        std::vector<CardInstanceId> cards;
+    };
+
     struct PlayerState
     {
         PlayerId player{}; // 冒险过程中的玩家身份。
@@ -54,6 +66,9 @@ namespace cts::battle
 
   // 本实体的状态记录；由 StatusSystem 统一维护。
   std::vector<StatusEffect> statuses;
+  // 本次出牌上下文；追加字段保持现有聚合初始化兼容。
+  std::optional<std::size_t> resolvingHandIndex;
+  std::optional<CardSelectionRecord> lastSelection;
 };
 
 } // namespace cts::battle
