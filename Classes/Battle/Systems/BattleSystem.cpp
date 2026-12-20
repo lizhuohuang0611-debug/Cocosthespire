@@ -258,6 +258,8 @@ DispatchResult MapPlay(PlayCardResult result) {
     case PlayCardResult::CardNotInHand: return Reject(CommandError::CardNotInHand);
     case PlayCardResult::InsufficientEnergy: return Reject(CommandError::InsufficientEnergy);
     case PlayCardResult::InvalidTarget: return Reject(CommandError::InvalidTarget);
+    // 协议 v5 暂复用既有拒绝值；出牌命令中的 InvalidChoice 表示前置条件不满足。
+    case PlayCardResult::ConditionNotMet: return Reject(CommandError::InvalidChoice);
     case PlayCardResult::InvalidContent:
     case PlayCardResult::InternalFault: return Fault();
   }

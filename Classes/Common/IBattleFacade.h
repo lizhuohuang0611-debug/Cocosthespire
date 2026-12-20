@@ -17,7 +17,8 @@ enum class PlayCardError
     kInvalidTarget,
     kTargetDead,
     kCardNotInHand,
-    kBattleOver
+    kBattleOver,
+    kConditionNotMet
 };
 
 struct PlayResult
