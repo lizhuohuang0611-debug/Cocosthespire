@@ -26,6 +26,8 @@ namespace cts::battle
         CardZone source = CardZone::Hand;
         std::optional<CardZone> destination;
         std::vector<CardInstanceId> cards;
+        // 若随后发生变牌，冻结选择时卡面；ID 仍指向当前实例。
+        std::optional<std::vector<CardView>> viewsBeforeMutation;
     };
 
     struct PlayerState
@@ -69,6 +71,8 @@ namespace cts::battle
   // 本次出牌上下文；追加字段保持现有聚合初始化兼容。
   std::optional<std::size_t> resolvingHandIndex;
   std::optional<CardSelectionRecord> lastSelection;
+  // 变牌前的实际抽牌卡面；新抽牌请求开始或轮次清理时复位。
+  std::optional<std::vector<CardView>> lastDrawnBeforeMutation;
 };
 
 } // namespace cts::battle

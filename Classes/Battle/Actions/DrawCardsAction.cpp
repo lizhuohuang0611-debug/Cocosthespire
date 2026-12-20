@@ -56,7 +56,10 @@ StepResult DrawCardsAction::advance(ActionContext& context,
   if (!owner) {
     return ActionFault{ActionFaultCode::StateInvariant};
   }
-  if (!continuation_) owner->lastDrawn.clear();
+  if (!continuation_) {
+    owner->lastDrawn.clear();
+    owner->lastDrawnBeforeMutation.reset();
+  }
   if (remaining_ == 0) return StepCompleted{};
   const auto player = owner->player;
   switch (DrawSystem::Inspect(state, player, remaining_)) {

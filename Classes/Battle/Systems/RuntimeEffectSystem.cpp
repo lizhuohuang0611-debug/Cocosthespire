@@ -15,6 +15,7 @@
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/ChoiceActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/CardMutationSystem.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
 
@@ -161,12 +162,20 @@ std::optional<EffectReadView> BuildReadView(
   };
   if (!read_pile(owner->piles.draw, view.ownDraw) ||
       !read_pile(owner->piles.discard, view.ownDiscard) ||
-      !read_pile(owner->piles.exhaust, view.ownExhaust) ||
-      !read_pile(owner->lastDrawn, view.lastDrawnCards)) return std::nullopt;
+      !read_pile(owner->piles.exhaust, view.ownExhaust)) return std::nullopt;
+  if (owner->lastDrawnBeforeMutation) {
+    view.lastDrawnCards = *owner->lastDrawnBeforeMutation;
+  } else if (!read_pile(owner->lastDrawn, view.lastDrawnCards)) {
+    return std::nullopt;
+  }
   if (view.resolvingCard && owner->lastSelection) {
     const auto& record = *owner->lastSelection;
     CardSelectionReadResult result{record.source, record.destination, {}};
-    if (!read_pile(record.cards, result.cards)) return std::nullopt;
+    if (record.viewsBeforeMutation) {
+      result.cards = *record.viewsBeforeMutation;
+    } else if (!read_pile(record.cards, result.cards)) {
+      return std::nullopt;
+    }
     view.lastSelection = std::move(result);
   }
   return view;
@@ -230,9 +239,10 @@ class CustomRuleAction final : public GameAction {
       for (const auto& primitive : primitives) {
         effects.emplace_back(primitive);
       }
-      // 不再次传入注册表：派生结果只能经过基础效果解析路径。
+      // effects 仅由 PrimitiveEffectSpec 组成，不可能递归自定义规则。
+      // 造牌规格需要可信注册表验证新定义；仍禁止通过此路径开启选择请求。
       auto result = RuntimeEffectSystem::Resolve(effects, actor_, targets_,
-                                                 nullptr, hook_);
+                                                 &registry_, hook_);
       auto* actions = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
           &result);
       if (!actions) {
@@ -298,6 +308,68 @@ class AutomaticCardSelectionAction final : public GameAction {
   AutomaticCardSelectionSpec spec_;
 };
 
+/***************************************************************************
+  类型名称：CardMutationAction
+  功    能：在权威结算点调用造牌、复制或变牌规则。
+  说    明：生成可面向全体存活玩家；复制和变化仅操作本人实例。
+ ***************************************************************************/
+class CardMutationAction final : public GameAction {
+ public:
+  /***************************************************************************
+    函数名称：CardMutationAction
+    功    能：按值保存规格与目标绑定，借用整场有效的可信注册表。
+    输入参数：actor、spec、registry。
+    返 回 值：无。
+    说    明：构造时不生成实例或消耗随机数。
+   ***************************************************************************/
+  CardMutationAction(EntityId actor, PrimitiveEffectSpec spec,
+                     const ContentRegistry& registry)
+      : actor_(actor), spec_(std::move(spec)), registry_(registry) {}
+
+  /***************************************************************************
+    函数名称：advance
+    功    能：按真实存活席位执行完整批次。
+    输入参数：context、恢复输入（不用）。
+    返 回 值：完成、取消或内部故障。
+    说    明：任何批处理失败停止原链，不伪造抽牌或移牌事件。
+   ***************************************************************************/
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    auto& state = context.state();
+    if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
+    const PlayerState* owner = nullptr;
+    for (const auto& player : state.players) {
+      if (player.entity != actor_) continue;
+      if (owner) return ActionFault{ActionFaultCode::StateInvariant};
+      owner = &player;
+    }
+    if (!owner) return ActionFault{ActionFaultCode::StateInvariant};
+    if (!owner->isAlive()) return StepCompleted{};
+    bool ok = false;
+    if (const auto* generate = std::get_if<GenerateCardsSpec>(&spec_.effect)) {
+      std::vector<PlayerId> owners;
+      if (spec_.targets == TargetBinding::AllLivingPlayers) {
+        for (const auto& player : state.players) {
+          if (player.isAlive()) owners.push_back(player.player);
+        }
+      } else {
+        owners.push_back(owner->player);
+      }
+      ok = CardMutationSystem::Generate(state, registry_, owners, *generate);
+    } else if (const auto* copy = std::get_if<CopyCardsSpec>(&spec_.effect)) {
+      ok = CardMutationSystem::Copy(state, registry_, owner->player, *copy);
+    } else if (const auto* change =
+                   std::get_if<TransformSelectedCardsSpec>(&spec_.effect)) {
+      ok = CardMutationSystem::Transform(state, registry_, owner->player, *change);
+    }
+    return ok ? StepResult{StepCompleted{}}
+              : StepResult{ActionFault{ActionFaultCode::InvalidEffect}};
+  }
+ private:
+  EntityId actor_;
+  PrimitiveEffectSpec spec_;
+  const ContentRegistry& registry_;
+};
+
 }  // namespace
 
 /***************************************************************************
@@ -348,6 +420,25 @@ EffectResolution RuntimeEffectSystem::Resolve(
         }
         actions.push_back(std::make_unique<AutomaticCardSelectionAction>(
             actor, *automatic));
+        continue;
+      }
+      // P8-G：结构预检只检查显式定义身份/形态，不递归展开造牌目标。
+      const auto* generate = std::get_if<GenerateCardsSpec>(&primitive->effect);
+      const auto* copy = std::get_if<CopyCardsSpec>(&primitive->effect);
+      const auto* change = std::get_if<TransformSelectedCardsSpec>(&primitive->effect);
+      if (generate || copy || change) {
+        if (!registry || hook ||
+            (primitive->targets != TargetBinding::Actor &&
+             !(generate && primitive->targets == TargetBinding::AllLivingPlayers)) ||
+            (generate && (!ValidGeneration(*generate, *registry) ||
+                          (primitive->targets == TargetBinding::AllLivingPlayers &&
+                           generate->count > 64))) ||
+            (copy && !ValidCopy(*copy)) ||
+            (change && !ValidTransform(*change, *registry))) {
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        }
+        actions.push_back(std::make_unique<CardMutationAction>(
+            actor, *primitive, *registry));
         continue;
       }
       // 常规补牌数量只允许在指定轮初钩子修正；不允许卡牌直接修改。

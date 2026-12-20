@@ -186,10 +186,48 @@ struct RemoveStatusSpec {
  ***************************************************************************/
 struct AdjustNormalDrawSpec { std::int32_t delta = 0; };
 
+/***************************************************************************
+  类型名称：CardGenerationEntry / GenerateCardsSpec
+  功    能：从可信定义形态列表生成若干本场实例。
+  说    明：单候选固定生成；多候选等概率有放回；Hand 满时进入 Discard。
+ ***************************************************************************/
+struct CardGenerationEntry {
+  CardDefinitionId definition{};
+  bool upgraded = false;
+};
+struct GenerateCardsSpec {
+  std::vector<CardGenerationEntry> pool;
+  std::uint32_t count = 1;
+  CardZone destination = CardZone::Hand;
+};
+
+/***************************************************************************
+  类型名称：CardCopySource / CopyCardsSpec
+  功    能：复制正在结算的牌或最近一组实际选择的实例。
+  说    明：每个源实例生成 count 张，保留定义和升级标记，新实例 ID 独立。
+ ***************************************************************************/
+enum class CardCopySource { Resolving, LastSelection };
+struct CopyCardsSpec {
+  CardCopySource source = CardCopySource::Resolving;
+  std::uint32_t count = 1;
+  CardZone destination = CardZone::Discard;
+};
+
+/***************************************************************************
+  类型名称：TransformSelectedCardsSpec
+  功    能：将最近一组实际选择的牌原位替换为指定可信形态。
+  说    明：不改 ID、归属和牌区顺序；不能变化正在结算的牌。
+ ***************************************************************************/
+struct TransformSelectedCardsSpec {
+  CardGenerationEntry replacement;
+};
+
 using PrimitiveEffect = std::variant<
     DealDamageSpec, PayHpSpec, GainBlockSpec, DrawCardsSpec,
     ApplyStatusSpec, RequestChoiceSpec, MoveChosenCardsSpec,
-    GainEnergySpec, HealSpec, RemoveStatusSpec, AdjustNormalDrawSpec, DirectDamageSpec, AutomaticCardSelectionSpec>;
+    GainEnergySpec, HealSpec, RemoveStatusSpec, AdjustNormalDrawSpec, DirectDamageSpec,
+    AutomaticCardSelectionSpec, GenerateCardsSpec, CopyCardsSpec,
+    TransformSelectedCardsSpec>;
 
 /***************************************************************************
   类型名称：PrimitiveEffectSpec

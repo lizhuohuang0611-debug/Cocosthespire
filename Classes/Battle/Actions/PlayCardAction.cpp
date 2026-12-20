@@ -127,6 +127,7 @@ StepResult PlayCardAction::advance(ActionContext& context,
   player->lastSelection.reset();
   player->paidEnergy = cost_;
   player->lastDrawn.clear();
+  player->lastDrawnBeforeMutation.reset();
   player->lastDamage.reset();
   state.events.RecordCardPlayed(state, player_, card_, cost_);
   return StepCompleted{};

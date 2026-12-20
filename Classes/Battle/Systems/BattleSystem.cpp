@@ -18,6 +18,7 @@
 #include "Battle/Actions/ActionExecutor.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/ContentAssembly.h"
+#include "Battle/Systems/CardMutationSystem.h"
 #include "Battle/Systems/DrawSystem.h"
 #include "Model/BattleState.h"
 
@@ -123,9 +124,8 @@ CardView HandCard(const BattleState& state,
   if (instance == state.cardInstances.end()) {
     throw std::logic_error("Snapshot missing card instance");
   }
-  const auto definition = std::find_if(cards.begin(), cards.end(),
-      [&](const auto& c) { return c.id == instance->definition; });
-  if (definition == cards.end() || (instance->upgraded && !definition->upgraded)) {
+  const auto* definition = FindBattleCard(state, cards, instance->definition);
+  if (!definition || (instance->upgraded && !definition->upgraded)) {
     throw std::logic_error("Snapshot missing card definition");
   }
   const auto& form = instance->upgraded ? *definition->upgraded : definition->base;
@@ -554,6 +554,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
       initial.enemies.push_back(enemy);
       enemies.push_back({enemy.entity, id});
     }
+    initial.nextCardInstanceId = card_id;
     config = ContentAssembly::Build(initial, content_, seats, enemies, setup.seed);
     if (!config) return {SetupError::InvalidContent, {}};
     PrioritizeOpeningCards(initial, *config);

@@ -20,6 +20,7 @@
 #include "Battle/Actions/DrawCardsAction.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/CardPileSystem.h"
+#include "Battle/Systems/CardMutationSystem.h"
 #include "Model/BattleState.h"
 #include "Model/CardPiles.h"
 #include "Battle/Actions/StatusActions.h"
@@ -179,8 +180,7 @@ bool ValidConfig(const BattleState& state, const TurnConfig& config) {
     return false;
   }
   for (const auto& card : state.cardInstances) {
-    const auto* definition = FindUnique(config.cards, card.definition,
-                                        &CardDefinition::id);
+    const auto* definition = FindBattleCard(state, config.cards, card.definition);
     if (!definition || (card.upgraded && !definition->upgraded)) {
       return false;
     }
@@ -275,8 +275,7 @@ class DiscardHandAction final : public GameAction {
       if (!card || card->owner != player_) {
         return Fault();
       }
-      const auto* definition = FindUnique(config_->cards, card->definition,
-                                          &CardDefinition::id);
+      const auto* definition = FindBattleCard(state, config_->cards, card->definition);
       if (!definition || (card->upgraded && !definition->upgraded)) {
         return Fault();
       }
@@ -493,6 +492,7 @@ class StartPlayerTurnAction final : public GameAction {
     player->resolvingCard.reset();
     player->paidEnergy = 0;
     player->lastDrawn.clear();
+    player->lastDrawnBeforeMutation.reset();
     player->lastDamage.reset();
     return StepCompleted{};
   }
@@ -1120,8 +1120,7 @@ PlayCardResult TurnManager::TryPlay(
   if (!instance) {
     return PlayCardResult::UnknownCard;
   }
-  const auto* definition = FindUnique(config_->cards, instance->definition,
-                                      &CardDefinition::id);
+  const auto* definition = FindBattleCard(state, config_->cards, instance->definition);
   if (!definition) {
     StopFault(executor_);
     return PlayCardResult::InternalFault;

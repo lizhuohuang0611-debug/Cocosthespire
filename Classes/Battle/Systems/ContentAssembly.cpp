@@ -78,6 +78,19 @@ bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
 }  // namespace
 
 /***************************************************************************
+  函数名称：ContentAssembly::ValidateCardDefinition
+  功    能：复用正式开场的形态检查，验证新登记的卡牌定义。
+  输入参数：definition、registry。
+  返 回 值：普通形态及存在的升级形态全部合法为 true。
+  说    明：只做解析预检，不改变 RNG、资源或行为队列。
+ ***************************************************************************/
+bool ContentAssembly::ValidateCardDefinition(
+    const CardDefinition& definition, const ContentRegistry& registry) {
+  return ValidForm(definition.base, registry) &&
+         (!definition.upgraded || ValidForm(*definition.upgraded, registry));
+}
+
+/***************************************************************************
   函数名称：ContentAssembly::Build
   功    能：在正式开场前将内容定义组装为 TurnConfig。
   输入参数：state、registry、席位和敌人绑定、种子。
@@ -156,8 +169,7 @@ std::optional<TurnConfig> ContentAssembly::Build(
     }
     const auto* definition = registry.findCard(instance.definition);
     if (!definition || definition->id != instance.definition ||
-        !ValidForm(definition->base, registry) ||
-        (definition->upgraded && !ValidForm(*definition->upgraded, registry)) ||
+        !ValidateCardDefinition(*definition, registry) ||
         (instance.upgraded && !definition->upgraded)) {
       return std::nullopt;
     }
