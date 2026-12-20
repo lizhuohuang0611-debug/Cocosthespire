@@ -1,0 +1,18 @@
+// 场景工厂声明
+#ifndef COCOSTHESPIRE_SCENES_SCENES_H_
+#define COCOSTHESPIRE_SCENES_SCENES_H_
+
+#include "cocos2d.h"
+
+namespace cocosthespire {
+
+cocos2d::Scene* CreateMainMenuScene();
+cocos2d::Scene* CreateCharacterSelectScene();
+cocos2d::Scene* CreateMapScene();
+cocos2d::Scene* CreateBattleScene();
+cocos2d::Scene* CreateRewardScene();
+cocos2d::Scene* CreateResultScene(bool victory);
+
+}  // namespace cocosthespire
+
+#endif  // COCOSTHESPIRE_SCENES_SCENES_H_

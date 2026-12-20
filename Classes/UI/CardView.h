@@ -1,0 +1,66 @@
+// 一张手牌：只负责画自己和播放自身反馈
+#ifndef COCOSTHESPIRE_UI_CARD_VIEW_H_
+#define COCOSTHESPIRE_UI_CARD_VIEW_H_
+
+#include <functional>
+
+#include "cocos2d.h"
+#include "Common/GameTypes.h"
+
+namespace cocosthespire {
+
+constexpr float kCardWidth = 150.0f;
+constexpr float kCardHeight = 208.0f;
+
+class CardView : public cocos2d::Node
+{
+public:
+    static CardView* Create(const CardViewData& data);
+
+    void SetData(const CardViewData& data);
+    const CardViewData& data() const
+    {
+        return data_;
+    }
+
+    void SetBasePosition(const cocos2d::Vec2& position, float rotation, bool animated);
+    cocos2d::Vec2 base_position() const
+    {
+        return base_position_;
+    }
+
+    void SetHovered(bool hovered);
+    void SetDragging(bool dragging);
+    void SetDimmed(bool dimmed);
+    bool IsPlayable() const
+    {
+        return data_.playable;
+    }
+
+    void ShakeReject();
+    void PlayToDiscard(const cocos2d::Vec2& target, const std::function<void()>& done);
+
+private:
+    bool Init(const CardViewData& data);
+    void Redraw();
+    void ApplyTransform(bool animated);
+
+    CardViewData data_;
+    cocos2d::DrawNode* body_ = nullptr;
+    cocos2d::DrawNode* cost_badge_ = nullptr;
+    cocos2d::Label* name_label_ = nullptr;
+    cocos2d::Label* cost_label_ = nullptr;
+    cocos2d::Label* type_label_ = nullptr;
+    cocos2d::Label* description_label_ = nullptr;
+    cocos2d::Label* damage_label_ = nullptr;
+
+    cocos2d::Vec2 base_position_;
+    float base_rotation_ = 0.0f;
+    bool hovered_ = false;
+    bool dragging_ = false;
+    bool dimmed_ = false;
+};
+
+}  // namespace cocosthespire
+
+#endif  // COCOSTHESPIRE_UI_CARD_VIEW_H_

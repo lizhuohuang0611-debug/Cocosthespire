@@ -1,0 +1,105 @@
+// 战斗界面：组装 HUD、把手势翻译成命令、按事件播动画
+#ifndef COCOSTHESPIRE_SCENES_BATTLE_SCENE_H_
+#define COCOSTHESPIRE_SCENES_BATTLE_SCENE_H_
+
+#include <memory>
+#include <vector>
+
+#include "cocos2d.h"
+#include "Common/IBattleFacade.h"
+#include "UI/BattleLogView.h"
+#include "UI/EnergyOrb.h"
+#include "UI/HealthBar.h"
+#include "UI/IntentBadge.h"
+#include "UI/StatusRow.h"
+
+namespace cocosthespire {
+
+class HandLayout;
+class FlatButton;
+class RelicBar;
+
+class BattleScene : public cocos2d::Layer
+{
+public:
+    static BattleScene* Create();
+    bool init() override;
+    void onEnter() override;
+
+private:
+    struct EnemyWidget
+    {
+        int id = 0;
+        cocos2d::Node* root = nullptr;
+        HealthBar* hp = nullptr;
+        IntentBadge* intent = nullptr;
+        StatusRow* statuses = nullptr;
+        cocos2d::Vec2 center;
+        float radius = 56.0f;
+        bool alive = true;
+    };
+
+    void BuildTopBar();
+    void BuildPlayerArea();
+    void BuildEnemies();
+    void BuildHand();
+    void BuildBottomBar();
+    void BuildPauseOverlay();
+
+    void RefreshAll();
+    void RefreshBars();
+    void RefreshHand();
+    void RefreshChoicePanel();
+    void ToggleChoice(int index);
+    void ConfirmChoice();
+
+    void OnPlayRequested(int hand_index, int target_id);
+    void OnEndTurn();
+    void ResolveEvents();
+    void PlayNextEvent(float dt);
+    void FinishResolution();
+    float ApplyEvent(const BattleEvent& event);
+    void AddLog(const BattleEvent& event);
+
+    void ShowFloating(const cocos2d::Vec2& position, const std::string& text,
+                      const cocos2d::Color3B& color);
+    void ShowBanner(const std::string& text, const cocos2d::Color3B& color);
+    void ShakeAt(const cocos2d::Vec2& position);
+    void CheckBattleEnd();
+
+    cocos2d::Vec2 PositionOf(int entity_id) const;
+    int HitTestEnemy(const cocos2d::Vec2& point) const;
+    void TogglePause();
+
+    std::unique_ptr<IBattleFacade> facade_;
+
+    HandLayout* hand_ = nullptr;
+    HealthBar* player_hp_ = nullptr;
+    EnergyOrb* energy_ = nullptr;
+    StatusRow* player_status_ = nullptr;
+    cocos2d::Node* player_body_ = nullptr;
+
+    std::vector<EnemyWidget> enemies_;
+    cocos2d::Node* enemy_layer_ = nullptr;
+
+    cocos2d::Label* draw_label_ = nullptr;
+    cocos2d::Label* discard_label_ = nullptr;
+    cocos2d::Label* turn_label_ = nullptr;
+    FlatButton* end_turn_button_ = nullptr;
+    RelicBar* relic_bar_ = nullptr;
+    BattleLogView* log_view_ = nullptr;
+    cocos2d::Node* pause_overlay_ = nullptr;
+    cocos2d::Node* choice_overlay_ = nullptr;
+    int choice_request_ = -1;
+    std::vector<int> choice_selection_;
+
+    std::vector<BattleEvent> pending_events_;
+    size_t pending_index_ = 0;
+    bool resolving_ = false;
+    bool battle_finished_ = false;
+    bool paused_ = false;
+};
+
+}  // namespace cocosthespire
+
+#endif  // COCOSTHESPIRE_SCENES_BATTLE_SCENE_H_

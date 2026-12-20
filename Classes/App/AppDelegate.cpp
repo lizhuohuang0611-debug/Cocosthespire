@@ -1,6 +1,8 @@
 #include "AppDelegate.h"
 
-#include "Scenes/HelloWorldScene.h"
+#include "Common/Constants.h"
+#include "Common/Display.h"
+#include "Common/SceneRouter.h"
 #include "cocos2d.h"
 
 namespace cocosthespire {
@@ -13,27 +15,30 @@ void AppDelegate::initGLContextAttrs()
 
 bool AppDelegate::applicationDidFinishLaunching()
 {
-    constexpr float windowWidth = 960.0f;
-    constexpr float windowHeight = 540.0f;
-
     auto* director = cocos2d::Director::getInstance();
     auto* view = cocos2d::GLViewImpl::createWithRect(
-        "CocosTheSpire", cocos2d::Rect(0, 0, windowWidth, windowHeight));
+        "CocosTheSpire", cocos2d::Rect(0, 0, kDesignWidth, kDesignHeight), 1.0f, true);
     if (!view)
     {
         return false;
     }
 
     director->setOpenGLView(view);
-    view->setDesignResolutionSize(windowWidth, windowHeight, ResolutionPolicy::SHOW_ALL);
+    view->setDesignResolutionSize(kDesignWidth, kDesignHeight, ResolutionPolicy::SHOW_ALL);
+    director->setDisplayStats(false);
+    director->setAnimationInterval(1.0f / 60.0f);
 
-    auto* scene = HelloWorldScene::create();
-    if (!scene)
-    {
-        return false;
-    }
+    // F11 在任意场景切换全屏 / 窗口化。
+    auto* hotkeys = cocos2d::EventListenerKeyboard::create();
+    hotkeys->onKeyPressed = [](cocos2d::EventKeyboard::KeyCode code, cocos2d::Event*) {
+        if (code == cocos2d::EventKeyboard::KeyCode::KEY_F11)
+        {
+            ToggleFullscreen();
+        }
+    };
+    director->getEventDispatcher()->addEventListenerWithFixedPriority(hotkeys, 1);
 
-    director->runWithScene(scene);
+    SceneRouter::GoToMainMenu();
     return true;
 }
 

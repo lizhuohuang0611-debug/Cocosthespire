@@ -1,0 +1,75 @@
+// 手牌区：扇形排布、悬停、拖拽出牌、指向箭头
+#ifndef COCOSTHESPIRE_UI_HAND_LAYOUT_H_
+#define COCOSTHESPIRE_UI_HAND_LAYOUT_H_
+
+#include <functional>
+#include <vector>
+
+#include "cocos2d.h"
+#include "Common/GameTypes.h"
+#include "UI/CardView.h"
+
+namespace cocosthespire {
+
+class HandLayout : public cocos2d::Node
+{
+public:
+    /// (手牌下标, 目标敌人 id；-1 表示无目标，-2 表示需要目标但未选中)
+    using PlayHandler = std::function<void(int, int)>;
+    using TargetHitTest = std::function<int(const cocos2d::Vec2&)>;
+
+    static HandLayout* Create();
+
+    void SetCards(const std::vector<CardViewData>& cards);
+    void SetPlayHandler(const PlayHandler& handler)
+    {
+        play_handler_ = handler;
+    }
+    void SetTargetHitTest(const TargetHitTest& test)
+    {
+        target_hit_test_ = test;
+    }
+    void SetInteractionEnabled(bool enabled);
+    void SetPlayerTurn(bool player_turn);
+
+    void RemoveCardAnimated(int index, const cocos2d::Vec2& discard_position);
+    void RejectCard(int index);
+    void ClearHover();
+
+    int hovered_index() const
+    {
+        return hovered_index_;
+    }
+
+    void onEnter() override;
+    void onExit() override;
+
+private:
+    bool Init();
+    void Layout(bool animated);
+    int HitTestCard(const cocos2d::Vec2& point) const;
+    void UpdateHover(const cocos2d::Vec2& point);
+    void DrawAim(const cocos2d::Vec2& from, const cocos2d::Vec2& to, bool valid);
+    void ClearAim();
+    void ResetDragState();
+
+    std::vector<CardView*> cards_;
+    cocos2d::DrawNode* aim_layer_ = nullptr;
+    cocos2d::EventListenerTouchOneByOne* touch_listener_ = nullptr;
+    cocos2d::EventListenerMouse* mouse_listener_ = nullptr;
+
+    PlayHandler play_handler_;
+    TargetHitTest target_hit_test_;
+
+    int pressed_index_ = -1;
+    int hovered_index_ = -1;
+    int dragging_index_ = -1;
+    bool dragging_ = false;
+    bool interaction_enabled_ = true;
+    bool player_turn_ = true;
+    cocos2d::Vec2 press_position_;
+};
+
+}  // namespace cocosthespire
+
+#endif  // COCOSTHESPIRE_UI_HAND_LAYOUT_H_

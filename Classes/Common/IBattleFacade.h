@@ -1,0 +1,70 @@
+// 战斗端口：界面与规则层之间唯一的接口
+#ifndef COCOSTHESPIRE_FRAMEWORK_I_BATTLE_FACADE_H_
+#define COCOSTHESPIRE_FRAMEWORK_I_BATTLE_FACADE_H_
+
+#include <string>
+#include <vector>
+
+#include "Common/BattleViewState.h"
+
+namespace cocosthespire {
+
+enum class PlayCardError
+{
+    kOk,
+    kNotPlayerTurn,
+    kNotEnoughEnergy,
+    kInvalidTarget,
+    kTargetDead,
+    kCardNotInHand,
+    kBattleOver
+};
+
+struct PlayResult
+{
+    PlayCardError error = PlayCardError::kOk;
+    std::string message;
+
+    bool ok() const
+    {
+        return error == PlayCardError::kOk;
+    }
+
+    static PlayResult Ok()
+    {
+        return PlayResult{};
+    }
+
+    static PlayResult Fail(PlayCardError error, const std::string& message)
+    {
+        PlayResult result;
+        result.error = error;
+        result.message = message;
+        return result;
+    }
+};
+
+class IBattleFacade
+{
+public:
+    virtual ~IBattleFacade() = default;
+
+    virtual const BattleViewState& GetState() const = 0;
+
+    /// 出牌。失败时状态必须保持不变（不扣能量、不弃牌、不触发遗物）。
+    virtual PlayResult PlayCard(int hand_index, int target_enemy_id) = 0;
+
+    virtual PlayResult EndTurn() = 0;
+
+    /// 回应核心发来的中途选择：选牌（手牌/牌堆实例）或选择目标实体。
+    virtual PlayResult ChooseCards(const std::vector<int>& card_instance_ids) = 0;
+    virtual PlayResult ChooseTargets(const std::vector<int>& entity_ids) = 0;
+
+    virtual std::vector<BattleEvent> ConsumeEvents() = 0;
+
+    virtual bool IsOver() const = 0;
+};
+
+}  // namespace cocosthespire
+
+#endif  // COCOSTHESPIRE_FRAMEWORK_I_BATTLE_FACADE_H_
