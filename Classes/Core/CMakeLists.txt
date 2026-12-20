@@ -146,3 +146,9 @@ target_sources(cts_core PRIVATE
     ../Battle/Actions/GroupEffectAction.h
     ../Battle/Actions/GroupEffectAction.cpp
 )
+
+# P8.2 G：战斗内造牌、复制与变化。
+target_sources(cts_core PRIVATE
+    ../Battle/Systems/CardMutationSystem.h
+    ../Battle/Systems/CardMutationSystem.cpp
+)

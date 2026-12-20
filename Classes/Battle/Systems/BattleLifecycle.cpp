@@ -26,6 +26,8 @@ void ClearDeadPlayer(BattleState& state, PlayerState& player) {
   player.piles = CardPiles{};
   player.resolvingHandIndex.reset();
   player.lastSelection.reset();
+  player.lastDrawn.clear();
+  player.lastDrawnBeforeMutation.reset();
   auto& cards = state.cardInstances;
   cards.erase(std::remove_if(cards.begin(), cards.end(),
                              [&player](const CardInstance& card) {

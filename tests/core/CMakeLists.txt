@@ -118,3 +118,8 @@ add_test(NAME cts_p7_selection_tests COMMAND cts_p7_selection_tests)
 add_executable(cts_p8_m2_tests P8M2Tests.cpp)
 target_link_libraries(cts_p8_m2_tests PRIVATE cts_core)
 add_test(NAME cts_p8_m2_tests COMMAND cts_p8_m2_tests)
+
+# P8.2 G：动态卡牌实例及可信定义回归。
+add_executable(cts_p8_g_tests P8CardMutationTests.cpp)
+target_link_libraries(cts_p8_g_tests PRIVATE cts_core cts_network cts_protocol)
+add_test(NAME cts_p8_g_tests COMMAND cts_p8_g_tests)
