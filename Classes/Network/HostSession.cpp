@@ -122,12 +122,21 @@ bool HostSession::LaunchBattle(const protocol::BattleSetup& setup)
         BroadcastRoomState();
         return false;
     }
-    activeBattle_ = setup.battle;
+    const protocol::BattleSetup effective = core_->StartedSetup().value_or(setup);
+    if (effective.battle != setup.battle)
+    {
+        lastError_ = "authoritative setup battle mismatch";
+        core_->Abort(setup.battle, protocol::BattleStopReason::RoomAborted);
+        room_.AbortBattle(true);
+        BroadcastRoomState();
+        return false;
+    }
+    activeBattle_ = effective.battle;
     battleRunning_ = true;
     if (guestJoined_ && guest_.has_value())
     {
         protocol::StartBattleMessage start;
-        start.setup = setup;
+        start.setup = effective;
         SendToGuest(protocol::Message{start});
     }
     BroadcastRoomState();

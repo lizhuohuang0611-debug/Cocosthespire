@@ -53,9 +53,8 @@ public:
         start->setPosition(kDesignWidth * 0.5f, 438.0f);
         addChild(start);
 
-        auto* online = FlatButton::Create("联机合作", Size(320, 62), [this]() {
-            Toast::Show(this, "联机功能开发中");
-        });
+        auto* online = FlatButton::Create("联机合作", Size(320, 62),
+                                          []() { SceneRouter::GoToOnline(); });
         online->setPosition(kDesignWidth * 0.5f, 362.0f);
         addChild(online);
 
