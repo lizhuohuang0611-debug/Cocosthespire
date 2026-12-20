@@ -5,6 +5,7 @@ add_library(cts_content STATIC
     Events/EventRun.h Events/EventRun.cpp Events/EventEffects.cpp
     BattleContent.h BattleContent.cpp Characters.h
     AdventureResources.h AdventureResources.cpp
+    AdventureSave.h AdventureSave.cpp
     Dragon.h Dragon.cpp Shop.h Shop.cpp
     Events/EventBenefits.h Events/EventBenefits.cpp
     EnemyEffects.h StageBoss.h StageBoss.cpp
@@ -61,5 +62,6 @@ if(BUILD_TESTING)
         cts_content_test(cts_full_run_tests FullRunTests.cpp)
         cts_content_test(cts_adventure_run_tests AdventureRunTests.cpp)
         cts_content_test(cts_adventure_content_tests AdventureContentTests.cpp)
+        cts_content_test(cts_adventure_save_tests AdventureSaveTests.cpp)
     endif()
 endif()

@@ -28,6 +28,10 @@ RewardScene
   ├─ OpenCards / ChooseCard
   ├─ OpenRelics / ChooseRelic（精英、宝箱）
   └─ OpenBossRelics / ChooseBossRelic → AdvanceStage（阶段首领）
+
+MapScene / MainMenuScene
+  ├─ GameSession::SaveGame（地图自动存档、顶栏“存档”）
+  └─ GameSession::LoadGame（主菜单“继续游戏”）→ MapScene
 ```
 
 界面不复制战斗规则，也不另建第二份永久状态。牌组、生命、金币、遗物和地图进度都以
@@ -37,7 +41,10 @@ RewardScene
 
 | 路径 | 说明 |
 | --- | --- |
-| `Classes/Common/GameSession.{h,cpp}` | 持有 `AdventureRun` 与 `AdventureBattleClient`，提供地图、战斗、奖励、休息、事件等界面端口 |
+| `Classes/Common/GameSession.{h,cpp}` | 持有 `AdventureRun` 与 `AdventureBattleClient`，提供地图、战斗、奖励、休息、商店、事件与存档等界面端口 |
+| `Classes/Common/AdventureSave.{h,cpp}` | 存档文件路径、单机读写与 GameSession 状态封装 |
+| `Classes/Content/AdventureSave.{h,cpp}` | 正式冒险检查点的二进制编码/解码（资源、地图、事件、随机流） |
+| `Classes/Common/CardText.{h,cpp}` | 战斗、奖励、牌组、商店与事件共用的卡面文本生成 |
 | `Classes/Common/BattleFacadeAdapter.{h,cpp}` | 把正式 `IBattleClient` 的快照与事件投影为界面使用的 `BattleViewState` |
 | `Classes/Integration/AdventureBattleView.{h,cpp}` | 从正式卡牌目录读取卡面文本，按快照建立敌人名称表 |
 | `Classes/Common/UiRandom.h` | 界面层奖励品质、先古抽取的随机源 |
@@ -70,22 +77,20 @@ RewardScene
 
 地图节点、层数、列和连线来自正式 `StageMap`，当前进度来自 `AdventureRun`。
 
-- 火堆：休息、升级、删除，全部调用 `AdventureRun::Camp`。
+- 火堆：休息、升级、删除，全部调用 `AdventureRun::Camp`；升级/删除按正式可升级/可删除规则筛选并分页。
 - 宝箱：显示 `OpenRelics` 的候选，选择或放弃后关闭。
-- 商店：当前显示商店遗物货架，可购买一件；卡牌与药水货架尚未接入。
-- 事件：显示正式事件名称与选项，选项通过 `Vote` / `SettleEvent` 结算；
-  事件产生的卡牌三选一通过 `EventOffer` / `ChooseEventCard` 展示。
-- 阶段首领：选牌后显示 `OpenBossRelics`，选择后 `AdvanceStage` 生成下一阶段地图。
+- 商店：展示角色牌、无色牌、遗物、药水与删牌服务，全部调用 `AdventureRun::Stock/BuyCard/BuyPotion/ChooseRelic/RemoveAtShop`。
+- 事件：显示正式事件名称与选项，选项通过 `Vote` / `SettleEvent` 结算；需要牌或遗物目标时由玩家逐项选择，再以 `SettleEventWithTargets` 提交；事件产生的卡牌三选一通过 `EventOffer` / `ChooseEventCard` 展示。
+- 阶段首领：选牌后显示 `OpenBossRelics`，星盘/空鸟笼/仿制印章由玩家选择目标牌，确认后 `AdvanceStage` 生成下一阶段地图。
 - 最终地图：第二层为巨龙，胜利后直接进入通关结算。
+- 地图顶栏「存档」与回到地图时的自动存档写入 `cts_save.dat`，主菜单「继续游戏」读档回到地图。
 
 ## 6. 已知限制
 
 - 药水系统只保留数据，不提供使用界面；事件奖励的药水请求暂不弹窗。
-- 商店只接入遗物货架，卡牌、药水和删牌服务尚未接入。
-- 事件需要指定卡牌/遗物目标时，界面暂时按合法目标自动选择，尚未做逐张选择弹窗。
-- 地图顶栏的“查看牌组”使用大卡图分页展示，每页 8 张，可看到卡牌费用、类型和效果文本。
 - 双人联机、房间列表和 Ready 尚未接入界面。
-- 卡牌说明由正式效果数据生成，复杂自定义效果可能只显示“效果见正式卡牌数据”。
+- 战斗历史为可滚动的最近记录面板（最多 400 条），不是独立的历史场景。
+- 卡牌说明由正式效果数据生成，动态规则只显示条件与公式，不复制一套战斗计算。
 - 无音效与美术资源，界面仍以 `DrawNode` 程序化绘制为主。
 
 ## 7. 构建

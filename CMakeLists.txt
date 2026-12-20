@@ -56,10 +56,14 @@ add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core
 add_executable(CocosTheSpire WIN32
     Classes/App/AppDelegate.cpp
     Classes/App/AppDelegate.h
+    Classes/Common/AdventureSave.cpp
+    Classes/Common/AdventureSave.h
     Classes/Common/BattleApi.h
     Classes/Common/BattleFacadeAdapter.cpp
     Classes/Common/BattleFacadeAdapter.h
     Classes/Common/BattleViewState.h
+    Classes/Common/CardText.cpp
+    Classes/Common/CardText.h
     Classes/Common/Constants.h
     Classes/Common/Display.cpp
     Classes/Common/Display.h

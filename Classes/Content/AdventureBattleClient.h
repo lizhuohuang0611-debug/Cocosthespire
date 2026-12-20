@@ -70,6 +70,7 @@ class AdventureBattleClient final : public battle::IBattleClient {
    ***************************************************************************/
   std::optional<battle::BattleSnapshot> latestSnapshot() const override;
   std::vector<battle::BattleUpdate> pollUpdates() override;
+  std::vector<battle::CardView> pileCards(battle::CardZone zone) const;
 
   /***************************************************************************
     函数名称：finish

@@ -8,6 +8,21 @@ USING_NS_CC;
 
 namespace cocosthespire {
 namespace theme {
+namespace {
+
+bool IsVisibleInTree(const Node* node)
+{
+    for (const Node* current = node; current != nullptr; current = current->getParent())
+    {
+        if (!current->isVisible())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
 
 const char* const kFontName = "Microsoft YaHei";
 
@@ -298,7 +313,7 @@ void FlatButton::Redraw()
 
 bool FlatButton::HitTest(const Vec2& world_point) const
 {
-    return local_rect_.containsPoint(convertToNodeSpace(world_point));
+    return theme::IsVisibleInTree(this) && local_rect_.containsPoint(convertToNodeSpace(world_point));
 }
 
 void FlatButton::onEnter()
