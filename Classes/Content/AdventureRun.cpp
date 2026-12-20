@@ -37,6 +37,10 @@ std::optional<AdventureCheckpoint> AdventureRun::Checkpoint() const {
   return AdventureCheckpoint{seed_, resources_, rooms_, balance_, usedBattles_, battleCleared_, won_, retrySeed_};
 }
 
+std::vector<CardView> AdventureRun::PileCards(PlayerId player, CardZone zone) const {
+  return core_.pileCards(player, zone);
+}
+
 bool AdventureRun::CanLeave() const {
   if (session_ || won_ || !resources_.Ready() || RequiresBossChoice()) return false;
   const auto node = rooms_.Rooms().Current();

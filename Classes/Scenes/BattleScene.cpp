@@ -10,6 +10,7 @@
 #include "Integration/AdventureBattleView.h"
 #include "Mock/MockBattleClient.h"
 #include "Scenes/Scenes.h"
+#include "UI/CardView.h"
 #include "UI/HandLayout.h"
 #include "UI/RelicBar.h"
 #include "UI/Theme.h"
@@ -24,6 +25,7 @@ constexpr float kEnemyCenterY = 428.0f;
 constexpr float kEnemySpacing = 214.0f;
 constexpr float kPlayerX = 238.0f;
 constexpr float kPlayerY = 402.0f;
+constexpr int kChoicePageSize = 6;
 
 Color3B EnemyColor(bool boss, size_t index)
 {
@@ -32,6 +34,20 @@ Color3B EnemyColor(bool boss, size_t index)
         return Color3B(140, 62, 74);
     }
     return index % 2 == 0 ? Color3B(72, 96, 108) : Color3B(96, 84, 110);
+}
+
+const char* PileName(PileKind kind)
+{
+    switch (kind)
+    {
+        case PileKind::kDraw:
+            return "抽牌堆";
+        case PileKind::kDiscard:
+            return "弃牌堆";
+        case PileKind::kExhaust:
+            return "消耗堆";
+    }
+    return "牌堆";
 }
 
 }  // namespace
@@ -136,7 +152,7 @@ void BattleScene::BuildTopBar()
     turn_label_->setPosition(kDesignWidth * 0.5f, 690.0f);
     addChild(turn_label_, 21);
 
-    auto* log_button = FlatButton::Create("日志", Size(100, 42), [this]() {
+    auto* log_button = FlatButton::Create("历史", Size(100, 42), [this]() {
         if (log_view_ != nullptr)
         {
             log_view_->Toggle();
@@ -265,10 +281,26 @@ void BattleScene::BuildHand()
 
 void BattleScene::BuildBottomBar()
 {
+    const auto add_pile_listener = [this](Node* icon, const Rect& rect, PileKind kind) {
+        auto* listener = EventListenerTouchOneByOne::create();
+        listener->setSwallowTouches(true);
+        listener->onTouchBegan = [rect](Touch* touch, Event*) {
+            return rect.containsPoint(touch->getLocation());
+        };
+        listener->onTouchEnded = [this, rect, kind](Touch* touch, Event*) {
+            if (rect.containsPoint(touch->getLocation()))
+            {
+                ShowPile(kind);
+            }
+        };
+        icon->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, icon);
+    };
+
     auto* draw_icon = DrawNode::create();
     draw_icon->drawSolidRect(Vec2(30, 26), Vec2(78, 78), theme::ToColor4F(Color3B(46, 52, 68)));
     draw_icon->drawRect(Vec2(30, 26), Vec2(78, 78), theme::ToColor4F(Color3B(90, 98, 122)));
     addChild(draw_icon, 15);
+    add_pile_listener(draw_icon, Rect(30, 26, 48, 52), PileKind::kDraw);
 
     draw_label_ = theme::MakeLabel("抽牌堆 0", 13.0f, theme::kTextDim);
     draw_label_->setPosition(54.0f, 12.0f);
@@ -279,6 +311,7 @@ void BattleScene::BuildBottomBar()
                                 theme::ToColor4F(Color3B(46, 52, 68)));
     discard_icon->drawRect(Vec2(1202, 26), Vec2(1250, 78), theme::ToColor4F(Color3B(90, 98, 122)));
     addChild(discard_icon, 15);
+    add_pile_listener(discard_icon, Rect(1202, 26, 48, 52), PileKind::kDiscard);
 
     discard_label_ = theme::MakeLabel("弃牌堆 0", 13.0f, theme::kTextDim);
     discard_label_->setPosition(1226.0f, 12.0f);
@@ -289,7 +322,7 @@ void BattleScene::BuildBottomBar()
     end_turn_button_->setPosition(1150.0f, 128.0f);
     addChild(end_turn_button_, 30);
 
-    auto* hint = theme::MakeLabel("空格结束回合 · Tab 查看日志", 12.0f, theme::kTextDim);
+    auto* hint = theme::MakeLabel("空格结束回合 · 点击牌堆查看 · Tab 战斗历史", 12.0f, theme::kTextDim);
     hint->setPosition(1150.0f, 86.0f);
     addChild(hint, 30);
 
@@ -424,12 +457,13 @@ void BattleScene::RefreshChoicePanel()
             choice_overlay_ = nullptr;
         }
         choice_request_ = -1;
+        choice_page_ = 0;
         choice_selection_.clear();
         return;
     }
 
-    // 同一个请求（例如仅切换选中项）不重建；新请求才重建面板。
-    if (choice_overlay_ != nullptr && choice_request_ == pending.request_id)
+    const bool new_request = choice_request_ != pending.request_id;
+    if (choice_overlay_ != nullptr && !new_request)
     {
         return;
     }
@@ -438,8 +472,18 @@ void BattleScene::RefreshChoicePanel()
         DeferRemoveNode(choice_overlay_);
         choice_overlay_ = nullptr;
     }
-    choice_request_ = pending.request_id;
-    choice_selection_.clear();
+    if (new_request)
+    {
+        choice_request_ = pending.request_id;
+        choice_page_ = 0;
+        choice_selection_.clear();
+    }
+
+    const int count = static_cast<int>(pending.option_ids.size());
+    const int page_count = std::max(1, (count + kChoicePageSize - 1) / kChoicePageSize);
+    choice_page_ = std::max(0, std::min(choice_page_, page_count - 1));
+    const int start = choice_page_ * kChoicePageSize;
+    const int visible_count = std::max(0, std::min(kChoicePageSize, count - start));
 
     auto* overlay = Node::create();
     overlay->setLocalZOrder(7000);
@@ -454,9 +498,9 @@ void BattleScene::RefreshChoicePanel()
     swallow->onTouchBegan = [](Touch*, Event*) { return true; };
     overlay->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
 
-    const int count = static_cast<int>(pending.option_ids.size());
     const float width = 560.0f;
-    const float height = 140.0f + count * 58.0f;
+    const float height =
+        140.0f + visible_count * 58.0f + (page_count > 1 ? 60.0f : 0.0f);
     const Rect panel_rect(kDesignWidth * 0.5f - width * 0.5f,
                           kDesignHeight * 0.5f - height * 0.5f, width, height);
     auto* panel = DrawNode::create();
@@ -467,16 +511,27 @@ void BattleScene::RefreshChoicePanel()
     auto* title = theme::MakeLabel(pending.prompt, 22.0f);
     title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 36.0f);
     overlay->addChild(title);
-
-    float y = panel_rect.getMaxY() - 88.0f;
-    for (int i = 0; i < count; ++i)
+    if (page_count > 1)
     {
-        const int id = pending.option_ids[i];
+        auto* page_label = theme::MakeLabel(
+            "第 " + std::to_string(choice_page_ + 1) + " / " + std::to_string(page_count) +
+                " 页",
+            13.0f, theme::kTextDim);
+        page_label->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 64.0f);
+        overlay->addChild(page_label);
+    }
+
+    float y = panel_rect.getMaxY() - (page_count > 1 ? 100.0f : 88.0f);
+    for (int i = 0; i < visible_count; ++i)
+    {
+        const int index = start + i;
+        const int id = pending.option_ids[static_cast<std::size_t>(index)];
         const bool selected =
             std::find(choice_selection_.begin(), choice_selection_.end(), id) !=
             choice_selection_.end();
-        auto* button = FlatButton::Create(pending.labels[i], Size(460, 48),
-                                          [this, i]() { ToggleChoice(i); });
+        auto* button = FlatButton::Create(pending.labels[static_cast<std::size_t>(index)],
+                                          Size(460, 48),
+                                          [this, index]() { ToggleChoice(index); });
         button->SetAccent(selected);
         button->setPosition(panel_rect.getMidX(), y);
         overlay->addChild(button);
@@ -485,11 +540,52 @@ void BattleScene::RefreshChoicePanel()
 
     const int selected_count = static_cast<int>(choice_selection_.size());
     const bool enough = selected_count >= pending.min_count && selected_count <= pending.max_count;
-    auto* confirm = FlatButton::Create("确认选择", Size(220, 54), [this]() { ConfirmChoice(); });
+    auto* confirm = FlatButton::Create("确认选择", Size(200, 54), [this]() { ConfirmChoice(); });
     confirm->SetAccent(true);
     confirm->SetEnabled(enough);
     confirm->setPosition(panel_rect.getMidX(), panel_rect.origin.y + 44.0f);
     overlay->addChild(confirm);
+
+    if (page_count > 1)
+    {
+        auto* prev = FlatButton::Create("上一页", Size(130, 44), [this]() { ChangeChoicePage(-1); });
+        prev->SetEnabled(choice_page_ > 0);
+        prev->setPosition(panel_rect.getMidX() - 190.0f, panel_rect.origin.y + 44.0f);
+        overlay->addChild(prev);
+
+        auto* next = FlatButton::Create("下一页", Size(130, 44), [this]() { ChangeChoicePage(1); });
+        next->SetEnabled(choice_page_ + 1 < page_count);
+        next->setPosition(panel_rect.getMidX() + 190.0f, panel_rect.origin.y + 44.0f);
+        overlay->addChild(next);
+    }
+}
+
+void BattleScene::RebuildChoicePanel()
+{
+    if (choice_overlay_ != nullptr)
+    {
+        DeferRemoveNode(choice_overlay_);
+        choice_overlay_ = nullptr;
+    }
+    RefreshChoicePanel();
+}
+
+void BattleScene::ChangeChoicePage(int delta)
+{
+    const auto& pending = facade_->GetState().pending_choice;
+    if (!pending.active)
+    {
+        return;
+    }
+    const int count = static_cast<int>(pending.option_ids.size());
+    const int page_count = std::max(1, (count + kChoicePageSize - 1) / kChoicePageSize);
+    const int next = std::max(0, std::min(choice_page_ + delta, page_count - 1));
+    if (next == choice_page_)
+    {
+        return;
+    }
+    choice_page_ = next;
+    RebuildChoicePanel();
 }
 
 void BattleScene::ToggleChoice(int index)
@@ -499,7 +595,7 @@ void BattleScene::ToggleChoice(int index)
     {
         return;
     }
-    const int id = pending.option_ids[index];
+    const int id = pending.option_ids[static_cast<std::size_t>(index)];
     auto it = std::find(choice_selection_.begin(), choice_selection_.end(), id);
     if (it != choice_selection_.end())
     {
@@ -509,8 +605,8 @@ void BattleScene::ToggleChoice(int index)
     {
         choice_selection_.push_back(id);
     }
-    choice_request_ = -1; // 强制按新的选中状态重建面板
-    RefreshChoicePanel();
+    // 同一请求只重建高亮，不清空已选项；新请求由 RefreshChoicePanel 清空。
+    RebuildChoicePanel();
 }
 
 void BattleScene::ConfirmChoice()
@@ -531,10 +627,155 @@ void BattleScene::ConfirmChoice()
     if (!result.ok())
     {
         Toast::Show(this, result.message);
+        RefreshAll();
         return;
     }
     choice_request_ = -1;
+    choice_page_ = 0;
     ResolveEvents();
+}
+
+void BattleScene::ClosePile()
+{
+    if (pile_panel_ != nullptr)
+    {
+        DeferRemoveNode(pile_panel_);
+        pile_panel_ = nullptr;
+        pile_cards_ = nullptr;
+        pile_page_label_ = nullptr;
+        pile_prev_ = nullptr;
+        pile_next_ = nullptr;
+    }
+}
+
+void BattleScene::ShowPile(PileKind kind)
+{
+    if (facade_ == nullptr)
+    {
+        return;
+    }
+    ClosePile();
+    pile_kind_ = kind;
+    pile_page_ = 0;
+    const auto cards = facade_->GetPileCards(kind);
+
+    pile_panel_ = Node::create();
+    pile_panel_->setLocalZOrder(6000);
+    addChild(pile_panel_);
+
+    auto* veil = DrawNode::create();
+    veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.6f));
+    pile_panel_->addChild(veil);
+    auto* swallow = EventListenerTouchOneByOne::create();
+    swallow->setSwallowTouches(true);
+    swallow->onTouchBegan = [](Touch*, Event*) { return true; };
+    pile_panel_->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+    const float width = 940.0f;
+    const float height = 720.0f;
+    const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
+                    kDesignHeight * 0.5f - height * 0.5f, width, height);
+    auto* panel = DrawNode::create();
+    theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+                     theme::ToColor4F(theme::kGold, 0.6f));
+    pile_panel_->addChild(panel);
+
+    auto* title = theme::MakeLabel(
+        std::string(PileName(kind)) + "（" + std::to_string(cards.size()) + " 张，顺序已隐藏）",
+        22.0f);
+    title->setPosition(rect.getMidX(), rect.getMaxY() - 32.0f);
+    pile_panel_->addChild(title);
+
+    pile_page_label_ = theme::MakeLabel("", 14.0f, theme::kTextDim);
+    pile_page_label_->setPosition(rect.getMidX(), rect.getMaxY() - 62.0f);
+    pile_panel_->addChild(pile_page_label_);
+
+    pile_cards_ = Node::create();
+    pile_panel_->addChild(pile_cards_, 2);
+
+    pile_prev_ = FlatButton::Create("上一页", Size(140, 44), [this]() {
+        if (pile_page_ > 0)
+        {
+            --pile_page_;
+            RefreshPilePage();
+        }
+    });
+    pile_prev_->setPosition(rect.getMidX() - 250.0f, rect.origin.y + 44.0f);
+    pile_panel_->addChild(pile_prev_);
+
+    pile_next_ = FlatButton::Create("下一页", Size(140, 44), [this]() {
+        if (pile_page_ + 1 < pile_page_count_)
+        {
+            ++pile_page_;
+            RefreshPilePage();
+        }
+    });
+    pile_next_->setPosition(rect.getMidX() + 250.0f, rect.origin.y + 44.0f);
+    pile_panel_->addChild(pile_next_);
+
+    auto* close = FlatButton::Create("关闭", Size(140, 46), [this]() { ClosePile(); });
+    close->setPosition(rect.getMidX(), rect.origin.y + 44.0f);
+    pile_panel_->addChild(close);
+
+    RefreshPilePage();
+}
+
+void BattleScene::RefreshPilePage()
+{
+    if (pile_cards_ == nullptr || facade_ == nullptr)
+    {
+        return;
+    }
+    pile_cards_->removeAllChildren();
+    const auto cards = facade_->GetPileCards(pile_kind_);
+    const int per_page = 8;
+    pile_page_count_ = std::max(1, (static_cast<int>(cards.size()) + per_page - 1) / per_page);
+    pile_page_ = std::max(0, std::min(pile_page_, pile_page_count_ - 1));
+    if (pile_page_label_ != nullptr)
+    {
+        pile_page_label_->setString("第 " + std::to_string(pile_page_ + 1) + " / " +
+                                    std::to_string(pile_page_count_) + " 页 · 共 " +
+                                    std::to_string(cards.size()) + " 张");
+    }
+    if (pile_prev_ != nullptr)
+    {
+        pile_prev_->SetEnabled(pile_page_ > 0);
+    }
+    if (pile_next_ != nullptr)
+    {
+        pile_next_->SetEnabled(pile_page_ + 1 < pile_page_count_);
+    }
+    if (cards.empty())
+    {
+        auto* empty = theme::MakeLabel("牌堆为空", 20.0f, theme::kTextDim);
+        empty->setPosition(kDesignWidth * 0.5f, 360.0f);
+        pile_cards_->addChild(empty);
+        return;
+    }
+
+    const int start = pile_page_ * per_page;
+    const int count = std::min(per_page, static_cast<int>(cards.size()) - start);
+    const float scale = 1.2f;
+    const float card_width = kCardWidth * scale;
+    const float card_height = kCardHeight * scale;
+    const float gap_x = 24.0f;
+    const float gap_y = 24.0f;
+    const float top = 620.0f;
+    for (int i = 0; i < count; ++i)
+    {
+        const int row = i / 4;
+        const int column = i % 4;
+        const int row_start = row * 4;
+        const int row_count = std::min(4, count - row_start);
+        const float row_width = row_count * card_width + (row_count - 1) * gap_x;
+        const float start_x = kDesignWidth * 0.5f - row_width * 0.5f + card_width * 0.5f;
+        const float x = start_x + column * (card_width + gap_x);
+        const float y = top - row * (card_height + gap_y) - card_height * 0.5f;
+        auto* card_view = CardView::Create(cards[static_cast<std::size_t>(start + i)]);
+        card_view->setScale(scale);
+        card_view->setPosition(x, y);
+        pile_cards_->addChild(card_view);
+    }
 }
 
 void BattleScene::OnPlayRequested(int hand_index, int target_id)
@@ -545,8 +786,25 @@ void BattleScene::OnPlayRequested(int hand_index, int target_id)
     }
     if (target_id == -2)
     {
-        Toast::Show(this, "这张牌需要拖到敌人身上");
-        return;
+        int alive_count = 0;
+        int only_enemy = -1;
+        for (const auto& enemy : enemies_)
+        {
+            if (enemy.alive)
+            {
+                ++alive_count;
+                only_enemy = enemy.id;
+            }
+        }
+        if (alive_count == 1)
+        {
+            target_id = only_enemy;
+        }
+        else
+        {
+            Toast::Show(this, "请把这张牌拖到一名敌人身上");
+            return;
+        }
     }
     const PlayResult result = facade_->PlayCard(hand_index, target_id);
     if (!result.ok())

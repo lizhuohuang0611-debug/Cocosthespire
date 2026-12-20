@@ -46,6 +46,14 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A Win32 `
 - `Tab`：打开/关闭战斗日志。
 - `Esc`：暂停。
 - `F11`：切换全屏。
+- 地图顶栏「存档」可手动保存；回到地图时也会自动保存。主菜单出现「继续游戏」后可读档。
+- 战斗中点抽牌堆/弃牌堆图标可查看牌堆（按定义排序，不显示抽牌顺序）。
+
+## 存档
+
+单机存档位于 Cocos 可写目录的 `cts_save.dat`。存档只在地图等非战斗稳定状态写入，
+包含角色、种子、地图进度、生命、金币、牌组、遗物、商店/事件/遗物池状态与界面随机源。
+战斗中途退出后，「继续游戏」会回到进入该房间前的地图存档点。
 
 ## 联机大厅当前范围与未完成项
 
@@ -75,6 +83,7 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A Win32 `
 
 ```powershell
 .\build\Classes\Content\Debug\cts_full_run_tests.exe
+.\build\Classes\Content\Debug\cts_adventure_save_tests.exe
 ```
 
 ## 文档

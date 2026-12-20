@@ -81,6 +81,7 @@ class AdventureRun {
   const std::optional<battle::BattleSetup>& StartedSetup() const { return startedSetup_; }
   battle::BattleUpdate Submit(battle::PlayerId player, const battle::CommandEnvelope& command);
   battle::BattleSnapshot Snapshot() const { return core_.snapshot(); }
+  std::vector<battle::CardView> PileCards(battle::PlayerId player, battle::CardZone zone) const;
   /***************************************************************************
     函数名称：Cancel
     功    能：取消当前战斗并释放冒险会话，可取得真实停止更新。

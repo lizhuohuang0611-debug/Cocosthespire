@@ -11,6 +11,8 @@
 
 namespace cts::content {
 
+struct SaveLoadAccess;
+
 enum class RoomType { Monster, Event, Shop, Campfire, Elite, Chest, Boss, Dragon };
 using MapNodeId = std::size_t;
 using MapPath = std::vector<MapNodeId>;
@@ -40,6 +42,7 @@ namespace map_detail {
 // 地图和遭遇分别派生随机流，不依赖标准库分布、洗牌实现或另一条流的调用次数。
 class Random {
  public:
+  friend struct ::cts::content::SaveLoadAccess;
   Random(std::uint64_t seed, int stage, std::uint32_t domain);
   int Below(int bound);
 

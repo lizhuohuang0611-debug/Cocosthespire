@@ -126,12 +126,27 @@ public:
     std::optional<cts::content::BossRelicOffer> OpenBossRelics();
     bool ChooseBossRelic(cts::battle::RelicDefinitionId id,
                          const std::vector<std::size_t>& targets = {});
+
+    /// 商店：货架、购买卡牌/药水、删牌服务。全部由 AdventureRun 校验与扣款。
+    std::optional<cts::content::ShopStock> OpenShopStock() const;
+    bool BuyShopCard(std::size_t slot);
+    bool BuyShopPotion(std::size_t slot, std::optional<std::size_t> replace = std::nullopt);
+    std::optional<int> ShopRemovalPrice() const;
+    bool RemoveShopCard(std::size_t deck_index);
+    /// 是否持有商店会员卡（用于展示折后价）。
+    bool ShopMember() const;
+    /// 当前持有药水与栏位（商店替换、界面展示用）。
+    std::vector<cts::content::PotionId> held_potions() const;
+    int potion_capacity() const;
     bool AdvanceStage();
     bool Camp(cts::content::CampAction action,
               std::optional<std::size_t> target = std::nullopt);
 
     bool Vote(std::size_t option);
     bool SettleEvent();
+    /// 只按玩家明确选择的目标结算事件，不代选、不自动尝试。
+    bool SettleEventWithTargets(const cts::content::EventTargets& targets,
+                                const cts::content::EventRelicTargets& trade_ins = {});
     const cts::content::EventRoom* current_event() const;
     std::vector<cts::battle::DeckEntry> EventCardOffer(std::size_t group) const;
     bool ChooseEventCard(std::size_t group, std::optional<std::size_t> selected);
@@ -177,6 +192,10 @@ public:
     {
         return seed_;
     }
+
+    /// 存档/读档：只在地图等非战斗、无待选奖励的安全状态使用。
+    bool SaveGame(const std::string& path) const;
+    bool LoadGame(const std::string& path);
 
 private:
     GameSession() = default;

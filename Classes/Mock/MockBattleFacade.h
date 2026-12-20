@@ -29,6 +29,11 @@ public:
         return PlayResult::Fail(PlayCardError::kInvalidTarget, "当前没有等待中的选择");
     }
     std::vector<BattleEvent> ConsumeEvents() override;
+    std::vector<CardViewData> GetPileCards(PileKind pile) const override
+    {
+        (void)pile;
+        return {};
+    }
     bool IsOver() const override
     {
         return battle_over_;
