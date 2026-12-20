@@ -12,6 +12,7 @@ cocos2d::Scene* CreateMapScene();
 cocos2d::Scene* CreateBattleScene();
 cocos2d::Scene* CreateRewardScene();
 cocos2d::Scene* CreateResultScene(bool victory);
+cocos2d::Scene* CreateOnlineScene();
 
 }  // namespace cocosthespire
 

@@ -44,5 +44,9 @@ void SceneRouter::GoToResult(bool victory)
 {
     Replace(CreateResultScene(victory), 0.5f);
 }
+void SceneRouter::GoToOnline()
+{
+    Replace(CreateOnlineScene());
+}
 
 }  // namespace cocosthespire

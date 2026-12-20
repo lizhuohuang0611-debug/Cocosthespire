@@ -29,6 +29,12 @@ public:
     virtual protocol::BattleUpdate Submit(protocol::PlayerId authenticated,
                                           const protocol::CommandEnvelope& envelope) = 0;
 
+    // 权威核心按自身规则装配出的最近一次开场配置；为空表示沿用调用方传入的 setup。
+    virtual std::optional<protocol::BattleSetup> StartedSetup() const
+    {
+        return std::nullopt;
+    }
+
     // 读取最近发布的权威快照，供在线补足展示使用。
     virtual protocol::BattleSnapshot Snapshot() const = 0;
 

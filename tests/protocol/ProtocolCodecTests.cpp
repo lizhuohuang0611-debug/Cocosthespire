@@ -533,6 +533,124 @@ bool RunProtocolCodecTests()
                         "Codec: decoded CommandEnvelope matches sender fields");
     }
 
+
+    // 定向回归：协议 v5 新增的事件、阶段、选牌域、卡牌选项与伤害种类。
+    {
+        BattleFrame v5;
+        v5.snapshot.stamp.battle = BattleId{7};
+        v5.snapshot.stamp.round = 1;
+        v5.snapshot.stamp.version = 2;
+        v5.snapshot.phase = BattlePhase::PlayerAction;
+        EnemyView enemy;
+        enemy.combatant.id = EntityId{900};
+        enemy.combatant.hp = 500;
+        enemy.combatant.maxHp = 500;
+        enemy.phase = 2;
+        v5.snapshot.enemies.push_back(enemy);
+        ChoiceView choice;
+        choice.request = ChoiceRequestId{3};
+        choice.owner = kHostPlayer;
+        choice.rule = TargetRule{TargetDomain::OwnDiscard, 1, 1};
+        choice.options.push_back(CardInstanceId{1002});
+        choice.cardOptions.push_back(CardView{CardInstanceId{1002}, CardDefinitionId{3}, true, 0});
+        v5.snapshot.pendingChoice = choice;
+        v5.snapshot.lastEvent = 6;
+
+        BattleEvent event;
+        event.battle = BattleId{7};
+        event.version = 2;
+        event.sequence = 1;
+        event.data = EnergyGainedEvent{kHostPlayer, 2};
+        v5.events.push_back(event);
+        event.sequence = 2;
+        event.data = HpHealedEvent{kGuestPlayer, 5};
+        v5.events.push_back(event);
+        event.sequence = 3;
+        event.data = DamageAppliedEvent{EntityId{100}, EntityId{900}, DamageKind::NonAttack, 2, 5};
+        v5.events.push_back(event);
+        event.sequence = 4;
+        event.data = DamageAppliedEvent{EntityId{100}, EntityId{900}, DamageKind::HpLoss, 0, 2};
+        v5.events.push_back(event);
+        event.sequence = 5;
+        event.data = DamageAppliedEvent{EntityId{100}, EntityId{900}, DamageKind::Retaliation, 0, 3};
+        v5.events.push_back(event);
+        event.sequence = 6;
+        event.data = EnemyPhaseChangedEvent{EntityId{900}, 2, 500, 500};
+        v5.events.push_back(event);
+
+        const std::vector<std::uint8_t> bytes = EncodeMessage(Message{BattleFrameMessage{v5}});
+        FrameDecoder decoder;
+        decoder.Append(bytes.data(), bytes.size());
+        FrameHeader header;
+        std::vector<std::uint8_t> payload;
+        Message decoded;
+        const FrameStatus frameStatus = decoder.Next(&header, &payload);
+        DecodeStatus status = DecodeStatus::InvalidPayload;
+        if (frameStatus == FrameStatus::Ok)
+        {
+            status = DecodeMessage(header.type, payload.data(), payload.size(), decoded);
+        }
+        const bool ok = frameStatus == FrameStatus::Ok && status == DecodeStatus::Ok &&
+            EncodeMessage(decoded) == bytes;
+        if (ok)
+        {
+            const BattleFrame& out = std::get<BattleFrameMessage>(decoded).frame;
+            const auto& gotChoice = *out.snapshot.pendingChoice;
+            passed &= Check(out.snapshot.enemies.size() == 1 &&
+                            out.snapshot.enemies[0].phase == 2 &&
+                            gotChoice.rule.domain == TargetDomain::OwnDiscard &&
+                            gotChoice.cardOptions.size() == 1 &&
+                            gotChoice.cardOptions[0].id == CardInstanceId{1002} &&
+                            gotChoice.cardOptions[0].upgraded &&
+                            out.events.size() == 6 &&
+                            std::holds_alternative<EnergyGainedEvent>(out.events[0].data) &&
+                            std::get<EnergyGainedEvent>(out.events[0].data).amount == 2 &&
+                            std::holds_alternative<HpHealedEvent>(out.events[1].data) &&
+                            std::get<HpHealedEvent>(out.events[1].data).player == kGuestPlayer &&
+                            std::get<DamageAppliedEvent>(out.events[2].data).kind == DamageKind::NonAttack &&
+                            std::get<DamageAppliedEvent>(out.events[3].data).kind == DamageKind::HpLoss &&
+                            std::get<DamageAppliedEvent>(out.events[4].data).kind == DamageKind::Retaliation &&
+                            std::holds_alternative<EnemyPhaseChangedEvent>(out.events[5].data) &&
+                            std::get<EnemyPhaseChangedEvent>(out.events[5].data).hp == 500,
+                            "Codec: v5 frame fields and new events round-trip");
+        }
+        else
+        {
+            passed &= Check(false, "Codec: v5 frame failed to decode");
+        }
+    }
+    {
+        const TargetDomain domains[] = {
+            TargetDomain::OwnDiscard, TargetDomain::OwnExhaust,
+            TargetDomain::OwnDraw, TargetDomain::OtherLivingPlayers};
+        for (const TargetDomain domain : domains)
+        {
+            BattleFrame frame;
+            frame.snapshot.stamp.battle = BattleId{7};
+            frame.snapshot.stamp.version = 1;
+            ChoiceView choice;
+            choice.rule = TargetRule{domain, 1, 1};
+            choice.options.push_back(EntityId{100});
+            frame.snapshot.pendingChoice = choice;
+            const std::vector<std::uint8_t> bytes = EncodeMessage(Message{BattleFrameMessage{frame}});
+            FrameDecoder decoder;
+            decoder.Append(bytes.data(), bytes.size());
+            FrameHeader header;
+            std::vector<std::uint8_t> payload;
+            Message decoded;
+            const FrameStatus frameStatus = decoder.Next(&header, &payload);
+            DecodeStatus status = DecodeStatus::InvalidPayload;
+            if (frameStatus == FrameStatus::Ok)
+            {
+                status = DecodeMessage(header.type, payload.data(), payload.size(), decoded);
+            }
+            passed &= Check(frameStatus == FrameStatus::Ok && status == DecodeStatus::Ok &&
+                            std::get<BattleFrameMessage>(decoded).frame.snapshot.pendingChoice->rule.domain ==
+                                domain,
+                            "Codec: v5 target domain round-trip");
+        }
+    }
+
     return passed;
 }
 

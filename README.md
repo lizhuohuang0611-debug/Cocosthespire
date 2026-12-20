@@ -47,6 +47,16 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A Win32 `
 - `Esc`：暂停。
 - `F11`：切换全屏。
 
+## 联机大厅当前范围与未完成项
+
+主菜单“联机合作”已接入联机大厅场景（`Classes/Scenes/OnlineScene.cpp`），底层由 `Classes/Network/OnlineLobby.*` 驱动：
+
+- 已完成：房主创建/解散房间、局域网 UDP 房间发现与列表刷新、点击加入、双方准备/取消准备、加入拒绝与断线中文提示、键盘输入 `地址/端口/房间号` 手动直连；房主侧已提供以 `AdventureRun` 为唯一权威记录的 `AdventureRunHost`（权威入场配置同步、断线后从入口检查点换新 `BattleId` 恢复、旧命令失效、终局结算与双方选牌奖励写回），代码位于 `Classes/Network/AdventureRunHost.*`。
+- 尚未接入：**联机场景只完成大厅、发现、加入和准备，尚不发起真实联机战斗**；`AdventureRunHost` 目前仅由集成测试驱动，尚未与联机场景串联。
+- 尚未实现：药水命令与库存同步、访客奖励/地图/商店/事件选择同步；协议仍只有 14 种 CTSP 消息，没有局外冒险、大厅、药水或奖励消息。
+- 尚未验证：当前开发环境缺少 `third_party/cocos2d-x` 与 Cocos2d-x 4.0 源码，`OnlineScene.cpp`、主菜单接线及相关场景改动**未经编译器验证**；两机局域网实测与真实 Cocos 游戏进程验收也未进行。已完成的自动测试仅覆盖本机回环 TCP/UDP 与真实内容层，包括 `cts_adventure_online_tests`、`cts_online_lobby_tests`、`cts_content_network_tests` 等。
+- 详细记录见 [联机大厅接入与房主冒险权威记录](docs/development/network-online-lobby-log.md)。
+
 ## 目录结构
 
 - `Classes/Core/`：战斗系统、状态、抽牌、敌人规划与公共契约。
@@ -73,3 +83,4 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A Win32 `
 - [成员C 界面与交互设计](docs/成员C-界面与交互设计.md)
 - [开发环境与常见问题](docs/development-environment.md)
 - [模块职责与双人战斗边界](docs/architecture/module-ownership.md)
+- [联机大厅接入与房主冒险权威记录](docs/development/network-online-lobby-log.md)
