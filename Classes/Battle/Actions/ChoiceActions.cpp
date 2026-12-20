@@ -41,10 +41,21 @@ class MoveChosenCardsAction final : public GameAction {
  ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     if (BattleLifecycle::IsClosed(context.state())) return StepCancelChain{};
-    if (MoveSelectedHandCards(context.state(), selection_, destination_) !=
+    auto& state = context.state();
+    auto* owner = state.findPlayer(selection_.owner);
+    const auto source = ChoiceSourceZone(selection_.rule.domain);
+    if (!owner || !source) return ActionFault{ActionFaultCode::StateInvariant};
+    CardSelectionRecord record{*source, destination_, {}};
+    for (const auto& value : selection_.values) {
+      const auto* id = std::get_if<CardInstanceId>(&value);
+      if (!id) return ActionFault{ActionFaultCode::InvalidContinuation};
+      record.cards.push_back(*id);
+    }
+    if (MoveSelectedHandCards(state, selection_, destination_) !=
         ChoiceMoveResult::Moved) {
       return ActionFault{ActionFaultCode::StateInvariant};
     }
+    owner->lastSelection = std::move(record);
     return StepCompleted{};
   }
  private:
@@ -79,8 +90,8 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
     if (!std::holds_alternative<std::monostate>(input)) {
       return ActionFault{ActionFaultCode::InvalidContinuation};
     }
-    const PlayerState* actor = nullptr;
-    for (const auto& player : state.players) {
+    PlayerState* actor = nullptr;
+    for (auto& player : state.players) {
       if (player.entity != actor_) continue;
       if (actor) return ActionFault{ActionFaultCode::StateInvariant};
       actor = &player;
@@ -89,6 +100,10 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
       return ActionFault{ActionFaultCode::StateInvariant};
     }
     owner_ = actor->player;
+    const auto source = ChoiceSourceZone(rule_.domain);
+    if (!source) return ActionFault{ActionFaultCode::InvalidEffect};
+    // 无候选、满手、选 0 张均为本组空结果，不能读到上一组。
+    actor->lastSelection = CardSelectionRecord{*source, destination_, {}};
     if (destination_ == CardZone::Hand) {
       if (actor->piles.hand.size() > CardPiles::kMaxHandSize) return ActionFault{ActionFaultCode::StateInvariant};
       const auto space = CardPiles::kMaxHandSize - actor->piles.hand.size();

@@ -108,6 +108,7 @@ std::optional<EffectReadView> BuildReadView(
       owner->piles.resolving.end(), *owner->resolvingCard) != owner->piles.resolving.end()) {
     view.resolvingCard = owner->resolvingCard;
     view.paidEnergy = owner->paidEnergy;
+    view.resolvingHandIndex = owner->resolvingHandIndex;
   }
   view.lastDrawn = owner->lastDrawn;
   view.lastDamage = owner->lastDamage;
@@ -162,6 +163,12 @@ std::optional<EffectReadView> BuildReadView(
       !read_pile(owner->piles.discard, view.ownDiscard) ||
       !read_pile(owner->piles.exhaust, view.ownExhaust) ||
       !read_pile(owner->lastDrawn, view.lastDrawnCards)) return std::nullopt;
+  if (view.resolvingCard && owner->lastSelection) {
+    const auto& record = *owner->lastSelection;
+    CardSelectionReadResult result{record.source, record.destination, {}};
+    if (!read_pile(record.cards, result.cards)) return std::nullopt;
+    view.lastSelection = std::move(result);
+  }
   return view;
 }
 

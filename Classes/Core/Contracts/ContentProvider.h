@@ -219,6 +219,16 @@ struct DamageReadResult {
     bool depletedHp = false;  // 归零不等于真正击杀（可能转阶段）。
     bool killed = false;
 };
+/***************************************************************************
+  类型名称：CardSelectionReadResult
+  功    能：描述本次选牌步骤实际选中或移动的卡牌。
+  说    明：destination 为空表示仅选择；cards 保持提交顺序。
+ ***************************************************************************/
+struct CardSelectionReadResult {
+    CardZone source = CardZone::Hand;
+    std::optional<CardZone> destination;
+    std::vector<CardView> cards;
+};
 struct EffectReadView {
     BattleViewStamp stamp;
     BattlePhase phase;
@@ -247,6 +257,9 @@ struct EffectReadView {
     std::vector<CardView> ownDiscard;
     std::vector<CardView> ownExhaust;
     std::optional<DamageReadResult> lastDamage;
+    // 仅在本张牌结算期间有效；原手牌位置从 0 开始。
+    std::optional<std::size_t> resolvingHandIndex;
+    std::optional<CardSelectionReadResult> lastSelection;
 };
 
 /***************************************************************************

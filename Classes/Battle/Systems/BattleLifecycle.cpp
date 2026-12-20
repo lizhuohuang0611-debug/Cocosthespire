@@ -24,6 +24,8 @@ namespace {
 void ClearDeadPlayer(BattleState& state, PlayerState& player) {
   player.ready = true;
   player.piles = CardPiles{};
+  player.resolvingHandIndex.reset();
+  player.lastSelection.reset();
   auto& cards = state.cardInstances;
   cards.erase(std::remove_if(cards.begin(), cards.end(),
                              [&player](const CardInstance& card) {
