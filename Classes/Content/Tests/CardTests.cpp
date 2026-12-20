@@ -357,8 +357,9 @@ void CheckCatalog() {
   Require(total.size() == 6 && total[Ironclad] == 90 && total[Silent] == 91 && total[Ronin] == 64 &&
           total[Colorless] == 58 && total[CardPool::Special] == 7 && total[CardPool::Event] == 6,
           "设计卡池数量错误");
-  constexpr int expectedDefinitions = 118;  // 310 条设计中：117 种双形态和仅基础版金币
-  constexpr int expectedForms = 117 * 2 + 1;
+  constexpr int dualForms = 122;  // 原设计中双形态种数；仅基础版的金币另计。
+  constexpr int expectedDefinitions = dualForms + 1;
+  constexpr int expectedForms = dualForms * 2 + 1;
   const auto checkChoice = [&](CardPool pool, std::uint16_t number, std::string_view name,
                                CardKind kind, int cost) {
     const auto& card = Card(pool, name);
@@ -378,7 +379,7 @@ void CheckCatalog() {
   checkChoice(Ronin, 4, "预备", CardKind::Skill, 1);
   checkChoice(Ronin, 105, "燕返", CardKind::Attack, 1);
   checkChoice(Colorless, 18, "深谋远虑", CardKind::Skill, 0);
-  Require(CardCatalog().size() == 310 + 6 && playable[Ironclad] == 40 && playable[Silent] == 28 &&
+  Require(CardCatalog().size() == 310 + 6 && playable[Ironclad] == 43 && playable[Silent] == 30 &&
           playable[Ronin] == 28 && playable[Colorless] == 19 &&
           playable[CardPool::Special] == 3 && playable[CardPool::Event] == 6 &&
           definitions == expectedDefinitions + 6 && forms == expectedForms + 6,
@@ -1054,7 +1055,99 @@ void CheckGroupAttacks(bool up) {
   single.ExpectEnemy(kLast, 0);
 }
 
+void CheckHistoryCards(bool up) {
+  const auto& perfect = Card(Ironclad, "完美打击");
+  Fight alone(perfect, up, {}, {});
+  alone.Play({kEnemy}, 2);
+  alone.ExpectDamage(up ? 9 : 8);
+  const auto strike = CardId(Ironclad, 1);
+  Fight mixed(perfect, up, {strike, strike, kSkill}, {CardId(Ironclad, 109), kSkill},
+              {CardId(Colorless, 53), CardId(Ironclad, 113), CardId(Ironclad, 103)});
+  auto& piles = mixed.Actor().piles;
+  piles.exhaust.push_back(piles.hand.front());
+  piles.hand.erase(piles.hand.begin());
+  auto expected = piles.discard;
+  expected.push_back(kCard);
+  const auto result = mixed.turns->TryPlay(kA, kCard, {kEnemy});
+  mixed.CheckResolved(result, 2, expected, {CardInstanceId{2}});
+  mixed.ExpectDamage(6 + 6 * (up ? 3 : 2));
+
+  const auto& memento = Card(Silent, "铭记死亡");
+  Fight zero(memento, up);
+  zero.Play({kEnemy}, 1);
+  zero.ExpectDamage(up ? 11 : 9);
+  Fight discard(Card(Silent, "早有准备"), true, {memento.id}, {kSkill, kAttack});
+  discard.state.cardInstances.at(1).upgraded = up;
+  discard.Play({}, 0);
+  discard.Check(discard.Actor().roundHistory.cardsDiscarded == 2 &&
+                discard.Actor().piles.discard.size() == 3 &&
+                discard.turns->TryPlay(kA, CardInstanceId{2}, {kEnemy}) == PlayCardResult::Resolved,
+                "主动弃两张与出牌归堆必须分开");
+  discard.ExpectDamage(up ? 21 : 17);
+
+  const auto& murder = Card(Silent, "谋杀");
+  Fight first(murder, up);
+  first.Play({kEnemy}, up ? 2 : 3);
+  first.ExpectDamage(2);  // 首轮实际抽到本牌，队友的抽牌不算。
+  Fight unpaid(murder, up);
+  const auto energy = up ? 1 : 2;
+  unpaid.Actor().energy = energy;
+  unpaid.Check(unpaid.turns->TryPlay(kA, kCard, {kEnemy}) == PlayCardResult::InsufficientEnergy &&
+               unpaid.Actor().energy == energy && ContainsCard(unpaid.Actor().piles.hand) &&
+               !unpaid.Actor().battleHistory.cardsPlayed, "费用不足不得改变实例、能量或出牌历史");
+  unpaid.ExpectDamage(0);
+
+  // 首轮抽后空翻，额外抽两张；次轮正常抽到谋杀。只打指定目标。
+  Fight draw(registry, Card(Silent, "后空翻"), false, {kEnemy, kLast}, {},
+             {murder.id, kAttack, kSkill});
+  draw.state.cardInstances.at(1).upgraded = up;
+  draw.Play({}, 1);
+  draw.Check(draw.turns->EndTurn(kA) == TurnResult::Applied &&
+             draw.turns->EndTurn(kB) == TurnResult::Advanced &&
+             draw.Actor().battleHistory.normalDrawn == 2 && draw.Actor().battleHistory.extraDrawn == 2 &&
+             draw.turns->TryPlay(kA, CardInstanceId{2}, {kLast}) == PlayCardResult::Resolved &&
+             draw.Actor().energy == 20 - (up ? 2 : 3) && draw.state.enemies[1].hp == 495,
+             "谋杀应合计本人跨轮实抽，升级仅降费");
+  draw.ExpectDamage(0);
+
+  // 只有一张库存时，抽二只计实际入手的一张。
+  Fight shortDraw(Card(Silent, "后空翻"), false, {}, {murder.id});
+  shortDraw.state.cardInstances.at(1).upgraded = up;
+  shortDraw.Play({}, 1);
+  shortDraw.Check(shortDraw.turns->TryPlay(kA, CardInstanceId{2}, {kEnemy}) == PlayCardResult::Resolved,
+                  "少抽后的谋杀未能打出");
+  shortDraw.ExpectDamage(3);
+
+  const auto& spite = Card(Ironclad, "怨恨");
+  const auto& eye = Card(Ironclad, "邪眼");
+  // 祭品同时付血、消耗；同一轮打出两张牌，检验按段加成。
+  Fight game(Card(Ironclad, "祭品"), false, {}, {eye.id, spite.id, kSkill});
+  game.state.cardInstances.at(1).upgraded = up;
+  game.state.cardInstances.at(2).upgraded = up;
+  game.Play({}, 0, true, 2);
+  game.Apply(kActor, kStrengthStatus, 2);
+  game.Apply(kActor, kDexterityStatus, 1);
+  game.Check(game.turns->TryPlay(kA, CardInstanceId{3}, {kEnemy}) == PlayCardResult::Resolved &&
+             game.turns->TryPlay(kA, CardInstanceId{2}, {}) == PlayCardResult::Resolved &&
+             game.Actor().block == 2 * (up ? 12 : 9), "邪眼应分两段获得格挡");
+  game.ExpectDamage((up ? 3 : 2) * 7);
+
+  // 上一轮的付血与消耗仍在整场历史里，不能使本轮的两种条件成立。
+  for (const auto id : {spite.id, eye.id}) {
+    Fight reset(Card(Ironclad, "祭品"), false, {}, {id, kSkill, kSkill, kSkill});
+    reset.state.cardInstances.at(1).upgraded = up;
+    reset.Play({}, 0, true, 2);
+    const auto targets = id == spite.id ? std::vector<EntityId>{kEnemy} : std::vector<EntityId>{};
+    reset.Check(reset.turns->EndTurn(kA) == TurnResult::Applied &&
+                reset.turns->EndTurn(kB) == TurnResult::Advanced &&
+                reset.turns->TryPlay(kA, CardInstanceId{2}, targets) == PlayCardResult::Resolved &&
+                reset.Actor().block == (id == eye.id ? (up ? 11 : 8) : 0), "邪眼误计上轮消耗");
+    reset.ExpectDamage(id == spite.id ? 5 : 0);
+  }
+}
+
 void CheckP6Counters(bool up) {
+  CheckHistoryCards(up);
   Fight first(Card(Colorless, "金斧"), up);
   first.Play({kEnemy}, 1);
   first.ExpectDamage(0);
