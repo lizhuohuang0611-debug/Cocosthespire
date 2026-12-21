@@ -88,6 +88,27 @@ void CheckCatalog() {
           Contains(FindEvent(Id::T23)->options[0], "加赛"), "战斗条件奖励预览错误");
 }
 
+void CheckEncounterPreviews() {
+  Require(Contains(FindEvent(Id::Y02)->options[0], "W03 锹甲虫＋酸囊虫") &&
+          Contains(FindEvent(Id::Z02)->options[0], "W07 石像鬼＋守钟人") &&
+          Contains(FindEvent(Id::D02)->options[0], "W11 网斗士＋重装角斗士"),
+          "专属遗物战斗须按出场顺序展示完整组名");
+  const auto arena = FindEvent(Id::T23)->options[0];
+  Require(Contains(arena, "矿洞 W01 矿道猎犬 → S01 重锤监工") &&
+          Contains(arena, "地下古城 W05 铁甲河蟹 → S08 古城行刑官") &&
+          Contains(arena, "王城与神殿 W09 城墙弩炮 → S09 赤拳斗士"),
+          "擂台应逐图列明首场与加赛的组号和对手");
+  Require(!FindEventEncounter(Id::T23, 0) && !FindEventEncounter(Id::T23, 4, true) &&
+          !FindEventEncounter(Id::Y02, 2) && !FindEventEncounter(Id::D02, 3, true),
+          "指定战斗不可串图或为非擂台事件追加加赛");
+  for (auto id : {Id::T06, Id::T22, Id::Y05, Id::Z06, Id::D05}) {
+    Require(Contains(FindEvent(id)->options[0], "普通战斗"), "普通战斗不得预告固定对手");
+    for (int stage = 1; stage <= 3; ++stage) {
+      Require(!FindEventEncounter(id, stage), "普通战斗不可指定阵容");
+    }
+  }
+}
+
 void CheckPools() {
   auto poor = Player();
   poor.hp = 1;
@@ -309,6 +330,7 @@ void CheckRelics() {
 int main() {
   try {
     CheckCatalog();
+    CheckEncounterPreviews();
     CheckPools();
     CheckTrades();
     CheckSolo();
