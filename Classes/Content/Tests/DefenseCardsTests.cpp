@@ -3,6 +3,8 @@
 
 #include "Battle/Systems/StatusSystem.h"
 #include "CardFight.h"
+#include "Content/BattleContent.h"
+#include "Content/Relics/BossRewards.h"
 #include "Model/BattleState.h"
 
 namespace {
@@ -20,6 +22,12 @@ constexpr CardDefinitionId C(std::uint16_t n) { return CardId(CardPool::Colorles
 
 // 保留共享测试牌序及内容，仅将敌人意图改为同时命中双方。
 struct Registry : card_test::Registry {
+  const RelicDefinition* findRelic(RelicDefinitionId id) const override {
+    return BattleContent().findRelic(id);
+  }
+  const IContentRule* findRule(ContentRuleId id) const override {
+    return BattleContent().findRule(id);
+  }
   EnemyPlan plan(const EnemyDecisionView& view, DecisionRandom&) const override {
     EnemyPlan plan{1, EnemyTargetPolicy::Specified, {}, actions};
     for (const auto& player : view.players) if (player.hp > 0) plan.preferredTargets.push_back(player.id);
@@ -35,20 +43,23 @@ struct Fight {
   std::array<ClientSequence, 2> sequences{};
 
   Fight(const Deck& hand, const Deck& rest = {}, const Deck& ally = {}, std::size_t enemies = 1,
-        std::vector<EffectSpec> actions = {}, int enemyHp = 500) {
+        std::vector<EffectSpec> actions = {}, int enemyHp = 500,
+        std::vector<RelicDefinitionId> relics = {}) {
     registry.hero.baseEnergy = 16;
     registry.hero.drawPerTurn = static_cast<std::uint32_t>(hand.size());
+    const auto eye = BossRelicId(StageBoss::Medusa, 1);
+    const auto extra = std::count(relics.begin(), relics.end(), eye);
     registry.actions = std::move(actions);
     registry.enemy.maxHp = enemyHp;
     BattleSetup setup{BattleId{1}, kSeed,
-        {{PlayerId{1}, registry.hero.id, 100, 100, OrderedDeck(hand, rest), {}}},
+        {{PlayerId{1}, registry.hero.id, 100, 100, OrderedDeck(hand, rest), std::move(relics)}},
         std::vector<EnemyDefinitionId>(enemies, registry.enemy.id)};
     if (!ally.empty()) setup.players.push_back({PlayerId{2}, registry.hero.id, 100, 100, ally, {}});
     auto start = battle.start(setup);
     Check(!start.error && !start.update.stopped && start.update.frame,
           "战斗装配失败：" + std::string(FindCardInfo(hand.front().definition)->name));
     frame = std::move(*start.update.frame);
-    Check(Player().hand.size() == hand.size() && (ally.empty() || Player(1).hand.size() == ally.size()),
+    Check(Player().hand.size() == hand.size() + extra && (ally.empty() || Player(1).hand.size() == ally.size()),
           "初始手牌数量错误");
   }
   const PlayerView& Player(std::size_t seat = 0) const { return frame.snapshot.players.at(seat); }
@@ -275,11 +286,12 @@ void CheckPoison(bool up) {
 }
 
 void CheckPetrify() {
-  constexpr auto gaze = CardId(CardPool::Special, 6);
-  Fight f({{gaze}, {I(2)}, {I(2)}}, {{I(2)}, {I(2)}, {I(2)}, {I(219)}, {I(2)}, {I(2)}, {I(2)}},
-          Deck(3, {I(1)}));
-  f.Play(gaze);
-  Check(f.Player().hand.size() == 5 && Stacks(f.Hero(), kPetrifyStatus) == 1, "直视应先抽3张再获得石化");
+  constexpr auto temptation = CardId(CardPool::Special, 6);
+  Fight f(Deck(3, {I(2)}), {{I(2)}, {I(2)}, {I(2)}, {I(219)}, {I(2)}, {I(2)}, {I(2)}},
+          Deck(3, {I(1)}), 1, {}, 500, {BossRelicId(StageBoss::Medusa, 1)});
+  f.Play(temptation);
+  Check(f.Player().hand.size() == 6 && Stacks(f.Hero(), kPetrifyStatus) == 1 && f.Player().piles.exhaust == 1,
+        "蛇瞳生成的诱惑应抽3张、石化并消耗");
   f.Next();
   Check(f.Player().hand.size() == 2 && f.Player(1).hand.size() == 3, "石化只减本人正常补牌");
   f.Play(I(219));

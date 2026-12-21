@@ -28,11 +28,14 @@ struct AdventureCheckpoint {
   std::optional<std::uint64_t> retrySeed;
 };
 
+enum class AdventureMode { Campaign, BossTest };
+
 // 房主整局入口。房间外持有资源，战斗内只接受核心的命令回执及真实终局。
 class AdventureRun {
  public:
   AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
-               std::set<EventId> seen = {}, AdventureBalance balance = {});
+               std::set<EventId> seen = {}, AdventureBalance balance = {},
+               AdventureMode mode = AdventureMode::Campaign);
   explicit AdventureRun(AdventureCheckpoint checkpoint);
   // 战斗中返回入场检查点；战后选牌尚未完成时不允许以旧战斗回滚永久收益。
   std::optional<AdventureCheckpoint> Checkpoint() const;
@@ -129,6 +132,7 @@ class AdventureRun {
   bool battleCleared_ = false;
   bool won_ = false;
   AdventureBalance balance_;
+  AdventureMode mode_ = AdventureMode::Campaign;
   std::set<battle::BattleId> usedBattles_;
   std::optional<std::uint64_t> retrySeed_;
   std::optional<AdventureCheckpoint> entrance_;

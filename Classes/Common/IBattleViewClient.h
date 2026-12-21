@@ -21,6 +21,7 @@ public:
         return FindCard(definition);
     }
     virtual std::string EnemyName(battle::EntityId entity) const = 0;
+    virtual bool EnemyIsBoss(battle::EntityId, int max_hp) const { return max_hp >= 100; }
     virtual std::vector<battle::CardView> PileCards(battle::CardZone zone) const
     {
         (void)zone;

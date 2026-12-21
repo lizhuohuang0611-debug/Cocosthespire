@@ -104,6 +104,8 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/ContentAssembly.cpp
     ../Battle/Systems/EnemyPlanning.h
     ../Battle/Systems/EnemyPlanning.cpp
+    ../Battle/Systems/BossMechanics.h
+    ../Battle/Systems/BossMechanics.cpp
 )
 
 # CTS_P48B_CORE：运行时内容规则。

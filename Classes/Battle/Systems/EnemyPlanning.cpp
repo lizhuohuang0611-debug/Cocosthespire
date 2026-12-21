@@ -13,9 +13,12 @@
 #include <utility>
 
 #include "Battle/Actions/ActionContext.h"
+#include "Battle/Actions/DamageAction.h"
 #include "Battle/Actions/GainBlockAction.h"
 #include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/BossMechanics.h"
+#include "Battle/Systems/CardMutationSystem.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Battle/Systems/TurnManager.h"
 #include "Model/BattleState.h"
@@ -90,8 +93,19 @@ EnemyDecisionView MakeView(const BattleState& state, const EnemyState& enemy,
   view.previous = enemy.intent;
   view.phase = enemy.phase;
   view.phaseOpeningPending = enemy.phaseOpeningPending;
+  view.lastExecutedMove = enemy.lastExecutedMove;
+  view.lastPlayedClass = enemy.lastPlayedClass;
+  view.napping = StatusSystem::Stacks(state, enemy.entity, kSleepingStatus).value_or(0) > 0;
+  view.completedNaps = enemy.completedNaps;
+  view.rage = StatusSystem::Stacks(state, enemy.entity, kRageStatus).value_or(0);
+  view.crowns = StatusSystem::Stacks(state, enemy.entity, kCrownStatus).value_or(0);
   for (const auto& p : state.players) view.players.push_back(ToView(p));
-  for (const auto& e : state.enemies) view.enemies.push_back(ToView(e));
+  for (const auto& e : state.enemies) {
+    view.enemies.push_back(ToView(e));
+    if (e.bossParent != enemy.entity || !e.isAlive()) continue;
+    if (e.mechanic == BossMechanic::Hematite) view.hematiteAlive = true;
+    if (e.mechanic == BossMechanic::Obsidian) view.obsidianAlive = true;
+  }
   return view;
 }
 
@@ -120,7 +134,37 @@ const EnemyTurnConfig* FindConfig(const TurnConfig& config, EntityId enemy) {
   返 回 值：支持且参数合法时 true。
   说    明：目标只能来自玩家席位；允许死亡的偏好目标，稍后过滤。
  ***************************************************************************/
-bool ValidPlan(const BattleState& state, const EnemyPlan& plan) {
+bool ValidOperation(const BattleState& state, const EnemyState& enemy,
+                    TargetBinding binding, const EnemyOperationSpec& op) {
+  using Op = EnemyOperation;
+  using Boss = BossMechanic;
+  if (op.amount < 0) return false;
+  if (op.operation == Op::GiveCards || op.operation == Op::TransformCards) {
+    if (binding != TargetBinding::IntentTargets || !state.content) return false;
+    if (op.operation == Op::GiveCards) {
+      return (enemy.mechanic == Boss::Medusa || enemy.mechanic == Boss::Dragon) &&
+             ValidGeneration({{{op.card, false}}, static_cast<std::uint32_t>(op.amount),
+                              op.zone, op.randomPosition}, *state.content);
+    }
+    const auto* from = state.content->findCard(op.card);
+    const auto* to = state.content->findCard(op.replacement);
+    return enemy.mechanic == Boss::Dragon && from && from->id == op.card &&
+           to && to->id == op.replacement && op.card != op.replacement;
+  }
+  if (binding != TargetBinding::Actor) return false;
+  switch (op.operation) {
+    case Op::SummonOres: case Op::SwallowOres: return enemy.mechanic == Boss::Taotie;
+    case Op::StartNap: case Op::Nap: case Op::Wake: return enemy.mechanic == Boss::Giant;
+    case Op::AccumulateRage: case Op::Crash: case Op::Recover: return enemy.mechanic == Boss::Minotaur;
+    case Op::Coronate: return enemy.mechanic == Boss::Angel && op.amount <= 3;
+    case Op::GuardParent: return enemy.bossParent &&
+        (enemy.mechanic == Boss::CherubA || enemy.mechanic == Boss::CherubB);
+    case Op::ClearWeakVulnerable: return enemy.mechanic == Boss::Medusa;
+    default: return false;
+  }
+}
+
+bool ValidPlan(const BattleState& state, const EnemyState& enemy, const EnemyPlan& plan) {
   switch (plan.targetPolicy) {
     case EnemyTargetPolicy::Fixed:
     case EnemyTargetPolicy::RandomLiving:
@@ -148,6 +192,8 @@ bool ValidPlan(const BattleState& state, const EnemyPlan& plan) {
       if (!actor || block->amount < 0) return false;
     } else if (const auto* status = std::get_if<ApplyStatusSpec>(&primitive->effect)) {
       if ((!actor && !target) || !StatusSystem::CanApply(status->status, status->stacks)) return false;
+    } else if (const auto* operation = std::get_if<EnemyOperationSpec>(&primitive->effect)) {
+      if (!ValidOperation(state, enemy, primitive->targets, *operation)) return false;
     } else {
       return false;
     }
@@ -214,7 +260,8 @@ std::vector<EntityId> ChooseTargets(const BattleState& state, const EnemyPlan& p
   返 回 值：EnemyIntent。
   说    明：每条效果一项预览；无目标的目标效果不展示为实际攻击。
  ***************************************************************************/
-EnemyIntent MakeIntent(const EnemyPlan& plan, std::vector<EntityId> targets) {
+EnemyIntent MakeIntent(const EnemyDecisionView& view, BossMechanic mechanic,
+                        const EnemyPlan& plan, std::vector<EntityId> targets) {
   EnemyIntent intent{};
   intent.moveId = plan.moveId;
   intent.targets = std::move(targets);
@@ -227,7 +274,38 @@ EnemyIntent MakeIntent(const EnemyPlan& plan, std::vector<EntityId> targets) {
       intent.previews.push_back({IntentKind::Block, block->amount, 1, std::nullopt});
     } else if (const auto* status = std::get_if<ApplyStatusSpec>(&primitive.effect)) {
       intent.previews.push_back({IntentKind::Status, status->stacks, 1, status->status});
+    } else if (const auto* op = std::get_if<EnemyOperationSpec>(&primitive.effect)) {
+      using Op = EnemyOperation;
+      switch (op->operation) {
+        case Op::SummonOres:
+          intent.previews.push_back({IntentKind::Special, 2, 1, std::nullopt});
+          break;
+        case Op::SwallowOres:
+          if (view.hematiteAlive) intent.previews.push_back({IntentKind::Status, 3, 1, kStrengthStatus});
+          if (view.obsidianAlive) intent.previews.push_back({IntentKind::Status, 5, 1, kRegenerationStatus});
+          if (!view.hematiteAlive && !view.obsidianAlive)
+            intent.previews.push_back({IntentKind::Special, 10, 1, std::nullopt});
+          break;
+        case Op::GuardParent:
+          intent.previews.push_back({IntentKind::Block, op->amount, 1, std::nullopt});
+          intent.previews.push_back({IntentKind::Special, op->amount, 1, std::nullopt});
+          break;
+        case Op::Wake: case Op::Recover:
+          intent.previews.push_back({IntentKind::Special, 0, 1, kStaggeredStatus});
+          break;
+        case Op::GiveCards:
+        case Op::TransformCards:
+          intent.previews.push_back({IntentKind::Special, op->amount, 1, std::nullopt});
+          break;
+        default: break;
+      }
     }
+  }
+  // v5：观察仍显示本轮攻击；附加 Special.amount 传递当前预计的模仿招式 ID。
+  if (mechanic == BossMechanic::Mirror && plan.moveId == 401) {
+    const int next = view.lastPlayedClass == CardClass::Skill ? 403 :
+                     view.lastPlayedClass == CardClass::Power ? 405 : 402;
+    intent.previews.push_back({IntentKind::Special, next, 1, std::nullopt});
   }
   return intent;
 }
@@ -240,7 +318,7 @@ EnemyIntent MakeIntent(const EnemyPlan& plan, std::vector<EntityId> targets) {
   说    明：只有轮初、新计划或目标失效才调用 B 的 plan；不在每次出牌重抽随机目标。
  ***************************************************************************/
 bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& policy,
-                DecisionReason reason) {
+                DecisionReason reason, bool force = false) {
   if (!enemy.isAlive()) {
     if (enemy.intent) {
       enemy.intent.reset();
@@ -249,8 +327,8 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
     enemy.plannedMove.reset();
     return true;
   }
-  if (reason != DecisionReason::RoundPlanning && enemy.intent && enemy.plannedMove) {
-    if (!ValidPlan(state, *enemy.plannedMove)) return false;
+  if (reason != DecisionReason::RoundPlanning && !force && enemy.intent && enemy.plannedMove) {
+    if (!ValidPlan(state, enemy, *enemy.plannedMove)) return false;
     const auto& targets = enemy.intent->targets;
     const bool valid = std::all_of(targets.begin(), targets.end(), [&](auto id) {
       return std::any_of(state.players.begin(), state.players.end(),
@@ -263,9 +341,10 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
   auto engine = state.enemyDecisionRandom;
   RandomAdapter random(engine);
   try {
-    auto plan = policy.plan(MakeView(state, enemy, reason), random);
-    if (!ValidPlan(state, plan)) return false;
-    auto intent = MakeIntent(plan, ChooseTargets(state, plan, random));
+    const auto view = MakeView(state, enemy, reason);
+    auto plan = policy.plan(view, random);
+    if (!ValidPlan(state, enemy, plan)) return false;
+    auto intent = MakeIntent(view, enemy.mechanic, plan, ChooseTargets(state, plan, random));
     const bool changed = !SameIntent(enemy.intent, std::optional<EnemyIntent>{intent});
     enemy.plannedMove = std::move(plan);
     enemy.intent = std::move(intent);
@@ -277,6 +356,121 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
   return true;
 }
 
+class ExecuteEnemyOperation final : public GameAction {
+ public:
+  ExecuteEnemyOperation(EntityId actor, EntityId target, EnemyOperationSpec spec)
+      : actor_(actor), target_(target), spec_(spec) {}
+
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    auto& state = context.state();
+    if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
+    auto* source = state.findEnemy(actor_);
+    if (!source) return Fault();
+    if (!source->isAlive()) return StepCompleted{};
+    const auto add = [&](StatusTypeId id, int amount) {
+      return StatusSystem::Apply(state, actor_, actor_, id, amount) != StatusResult::Fault;
+    };
+    const auto clear = [&](StatusTypeId id) {
+      return StatusSystem::Remove(state, actor_, id, std::nullopt) != StatusResult::Fault;
+    };
+    const auto set = [&](StatusTypeId id, int amount) {
+      const auto current = StatusSystem::Stacks(state, actor_, id);
+      if (!current) return false;
+      if (*current <= amount) return add(id, amount - *current);
+      return StatusSystem::Remove(state, actor_, id, static_cast<std::uint32_t>(*current - amount)) !=
+          StatusResult::Fault;
+    };
+    using Op = EnemyOperation;
+    switch (spec_.operation) {
+      case Op::SummonOres:
+        for (auto& enemy : state.enemies) {
+          if (enemy.bossParent != actor_ || !BossMechanics::IsOre(enemy.mechanic) || enemy.isAlive()) continue;
+          enemy.hp = enemy.maxHp;
+          enemy.block = 0;
+          enemy.statuses.clear();
+        }
+        break;
+      case Op::SwallowOres: {
+        bool hematite = false;
+        bool obsidian = false;
+        for (auto& enemy : state.enemies) {
+          if (enemy.bossParent != actor_ || !BossMechanics::IsOre(enemy.mechanic) || !enemy.isAlive()) continue;
+          if (enemy.mechanic == BossMechanic::Hematite) hematite = true;
+          else obsidian = true;
+          BossMechanics::RetireOre(state, enemy);
+        }
+        if (hematite && !add(kStrengthStatus, 3)) return Fault();
+        if (obsidian && !add(kRegenerationStatus, 5)) return Fault();
+        if (!hematite && !obsidian)
+          context.scheduleFollowUp(std::make_unique<DamageAction>(actor_, actor_, 10, DamageKind::HpLoss));
+        break;
+      }
+      case Op::StartNap:
+        source->completedNaps = 0;
+        if (!set(kSleepingStatus, 1) || !add(kArtifactStatus, spec_.amount)) return Fault();
+        break;
+      case Op::Nap: {
+        const auto sleeping = StatusSystem::Stacks(state, actor_, kSleepingStatus);
+        if (!sleeping || *sleeping <= 0) return Fault();
+        if (++source->completedNaps >= 3 && (!clear(kSleepingStatus) || !set(kStaggeredStatus, 1)))
+          return Fault();
+        break;
+      }
+      case Op::Wake:
+        if (!clear(kSleepingStatus) || !clear(kStaggeredStatus)) return Fault();
+        break;
+      case Op::AccumulateRage: {
+        const auto rage = StatusSystem::Stacks(state, actor_, kRageStatus);
+        if (!rage || *rage > 3 || !set(kRageStatus, std::min(3, *rage + (source->attackHpLostThisMove ? 1 : 2))))
+          return Fault();
+        break;
+      }
+      case Op::Crash:
+        if (!clear(kRageStatus) || !set(kStaggeredStatus, 1)) return Fault();
+        break;
+      case Op::Recover:
+        if (!clear(kStaggeredStatus)) return Fault();
+        break;
+      case Op::Coronate:
+        if (!set(kCrownStatus, spec_.amount)) return Fault();
+        break;
+      case Op::GuardParent: {
+        if (!source->bossParent) return Fault();
+        auto* parent = state.findEnemy(*source->bossParent);
+        if (!parent) return Fault();
+        if (!parent->isAlive()) return StepCompleted{};
+        context.scheduleFollowUp(std::make_unique<GainBlockAction>(parent->entity, spec_.amount));
+        context.scheduleFollowUp(std::make_unique<GainBlockAction>(actor_, spec_.amount));
+        break;
+      }
+      case Op::GiveCards: case Op::TransformCards: {
+        const auto player = std::find_if(state.players.begin(), state.players.end(), [&](const auto& p) {
+          return p.entity == target_;
+        });
+        if (!state.content || player == state.players.end()) return Fault();
+        if (!player->isAlive()) return StepCompleted{};
+        const bool ok = spec_.operation == Op::GiveCards
+            ? CardMutationSystem::Generate(state, *state.content, {player->player},
+                {{{spec_.card, false}}, static_cast<std::uint32_t>(spec_.amount), spec_.zone, spec_.randomPosition})
+            : CardMutationSystem::ReplaceInPiles(state, *state.content, player->player,
+                                                spec_.card, spec_.replacement, player->dragonSeal ? 2u : 0u);
+        if (!ok) return Fault();
+        break;
+      }
+      case Op::ClearWeakVulnerable:
+        if (!clear(kWeakStatus) || !clear(kVulnerableStatus)) return Fault();
+        break;
+      default: return Fault();
+    }
+    return StepCompleted{};
+  }
+
+ private:
+  static ActionFault Fault() { return {ActionFaultCode::StateInvariant}; }
+  EntityId actor_, target_;
+  EnemyOperationSpec spec_;
+};
+
 /***************************************************************************
   函数名称：AppendEffects
   功    能：将已验证的敌人计划展开成有序的基础行为。
@@ -286,8 +480,23 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
  ***************************************************************************/
 void AppendEffects(const EnemyState& enemy,
                    std::vector<std::unique_ptr<GameAction>>& actions) {
-  for (const auto& effect : enemy.plannedMove->effects) {
-    const auto& spec = std::get<PrimitiveEffectSpec>(effect);
+  const auto& effects = enemy.plannedMove->effects;
+  for (std::size_t i = 0; i < effects.size(); ++i) {
+    const auto& spec = std::get<PrimitiveEffectSpec>(effects[i]);
+    // 正式 Boss 连段在同一席位完整执行，再更换席位；之后才进入塞牌或状态阶段。
+    if (enemy.mechanic != BossMechanic::None && std::holds_alternative<DealDamageSpec>(spec.effect)) {
+      auto end = i + 1;
+      while (end < effects.size() && std::holds_alternative<DealDamageSpec>(
+          std::get<PrimitiveEffectSpec>(effects[end]).effect)) ++end;
+      for (const auto target : enemy.intent->targets) {
+        for (auto n = i; n < end; ++n) {
+          const auto& hit = std::get<DealDamageSpec>(std::get<PrimitiveEffectSpec>(effects[n]).effect);
+          actions.push_back(std::make_unique<StatusDamageAction>(enemy.entity, target, hit.amount));
+        }
+      }
+      i = end - 1;
+      continue;
+    }
     if (const auto* block = std::get_if<GainBlockSpec>(&spec.effect)) {
       actions.push_back(std::make_unique<GainBlockAction>(enemy.entity, block->amount));
       continue;
@@ -301,6 +510,8 @@ void AppendEffects(const EnemyState& enemy,
       } else if (const auto* status = std::get_if<ApplyStatusSpec>(&spec.effect)) {
         actions.push_back(std::make_unique<ApplyStatusAction>(enemy.entity, target,
                                                              status->status, status->stacks));
+      } else if (const auto* operation = std::get_if<EnemyOperationSpec>(&spec.effect)) {
+        actions.push_back(std::make_unique<ExecuteEnemyOperation>(enemy.entity, target, *operation));
       }
     }
   }
@@ -325,11 +536,17 @@ bool EnemyPlanning::Refresh(BattleState& state, const TurnConfig& config,
         state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
       }
       enemy.plannedMove.reset();
-    } else if (binding->policy && !RefreshOne(state, enemy, *binding->policy, reason)) {
+    } else if (!BossMechanics::IsOre(enemy.mechanic) && binding->policy &&
+               !RefreshOne(state, enemy, *binding->policy, reason)) {
       return false;
     }
   }
   return true;
+}
+
+bool EnemyPlanning::RefreshBoss(BattleState& state, EnemyState& enemy) {
+  if (!enemy.bossPolicy || !state.stamp.round) return true;
+  return RefreshOne(state, enemy, *enemy.bossPolicy, DecisionReason::BoardChanged, true);
 }
 
 /***************************************************************************
@@ -387,8 +604,11 @@ StepResult ExecuteEnemyPlanAction::advance(ActionContext& context,
   }
   std::vector<std::unique_ptr<GameAction>> actions;
   AppendEffects(*enemy, actions);
+  BossMechanics::BeforeMove(context, *enemy);
   // 强制开场行动由 B 在 phaseOpeningPending=true 时返回；实际执行才消费。
   enemy->phaseOpeningPending = false;
+  enemy->lastExecutedMove = enemy->plannedMove->moveId;
+  enemy->attackHpLostThisMove = false;
   for (auto& action : actions) context.scheduleFollowUp(std::move(action));
   return StepCompleted{};
 }

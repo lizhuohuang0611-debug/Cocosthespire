@@ -1344,10 +1344,13 @@ void CheckOnlineDragon() {
   constexpr auto trip = content::CardId(content::CardPool::Colorless, 28);
   constexpr auto fist = content::CardId(content::CardPool::Ironclad, 107);
   constexpr auto bully = content::CardId(content::CardPool::Ironclad, 203);
+  constexpr auto burn = content::CardId(content::CardPool::Special, 5);
   const auto* dragon = content::DragonDefinition(2);
   Require(dragon && dragon->maxHp == 500 && dragon->secondPhaseHp == 500, "Wrong duo dragon definition");
   auto hunter = std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kSilentCharacter));
   auto warrior = std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kIroncladCharacter));
+  hunter.hp = hunter.maxHp = 90;
+  warrior.hp = warrior.maxHp = 100;
   hunter.permanentDeck.assign(7, {trip, false});
   warrior.permanentDeck = {{fist, true}, {fist, true}, {fist, true}, {bully, true}, {bully, true}};
   OnlinePair pair(content::BattleContent(), {hunter, warrior});
@@ -1383,12 +1386,24 @@ void CheckOnlineDragon() {
   const auto next = pair.Send(kGuest, battle::EndTurnCommand{});
   Require(next.stamp.round == 2 && next.enemies.front().intent &&
               next.enemies.front().intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W2) &&
-              FindPlayer(next, kHost).combatant.hp == 30 && FindPlayer(next, kGuest).combatant.hp == 40 &&
+              FindPlayer(next, kHost).combatant.hp == 50 && FindPlayer(next, kGuest).combatant.hp == 60 &&
               pair.CountHostEvents<battle::DamageAppliedEvent>() == 2,
           "W1 did not hit each seat once before advancing to W2");
-  // 一轮后剩 111 易伤，战士已虚弱；两张欺凌+ 各打 379，第一张不应致死。
+  pair.Send(kHost, battle::EndTurnCommand{});
+  const auto afterW2 = pair.Send(kGuest, battle::EndTurnCommand{});
+  Require(afterW2.stamp.round == 3 && afterW2.enemies.front().intent &&
+              afterW2.enemies.front().intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W3) &&
+              FindPlayer(afterW2, kHost).combatant.hp == 6 && FindPlayer(afterW2, kGuest).combatant.hp == 16 &&
+              pair.CountHostEvents<battle::DamageAppliedEvent>() == 4,
+          "W2 did not deliver two hits to each seat before W3");
+  for (const auto player : {kHost, kGuest}) {
+    const auto hand = FindPlayer(afterW2, player).hand;
+    Require(std::count_if(hand.begin(), hand.end(), [&](const auto& card) { return card.definition == burn; }) == 2,
+            "W2 burns missing from a seat's TCP hand snapshot");
+  }
+  // 两轮后剩 110 易伤，战士已虚弱；两张欺凌+ 各打 375，第一张不应致死。
   const auto hit = pair.Play(kGuest, bully, true);
-  Require(!hit.outcome && hit.enemies.front().combatant.hp == 121, "Wrong phase-two damage");
+  Require(!hit.outcome && hit.enemies.front().combatant.hp == 125, "Wrong phase-two damage");
   const auto end = pair.Play(kGuest, bully, true);
   Require(end.outcome == battle::BattleOutcome::Victory && end.enemies.front().phase == 2 &&
               end.enemies.front().combatant.id == first.combatant.id && end.enemies.front().combatant.hp == 0 &&

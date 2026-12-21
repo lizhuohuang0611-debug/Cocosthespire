@@ -494,8 +494,10 @@ void CheckArena(int stage, int rematchGroup) {
 void CheckSpecified(Id id, int stage, RelicDefinitionId relic) {
   const Party duo{Player(a), Player(b)};
   auto playable = Open(id, duo, stage, Except(id), true);
-  Check(!playable.CanChoose(0, duo) && !playable.Choose(a, 0, duo) && playable.CanChoose(1, duo),
-        "正式冒险不应开放尚未实现的事件遗物战斗");
+  const bool available = id == Id::D02;
+  Check(playable.CanChoose(0, duo) == available && playable.CanChoose(1, duo),
+        "正式冒险只应开放能够兑现的专属遗物战斗");
+  if (!available) Check(!playable.Choose(a, 0, duo), "未实装遗物的接战选项必须拒绝");
   Choose(playable, duo, 1);
   Check(!playable.BeginBattle(first) && !Claim(playable, duo).changes[0].eventRelic &&
         playable.Rooms().Visited(question)->outcome == QuestionOutcome::Avoided, "避战分支错误开战或发奖");

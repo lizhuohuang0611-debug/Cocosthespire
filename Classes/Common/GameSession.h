@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "Common/BossTestConfig.h"
 #include "Common/GameTypes.h"
 #include "Common/UiRandom.h"
 #include "Content/AdventureBattleClient.h"
@@ -49,6 +50,8 @@ class GameSession
 {
 public:
     static GameSession& Get();
+    // 不接触正式单机单例；返回拥有一场已启动战斗的临时会话。
+    static std::unique_ptr<GameSession> CreateBossTest(const BossTestConfig& config);
     static CharacterData BuildCharacterData(std::uint32_t definition_id);
     static CardData BuildCardData(battle::DeckEntry entry);
 
@@ -173,8 +176,8 @@ public:
         return *random_;
     }
 
-    /// 当前房间敌人显示名（按实体顺序，供战斗界面使用）。
-    std::vector<std::string> current_enemy_names() const;
+    /// 实际开战阵容，顺序包含尚未登场但已有实体的保留槽。
+    const std::vector<battle::EnemyDefinitionId>& current_enemy_lineup() const;
 
     int cards_played() const
     {
@@ -204,6 +207,7 @@ public:
 
 private:
     GameSession() = default;
+    bool BeginBattleWithSeed(std::uint64_t battle_seed);
     void RefreshCaches();
 
     CharacterData character_;

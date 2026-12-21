@@ -46,6 +46,9 @@ class CardMutationSystem {
                    PlayerId owner, const CopyCardsSpec& spec);
   static bool Transform(BattleState& state, const ContentRegistry& registry,
                         PlayerId owner, const TransformSelectedCardsSpec& spec);
+  // 敌方转化指定定义，范围仅手牌、抽牌及弃牌；移出不计消耗。
+  static bool ReplaceInPiles(BattleState& state, const ContentRegistry& registry, PlayerId owner,
+                             CardDefinitionId from, CardDefinitionId to, std::uint32_t removeFirst = 0);
 };
 
 /***************************************************************************

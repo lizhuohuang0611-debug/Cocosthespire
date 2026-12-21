@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 
+#include "Content/CardCatalog.h"
 #include "Core/Contracts/StatusIds.h"
 
 namespace cts::content {
@@ -40,6 +41,12 @@ struct Benefit final : IContentRule {
     }
   }
 
+  Benefit(EventId source, std::uint32_t choice, DragonRelicEffect effect)
+      : Benefit(source, choice, HookPoint::BattleStarted, GainBlockSpec{}) {
+    relic.hooks.clear();
+    relic.dragonEffect = effect;
+  }
+
   std::vector<PrimitiveEffectSpec> evaluate(const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
     if (view.hook != point || !args.empty() || !view.stamp.round || view.stamp.round > lastRound) return {};
@@ -66,8 +73,15 @@ const auto& Benefits() {
       {Id::D05, 1, HookPoint::BattleStarted, ApplyStatusSpec{kWeakStatus, 1}, 1, TargetBinding::AllLivingEnemies},
       {Id::D07, 1, HookPoint::BattleStarted, ApplyStatusSpec{kArtifactStatus, 2}},
       {Id::F01, 0, HookPoint::TurnStarting, GainEnergySpec{2}},
+      {Id::F01, 1, DragonRelicEffect::G2Shield},
+      {Id::F02, 0, HookPoint::AfterNormalDraw, GenerateCardsSpec{{{CardId(CardPool::Special, 3), false}}}},
+      {Id::F02, 1, DragonRelicEffect::Seal},
+      {Id::F03, 0, DragonRelicEffect::W1Shield},
+      {Id::F03, 1, DragonRelicEffect::EndHandGuard},
       {Id::F04, 0, HookPoint::BattleStarted, ApplyStatusSpec{kArtifactStatus, 1}},
       {Id::F04, 1, HookPoint::BattleStarted, ApplyStatusSpec{kStrengthStatus, 2}},
+      {Id::F05, 0, HookPoint::BattleStarted, GenerateCardsSpec{{{CardId(CardPool::Colorless, 10), true}}}},
+      {Id::F05, 1, HookPoint::BattleStarted, GenerateCardsSpec{{{CardId(CardPool::Colorless, 12), false}}}},
   };
   return items;
 }

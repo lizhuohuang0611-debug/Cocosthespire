@@ -27,7 +27,9 @@ IntentStyle StyleOf(IntentKind kind)
         case IntentKind::kBuff:
             return {"强化", Color3B(150, 120, 210)};
         case IntentKind::kDebuff:
-            return {"削弱", Color3B(110, 180, 100)};
+            return {"状态", Color3B(66, 113, 81)};
+        case IntentKind::kSpecial:
+            return {"特殊行动", Color3B(101, 82, 131)};
         case IntentKind::kUnknown:
             return {"?", Color3B(120, 126, 142)};
     }
@@ -56,29 +58,52 @@ bool IntentBadge::Init()
     }
     background_ = DrawNode::create();
     addChild(background_);
-    label_ = theme::MakeLabel("?", 15.0f);
+    title_ = theme::MakeLabel("", 15.0f);
+    label_ = theme::MakeLabel("", 15.0f);
+    follow_up_ = theme::MakeLabel("", 14.0f, theme::kGold);
+    addChild(title_, 2);
     addChild(label_, 2);
+    addChild(follow_up_, 2);
     return true;
 }
 
 void IntentBadge::SetIntent(const IntentView& intent)
 {
     const IntentStyle style = StyleOf(intent.kind);
-    std::string text = style.prefix;
-    if (intent.kind == IntentKind::kAttack || intent.kind == IntentKind::kDefend)
+    std::string text = intent.text;
+    if (text.empty() && intent.title.empty())
     {
-        text += " " + std::to_string(intent.value);
-        if (intent.hits > 1)
+        text = style.prefix;
+        if (intent.kind == IntentKind::kAttack || intent.kind == IntentKind::kDefend)
         {
-            text += "x" + std::to_string(intent.hits);
+            text += " " + std::to_string(intent.value);
+            if (intent.hits > 1) text += "×" + std::to_string(intent.hits);
         }
     }
+    title_->setString(intent.title);
     label_->setString(text);
-    theme::SetLabelColor(label_, theme::kText);
+    label_->setAlignment(TextHAlignment::CENTER);
+    follow_up_->setString(intent.follow_up);
 
-    const float width = std::max(54.0f, label_->getContentSize().width + 20.0f);
+    constexpr float max_text_width = 204.0f;
+    float width = 54.0f;
+    float y = 5.0f;
+    // 徽章从底边向上排版，不与下方敌名重叠。预告单独着色，区别于当前效果。
+    for (auto* row : {follow_up_, label_, title_})
+    {
+        const bool visible = !row->getString().empty();
+        row->setVisible(visible);
+        if (!visible) continue;
+        const auto size = row->getContentSize();
+        const float scale = size.width > max_text_width ? max_text_width / size.width : 1.0f;
+        row->setScale(scale);
+        const float height = scale * size.height;
+        row->setPosition(0, y + height * 0.5f);
+        y += height;
+        width = std::max(width, scale * size.width + 18.0f);
+    }
     background_->clear();
-    Rect rect(-width * 0.5f, -14.0f, width, 28.0f);
+    const Rect rect(-width * 0.5f, 0, width, y + 5.0f);
     theme::FillRoundRect(background_, rect, 8.0f, theme::ToColor4F(style.color, 0.92f));
     theme::StrokeRoundRect(
         background_, rect, 8.0f,

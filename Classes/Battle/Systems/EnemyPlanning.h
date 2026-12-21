@@ -14,6 +14,7 @@
 namespace cts::battle {
 struct TurnConfig;
 struct BattleState;
+struct EnemyState;
 
 /***************************************************************************
   类型名称：EnemyPlanning
@@ -31,6 +32,7 @@ class EnemyPlanning {
    ***************************************************************************/
   static bool Refresh(BattleState& state, const TurnConfig& config,
                       DecisionReason reason);
+  static bool RefreshBoss(BattleState& state, EnemyState& enemy);
 };
 
 /***************************************************************************

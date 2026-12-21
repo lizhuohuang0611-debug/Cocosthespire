@@ -55,6 +55,19 @@ Color3B ColorOf(StatusType type)
             return Color3B(150, 200, 220);
         case StatusType::kReplay:
             return Color3B(210, 170, 90);
+        case StatusType::kRegeneration:
+            return Color3B(48, 111, 77);
+        case StatusType::kBarricade:
+            return Color3B(50, 92, 133);
+        case StatusType::kCrown:
+            return Color3B(129, 94, 33);
+        case StatusType::kRage:
+            return Color3B(147, 59, 49);
+        case StatusType::kStaggered:
+        case StatusType::kSleeping:
+            return Color3B(97, 74, 138);
+        case StatusType::kUnknown:
+            break;
     }
     return Color3B(140, 148, 168);
 }
@@ -97,6 +110,19 @@ cts::battle::StatusTypeId CoreStatusId(StatusType type)
             return cts::battle::kIntangibleStatus;
         case StatusType::kReplay:
             return cts::battle::kReplayStrikeStatus;
+        case StatusType::kRegeneration:
+            return cts::battle::kRegenerationStatus;
+        case StatusType::kBarricade:
+            return cts::battle::kBarricadeStatus;
+        case StatusType::kCrown:
+            return cts::battle::kCrownStatus;
+        case StatusType::kRage:
+            return cts::battle::kRageStatus;
+        case StatusType::kStaggered:
+            return cts::battle::kStaggeredStatus;
+        case StatusType::kSleeping:
+            return cts::battle::kSleepingStatus;
+        case StatusType::kUnknown:
         case StatusType::kThorns:
             break;
     }
@@ -228,6 +254,16 @@ void StatusRow::Rebuild()
 
 void StatusRow::UpdateHover(const Vec2& world_point)
 {
+    // 未召唤的矿石和已退场随从的父节点隐藏，不能再命中状态徽章。
+    for (const Node* node = this; node != nullptr; node = node->getParent())
+    {
+        if (!node->isVisible())
+        {
+            hovered_ = -1;
+            HideTooltip();
+            return;
+        }
+    }
     const Vec2 local = convertToNodeSpace(world_point);
     int hit = -1;
     for (std::size_t i = 0; i < badge_rects_.size(); ++i)

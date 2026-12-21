@@ -477,14 +477,20 @@ EffectResolution RuntimeEffectSystem::Resolve(
       const auto* copy = std::get_if<CopyCardsSpec>(&primitive->effect);
       const auto* change = std::get_if<TransformSelectedCardsSpec>(&primitive->effect);
       if (generate || copy || change) {
-        // 遗物仅可在正常补牌后向本人发一张显式许可的基础牌；不得复制、变化或随机造牌。
+        // 开战/补牌后仅可向本人发一张显式获准的确切卡牌形态。
         if (hook) {
-          if (!registry || *hook != HookPoint::AfterNormalDraw || !generate ||
-              primitive->targets != TargetBinding::Actor || generate->destination != CardZone::Hand ||
-              generate->count != 1 || generate->pool.size() != 1 || generate->pool.front().upgraded)
+          if (!registry || !generate || primitive->targets != TargetBinding::Actor ||
+              generate->destination != CardZone::Hand || generate->randomPosition ||
+              generate->count != 1 || generate->pool.size() != 1)
             return ActionFault{ActionFaultCode::InvalidEffect};
-          const auto* def = registry->findCard(generate->pool.front().definition);
-          if (!def || !def->base.afterDrawGeneration) return ActionFault{ActionFaultCode::InvalidEffect};
+          const auto entry = generate->pool.front();
+          const auto* def = registry->findCard(entry.definition);
+          if (!def || (entry.upgraded && !def->upgraded))
+            return ActionFault{ActionFaultCode::InvalidEffect};
+          const auto& form = entry.upgraded ? *def->upgraded : def->base;
+          if (!((*hook == HookPoint::AfterNormalDraw && !entry.upgraded && form.afterDrawGeneration) ||
+                (*hook == HookPoint::BattleStarted && form.battleStartGeneration)))
+            return ActionFault{ActionFaultCode::InvalidEffect};
         }
         if (!registry ||
             (primitive->targets != TargetBinding::Actor &&

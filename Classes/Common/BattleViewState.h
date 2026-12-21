@@ -15,6 +15,8 @@ struct IntentView
     int value = 0;
     int hits = 1;
     std::string text;
+    std::string title;
+    std::string follow_up;
 };
 
 struct PlayerView
@@ -53,6 +55,8 @@ struct EnemyView
     IntentView intent;
     bool alive = true;
     bool is_boss = false;
+    bool has_intent = false;
+    unsigned phase = 1;
 };
 
 struct PendingChoiceView

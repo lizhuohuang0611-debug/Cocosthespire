@@ -83,7 +83,9 @@ BattleSnapshot Play(AdventureRun& run, bool attack = true) {
 }
 
 void CheckStage() {
-  AdventureRun run({warrior}, Route(1, {RoomType::Boss}), 4);
+  // 验证战斗的写回，不把普通初始构筑能否战胜新版 Boss 作为结算前提。
+  AncientResult start{ancient::C01, std::vector<DeckEntry>(10, {CardId(CardPool::Ironclad, 113), true}), 80, 80};
+  AdventureRun run({{a, kIroncladCharacter, start}}, Route(1, {RoomType::Boss}), 4);
   Check(!run.StartBattle(first, 42).update.frame && run.Enter(0) && run.StartBattle(first, 42).update.frame,
         "未进房开战或正式入场错误");
   const auto end = Play(run);
@@ -325,8 +327,8 @@ void CheckArenaRelic() {
 }
 
 void CheckUnreleasedFights() {
-  constexpr EventId local[] = {EventId::Y02, EventId::Z02, EventId::D02};
-  for (int stage = 1; stage <= 3; ++stage) {
+  constexpr EventId local[] = {EventId::Y02, EventId::Z02};
+  for (int stage = 1; stage <= static_cast<int>(std::size(local)); ++stage) {
     const auto route = Route(stage, {RoomType::Campfire, RoomType::Event});
     AdventureRun run({warrior}, route, EventSeed(route), Except(local[stage - 1]));
     Check(run.Enter(0) && run.Camp(a, CampAction::Rest) && run.Enter(1) && run.Rooms().Current() &&
@@ -335,6 +337,19 @@ void CheckUnreleasedFights() {
           run.Rooms().Rooms().Visited(1)->outcome == QuestionOutcome::Avoided,
           "正式冒险不应开放未实装专属遗物的战斗，仍可选择避战");
   }
+
+  const auto route = Route(3, {RoomType::Campfire, RoomType::Event});
+  AncientResult deck{ancient::C01, std::vector<DeckEntry>(12, {CardId(CardPool::Ironclad, 113), true}),
+                     200, 200};
+  AdventureRun duel({{a, kIroncladCharacter, deck}}, route, EventSeed(route), Except(EventId::D02));
+  Check(duel.Enter(0) && duel.Camp(a, CampAction::Rest) && duel.Enter(1) && duel.Vote(a, 0),
+        "空冠已可结算，正式冒险应开放 D02 接战");
+  StartEventWithRetry(duel, first, next, 7, EncounterGroup{EncounterPool::Weak, 3, 3});
+  FirstPick rng;
+  Check(Play(duel).outcome == BattleOutcome::Victory && duel.Finish() &&
+        !duel.OpenCards(next, a, rng) && duel.SettleEvent() && !duel.SettleEvent() &&
+        duel.Resources().Assets(a)->relics.count(RelicDefinitionId{4008}) == 1,
+        "D02 只可领取一次空冠，不发普通战斗选牌");
 }
 
 void CheckPersonalTrades() {
@@ -442,7 +457,7 @@ void CheckMerchant() {
 }
 
 void CheckPotionSupply() {
-  AncientResult kit{ancient::C08, StarterDeck(CardPool::Ironclad), 80, 80};
+  AncientResult kit{ancient::C08, std::vector<DeckEntry>(10, {CardId(CardPool::Ironclad, 113), true}), 80, 80};
   kit.extraPotionSlots = 1;
   AdventureRun run({{a, kIroncladCharacter, kit}}, Route(1, {RoomType::Boss}), 4);
   const auto* assets = run.Resources().Assets(a);
@@ -458,6 +473,30 @@ void CheckPotionSupply() {
         run.AdvanceStage(Route(2, {RoomType::Monster})) && run.Resources().Assets(a)->potions.held().size() == 1 &&
         run.Resources().Assets(a)->mapPotions.size() == 1 && run.OfferPotion(a, PotionId::BloodPotion) &&
         run.ResolvePotion(a, false) && !run.OfferPotion(a, PotionId::BloodPotion), "跨图库存与新补给未分开");
+}
+
+void CheckBossTestMode() {
+  for (const auto& boss : StageBosses()) {
+    auto route = Route(boss.stage, {RoomType::Boss});
+    route.boss = boss.boss;
+    AdventureRun test({warrior}, route, 0, {}, {}, AdventureMode::BossTest);
+    Check(!test.Checkpoint() && test.Enter(0) && test.StartBattle(first, 0).update.frame &&
+          !test.Checkpoint(), "试炼应绕过奖励历史入场，且不能生成正式检查点");
+    const auto previous = test.Snapshot();
+    Check(test.Cancel(first) && !test.StartBattle(first, 0).update.frame &&
+          test.StartBattle(next, 0).update.frame, "试炼应允许用同一种子和新场次重试");
+    const auto retried = test.Snapshot();
+    Check(retried.players[0].hand.size() == previous.players[0].hand.size() &&
+          std::equal(retried.players[0].hand.begin(), retried.players[0].hand.end(),
+                     previous.players[0].hand.begin(), [](const auto& a, const auto& b) {
+                       return a.definition == b.definition && a.upgraded == b.upgraded;
+                     }), "固定种子重试改变了首手");
+  }
+  AdventureRun test({warrior}, Route(4, {RoomType::Dragon}), 0, {}, {}, AdventureMode::BossTest);
+  Check(test.Enter(0) && test.StartBattle(first, 0).update.frame &&
+        Play(test, false).outcome == BattleOutcome::Defeat && !test.Finish() && !test.Checkpoint() &&
+        test.Resources().Players()[0].hp == 80 && test.Resources().Players()[0].gold == 99,
+        "试炼终局不应写回生命或正式奖励");
 }
 
 void CheckLoss() {
@@ -487,6 +526,7 @@ int main() {
     CheckCardAcquisition();
     CheckMerchant();
     CheckPotionSupply();
+    CheckBossTestMode();
     CheckLoss();
     std::cout << "[PASS] P5B 连续入场、跨图回满、事件奖励、混合双人及取消重试\n";
     return 0;

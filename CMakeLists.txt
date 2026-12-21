@@ -62,6 +62,7 @@ add_executable(CocosTheSpire WIN32
     Classes/Common/BattleFacadeAdapter.cpp
     Classes/Common/BattleFacadeAdapter.h
     Classes/Common/BattleViewState.h
+    Classes/Common/BossTestConfig.h
     Classes/Common/Constants.h
     Classes/Common/Display.cpp
     Classes/Common/Display.h
@@ -91,6 +92,7 @@ add_executable(CocosTheSpire WIN32
     Classes/Mock/MockContent.h
     Classes/Scenes/BattleScene.cpp
     Classes/Scenes/BattleScene.h
+    Classes/Scenes/BossTestScene.cpp
     Classes/Scenes/CharacterSelectScene.cpp
     Classes/Scenes/MainMenuScene.cpp
     Classes/Scenes/MapScene.cpp

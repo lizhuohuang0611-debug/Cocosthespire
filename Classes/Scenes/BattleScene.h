@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "cocos2d.h"
+#include "Common/BossTestConfig.h"
+#include "Common/GameSession.h"
 #include "Common/IBattleFacade.h"
 #include "UI/BattleLogView.h"
 #include "UI/EnergyOrb.h"
@@ -24,6 +26,7 @@ class BattleScene : public cocos2d::Layer
 public:
     static BattleScene* Create();
     static BattleScene* CreateOnline();
+    static BattleScene* CreateBossTest(const BossTestConfig& config);
     bool init() override;
     void onEnter() override;
     void onExit() override;
@@ -33,6 +36,7 @@ private:
     {
         int id = 0;
         cocos2d::Node* root = nullptr;
+        cocos2d::Label* name = nullptr;
         HealthBar* hp = nullptr;
         IntentBadge* intent = nullptr;
         StatusRow* statuses = nullptr;
@@ -72,6 +76,7 @@ private:
     void OnEndTurn();
     void OnlineTick();
     void LeaveOnlineToMainMenu();
+    void LeaveBossTest(BossTestResult result);
     void ResolveEvents();
     void PlayNextEvent(float dt);
     void FinishResolution();
@@ -88,6 +93,9 @@ private:
     int HitTestEnemy(const cocos2d::Vec2& point) const;
     void TogglePause();
 
+    BossTestConfig boss_test_config_;
+    std::unique_ptr<GameSession> boss_test_session_;
+    GameSession* local_session_ = nullptr;
     std::unique_ptr<IBattleFacade> facade_;
 
     HandLayout* hand_ = nullptr;
@@ -129,6 +137,7 @@ private:
     bool resolving_ = false;
     bool battle_finished_ = false;
     bool paused_ = false;
+    bool leaving_boss_test_ = false;
     bool online_ = false;
     bool online_host_ = false;
     std::uint64_t last_revision_ = 0;

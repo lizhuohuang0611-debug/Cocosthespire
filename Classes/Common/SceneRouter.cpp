@@ -36,6 +36,20 @@ void SceneRouter::GoToBattle()
 {
     Replace(CreateBattleScene(), 0.45f);
 }
+void SceneRouter::GoToBossTest(const BossTestConfig& config, BossTestResult result)
+{
+    Replace(CreateBossTestScene(config, result));
+}
+bool SceneRouter::GoToBossTestBattle(const BossTestConfig& config)
+{
+    auto* scene = CreateBossTestBattleScene(config);
+    if (scene == nullptr)
+    {
+        return false;
+    }
+    Replace(scene, 0.45f);
+    return true;
+}
 void SceneRouter::GoToReward()
 {
     Replace(CreateRewardScene());

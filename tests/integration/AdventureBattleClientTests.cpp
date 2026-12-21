@@ -174,7 +174,8 @@ BattleSnapshot PlayToEnd(AdventureRun& run, IBattleClient& client, bool attack,
     if (attack) {
       for (const auto& card : player.hand) {
         const auto* info = FindCardInfo(card.definition);
-        if (info && info->kind == CardKind::Attack && info->rarity == Rarity::Basic &&
+        if (info && info->kind == CardKind::Attack &&
+            (info->rarity == Rarity::Basic || card.definition == CardId(CardPool::Ironclad, 113)) &&
             card.energyCost <= player.energy) {
           command = PlayCardCommand{card.id, {target->combatant.id}};
           break;
@@ -199,7 +200,8 @@ BattleSnapshot PlayToEnd(AdventureRun& run, IBattleClient& client, bool attack,
   说    明：同时验证开战门禁、旧场次拒绝及新场命令编号重置。
  ***************************************************************************/
 void CheckVictoryAndNextRoom() {
-  AdventureRun run({{kPlayer, kIroncladCharacter}}, Route(1, {RoomType::Boss}), 4);
+  AncientResult deck{ancient::C01, std::vector<DeckEntry>(10, {CardId(CardPool::Ironclad, 113), true}), 80, 80};
+  AdventureRun run({{kPlayer, kIroncladCharacter, deck}}, Route(1, {RoomType::Boss}), 4);
   AdventureBattleClient local(run, kPlayer);
   IBattleClient& client = local;
   Require(!client.latestSnapshot() && client.pollUpdates().empty(), "Client has fake initial state");

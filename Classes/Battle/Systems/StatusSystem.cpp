@@ -138,7 +138,9 @@ bool StatusSystem::IsSupported(StatusTypeId type) {
          type == kTemporaryDexterityStatus || type == kFocusStatus || type == kRendStatus ||
          type == kPlatingStatus || type == kPetrifyStatus ||
          type == kFanStatus || type == kRandomAimStatus ||
-         kIntangibleStatus == type || kReplayStrikeStatus == type;
+         kIntangibleStatus == type || kReplayStrikeStatus == type ||
+         type == kRegenerationStatus || type == kBarricadeStatus || type == kCrownStatus ||
+         type == kRageStatus || type == kStaggeredStatus || type == kSleepingStatus;
 }
 
 /***************************************************************************
@@ -368,6 +370,18 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
     if (std::any_of(state.players.begin(), state.players.end(), [&](const auto& ally) {
           return ally.entity != target && ally.isAlive() && ally.bodyguard;
         })) denominator *= 2;
+  }
+  // 巨人的惊醒只是空过；只有米诺陶洛斯冲撞后的僵直会放大攻击。
+  if (!defender) {
+    const auto* enemy = state.findEnemy(target);
+    if (enemy && enemy->mechanic == BossMechanic::Minotaur) {
+      const auto staggered = Stacks(state, target, kStaggeredStatus);
+      if (!staggered) return std::nullopt;
+      if (*staggered > 0) {
+        numerator *= 3;
+        denominator *= 2;
+      }
+    }
   }
   // 固定倍率及属性加值在双人上限内均适合 int64_t。残酷可叠加，乘前单独检查；
   // 所有乘区合并后才做唯一一次除法，不能在虚弱、易伤或减伤之间取整。

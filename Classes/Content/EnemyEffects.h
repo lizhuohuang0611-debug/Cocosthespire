@@ -16,8 +16,19 @@ inline battle::PrimitiveEffectSpec Guard(int block) {
 inline battle::PrimitiveEffectSpec Apply(battle::StatusTypeId status, int stacks) {
   return {battle::TargetBinding::IntentTargets, battle::ApplyStatusSpec{status, stacks}};
 }
+inline battle::PrimitiveEffectSpec ApplySelf(battle::StatusTypeId status, int stacks) {
+  return {battle::TargetBinding::Actor, battle::ApplyStatusSpec{status, stacks}};
+}
 inline battle::PrimitiveEffectSpec Strength(int amount) {
-  return {battle::TargetBinding::Actor, battle::ApplyStatusSpec{battle::kStrengthStatus, amount}};
+  return ApplySelf(battle::kStrengthStatus, amount);
+}
+inline battle::PrimitiveEffectSpec Operation(battle::EnemyOperation operation, int amount = 0) {
+  return {battle::TargetBinding::Actor, battle::EnemyOperationSpec{operation, amount}};
+}
+inline battle::PrimitiveEffectSpec InsertDrawCards(battle::CardDefinitionId card, int amount) {
+  return {battle::TargetBinding::IntentTargets,
+          battle::EnemyOperationSpec{battle::EnemyOperation::GiveCards, amount, card, {},
+                                     battle::CardZone::Draw, true}};
 }
 inline battle::PrimitiveEffectSpec ExposeSelf() {
   return {battle::TargetBinding::Actor, battle::ApplyStatusSpec{battle::kVulnerableStatus, 2}};

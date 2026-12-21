@@ -11,6 +11,7 @@
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/ActionExecutor.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/BossMechanics.h"
 #include "Battle/Systems/CardCostSystem.h"
 #include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/CardTriggers.h"
@@ -25,7 +26,7 @@ class RestoreParentPlay final : public ActionFinalizer {
  public:
   explicit RestoreParentPlay(PlayerState& p)
       : owner(p.player), execution(p.executionNumber), card(p.resolvingCard),
-        index(p.resolvingHandIndex), paid(p.paidEnergy),
+        index(p.resolvingHandIndex), kind(p.resolvingClass), paid(p.paidEnergy),
         x(p.xValue), selection(std::move(p.lastSelection)), drawn(std::move(p.lastDrawn)),
         before(std::move(p.lastDrawnBeforeMutation)), damage(p.lastDamage),
         hits(std::move(p.playDamage)) {}
@@ -64,6 +65,7 @@ class RestoreParentPlay final : public ActionFinalizer {
     p.executionNumber = execution;
     p.resolvingCard = card;
     p.resolvingHandIndex = index;
+    p.resolvingClass = kind;
     p.paidEnergy = paid;
     p.xValue = x;
     p.lastSelection = std::move(selection);
@@ -78,6 +80,7 @@ class RestoreParentPlay final : public ActionFinalizer {
   std::uint64_t execution;
   std::optional<CardInstanceId> card;
   std::optional<std::size_t> index;
+  CardClass kind;
   int paid, x;
   std::optional<CardSelectionRecord> selection;
   std::vector<CardInstanceId> drawn;
@@ -106,6 +109,7 @@ class FinishPlayCardAction final : public ActionFinalizer {
     auto* player = state.findPlayer(player_);
     if (!player) return false;
     player->executionNumber = 0;
+    player->resolvingClass = CardClass::Other;
     if (!player->isAlive()) {
       // 死亡处理已经移除了本人的全部实例，不能恢复任一层临时出牌上下文。
       player->resolvingCard.reset();
@@ -160,10 +164,11 @@ class ReplayAction final : public GameAction {
 };
 
 // 每次实际执行时才更新计数；在此之前战斗可能已经结束，不能预记整组次数。
-void BeginExecution(ActionContext& context, PlayerState& player, CardInstanceId card,
+bool BeginExecution(ActionContext& context, PlayerState& player, CardInstanceId card,
                     int paid, PlayCardOptions options,
                     std::vector<std::unique_ptr<GameAction>> effects) {
   player.paidEnergy = paid;
+  player.resolvingClass = options.kind;
   player.lastSelection.reset();
   player.lastDrawn.clear();
   player.lastDrawnBeforeMutation.reset();
@@ -184,6 +189,7 @@ void BeginExecution(ActionContext& context, PlayerState& player, CardInstanceId 
     if (player.roundHistory.attacksPlayed == 3) player.thirdAttackExecution = player.executionNumber;
   }
   context.events().RecordCardPlayed(context.state(), player.player, card, paid);
+  if (!BossMechanics::RecordCardPlay(context.state(), options.kind)) return false;
   for (auto& effect : effects) context.scheduleFollowUp(std::move(effect));
   if (!player.triggers.empty()) {
     context.scheduleFollowUp(MakePlayedTrigger(player.entity, options.kind, card));
@@ -192,6 +198,7 @@ void BeginExecution(ActionContext& context, PlayerState& player, CardInstanceId 
     --options.repeats;
     context.scheduleFollowUp(std::make_unique<ReplayAction>(player.player, card, std::move(options)));
   }
+  return true;
 }
 
 StepResult ReplayAction::advance(ActionContext& context, const ResumeInput&) {
@@ -206,7 +213,8 @@ StepResult ReplayAction::advance(ActionContext& context, const ResumeInput&) {
       options_.targets, options_.registry, std::nullopt, true);
   auto* effects = std::get_if<std::vector<std::unique_ptr<GameAction>>>(&result);
   if (!effects) return ActionFault{ActionFaultCode::InvalidEffect};
-  BeginExecution(context, *player, card_, 0, std::move(options_), std::move(*effects));
+  if (!BeginExecution(context, *player, card_, 0, std::move(options_), std::move(*effects)))
+    return ActionFault{ActionFaultCode::InvalidEffect};
   return StepCompleted{};
 }
 
@@ -277,7 +285,8 @@ StepResult PlayCardAction::advance(ActionContext& context, const ResumeInput&) {
   player->resolvingHandIndex = index;
   player->xValue = options_.xCost ? player->energy : 0;
   player->energy -= cost_;
-  BeginExecution(context, *player, card_, cost_, std::move(options_), std::move(effects_));
+  if (!BeginExecution(context, *player, card_, cost_, std::move(options_), std::move(effects_)))
+    return ActionFault{ActionFaultCode::InvalidEffect};
   context.scheduleFollowUp(std::move(finish));
   // 完成消耗等归堆派生效果后才恢复父牌，子牌触发的抽牌不能覆盖父牌的历史。
   if (restore) context.scheduleFollowUp(std::move(restore));

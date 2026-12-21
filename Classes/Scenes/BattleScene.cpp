@@ -29,7 +29,8 @@ namespace cocosthespire {
 namespace {
 
 constexpr float kEnemyCenterY = 428.0f;
-constexpr float kEnemySpacing = 214.0f;
+constexpr float kEnemySpacing = 235.0f;
+constexpr float kEnemyFieldCenterX = 845.0f;
 constexpr float kPlayerX = 238.0f;
 constexpr float kPlayerY = 402.0f;
 constexpr int kChoicePageSize = 6;
@@ -88,6 +89,23 @@ BattleScene* BattleScene::CreateOnline()
     return nullptr;
 }
 
+BattleScene* BattleScene::CreateBossTest(const BossTestConfig& config)
+{
+    auto* scene = new (std::nothrow) BattleScene();
+    if (scene != nullptr)
+    {
+        scene->boss_test_config_ = config;
+        scene->boss_test_session_ = GameSession::CreateBossTest(config);
+        if (scene->boss_test_session_ && scene->init())
+        {
+            scene->autorelease();
+            return scene;
+        }
+        CC_SAFE_DELETE(scene);
+    }
+    return nullptr;
+}
+
 bool BattleScene::init()
 {
     if (!Layer::init())
@@ -128,7 +146,8 @@ bool BattleScene::init()
     }
     else
     {
-        auto& session = GameSession::Get();
+        local_session_ = boss_test_session_ ? boss_test_session_.get() : &GameSession::Get();
+        auto& session = *local_session_;
         // 正式单机流程：B 的 AdventureRun 已由地图进入当前房间，这里只启动/包装
         // 同一场战斗客户端，不另建第二份永久状态或假战斗。
         if (!session.HasActiveBattle())
@@ -144,7 +163,7 @@ bool BattleScene::init()
             return true;
         }
         auto view = std::make_unique<AdventureBattleView>(*session.battle_client(),
-                                                          session.current_enemy_names());
+                                                          session.current_enemy_lineup());
         facade_ = std::make_unique<BattleFacadeAdapter>(std::move(view));
     }
 
@@ -229,10 +248,12 @@ void BattleScene::BuildTopBar()
                      theme::ToColor4F(Color3B(64, 70, 92)));
     addChild(bar, 20);
 
-    const std::string title_text =
-        online_ ? "联机合作 · 第 1 层 · 战斗"
-                : ("第 " + std::to_string(GameSession::Get().floor_number()) + " 层 · " +
-                   ToDisplayName(GameSession::Get().current_node_type()));
+    const std::string title_text = boss_test_session_ ?
+        std::string("Boss 测试 · ") + (boss_test_config_.practice ? "练习" : "原始") +
+            " · 种子 " + std::to_string(boss_test_config_.seed) :
+        online_ ? "联机合作 · 第 1 层 · 战斗" :
+        "第 " + std::to_string(local_session_->floor_number()) + " 层 · " +
+            ToDisplayName(local_session_->current_node_type());
     auto* title = theme::MakeLabel(title_text, 20.0f);
     title->setAnchorPoint(Vec2(0, 0.5f));
     title->setPosition(36.0f, 690.0f);
@@ -271,7 +292,7 @@ void BattleScene::BuildTopBar()
     }
     else
     {
-        relic_bar_->SetRelics(GameSession::Get().relics());
+        relic_bar_->SetRelics(local_session_->relics());
     }
     addChild(relic_bar_, 21);
 }
@@ -286,7 +307,7 @@ void BattleScene::BuildPlayerArea()
     }
     else
     {
-        const auto& session = GameSession::Get();
+        const auto& session = *local_session_;
         color = session.character().id == CharacterId::kSilent ? Color3B(62, 104, 96)
                 : session.character().id == CharacterId::kRonin ? Color3B(88, 78, 132)
                                                                 : Color3B(122, 62, 62);
@@ -347,12 +368,17 @@ void BattleScene::BuildEnemies()
         widget.alive = enemy.alive;
         widget.radius = enemy.is_boss ? 78.0f : 56.0f;
 
-        const float center_x = kDesignWidth * 0.5f + 250.0f +
-                               (static_cast<float>(i) - (count - 1) * 0.5f) * kEnemySpacing;
+        // 本体居中，预留的矿石槽和两只小天使放在两侧；退场与唤出不挪动其他目标。
+        const bool flanked = count == 3 && state.enemies.front().is_boss;
+        const int display_index = flanked && i < 2 ? 1 - i : i;
+        const float spacing = count > 1 ? std::min(kEnemySpacing, 590.0f / (count - 1)) : kEnemySpacing;
+        const float center_x = kEnemyFieldCenterX + (display_index - (count - 1) * 0.5f) * spacing;
         widget.center = Vec2(center_x, kEnemyCenterY);
 
         auto* root = Node::create();
+        root->setCascadeOpacityEnabled(true);
         root->setPosition(widget.center);
+        root->setVisible(widget.alive);
         enemy_layer_->addChild(root);
         widget.root = root;
 
@@ -370,11 +396,13 @@ void BattleScene::BuildEnemies()
         root->addChild(body);
 
         auto* name = theme::MakeLabel(enemy.name, 17.0f);
-        name->setPosition(0, widget.radius + 26.0f);
+        name->setPosition(0, widget.radius + 18.0f);
         root->addChild(name);
+        widget.name = name;
 
         auto* intent = IntentBadge::Create();
-        intent->setPosition(0, widget.radius + 62.0f);
+        intent->setPosition(0, widget.radius + 34.0f);
+        intent->setVisible(enemy.has_intent);
         root->addChild(intent);
         widget.intent = intent;
 
@@ -493,7 +521,18 @@ void BattleScene::BuildPauseOverlay()
     resume->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 6.0f);
     pause_overlay_->addChild(resume);
 
-    auto* abandon = FlatButton::Create("放弃本局", Size(260, 54), [this]() {
+    auto* swallow = EventListenerTouchOneByOne::create();
+    swallow->setSwallowTouches(true);
+    swallow->onTouchBegan = [this](Touch*, Event*) { return paused_; };
+    getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+    auto* abandon = FlatButton::Create(boss_test_session_ ? "退出测试" : "放弃本局",
+                                      Size(260, 54), [this]() {
+        if (boss_test_session_)
+        {
+            LeaveBossTest(BossTestResult::Abandoned);
+            return;
+        }
         if (online_)
         {
             LeaveOnlineToMainMenu();
@@ -521,16 +560,30 @@ void BattleScene::RefreshBars()
             {
                 continue;
             }
-            widget.hp->SetValue(enemy.hp, enemy.max_hp, true);
+            const bool appeared = enemy.alive && !widget.alive;
+            widget.hp->SetValue(enemy.hp, enemy.max_hp, !appeared);
             widget.hp->SetBlock(enemy.block);
-            widget.intent->SetIntent(enemy.intent);
+            widget.intent->setVisible(enemy.has_intent);
+            if (enemy.has_intent) widget.intent->SetIntent(enemy.intent);
             widget.statuses->SetStatuses(enemy.statuses);
-            if (!enemy.alive && widget.alive)
+            widget.name->setString(enemy.phase > 1 ?
+                enemy.name + " · 阶段 " + std::to_string(enemy.phase) : enemy.name);
+            if (appeared)
             {
-                widget.alive = false;
-                widget.root->runAction(
-                    Spawn::create(FadeOut::create(0.4f), ScaleTo::create(0.4f, 0.6f), nullptr));
+                widget.root->stopAllActions();
+                widget.root->setPosition(widget.center);
+                widget.root->setOpacity(255);
+                widget.root->setScale(1.0f);
+                widget.root->setVisible(true);
+                AddLog(BattleEvent{BattleEventType::kLog, -1, enemy.id, 0, enemy.name + "登场。"});
             }
+            else if (!enemy.alive && widget.alive)
+            {
+                widget.root->runAction(Sequence::create(
+                    Spawn::create(FadeOut::create(0.32f), ScaleTo::create(0.32f, 0.65f), nullptr),
+                    Hide::create(), nullptr));
+            }
+            widget.alive = enemy.alive;
             break;
         }
     }
@@ -586,7 +639,7 @@ void BattleScene::RefreshAll()
     if (end_turn_button_ != nullptr)
     {
         end_turn_button_->SetEnabled(state.phase == TurnPhase::kPlayerTurn && !resolving_ &&
-                                     !state.battle_over && !state.pending_choice.active);
+                                     !paused_ && !state.battle_over && !state.pending_choice.active);
         end_turn_button_->SetText(state.pending_choice.active ? "等待选择" :
                                    state.phase == TurnPhase::kPlayerTurn ? "结束回合" : "敌方行动中");
     }
@@ -603,14 +656,7 @@ void DeferRemoveNode(Node* node)
         return;
     }
     node->setVisible(false);
-    node->retain();
-    node->runAction(Sequence::create(
-        DelayTime::create(0.0f),
-        CallFunc::create([node]() {
-            node->removeFromParent();
-            node->release();
-        }),
-        nullptr));
+    node->runAction(Sequence::create(DelayTime::create(0.0f), RemoveSelf::create(), nullptr));
 }
 } // namespace
 
@@ -849,7 +895,7 @@ void BattleScene::RefreshPotionButton()
     {
         return;
     }
-    const auto& session = GameSession::Get();
+    const auto& session = *local_session_;
     const auto held = session.held_potions();
     potion_button_->SetText("药水 " + std::to_string(held.size()) + "/" +
                             std::to_string(session.potion_capacity()));
@@ -876,7 +922,7 @@ void BattleScene::ShowPotions()
     }
     ClosePotionPanel();
 
-    const auto& session = GameSession::Get();
+    const auto& session = *local_session_;
     const auto held = session.held_potions();
 
     auto* panel = Node::create();
@@ -957,7 +1003,7 @@ void BattleScene::OnPotionClicked(int slot)
     {
         return;
     }
-    const auto held = GameSession::Get().held_potions();
+    const auto held = local_session_->held_potions();
     if (slot < 0 || slot >= static_cast<int>(held.size()))
     {
         ClosePotionPanel();
@@ -985,7 +1031,7 @@ void BattleScene::ShowPotionTargets(int slot)
     {
         return;
     }
-    const auto held = GameSession::Get().held_potions();
+    const auto held = local_session_->held_potions();
     if (slot < 0 || slot >= static_cast<int>(held.size()))
     {
         ClosePotionPanel();
@@ -1056,11 +1102,12 @@ void BattleScene::ShowPotionTargets(int slot)
 
 void BattleScene::UsePotionAtSlot(int slot, int target_id)
 {
-    if (online_ || facade_ == nullptr)
+    if (online_ || facade_ == nullptr || paused_ || resolving_ || battle_finished_ ||
+        facade_->GetState().phase != TurnPhase::kPlayerTurn)
     {
         return;
     }
-    const auto held = GameSession::Get().held_potions();
+    const auto held = local_session_->held_potions();
     if (slot < 0 || slot >= static_cast<int>(held.size()))
     {
         ClosePotionPanel();
@@ -1257,7 +1304,7 @@ void BattleScene::OnPlayRequested(int hand_index, int target_id)
     }
     if (!online_)
     {
-        GameSession::Get().AddCardPlayed();
+        local_session_->AddCardPlayed();
     }
     hand_->RemoveCardAnimated(hand_index, Vec2(1226.0f, 52.0f));
     ResolveEvents();
@@ -1265,7 +1312,8 @@ void BattleScene::OnPlayRequested(int hand_index, int target_id)
 
 void BattleScene::OnEndTurn()
 {
-    if (resolving_ || paused_ || battle_finished_ || facade_->GetState().pending_choice.active)
+    if (resolving_ || paused_ || battle_finished_ || pile_panel_ || potion_panel_ ||
+        facade_->GetState().pending_choice.active)
     {
         return;
     }
@@ -1331,7 +1379,7 @@ float BattleScene::ApplyEvent(const BattleEvent& event)
             ShakeAt(PositionOf(event.target_id));
             if (!online_ && event.target_id != 0)
             {
-                GameSession::Get().AddDamageDealt(event.value);
+                local_session_->AddDamageDealt(event.value);
             }
             delay = 0.32f;
             break;
@@ -1498,13 +1546,27 @@ int BattleScene::HitTestEnemy(const Vec2& point) const
 
 void BattleScene::TogglePause()
 {
-    if (battle_finished_ || resolving_)
+    if (battle_finished_ || (resolving_ && !boss_test_session_))
     {
         return;
     }
+    if (!paused_)
+    {
+        ClosePile();
+        ClosePotionPanel();
+        if (resolving_) unschedule("battle_event");
+    }
     paused_ = !paused_;
     pause_overlay_->setVisible(paused_);
-    hand_->SetInteractionEnabled(!paused_);
+    if (!paused_ && resolving_)
+    {
+        // 从已经处理的最后一个真实事件继续；不重发上一条战斗命令。
+        PlayNextEvent(0.0f);
+    }
+    else
+    {
+        RefreshAll();
+    }
 }
 
 void BattleScene::CheckBattleEnd()
@@ -1516,6 +1578,15 @@ void BattleScene::CheckBattleEnd()
     battle_finished_ = true;
     const auto& state = facade_->GetState();
     const bool victory = state.victory;
+    if (boss_test_session_)
+    {
+        ShowBanner(victory ? "测试胜利" : "测试失败",
+                   victory ? theme::kGold : Color3B(200, 90, 86));
+        scheduleOnce([this, victory](float) {
+            LeaveBossTest(victory ? BossTestResult::Victory : BossTestResult::Defeat);
+        }, 1.4f, "battle_end");
+        return;
+    }
     if (online_)
     {
         auto& lobby = OnlineGame::Get().lobby();
@@ -1527,7 +1598,7 @@ void BattleScene::CheckBattleEnd()
         scheduleOnce([this](float) { LeaveOnlineToMainMenu(); }, 1.8f, "battle_end");
         return;
     }
-    auto& session = GameSession::Get();
+    auto& session = *local_session_;
     const NodeType room_type = session.current_node_type();
 
     // 把真实终局交回 AdventureRun：奖励、金币、回血和下一场地图都由 B 记录。
@@ -1603,6 +1674,18 @@ void BattleScene::OnlineTick()
     CheckBattleEnd();
 }
 
+void BattleScene::LeaveBossTest(BossTestResult result)
+{
+    if (leaving_boss_test_)
+    {
+        return;
+    }
+    leaving_boss_test_ = true;
+    battle_finished_ = true;
+    // 只销毁本场的临时冒险；不走 FinishBattle、奖励、地图或读写存档。
+    SceneRouter::GoToBossTest(boss_test_config_, result);
+}
+
 void BattleScene::LeaveOnlineToMainMenu()
 {
     unschedule("online_battle_poll");
@@ -1636,6 +1719,18 @@ Scene* CreateBattleScene()
     {
         scene->addChild(layer);
     }
+    return scene;
+}
+
+Scene* CreateBossTestBattleScene(const BossTestConfig& config)
+{
+    auto* layer = BattleScene::CreateBossTest(config);
+    if (layer == nullptr)
+    {
+        return nullptr;
+    }
+    auto* scene = Scene::create();
+    scene->addChild(layer);
     return scene;
 }
 
