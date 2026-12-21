@@ -218,7 +218,8 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
     auto prepared = PreparePlayer(std::move(seat));
     if (!std::holds_alternative<PlayerSetup>(prepared)) return {SetupError::InvalidContent, {}};
     auto& entry = players.emplace_back(std::get<PlayerSetup>(std::move(prepared)));
-    // 只在本次入场副本附加已登记的事件效果，不把它当永久遗物。
+    // 只在本次入场副本附加临时效果，不消耗检查点中的收益或写入永久遗物。
+    AppendCardBenefits(entry.relics, assets.nextBattleEnergy, assets.nextBattleDraw);
     for (const auto& benefit : assets.pending) {
       if (benefit.request != EventRequest::NextBattle && benefit.request != EventRequest::DragonPreparation) continue;
       if (const auto relic = EventBenefitRelic(benefit.event, benefit.option, dragon)) {
@@ -323,11 +324,16 @@ std::optional<BattleSettlement> AdventureRun::Finish() {
   const auto players = session_->game.players();
   for (const auto& seat : players) {
     auto& p = *resources_.Find(seat.player);
+    auto& assets = resources_.assets_.at(seat.player);
+    // 仅在核心接受终局后替换上一战收益；未斩杀时自然清零，取消或重试不走这里。
+    const auto reward = core_.killReward(seat.player);
+    assets.nextBattleEnergy = reward.nextEnergy;
+    assets.nextBattleDraw = reward.nextDraw;
     p.hp = seat.hp;
-    p.maxHp = seat.maxHp;
+    p.maxHp = seat.maxHp + std::min(reward.maxHp, std::numeric_limits<int>::max() - seat.maxHp);
     ConsumeBenefits(p, dragon, victory);
     if (!victory) continue;
-    const auto& relics = resources_.assets_.at(p.player).relics;
+    const auto& relics = assets.relics;
     if (relics.count(UncommonRelic(6)) && p.hp <= p.maxHp / 2) {
       p.hp += std::min(12, p.maxHp - p.hp);
     }
@@ -379,7 +385,7 @@ bool AdventureRun::ChooseCard(BattleId id, PlayerId player, std::optional<std::s
   if (selected && session_->type == RoomType::Boss && rooms_.Rooms().Map().boss == StageBoss::Mirror &&
       resources_.Find(player)->deck.size() >= 4095) return false;
   if (!session_->content.ChooseCard(id, player, selected)) return false;
-  // 仅导出本席位已确认的牌组；不能用 GameState 的战斗结束 HP 覆盖局外恢复。
+  // 仅导出本席位已确认的牌组；不能用战斗结束值覆盖斩杀增加的上限或局外恢复。
   for (auto& seat : session_->game.players()) {
     if (seat.player != player) continue;
     auto& p = *resources_.Find(player);

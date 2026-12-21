@@ -8,10 +8,14 @@
 #include "Battle/Actions/StatusActions.h"
 
 #include <memory>
+#include <utility>
 
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/DamageAction.h"
+#include "Battle/Actions/GainBlockAction.h"
+#include "Battle/Actions/ResourceActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/CardTriggers.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
 
@@ -41,40 +45,31 @@ StepResult Result(StatusResult result) {
   return StepCompleted{};
 }
 
-/***************************************************************************
-  类型名称：DecayPoisonAction
-  功    能：毒伤结算后令存活目标减一层中毒。
-  说    明：终局取消后不会执行；非终局死亡目标由 StatusSystem 跳过。
- ***************************************************************************/
-class DecayPoisonAction final : public GameAction {
+// 轮末的其他行为可能先改变层数，不能在 TurnManager 登记计划时提前取值。
+class PlatingAction final : public GameAction {
  public:
-  /***************************************************************************
-    函数名称：DecayPoisonAction
-    功    能：保存受毒实体。
-    输入参数：target：实体 ID。
-    返 回 值：无。
-    说    明：不提前扣减毒层。
-   ***************************************************************************/
-  explicit DecayPoisonAction(EntityId target) : target_(target) {}
+  explicit PlatingAction(EntityId target) : target_(target) {}
 
-  /***************************************************************************
-    函数名称：advance
-    功    能：减少当前毒层。
-    输入参数：context：真实状态；恢复输入不用。
-    返 回 值：完成、取消或故障。
-    说    明：只有存活者衰减。
-   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
-    if (BattleLifecycle::IsClosed(context.state())) {
-      return StepCancelChain{};
+    auto& state = context.state();
+    if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
+    const auto stacks = StatusSystem::Stacks(state, target_, kPlatingStatus);
+    if (!stacks) return Fault();
+    if (*stacks > 0) {
+      context.scheduleFollowUp(std::make_unique<GainBlockAction>(target_, *stacks));
+      context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(target_, kPlatingStatus, 1));
     }
-    return Result(StatusSystem::Decay(context.state(), target_, kPoisonStatus));
+    return StepCompleted{};
   }
 
  private:
   EntityId target_;
 };
 }  // namespace
+
+void QueuePlating(ActionContext& context, EntityId target) {
+  context.scheduleFollowUp(std::make_unique<PlatingAction>(target));
+}
 
 /***************************************************************************
   函数名称：ApplyStatusAction::ApplyStatusAction
@@ -100,8 +95,18 @@ StepResult ApplyStatusAction::advance(ActionContext& context,
   if (BattleLifecycle::IsClosed(context.state())) {
     return StepCancelChain{};
   }
-  return Result(StatusSystem::Apply(context.state(), source_, target_, type_,
-                                    stacks_));
+  auto& state = context.state();
+  bool debuffApplied = false;
+  const auto applied = StatusSystem::Apply(state, source_, target_, type_, stacks_, &debuffApplied);
+  if (applied != StatusResult::Changed) return Result(applied);
+  if (type_ == kFocusStatus && stacks_ > 0)
+    QueueCardTriggers(context, target_, CardTiming::GainedFocus);
+  if (debuffApplied && source_ && state.findEnemy(target_)) {
+    QueueCardTriggers(context, *source_, CardTiming::AppliedDebuff, target_);
+    if (type_ == kVulnerableStatus)
+      QueueCardTriggers(context, *source_, CardTiming::AppliedVulnerable, target_);
+  }
+  return StepCompleted{};
 }
 
 /***************************************************************************
@@ -179,10 +184,22 @@ StepResult PoisonTickAction::advance(ActionContext& context,
   if (*stacks == 0) {
     return StepCompleted{};
   }
+  // 仅首段汇总存活玩家的触媒。每次仅接续一段，减层后重读，死亡或无毒即止。
+  std::int64_t extra = remaining_.value_or(0);
+  if (!remaining_ && state.findEnemy(target_)) {
+    for (const auto& player : state.players) {
+      if (player.isAlive()) extra += player.extraPoisonTicks;
+    }
+  }
   // 多来源毒层不归为某个单一攻击者，避免误用攻击修正或烧血规则。
   context.scheduleFollowUp(std::make_unique<DamageAction>(
       std::nullopt, target_, *stacks, DamageKind::Poison));
-  context.scheduleFollowUp(std::make_unique<DecayPoisonAction>(target_));
+  context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(target_, kPoisonStatus, 1));
+  if (extra > 0) {
+    auto next = std::make_unique<PoisonTickAction>(target_);
+    next->remaining_ = extra - 1;
+    context.scheduleFollowUp(std::move(next));
+  }
   return StepCompleted{};
 }
 
@@ -217,6 +234,7 @@ StepResult DecayTimedStatusesAction::advance(ActionContext& context,
   if (StatusSystem::Decay(state, target_, kWeakStatus) == StatusResult::Fault ||
       StatusSystem::Decay(state, target_, kVulnerableStatus) == StatusResult::Fault ||
       StatusSystem::Decay(state, target_, kFrailStatus) == StatusResult::Fault ||
+      StatusSystem::Decay(state, target_, kRendStatus) == StatusResult::Fault ||
       StatusSystem::Remove(state, target_, kTemporaryStrengthStatus, std::nullopt) == StatusResult::Fault ||
       StatusSystem::Remove(state, target_, kTemporaryDexterityStatus, std::nullopt) == StatusResult::Fault) {
     return Fault();

@@ -46,6 +46,15 @@ std::string TypeAndRarity(const CardViewData& data)
     return std::string(ToDisplayName(data.type)) + " · " + RarityName(data.rarity);
 }
 
+void FitLabel(Label* label, float width, float height)
+{
+    const auto size = label->getContentSize();
+    float scale = 1.0f;
+    if (size.width > width) scale = width / size.width;
+    if (size.height * scale > height) scale = height / size.height;
+    label->setScale(scale);
+}
+
 } // namespace
 
 CardView* CardView::Create(const CardViewData& data)
@@ -79,10 +88,10 @@ bool CardView::Init(const CardViewData& data)
     addChild(cost_badge_, 3);
 
     name_label_ = theme::MakeLabel(data.name, 16.0f);
-    name_label_->setPosition(0, 72);
+    name_label_->setPosition(10, 72);
     addChild(name_label_, 2);
 
-    cost_label_ = theme::MakeLabel(std::to_string(data.cost), 18.0f, Color3B(24, 26, 34));
+    cost_label_ = theme::MakeLabel(data.CostLabel(), 18.0f, Color3B(24, 26, 34));
     cost_label_->setPosition(-58, 78);
     addChild(cost_label_, 4);
 
@@ -91,7 +100,7 @@ bool CardView::Init(const CardViewData& data)
     addChild(type_label_, 2);
 
     description_label_ = theme::MakeWrappedLabel(data.description, 13.0f, 122.0f);
-    description_label_->setPosition(0, 50);
+    description_label_->setPosition(0, 40);
     addChild(description_label_, 2);
 
     // 力量加成后的伤害（绿字），仅在受影响时显示。
@@ -107,8 +116,7 @@ bool CardView::Init(const CardViewData& data)
 void CardView::SetData(const CardViewData& data)
 {
     data_ = data;
-    name_label_->setString(data.name);
-    cost_label_->setString(std::to_string(data.cost));
+    cost_label_->setString(data.CostLabel());
     type_label_->setString(TypeAndRarity(data));
     description_label_->setString(data.description);
     Redraw();
@@ -170,18 +178,20 @@ void CardView::Redraw()
     }
     name_label_->setString(data_.upgraded ? data_.name + "+" : data_.name);
 
-    if (damage_label_ != nullptr)
+    FitLabel(name_label_, 98.0f, 30.0f);
+    FitLabel(cost_label_, 26.0f, 22.0f);
+
+    const bool show_reason = !data_.blocked_reason.empty() && !data_.unplayable;
+    const bool show_damage = data_.damage_modified && data_.damage > 0;
+    damage_label_->setVisible(show_reason || show_damage);
+    if (show_reason || show_damage)
     {
-        if (data_.damage_modified && data_.damage > 0)
-        {
-            damage_label_->setString("伤害 " + std::to_string(data_.damage));
-            damage_label_->setVisible(true);
-        }
-        else
-        {
-            damage_label_->setVisible(false);
-        }
+        theme::SetLabelColor(damage_label_, show_reason ? Color3B(255, 160, 140) : theme::kPoison);
+        damage_label_->setString(show_reason ? data_.blocked_reason : "伤害 " + std::to_string(data_.damage));
+        FitLabel(damage_label_, 122.0f, 16.0f);
     }
+    // 长说明不遮住条件提示或类型栏；换回短说明时恢复原比例。
+    FitLabel(description_label_, 122.0f, damage_label_->isVisible() ? 100.0f : 118.0f);
 }
 
 void CardView::SetBasePosition(const Vec2& position, float rotation, bool animated)

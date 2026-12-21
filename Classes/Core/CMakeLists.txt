@@ -153,4 +153,9 @@ target_sources(cts_core PRIVATE
 target_sources(cts_core PRIVATE
     ../Battle/Systems/CardMutationSystem.h
     ../Battle/Systems/CardMutationSystem.cpp
+    ../Battle/Systems/CardCostSystem.h ../Battle/Systems/CardCostSystem.cpp
+    ../Battle/Systems/CardTriggers.h ../Battle/Systems/CardTriggers.cpp
+    ../Battle/Systems/AdvancedAttack.h ../Battle/Systems/AdvancedAttack.cpp
+    ../Battle/Systems/AutoPlaySystem.h ../Battle/Systems/AutoPlaySystem.cpp
+    ../Battle/Systems/PileOperations.h ../Battle/Systems/PileOperations.cpp
 )

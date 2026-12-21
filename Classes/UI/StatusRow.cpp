@@ -41,6 +41,12 @@ Color3B ColorOf(StatusType type)
             return Color3B(190, 80, 100);
         case StatusType::kTemporaryDexterity:
             return Color3B(110, 190, 140);
+        case StatusType::kFan:
+        case StatusType::kRandomAim:
+        case StatusType::kPlating:
+            return Color3B(83, 138, 186);
+        case StatusType::kPetrify:
+            return Color3B(130, 125, 147);
         case StatusType::kIntangible:
             return Color3B(150, 200, 220);
         case StatusType::kReplay:
@@ -77,6 +83,14 @@ const char* ShortName(StatusType type)
             return "裂";
         case StatusType::kTemporaryDexterity:
             return "敏";
+        case StatusType::kPlating:
+            return "甲";
+        case StatusType::kPetrify:
+            return "石";
+        case StatusType::kFan:
+            return "扇";
+        case StatusType::kRandomAim:
+            return "随";
         case StatusType::kIntangible:
             return "无";
         case StatusType::kReplay:

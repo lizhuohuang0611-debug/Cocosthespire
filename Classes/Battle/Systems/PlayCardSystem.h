@@ -78,6 +78,16 @@ class PlayCardSystem {
       const ContentRegistry* registry = nullptr,
       std::unique_ptr<GameAction> after_finish = nullptr);
 
+  // 只准备当前堆顶的一张自动牌；规则拒绝直接弃置，不调用 TryPlay 或重入执行器。
+  static StepResult QueueTopCard(ActionContext& context, PlayerId owner,
+                                 bool force_exhaust, const ContentRegistry& registry);
+
+  // 非堆顶的自动牌也走同一预检、支付和收尾。指定目标失效或原牌已移走则不补位。
+  static StepResult QueueAutomatic(ActionContext& context, PlayerId owner, CardInstanceId card,
+                                   CardZone source, const ContentRegistry& registry,
+                                   std::optional<EntityId> target = std::nullopt,
+                                   bool force_exhaust = false);
+
   /***************************************************************************
   函数名称：Resume
   功    能：验证回应并继续原出牌根链。

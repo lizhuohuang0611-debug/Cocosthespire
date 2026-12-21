@@ -70,11 +70,16 @@ void CheckSetup() {
   hero.relics.clear();
   hero.permanentDeck = {{CardId(CardPool::Colorless, 20), true}};
   Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "已发布的致盲+应可装配");
-  // 不把某张待开发的普通牌固定为负例。T21 只能换定义升阶，不接受升级布尔值。
-  const auto pending = std::find_if(CardCatalog().begin(), CardCatalog().end(),
-      [](const auto& card) { return !card.playable; });
-  std::vector<DeckEntry> unavailable{{CardDefinitionId{}, false}, {CardId(CardPool::Event, 11), true}};
-  if (pending != CardCatalog().end()) unavailable.push_back({pending->id, false});
+  hero.permanentDeck = {{CardId(CardPool::Ironclad, 502), false}, {CardId(CardPool::Ironclad, 502), true},
+                        {CardId(CardPool::Special, 6), false}};
+  Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "腐化两种形态和未升级的直视应可装配");
+  // 发布不等于可主动打出；T21 只能换定义升阶，不能使用升级布尔值。
+  hero.permanentDeck = {{CardId(CardPool::Ronin, 222), true}, {CardId(CardPool::Special, 5), false}};
+  Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "禁打但已发布的形态应可装配");
+  const std::vector<DeckEntry> unavailable{{CardDefinitionId{}, false}, {CardId(CardPool::Event, 11), true},
+      {CardId(CardPool::Colorless, 2), false}, {CardId(CardPool::Colorless, 55), true},
+      {CardId(CardPool::Special, 7), false}, {CardId(CardPool::Special, 5), true},
+      {CardId(CardPool::Special, 6), true}};
   for (const auto& card : unavailable) {
     hero.permanentDeck = {card};
     Check(std::get<PlayerSetupIssue>(PreparePlayer(hero)) == PlayerSetupIssue::CardUnavailable,
@@ -124,10 +129,17 @@ struct Run {
       BattleCommand next = EndTurnCommand{};
       if (attack) {
         for (const auto& card : seat->hand) {
-          if (card.energyCost <= seat->energy && FindCardInfo(card.definition)->kind == CardKind::Attack) {
-            next = PlayCardCommand{card.id, {enemy->combatant.id}};
-            break;
-          }
+          const auto* definition = BattleContent().findCard(card.definition);
+          Check(definition && (!card.upgraded || definition->upgraded) && card.energyCost >= 0,
+                "手牌形态未发布或实际报价非法");
+          const auto& form = card.upgraded ? *definition->upgraded : definition->base;
+          if (form.cardClass != CardClass::Attack || form.unplayable || card.energyCost > seat->energy ||
+              (form.playCondition == PlayCondition::OwnDrawEmpty && seat->piles.draw)) continue;
+          std::vector<EntityId> targets;
+          if (form.playTargets.domain == TargetDomain::LivingEnemies) targets.push_back(enemy->combatant.id);
+          else Check(form.playTargets.domain == TargetDomain::None, "该攻击需要额外的目标选择");
+          next = PlayCardCommand{card.id, std::move(targets)};
+          break;
         }
       }
       Submit(seat->player, std::move(next));
@@ -265,8 +277,8 @@ void CheckRoninCombat() {
   const auto thrust = play(0, 104, {target});
   const auto& torn = thrust.frame->snapshot.enemies.front().combatant;
   Check(Stacks(thrust.frame->snapshot.players[0].combatant, kFocusStatus) == 2 &&
-        Stacks(torn, kRendStatus) == 1 && start.enemies[0].combatant.hp - torn.hp == 8,
-        "凝神与突刺应先造成普通伤害再施加撕裂");
+        Stacks(torn, kRendStatus) == 1 && start.enemies[0].combatant.hp - torn.hp == 8 + 2,
+        "突刺先按两层普通专注加伤，再施加撕裂");
   const auto hit = play(0, 1, {target});
   Check(torn.hp - hit.frame->snapshot.enemies[0].combatant.hp == 10 &&
         hit.frame->snapshot.players[0].energy == 0, "两层专注对撕裂目标的打击应造成 6+4 伤害");
@@ -288,9 +300,34 @@ void CheckRoninCombat() {
   run.Submit(kFirst, EndTurnCommand{});
   const auto turn = run.Submit(kSecond, EndTurnCommand{});
   const auto& seats = turn.frame->snapshot.players;
+  Check(Stacks(turn.frame->snapshot.enemies.front().combatant, kRendStatus) == 0,
+        "敌人行动结束后应扣除一层撕裂");
   Check(seats[0].combatant.hp == 67 && Stacks(seats[0].combatant, kFocusStatus) == 0 &&
         seats[1].combatant.hp == 65 && Stacks(seats[1].combatant, kFocusStatus) == 2,
         "本人敌方攻击失血才清专注；队友完全格挡后受毒伤仍保留专注");
+}
+
+void CheckDarkShackles() {
+  for (bool upgraded : {false, true}) {
+    auto hero = Warrior();
+    hero.permanentDeck = {{CardId(CardPool::Colorless, 1), upgraded}};
+    Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "黑暗镣铐两种形态均应可装配");
+    Run run({hero});
+    const auto start = run.Start(StageBoss::Angel);
+    const auto& hand = start.players.front().hand;
+    Check(hand.size() == 1 && hand.front().upgraded == upgraded, "黑暗镣铐入战形态错误");
+    const auto play = run.Submit(kFirst, PlayCardCommand{hand.front().id, {start.enemies.front().combatant.id}});
+    const auto& played = play.frame->snapshot;
+    const int reduction = upgraded ? 15 : 9;
+    Check(played.players.front().energy == 3 && played.players.front().piles.exhaust == 1 &&
+          Stacks(played.enemies.front().combatant, kTemporaryStrengthStatus) == -reduction,
+          "黑暗镣铐应零费消耗并使目标临时失去 9/15 点力量");
+    const auto turn = run.Submit(kFirst, EndTurnCommand{});
+    const auto& next = turn.frame->snapshot;
+    Check(next.stamp.round == 2 && next.players.front().combatant.hp == hero.hp - (16 - reduction) &&
+          Stacks(next.enemies.front().combatant, kTemporaryStrengthStatus) == 0,
+          "黑暗镣铐应削减三重冠的 16 点伤害，并在敌人行动后失效");
+  }
 }
 
 void CheckMerchantCards() {
@@ -382,7 +419,14 @@ void CheckShortfall() {
   run.Start(kOpening);
   Check(run.PlayToEnd(true).outcome == BattleOutcome::Victory && run.content.Finish(), "稀有奖励战斗未胜利");
   Check(!run.content.ChooseCard(kBattle, kSecond, std::nullopt), "检查候选前不能直接跳过");
-  const auto count = PlayableRewardCards(CardPool::Silent, true, Rarity::Rare, false).size();
+  const auto pool = PlayableRewardCards(CardPool::Silent, true, Rarity::Rare, false);
+  const auto count = pool.size();
+  // 正式请求至多四张；直接向同一采样器请求超过整池的数量，稳定命中缺额路径。
+  AdventureCardOffer shortage{pool, count + 1};
+  Check(!SampleDistinct(pool, shortage.required, rng) && !rng.calls && shortage.HasShortfall(),
+        "超额请求不能重抽、补重复牌或消耗随机数");
+  shortage.required = count;
+  Check(!shortage.HasShortfall(), "恰好足额不能报告缺额");
   const auto* offered = run.content.OpenCards(kBattle, kSecond, rng, {Rarity::Rare});
   if (count < 3) {
     Check(!offered && rng.calls == 0 && !run.content.ChooseCard(kBattle, kSecond, 0),
@@ -590,27 +634,37 @@ void CheckFailurePaths() {
 }
 
 void CheckHunterBossReward() {
-  // 阶段首领强制未升级稀有牌；金冠与问号牌合用时恰好要求两个候选。
-  Run crowned({Hunter()});
-  crowned.Start(StageBoss::Taotie);
-  Check(crowned.PlayToEnd(true).outcome == BattleOutcome::Victory && crowned.content.Finish(),
-        "猎手阶段首领战斗失败");
-  RewardOptions options{Rarity::Common, true};
-  options.brokenCrown = true;
-  options.questionCard = true;
-  FirstPick picks;
-  const auto* duo = crowned.content.OpenCards(kBattle, kSecond, picks, options);
-  const auto murder = CardId(CardPool::Silent, 303);
-  Check(duo && duo->required == 2 && !duo->HasShortfall() && duo->choices.size() == 2 &&
-        duo->choices.front().definition == murder && !duo->choices.front().upgraded &&
-        duo->choices.back().definition == CardId(CardPool::Silent, 305) &&
-        crowned.content.OpenCards(kBattle, kSecond, picks, options) == duo && picks.calls == 2 &&
-        crowned.content.ChooseCard(kBattle, kSecond, 0) && !crowned.content.ChooseCard(kBattle, kSecond, 0),
-        "严格模式的两个稀有候选、重开或领取次数错误");
-  const auto next = crowned.Start(kOpening, kNext);
-  Check(crowned.game.players().front().permanentDeck.back().definition == murder &&
-        next.players.front().hand.size() + next.players.front().piles.draw == 13,
-        "猎手新稀有牌未带入下一战");
+  const auto pool = PlayableRewardCards(CardPool::Silent, false, Rarity::Rare, false);
+  Check(pool.size() >= 4, "猎手正式稀有池不足四张");
+  // 故意传普通升级牌，验证阶段首领强制改成未升级稀有牌。
+  for (const std::size_t required : {3u, 4u, 2u}) {
+    Run run({Hunter()});
+    run.Start(StageBoss::Taotie);
+    Check(run.PlayToEnd(true).outcome == BattleOutcome::Victory && run.content.Finish(),
+          "猎手阶段首领战斗失败");
+    RewardOptions options{Rarity::Common, true};
+    options.brokenCrown = required == 2;
+    options.questionCard = required != 3;
+    FirstPick picks;
+    const auto* offer = run.content.OpenCards(kBattle, kSecond, picks, options);
+    Check(offer && offer->required == required && !offer->HasShortfall() && offer->choices.size() == required &&
+          run.content.OpenCards(kBattle, kSecond, picks, options) == offer && picks.calls == required,
+          "猎手默认三张、问号四张、金冠加问号两张应足额且重开不重抽");
+    std::set<CardDefinitionId> seen;
+    for (std::size_t i = 0; i < required; ++i) {
+      const auto& entry = offer->choices[i];
+      Check(!entry.upgraded && entry.definition == pool[i].definition && seen.insert(entry.definition).second,
+            "应从正式猎手稀有池依次发放不同的未升级牌");
+    }
+    Check(!run.content.ChooseCard(kBattle, kSecond, required) &&
+          run.content.ChooseCard(kBattle, kSecond, 0) && !run.content.ChooseCard(kBattle, kSecond, 0),
+          "猎手稀有牌越界或重复领取");
+    const auto next = run.Start(kOpening, kNext);
+    const auto deck = run.game.players().front().permanentDeck;
+    Check(deck.size() == 13 && deck.back().definition == pool.front().definition && !deck.back().upgraded &&
+          next.players.front().hand.size() + next.players.front().piles.draw == 13,
+          "猎手新稀有牌未带入下一战");
+  }
 }
 }  // namespace
 
@@ -621,6 +675,7 @@ int main() {
     CheckSurvivor();
     CheckRoninPrep();
     CheckRoninCombat();
+    CheckDarkShackles();
     CheckMerchantCards();
     CheckBossAndNextBattle();
     CheckHunterBossReward();

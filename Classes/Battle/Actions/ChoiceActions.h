@@ -2,7 +2,7 @@
   文件名称：ChoiceActions.h
   功    能：声明等待选牌及消费合法选牌的行为。
   调用关系：RuntimeEffectSystem 创建请求行为；执行器恢复并执行其移牌子行为。
-  说    明：当前只支持 OwnHand 的选择及弃置/消耗配对。
+  说    明：本人牌区可按定义或按房主已抽样的实际实例筛选。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_ACTIONS_CHOICE_ACTIONS_H_
 #define COCOSTHESPIRE_CLASSES_BATTLE_ACTIONS_CHOICE_ACTIONS_H_
@@ -26,8 +26,8 @@ class RequestChoiceAction final : public GameAction {
  ***************************************************************************/
   RequestChoiceAction(EntityId actor, TargetRule rule,
                       std::optional<CardZone> destination,
-                      std::optional<std::vector<CardDefinitionId>> allowed_definitions =
-                          std::nullopt);
+                      std::optional<std::vector<CardDefinitionId>> allowed_definitions = std::nullopt,
+                      std::optional<std::vector<CardInstanceId>> allowed_instances = std::nullopt);
   /***************************************************************************
   函数名称：advance
   功    能：建立等待或消费可信恢复输入。
@@ -41,6 +41,7 @@ class RequestChoiceAction final : public GameAction {
   TargetRule rule_;
   std::optional<CardZone> destination_;
   std::optional<std::vector<CardDefinitionId>> allowed_definitions_;
+  std::optional<std::vector<CardInstanceId>> allowed_instances_;
   bool requested_ = false;
   PlayerId owner_{};
 };

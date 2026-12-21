@@ -27,6 +27,9 @@
 
 namespace {
 
+// 旧检查点止于 retrySeed，新增尾段按 assets_ 的 PlayerId 升序逐席编码。
+constexpr std::uint32_t kCardCarryVersion = 1;
+
 class BinWriter
 {
 public:
@@ -1020,6 +1023,12 @@ struct SaveLoadAccess
         WOpt(w, checkpoint.retrySeed, [](BinWriter& ww, std::uint64_t value) {
             ww.U64(value);
         });
+        w.U32(kCardCarryVersion);
+        for (const auto& seat : checkpoint.resources.assets_)
+        {
+            w.I32(seat.second.nextBattleEnergy);
+            w.I32(seat.second.nextBattleDraw);
+        }
         return w.data;
     }
     static std::optional<AdventureCheckpoint> DecodeCheckpoint(const std::string& data)
@@ -1039,6 +1048,20 @@ struct SaveLoadAccess
         const bool battleCleared = r.Bool();
         const bool won = r.Bool();
         auto retrySeed = ROpt<std::uint64_t>(r, [](BinReader& rr) { return rr.U64(); });
+        if (!r.Done())
+        {
+            if (r.U32() != kCardCarryVersion) return std::nullopt;
+            for (auto& seat : resources.assets_)
+            {
+                auto& assets = seat.second;
+                assets.nextBattleEnergy = r.I32();
+                assets.nextBattleDraw = r.I32();
+                // 每场至多 64 个敌人，势如破竹每次真斩杀获 1 能、1 或 2 抽。
+                if (assets.nextBattleEnergy < 0 || assets.nextBattleEnergy > 64 ||
+                    assets.nextBattleDraw < assets.nextBattleEnergy ||
+                    assets.nextBattleDraw > 2 * assets.nextBattleEnergy) return std::nullopt;
+            }
+        }
         if (!r.Done())
         {
             return std::nullopt;

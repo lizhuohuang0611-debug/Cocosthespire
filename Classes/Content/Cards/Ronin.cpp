@@ -48,7 +48,9 @@ void Ronin(Pool cards) {
             Self(1, {Block(6), Gain(kFocusStatus, 1)}),
             Self(1, {Block(7), Gain(kFocusStatus, 2)}));
   cards.Pending(112, "调节气息", Skill, Common, 1, 1);
-  cards.Pending(113, "见切", Skill, Common, 1, 1);
+  cards.Add(113, "见切", Skill, Common,
+            Self(1, {ChooseHand(), TopChosen(), Dynamic(Rule::TopCardBonus, {3})}),
+            Retain(Self(1, {ChooseHand(), TopChosen(), Dynamic(Rule::TopCardBonus, {4})})));
   cards.Add(114, "讥讽", Skill, Common,
             Enemy(1, {Give(kWeakStatus, 2), Draw(1)}),
             Enemy(1, {Give(kWeakStatus, 3), Draw(1)}));
@@ -58,8 +60,11 @@ void Ronin(Pool cards) {
             Self(2, {Dynamic(Rule::FocusPenalty, {19})}));
   cards.Pending(117, "斗笠格挡", Skill, Common, 1, 1);
   cards.Pending(118, "回气", Skill, Common, 0, 0);
-  cards.Pending(119, "纳刀", Skill, Common, 1, 1);
-  cards.Pending(120, "疾速", Skill, Common, 0, 0);
+  cards.Add(119, "纳刀", Skill, Common,
+            Self(1, {ChooseHand(0, 2), DiscardChosen(), Dynamic(Rule::BlockPerDiscard, {5})}),
+            Self(1, {ChooseHand(0, 2), DiscardChosen(), Dynamic(Rule::BlockPerDiscard, {7})}));
+  cards.Add(120, "疾速", Skill, Common,
+            Self(0, {Block(4), CopyToDiscard()}), Self(0, {Block(6), CopyToDiscard()}));
 
   cards.Add(201, "舍身", Attack, Uncommon,
             Enemy(2, {Gain(kVulnerableStatus, 2), Hit(25)}),
@@ -67,15 +72,17 @@ void Ronin(Pool cards) {
   cards.Add(202, "钻心", Attack, Uncommon,
             Enemy(1, {Hit(3), Hit(3), Give(kRendStatus, 2)}),
             Enemy(1, {Hit(3), Hit(3), Hit(3), Give(kRendStatus, 2)}));
-  cards.Pending(203, "顺势打击", Attack, Uncommon, 1, 1);
+  cards.Add(203, "顺势打击", Attack, Uncommon,
+            Enemy(1, {Dynamic(Rule::LeftmostDamage, {6})}),
+            Enemy(1, {Dynamic(Rule::LeftmostDamage, {8})}));
   cards.Pending(204, "威胁", Attack, Uncommon, 1, 1);
   cards.Pending(205, "剑鞘打击", Attack, Uncommon, 2, 2);
   cards.Add(206, "击破", Attack, Uncommon,
             Enemy(3, {Hit(30), Dynamic(Rule::FocusOnKill, {5})}),
             Enemy(3, {Hit(35), Dynamic(Rule::FocusOnKill, {6})}));
   cards.Add(207, "落井下石", Attack, Uncommon,
-            Enemy(1, {Hit(3), Hit(3), Dynamic(Rule::DrawOnRend, {1})}),
-            Enemy(1, {Hit(4), Hit(4), Dynamic(Rule::DrawOnRend, {2})}));
+            Enemy(1, {Dynamic(Rule::DrawOnRend, {3, 1})}),
+            Enemy(1, {Dynamic(Rule::DrawOnRend, {4, 2})}));
   cards.Pending(208, "撒盐", Attack, Uncommon, 1, 1);
   cards.Pending(209, "醉生梦死", Skill, Uncommon, 2, 1);
   cards.Pending(210, "居合", Skill, Uncommon, 1, 1);
@@ -94,7 +101,8 @@ void Ronin(Pool cards) {
   cards.Add(217, "识破", Skill, Uncommon,
             Self(2, {Dynamic(Rule::SpendFocus, {3, 7})}),
             Self(2, {Dynamic(Rule::SpendFocus, {3, 9})}));
-  cards.Pending(218, "预演", Skill, Uncommon, 0, 0);
+  cards.Add(218, "预演", Skill, Uncommon,
+            Innate(Enemy(0, {Give(kWeakStatus, 2)})), Innate(Enemy(0, {Give(kWeakStatus, 3)})));
   cards.Pending(219, "头脑风暴", Skill, Uncommon, 1, 0);
   cards.Pending(220, "随机应变", Skill, Uncommon, 0, 0);
   cards.Add(221, "畅饮", Skill, Uncommon,

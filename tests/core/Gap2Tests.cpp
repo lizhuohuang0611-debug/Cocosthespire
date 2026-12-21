@@ -80,7 +80,7 @@ void Check() {
   Apply(s,kActor,kFocusStatus,2);
   Apply(s,kEnemy,kRendStatus,1);
   Require(StatusSystem::AttackAmount(s,kActor,kEnemy,10) == 18, "focus 2 gives +4 on rend");
-  Require(StatusSystem::AttackAmount(s,kActor,kEnemy2,10) == 14, "no bonus without rend");
+  Require(StatusSystem::AttackAmount(s,kActor,kEnemy2,10) == 16, "focus 2 gives +2 without rend");
   s.players[0].block=5;
   Run(s,std::make_unique<DamageAction>(kEnemy,kActor,5));
   Require(StatusSystem::Stacks(s,kActor,kFocusStatus)==2,"full block preserves focus");

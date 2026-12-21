@@ -10,6 +10,7 @@
 
 #include "Model/BattleState.h"
 #include "Battle/Systems/StatusSystem.h"
+#include "Battle/Systems/CardTriggers.h"
 
 namespace cts::battle {
 namespace {
@@ -28,6 +29,9 @@ void ClearDeadPlayer(BattleState& state, PlayerState& player) {
   player.lastSelection.reset();
   player.lastDrawn.clear();
   player.lastDrawnBeforeMutation.reset();
+  player.triggers.clear();
+  player.playDamage.clear();
+  player.resolvingCard.reset();
   auto& cards = state.cardInstances;
   cards.erase(std::remove_if(cards.begin(), cards.end(),
                              [&player](const CardInstance& card) {
@@ -68,10 +72,28 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
   if (!result.skipped) {
     for (auto& player : state.players) {
       if (request.source == player.entity) {
+        const auto* enemy = state.findEnemy(request.target);
+        const bool switching = enemy && enemy->phase == 1 && enemy->secondPhaseHp;
+        const bool killed = result.target_died && !switching;
         player.lastDamage = DamageReadResult{request.target, request.kind,
-            result.block_absorbed, result.hp_lost, result.target_died, result.target_died};
+            result.block_absorbed, result.hp_lost, result.target_died, killed};
+        if (enemy && player.resolvingCard && !player.piles.resolving.empty()) {
+          player.playDamage.push_back(*player.lastDamage);
+          if (killed) {
+            ++player.roundHistory.kills;
+            ++player.battleHistory.kills;
+            // 斩杀只认本次攻击；出牌后触发的能力伤害也可能在该牌归堆前击杀。
+            if (request.kind == DamageKind::Attack && !RecordKillReward(player)) {
+              return ActionFault{ActionFaultCode::StateInvariant};
+            }
+          }
+        }
       }
       if (player.entity == request.target) {
+        if (result.hp_lost > 0) {
+          ++player.roundHistory.hpLossCount;
+          ++player.battleHistory.hpLossCount;
+        }
         player.roundHistory.hpLost += result.hp_lost;
         player.battleHistory.hpLost += result.hp_lost;
         if (request.kind == DamageKind::Attack && request.source && state.findEnemy(*request.source)) {
@@ -89,6 +111,7 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
       request.source && state.findEnemy(*request.source)) {
     for (auto& player : state.players) {
       if (player.entity != request.target) continue;
+      if (player.protectFocusRound && player.protectFocusRound == state.stamp.round) break;
       if (player.isAlive() && StatusSystem::Remove(state, player.entity,
               kFocusStatus, std::nullopt) == StatusResult::Fault) {
         return ActionFault{ActionFaultCode::StateInvariant};
@@ -126,11 +149,11 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
   for (auto& player : state.players) {
     if (player.entity == request.target) {
       const bool was_ready = player.ready;
+      actor_died = !player.piles.resolving.empty() ||
+                   (request.kind == DamageKind::HpCost && request.source == request.target);
       ClearDeadPlayer(state, player);
       state.events.Record(PlayerDiedEvent{player.player});
       if (!was_ready) state.events.Record(ReadyChangedEvent{player.player, true});
-      actor_died = request.kind == DamageKind::HpCost &&
-                   request.source == request.target;
       break;
     }
   }

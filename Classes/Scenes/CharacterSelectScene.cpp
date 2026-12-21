@@ -37,30 +37,16 @@ unsigned MakeRunSeed()
     return static_cast<unsigned>(mixed);
 }
 
-CardViewData ToCardViewData(const CardData& card)
-{
-    CardViewData data;
-    data.name = card.name;
-    data.description = card.description;
-    data.cost = card.cost;
-    data.type = card.type;
-    data.rarity = card.rarity;
-    data.target = card.target;
-    data.upgraded = card.upgraded;
-    data.damage = card.damage;
-    data.playable = true;
-    return data;
-}
-
 std::string BuildDeckSummary(const std::vector<CardData>& deck)
 {
     std::vector<std::pair<std::string, int>> counts;
     for (const auto& card : deck)
     {
+        const std::string name = card.name + (card.upgraded ? "+" : "");
         bool found = false;
         for (auto& entry : counts)
         {
-            if (entry.first == card.name)
+            if (entry.first == name)
             {
                 ++entry.second;
                 found = true;
@@ -69,7 +55,7 @@ std::string BuildDeckSummary(const std::vector<CardData>& deck)
         }
         if (!found)
         {
-            counts.emplace_back(card.name, 1);
+            counts.emplace_back(name, 1);
         }
     }
     std::string summary = "初始牌组（" + std::to_string(deck.size()) + " 张）\n";

@@ -160,12 +160,13 @@ void BellNormalDraw() {
               {BossRelicId(StageBoss::Giant, 2)});
   for (unsigned round = 1; round <= 4; ++round) {
     if (round > 1) fight.Next();
-    const auto expected = round == 1 ? 4u : 7u;
+    const auto normal = round == 1 ? 4u : 5u;
+    const auto extra = round == 1 ? 0u : 2u;
     const auto& owner = fight.First();
-    Check(owner.piles.hand.size() == expected && owner.roundHistory.normalDrawn == expected &&
-          owner.roundHistory.extraDrawn == 0 && fight.Second().roundHistory.normalDrawn == 5 &&
+    Check(owner.piles.hand.size() == normal + extra && owner.roundHistory.normalDrawn == normal &&
+          owner.roundHistory.extraDrawn == extra && fight.Second().roundHistory.normalDrawn == 5 &&
           fight.Second().piles.hand.size() == (round == 1 ? 7u : 5u),
-          "迟鸣钟舌须只修正本人正常抽牌为 4/7/7/7，不能影响蛇戒");
+          "迟鸣钟舌首轮正常抽 4 张，后续正常抽 5 张再额外抽 2 张，不能影响蛇戒");
   }
 }
 

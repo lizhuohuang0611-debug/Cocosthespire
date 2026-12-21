@@ -25,12 +25,16 @@ void Ironclad(Pool cards) {
             Enemy(2, {Hit(8), Give(kVulnerableStatus, 2)}),
             Enemy(2, {Hit(10), Give(kVulnerableStatus, 3)}));
 
-  cards.Pending(101, "愤怒", Attack, Common, 0, 0);
+  cards.Add(101, "愤怒", Attack, Common,
+            Enemy(0, {Hit(6), CopyToDiscard()}), Enemy(0, {Hit(8), CopyToDiscard()}));
   cards.Add(102, "全身撞击", Attack, Common,
             Enemy(1, {Dynamic(Rule::BlockDamage)}), Enemy(0, {Dynamic(Rule::BlockDamage)}));
   cards.Add(103, "突破", Attack, Common,
             Self(1, {LoseHp(1), HitAll(9)}), Self(1, {LoseHp(1), HitAll(13)}));
-  cards.Pending(104, "余烬", Attack, Common, 2, 2);
+  const PrimitiveEffectSpec randomExhaust{TargetBinding::Actor, battle::AutomaticCardSelectionSpec{
+      battle::TargetDomain::OwnHand, battle::CardSelectionMode::RandomOne, battle::CardZone::Exhaust}};
+  cards.Add(104, "余烬", Attack, Common,
+            Enemy(2, {Hit(18), randomExhaust}), Enemy(2, {Hit(24), randomExhaust}));
   cards.Add(105, "头槌", Attack, Common,
             Enemy(1, {Hit(9), ChooseDiscard(), TopChosen()}),
             Enemy(1, {Hit(12), ChooseDiscard(), TopChosen()}));
@@ -68,7 +72,8 @@ void Ironclad(Pool cards) {
   cards.Add(119, "战栗", Skill, Common,
             Exhaust(Enemy(1, {Give(kVulnerableStatus, 3)})),
             Exhaust(Enemy(1, {Give(kVulnerableStatus, 4)})));
-  cards.Pending(120, "坚毅", Skill, Common, 1, 1);
+  cards.Add(120, "坚毅", Skill, Common,
+            Self(1, {Block(7), randomExhaust}), Self(1, {Block(9), ChooseHand(), ExhaustChosen()}));
 
   cards.Add(201, "灰烬打击", Attack, Uncommon,
             Enemy(1, {Dynamic(Rule::ExhaustDamage, {6, 3})}),
@@ -116,6 +121,7 @@ void Ironclad(Pool cards) {
             Exhaust(Self(1, {Energy(3)})), Exhaust(Self(1, {Energy(4)})));
   cards.Pending(224, "地狱之刃", Skill, Uncommon, 1, 0);
   cards.Pending(225, "狂怒", Skill, Uncommon, 0, 0);
+  // I226 / I315 / I316 由 FinalizePools 统一装配，不以空白名单发布。
   cards.Pending(226, "重振精神", Skill, Uncommon, 1, 1);
   cards.Pending(227, "残酷", Power, Uncommon, 1, 1);
   cards.Pending(228, "无惧疼痛", Power, Uncommon, 1, 1);
@@ -131,7 +137,10 @@ void Ironclad(Pool cards) {
             Self(1, std::vector<EffectSpec>(4, HitAll(2))),
             Self(1, std::vector<EffectSpec>(5, HitAll(2))));
   cards.Pending(302, "狂宴", Attack, Rare, 1, 1);
-  cards.Pending(303, "恶魔之焰", Attack, Rare, 2, 2);
+  const auto exhaustAll = AllHand(battle::CardZone::Exhaust);
+  cards.Add(303, "恶魔之焰", Attack, Rare,
+            Exhaust(Enemy(2, {exhaustAll, Dynamic(Rule::HitsPerExhaust, {7})})),
+            Exhaust(Enemy(2, {exhaustAll, Dynamic(Rule::HitsPerExhaust, {10})})));
   cards.Add(304, "凌虐", Attack, Rare,
             Enemy(3, {Hit(20), Give(battle::kTemporaryStrengthStatus, -10)}),
             Enemy(3, {Hit(26), Give(battle::kTemporaryStrengthStatus, -15)}));
@@ -168,7 +177,13 @@ void Ironclad(Pool cards) {
   cards.Pending(324, "薪火之源", Power, Rare, 2, 2);
   cards.Pending(325, "坚定不移", Power, Rare, 2, 1);
 
-  cards.Pending(401, "群情激愤", Attack, Uncommon, 0, 0, true);
+  // CopyCardsSpec 只支持本人；各席独立生成相同形态，不共享实例或归属。
+  const auto outrage = [](int damage, bool upgraded) {
+    return Enemy(0, {Hit(damage), PrimitiveEffectSpec{TargetBinding::AllLivingPlayers,
+        battle::GenerateCardsSpec{{{CardId(CardPool::Ironclad, 401), upgraded}}, 1,
+                                  battle::CardZone::Discard}}});
+  };
+  cards.Multiplayer(401, "群情激愤", Attack, Uncommon, outrage(9, false), outrage(13, true));
   const auto blaze = [](int strength) {
     return Ally(2, {PrimitiveEffectSpec{TargetBinding::CommandPlayer,
                                        battle::ApplyStatusSpec{kStrengthStatus, strength}}});

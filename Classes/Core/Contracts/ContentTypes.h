@@ -222,12 +222,89 @@ struct TransformSelectedCardsSpec {
   CardGenerationEntry replacement;
 };
 
+// 战斗内修饰只作用于实例。卡牌类型由内容装配提供，不按名称推断。
+enum class CardClass { Other, Attack, Skill, Power };
+enum class CostReduction { None, AttacksThisRound, SkillsThisRound, TeamExhausted };
+enum class CardSet { Hand, LastSelection, LastDrawn, RandomPositiveHand, Resolving, RandomDrawNoReplay };
+enum class CardChange { Upgrade, RetainTurn, Ethereal, CostCap, CostFree, CostReduce, Replay, ExhaustOnPlay, Sly };
+enum class ChangeDuration { Turn, Battle, NextPlay };
+struct ModifyCardsSpec {
+  CardSet set = CardSet::Hand;
+  CardChange change = CardChange::Upgrade;
+  ChangeDuration duration = ChangeDuration::Battle;
+  int amount = 0;
+};
+struct AutoPlaySpec {
+  std::uint32_t count = 1;
+  bool useX = false;
+  bool exhaust = false;
+};
+
+// 一条可叠加、按席位登记的触发。延迟值按本人的下一轮计算，不修改静态角色定义。
+enum class CardTiming {
+  Immediate, TurnStart, AfterDraw, TurnEnd, Played, Attacked, Drew, Discarded,
+  Exhausted, LostHp, GainedFocus, EnemyHit, Shuffled, GainedBlock, Killed,
+  AppliedDebuff, AppliedVulnerable, EnemyAttacked, AllyHit
+};
+enum class CardResponse {
+  Block, Energy, Draw, Strength, Dexterity, Focus, Vulnerable, ClearFocus,
+  AdjustDraw, DamageAll, DamageRandom, PoisonAll, PoisonSource, RendSource,
+  Retaliate, Generate, ReturnCard, KeepBlock, KeepHand, PreventFocusLoss,
+  NoDraw, FreeAttack, FreeSkill, ReplayAttack, ReplaySkill, Heal, LoseHp,
+  GrowMaxHp, NextBattle, RandomDiscardReturn, AutoPlay, DoubleBlock, AttackBoost,
+  MultiplyFocus, DrawIfFocused, HandSizeBlock, RememberBlock, BlockStored, ReduceAttacker,
+  LoseStrength, NoCardBlock, DrawOnShuffle, BlockOnDefend,
+  SlySkills, ReturnFirstCard, AutoPlayStrikes, PlayRandomAttack, PlayExhaustedShivs,
+  ReturnAttack, DamageSource, AttackDexterity, Cruelty, FirstCardBlock, Bodyguard, Colossus,
+  Flank, Corruption, ShivBonus, FirstShivBonus, ExtraPoisonTicks, DiscardOne, CopyThirdAttack,
+  BoundHpLoss, WeakenOnAttack, PoisonAllyTarget
+};
+struct CardTriggerSpec {
+  CardTiming timing = CardTiming::Immediate;
+  CardResponse response = CardResponse::Block;
+  int amount = 0;
+  CardClass filter = CardClass::Other;
+  std::uint32_t interval = 1;  // 每几次实际事件生效一次。
+  std::uint32_t delay = 0;     // 当前轮为 0。
+  bool once = false;
+  bool thisTurn = false;
+  CardGenerationEntry generated{};
+  int growth = 0;
+};
+
+// 逐段重读存活目标。攻击次数在该动作开始时冻结，避免把多段合并为一次伤害。
+enum class RepeatSource { Fixed, X, Focus, AttacksBefore, TimesHurt, Selected, Growing, EchoKills, Shiv };
+struct RepeatedAttackSpec {
+  RepeatSource source = RepeatSource::Fixed;
+  int damage = 0;
+  int extra = 0;
+  std::optional<ApplyStatusSpec> afterHit;
+  std::optional<StatusTypeId> requiredStatus;
+};
+struct WeakenXSpec { int extra = 0; };
+struct ClearBlockSpec {};
+struct TriggerPoisonSpec {};
+struct ShuffleDiscardSpec {};
+
+// 候选由静态卡池定义或服务端实际牌堆提供，客户端只能提交会话中的实例 ID。
+enum class PileOperation {
+  Bottom, FetchAttacks, SampleDraw, FetchRare, CopyTop, ReturnAttack, GenerateAttack, Nightmare
+};
+struct PileOperationSpec {
+  PileOperation operation;
+  int amount = 0;
+  std::vector<CardDefinitionId> allowed{};
+  std::vector<CardDefinitionId> multiplayer{};
+};
+
 using PrimitiveEffect = std::variant<
     DealDamageSpec, PayHpSpec, GainBlockSpec, DrawCardsSpec,
     ApplyStatusSpec, RequestChoiceSpec, MoveChosenCardsSpec,
     GainEnergySpec, HealSpec, RemoveStatusSpec, AdjustNormalDrawSpec, DirectDamageSpec,
     AutomaticCardSelectionSpec, GenerateCardsSpec, CopyCardsSpec,
-    TransformSelectedCardsSpec>;
+    TransformSelectedCardsSpec, ModifyCardsSpec, AutoPlaySpec, CardTriggerSpec,
+    RepeatedAttackSpec, ClearBlockSpec, TriggerPoisonSpec, ShuffleDiscardSpec, WeakenXSpec,
+    PileOperationSpec>;
 
 /***************************************************************************
   类型名称：PrimitiveEffectSpec
@@ -286,6 +363,18 @@ struct CardForm {
   std::vector<EffectSpec> effects;
   PlayCondition playCondition = PlayCondition::None;
   bool innate = false;  // 固有：只影响本场初始抽牌堆的顺序。
+  bool xCost = false;
+  bool unplayable = false;
+  bool ethereal = false;
+  CardClass cardClass = CardClass::Other;
+  CostReduction reduction = CostReduction::None;
+  int energyOnExhaust = 0;
+  int energyOnDraw = 0;
+  int endTurnDamage = 0;
+  bool defendTag = false;  // 仅明确标为防御类的牌，不按能否提供格挡推断。
+  bool strikeTag = false, shivTag = false;
+  bool sly = false, playFromExhaustAtEnd = false;
+  bool afterDrawGeneration = false;  // 允许可信抽后钩子生成单张该基础形态。
 };
 
 /***************************************************************************

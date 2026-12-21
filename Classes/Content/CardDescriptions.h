@@ -16,9 +16,11 @@ inline std::string DescribeCard(battle::DeckEntry entry) {
 }
 
 // 本次出牌中从 0 开始的第几组选牌（不是请求 ID）；无对应选择时返回空串。
-// 用于弹窗标题，合法候选和实际可选数量仍以 pendingChoice 为准。
+// live 为房主当前规则，按实际可选范围生成提示；来源或数量不匹配时不猜用途。
 std::string DescribeCardChoice(battle::CardDefinitionId id, bool upgraded,
-                               std::size_t choiceIndex = 0);
+                               std::size_t choiceIndex = 0, const battle::TargetRule* live = nullptr);
+// 只有快照而无可靠出牌上下文时，仍可显示正确的牌区和数量。
+std::string DescribeCardChoice(const battle::TargetRule& rule);
 
 // 状态名称和悬停说明均使用 Core 的 StatusTypeId。
 std::string StatusName(battle::StatusTypeId id);

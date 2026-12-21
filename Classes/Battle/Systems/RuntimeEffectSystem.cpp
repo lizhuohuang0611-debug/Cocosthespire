@@ -16,6 +16,11 @@
 #include "Battle/Actions/ChoiceActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/CardMutationSystem.h"
+#include "Battle/Systems/AdvancedAttack.h"
+#include "Battle/Systems/AutoPlaySystem.h"
+#include "Battle/Systems/PileOperations.h"
+#include "Battle/Systems/CardCostSystem.h"
+#include "Battle/Systems/CardTriggers.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
 
@@ -104,11 +109,14 @@ std::optional<EffectReadView> BuildReadView(
   view.roundHistory = owner->roundHistory;
   view.previousRoundHistory = owner->previousRoundHistory;
   view.battleHistory = owner->battleHistory;
+  for (const auto& player : state.players) view.teamExhausted += player.battleHistory.cardsExhausted;
   // 仅当本次牌仍在 Resolving 时暴露支付和实例。CardResolved 属于后置触发。
   if (owner->resolvingCard && std::find(owner->piles.resolving.begin(),
       owner->piles.resolving.end(), *owner->resolvingCard) != owner->piles.resolving.end()) {
     view.resolvingCard = owner->resolvingCard;
     view.paidEnergy = owner->paidEnergy;
+    view.xValue = owner->xValue;
+    view.playDamage = owner->playDamage;
     view.resolvingHandIndex = owner->resolvingHandIndex;
   }
   view.lastDrawn = owner->lastDrawn;
@@ -145,9 +153,9 @@ std::optional<EffectReadView> BuildReadView(
       return std::nullopt;
     }
     view.ownHand.push_back({id, instance->definition, instance->upgraded,
-                           form.energyCost});
+                           CardCostSystem::Quote(*owner, *instance, form, &state)});
   }
-  // 规则只能读自己的实际牌堆。费用仍为固定定义费用，未支持实例动态改费。
+  // 各区都读取同一实际报价；抽入或变化前冻结的历史不随费用变动。
   const auto read_pile = [&](const auto& ids, std::vector<CardView>& output) {
     for (const auto id : ids) {
       const auto it = std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
@@ -156,7 +164,7 @@ std::optional<EffectReadView> BuildReadView(
       const auto* def = registry.findCard(it->definition);
       if (!def || def->id != it->definition || (it->upgraded && !def->upgraded)) return false;
       const auto& form = it->upgraded ? *def->upgraded : def->base;
-      output.push_back({id, it->definition, it->upgraded, form.energyCost});
+      output.push_back({id, it->definition, it->upgraded, CardCostSystem::Quote(*owner, *it, form, &state)});
     }
     return true;
   };
@@ -293,13 +301,13 @@ class AutomaticCardSelectionAction final : public GameAction {
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
     if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
-    for (const auto& player : state.players) {
+    for (auto& player : state.players) {
       if (player.entity != actor_) continue;
       if (!player.isAlive()) return StepCompleted{};
-      return ApplyAutomaticCardSelection(state, player.player, spec_) ==
-                     ChoiceMoveResult::Moved
-                 ? StepResult{StepCompleted{}}
-                 : StepResult{ActionFault{ActionFaultCode::StateInvariant}};
+      if (ApplyAutomaticCardSelection(state, player.player, spec_) != ChoiceMoveResult::Moved)
+        return ActionFault{ActionFaultCode::StateInvariant};
+      OnSelectionMoved(context, player);
+      return StepCompleted{};
     }
     return ActionFault{ActionFaultCode::StateInvariant};
   }
@@ -422,12 +430,63 @@ EffectResolution RuntimeEffectSystem::Resolve(
             actor, *automatic));
         continue;
       }
+      // 新增牌效仍须先通过完整规格预检，不允许传统遗物钩子绕过安全白名单。
+      const auto& value = primitive->effect;
+      if (std::holds_alternative<RepeatedAttackSpec>(value) || std::holds_alternative<ClearBlockSpec>(value) ||
+          std::holds_alternative<TriggerPoisonSpec>(value)) {
+        auto action = MakeAdvancedAttack(actor, targets, *primitive);
+        if (hook || !action) return ActionFault{ActionFaultCode::InvalidEffect};
+        actions.push_back(std::move(action));
+        continue;
+      }
+      if (const auto* pile = std::get_if<PileOperationSpec>(&value)) {
+        if (!registry || hook || !allow_choice || primitive->targets != TargetBinding::Actor)
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        if (pile->operation == PileOperation::Bottom || pile->operation == PileOperation::Nightmare) {
+          const auto* prev = i >= 2 ? std::get_if<PrimitiveEffectSpec>(&effects[i - 2]) : nullptr;
+          const auto* req = prev ? std::get_if<RequestChoiceSpec>(&prev->effect) : nullptr;
+          const auto* moved = i ? std::get_if<PrimitiveEffectSpec>(&effects[i - 1]) : nullptr;
+          const auto* move = moved ? std::get_if<MoveChosenCardsSpec>(&moved->effect) : nullptr;
+          if (!req || req->rule.domain != TargetDomain::OwnHand || !move || !move->selectOnly ||
+              req->rule.maxCount > CardPiles::kMaxHandSize ||
+              (pile->operation == PileOperation::Nightmare && (req->rule.minCount != 1 || req->rule.maxCount != 1)))
+            return ActionFault{ActionFaultCode::InvalidEffect};
+        }
+        auto action = MakePileOperation(actor, *pile, *registry);
+        if (!action) return ActionFault{ActionFaultCode::InvalidEffect};
+        actions.push_back(std::move(action));
+        continue;
+      }
+      if (const auto* auto_play = std::get_if<AutoPlaySpec>(&value)) {
+        if (!registry || hook || !allow_choice || primitive->targets != TargetBinding::Actor ||
+            auto_play->count > 128 || (!auto_play->useX && !auto_play->count))
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        actions.push_back(MakeAutoPlayAction(actor, *auto_play, *registry));
+        continue;
+      }
+      if (std::holds_alternative<CardTriggerSpec>(value) || std::holds_alternative<ModifyCardsSpec>(value) ||
+          std::holds_alternative<ShuffleDiscardSpec>(value) || std::holds_alternative<WeakenXSpec>(value)) {
+        if (hook || !registry || !allow_choice) return ActionFault{ActionFaultCode::InvalidEffect};
+        auto action = MakeCardRuleAction(actor, targets, *primitive, *registry);
+        if (!action) return ActionFault{ActionFaultCode::InvalidEffect};
+        actions.push_back(std::move(action));
+        continue;
+      }
       // P8-G：结构预检只检查显式定义身份/形态，不递归展开造牌目标。
       const auto* generate = std::get_if<GenerateCardsSpec>(&primitive->effect);
       const auto* copy = std::get_if<CopyCardsSpec>(&primitive->effect);
       const auto* change = std::get_if<TransformSelectedCardsSpec>(&primitive->effect);
       if (generate || copy || change) {
-        if (!registry || hook ||
+        // 遗物仅可在正常补牌后向本人发一张显式许可的基础牌；不得复制、变化或随机造牌。
+        if (hook) {
+          if (!registry || *hook != HookPoint::AfterNormalDraw || !generate ||
+              primitive->targets != TargetBinding::Actor || generate->destination != CardZone::Hand ||
+              generate->count != 1 || generate->pool.size() != 1 || generate->pool.front().upgraded)
+            return ActionFault{ActionFaultCode::InvalidEffect};
+          const auto* def = registry->findCard(generate->pool.front().definition);
+          if (!def || !def->base.afterDrawGeneration) return ActionFault{ActionFaultCode::InvalidEffect};
+        }
+        if (!registry ||
             (primitive->targets != TargetBinding::Actor &&
              !(generate && primitive->targets == TargetBinding::AllLivingPlayers)) ||
             (generate && (!ValidGeneration(*generate, *registry) ||

@@ -6,6 +6,7 @@
 
 #include "Content/CardCatalog.h"
 #include "Content/Relics/BossRewards.h"
+#include "Content/Relics/RelicRegistry.h"
 
 namespace {
 using namespace cts::battle;
@@ -121,17 +122,45 @@ void CheckAllBossPools() {
   }
 }
 
+void CheckPublishedMedusaPool() {
+  // 保留上面的完整设计池测试；实机首领三栏只接收已经发布的候选。
+  std::vector<RelicDefinitionId> unavailable;
+  for (const auto& relic : BossRelicCatalog()) {
+    const auto* record = LookupRelic(relic.id);
+    Require(record != nullptr, "首领遗物未进入统一目录");
+    if (record->support != RelicSupport::Battle && record->support != RelicSupport::Adventure) {
+      unavailable.push_back(relic.id);
+    }
+  }
+  constexpr auto boss = StageBoss::Medusa;
+  for (std::uint32_t pick : {0u, 1u}) {
+    BossRewards rewards;
+    Script script{{6, 0}, {5, 0}, {2, pick}};
+    const auto* offer = rewards.Open(boss, StarterDeck(CardPool::Ironclad), script, unavailable);
+    const auto id = BossRelicId(boss, static_cast<std::uint8_t>(pick + 1));
+    Require(offer && script.Done() && offer->relics[2] == id &&
+            !rewards.HasSeen(BossRelicId(boss, 3)), "美杜莎专属实机池应仅含蛇瞳、石化心脏");
+    const auto choice = rewards.Choose(boss, id);
+    Require(choice && !choice->upgradedCopy, "专属遗物领取时不能往永久牌组发牌");
+  }
+}
+
 void CheckDeckAndStamp() {
   const auto basic = CardId(CardPool::Ironclad, 3);  // 痛击不是打击或防御
   const auto rare = CardId(CardPool::Ironclad, 311);
   const auto colorless = CardId(CardPool::Colorless, 27);
   const auto blind = CardId(CardPool::Colorless, 20);
   const auto trip = CardId(CardPool::Colorless, 28);
-  const auto noUpgrade = CardId(CardPool::Colorless, 1);  // 黑暗镣铐有设计费用，但未发布升级形态。
-  const auto* pending = FindCardInfo(noUpgrade);
-  Require(pending && pending->upgradedCost && !pending->CanPlayForm(true), "印章反例应有设计但无可执行升级");
+  const auto noUpgrade = CardId(CardPool::Colorless, 2);  // 发现有设计费用，但未发布升级形态。
+  const auto potion = CardId(CardPool::Colorless, 55);
+  for (auto id : {noUpgrade, potion}) {
+    const auto* pending = FindCardInfo(id);
+    Require(pending && pending->upgradedCost && !pending->CanPlayForm(true) && !CardRegistry{}.findCard(id),
+            "印章反例应有设计但无可执行升级");
+  }
   std::vector<DeckEntry> deck{{CardId(CardPool::Special, 1)}, {CardId(CardPool::Special, 5)},
-                              {CardId(CardPool::Special, 7)}, {CardDefinitionId{}}, {noUpgrade}};
+                              {CardId(CardPool::Special, 6)}, {CardId(CardPool::Special, 7)},
+                              {CardDefinitionId{}}, {noUpgrade}};
   BossRewards rewards;
   Script script{{10, 0}, {5, 0}, {3, 0}};
   const auto* first = rewards.Open(StageBoss::Medusa, deck, script);
@@ -155,6 +184,7 @@ void CheckDeckAndStamp() {
   deck.push_back({colorless, true});
   deck.push_back({blind});
   deck.push_back({trip});
+  deck.push_back({potion});  // 未发布稀有牌不能作为印章目标。
   deck.push_back({rare});  // 刚领取的阶段稀有牌
   Script stamp{{8, 0}, {6, 0}, {3, 2}};
   const auto* offer = rewards.Open(boss, deck, stamp);
@@ -162,7 +192,8 @@ void CheckDeckAndStamp() {
   Require(offer && offer->relics[1] == GeneralBossRelicId(12) && offer->relics[2] == id &&
           offer->stampTargets == std::vector<CardDefinitionId>{basic, colorless, blind, trip, rare},
           "星盘、潘多拉魔盒或印章筛选错误");
-  Require(!rewards.Choose(boss, id) && !rewards.Choose(boss, id, noUpgrade), "印章必须指定合法牌");
+  Require(!rewards.Choose(boss, id) && !rewards.Choose(boss, id, noUpgrade) &&
+          !rewards.Choose(boss, id, potion), "印章必须指定合法牌");
   for (auto target : offer->stampTargets) {
     auto copy = rewards;
     const auto chosen = copy.Choose(boss, id, target);
@@ -193,6 +224,7 @@ int main() {
     CheckCatalog();
     CheckProgress();
     CheckAllBossPools();
+    CheckPublishedMedusaPool();
     CheckDeckAndStamp();
     CheckExhaustion();
     std::cout << "Boss reward tests passed\n";

@@ -74,7 +74,7 @@ struct TurnConfig {
 enum class TurnResult {
   Applied, Advanced, NoTransition, Busy, BattleClosed, WrongPhase,
   UnknownPlayer, PlayerDead, AlreadyReady, NotReady, VictoryLocked,
-  Defeat, InternalFault
+  Defeat, InternalFault, WaitingForInput
 };
 
 /***************************************************************************
