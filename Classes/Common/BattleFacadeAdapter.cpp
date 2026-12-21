@@ -288,6 +288,8 @@ std::string SpecialPreview(const battle::EnemyIntent& intent, const battle::Inte
     {
         case 101: return "召唤矿石";
         case 102: return "失去 " + std::to_string(preview.amount) + " 生命";
+        case 611:
+        case 622: return "自身格挡 " + std::to_string(preview.amount);
         case 201:
         case 202: return "加入诱惑×" + std::to_string(preview.amount);
         case static_cast<unsigned>(cts::content::DragonMove::G1):
@@ -387,6 +389,21 @@ CardData ToCardData(const cts::content::CardInfo& info, bool upgraded)
     data.name = std::string(info.name);
     data.type = ToCardType(info.kind);
     data.rarity = ToCardRarity(info.rarity);
+    switch (info.pool)
+    {
+        case cts::content::CardPool::Ironclad:
+            data.faction = CardFaction::kIronclad;
+            break;
+        case cts::content::CardPool::Silent:
+            data.faction = CardFaction::kSilent;
+            break;
+        case cts::content::CardPool::Ronin:
+            data.faction = CardFaction::kRonin;
+            break;
+        default:
+            data.faction = CardFaction::kColorless;
+            break;
+    }
     data.upgraded = upgraded;
     data.description = cts::content::DescribeCard(info.id, upgraded);
     if (!info.CanPlayForm(upgraded))

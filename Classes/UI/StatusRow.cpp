@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <string>
 
+#include "Common/Constants.h"
+#include "Content/CardDescriptions.h"
+#include "Core/Contracts/StatusIds.h"
 #include "UI/Theme.h"
 
 USING_NS_CC;
@@ -10,10 +13,9 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
-constexpr float kBadgeWidth = 66.0f;
-constexpr float kBadgeHeight = 22.0f;
-constexpr float kBadgeGap = 70.0f;
-constexpr int kBadgesPerRow = 3;
+constexpr float kBadgeHeight = 24.0f;
+constexpr float kBadgeGap = 6.0f;
+constexpr float kRowGap = 4.0f;
 
 Color3B ColorOf(StatusType type)
 {
@@ -70,6 +72,90 @@ Color3B ColorOf(StatusType type)
     return Color3B(140, 148, 168);
 }
 
+cts::battle::StatusTypeId CoreStatusId(StatusType type)
+{
+    switch (type)
+    {
+        case StatusType::kPoison:
+            return cts::battle::kPoisonStatus;
+        case StatusType::kStrength:
+            return cts::battle::kStrengthStatus;
+        case StatusType::kWeak:
+            return cts::battle::kWeakStatus;
+        case StatusType::kVulnerable:
+            return cts::battle::kVulnerableStatus;
+        case StatusType::kDexterity:
+            return cts::battle::kDexterityStatus;
+        case StatusType::kFrail:
+            return cts::battle::kFrailStatus;
+        case StatusType::kArtifact:
+            return cts::battle::kArtifactStatus;
+        case StatusType::kTemporaryStrength:
+            return cts::battle::kTemporaryStrengthStatus;
+        case StatusType::kFocus:
+            return cts::battle::kFocusStatus;
+        case StatusType::kRend:
+            return cts::battle::kRendStatus;
+        case StatusType::kTemporaryDexterity:
+            return cts::battle::kTemporaryDexterityStatus;
+        case StatusType::kPlating:
+            return cts::battle::kPlatingStatus;
+        case StatusType::kPetrify:
+            return cts::battle::kPetrifyStatus;
+        case StatusType::kFan:
+            return cts::battle::kFanStatus;
+        case StatusType::kRandomAim:
+            return cts::battle::kRandomAimStatus;
+        case StatusType::kIntangible:
+            return cts::battle::kIntangibleStatus;
+        case StatusType::kReplay:
+            return cts::battle::kReplayStrikeStatus;
+        case StatusType::kRegeneration:
+            return cts::battle::kRegenerationStatus;
+        case StatusType::kBarricade:
+            return cts::battle::kBarricadeStatus;
+        case StatusType::kCrown:
+            return cts::battle::kCrownStatus;
+        case StatusType::kRage:
+            return cts::battle::kRageStatus;
+        case StatusType::kStaggered:
+            return cts::battle::kStaggeredStatus;
+        case StatusType::kSleeping:
+            return cts::battle::kSleepingStatus;
+        case StatusType::kUnknown:
+        case StatusType::kThorns:
+            break;
+    }
+    return cts::battle::StatusTypeId{0};
+}
+
+std::string StatusDescription(StatusType type)
+{
+    // 荆棘目前由受击反击实现，没有独立的 Core 状态号，单独补说明。
+    if (type == StatusType::kThorns)
+    {
+        return "每次受到攻击时，对攻击者造成等同于荆棘层数的伤害。";
+    }
+    const std::string text = cts::content::DescribeStatus(CoreStatusId(type));
+    return text.empty() || text == "未知状态" ? "暂无说明" : text;
+}
+
+bool SameStatuses(const std::vector<StatusStack>& a, const std::vector<StatusStack>& b)
+{
+    if (a.size() != b.size())
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        if (a[i].type != b[i].type || a[i].amount != b[i].amount)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 StatusRow* StatusRow::Create()
@@ -95,10 +181,19 @@ bool StatusRow::Init()
     return true;
 }
 
+void StatusRow::SetMaxWidth(float width)
+{
+    if (max_width_ == width)
+    {
+        return;
+    }
+    max_width_ = width;
+    Rebuild();
+}
+
 void StatusRow::SetStatuses(const std::vector<StatusStack>& statuses)
 {
-    if (std::equal(statuses.begin(), statuses.end(), statuses_.begin(), statuses_.end(),
-        [](const auto& a, const auto& b) { return a.type == b.type && a.amount == b.amount; }))
+    if (SameStatuses(statuses_, statuses))
     {
         return;
     }
@@ -108,35 +203,181 @@ void StatusRow::SetStatuses(const std::vector<StatusStack>& statuses)
 
 void StatusRow::Rebuild()
 {
+    HideTooltip();
+    hovered_ = -1;
     container_->removeAllChildren();
+    visible_statuses_.clear();
+    badge_rects_.clear();
 
-    int index = 0;
+    float cursor_x = 0.0f;
+    float row_y = 0.0f;
     for (const auto& status : statuses_)
     {
         if (status.amount == 0)
         {
             continue;
         }
-        const Vec2 center((index % kBadgesPerRow) * kBadgeGap,
-                          -(index / kBadgesPerRow) * (kBadgeHeight + 3.0f));
+
+        auto* label = theme::MakeLabel(
+            std::string(ToDisplayName(status.type)) + " " + std::to_string(status.amount), 13.0f);
+        const float width = std::max(52.0f, label->getContentSize().width + 14.0f);
+        if (max_width_ > 0.0f && cursor_x > 0.0f && cursor_x + width > max_width_)
+        {
+            cursor_x = 0.0f;
+            row_y -= kBadgeHeight + kRowGap;
+        }
+
+        const float center_x = cursor_x + width * 0.5f;
+        badge_rects_.emplace_back(cursor_x, row_y - kBadgeHeight * 0.5f, width, kBadgeHeight);
+        visible_statuses_.push_back(status);
+
         auto* badge = DrawNode::create();
-        badge->setPosition(center);
+        badge->setPosition(center_x, row_y);
         const Color3B color = ColorOf(status.type);
-        const Rect rect(-kBadgeWidth * 0.5f, -kBadgeHeight * 0.5f, kBadgeWidth, kBadgeHeight);
+        Rect rect(-width * 0.5f, -kBadgeHeight * 0.5f, width, kBadgeHeight);
         theme::FillRoundRect(badge, rect, 7.0f, theme::ToColor4F(color, 0.9f));
         theme::StrokeRoundRect(
             badge, rect, 7.0f,
             theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.3f)), 1.0f);
         container_->addChild(badge);
 
-        auto* label = theme::MakeLabel(std::string(ToDisplayName(status.type)) + " " +
-                                       std::to_string(status.amount), 13.0f);
-        const float text_width = label->getContentSize().width;
-        if (text_width > kBadgeWidth - 6.0f) label->setScale((kBadgeWidth - 6.0f) / text_width);
-        label->setPosition(center);
+        label->setPosition(center_x, row_y);
         container_->addChild(label, 2);
-        ++index;
+        cursor_x += width + kBadgeGap;
     }
+
+    if (has_mouse_)
+    {
+        UpdateHover(last_mouse_);
+    }
+}
+
+void StatusRow::UpdateHover(const Vec2& world_point)
+{
+    // 未召唤的矿石和已退场随从的父节点隐藏，不能再命中状态徽章。
+    for (const Node* node = this; node != nullptr; node = node->getParent())
+    {
+        if (!node->isVisible())
+        {
+            hovered_ = -1;
+            HideTooltip();
+            return;
+        }
+    }
+    const Vec2 local = convertToNodeSpace(world_point);
+    int hit = -1;
+    for (std::size_t i = 0; i < badge_rects_.size(); ++i)
+    {
+        if (badge_rects_[i].containsPoint(local))
+        {
+            hit = static_cast<int>(i);
+            break;
+        }
+    }
+    if (hit == hovered_)
+    {
+        return;
+    }
+    hovered_ = hit;
+    if (hovered_ >= 0)
+    {
+        ShowTooltip(hovered_);
+    }
+    else
+    {
+        HideTooltip();
+    }
+}
+
+void StatusRow::ShowTooltip(int index)
+{
+    HideTooltip();
+    if (index < 0 || index >= static_cast<int>(visible_statuses_.size()))
+    {
+        return;
+    }
+
+    Scene* scene = getScene();
+    if (scene == nullptr)
+    {
+        return;
+    }
+
+    const auto& status = visible_statuses_[static_cast<std::size_t>(index)];
+    const std::string text = std::string(ToDisplayName(status.type)) + "（" +
+                             std::to_string(status.amount) + " 层）\n" +
+                             StatusDescription(status.type);
+
+    tooltip_ = Node::create();
+    tooltip_->setLocalZOrder(5000);
+    auto* label = theme::MakeWrappedLabel(text, 14.0f, 300.0f, theme::kText);
+    label->setAnchorPoint(Vec2(0, 1));
+    const float width = std::max(220.0f, label->getContentSize().width + 24.0f);
+    const float height = label->getContentSize().height + 20.0f;
+    auto* panel = DrawNode::create();
+    Rect rect(0, -height, width, height);
+    theme::DrawPanel(panel, rect, 8.0f, theme::ToColor4F(Color3B(20, 22, 30), 0.97f),
+                     theme::ToColor4F(theme::kGold, 0.7f));
+    tooltip_->addChild(panel);
+    label->setPosition(12.0f, -10.0f);
+    tooltip_->addChild(label);
+
+    const Rect& badge = badge_rects_[static_cast<std::size_t>(index)];
+    const Vec2 world = convertToWorldSpace(
+        Vec2(badge.getMinX() - 12.0f, badge.getMinY() - 4.0f));
+    const float world_x = std::max(10.0f, std::min(world.x, kDesignWidth - width - 10.0f));
+    float world_y = world.y;
+    if (world_y - height < 10.0f)
+    {
+        world_y = height + 10.0f;
+    }
+    if (world_y > kDesignHeight - 10.0f)
+    {
+        world_y = kDesignHeight - 10.0f;
+    }
+
+    // 状态栏挂在战斗场景中，层高低于手牌；提示框必须直接挂到场景顶层才不会被手牌盖住。
+    tooltip_->setPosition(world_x, world_y);
+    scene->addChild(tooltip_, 10000);
+}
+
+void StatusRow::HideTooltip()
+{
+    if (tooltip_ != nullptr)
+    {
+        tooltip_->removeFromParent();
+        tooltip_ = nullptr;
+    }
+}
+
+void StatusRow::onEnter()
+{
+    Node::onEnter();
+    mouse_listener_ = EventListenerMouse::create();
+    mouse_listener_->onMouseMove = [this](Event* event) {
+        auto* mouse = dynamic_cast<EventMouse*>(event);
+        if (mouse == nullptr)
+        {
+            return;
+        }
+        last_mouse_ = mouse->getLocationInView();
+        has_mouse_ = true;
+        UpdateHover(last_mouse_);
+    };
+    getEventDispatcher()->addEventListenerWithSceneGraphPriority(mouse_listener_, this);
+}
+
+void StatusRow::onExit()
+{
+    if (mouse_listener_ != nullptr)
+    {
+        getEventDispatcher()->removeEventListener(mouse_listener_);
+        mouse_listener_ = nullptr;
+    }
+    has_mouse_ = false;
+    hovered_ = -1;
+    HideTooltip();
+    Node::onExit();
 }
 
 }  // namespace cocosthespire

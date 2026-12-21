@@ -241,6 +241,45 @@ public:
         start_button_->SetOnDisabledClick([this]() { Toast::Show(this, "请先选择一名角色"); });
         start_button_->setPosition(kDesignWidth * 0.5f, 78.0f);
         addChild(start_button_);
+
+        // 本局种子：默认随机，可重掷或手动输入；开始冒险与先古抽取都使用这里显示的种子。
+        run_seed_ = MakeRunSeed();
+        seed_label_ = theme::MakeLabel("", 15.0f, theme::kGold);
+        seed_label_->setAnchorPoint(Vec2(0, 0.5f));
+        seed_label_->setPosition(40.0f, 68.0f);
+        addChild(seed_label_);
+
+        auto* reroll = FlatButton::Create("随机种子", Size(130, 40), [this]() {
+            if (ancient_modal_ != nullptr)
+            {
+                return;
+            }
+            seed_input_active_ = false;
+            seed_input_text_.clear();
+            run_seed_ = MakeRunSeed();
+            RefreshSeedLabel();
+        });
+        reroll->setPosition(240.0f, 36.0f);
+        addChild(reroll);
+
+        auto* input = FlatButton::Create("输入种子", Size(130, 40), [this]() {
+            if (ancient_modal_ != nullptr)
+            {
+                return;
+            }
+            seed_input_active_ = true;
+            seed_input_text_.clear();
+            RefreshSeedLabel();
+        });
+        input->setPosition(370.0f, 36.0f);
+        addChild(input);
+
+        auto* keyboard = EventListenerKeyboard::create();
+        keyboard->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
+            OnSeedKeyPressed(code);
+        };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(keyboard, this);
+        RefreshSeedLabel();
         return true;
     }
 
@@ -261,8 +300,15 @@ private:
         {
             return;
         }
+        if (seed_input_active_)
+        {
+            ConfirmSeedInput();
+            if (seed_input_active_)
+            {
+                return;
+            }
+        }
         selected_character_ = panels_[selected_]->data();
-        run_seed_ = MakeRunSeed();
         random_ = std::make_unique<UiRandom>(run_seed_);
         const auto* hero = cts::content::FindCharacterInfo(
             static_cast<cts::battle::CharacterDefinitionId>(selected_character_.definition_id));
@@ -287,6 +333,96 @@ private:
             return;
         }
         ShowAncientModal();
+    }
+
+    void RefreshSeedLabel()
+    {
+        if (seed_label_ == nullptr)
+        {
+            return;
+        }
+        if (seed_input_active_)
+        {
+            seed_label_->setString(
+                "输入种子：" + (seed_input_text_.empty() ? std::string("…") : seed_input_text_) +
+                "（回车确认，Esc 取消）");
+        }
+        else
+        {
+            seed_label_->setString("本局种子：" + std::to_string(run_seed_));
+        }
+    }
+
+    void ConfirmSeedInput()
+    {
+        if (seed_input_text_.empty())
+        {
+            Toast::Show(this, "请输入 1～10 位数字种子");
+            return;
+        }
+        try
+        {
+            const unsigned long long value = std::stoull(seed_input_text_);
+            if (value > 0xFFFFFFFFULL)
+            {
+                Toast::Show(this, "种子不能超过 4294967295");
+                return;
+            }
+            run_seed_ = static_cast<unsigned>(value);
+        }
+        catch (...)
+        {
+            Toast::Show(this, "种子格式错误");
+            return;
+        }
+        seed_input_active_ = false;
+        seed_input_text_.clear();
+        RefreshSeedLabel();
+        Toast::Show(this, "已设置种子：" + std::to_string(run_seed_));
+    }
+
+    void OnSeedKeyPressed(EventKeyboard::KeyCode code)
+    {
+        if (!seed_input_active_ || ancient_modal_ != nullptr)
+        {
+            return;
+        }
+        char ch = '\0';
+        switch (code)
+        {
+            case EventKeyboard::KeyCode::KEY_0: ch = '0'; break;
+            case EventKeyboard::KeyCode::KEY_1: ch = '1'; break;
+            case EventKeyboard::KeyCode::KEY_2: ch = '2'; break;
+            case EventKeyboard::KeyCode::KEY_3: ch = '3'; break;
+            case EventKeyboard::KeyCode::KEY_4: ch = '4'; break;
+            case EventKeyboard::KeyCode::KEY_5: ch = '5'; break;
+            case EventKeyboard::KeyCode::KEY_6: ch = '6'; break;
+            case EventKeyboard::KeyCode::KEY_7: ch = '7'; break;
+            case EventKeyboard::KeyCode::KEY_8: ch = '8'; break;
+            case EventKeyboard::KeyCode::KEY_9: ch = '9'; break;
+            case EventKeyboard::KeyCode::KEY_BACKSPACE:
+                if (!seed_input_text_.empty())
+                {
+                    seed_input_text_.pop_back();
+                }
+                RefreshSeedLabel();
+                return;
+            case EventKeyboard::KeyCode::KEY_ENTER:
+                ConfirmSeedInput();
+                return;
+            case EventKeyboard::KeyCode::KEY_ESCAPE:
+                seed_input_active_ = false;
+                seed_input_text_.clear();
+                RefreshSeedLabel();
+                return;
+            default:
+                return;
+        }
+        if (ch != '\0' && seed_input_text_.size() < 10)
+        {
+            seed_input_text_.push_back(ch);
+            RefreshSeedLabel();
+        }
     }
 
     void DeferRemove(Node* node)
@@ -685,6 +821,9 @@ private:
 
     std::vector<CharacterPanel*> panels_;
     FlatButton* start_button_ = nullptr;
+    Label* seed_label_ = nullptr;
+    bool seed_input_active_ = false;
+    std::string seed_input_text_;
     size_t selected_ = 999;
     CharacterData selected_character_;
     std::unique_ptr<UiRandom> random_;

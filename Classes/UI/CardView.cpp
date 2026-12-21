@@ -9,6 +9,32 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
+Color3B FactionColor(CardFaction faction)
+{
+    switch (faction)
+    {
+        case CardFaction::kIronclad:
+            return Color3B(130, 54, 54);
+        case CardFaction::kSilent:
+            return Color3B(44, 108, 78);
+        case CardFaction::kRonin:
+            return Color3B(40, 108, 126);
+        case CardFaction::kColorless:
+            return Color3B(98, 104, 118);
+    }
+    return Color3B(98, 104, 118);
+}
+
+Color3B CardBaseColor(const CardViewData& data)
+{
+    // 状态与诅咒保留自身颜色；其余卡牌按角色/无色区分主色。
+    if (data.type == CardType::kStatus || data.type == CardType::kCurse)
+    {
+        return theme::CardColor(data.type);
+    }
+    return FactionColor(data.faction);
+}
+
 Color3B RarityColor(CardRarity rarity)
 {
     switch (rarity)
@@ -127,7 +153,7 @@ void CardView::Redraw()
     body_->clear();
     cost_badge_->clear();
 
-    const Color3B base = theme::CardColor(data_.type);
+    const Color3B base = CardBaseColor(data_);
     const Color3B dark = theme::LerpColor(base, Color3B(12, 14, 20), 0.35f);
     const Color3B light = theme::LerpColor(base, Color3B(255, 255, 255), 0.08f);
     const Rect rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight);

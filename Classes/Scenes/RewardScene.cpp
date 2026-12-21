@@ -78,7 +78,11 @@ public:
         gold_label->setPosition(kDesignWidth * 0.5f, 552.0f);
         addChild(gold_label);
 
-        auto* hint = theme::MakeLabel("选择一张牌加入牌组，或跳过本次奖励", 16.0f, theme::kTextDim);
+        auto* hint = theme::MakeLabel(
+            session.current_node_type() == NodeType::kBoss
+                ? "阶段首领奖励：选择一张稀有牌加入牌组（可跳过），随后选择首领遗物"
+                : "选择一张牌加入牌组，或跳过本次奖励",
+            16.0f, theme::kTextDim);
         hint->setPosition(kDesignWidth * 0.5f, 512.0f);
         addChild(hint);
 

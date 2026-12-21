@@ -161,6 +161,11 @@ public:
         addChild(potion_button_, 21);
         RefreshPotionButton();
 
+        seed_label_ = theme::MakeLabel("", 13.0f, theme::kTextDim);
+        seed_label_->setAnchorPoint(Vec2(0, 0.5f));
+        seed_label_->setPosition(170.0f, 38.0f);
+        addChild(seed_label_, 21);
+
         BuildMap();
         RefreshHeader();
         const auto* event = GameSession::Get().current_event();
@@ -353,6 +358,7 @@ private:
     void ShowShopModal()
     {
         auto& session = GameSession::Get();
+        RefreshHeader();
         const float height = 560.0f;
         BeginModal("商店", height);
         const float top = kDesignHeight * 0.5f + height * 0.5f;
@@ -449,6 +455,7 @@ private:
                                }
                                if (GameSession::Get().BuyShopCard(i))
                                {
+                                   RefreshHeader();
                                    ShowShopCards();
                                }
                                else
@@ -501,6 +508,7 @@ private:
                                }
                                if (GameSession::Get().ChooseRelic(static_cast<std::size_t>(i)))
                                {
+                                   RefreshHeader();
                                    ShowShopRelics();
                                }
                                else
@@ -564,6 +572,7 @@ private:
                                {
                                    if (current.BuyShopPotion(static_cast<std::size_t>(i)))
                                    {
+                                       RefreshHeader();
                                        ShowShopPotions();
                                    }
                                    else
@@ -667,6 +676,7 @@ private:
                                        static_cast<std::size_t>(shop_slot),
                                        static_cast<std::size_t>(i)))
                                {
+                                   RefreshHeader();
                                    ShowShopPotions();
                                }
                                else
@@ -733,6 +743,7 @@ private:
                                if (GameSession::Get().RemoveShopCard(index))
                                {
                                    Toast::Show(this, "已移除卡牌");
+                                   RefreshHeader();
                                    ShowShopModal();
                                }
                                else
@@ -1321,6 +1332,10 @@ private:
         hp_bar_->SetBlock(0);
         gold_label_->setString("金币 " + std::to_string(session.gold()));
         deck_label_->setString("牌组 " + std::to_string(session.deck().size()) + " 张");
+        if (seed_label_ != nullptr)
+        {
+            seed_label_->setString("种子 " + std::to_string(session.seed()));
+        }
         if (relic_bar_ != nullptr)
         {
             relic_bar_->SetRelics(session.relics());
@@ -1656,6 +1671,7 @@ private:
     Label* floor_label_ = nullptr;
     Label* gold_label_ = nullptr;
     Label* deck_label_ = nullptr;
+    Label* seed_label_ = nullptr;
 };
 
 }  // namespace

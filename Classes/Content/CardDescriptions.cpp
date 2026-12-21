@@ -44,7 +44,7 @@ constexpr StatusText kStatuses[] = {
     {kBarricadeStatus, "壁垒", "开始行动时不清除剩余格挡。", false},
     {kCrownStatus, "冠冕", "每层使最终审判增加1段。每个玩家回合本体首次实际失去20点生命时破1冠。", false},
     {kRageStatus, "怒气", "以整招为单位累计，最多3层；失控冲撞会清空。", false},
-    {kStaggeredStatus, "僵直", "受到的攻击伤害增加50%，与易伤乘算。非攻击伤害不受影响。", false},
+    {kStaggeredStatus, "僵直", "下一招空过。米诺陶洛斯僵直时受到的攻击伤害增加50%，与易伤乘算；沉睡巨人惊醒时不增加承伤。", false},
     {kSleepingStatus, "打盹", "实际失去生命会提前惊醒。只消耗格挡不会唤醒。", false}};
 
 const StatusText* FindStatus(StatusTypeId id) {
