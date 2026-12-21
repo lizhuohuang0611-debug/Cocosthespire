@@ -47,6 +47,10 @@ Color3B ColorOf(StatusType type)
             return Color3B(83, 138, 186);
         case StatusType::kPetrify:
             return Color3B(130, 125, 147);
+        case StatusType::kIntangible:
+            return Color3B(150, 200, 220);
+        case StatusType::kReplay:
+            return Color3B(210, 170, 90);
     }
     return Color3B(140, 148, 168);
 }
@@ -87,6 +91,10 @@ const char* ShortName(StatusType type)
             return "扇";
         case StatusType::kRandomAim:
             return "随";
+        case StatusType::kIntangible:
+            return "无";
+        case StatusType::kReplay:
+            return "重";
     }
     return "?";
 }

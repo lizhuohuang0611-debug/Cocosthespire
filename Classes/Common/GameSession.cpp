@@ -631,6 +631,20 @@ int GameSession::potion_capacity() const
     return assets == nullptr ? 0 : static_cast<int>(assets->potions.capacity());
 }
 
+bool GameSession::UsePotionOutsideBattle(std::size_t slot)
+{
+    if (!run_)
+    {
+        return false;
+    }
+    if (!run_->UsePotionOutsideBattle(battle::PlayerId{1}, slot))
+    {
+        return false;
+    }
+    RefreshCaches();
+    return true;
+}
+
 bool GameSession::AdvanceStage()
 {
     if (!run_)

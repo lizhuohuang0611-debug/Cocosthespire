@@ -2,6 +2,8 @@
 #define COCOSTHESPIRE_CLASSES_CONTENT_ADVENTURERUN_H_
 
 #if defined(CTS_CONTENT_HAS_P5B)
+#include <tuple>
+
 #include "Content/AdventureContent.h"
 #include "Content/AdventureResources.h"
 
@@ -128,6 +130,9 @@ class AdventureRun {
   std::optional<std::uint64_t> retrySeed_;
   std::optional<AdventureCheckpoint> entrance_;
   std::optional<battle::BattleSetup> startedSetup_;
+  // 同一药水命令重传时不重复扣库存。
+  std::set<std::tuple<battle::BattleId, battle::PlayerId, battle::CommandId>>
+      consumed_potion_commands_;
 };
 
 }  // namespace cts::content

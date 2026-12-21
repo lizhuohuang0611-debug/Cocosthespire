@@ -37,7 +37,9 @@ constexpr StatusText kStatuses[] = {
     {kFanStatus, "刀扇", "本场战斗中，小刀的每次攻击作用于所有存活敌人。", false},
     {kRandomAimStatus, "目中无人", "打出需要指定一名敌人的牌时，由系统随机选择存活敌人。", false},
     {kPlatingStatus, "覆甲", "每回合结束时，获得等同于覆甲层数的格挡，随后减少1层。", false},
-    {kPetrifyStatus, "石化", "每层使每回合的常规抽牌减少1张，最低为0。额外抽牌不受影响，持续到战斗结束。", false}};
+    {kPetrifyStatus, "石化", "每层使每回合的常规抽牌减少1张，最低为0。额外抽牌不受影响，持续到战斗结束。", false},
+    {kIntangibleStatus, "无实体", "每次受到的生命损失最多为1点。下一回合开始结算完中毒后减少1层。", false},
+    {kReplayStrikeStatus, "重放", "名称含「打击」的牌额外执行对应次数。本场战斗持续。", false}};
 
 const StatusText* FindStatus(StatusTypeId id) {
   for (const auto& status : kStatuses) {

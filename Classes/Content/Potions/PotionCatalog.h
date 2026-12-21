@@ -26,13 +26,18 @@ struct PotionInfo {
   std::optional<CardPool> character;  // 空表示通用。
   std::optional<Rarity> rarity;       // 空表示品质未定；Special 仅限指定来源生成。
   std::string_view effect;            // 设计摘要，不代表已能使用。
-  int outsideBattleHeal = 0;          // 正值表示已实现的局外治疗，不代表可在战斗中使用。
+  int outsideBattleHeal = 0;          // 正值表示已实现的局外固定治疗。
+  int outsideBattleHealPercent = 0;   // 正值表示按最大生命百分比治疗（鲜血药水）。
 };
 
 const PotionInfo* FindPotionInfo(PotionId id);
 const std::vector<PotionInfo>& PotionCatalog();
 // 已定常规品质的设计候选，包含尚未实现的角色药水。实机随机供给使用 RollPotion。
 std::vector<PotionId> PotionCandidates(CardPool character, Rarity rarity);
+// 已接入战斗内使用的药水定义；局外治疗或未接入的品种返回空。
+const battle::PotionDefinition* FindPotionBattleDefinition(battle::PotionDefinitionId id);
+// 药水内容规则（鲜血药水按最大生命百分比治疗）。
+const battle::IContentRule* FindPotionRule(battle::ContentRuleId id);
 
 enum class PotionResult { Added, Replaced, Full, Blocked, Invalid };
 
@@ -57,6 +62,8 @@ class PotionInventory {
 
   // 只在存活且实际恢复生命时消耗指定槽位；禁得不禁用，不改变待领取品种。
   bool UseOutsideBattle(std::size_t slot, int& hp, int& maxHp);
+  // 战斗内药水已由核心实际受理后移除指定槽位；失败不改变库存。
+  bool Consume(std::size_t slot);
 
   // 炼制药水接收外部指定的非特殊品种；仅佳酿能生成一瓶酒。满栏均不留待领记录。
   PotionResult Generate(PotionId id);

@@ -60,6 +60,14 @@ private:
     void RefreshPilePage();
     void ClosePile();
 
+    void BuildPotionButton();
+    void RefreshPotionButton();
+    void ShowPotions();
+    void ShowPotionTargets(int slot);
+    void OnPotionClicked(int slot);
+    void UsePotionAtSlot(int slot, int target_id);
+    void ClosePotionPanel();
+
     void OnPlayRequested(int hand_index, int target_id);
     void OnEndTurn();
     void OnlineTick();
@@ -96,6 +104,8 @@ private:
     cocos2d::Label* turn_label_ = nullptr;
     cocos2d::Label* ally_label_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
+    FlatButton* potion_button_ = nullptr;
+    cocos2d::Node* potion_panel_ = nullptr;
     RelicBar* relic_bar_ = nullptr;
     BattleLogView* log_view_ = nullptr;
     cocos2d::Node* pause_overlay_ = nullptr;

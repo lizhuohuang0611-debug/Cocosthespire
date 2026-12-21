@@ -106,6 +106,7 @@ class ActionExecutor {
 
   // 只有手动出牌根持有此续接；轮初自动打出的选择仍由原回合根恢复。
   bool hasPlayContinuation() const noexcept { return play_.has_value(); }
+  bool hasPotionContinuation() const noexcept { return potion_.has_value(); }
 
   /***************************************************************************
     函数名称：state
@@ -129,6 +130,10 @@ class ActionExecutor {
   // 手动根只需保留施放者。每张牌的去向和父上下文跟随其自己的收尾行为。
   friend class PlayCardSystem;
   std::optional<PlayerId> play_;
+  // 药水使用单独的根续接，不承担卡牌归堆。
+  friend class PotionSystem;
+  struct PotionContinuation { PlayerId player; };
+  std::optional<PotionContinuation> potion_;
   // 会话跟随执行器整场存活；不在每次 begin 时重新编号。
   std::optional<ChoiceSession> choices_;
   ResumeInput resume_input_{std::monostate{}};

@@ -62,6 +62,14 @@ public:
     virtual PlayResult ChooseCards(const std::vector<int>& card_instance_ids) = 0;
     virtual PlayResult ChooseTargets(const std::vector<int>& entity_ids) = 0;
 
+    /// 战斗内使用一瓶已持有的药水。potion_id 为内容层 PotionId 数值。
+    virtual PlayResult UsePotion(int potion_id, int target_enemy_id)
+    {
+        (void)potion_id;
+        (void)target_enemy_id;
+        return PlayResult::Fail(PlayCardError::kBattleOver, "当前战斗不支持使用药水");
+    }
+
     virtual std::vector<BattleEvent> ConsumeEvents() = 0;
 
     /// 查看隐藏牌堆内容（按定义排序，不暴露真实顺序）。

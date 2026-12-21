@@ -96,6 +96,8 @@ protocol::ChoiceRequestId ToProtocol(cts::battle::ChoiceRequestId value) { retur
 cts::battle::ChoiceRequestId ToBattle(protocol::ChoiceRequestId value) { return cts::battle::ChoiceRequestId{static_cast<std::uint64_t>(value)}; }
 protocol::CardDefinitionId ToProtocol(cts::battle::CardDefinitionId value) { return protocol::CardDefinitionId{static_cast<std::uint32_t>(value)}; }
 cts::battle::CardDefinitionId ToBattle(protocol::CardDefinitionId value) { return cts::battle::CardDefinitionId{static_cast<std::uint32_t>(value)}; }
+protocol::PotionDefinitionId ToProtocol(cts::battle::PotionDefinitionId value) { return protocol::PotionDefinitionId{static_cast<std::uint32_t>(value)}; }
+cts::battle::PotionDefinitionId ToBattle(protocol::PotionDefinitionId value) { return cts::battle::PotionDefinitionId{static_cast<std::uint32_t>(value)}; }
 protocol::CharacterDefinitionId ToProtocol(cts::battle::CharacterDefinitionId value) { return protocol::CharacterDefinitionId{static_cast<std::uint32_t>(value)}; }
 cts::battle::CharacterDefinitionId ToBattle(protocol::CharacterDefinitionId value) { return cts::battle::CharacterDefinitionId{static_cast<std::uint32_t>(value)}; }
 protocol::EnemyDefinitionId ToProtocol(cts::battle::EnemyDefinitionId value) { return protocol::EnemyDefinitionId{static_cast<std::uint32_t>(value)}; }
@@ -712,6 +714,24 @@ cts::battle::ChooseCardsCommand ToBattle(const protocol::ChooseCardsCommand& val
     return result;
 }
 
+protocol::UsePotionCommand ToProtocol(const cts::battle::UsePotionCommand& value)
+{
+    protocol::UsePotionCommand result;
+    result.potion = ToProtocol(value.potion);
+    result.targets = ConvertList<cts::battle::EntityId, protocol::EntityId>(
+        value.targets, [](cts::battle::EntityId id) { return ToProtocol(id); });
+    return result;
+}
+
+cts::battle::UsePotionCommand ToBattle(const protocol::UsePotionCommand& value)
+{
+    cts::battle::UsePotionCommand result;
+    result.potion = ToBattle(value.potion);
+    result.targets = ConvertList<protocol::EntityId, cts::battle::EntityId>(
+        value.targets, [](protocol::EntityId id) { return ToBattle(id); });
+    return result;
+}
+
 protocol::BattleCommand ToProtocol(const cts::battle::BattleCommand& value)
 {
     return std::visit([](const auto& command) -> protocol::BattleCommand
@@ -730,6 +750,10 @@ protocol::BattleCommand ToProtocol(const cts::battle::BattleCommand& value)
             return protocol::CancelEndTurnCommand{};
         }
         else if constexpr (std::is_same_v<T, cts::battle::ChooseTargetCommand>)
+        {
+            return ToProtocol(command);
+        }
+        else if constexpr (std::is_same_v<T, cts::battle::UsePotionCommand>)
         {
             return ToProtocol(command);
         }
@@ -759,6 +783,10 @@ cts::battle::BattleCommand ToBattle(const protocol::BattleCommand& value)
             return cts::battle::CancelEndTurnCommand{};
         }
         else if constexpr (std::is_same_v<T, protocol::ChooseTargetCommand>)
+        {
+            return ToBattle(command);
+        }
+        else if constexpr (std::is_same_v<T, protocol::UsePotionCommand>)
         {
             return ToBattle(command);
         }

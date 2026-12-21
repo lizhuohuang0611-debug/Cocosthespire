@@ -138,6 +138,8 @@ public:
     /// 当前持有药水与栏位（商店替换、界面展示用）。
     std::vector<cts::content::PotionId> held_potions() const;
     int potion_capacity() const;
+    /// 在非战斗界面使用一瓶局外可用药水（回血）；成功只移除该槽位。
+    bool UsePotionOutsideBattle(std::size_t slot);
     bool AdvanceStage();
     bool Camp(cts::content::CampAction action,
               std::optional<std::size_t> target = std::nullopt);

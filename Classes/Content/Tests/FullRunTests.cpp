@@ -85,8 +85,18 @@ void TakeReward(AdventureRun& run, BattleId id, RoomType type, RunRandom& random
     Check(run.ResolvePotion(kPlayer, !potions.full()), "战后药水领取或跳过失败");
   }
   const auto& player = run.Resources().Players().at(0);
-  while (!potions.held().empty() && player.maxHp - player.hp >= 12) {
-    Check(run.UsePotionOutsideBattle(kPlayer, 0), "战后治疗药水使用失败");
+  while (player.maxHp - player.hp >= 12) {
+    const auto held = potions.held();
+    std::optional<std::size_t> slot;
+    for (std::size_t i = 0; i < held.size(); ++i) {
+      const auto* info = FindPotionInfo(held[i]);
+      if (info && (info->outsideBattleHeal > 0 || info->outsideBattleHealPercent > 0)) {
+        slot = i;
+        break;
+      }
+    }
+    if (!slot) break;
+    Check(run.UsePotionOutsideBattle(kPlayer, *slot), "战后治疗药水使用失败");
   }
 }
 

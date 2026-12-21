@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <memory>
 #include <random>
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -12,6 +13,7 @@
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/CardCostSystem.h"
 #include "Battle/Systems/CardPileSystem.h"
+#include "Battle/Systems/PotionSystem.h"
 #include "Battle/Systems/RuntimeEffectSystem.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Core/Contracts/StatusIds.h"
@@ -46,7 +48,7 @@ PlayCardResult CheckTargets(const BattleState& state, EntityId actor, const Targ
 // 手动和自动入口只在来源、免能量与指定消耗上不同；预检均在移牌、消费资格之前。
 using PreparedPlay = std::variant<PlayCardResult, std::unique_ptr<GameAction>>;
 PreparedPlay Prepare(const BattleState& state, const PlayerState& player,
-                     const CardInstance& instance, const CardForm& form,
+                     const CardInstance& instance, const CardDefinition& definition, const CardForm& form,
                      const std::vector<EntityId>& targets, const ContentRegistry* registry,
                      std::optional<CardZone> automatic_from, bool force_exhaust,
                      std::unique_ptr<GameAction> after_finish = nullptr) {
@@ -78,6 +80,12 @@ PreparedPlay Prepare(const BattleState& state, const PlayerState& player,
   options.xCost = form.xCost;
   options.registry = registry;
   options.repeats = instance.replay;
+  // 士兵炖汤沿用药水的名称判定，与地狱狂徒的内容标签是两个规则。
+  if (definition.displayName.find("打击") != std::string::npos) {
+    const auto layers = StatusSystem::Stacks(state, player.entity, kReplayStrikeStatus);
+    if (!layers || *layers < 0 || *layers > 16) return PlayCardResult::InvalidContent;
+    options.repeats += *layers;
+  }
   if ((form.cardClass == CardClass::Attack && player.replayAttacks > 0) ||
       (form.cardClass == CardClass::Skill && player.replaySkills > 0)) ++options.repeats;
   if (options.repeats > 0) options.targets = targets;
@@ -191,7 +199,7 @@ StepResult PlayCardSystem::QueueAutomatic(ActionContext& context, PlayerId owner
   if (HasFan(state, player->entity, form)) targets = FanBinding(state);
   else if (target) targets.push_back(*target);
   else targets = AutoTargets(state, player->entity, form.playTargets.domain, random);
-  auto prepared = Prepare(state, *player, *it, form, targets, &registry, source, force_exhaust);
+  auto prepared = Prepare(state, *player, *it, *definition, form, targets, &registry, source, force_exhaust);
   if (auto* action = std::get_if<std::unique_ptr<GameAction>>(&prepared)) {
     context.scheduleFollowUp(std::move(*action));
     player->effectRandom = random;
@@ -256,7 +264,7 @@ PlayCardResult PlayCardSystem::TryPlay(
   } else {
     bound = targets;
   }
-  auto prepared = Prepare(state, *player, *instance, form, bound, registry,
+  auto prepared = Prepare(state, *player, *instance, definition, form, bound, registry,
                           std::nullopt, false, std::move(after_finish));
   if (const auto* rejected = std::get_if<PlayCardResult>(&prepared)) return *rejected;
   if (random) player->effectRandom = *random;
@@ -283,10 +291,13 @@ PlayCardResult PlayCardSystem::Finish(ActionExecutor& executor) {
 PlayResumeResult PlayCardSystem::Resume(
     ActionExecutor& executor, BattleId battle, ChoiceRequestId request,
     PlayerId owner, const std::vector<ChoiceOption>& values) {
-  if (!executor.play_) return {ChoiceReplyResult::NoPending, std::nullopt};
+  if (!executor.play_ && !executor.potion_) {
+    return {ChoiceReplyResult::NoPending, std::nullopt};
+  }
   const auto reply = executor.submitChoice(battle, request, owner, values);
   if (reply != ChoiceReplyResult::Accepted) return {reply, std::nullopt};
-  return {reply, Finish(executor)};
+  if (executor.play_) return {reply, Finish(executor)};
+  return {reply, PotionSystem::Finish(executor)};
 }
 
 }  // namespace cts::battle

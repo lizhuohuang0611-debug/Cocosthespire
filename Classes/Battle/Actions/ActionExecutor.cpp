@@ -116,6 +116,7 @@ void ActionExecutor::Fail(ActionFaultCode code) noexcept {
   if (choices_) choices_->Abort();
   resume_input_ = std::monostate{};
   play_.reset();
+  potion_.reset();
   current_.reset();
   queue_.clear();
   plans_.clear();
@@ -242,7 +243,7 @@ std::optional<ActionFaultCode> ActionExecutor::lastFault() const {
   说    明：不改变队列或战斗数据。
  ***************************************************************************/
 bool ActionExecutor::canBegin() const noexcept {
-  return !active_ && !running_ && !fault_ && !play_;
+  return !active_ && !running_ && !fault_ && !play_ && !potion_;
 }
 
 /***************************************************************************

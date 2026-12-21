@@ -128,6 +128,10 @@ StatusType FromStatusId(battle::StatusTypeId id)
             return StatusType::kPlating;
         case static_cast<unsigned>(battle::kPetrifyStatus):
             return StatusType::kPetrify;
+        case static_cast<unsigned>(battle::kIntangibleStatus):
+            return StatusType::kIntangible;
+        case static_cast<unsigned>(battle::kReplayStrikeStatus):
+            return StatusType::kReplay;
         default:
             return StatusType::kThorns;
     }
@@ -839,6 +843,7 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
     const bool playing = std::holds_alternative<battle::PlayCardCommand>(command);
     battle::CommandId id{};
     std::vector<battle::BattleUpdate> updates;
+    const bool potion_command = std::holds_alternative<battle::UsePotionCommand>(command);
     try
     {
         id = client_->submit(snapshot->stamp, std::move(command));
@@ -872,6 +877,7 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
                     break;
                 case battle::CommandError::InvalidChoice:
                     result = PlayResult::Fail(PlayCardError::kConditionNotMet,
+                                              potion_command ? "这瓶药水现在无法使用" :
                                               playing ? "出牌条件不满足" : "选择无效，请重新选择");
                     break;
                 case battle::CommandError::WaitingForChoice:
@@ -948,6 +954,17 @@ PlayResult BattleFacadeAdapter::PlayCard(int hand_index, int target_enemy_id)
 PlayResult BattleFacadeAdapter::EndTurn()
 {
     return Submit(battle::EndTurnCommand{});
+}
+
+PlayResult BattleFacadeAdapter::UsePotion(int potion_id, int target_enemy_id)
+{
+    battle::UsePotionCommand command;
+    command.potion = battle::PotionDefinitionId{static_cast<std::uint32_t>(potion_id)};
+    if (target_enemy_id >= 0)
+    {
+        command.targets.push_back(EntityId{static_cast<std::uint64_t>(target_enemy_id)});
+    }
+    return Submit(std::move(command));
 }
 
 PlayResult BattleFacadeAdapter::ChooseCards(const std::vector<int>& card_instance_ids)

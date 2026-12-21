@@ -395,6 +395,12 @@ void Write(BinaryWriter& writer, const BattleCommand& value)
             WriteId(writer, command.request);
             WriteVector(writer, command.cards, [&](CardInstanceId card) { WriteId(writer, card); });
         }
+        else if constexpr (std::is_same_v<T, UsePotionCommand>)
+        {
+            writer.U8(6);
+            WriteId(writer, command.potion);
+            WriteVector(writer, command.targets, [&](EntityId target) { WriteId(writer, target); });
+        }
     }, value);
 }
 
@@ -428,6 +434,13 @@ BattleCommand ReadBattleCommand(BinaryReader& reader)
         ChooseCardsCommand command;
         command.request = ReadId<ChoiceRequestId>(reader);
         command.cards = ReadVector<CardInstanceId>(reader, [&]() { return ReadId<CardInstanceId>(reader); });
+        return command;
+    }
+    if (tag == 6)
+    {
+        UsePotionCommand command;
+        command.potion = ReadId<PotionDefinitionId>(reader);
+        command.targets = ReadVector<EntityId>(reader, [&]() { return ReadId<EntityId>(reader); });
         return command;
     }
     reader.Fail();

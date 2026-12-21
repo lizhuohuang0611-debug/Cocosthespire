@@ -156,6 +156,11 @@ public:
         scroll_hint->setPosition(kDesignWidth * 0.5f, 38.0f);
         addChild(scroll_hint, 21);
 
+        potion_button_ = FlatButton::Create("药水", Size(130, 40), [this]() { ShowPotionModal(); });
+        potion_button_->setPosition(90.0f, 38.0f);
+        addChild(potion_button_, 21);
+        RefreshPotionButton();
+
         BuildMap();
         RefreshHeader();
         const auto* event = GameSession::Get().current_event();
@@ -575,6 +580,70 @@ private:
             y -= 84.0f;
         }
         AddModalOption(y - 10.0f, "返回商店", [this]() { ShowShopModal(); }, true);
+    }
+
+    void RefreshPotionButton()
+    {
+        if (potion_button_ == nullptr)
+        {
+            return;
+        }
+        auto& session = GameSession::Get();
+        potion_button_->SetText("药水 " + std::to_string(session.held_potions().size()) + "/" +
+                                std::to_string(session.potion_capacity()));
+    }
+
+    void ShowPotionModal()
+    {
+        auto& session = GameSession::Get();
+        const auto held = session.held_potions();
+        const int count = static_cast<int>(held.size());
+        const float height = 190.0f + std::max(1, count) * 82.0f;
+        BeginModal("药水栏 " + std::to_string(held.size()) + " / " +
+                       std::to_string(session.potion_capacity()),
+                   height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+        if (held.empty())
+        {
+            AddModalOption(top - 100.0f, "没有药水", []() {});
+        }
+        float y = top - 100.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto id = held[static_cast<std::size_t>(i)];
+            const auto* info = cts::content::FindPotionInfo(id);
+            const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
+            const bool outside = info != nullptr &&
+                (info->outsideBattleHeal > 0 || info->outsideBattleHealPercent > 0);
+            std::string desc = info == nullptr ? std::string() : std::string(info->effect);
+            if (!outside)
+            {
+                desc += "（仅战斗内可用）";
+            }
+            AddModalOption(y, name,
+                           [this, i, outside]() {
+                               if (!outside)
+                               {
+                                   Toast::Show(this, "这瓶药水只能在战斗内使用");
+                                   return;
+                               }
+                               if (GameSession::Get().UsePotionOutsideBattle(
+                                       static_cast<std::size_t>(i)))
+                               {
+                                   Toast::Show(this, "已使用药水");
+                                   RefreshHeader();
+                                   RefreshPotionButton();
+                                   ShowPotionModal();
+                               }
+                               else
+                               {
+                                   Toast::Show(this, "现在无法使用这瓶药水（满血或已阵亡）");
+                               }
+                           },
+                           false, desc);
+            y -= 82.0f;
+        }
+        AddModalOption(y - 10.0f, "关闭", [this]() { CloseModal(); }, true);
     }
 
     void ShowShopPotionReplace(int shop_slot)
@@ -1254,6 +1323,7 @@ private:
         {
             relic_bar_->SetRelics(session.relics());
         }
+        RefreshPotionButton();
     }
 
     void SetScroll(float value)
@@ -1569,6 +1639,7 @@ private:
     int deck_page_ = 0;
     int deck_page_count_ = 1;
     RelicBar* relic_bar_ = nullptr;
+    FlatButton* potion_button_ = nullptr;
     Node* modal_ = nullptr;
     std::vector<ModalOption> modal_options_;
     std::size_t event_option_ = 0;

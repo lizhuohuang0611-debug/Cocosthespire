@@ -315,6 +315,7 @@ public:
     virtual const EnemyDefinition* findEnemy(EnemyDefinitionId) const = 0;
     virtual const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId) const = 0;
     virtual const IContentRule* findRule(ContentRuleId) const = 0;
+    virtual const PotionDefinition* findPotion(PotionDefinitionId) const { return nullptr; }
 };
 
 }  // namespace cts::battle

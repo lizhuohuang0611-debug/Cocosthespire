@@ -55,7 +55,9 @@ enum class StatusType
     kPlating,
     kPetrify,
     kFan,
-    kRandomAim
+    kRandomAim,
+    kIntangible,
+    kReplay
 };
 enum class TurnPhase
 {
@@ -214,6 +216,10 @@ inline const char* ToDisplayName(StatusType type)
             return "刀扇";
         case StatusType::kRandomAim:
             return "目中无人";
+        case StatusType::kIntangible:
+            return "无实体";
+        case StatusType::kReplay:
+            return "重放";
     }
     return "状态";
 }
