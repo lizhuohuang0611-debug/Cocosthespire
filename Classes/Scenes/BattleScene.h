@@ -59,6 +59,7 @@ private:
     void OnEndTurn();
     void OnlineTick();
     void LeaveOnlineToMainMenu();
+    void LeaveOnlineToMap();
     void ResolveEvents();
     void PlayNextEvent(float dt);
     void FinishResolution();
@@ -82,6 +83,9 @@ private:
     EnergyOrb* energy_ = nullptr;
     StatusRow* player_status_ = nullptr;
     cocos2d::Node* player_body_ = nullptr;
+    cocos2d::Node* ally_body_ = nullptr;
+    HealthBar* ally_hp_ = nullptr;
+    StatusRow* ally_status_ = nullptr;
 
     std::vector<EnemyWidget> enemies_;
     cocos2d::Node* enemy_layer_ = nullptr;

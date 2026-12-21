@@ -1,0 +1,254 @@
+/***************************************************************************
+  文件名称：OnlineAdventure.h
+  功    能：联机整局冒险的房主权威状态机、只读视图和网络负载编解码。
+  调用关系：OnlineLobby 持有 OnlineAdventureFlow 并在收到动作/广播状态时调用。
+  说    明：所有永久资源、地图、投票和奖励都由房主持有的 AdventureRun 决定，
+            访客只提交动作并显示房主广播的只读视图。
+ ***************************************************************************/
+
+#ifndef COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_ADVENTURE_H_
+#define COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_ADVENTURE_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "Content/AdventureRun.h"
+#include "Protocol/WireTypes.h"
+
+namespace cts::network
+{
+
+enum class OnlineAdventurePhase : std::uint8_t
+{
+    Map = 0,
+    Battle,
+    RewardCards,
+    RewardRelic,
+    RewardBossRelic,
+    Campfire,
+    Event,
+    EventCards,
+    Chest,
+    Shop,
+    Finished,
+    Defeat
+};
+
+enum class OnlineAdventureActionType : std::uint8_t
+{
+    MapVote = 0,
+    ChooseCard,
+    ChooseRelic,
+    ChooseBossRelic,
+    Camp,
+    EventVote,
+    EventCard,
+    ShopBuyRelic,
+    ShopBuyCard,
+    ShopBuyPotion,
+    ShopRemoveCard,
+    LeaveRoom
+};
+
+struct OnlineAdventureAction
+{
+    OnlineAdventureActionType type = OnlineAdventureActionType::MapVote;
+    int arg = -1;
+    int arg2 = -1;
+    std::uint64_t requestId = 0;
+};
+
+struct OnlineCardRef
+{
+    std::uint32_t definition = 0;
+    bool upgraded = false;
+};
+
+struct OnlineRelicChoiceView
+{
+    std::uint64_t id = 0;
+    int price = 0;
+    bool taken = false;
+};
+
+struct OnlineShopCardView
+{
+    OnlineCardRef card;
+    int price = 0;
+    bool sold = false;
+};
+
+struct OnlineShopPotionView
+{
+    std::uint32_t potion = 0;
+    int price = 0;
+    bool sold = false;
+};
+
+struct OnlinePlayerAdventureView
+{
+    std::uint64_t player = 0;
+    int hp = 0;
+    int maxHp = 0;
+    int gold = 0;
+    int deckSize = 0;
+    int vote = -1;
+    bool done = false;
+    std::vector<OnlineCardRef> cards;
+    std::vector<OnlineCardRef> deckCards;
+    std::vector<OnlineRelicChoiceView> relicChoices;
+    std::vector<OnlineShopCardView> shopCards;
+    std::vector<OnlineShopPotionView> shopPotions;
+    int removalPrice = 0;
+};
+
+struct OnlineMapNodeView
+{
+    int id = 0;
+    int floor = 0;
+    int column = 0;
+    cts::content::RoomType type = cts::content::RoomType::Monster;
+    std::vector<int> next;
+    bool visited = false;
+};
+
+struct OnlineAdventureView
+{
+    std::uint64_t revision = 0;
+    OnlineAdventurePhase phase = OnlineAdventurePhase::Map;
+    int stage = 1;
+    int floor = 0;
+    int current = -1;
+    bool finalMap = false;
+    bool won = false;
+    bool defeated = false;
+    std::string message;
+    std::vector<OnlineMapNodeView> nodes;
+    std::vector<int> available;
+    std::vector<OnlinePlayerAdventureView> players;
+    std::string eventName;
+    std::vector<std::string> eventOptions;
+    int eventDecision = 0;
+    int eventChoice = -1;
+    int eventGroup = 0;
+};
+
+std::vector<std::uint8_t> EncodeOnlineAdventureAction(const OnlineAdventureAction& action);
+bool DecodeOnlineAdventureAction(const std::vector<std::uint8_t>& bytes,
+                                 OnlineAdventureAction& action);
+std::vector<std::uint8_t> EncodeOnlineAdventureView(const OnlineAdventureView& view);
+bool DecodeOnlineAdventureView(const std::vector<std::uint8_t>& bytes,
+                               OnlineAdventureView& view);
+
+class OnlineAdventureFlow
+{
+public:
+    OnlineAdventureFlow(cts::content::AdventureRun& run, std::uint64_t seed);
+
+    void Initialize();
+    bool Apply(cts::battle::PlayerId player, const OnlineAdventureAction& action);
+    bool OnBattleFinished(std::optional<cts::content::BattleSettlement> settlement);
+    bool OnBattleStartFailed();
+
+    OnlineAdventureView View();
+    OnlineAdventureAction ParseAction(const std::vector<std::uint8_t>& bytes,
+                                      std::uint64_t requestId);
+    std::optional<protocol::BattleId> TakePendingBattle();
+    std::uint64_t BattleSeed(protocol::BattleId battle) const;
+    std::uint64_t Revision() const
+    {
+        return revision_;
+    }
+    OnlineAdventurePhase Phase() const
+    {
+        return phase_;
+    }
+
+private:
+    struct FlowRandom final : cts::battle::DecisionRandom
+    {
+        explicit FlowRandom(std::uint64_t seed)
+            : engine_(seed)
+        {
+        }
+        std::uint32_t uniformIndex(std::uint32_t count) override;
+
+    private:
+        std::mt19937_64 engine_;
+    };
+
+    int SeatIndex(cts::battle::PlayerId player) const;
+    cts::battle::PlayerId SeatPlayer(int index) const;
+    std::vector<int> AvailableNodes() const;
+    void SetMessage(const std::string& message);
+    void Touch();
+    void ResetRoomState();
+    void EnterRoom(cts::content::RoomType type);
+    void RefreshRelicChoices();
+    void RefreshShopView();
+    void RefreshCardOffers(std::optional<cts::battle::BattleId> battle);
+    bool TrySettleEvent();
+    void AfterEventSettled();
+    void LoadEventGroup(std::size_t fromGroup);
+    void AfterCardsComplete();
+    void AfterRelicComplete();
+    void AdvanceToNextStage();
+    void BeginRewardCards(std::optional<cts::battle::BattleId> battle);
+    void BeginBossRelics();
+    bool ApplyMapVote(int seat, int node);
+    bool ApplyChooseCard(int seat, std::optional<std::size_t> selected);
+    bool ApplyChooseRelic(int seat, std::optional<std::size_t> slot);
+    bool ApplyChooseBossRelic(int seat, int index);
+    bool ApplyCamp(int seat, cts::content::CampAction action, std::optional<std::size_t> target);
+    bool ApplyEventVote(int seat, int option);
+    bool ApplyEventCard(int seat, std::optional<std::size_t> selected);
+    bool ApplyShopBuyCard(int seat, int slot);
+    bool ApplyShopBuyPotion(int seat, int slot, std::optional<std::size_t> replace);
+    bool ApplyShopRemoveCard(int seat, int deckIndex);
+    bool ApplyLeaveRoom(int seat);
+    void RequestBattle();
+
+    cts::content::AdventureRun& run_;
+    std::uint64_t seed_ = 0;
+    std::uint64_t revision_ = 0;
+    std::uint64_t nextBattleId_ = 1;
+    OnlineAdventurePhase phase_ = OnlineAdventurePhase::Map;
+    std::string message_;
+    std::mt19937_64 routeRandom_;
+    std::set<int> visited_;
+    int current_ = -1;
+    int stage_ = 1;
+    std::optional<protocol::BattleId> pendingBattle_;
+    std::optional<cts::battle::BattleId> activeBattle_;
+    cts::content::RoomType roomType_ = cts::content::RoomType::Monster;
+    int mapVotes_[2] = {-1, -1};
+    std::vector<OnlineCardRef> cardOffers_[2];
+    bool rewardPending_[2] = {false, false};
+    bool rewardDone_[2] = {false, false};
+    std::vector<OnlineRelicChoiceView> relicChoices_[2];
+    bool relicDone_[2] = {false, false};
+    std::vector<OnlineRelicChoiceView> bossChoices_[2];
+    bool bossDone_[2] = {false, false};
+    cts::content::StageBoss bossChoiceStage_ = cts::content::StageBoss::Taotie;
+    bool campDone_[2] = {false, false};
+    bool shopLeft_[2] = {false, false};
+    bool shopDirty_ = false;
+    std::vector<OnlineShopCardView> shopCards_[2];
+    std::vector<OnlineShopPotionView> shopPotions_[2];
+    int removalPrice_[2] = {0, 0};
+    std::optional<cts::content::EventId> eventId_;
+    std::size_t eventGroup_ = 0;
+    std::vector<OnlineCardRef> eventCards_[2];
+    bool eventHasOffer_[2] = {false, false};
+    bool eventCardDone_[2] = {false, false};
+};
+
+} // namespace cts::network
+
+#endif // COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_ADVENTURE_H_

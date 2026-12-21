@@ -174,6 +174,12 @@ bool GuestBattleClient::SendReady(bool ready)
     return session_ && session_->SendReady(ready);
 }
 
+bool GuestBattleClient::SendAdventureAction(std::uint64_t request,
+                                            const std::vector<std::uint8_t>& payload)
+{
+    return session_ && session_->SendAdventureAction(request, payload);
+}
+
 bool GuestBattleClient::Resend(protocol::CommandId id)
 {
     return session_ && session_->Resend(id);

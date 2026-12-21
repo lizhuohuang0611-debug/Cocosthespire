@@ -27,6 +27,8 @@ add_library(cts_network STATIC
     UdpSocket.cpp
     RoomDiscovery.h
     RoomDiscovery.cpp
+    OnlineAdventure.h
+    OnlineAdventure.cpp
     OnlineLobby.h
     OnlineLobby.cpp
 )

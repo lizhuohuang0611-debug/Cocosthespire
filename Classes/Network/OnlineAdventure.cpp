@@ -1,0 +1,1448 @@
+#include "Network/OnlineAdventure.h"
+
+#include <algorithm>
+#include <limits>
+#include <utility>
+
+#include "Content/AdventureResources.h"
+#include "Content/Events/EventCatalog.h"
+#include "Content/Maps/StageMap.h"
+#include "Content/Relics/BossRewards.h"
+#include "Protocol/BinaryReader.h"
+#include "Protocol/BinaryWriter.h"
+
+namespace cts::network
+{
+
+namespace
+{
+
+using cts::content::AdventureRun;
+using cts::battle::BattleId;
+using cts::content::CampAction;
+using cts::battle::DeckEntry;
+using cts::content::EventId;
+using cts::content::EventRelicTargets;
+using cts::content::EventTargets;
+using cts::content::MapNodeId;
+using cts::battle::PlayerId;
+using cts::content::RelicOffer;
+using cts::content::RoomType;
+using cts::content::SeatAssets;
+
+void WriteString(cts::protocol::BinaryWriter& writer, const std::string& value)
+{
+    writer.U32(static_cast<std::uint32_t>(value.size()));
+    writer.Raw(reinterpret_cast<const std::uint8_t*>(value.data()), value.size());
+}
+
+std::string ReadString(cts::protocol::BinaryReader& reader)
+{
+    const std::vector<std::uint8_t> bytes = reader.Bytes(4096);
+    return std::string(bytes.begin(), bytes.end());
+}
+
+void WriteCards(cts::protocol::BinaryWriter& writer, const std::vector<OnlineCardRef>& cards)
+{
+    writer.U32(static_cast<std::uint32_t>(cards.size()));
+    for (const auto& card : cards)
+    {
+        writer.U32(card.definition);
+        writer.Bool(card.upgraded);
+    }
+}
+
+std::vector<OnlineCardRef> ReadCards(cts::protocol::BinaryReader& reader)
+{
+    std::vector<OnlineCardRef> cards;
+    const std::uint32_t count = reader.CollectionSize();
+    if (!reader.Ok() || count > 4096)
+    {
+        reader.Fail();
+        return cards;
+    }
+    cards.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        OnlineCardRef card;
+        card.definition = reader.U32();
+        card.upgraded = reader.Bool();
+        cards.push_back(card);
+    }
+    return cards;
+}
+
+void WriteRelicChoices(cts::protocol::BinaryWriter& writer,
+                       const std::vector<OnlineRelicChoiceView>& choices)
+{
+    writer.U32(static_cast<std::uint32_t>(choices.size()));
+    for (const auto& choice : choices)
+    {
+        writer.U64(choice.id);
+        writer.I32(choice.price);
+        writer.Bool(choice.taken);
+    }
+}
+
+std::vector<OnlineRelicChoiceView> ReadRelicChoices(cts::protocol::BinaryReader& reader)
+{
+    std::vector<OnlineRelicChoiceView> choices;
+    const std::uint32_t count = reader.CollectionSize();
+    if (!reader.Ok() || count > 256)
+    {
+        reader.Fail();
+        return choices;
+    }
+    choices.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        OnlineRelicChoiceView choice;
+        choice.id = reader.U64();
+        choice.price = reader.I32();
+        choice.taken = reader.Bool();
+        choices.push_back(choice);
+    }
+    return choices;
+}
+
+void WritePlayerView(cts::protocol::BinaryWriter& writer,
+                     const OnlinePlayerAdventureView& player)
+{
+    writer.U64(player.player);
+    writer.I32(player.hp);
+    writer.I32(player.maxHp);
+    writer.I32(player.gold);
+    writer.I32(player.deckSize);
+    writer.I32(player.vote);
+    writer.Bool(player.done);
+    WriteCards(writer, player.cards);
+    WriteCards(writer, player.deckCards);
+    WriteRelicChoices(writer, player.relicChoices);
+    writer.U32(static_cast<std::uint32_t>(player.shopCards.size()));
+    for (const auto& item : player.shopCards)
+    {
+        writer.U32(item.card.definition);
+        writer.Bool(item.card.upgraded);
+        writer.I32(item.price);
+        writer.Bool(item.sold);
+    }
+    writer.U32(static_cast<std::uint32_t>(player.shopPotions.size()));
+    for (const auto& item : player.shopPotions)
+    {
+        writer.U32(item.potion);
+        writer.I32(item.price);
+        writer.Bool(item.sold);
+    }
+    writer.I32(player.removalPrice);
+}
+
+OnlinePlayerAdventureView ReadPlayerView(cts::protocol::BinaryReader& reader)
+{
+    OnlinePlayerAdventureView player;
+    player.player = reader.U64();
+    player.hp = reader.I32();
+    player.maxHp = reader.I32();
+    player.gold = reader.I32();
+    player.deckSize = reader.I32();
+    player.vote = reader.I32();
+    player.done = reader.Bool();
+    player.cards = ReadCards(reader);
+    player.deckCards = ReadCards(reader);
+    player.relicChoices = ReadRelicChoices(reader);
+    const std::uint32_t cardCount = reader.CollectionSize();
+    if (!reader.Ok() || cardCount > 256)
+    {
+        reader.Fail();
+        return player;
+    }
+    for (std::uint32_t i = 0; i < cardCount; ++i)
+    {
+        OnlineShopCardView item;
+        item.card.definition = reader.U32();
+        item.card.upgraded = reader.Bool();
+        item.price = reader.I32();
+        item.sold = reader.Bool();
+        player.shopCards.push_back(item);
+    }
+    const std::uint32_t potionCount = reader.CollectionSize();
+    if (!reader.Ok() || potionCount > 256)
+    {
+        reader.Fail();
+        return player;
+    }
+    for (std::uint32_t i = 0; i < potionCount; ++i)
+    {
+        OnlineShopPotionView item;
+        item.potion = reader.U32();
+        item.price = reader.I32();
+        item.sold = reader.Bool();
+        player.shopPotions.push_back(item);
+    }
+    player.removalPrice = reader.I32();
+    return player;
+}
+
+std::vector<OnlineCardRef> ToCardRefs(const std::vector<DeckEntry>& cards)
+{
+    std::vector<OnlineCardRef> result;
+    result.reserve(cards.size());
+    for (const auto& card : cards)
+    {
+        OnlineCardRef ref;
+        ref.definition = static_cast<std::uint32_t>(card.definition);
+        ref.upgraded = card.upgraded;
+        result.push_back(ref);
+    }
+    return result;
+}
+
+} // namespace
+
+std::uint32_t OnlineAdventureFlow::FlowRandom::uniformIndex(std::uint32_t count)
+{
+    if (count == 0)
+    {
+        return 0;
+    }
+    std::uniform_int_distribution<std::uint32_t> distribution(0, count - 1);
+    return distribution(engine_);
+}
+
+std::vector<std::uint8_t> EncodeOnlineAdventureAction(const OnlineAdventureAction& action)
+{
+    cts::protocol::BinaryWriter writer;
+    writer.U8(static_cast<std::uint8_t>(action.type));
+    writer.I32(action.arg);
+    writer.I32(action.arg2);
+    writer.U64(action.requestId);
+    return writer.Take();
+}
+
+bool DecodeOnlineAdventureAction(const std::vector<std::uint8_t>& bytes,
+                                 OnlineAdventureAction& action)
+{
+    cts::protocol::BinaryReader reader(bytes.data(), bytes.size());
+    const std::uint8_t type = reader.U8();
+    if (!reader.Ok() || type > static_cast<std::uint8_t>(OnlineAdventureActionType::LeaveRoom))
+    {
+        return false;
+    }
+    action.type = static_cast<OnlineAdventureActionType>(type);
+    action.arg = reader.I32();
+    action.arg2 = reader.I32();
+    action.requestId = reader.U64();
+    return reader.Ok() && reader.Remaining() == 0;
+}
+
+std::vector<std::uint8_t> EncodeOnlineAdventureView(const OnlineAdventureView& view)
+{
+    cts::protocol::BinaryWriter writer;
+    writer.U64(view.revision);
+    writer.U8(static_cast<std::uint8_t>(view.phase));
+    writer.I32(view.stage);
+    writer.I32(view.floor);
+    writer.I32(view.current);
+    writer.Bool(view.finalMap);
+    writer.Bool(view.won);
+    writer.Bool(view.defeated);
+    WriteString(writer, view.message);
+    writer.U32(static_cast<std::uint32_t>(view.nodes.size()));
+    for (const auto& node : view.nodes)
+    {
+        writer.I32(node.id);
+        writer.I32(node.floor);
+        writer.I32(node.column);
+        writer.U8(static_cast<std::uint8_t>(node.type));
+        writer.Bool(node.visited);
+        writer.U32(static_cast<std::uint32_t>(node.next.size()));
+        for (const int next : node.next)
+        {
+            writer.I32(next);
+        }
+    }
+    writer.U32(static_cast<std::uint32_t>(view.available.size()));
+    for (const int node : view.available)
+    {
+        writer.I32(node);
+    }
+    writer.U32(static_cast<std::uint32_t>(view.players.size()));
+    for (const auto& player : view.players)
+    {
+        WritePlayerView(writer, player);
+    }
+    WriteString(writer, view.eventName);
+    writer.U32(static_cast<std::uint32_t>(view.eventOptions.size()));
+    for (const auto& option : view.eventOptions)
+    {
+        WriteString(writer, option);
+    }
+    writer.I32(view.eventDecision);
+    writer.I32(view.eventChoice);
+    writer.I32(view.eventGroup);
+    return writer.Take();
+}
+
+bool DecodeOnlineAdventureView(const std::vector<std::uint8_t>& bytes, OnlineAdventureView& view)
+{
+    cts::protocol::BinaryReader reader(bytes.data(), bytes.size());
+    view = OnlineAdventureView{};
+    view.revision = reader.U64();
+    const std::uint8_t phase = reader.U8();
+    if (!reader.Ok() || phase > static_cast<std::uint8_t>(OnlineAdventurePhase::Defeat))
+    {
+        return false;
+    }
+    view.phase = static_cast<OnlineAdventurePhase>(phase);
+    view.stage = reader.I32();
+    view.floor = reader.I32();
+    view.current = reader.I32();
+    view.finalMap = reader.Bool();
+    view.won = reader.Bool();
+    view.defeated = reader.Bool();
+    view.message = ReadString(reader);
+    const std::uint32_t nodeCount = reader.CollectionSize();
+    if (!reader.Ok() || nodeCount > 256)
+    {
+        return false;
+    }
+    for (std::uint32_t i = 0; i < nodeCount; ++i)
+    {
+        OnlineMapNodeView node;
+        node.id = reader.I32();
+        node.floor = reader.I32();
+        node.column = reader.I32();
+        node.type = static_cast<RoomType>(reader.U8());
+        node.visited = reader.Bool();
+        const std::uint32_t nextCount = reader.CollectionSize();
+        if (!reader.Ok() || nextCount > 256)
+        {
+            return false;
+        }
+        for (std::uint32_t j = 0; j < nextCount; ++j)
+        {
+            node.next.push_back(reader.I32());
+        }
+        view.nodes.push_back(node);
+    }
+    const std::uint32_t availableCount = reader.CollectionSize();
+    if (!reader.Ok() || availableCount > 256)
+    {
+        return false;
+    }
+    for (std::uint32_t i = 0; i < availableCount; ++i)
+    {
+        view.available.push_back(reader.I32());
+    }
+    const std::uint32_t playerCount = reader.CollectionSize();
+    if (!reader.Ok() || playerCount > 8)
+    {
+        return false;
+    }
+    for (std::uint32_t i = 0; i < playerCount; ++i)
+    {
+        view.players.push_back(ReadPlayerView(reader));
+    }
+    view.eventName = ReadString(reader);
+    const std::uint32_t optionCount = reader.CollectionSize();
+    if (!reader.Ok() || optionCount > 32)
+    {
+        return false;
+    }
+    for (std::uint32_t i = 0; i < optionCount; ++i)
+    {
+        view.eventOptions.push_back(ReadString(reader));
+    }
+    view.eventDecision = reader.I32();
+    view.eventChoice = reader.I32();
+    view.eventGroup = reader.I32();
+    return reader.Ok() && reader.Remaining() == 0;
+}
+
+OnlineAdventureFlow::OnlineAdventureFlow(AdventureRun& run, std::uint64_t seed)
+    : run_(run),
+      seed_(seed),
+      routeRandom_(seed ^ 0x5A17C0DE12345678ULL),
+      stage_(run.Rooms().Rooms().Map().stage)
+{
+}
+
+void OnlineAdventureFlow::Initialize()
+{
+    visited_.clear();
+    current_ = -1;
+    stage_ = run_.Rooms().Rooms().Map().stage;
+    phase_ = OnlineAdventurePhase::Map;
+    message_.clear();
+    ResetRoomState();
+    Touch();
+}
+
+void OnlineAdventureFlow::Touch()
+{
+    ++revision_;
+}
+
+void OnlineAdventureFlow::SetMessage(const std::string& message)
+{
+    message_ = message;
+    Touch();
+}
+
+void OnlineAdventureFlow::ResetRoomState()
+{
+    mapVotes_[0] = -1;
+    mapVotes_[1] = -1;
+    for (int i = 0; i < 2; ++i)
+    {
+        cardOffers_[i].clear();
+        rewardPending_[i] = false;
+        rewardDone_[i] = false;
+        relicChoices_[i].clear();
+        relicDone_[i] = false;
+        bossChoices_[i].clear();
+        bossDone_[i] = false;
+        campDone_[i] = false;
+        shopLeft_[i] = false;
+        shopCards_[i].clear();
+        shopPotions_[i].clear();
+        removalPrice_[i] = 0;
+        eventCards_[i].clear();
+        eventHasOffer_[i] = false;
+        eventCardDone_[i] = false;
+    }
+    eventId_.reset();
+    eventGroup_ = 0;
+    activeBattle_.reset();
+}
+
+int OnlineAdventureFlow::SeatIndex(PlayerId player) const
+{
+    return player == PlayerId{1} ? 0 : (player == PlayerId{2} ? 1 : -1);
+}
+
+PlayerId OnlineAdventureFlow::SeatPlayer(int index) const
+{
+    return index == 0 ? PlayerId{1} : PlayerId{2};
+}
+
+std::vector<int> OnlineAdventureFlow::AvailableNodes() const
+{
+    std::vector<int> available;
+    const auto& map = run_.Rooms().Rooms().Map();
+    if (current_ < 0 || static_cast<std::size_t>(current_) >= map.nodes.size())
+    {
+        for (std::size_t i = 0; i < map.nodes.size(); ++i)
+        {
+            if (map.nodes[i].floor == 1)
+            {
+                available.push_back(static_cast<int>(i));
+            }
+        }
+        return available;
+    }
+    for (const MapNodeId next : map.nodes[static_cast<std::size_t>(current_)].next)
+    {
+        if (next < map.nodes.size() && visited_.count(static_cast<int>(next)) == 0)
+        {
+            available.push_back(static_cast<int>(next));
+        }
+    }
+    return available;
+}
+
+void OnlineAdventureFlow::RequestBattle()
+{
+    const auto id = BattleId{nextBattleId_};
+    ++nextBattleId_;
+    pendingBattle_ = protocol::BattleId{static_cast<std::uint64_t>(id)};
+    activeBattle_ = id;
+}
+
+std::optional<protocol::BattleId> OnlineAdventureFlow::TakePendingBattle()
+{
+    const auto pending = pendingBattle_;
+    pendingBattle_.reset();
+    return pending;
+}
+
+std::uint64_t OnlineAdventureFlow::BattleSeed(protocol::BattleId battle) const
+{
+    const std::uint64_t id = static_cast<std::uint64_t>(battle);
+    return (seed_ ^ (id * 0x9E3779B97F4A7C15ULL)) ^ 0xA5A5A5A5C3C3C3C3ULL;
+}
+
+OnlineAdventureAction OnlineAdventureFlow::ParseAction(const std::vector<std::uint8_t>& bytes,
+                                                       std::uint64_t requestId)
+{
+    OnlineAdventureAction action;
+    if (DecodeOnlineAdventureAction(bytes, action))
+    {
+        action.requestId = requestId;
+    }
+    return action;
+}
+
+bool OnlineAdventureFlow::Apply(PlayerId player, const OnlineAdventureAction& action)
+{
+    const int seat = SeatIndex(player);
+    if (seat < 0)
+    {
+        return false;
+    }
+    if (phase_ == OnlineAdventurePhase::Map && action.type == OnlineAdventureActionType::MapVote)
+    {
+        return ApplyMapVote(seat, action.arg);
+    }
+    if (phase_ == OnlineAdventurePhase::RewardCards &&
+        action.type == OnlineAdventureActionType::ChooseCard)
+    {
+        return ApplyChooseCard(seat, action.arg < 0 ? std::nullopt
+                                                     : std::optional<std::size_t>(static_cast<std::size_t>(action.arg)));
+    }
+    if ((phase_ == OnlineAdventurePhase::RewardRelic || phase_ == OnlineAdventurePhase::Chest) &&
+        action.type == OnlineAdventureActionType::ChooseRelic)
+    {
+        return ApplyChooseRelic(seat, action.arg < 0 ? std::nullopt
+                                                     : std::optional<std::size_t>(static_cast<std::size_t>(action.arg)));
+    }
+    if (phase_ == OnlineAdventurePhase::Shop && action.type == OnlineAdventureActionType::ShopBuyRelic)
+    {
+        return ApplyChooseRelic(seat, action.arg < 0 ? std::nullopt
+                                                     : std::optional<std::size_t>(static_cast<std::size_t>(action.arg)));
+    }
+    if (phase_ == OnlineAdventurePhase::RewardBossRelic &&
+        action.type == OnlineAdventureActionType::ChooseBossRelic)
+    {
+        return ApplyChooseBossRelic(seat, action.arg);
+    }
+    if (phase_ == OnlineAdventurePhase::Campfire && action.type == OnlineAdventureActionType::Camp)
+    {
+        const CampAction camp = action.arg == 0 ? CampAction::Rest
+                                 : (action.arg == 1 ? CampAction::Upgrade : CampAction::Remove);
+        return ApplyCamp(seat, camp,
+                         action.arg2 < 0 ? std::nullopt
+                                         : std::optional<std::size_t>(static_cast<std::size_t>(action.arg2)));
+    }
+    if (phase_ == OnlineAdventurePhase::Event && action.type == OnlineAdventureActionType::EventVote)
+    {
+        return ApplyEventVote(seat, action.arg);
+    }
+    if (phase_ == OnlineAdventurePhase::EventCards && action.type == OnlineAdventureActionType::EventCard)
+    {
+        return ApplyEventCard(seat, action.arg < 0 ? std::nullopt
+                                                   : std::optional<std::size_t>(static_cast<std::size_t>(action.arg)));
+    }
+    if (phase_ == OnlineAdventurePhase::Shop &&
+        action.type == OnlineAdventureActionType::ShopBuyCard)
+    {
+        return ApplyShopBuyCard(seat, action.arg);
+    }
+    if (phase_ == OnlineAdventurePhase::Shop &&
+        action.type == OnlineAdventureActionType::ShopBuyPotion)
+    {
+        return ApplyShopBuyPotion(seat, action.arg,
+                                  action.arg2 < 0 ? std::nullopt
+                                                  : std::optional<std::size_t>(static_cast<std::size_t>(action.arg2)));
+    }
+    if (phase_ == OnlineAdventurePhase::Shop &&
+        action.type == OnlineAdventureActionType::ShopRemoveCard)
+    {
+        return ApplyShopRemoveCard(seat, action.arg2);
+    }
+    if ((phase_ == OnlineAdventurePhase::Shop || phase_ == OnlineAdventurePhase::Chest) &&
+        action.type == OnlineAdventureActionType::LeaveRoom)
+    {
+        return ApplyLeaveRoom(seat);
+    }
+    return false;
+}
+
+bool OnlineAdventureFlow::ApplyMapVote(int seat, int node)
+{
+    const std::vector<int> available = AvailableNodes();
+    if (std::find(available.begin(), available.end(), node) == available.end())
+    {
+        SetMessage("这条路线当前不可进入");
+        return false;
+    }
+    mapVotes_[seat] = node;
+    if (mapVotes_[0] < 0 || mapVotes_[1] < 0)
+    {
+        message_.clear();
+        Touch();
+        return true;
+    }
+    int chosen = mapVotes_[0];
+    if (mapVotes_[0] != mapVotes_[1])
+    {
+        chosen = std::uniform_int_distribution<int>(0, 1)(routeRandom_) == 0
+                     ? mapVotes_[0]
+                     : mapVotes_[1];
+    }
+    mapVotes_[0] = -1;
+    mapVotes_[1] = -1;
+    const auto room = run_.Enter(static_cast<MapNodeId>(chosen));
+    if (!room)
+    {
+        SetMessage("无法进入所选房间");
+        return false;
+    }
+    visited_.insert(chosen);
+    current_ = chosen;
+    message_.clear();
+    EnterRoom(room->type);
+    Touch();
+    return true;
+}
+
+void OnlineAdventureFlow::EnterRoom(RoomType type)
+{
+    roomType_ = type;
+    ResetRoomState();
+    switch (type)
+    {
+        case RoomType::Monster:
+        case RoomType::Elite:
+        case RoomType::Boss:
+        case RoomType::Dragon:
+            phase_ = OnlineAdventurePhase::Battle;
+            RequestBattle();
+            break;
+        case RoomType::Campfire:
+            phase_ = OnlineAdventurePhase::Campfire;
+            break;
+        case RoomType::Event:
+            phase_ = OnlineAdventurePhase::Event;
+            if (const auto* room = run_.Rooms().Current())
+            {
+                eventId_ = room->id;
+            }
+            break;
+        case RoomType::Chest:
+            phase_ = OnlineAdventurePhase::Chest;
+            RefreshRelicChoices();
+            break;
+        case RoomType::Shop:
+            phase_ = OnlineAdventurePhase::Shop;
+            RefreshRelicChoices();
+            RefreshShopView();
+            break;
+    }
+}
+
+void OnlineAdventureFlow::RefreshRelicChoices()
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        relicChoices_[i].clear();
+        const auto offer = run_.OpenRelics(SeatPlayer(i));
+        if (!offer)
+        {
+            continue;
+        }
+        for (const auto& slot : offer->slots)
+        {
+            OnlineRelicChoiceView view;
+            view.id = static_cast<std::uint64_t>(slot.id);
+            view.price = slot.price;
+            view.taken = slot.taken;
+            relicChoices_[i].push_back(view);
+        }
+    }
+}
+
+void OnlineAdventureFlow::RefreshShopView()
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        shopCards_[i].clear();
+        shopPotions_[i].clear();
+        removalPrice_[i] = 0;
+        const auto stock = run_.Stock(SeatPlayer(i));
+        if (stock)
+        {
+            for (const auto& slot : stock->cards)
+            {
+                OnlineShopCardView item;
+                item.card.definition = static_cast<std::uint32_t>(slot.card.definition);
+                item.card.upgraded = slot.card.upgraded;
+                item.price = slot.price;
+                item.sold = slot.sold;
+                shopCards_[i].push_back(item);
+            }
+            for (const auto& slot : stock->potions)
+            {
+                OnlineShopPotionView item;
+                item.potion = static_cast<std::uint32_t>(slot.potion);
+                item.price = slot.price;
+                item.sold = slot.sold;
+                shopPotions_[i].push_back(item);
+            }
+        }
+        removalPrice_[i] = run_.RemovalPrice(SeatPlayer(i)).value_or(0);
+    }
+}
+
+void OnlineAdventureFlow::BeginRewardCards(std::optional<BattleId> battle)
+{
+    (void)battle;
+    phase_ = OnlineAdventurePhase::RewardCards;
+    bool anyPending = false;
+    for (int i = 0; i < 2; ++i)
+    {
+        cardOffers_[i].clear();
+        rewardPending_[i] = false;
+        rewardDone_[i] = true;
+        if (!activeBattle_.has_value())
+        {
+            continue;
+        }
+        FlowRandom random(seed_ ^ (static_cast<std::uint64_t>(i + 1) * 0xD1B54A32D192ED03ULL) ^
+                          static_cast<std::uint64_t>(*activeBattle_));
+        cts::content::RewardOptions options;
+        const bool combatRoom = roomType_ != RoomType::Boss && roomType_ != RoomType::Dragon &&
+                                roomType_ != RoomType::Event;
+        if (combatRoom && random.uniformIndex(3) == 0)
+        {
+            options.rarity = cts::content::Rarity::Uncommon;
+        }
+        const auto offer = run_.OpenCards(*activeBattle_, SeatPlayer(i), random, options);
+        if (!offer)
+        {
+            continue;
+        }
+        if (offer->choices.empty())
+        {
+            if (run_.ChooseCard(*activeBattle_, SeatPlayer(i), std::nullopt))
+            {
+                Touch();
+            }
+            continue;
+        }
+        cardOffers_[i] = ToCardRefs(offer->choices);
+        rewardPending_[i] = true;
+        rewardDone_[i] = false;
+        anyPending = true;
+    }
+    if (anyPending)
+    {
+        Touch();
+        return;
+    }
+    if (roomType_ == RoomType::Boss)
+    {
+        BeginBossRelics();
+        return;
+    }
+    if (roomType_ == RoomType::Elite)
+    {
+        phase_ = OnlineAdventurePhase::RewardRelic;
+        relicDone_[0] = false;
+        relicDone_[1] = false;
+        RefreshRelicChoices();
+        Touch();
+        return;
+    }
+    if (roomType_ == RoomType::Event)
+    {
+        AfterCardsComplete();
+        return;
+    }
+    phase_ = OnlineAdventurePhase::Map;
+    Touch();
+}
+
+bool OnlineAdventureFlow::ApplyChooseCard(int seat, std::optional<std::size_t> selected)
+{
+    if (!rewardPending_[seat] || !activeBattle_.has_value())
+    {
+        return false;
+    }
+    if (selected && *selected >= cardOffers_[seat].size())
+    {
+        SetMessage("奖励牌下标无效");
+        return false;
+    }
+    if (!run_.ChooseCard(*activeBattle_, SeatPlayer(seat), selected))
+    {
+        SetMessage("领取奖励失败");
+        return false;
+    }
+    rewardPending_[seat] = false;
+    rewardDone_[seat] = true;
+    cardOffers_[seat].clear();
+    if (rewardPending_[0] || rewardPending_[1])
+    {
+        message_.clear();
+        Touch();
+        return true;
+    }
+    message_.clear();
+    AfterCardsComplete();
+    return true;
+}
+
+void OnlineAdventureFlow::AfterCardsComplete()
+{
+    if (roomType_ == RoomType::Event)
+    {
+        if (TrySettleEvent())
+        {
+            AfterEventSettled();
+            return;
+        }
+        phase_ = OnlineAdventurePhase::Event;
+        if (const auto* room = run_.Rooms().Current())
+        {
+            eventId_ = room->id;
+        }
+        Touch();
+        return;
+    }
+    if (roomType_ == RoomType::Elite)
+    {
+        phase_ = OnlineAdventurePhase::RewardRelic;
+        relicDone_[0] = false;
+        relicDone_[1] = false;
+        RefreshRelicChoices();
+        Touch();
+        return;
+    }
+    if (roomType_ == RoomType::Boss)
+    {
+        BeginBossRelics();
+        return;
+    }
+    phase_ = OnlineAdventurePhase::Map;
+    Touch();
+}
+
+bool OnlineAdventureFlow::ApplyChooseRelic(int seat, std::optional<std::size_t> slot)
+{
+    if (phase_ == OnlineAdventurePhase::RewardRelic || phase_ == OnlineAdventurePhase::Chest)
+    {
+        if (relicDone_[seat])
+        {
+            return false;
+        }
+        if (!run_.ChooseRelic(SeatPlayer(seat), stage_, static_cast<MapNodeId>(current_), slot))
+        {
+            SetMessage("领取遗物失败");
+            return false;
+        }
+        relicDone_[seat] = true;
+        RefreshRelicChoices();
+        if (relicDone_[0] && relicDone_[1])
+        {
+            message_.clear();
+            phase_ = OnlineAdventurePhase::Map;
+            Touch();
+            return true;
+        }
+        message_.clear();
+        Touch();
+        return true;
+    }
+    if (phase_ == OnlineAdventurePhase::Shop)
+    {
+        if (shopLeft_[seat])
+        {
+            return false;
+        }
+        if (!run_.ChooseRelic(SeatPlayer(seat), stage_, static_cast<MapNodeId>(current_), slot))
+        {
+            SetMessage("购买或放弃遗物失败");
+            return false;
+        }
+        RefreshRelicChoices();
+        message_.clear();
+        Touch();
+        return true;
+    }
+    return false;
+}
+
+void OnlineAdventureFlow::BeginBossRelics()
+{
+    phase_ = OnlineAdventurePhase::RewardBossRelic;
+    bossDone_[0] = false;
+    bossDone_[1] = false;
+    for (int i = 0; i < 2; ++i)
+    {
+        bossChoices_[i].clear();
+        const auto offer = run_.OpenBossRelics(SeatPlayer(i));
+        if (!offer)
+        {
+            bossDone_[i] = true;
+            continue;
+        }
+        bossChoiceStage_ = offer->boss;
+        for (const auto id : offer->relics)
+        {
+            OnlineRelicChoiceView choice;
+            choice.id = static_cast<std::uint64_t>(id);
+            bossChoices_[i].push_back(choice);
+        }
+    }
+    if (bossDone_[0] && bossDone_[1])
+    {
+        AdvanceToNextStage();
+        return;
+    }
+    Touch();
+}
+
+bool OnlineAdventureFlow::ApplyChooseBossRelic(int seat, int index)
+{
+    if (bossDone_[seat] || index < 0 ||
+        static_cast<std::size_t>(index) >= bossChoices_[seat].size())
+    {
+        return false;
+    }
+    const cts::battle::RelicDefinitionId id{static_cast<std::uint32_t>(bossChoices_[seat][static_cast<std::size_t>(index)].id)};
+    std::vector<std::size_t> targets;
+    if (id == cts::content::GeneralBossRelicId(12))
+    {
+        targets = {0, 1, 2};
+    }
+    else if (id == cts::content::GeneralBossRelicId(14))
+    {
+        targets = {0, 1};
+    }
+    else if (id == cts::content::BossRelicId(cts::content::StageBoss::Mirror, 3))
+    {
+        targets = {0};
+    }
+    if (!run_.ChooseBossRelic(SeatPlayer(seat), bossChoiceStage_, id, targets))
+    {
+        SetMessage("选择首领遗物失败");
+        return false;
+    }
+    bossDone_[seat] = true;
+    message_.clear();
+    if (bossDone_[0] && bossDone_[1])
+    {
+        AdvanceToNextStage();
+        return true;
+    }
+    Touch();
+    return true;
+}
+
+void OnlineAdventureFlow::AdvanceToNextStage()
+{
+    const int nextStage = stage_ + 1;
+    const auto map = cts::content::GenerateStageMap(nextStage, seed_);
+    if (!map || !run_.AdvanceStage(std::move(*map)))
+    {
+        SetMessage("进入下一阶段失败");
+        return;
+    }
+    stage_ = nextStage;
+    current_ = -1;
+    visited_.clear();
+    roomType_ = RoomType::Monster;
+    ResetRoomState();
+    phase_ = OnlineAdventurePhase::Map;
+    message_.clear();
+    Touch();
+}
+
+bool OnlineAdventureFlow::ApplyCamp(int seat, CampAction action, std::optional<std::size_t> target)
+{
+    if (campDone_[seat])
+    {
+        return false;
+    }
+    if (!run_.Camp(SeatPlayer(seat), action, target))
+    {
+        SetMessage("火堆行动失败");
+        return false;
+    }
+    campDone_[seat] = true;
+    message_.clear();
+    if (campDone_[0] && campDone_[1])
+    {
+        phase_ = OnlineAdventurePhase::Map;
+    }
+    Touch();
+    return true;
+}
+
+bool OnlineAdventureFlow::ApplyEventVote(int seat, int option)
+{
+    const auto* current = run_.Rooms().Current();
+    if (!current)
+    {
+        return false;
+    }
+    if (option < 0 || !run_.Vote(SeatPlayer(seat), static_cast<std::size_t>(option)))
+    {
+        SetMessage("这个选项当前不可选择");
+        return false;
+    }
+    message_.clear();
+    const auto* room = run_.Rooms().Current();
+    if (!room)
+    {
+        return false;
+    }
+    if (room->phase == cts::content::EventPhase::Choosing ||
+        room->phase == cts::content::EventPhase::Rematch)
+    {
+        Touch();
+        return true;
+    }
+    if (room->phase == cts::content::EventPhase::Chosen ||
+        room->phase == cts::content::EventPhase::Reward)
+    {
+        if (TrySettleEvent())
+        {
+            AfterEventSettled();
+            return true;
+        }
+        if (room->phase == cts::content::EventPhase::Chosen && room->choice &&
+            *room->choice == 0)
+        {
+            phase_ = OnlineAdventurePhase::Battle;
+            roomType_ = RoomType::Event;
+            RequestBattle();
+            Touch();
+            return true;
+        }
+        Touch();
+        return true;
+    }
+    Touch();
+    return true;
+}
+
+bool OnlineAdventureFlow::TrySettleEvent()
+{
+    if (run_.SettleEvent({}, {}))
+    {
+        return true;
+    }
+    const auto& players = run_.Resources().Players();
+    std::vector<std::vector<std::size_t>> candidates[2];
+    std::vector<std::optional<cts::battle::RelicDefinitionId>> tradeCandidates[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        candidates[i].push_back({});
+        tradeCandidates[i].push_back(std::nullopt);
+        if (static_cast<std::size_t>(i) >= players.size())
+        {
+            continue;
+        }
+        const auto& deck = players[static_cast<std::size_t>(i)].deck;
+        const std::size_t cardLimit = std::min<std::size_t>(deck.size(), 12);
+        for (std::size_t j = 0; j < cardLimit; ++j)
+        {
+            candidates[i].push_back({j});
+        }
+        for (std::size_t j = 0; j < cardLimit && candidates[i].size() < 90; ++j)
+        {
+            for (std::size_t k = j + 1; k < cardLimit && candidates[i].size() < 90; ++k)
+            {
+                candidates[i].push_back({j, k});
+            }
+        }
+        if (const auto* assets = run_.Resources().Assets(SeatPlayer(i)))
+        {
+            for (const auto id : assets->relics)
+            {
+                if (tradeCandidates[i].size() < 4)
+                {
+                    tradeCandidates[i].push_back(id);
+                }
+            }
+        }
+    }
+    int attempts = 0;
+    for (const auto relic0 : tradeCandidates[0])
+    {
+        for (const auto relic1 : tradeCandidates[1])
+        {
+            EventRelicTargets tradeIns;
+            if (relic0)
+            {
+                tradeIns[SeatPlayer(0)] = *relic0;
+            }
+            if (relic1)
+            {
+                tradeIns[SeatPlayer(1)] = *relic1;
+            }
+            if (!tradeIns.empty() && !run_.SettleEvent({}, tradeIns))
+            {
+                continue;
+            }
+            if (!tradeIns.empty())
+            {
+                return true;
+            }
+            for (const auto& first : candidates[0])
+            {
+                for (const auto& second : candidates[1])
+                {
+                    if (++attempts > 4000)
+                    {
+                        break;
+                    }
+                    EventTargets targets;
+                    if (!first.empty())
+                    {
+                        targets[SeatPlayer(0)] = first;
+                    }
+                    if (!second.empty())
+                    {
+                        targets[SeatPlayer(1)] = second;
+                    }
+                    if (run_.SettleEvent(targets, {}))
+                    {
+                        return true;
+                    }
+                }
+                if (attempts > 4000)
+                {
+                    break;
+                }
+            }
+            if (attempts > 4000)
+            {
+                break;
+            }
+        }
+    }
+    return false;
+}
+
+void OnlineAdventureFlow::AfterEventSettled()
+{
+    const auto* room = run_.Rooms().Current();
+    if (room)
+    {
+        eventId_ = room->id;
+    }
+    LoadEventGroup(0);
+}
+
+void OnlineAdventureFlow::LoadEventGroup(std::size_t fromGroup)
+{
+    if (!eventId_.has_value())
+    {
+        phase_ = OnlineAdventurePhase::Map;
+        Touch();
+        return;
+    }
+    for (std::size_t group = fromGroup; group < 8; ++group)
+    {
+        bool any = false;
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto* offer = run_.Resources().EventOffer(*eventId_, SeatPlayer(i), group);
+            if (offer && !offer->empty())
+            {
+                any = true;
+                break;
+            }
+        }
+        if (!any)
+        {
+            continue;
+        }
+        eventGroup_ = group;
+        phase_ = OnlineAdventurePhase::EventCards;
+        for (int i = 0; i < 2; ++i)
+        {
+            eventCards_[i].clear();
+            eventHasOffer_[i] = false;
+            eventCardDone_[i] = false;
+            const auto* offer = run_.Resources().EventOffer(*eventId_, SeatPlayer(i), group);
+            if (offer && !offer->empty())
+            {
+                eventCards_[i] = ToCardRefs(*offer);
+                eventHasOffer_[i] = true;
+            }
+        }
+        Touch();
+        return;
+    }
+    phase_ = OnlineAdventurePhase::Map;
+    Touch();
+}
+
+bool OnlineAdventureFlow::ApplyEventCard(int seat, std::optional<std::size_t> selected)
+{
+    if (!eventId_.has_value() || !eventHasOffer_[seat] || eventCardDone_[seat])
+    {
+        return false;
+    }
+    if (selected && *selected >= eventCards_[seat].size())
+    {
+        return false;
+    }
+    if (!run_.ChooseEventCard(*eventId_, SeatPlayer(seat), eventGroup_, selected))
+    {
+        SetMessage("选择事件卡牌失败");
+        return false;
+    }
+    eventCardDone_[seat] = true;
+    eventCards_[seat].clear();
+    eventHasOffer_[seat] = false;
+    if ((eventHasOffer_[0] && !eventCardDone_[0]) || (eventHasOffer_[1] && !eventCardDone_[1]))
+    {
+        message_.clear();
+        Touch();
+        return true;
+    }
+    message_.clear();
+    LoadEventGroup(eventGroup_ + 1);
+    return true;
+}
+
+bool OnlineAdventureFlow::ApplyShopBuyCard(int seat, int slot)
+{
+    if (shopLeft_[seat] || slot < 0)
+    {
+        return false;
+    }
+    if (!run_.BuyCard(SeatPlayer(seat), stage_, static_cast<MapNodeId>(current_),
+                      static_cast<std::size_t>(slot)))
+    {
+        SetMessage("购买卡牌失败");
+        return false;
+    }
+    RefreshShopView();
+    message_.clear();
+    Touch();
+    return true;
+}
+
+bool OnlineAdventureFlow::ApplyShopBuyPotion(int seat, int slot, std::optional<std::size_t> replace)
+{
+    if (shopLeft_[seat] || slot < 0)
+    {
+        return false;
+    }
+    if (!run_.BuyPotion(SeatPlayer(seat), stage_, static_cast<MapNodeId>(current_),
+                        static_cast<std::size_t>(slot), replace))
+    {
+        SetMessage("购买药水失败");
+        return false;
+    }
+    RefreshShopView();
+    message_.clear();
+    Touch();
+    return true;
+}
+
+bool OnlineAdventureFlow::ApplyShopRemoveCard(int seat, int deckIndex)
+{
+    if (shopLeft_[seat] || deckIndex < 0)
+    {
+        return false;
+    }
+    if (!run_.RemoveAtShop(SeatPlayer(seat), stage_, static_cast<MapNodeId>(current_),
+                           static_cast<std::size_t>(deckIndex)))
+    {
+        SetMessage("删除卡牌失败");
+        return false;
+    }
+    RefreshShopView();
+    message_.clear();
+    Touch();
+    return true;
+}
+
+bool OnlineAdventureFlow::ApplyLeaveRoom(int seat)
+{
+    if (phase_ == OnlineAdventurePhase::Chest)
+    {
+        if (relicDone_[seat])
+        {
+            return false;
+        }
+        if (!run_.ChooseRelic(SeatPlayer(seat), stage_, static_cast<MapNodeId>(current_),
+                              std::nullopt))
+        {
+            return false;
+        }
+        relicDone_[seat] = true;
+        if (relicDone_[0] && relicDone_[1])
+        {
+            phase_ = OnlineAdventurePhase::Map;
+        }
+        message_.clear();
+        Touch();
+        return true;
+    }
+    if (phase_ != OnlineAdventurePhase::Shop || shopLeft_[seat])
+    {
+        return false;
+    }
+    const auto offer = run_.OpenRelics(SeatPlayer(seat));
+    if (offer && !offer->closed)
+    {
+        run_.ChooseRelic(SeatPlayer(seat), stage_, static_cast<MapNodeId>(current_),
+                         std::nullopt);
+    }
+    shopLeft_[seat] = true;
+    if (shopLeft_[0] && shopLeft_[1])
+    {
+        phase_ = OnlineAdventurePhase::Map;
+    }
+    message_.clear();
+    Touch();
+    return true;
+}
+
+bool OnlineAdventureFlow::OnBattleFinished(
+    std::optional<cts::content::BattleSettlement> settlement)
+{
+    if (!settlement.has_value())
+    {
+        return false;
+    }
+    if (settlement->outcome == cts::battle::BattleOutcome::Defeat)
+    {
+        phase_ = OnlineAdventurePhase::Defeat;
+        message_.clear();
+        Touch();
+        return true;
+    }
+    if (roomType_ == RoomType::Dragon)
+    {
+        phase_ = OnlineAdventurePhase::Finished;
+        message_.clear();
+        Touch();
+        return true;
+    }
+    BeginRewardCards(activeBattle_);
+    return true;
+}
+
+bool OnlineAdventureFlow::OnBattleStartFailed()
+{
+    pendingBattle_.reset();
+    message_ = "开始战斗失败";
+    phase_ = OnlineAdventurePhase::Map;
+    Touch();
+    return true;
+}
+
+OnlineAdventureView OnlineAdventureFlow::View()
+{
+    OnlineAdventureView view;
+    view.revision = revision_;
+    view.phase = phase_;
+    const auto& map = run_.Rooms().Rooms().Map();
+    view.stage = map.stage;
+    view.finalMap = map.stage >= 4;
+    view.current = current_;
+    view.won = phase_ == OnlineAdventurePhase::Finished;
+    view.defeated = phase_ == OnlineAdventurePhase::Defeat;
+    view.message = message_;
+    if (current_ >= 0 && static_cast<std::size_t>(current_) < map.nodes.size())
+    {
+        view.floor = map.nodes[static_cast<std::size_t>(current_)].floor;
+    }
+    for (std::size_t i = 0; i < map.nodes.size(); ++i)
+    {
+        OnlineMapNodeView node;
+        node.id = static_cast<int>(i);
+        node.floor = map.nodes[i].floor;
+        node.column = map.nodes[i].column;
+        node.type = map.nodes[i].type;
+        node.visited = visited_.count(static_cast<int>(i)) != 0;
+        for (const MapNodeId next : map.nodes[i].next)
+        {
+            node.next.push_back(static_cast<int>(next));
+        }
+        view.nodes.push_back(node);
+    }
+    if (phase_ == OnlineAdventurePhase::Map)
+    {
+        view.available = AvailableNodes();
+    }
+    const auto& players = run_.Resources().Players();
+    const cts::content::EventRoom* eventRoom = run_.Rooms().Current();
+    for (int i = 0; i < 2 && static_cast<std::size_t>(i) < players.size(); ++i)
+    {
+        const auto& player = players[static_cast<std::size_t>(i)];
+        OnlinePlayerAdventureView pv;
+        pv.player = static_cast<std::uint64_t>(player.player);
+        pv.hp = player.hp;
+        pv.maxHp = player.maxHp;
+        pv.gold = player.gold;
+        pv.deckSize = static_cast<int>(player.deck.size());
+        pv.deckCards = ToCardRefs(player.deck);
+        if (phase_ == OnlineAdventurePhase::Map)
+        {
+            pv.vote = mapVotes_[i];
+        }
+        else if (eventRoom && (phase_ == OnlineAdventurePhase::Event ||
+                               phase_ == OnlineAdventurePhase::EventCards))
+        {
+            const auto vote = eventRoom->votes.find(SeatPlayer(i));
+            if (vote != eventRoom->votes.end())
+            {
+                pv.vote = static_cast<int>(vote->second);
+            }
+        }
+        switch (phase_)
+        {
+            case OnlineAdventurePhase::RewardCards:
+                pv.cards = cardOffers_[i];
+                pv.done = rewardDone_[i];
+                break;
+            case OnlineAdventurePhase::RewardRelic:
+            case OnlineAdventurePhase::Chest:
+                pv.relicChoices = relicChoices_[i];
+                pv.done = relicDone_[i];
+                break;
+            case OnlineAdventurePhase::RewardBossRelic:
+                pv.relicChoices = bossChoices_[i];
+                pv.done = bossDone_[i];
+                break;
+            case OnlineAdventurePhase::Campfire:
+                pv.done = campDone_[i];
+                break;
+            case OnlineAdventurePhase::EventCards:
+                pv.cards = eventCards_[i];
+                pv.done = eventCardDone_[i] || !eventHasOffer_[i];
+                break;
+            case OnlineAdventurePhase::Shop:
+                pv.relicChoices = relicChoices_[i];
+                pv.shopCards = shopCards_[i];
+                pv.shopPotions = shopPotions_[i];
+                pv.removalPrice = removalPrice_[i];
+                pv.done = shopLeft_[i];
+                break;
+            default:
+                break;
+        }
+        view.players.push_back(pv);
+    }
+    if ((phase_ == OnlineAdventurePhase::Event || phase_ == OnlineAdventurePhase::EventCards) &&
+        eventRoom)
+    {
+        eventId_ = eventRoom->id;
+        if (const auto* info = cts::content::FindEvent(eventRoom->id))
+        {
+            view.eventName = std::string(info->name);
+            view.eventDecision = static_cast<int>(info->decision);
+            for (const auto text : info->options)
+            {
+                view.eventOptions.emplace_back(text);
+            }
+        }
+        if (eventRoom->choice)
+        {
+            view.eventChoice = static_cast<int>(*eventRoom->choice);
+        }
+        view.eventGroup = static_cast<int>(eventGroup_);
+    }
+    return view;
+}
+
+} // namespace cts::network

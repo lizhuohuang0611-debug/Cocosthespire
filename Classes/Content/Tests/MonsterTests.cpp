@@ -172,6 +172,12 @@ void ExerciseAllGroups() {
               const auto count = step.aim == MonsterAim::Self ? 0 : step.aim == MonsterAim::All ? players : 1;
               Check(intent.targets.size() == static_cast<std::size_t>(count) &&
                     intent.previews.size() == step.effects.size(), "目标或逐段预告数量错误");
+              if (players == 2 && step.aim == MonsterAim::Single) {
+                const bool oddRound = (round % 2 == 1);
+                const bool preferFirst = (i % 2 == 0) == oddRound;
+                Check(intent.targets == std::vector<EntityId>{preferFirst ? first : second},
+                      "双人默认单体目标未按位置与轮次交替");
+              }
             }
             if (round < 4) f.Next();
           }
@@ -242,7 +248,7 @@ void CheckEliteBranches() {
 
   // 预告追击第二席后，其付血退场，必须重选第一席而不改变本轮招式或缩减敌人生命。
   Fight target({Elite, 1, 3}, 2, std::vector<DeckEntry>(6, {CardId(CardPool::Ironclad, 206), false}));
-  target.state.players[1].hp = 10;
+  target.state.players[1].hp = 1;
   target.Next();
   target.Move(1232);
   Check(target.Enemy().intent->targets == std::vector<EntityId>{second}, "未按最低生命选敌");

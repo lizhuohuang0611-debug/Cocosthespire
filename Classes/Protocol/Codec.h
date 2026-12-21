@@ -19,7 +19,7 @@
 namespace cts::protocol
 {
 
-inline constexpr std::uint16_t kProtocolVersion = 5;  // P6 新资源事件，拒绝混用旧客户端。
+inline constexpr std::uint16_t kProtocolVersion = 6;  // 联机冒险整局状态与动作消息。
 inline constexpr std::size_t kFrameHeaderBytes = 12;
 
 enum class MessageType : std::uint16_t
@@ -37,7 +37,9 @@ enum class MessageType : std::uint16_t
     BattleStopped = 11,
     Ping = 12,
     Pong = 13,
-    ProtocolError = 14
+    ProtocolError = 14,
+    AdventureAction = 15,
+    AdventureState = 16
 };
 
 struct FrameHeader

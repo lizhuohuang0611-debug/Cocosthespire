@@ -121,21 +121,6 @@ bool OnlineLobby::StartAdventureHost(const std::string& roomName, const std::str
             {cts::battle::PlayerId{2}, cts::content::kIroncladCharacter}};
         auto run = std::make_unique<cts::content::AdventureRun>(
             seats, std::move(*stageMap), seed);
-        const auto& nodes = run->Rooms().Rooms().Map().nodes;
-        std::optional<cts::content::MapNodeId> entry;
-        for (std::size_t i = 0; i < nodes.size(); ++i)
-        {
-            if (nodes[i].floor == 1 && nodes[i].type == cts::content::RoomType::Monster)
-            {
-                entry = i;
-                break;
-            }
-        }
-        if (!entry.has_value() || !run->Enter(*entry).has_value())
-        {
-            lastError_ = "无法进入第一层战斗房间";
-            return false;
-        }
         auto adventure = std::make_unique<AdventureRunHost>(*run);
         auto core = std::make_unique<AdventureRunBattleCore>(*run);
         if (!StartHost(roomName, hostName, std::move(core), room, config))
@@ -146,6 +131,16 @@ bool OnlineLobby::StartAdventureHost(const std::string& roomName, const std::str
         hostAdventure_ = std::move(adventure);
         runSeed_ = seed;
         nextBattleId_ = 1;
+        flow_ = std::make_unique<OnlineAdventureFlow>(*hostRun_, seed);
+        adventureStarted_ = false;
+        lastBroadcastRevision_ = 0;
+        hasBroadcastRevision_ = false;
+        pendingGuestActions_.clear();
+        host_->SetAdventureHandler(
+            [this](protocol::PlayerId, const std::vector<std::uint8_t>& payload)
+            {
+                pendingGuestActions_.push_back(payload);
+            });
         lastError_.clear();
         return true;
     }
@@ -189,6 +184,71 @@ void OnlineLobby::PollHost()
     {
         discoveryHost_->Poll();
     }
+    ProcessHostAdventure();
+}
+
+void OnlineLobby::ProcessHostAdventure()
+{
+    if (!host_ || !flow_ || !adventureStarted_)
+    {
+        return;
+    }
+    std::vector<std::vector<std::uint8_t>> actions;
+    actions.swap(pendingGuestActions_);
+    for (const auto& payload : actions)
+    {
+        OnlineAdventureAction action;
+        if (!DecodeOnlineAdventureAction(payload, action))
+        {
+            continue;
+        }
+        flow_->Apply(cts::battle::PlayerId{2}, action);
+    }
+    if (!hasBroadcastRevision_ || flow_->Revision() != lastBroadcastRevision_)
+    {
+        BroadcastHostAdventureState();
+    }
+    StartPendingHostBattle();
+}
+
+bool OnlineLobby::StartPendingHostBattle()
+{
+    if (!host_ || !hostAdventure_ || !flow_)
+    {
+        return false;
+    }
+    const std::optional<protocol::BattleId> pending = flow_->TakePendingBattle();
+    if (!pending.has_value())
+    {
+        return false;
+    }
+    const std::uint64_t battleSeed = flow_->BattleSeed(*pending);
+    if (!hostAdventure_->StartRoomBattle(*host_, *pending, battleSeed))
+    {
+        flow_->OnBattleStartFailed();
+        BroadcastHostAdventureState();
+        lastError_ = "开始冒险战斗失败";
+        return false;
+    }
+    if (hostClient_)
+    {
+        hostClient_->Poll();
+    }
+    lastError_.clear();
+    return true;
+}
+
+void OnlineLobby::BroadcastHostAdventureState()
+{
+    if (!host_ || !flow_)
+    {
+        return;
+    }
+    const OnlineAdventureView view = flow_->View();
+    const std::vector<std::uint8_t> payload = EncodeOnlineAdventureView(view);
+    host_->SendAdventureState(view.revision, payload);
+    lastBroadcastRevision_ = view.revision;
+    hasBroadcastRevision_ = true;
 }
 
 void OnlineLobby::StopHost()
@@ -211,10 +271,15 @@ void OnlineLobby::StopHost()
         host_->Close();
         host_.reset();
     }
+    flow_.reset();
     if (hostRun_)
     {
         hostRun_.reset();
     }
+    adventureStarted_ = false;
+    lastBroadcastRevision_ = 0;
+    hasBroadcastRevision_ = false;
+    pendingGuestActions_.clear();
     runSeed_ = 0;
     nextBattleId_ = 1;
     hostName_.clear();
@@ -282,9 +347,9 @@ bool OnlineLobby::BothReady() const
            state.players[0].ready && state.players[1].ready;
 }
 
-bool OnlineLobby::StartAdventureBattle()
+bool OnlineLobby::StartAdventure()
 {
-    if (!host_ || !hostAdventure_ || !hostRun_)
+    if (!host_ || !hostAdventure_ || !hostRun_ || !flow_)
     {
         lastError_ = "尚未创建联机冒险房间";
         return false;
@@ -299,27 +364,88 @@ bool OnlineLobby::StartAdventureBattle()
         lastError_ = "需要双方都准备后才能开始冒险";
         return false;
     }
-    const protocol::BattleId battle = protocol::BattleId{nextBattleId_};
-    const std::uint64_t battleSeed =
-        (runSeed_ ^ (nextBattleId_ * 0x9E3779B97F4A7C15ull)) ^ 0xA5A5A5A5C3C3C3C3ull;
-    if (!hostAdventure_->StartRoomBattle(*host_, battle, battleSeed))
+    if (adventureStarted_)
     {
-        lastError_ = "开始冒险失败";
+        lastError_ = "冒险已经开始";
         return false;
     }
-    ++nextBattleId_;
-    if (hostClient_)
+    adventureStarted_ = true;
+    flow_->Initialize();
+    BroadcastHostAdventureState();
+    lastError_.clear();
+    return true;
+}
+
+bool OnlineLobby::StartAdventureBattle()
+{
+    return StartAdventure();
+}
+
+bool OnlineLobby::HostAdventureStarted() const
+{
+    return flow_ != nullptr && adventureStarted_;
+}
+
+OnlineAdventureView OnlineLobby::AdventureView()
+{
+    if (host_ && flow_ && adventureStarted_)
     {
-        hostClient_->Poll();
+        return flow_->View();
     }
+    return guestView_;
+}
+
+bool OnlineLobby::SubmitAdventureAction(OnlineAdventureAction action)
+{
+    if (host_ && flow_ && adventureStarted_)
+    {
+        const bool applied = flow_->Apply(cts::battle::PlayerId{1}, action);
+        ProcessHostAdventure();
+        return applied;
+    }
+    if (guest_ && guestViewValid_)
+    {
+        action.requestId = nextAdventureRequest_++;
+        const std::vector<std::uint8_t> payload = EncodeOnlineAdventureAction(action);
+        const bool sent = guest_->SendAdventureAction(action.requestId, payload);
+        if (!sent)
+        {
+            lastError_ = "发送冒险操作失败";
+        }
+        return sent;
+    }
+    lastError_ = "当前不在联机冒险中";
+    return false;
+}
+
+bool OnlineLobby::FinishAdventureBattle()
+{
+    if (!host_ || !hostAdventure_ || !flow_ || !adventureStarted_)
+    {
+        lastError_ = "尚未在联机冒险中";
+        return false;
+    }
+    const std::optional<cts::content::BattleSettlement> settlement = hostAdventure_->Finish();
+    if (!flow_->OnBattleFinished(settlement))
+    {
+        lastError_ = "战斗结算失败";
+        return false;
+    }
+    BroadcastHostAdventureState();
+    ProcessHostAdventure();
     lastError_.clear();
     return true;
 }
 
 bool OnlineLobby::HostBattleStarted() const
 {
-    return host_ && host_->ActiveBattle().has_value() && hostClient_ &&
-           hostClient_->latestSnapshot().has_value();
+    if (!host_ || !host_->ActiveBattle().has_value() || !hostClient_)
+    {
+        return false;
+    }
+    const auto snapshot = hostClient_->latestSnapshot();
+    return snapshot.has_value() && static_cast<std::uint64_t>(snapshot->stamp.battle) == static_cast<std::uint64_t>(*host_->ActiveBattle()) &&
+           !snapshot->outcome.has_value();
 }
 
 std::optional<protocol::BattleId> OnlineLobby::HostActiveBattle() const
@@ -375,6 +501,17 @@ void OnlineLobby::PollGuest()
     if (session->JoinAccepted())
     {
         guestJoinedSeen_ = true;
+    }
+    std::uint64_t revision = 0;
+    std::vector<std::uint8_t> payload;
+    while (session->TakeAdventureState(revision, payload))
+    {
+        OnlineAdventureView decoded;
+        if (DecodeOnlineAdventureView(payload, decoded))
+        {
+            guestView_ = std::move(decoded);
+            guestViewValid_ = true;
+        }
     }
     if (!session->JoinAccepted())
     {
@@ -489,6 +626,9 @@ void OnlineLobby::LeaveGuest()
         guest_.reset();
     }
     guestJoinedSeen_ = false;
+    guestView_ = OnlineAdventureView{};
+    guestViewValid_ = false;
+    nextAdventureRequest_ = 1;
 }
 
 void OnlineLobby::StopDiscovery()
@@ -540,7 +680,18 @@ GuestBattleClient* OnlineLobby::GuestClient() const
 
 bool OnlineLobby::GuestBattleStarted() const
 {
-    return guest_ && guest_->ActiveBattle().has_value() && guest_->latestSnapshot().has_value();
+    if (!guest_ || !guest_->ActiveBattle().has_value())
+    {
+        return false;
+    }
+    const auto snapshot = guest_->latestSnapshot();
+    return snapshot.has_value() && static_cast<std::uint64_t>(snapshot->stamp.battle) == static_cast<std::uint64_t>(*guest_->ActiveBattle()) &&
+           !snapshot->outcome.has_value();
+}
+
+bool OnlineLobby::GuestAdventureStarted() const
+{
+    return guestViewValid_;
 }
 
 void OnlineLobby::Poll()

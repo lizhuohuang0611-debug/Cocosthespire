@@ -1137,6 +1137,18 @@ void WritePayload(BinaryWriter& writer, const Message& message)
             writer.U16(value.code);
             writer.String(value.detail);
         }
+        else if constexpr (std::is_same_v<T, AdventureActionMessage>)
+        {
+            writer.U64(value.request);
+            writer.U32(static_cast<std::uint32_t>(value.payload.size()));
+            writer.Raw(value.payload.data(), value.payload.size());
+        }
+        else if constexpr (std::is_same_v<T, AdventureStateMessage>)
+        {
+            writer.U64(value.revision);
+            writer.U32(static_cast<std::uint32_t>(value.payload.size()));
+            writer.Raw(value.payload.data(), value.payload.size());
+        }
     }, message);
 }
 
@@ -1231,6 +1243,18 @@ void ReadProtocolErrorMessage(BinaryReader& reader, ProtocolErrorMessage& value)
     value.detail = reader.String();
 }
 
+void ReadAdventureActionMessage(BinaryReader& reader, AdventureActionMessage& value)
+{
+    value.request = reader.U64();
+    value.payload = reader.Bytes(kMaxPayloadBytes);
+}
+
+void ReadAdventureStateMessage(BinaryReader& reader, AdventureStateMessage& value)
+{
+    value.revision = reader.U64();
+    value.payload = reader.Bytes(kMaxPayloadBytes);
+}
+
 } // namespace
 
 std::vector<std::uint8_t> EncodePayload(const Message& message, std::uint16_t* typeOut)
@@ -1306,6 +1330,12 @@ DecodeStatus DecodeMessage(std::uint16_t type, const std::uint8_t* payload,
     case MessageType::ProtocolError:
         ok = ReadInto(reader, out, ReadProtocolErrorMessage);
         break;
+    case MessageType::AdventureAction:
+        ok = ReadInto(reader, out, ReadAdventureActionMessage);
+        break;
+    case MessageType::AdventureState:
+        ok = ReadInto(reader, out, ReadAdventureStateMessage);
+        break;
     default:
         return DecodeStatus::UnknownType;
     }
@@ -1379,7 +1409,7 @@ FrameStatus FrameDecoder::Next(FrameHeader* header, std::vector<std::uint8_t>* p
     const std::uint16_t type = static_cast<std::uint16_t>(frame[6]) |
                                static_cast<std::uint16_t>(static_cast<std::uint16_t>(frame[7]) << 8);
     if (type < static_cast<std::uint16_t>(MessageType::JoinRoomRequest) ||
-        type > static_cast<std::uint16_t>(MessageType::ProtocolError))
+        type > static_cast<std::uint16_t>(MessageType::AdventureState))
     {
         fatalStatus_ = FrameStatus::UnknownMessage;
         return fatalStatus_;

@@ -490,7 +490,7 @@ class OnlinePair {
     说    明：房间 Ready 与战斗 Ready 是两种状态。
    ***************************************************************************/
   battle::BattleSnapshot Start(battle::EnemyDefinitionId enemy) {
-    Require(protocol::kProtocolVersion == 5, "Review integration coverage for new wire version");
+    Require(protocol::kProtocolVersion == 6, "Review integration coverage for new wire version");
     Pump([&] { return host_->GuestJoined() && guest_->JoinAccepted(); });
     Require(guest_->SendReady(true) && host_client_->SetLocalReady(true), "Lobby ready failed");
     Pump([&] {

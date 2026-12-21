@@ -150,4 +150,17 @@ std::uint32_t BinaryReader::CollectionSize()
     return count;
 }
 
+std::vector<std::uint8_t> BinaryReader::Bytes(std::size_t maxSize)
+{
+    const std::uint32_t size = U32();
+    if (!ok_ || size > maxSize || !Require(size))
+    {
+        ok_ = false;
+        return {};
+    }
+    std::vector<std::uint8_t> result(data_ + pos_, data_ + pos_ + size);
+    pos_ += size;
+    return result;
+}
+
 } // namespace cts::protocol

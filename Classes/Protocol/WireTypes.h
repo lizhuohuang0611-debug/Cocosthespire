@@ -624,6 +624,18 @@ struct ProtocolErrorMessage
     std::string detail;
 };
 
+struct AdventureActionMessage
+{
+    std::uint64_t request = 0;
+    std::vector<std::uint8_t> payload;
+};
+
+struct AdventureStateMessage
+{
+    std::uint64_t revision = 0;
+    std::vector<std::uint8_t> payload;
+};
+
 using Message = std::variant<
     JoinRoomRequest,
     JoinRoomResponse,
@@ -638,7 +650,9 @@ using Message = std::variant<
     BattleStoppedMessage,
     PingMessage,
     PongMessage,
-    ProtocolErrorMessage>;
+    ProtocolErrorMessage,
+    AdventureActionMessage,
+    AdventureStateMessage>;
 
 } // namespace cts::protocol
 

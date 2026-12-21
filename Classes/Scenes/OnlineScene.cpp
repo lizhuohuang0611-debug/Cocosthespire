@@ -279,16 +279,16 @@ private:
             RefreshUi();
             return;
         }
-        if (!lobby_.StartAdventureBattle())
+        if (!lobby_.StartAdventure())
         {
             Toast::Show(this, lobby_.LastError());
             RefreshUi();
             return;
         }
-        EnterBattleScene();
+        EnterOnlineMapScene();
     }
 
-    void EnterBattleScene()
+    void EnterOnlineMapScene()
     {
         if (entering_)
         {
@@ -296,7 +296,7 @@ private:
         }
         entering_ = true;
         RefreshUi();
-        scheduleOnce([](float) { SceneRouter::GoToOnlineBattle(); }, 0.0f, "online_enter_battle");
+        scheduleOnce([](float) { SceneRouter::GoToOnlineMap(); }, 0.0f, "online_enter_map");
     }
 
     void OnKeyPressed(EventKeyboard::KeyCode code)
@@ -377,14 +377,14 @@ private:
         {
             return;
         }
-        if (lobby_.Hosting() && lobby_.HostBattleStarted())
+        if (lobby_.Hosting() && lobby_.HostAdventureStarted())
         {
-            EnterBattleScene();
+            EnterOnlineMapScene();
             return;
         }
-        if (lobby_.GuestBattleStarted())
+        if (lobby_.GuestAdventureStarted())
         {
-            EnterBattleScene();
+            EnterOnlineMapScene();
             return;
         }
         std::string host_text;
@@ -427,9 +427,9 @@ private:
 
     void RefreshGuestUi()
     {
-        if (lobby_.GuestBattleStarted())
+        if (lobby_.GuestAdventureStarted())
         {
-            EnterBattleScene();
+            EnterOnlineMapScene();
             return;
         }
         if (lobby_.GuestJoined())

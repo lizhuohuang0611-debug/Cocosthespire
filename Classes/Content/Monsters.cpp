@@ -70,16 +70,29 @@ EnemyPlan MonsterInfo::plan(const EnemyDecisionView& view, DecisionRandom&) cons
     case MonsterAim::All:
       result.targetPolicy = EnemyTargetPolicy::Specified;
       break;
+    case MonsterAim::Single:
     case MonsterAim::Alternate:
     case MonsterAim::Opposite:
       break;
   }
-  // 使用开战席位而非实体编号。两只配对怪物从相反席位起手，死亡后由 Fixed 取首个存活者。
+  // 使用开战席位而非实体编号。默认单体招式按设计表：首轮第 1、3 位敌人优先甲，
+  // 第 2 位优先乙，次轮相反并交替；多敌时各自独立选目标，不再全体同伤。
   for (const auto& player : view.players) {
     if (player.hp > 0) result.preferredTargets.push_back(player.id);
   }
   const bool even = view.round % 2 == 0;
-  if ((move->aim == MonsterAim::Alternate && even) || (move->aim == MonsterAim::Opposite && !even)) {
+  bool reverseTargets = false;
+  if (move->aim == MonsterAim::Single) {
+    const auto self = std::find_if(view.enemies.begin(), view.enemies.end(),
+                                   [&](const auto& enemy) { return enemy.id == view.actor; });
+    const auto position = static_cast<std::size_t>(self - view.enemies.begin());
+    reverseTargets = ((position % 2 == 0) == even);
+  } else if (move->aim == MonsterAim::Alternate) {
+    reverseTargets = even;
+  } else if (move->aim == MonsterAim::Opposite) {
+    reverseTargets = !even;
+  }
+  if (reverseTargets) {
     std::reverse(result.preferredTargets.begin(), result.preferredTargets.end());
   }
   return result;

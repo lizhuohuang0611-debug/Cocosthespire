@@ -38,6 +38,7 @@ public:
     std::string String();
     bool Skip(std::size_t size);
     std::uint32_t CollectionSize();
+    std::vector<std::uint8_t> Bytes(std::size_t maxSize);
 
 private:
     bool Require(std::size_t count);

@@ -11,7 +11,7 @@
 
 namespace cts::content {
 
-enum class MonsterAim { Self, All, Alternate, Opposite, LowestHp };
+enum class MonsterAim { Self, Single, All, Alternate, Opposite, LowestHp };
 enum class MonsterCondition { HalfHp, LastAlive, Weakened, Vulnerable, Poisoned };
 
 struct MonsterMove {

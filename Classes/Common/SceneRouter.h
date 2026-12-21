@@ -18,6 +18,7 @@ public:
     static void GoToReward();
     static void GoToResult(bool victory);
     static void GoToOnline();
+    static void GoToOnlineMap();
     static void GoToOnlineBattle();
 
 private:

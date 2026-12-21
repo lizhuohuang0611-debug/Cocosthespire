@@ -281,9 +281,37 @@ void BattleScene::BuildPlayerArea()
 
     if (online_)
     {
-        ally_label_ = theme::MakeLabel("", 16.0f, Color3B(205, 210, 225));
+        const float ally_x = 74.0f;
+        const float ally_y = 414.0f;
+        ally_body_ = Node::create();
+        ally_body_->setPosition(ally_x, ally_y);
+        addChild(ally_body_, 10);
+
+        const Color3B ally_color(62, 104, 140);
+        auto* ally_shape = DrawNode::create();
+        ally_shape->drawSolidCircle(Vec2(0, -44), 36.0f, 0, 32, Color4F(0, 0, 0, 0.22f));
+        ally_shape->drawSolidCircle(Vec2::ZERO, 44.0f, 0, 36, theme::ToColor4F(ally_color));
+        ally_shape->drawCircle(Vec2::ZERO, 44.0f, 0, 36, false,
+                               theme::ToColor4F(theme::LerpColor(ally_color, Color3B(255, 255, 255), 0.4f)));
+        ally_shape->drawSolidCircle(Vec2(-14, 11), 4.0f, 0, 12, Color4F(0.95f, 0.95f, 0.98f, 0.9f));
+        ally_shape->drawSolidCircle(Vec2(14, 11), 4.0f, 0, 12, Color4F(0.95f, 0.95f, 0.98f, 0.9f));
+        ally_body_->addChild(ally_shape);
+
+        auto* ally_name = theme::MakeLabel(online_host_ ? "队友（访客）" : "队友（房主）", 16.0f);
+        ally_name->setPosition(0, 64.0f);
+        ally_body_->addChild(ally_name);
+
+        ally_hp_ = HealthBar::Create(120.0f, true);
+        ally_hp_->setPosition(8.0f, 300.0f);
+        addChild(ally_hp_, 10);
+
+        ally_status_ = StatusRow::Create();
+        ally_status_->setPosition(8.0f, 266.0f);
+        addChild(ally_status_, 10);
+
+        ally_label_ = theme::MakeLabel("", 14.0f, Color3B(205, 210, 225));
         ally_label_->setAnchorPoint(Vec2(0, 0.5f));
-        ally_label_->setPosition(36.0f, 612.0f);
+        ally_label_->setPosition(8.0f, 238.0f);
         addChild(ally_label_, 22);
     }
 }
@@ -465,23 +493,35 @@ void BattleScene::RefreshBars()
     draw_label_->setString("抽牌堆 " + std::to_string(state.draw_pile_size));
     discard_label_->setString("弃牌堆 " + std::to_string(state.discard_pile_size));
 
-    if (ally_label_ != nullptr)
+    if (ally_body_ != nullptr && ally_hp_ != nullptr)
     {
+        ally_body_->setVisible(state.ally.present);
+        ally_hp_->setVisible(state.ally.present);
+        if (ally_status_ != nullptr)
+        {
+            ally_status_->setVisible(state.ally.present);
+        }
         if (state.ally.present)
         {
-            std::string text = "队友 生命 " + std::to_string(state.ally.hp) + "/" +
-                               std::to_string(state.ally.max_hp);
-            if (state.ally.block > 0)
+            ally_hp_->SetValue(state.ally.hp, state.ally.max_hp, true);
+            ally_hp_->SetBlock(state.ally.block);
+            if (ally_status_ != nullptr)
             {
-                text += "  格挡 " + std::to_string(state.ally.block);
+                ally_status_->SetStatuses(state.ally.statuses);
             }
+            ally_body_->setOpacity(state.ally.alive ? 255 : 130);
+            std::string text;
             if (!state.ally.alive)
             {
-                text += "  已倒下";
+                text = "已倒下";
             }
             else
             {
-                text += state.ally.ready ? "  已结束回合" : "  行动中";
+                text = state.ally.ready ? "已结束回合" : "行动中";
+            }
+            if (state.ally.block > 0)
+            {
+                text += "  格挡 " + std::to_string(state.ally.block);
             }
             ally_label_->setString(text);
         }
@@ -899,6 +939,12 @@ void BattleScene::ShakeAt(const Vec2& position)
             break;
         }
     }
+    if (target == nullptr && ally_body_ != nullptr &&
+        ally_body_->getPosition().distance(position) < 1.0f)
+    {
+        target = ally_body_;
+        origin = ally_body_->getPosition();
+    }
     if (target == nullptr && player_body_ != nullptr &&
         player_body_->getPosition().distance(position) < 1.0f)
     {
@@ -919,6 +965,10 @@ Vec2 BattleScene::PositionOf(int entity_id) const
     if (entity_id == 0)
     {
         return player_body_ != nullptr ? player_body_->getPosition() : Vec2(kPlayerX, kPlayerY);
+    }
+    if (entity_id == -1 && ally_body_ != nullptr)
+    {
+        return ally_body_->getPosition();
     }
     for (const auto& widget : enemies_)
     {
@@ -965,12 +1015,12 @@ void BattleScene::CheckBattleEnd()
     if (online_)
     {
         auto& lobby = OnlineGame::Get().lobby();
-        if (online_host_ && lobby.HostAdventureHost() != nullptr)
+        if (online_host_)
         {
-            lobby.HostAdventureHost()->Finish();
+            lobby.FinishAdventureBattle();
         }
         ShowBanner(victory ? "胜利" : "失败", victory ? theme::kGold : Color3B(200, 90, 86));
-        scheduleOnce([this](float) { LeaveOnlineToMainMenu(); }, 1.8f, "battle_end");
+        scheduleOnce([this](float) { LeaveOnlineToMap(); }, 1.8f, "battle_end");
         return;
     }
     auto& session = GameSession::Get();
@@ -1073,6 +1123,32 @@ void BattleScene::LeaveOnlineToMainMenu()
     }
     OnlineGame::Get().Reset();
     SceneRouter::GoToMainMenu();
+}
+
+void BattleScene::LeaveOnlineToMap()
+{
+    unschedule("online_battle_poll");
+    unschedule("battle_event");
+    battle_finished_ = true;
+    paused_ = false;
+    if (pause_overlay_ != nullptr)
+    {
+        pause_overlay_->setVisible(false);
+    }
+    if (choice_overlay_ != nullptr)
+    {
+        choice_overlay_->setVisible(false);
+    }
+    if (hand_ != nullptr)
+    {
+        hand_->SetInteractionEnabled(false);
+    }
+    if (end_turn_button_ != nullptr)
+    {
+        end_turn_button_->SetEnabled(false);
+    }
+    OnlineGame::Get().lobby().Poll();
+    SceneRouter::GoToOnlineMap();
 }
 
 Scene* CreateBattleScene()

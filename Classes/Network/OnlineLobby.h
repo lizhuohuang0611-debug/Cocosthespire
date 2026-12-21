@@ -17,6 +17,7 @@
 
 #include "Network/BattleCore.h"
 #include "Network/HostSession.h"
+#include "Network/OnlineAdventure.h"
 #include "Network/OnlineBattleClient.h"
 #include "Network/RoomDiscovery.h"
 #include "Protocol/WireTypes.h"
@@ -61,9 +62,14 @@ public:
     AdventureRunHost* HostAdventureHost() const;
     cts::content::AdventureRun* HostRun() const;
     bool BothReady() const;
+    bool StartAdventure();
     bool StartAdventureBattle();
+    bool HostAdventureStarted() const;
     bool HostBattleStarted() const;
     std::optional<protocol::BattleId> HostActiveBattle() const;
+    OnlineAdventureView AdventureView();
+    bool SubmitAdventureAction(OnlineAdventureAction action);
+    bool FinishAdventureBattle();
 
     // ---------- 客机 ----------
     bool StartDiscovery(const std::string& displayName,
@@ -84,6 +90,7 @@ public:
     std::optional<protocol::RoomState> GuestRoomState() const;
     GuestBattleClient* GuestClient() const;
     bool GuestBattleStarted() const;
+    bool GuestAdventureStarted() const;
 
     // ---------- 公共 ----------
     void Poll();
@@ -92,6 +99,9 @@ public:
 
 private:
     static bool ParseJoinRejected(protocol::JoinRejectReason reason, std::string& message);
+    void ProcessHostAdventure();
+    void BroadcastHostAdventureState();
+    bool StartPendingHostBattle();
 
     std::string hostName_;
     std::string hostRoomName_;
@@ -103,11 +113,19 @@ private:
     std::unique_ptr<RoomDiscoveryHost> discoveryHost_;
     std::uint64_t runSeed_ = 0;
     std::uint64_t nextBattleId_ = 1;
+    std::unique_ptr<OnlineAdventureFlow> flow_;
+    bool adventureStarted_ = false;
+    std::uint64_t lastBroadcastRevision_ = 0;
+    bool hasBroadcastRevision_ = false;
+    std::vector<std::vector<std::uint8_t>> pendingGuestActions_;
 
     std::string guestDisplayName_;
     std::unique_ptr<RoomDiscoveryClient> discoveryClient_;
     std::unique_ptr<GuestBattleClient> guest_;
     bool guestJoinedSeen_ = false;
+    OnlineAdventureView guestView_;
+    bool guestViewValid_ = false;
+    std::uint64_t nextAdventureRequest_ = 1;
 
     std::string lastError_;
 };
