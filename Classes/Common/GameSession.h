@@ -193,6 +193,10 @@ public:
         return seed_;
     }
 
+    /// 存档/读档：只在地图等非战斗、无待选奖励的安全状态使用。
+    bool SaveGame(const std::string& path) const;
+    bool LoadGame(const std::string& path);
+
 private:
     GameSession() = default;
     void RefreshCaches();

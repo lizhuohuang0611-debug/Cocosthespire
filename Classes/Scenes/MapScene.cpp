@@ -6,6 +6,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "Common/AdventureSave.h"
 #include "Common/GameSession.h"
 #include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
@@ -193,6 +194,8 @@ public:
                 ShowNextEventCardOffer(0);
             }
         }
+        // 回到地图即是一个稳定存档点：此时没有进行中的战斗或待确认奖励。
+        GameSession::Get().SaveGame(SaveFilePath());
         return true;
     }
 
@@ -1215,13 +1218,26 @@ private:
         addChild(relic_bar_, 21);
 
         auto* deck_button =
-            FlatButton::Create("查看牌组", Size(130, 44), [this]() { ToggleDeck(); });
-        deck_button->setPosition(1080.0f, 690.0f);
+            FlatButton::Create("查看牌组", Size(110, 44), [this]() { ToggleDeck(); });
+        deck_button->setPosition(1000.0f, 690.0f);
         addChild(deck_button, 21);
 
+        auto* save_button = FlatButton::Create("存档", Size(110, 44), [this]() {
+            if (GameSession::Get().SaveGame(SaveFilePath()))
+            {
+                Toast::Show(this, "已保存当前进度");
+            }
+            else
+            {
+                Toast::Show(this, "当前无法存档");
+            }
+        });
+        save_button->setPosition(1115.0f, 690.0f);
+        addChild(save_button, 21);
+
         auto* menu_button =
-            FlatButton::Create("返回菜单", Size(130, 44), []() { SceneRouter::GoToMainMenu(); });
-        menu_button->setPosition(1222.0f, 690.0f);
+            FlatButton::Create("返回菜单", Size(110, 44), []() { SceneRouter::GoToMainMenu(); });
+        menu_button->setPosition(1225.0f, 690.0f);
         addChild(menu_button, 21);
     }
 

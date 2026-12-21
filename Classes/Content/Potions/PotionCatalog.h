@@ -39,6 +39,7 @@ enum class PotionResult { Added, Replaced, Full, Blocked, Invalid };
 // 每人一份，由上层传入实际容量和禁得状态，并校验是否处于允许用药的战斗外时机。
 class PotionInventory {
  public:
+  friend struct SaveLoadAccess;
   explicit PotionInventory(CardPool character, std::size_t capacity = 3)
       : character_(character), capacity_(capacity) {}
 
