@@ -68,7 +68,7 @@ void UnifiedRegistry() {
   Check(eye && eye->id == kMindsEye && eye->family == RelicFamily::Starter &&
         eye->character == CardPool::Ronin && eye->support == RelicSupport::Battle,
         "浪人心眼未按初始遗物发布");
-  for (const auto* code : {"B02-2", "B03-1", "B03-2", "B03-3", "B05-2", "B06-3",
+  for (const auto* code : {"B02-1", "B02-2", "B03-1", "B03-2", "B03-3", "B05-2", "B06-3",
                            "BG01", "BG02", "BG04", "BG05", "BG06", "BG08", "BG18"}) {
     const auto* item = LookupRelic(code);
     Check(item && item->family == RelicFamily::Boss && item->support == RelicSupport::Battle &&

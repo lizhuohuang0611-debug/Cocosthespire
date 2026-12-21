@@ -95,6 +95,10 @@ std::vector<BattleUpdate> AdventureBattleClient::pollUpdates() {
   return result;
 }
 
+std::vector<battle::CardView> AdventureBattleClient::pileCards(battle::CardZone zone) const {
+  return run_.PileCards(player_, zone);
+}
+
 /***************************************************************************
   函数名称：finish
   功    能：把真实终局提交给局外唯一所有者。
@@ -128,6 +132,16 @@ bool AdventureBattleClient::cancel(BattleId id) {
   if (update.stopped || update.frame || !update.results.empty()) {
     AcceptUpdate(std::move(update));
   }
+  return true;
+}
+
+bool AdventureBattleClient::debugWin() {
+  if (!open_ || stopped_ || !battle_) return false;
+  auto update = run_.DebugWin(*battle_);
+  if (!update.frame || update.frame->snapshot.outcome != battle::BattleOutcome::Victory) {
+    return false;
+  }
+  AcceptUpdate(std::move(update));
   return true;
 }
 

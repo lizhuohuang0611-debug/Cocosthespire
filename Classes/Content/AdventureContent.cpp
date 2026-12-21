@@ -15,26 +15,30 @@ bool AdventureContent::RewardsComplete() const {
   });
 }
 
-BattleStartResult AdventureContent::Start(BattleId id, std::uint64_t seed, BattleEncounter encounter) {
+BattleStartResult AdventureContent::Start(BattleId id, std::uint64_t seed, BattleEncounter encounter,
+    std::optional<BattleSetup>* started) {
+  if (started) started->reset();
   const auto count = game_.players().size();
   if (std::holds_alternative<DragonEncounter>(encounter)) {
     const auto* def = DragonDefinition(count);
     if (!def) return {SetupError::InvalidEncounter, {}};
-    auto result = StartLineup(id, seed, {def->id}, std::nullopt);
+    auto result = StartLineup(id, seed, {def->id}, std::nullopt, started);
     if (result.update.frame && !result.error && !result.update.stopped) finalBattle_ = true;
     return result;
   }
   if (const auto* boss = std::get_if<StageBoss>(&encounter)) {
-    const auto* def = BossDefinition(*boss, count);
-    if (!def) return {SetupError::InvalidEncounter, {}};
-    return StartLineup(id, seed, {def->id}, *boss);
+    const auto lineup = BossLineup(*boss, count);
+    if (lineup.empty()) return {SetupError::InvalidEncounter, {}};
+    return StartLineup(id, seed, lineup, *boss, started);
   }
   const auto group = ResolveEncounter(std::get<EncounterGroup>(encounter), count);
   if (!group) return {SetupError::InvalidEncounter, {}};
-  return StartLineup(id, seed, *group, std::nullopt);
+  return StartLineup(id, seed, *group, std::nullopt, started);
 }
 
-BattleStartResult AdventureContent::StartEvent(EventRun& events, BattleId id, std::uint64_t seed) {
+BattleStartResult AdventureContent::StartEvent(EventRun& events, BattleId id, std::uint64_t seed,
+    std::optional<BattleSetup>* started) {
+  if (started) started->reset();
   const auto players = game_.players();
   if (events.Seats().size() != players.size()) return {SetupError::InvalidParticipants, {}};
   for (std::size_t i = 0; i < players.size(); ++i) {
@@ -56,7 +60,7 @@ BattleStartResult AdventureContent::StartEvent(EventRun& events, BattleId id, st
       lineup.push_back(players.size() == 2 ? monster->duo.id : monster->solo.id);
     }
   }
-  auto result = StartLineup(id, seed, lineup, std::nullopt);
+  auto result = StartLineup(id, seed, lineup, std::nullopt, started);
   if (!result.error && !result.update.stopped && result.update.frame) {
     event_ = EventBinding{id, pending.Current()->id, !fight->normal};
     events = std::move(pending);
@@ -65,7 +69,7 @@ BattleStartResult AdventureContent::StartEvent(EventRun& events, BattleId id, st
 }
 
 BattleStartResult AdventureContent::StartLineup(BattleId id, std::uint64_t seed,
-    const EnemyLineup& lineup, std::optional<StageBoss> boss) {
+    const EnemyLineup& lineup, std::optional<StageBoss> boss, std::optional<BattleSetup>* started) {
   if (active_ || event_ || !RewardsComplete()) return {SetupError::InvalidParticipants, {}};
   const auto players = game_.players();
   for (const auto& player : players) {
@@ -73,7 +77,7 @@ BattleStartResult AdventureContent::StartLineup(BattleId id, std::uint64_t seed,
     if (!hero || !hero->definition) return {SetupError::InvalidContent, {}};
     if (player.hp <= 0) return {SetupError::InvalidStats, {}};
   }
-  const auto setup = game_.beginBattle(id, seed, lineup);
+  auto setup = game_.beginBattle(id, seed, lineup);
   if (!setup) return {SetupError::InvalidParticipants, {}};
   auto result = core_.start(*setup);
   if (result.error || result.update.stopped || !result.update.frame) {
@@ -85,6 +89,7 @@ BattleStartResult AdventureContent::StartLineup(BattleId id, std::uint64_t seed,
   rewards_.clear();
   boss_ = boss;
   finalBattle_ = false;
+  if (started) *started = std::move(setup);
   return result;
 }
 

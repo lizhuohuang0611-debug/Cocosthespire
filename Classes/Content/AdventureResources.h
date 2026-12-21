@@ -52,6 +52,7 @@ struct SeatAssets {
   std::vector<PotionId> drops;  // 掉落时已锁定品种，不在领取时重抽。
   bool showingDrop = false;
   std::uint32_t potionRolls = 0;
+  int nextBattleEnergy = 0, nextBattleDraw = 0;  // 上一战的斩杀收益，入场只读，终局替换。
   bool AddRelic(battle::RelicDefinitionId id);
   bool TradeIn(battle::RelicDefinitionId id);
 };
@@ -86,6 +87,8 @@ class AdventureResources {
 
  private:
   friend class AdventureRun;
+  friend struct SaveLoadAccess;
+  AdventureResources() = default;
   using RoomKey = std::pair<int, MapNodeId>;
   using OfferKey = std::pair<battle::PlayerId, std::size_t>;
   EventPlayer* Find(battle::PlayerId player);

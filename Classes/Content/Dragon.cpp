@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 
+#include "Content/CardCatalog.h"
 #include "Content/EnemyEffects.h"
 
 namespace cts::content {
@@ -15,8 +16,19 @@ using Move = DragonMove;
 constexpr EnemyPolicyId kPolicy{901};
 constexpr int kSoloHp = 300;
 constexpr int kDuoHp = 500;  // 双人每条生命的独立试玩值，不套用普通怪的倍率。
-constexpr EnemyDefinition kSolo{EnemyDefinitionId{901}, kSoloHp, kPolicy, kSoloHp};
-constexpr EnemyDefinition kDuo{EnemyDefinitionId{902}, kDuoHp, kPolicy, kDuoHp};
+constexpr EnemyDefinition kSolo{EnemyDefinitionId{901}, kSoloHp, kPolicy, kSoloHp, BossMechanic::Dragon};
+constexpr EnemyDefinition kDuo{EnemyDefinitionId{902}, kDuoHp, kPolicy, kDuoHp, BossMechanic::Dragon};
+constexpr auto kCoin = CardId(CardPool::Special, 3);
+constexpr auto kMolten = CardId(CardPool::Special, 4);
+constexpr auto kBurn = CardId(CardPool::Special, 5);
+
+PrimitiveEffectSpec GiveCard(CardDefinitionId card, int count, CardZone zone) {
+  return {TargetBinding::IntentTargets, EnemyOperationSpec{EnemyOperation::GiveCards, count, card, {}, zone}};
+}
+
+PrimitiveEffectSpec MeltCoins() {
+  return {TargetBinding::IntentTargets, EnemyOperationSpec{EnemyOperation::TransformCards, 0, kCoin, kMolten}};
+}
 
 Move SelectMove(const EnemyDecisionView& view, const CombatantView& self) {
   // 出牌后或行动前毒伤都可能换阶段。只有实际行动会由核心消费开场标志。
@@ -50,13 +62,13 @@ class DragonPolicy final : public IEnemyPolicy {
     const auto move = SelectMove(view, *self);
     const auto id = static_cast<std::uint32_t>(move);
     switch (move) {
-      case Move::G1: return {id, EnemyTargetPolicy::Fixed, {}, {Guard(30)}};
+      case Move::G1: return AttackAll(id, view, {Guard(30), GiveCard(kCoin, 3, CardZone::Discard)});
       case Move::G2: return AttackAll(id, view, {Strike(15), Apply(kFrailStatus, 1)});
-      case Move::G3: return AttackAll(id, view, {Strike(8), Strike(8), Strike(8)});
+      case Move::G3: return AttackAll(id, view, {Strike(8), Strike(8), Strike(8), GiveCard(kCoin, 3, CardZone::Discard)});
       case Move::G4: return {id, EnemyTargetPolicy::Fixed, {}, {Guard(20), Strength(4)}};
       case Move::W1:
-        return AttackAll(id, view, {Strike(40), Apply(kWeakStatus, 99), Apply(kVulnerableStatus, 99)});
-      case Move::W2: return AttackAll(id, view, {Strike(15), Strike(15)});
+        return AttackAll(id, view, {Strike(40), MeltCoins(), Apply(kWeakStatus, 99), Apply(kVulnerableStatus, 99)});
+      case Move::W2: return AttackAll(id, view, {Strike(15), Strike(15), GiveCard(kBurn, 2, CardZone::Hand)});
       case Move::W3: return {id, EnemyTargetPolicy::Fixed, {}, {Guard(30), Strength(3)}};
     }
     return {};

@@ -53,8 +53,18 @@ constexpr auto kPoison = content::CardId(content::CardPool::Silent, 105);
 constexpr auto kGuestStrike = content::CardId(content::CardPool::Silent, 1);
 constexpr auto kSurvivor = content::CardId(content::CardPool::Silent, 4);
 constexpr auto kPrepare = content::CardId(content::CardPool::Ronin, 4);
+constexpr auto kCoin = content::CardId(content::CardPool::Special, 3);
+constexpr auto kShiv = content::CardId(content::CardPool::Special, 2);
+constexpr auto kGaze = content::CardId(content::CardPool::Special, 6);
+constexpr auto kSample = content::CardId(content::CardPool::Colorless, 48);
+constexpr auto kPlan = content::CardId(content::CardPool::Colorless, 23);
+constexpr auto kMidnight = content::CardId(content::CardPool::Ironclad, 404);
+constexpr auto kTrap = content::CardId(content::CardPool::Silent, 310);
+constexpr auto kFan = content::CardId(content::CardPool::Silent, 320);
+constexpr auto kRandomAim = content::CardId(content::CardPool::Ronin, 309);
 constexpr protocol::RoomId kRoom{501};
 constexpr std::uint64_t kSeed = 2026;
+constexpr int kFormEnergy = 20;
 
 /***************************************************************************
   函数名称：Require
@@ -266,61 +276,227 @@ void ReportStarterReadiness() {
   }
 }
 
+// 抽牌堆检索和自动出牌须留下真实库存；只从公开开场手牌找实例，不预设洗牌顺序。
+battle::BattleSnapshot StartWithCard(battle::BattleSystem& core, const battle::PlayerSetup& actor,
+                                     const battle::PlayerSetup& ally, const battle::CardForm& form) {
+  const auto id = actor.permanentDeck.front().definition;
+  for (std::uint64_t i = 1; i <= 64; ++i) {
+    const auto started = core.start({battle::BattleId{i}, kSeed + i - 1, {actor, ally}, {kEnemy}});
+    Require(!started.error && !started.update.stopped && started.update.frame,
+            "Released form cannot start via public API");
+    const auto& snap = started.update.frame->snapshot;
+    const auto player = FindPlayer(snap, kHost);
+    Require(player.hand.size() == std::min<std::size_t>(5, actor.permanentDeck.size()) &&
+                player.hand.size() + player.piles.draw == actor.permanentDeck.size() &&
+                player.energy == kFormEnergy + form.energyOnDraw && FindPlayer(snap, kGuest).energy == kFormEnergy,
+            "Opening hand, draw stock or draw-triggered energy mismatch");
+    if (form.innate) {
+      Require(player.hand.front().definition == id && player.hand.size() == 5 && player.piles.draw > 0,
+              "Innate card must be drawn first without an extra draw");
+    }
+    if (std::any_of(player.hand.begin(), player.hand.end(),
+                    [id](const auto& c) { return c.definition == id; })) return snap;
+    Require(core.abort(snap.stamp.battle, battle::BattleStopReason::RoomAborted).stopped.has_value(),
+            "Could not reset opening hand fixture");
+  }
+  throw std::runtime_error("No opening hand contained the tested card");
+}
+
+void CheckCachedReceipt(battle::BattleSystem& core, const battle::CommandEnvelope& command,
+                        const battle::CommandResult& expected) {
+  const auto before = EncodedSnapshot(core.snapshot());
+  const auto retry = core.submit(command.claimedPlayer, command);
+  Require(!retry.stopped && !retry.frame && retry.results.size() == 1 &&
+              EncodedReceipt(retry.results.front()) == EncodedReceipt(expected) &&
+              EncodedSnapshot(core.snapshot()) == before, "Retried command changed state or returned a stale receipt");
+}
+
+void CheckRejectedPlay(battle::BattleSystem& core, const battle::CommandEnvelope& command,
+                       battle::CommandError error = battle::CommandError::InvalidChoice) {
+  const auto before = EncodedSnapshot(core.snapshot());
+  const auto update = core.submit(command.claimedPlayer, command);
+  Require(!update.stopped && !update.frame && update.results.size() == 1 &&
+              CountReceipt({update}, command.claimedPlayer, command.id, battle::CommandState::Rejected) == 1 &&
+              update.results.front().error == error && EncodedSnapshot(core.snapshot()) == before,
+          "Rejection returned the wrong error or mutated public state");
+  CheckCachedReceipt(core, command, update.results.front());
+}
+
+int Status(const battle::CombatantView& combatant, battle::StatusTypeId type) {
+  const auto it = std::find_if(combatant.statuses.begin(), combatant.statuses.end(),
+                              [type](const auto& status) { return status.type == type; });
+  return it == combatant.statuses.end() ? 0 : it->stacks;
+}
+
 /***************************************************************************
   函数名称：CheckPublishedForms
   功    能：用真实注册表和 BattleSystem 公共入口逐一回归 B 已发布的形态。
   输入参数：无。
   返 回 值：无；失败抛出包含卡牌名称的异常。
-  说    明：按形态补齐实际候选牌和队友目标；从静态规格核算回能，空手触发
-            另列预期。所有已发布形态都必须收到原命令的最终回执和归堆事件。
+  说    明：按形态补齐候选、库存和队友目标；核对实付、自动出牌、归宿与重发。
+            禁打形态应收到拒绝回执，能力正常离场而不进入弃牌或消耗堆。
  ***************************************************************************/
 void CheckPublishedForms() {
-  IntegrationRegistry registry(500, 20);
+  IntegrationRegistry registry(500, kFormEnergy);
   std::size_t tested = 0;
   std::size_t failed = 0;
+  std::size_t published = 0, rejectedForms = 0;
   for (const auto& info : content::CardCatalog()) {
+    if (const auto* registered = content::BattleContent().findCard(info.id)) {
+      published += 1 + registered->upgraded.has_value();
+    }
     for (const bool upgraded : {false, true}) {
-      if (!info.CanPlayForm(upgraded)) continue;
       try {
         const auto* definition = registry.findCard(info.id);
-        Require(definition && (!upgraded || definition->upgraded), "Missing released definition");
-        const auto& form = upgraded ? *definition->upgraded : definition->base;
+        const auto* official = content::BattleContent().findCard(info.id);
+        const bool publishedForm = info.CanPlayForm(upgraded);
+        Require(publishedForm == bool(definition && (!upgraded || definition->upgraded)) &&
+                    publishedForm == bool(official && (!upgraded || official->upgraded)),
+                "Catalog and battle registries disagree about this form");
         battle::BattleSystem core(registry);
         auto actor = MakePlayer(kHost, {{info.id, upgraded}});
         auto ally = MakePlayer(kGuest, {{kDefend, false}});
+        if (!publishedForm) {
+          const auto rejected = core.start({battle::BattleId{1}, kSeed, {actor, ally}, {kEnemy}});
+          Require(rejected.error == battle::SetupError::InvalidContent && !rejected.update.frame &&
+                      !rejected.update.stopped, "Unpublished form unexpectedly started via the public API");
+          ++rejectedForms;
+          continue;
+        }
+        const auto& form = upgraded ? *definition->upgraded : definition->base;
         actor.hp = actor.maxHp = 100;
-        // 每个请求留一张真实候选；头槌需要先把候选打入弃牌堆。
-        std::vector<battle::TargetDomain> choices;
+        const auto design = upgraded ? info.upgradedCost : info.baseCost;
+        Require(design && form.unplayable == (design == content::kUnplayable) &&
+                    form.xCost == (design == content::kXCost) && form.energyCost == std::max(0, *design),
+                "Design cost and registered payment mode differ");
+        struct ChoiceExpectation {
+          battle::TargetRule rule;
+          std::optional<std::vector<battle::CardDefinitionId>> definitions;
+          std::size_t sample = 0;
+        };
+        std::vector<ChoiceExpectation> choices;
+        std::size_t autoCount = info.id == kTrap ? 2 : 0;
+        bool autoExhaust = info.id == kTrap;
+        bool randomExhaust = false;
+        if (info.id == kMidnight) ally.permanentDeck.push_back({kCoin, false});
+        std::optional<battle::CardChange> costChange;
         int gain = info.id == content::CardId(content::CardPool::Colorless, 46) ? (upgraded ? 3 : 2) : 0;
+        if (info.id == content::CardId(content::CardPool::Ronin, 113)) gain = 1;  // 见切置顶防御。
+        const auto add = [&](battle::CardDefinitionId id, std::size_t n = 1) {
+          actor.permanentDeck.insert(actor.permanentDeck.end(), n, battle::DeckEntry{id, false});
+        };
+        const bool roundReduction = form.reduction == battle::CostReduction::AttacksThisRound ||
+                                    form.reduction == battle::CostReduction::SkillsThisRound;
+        const bool teamReduction = form.reduction == battle::CostReduction::TeamExhausted;
+        Require(teamReduction == (info.id == kMidnight) && (!teamReduction || *design == 12),
+                "Midnight must quote 12 minus the team's actual exhaust history");
+        if (form.innate) add(kDefend, 9);
+        if (roundReduction) {
+          add(kStrike);
+          add(kDefend);
+        }
+        if (teamReduction) { add(kDefend); add(kCoin); }
+        if (info.id == kTrap) { add(kCoin); add(kShiv, 2); }
+        if (info.id == kGaze || info.id == kRandomAim) add(kDefend, 10);
         for (const auto& effect : form.effects) {
           const auto* primitive = std::get_if<battle::PrimitiveEffectSpec>(&effect);
           if (!primitive) continue;
           if (const auto* energy = std::get_if<battle::GainEnergySpec>(&primitive->effect)) {
             Require(primitive->targets == battle::TargetBinding::Actor, "Unexpected energy recipient");
             gain += energy->amount;
-          }
-          if (const auto* choice = std::get_if<battle::RequestChoiceSpec>(&primitive->effect)) {
-            choices.push_back(choice->rule.domain);
-            actor.permanentDeck.push_back({kDefend, false});
+          } else if (const auto* choice = std::get_if<battle::RequestChoiceSpec>(&primitive->effect)) {
+            choices.push_back({choice->rule, choice->allowedDefinitions});
+            if (choice->rule.domain == battle::TargetDomain::OwnDraw) {
+              // 首轮除被测牌外最多抽四张，故两类牌在堆内均有剩余。
+              add(kDefend, 5);
+              add(kStrike, 5);
+            } else {
+              add(kDefend);
+              if (info.id == kPlan || info.id == content::CardId(content::CardPool::Silent, 220)) add(kStrike);
+            }
+          } else if (const auto* pile = std::get_if<battle::PileOperationSpec>(&primitive->effect);
+                     pile && pile->operation == battle::PileOperation::SampleDraw) {
+            Require(info.id == kSample && pile->amount == 3, "Seek must offer up to three actual draw instances");
+            choices.push_back({{battle::TargetDomain::OwnDraw, 1, 1}, std::nullopt, 3});
+            add(kDefend, 5);
+            add(kStrike, 5);
+          } else if (const auto* automatic = std::get_if<battle::AutoPlaySpec>(&primitive->effect)) {
+            autoCount = automatic->count + (automatic->useX ? kFormEnergy : 0);
+            autoExhaust = automatic->exhaust;
+            add(kStrike, 4 + autoCount);
+          } else if (const auto* selection = std::get_if<battle::AutomaticCardSelectionSpec>(&primitive->effect)) {
+            randomExhaust = selection->mode == battle::CardSelectionMode::RandomOne &&
+                            selection->destination == battle::CardZone::Exhaust;
+            add(kStrike);
+            add(kDefend);
+          } else if (const auto* change = std::get_if<battle::ModifyCardsSpec>(&primitive->effect)) {
+            if (change->change == battle::CardChange::CostCap || change->change == battle::CardChange::CostFree) {
+              costChange = change->change;
+              add(kBash);
+              add(kStrike);
+              add(content::CardId(content::CardPool::Colorless, 54));
+              add(content::CardId(content::CardPool::Special, 5));
+            } else if (change->set == battle::CardSet::RandomDrawNoReplay) {
+              add(kStrike, 8);
+            }
           }
         }
-        const auto started = core.start({battle::BattleId{1}, kSeed, {actor, ally}, {kEnemy}});
-        Require(!started.error && !started.update.stopped && started.update.frame,
-                "Released form cannot start via public API");
-        auto snap = core.snapshot();
-        Require(FindPlayer(snap, kHost).energy == 20, "Unexpected starting energy");
-        battle::ClientSequence sequence = 1;
-        if (!choices.empty() && choices.front() == battle::TargetDomain::OwnDiscard) {
-          const auto prep = core.submit(kHost, {snap.stamp, kHost, battle::CommandId{1}, sequence++,
-              battle::PlayCardCommand{FindCard(snap, kHost, kDefend).id, {}}});
-          Require(!prep.stopped && prep.frame && CountReceipt({prep}, kHost, battle::CommandId{1}) == 1,
-                  "Failed to prepare an actual discard");
+        if (form.playCondition == battle::PlayCondition::OwnDrawEmpty) {
+          battle::BattleSystem blocked(registry);
+          auto extra = actor;
+          extra.permanentDeck.assign(6, battle::DeckEntry{info.id, upgraded});
+          const auto before = StartWithCard(blocked, extra, ally, form);
+          Require(FindPlayer(before, kHost).piles.draw == 1, "Non-empty draw fixture failed");
+          CheckRejectedPlay(blocked, {before.stamp, kHost, battle::CommandId{1}, 1,
+              battle::PlayCardCommand{FindCard(before, kHost, info.id).id, {}}});
+        }
+        auto snap = StartWithCard(core, actor, ally, form);
+        battle::ClientSequence sequence = 1, guestSequence = 1;
+        const auto prepare = [&](battle::CardDefinitionId id, battle::PlayerId owner = kHost) {
+          auto& nextSequence = owner == kHost ? sequence : guestSequence;
+          const battle::CommandId command{nextSequence};
+          const auto old = FindPlayer(snap, owner);
+          const auto instance = FindCard(snap, owner, id);
+          const bool exhaust = id == kCoin || id == kShiv;
+          std::vector<battle::EntityId> target;
+          if (id == kStrike || id == kShiv) target.push_back(snap.enemies.front().combatant.id);
+          const auto prep = core.submit(owner, {snap.stamp, owner, command, nextSequence++,
+              battle::PlayCardCommand{instance.id, target}});
+          Require(!prep.stopped && prep.frame && CountReceipt({prep}, owner, command) == 1,
+                  "Failed to prepare an actual discard/exhaust/history");
           snap = core.snapshot();
-          Require(FindPlayer(snap, kHost).energy == 19 && FindPlayer(snap, kHost).piles.discard == 1,
-                  "Discard setup cost or pile mismatch");
+          const auto player = FindPlayer(snap, owner);
+          Require(player.energy == old.energy - instance.energyCost + (id == kCoin ? 2 : 0) &&
+                      player.piles.discard == old.piles.discard + !exhaust &&
+                      player.piles.exhaust == old.piles.exhaust + exhaust,
+                  "Preparation cost or pile mismatch");
+          return instance;
+        };
+        int quote = form.xCost ? FindPlayer(snap, kHost).energy : form.energyCost;
+        if (!choices.empty() && choices.front().rule.domain == battle::TargetDomain::OwnDiscard) prepare(kDefend);
+        if (roundReduction) {
+          const bool attacks = form.reduction == battle::CostReduction::AttacksThisRound;
+          prepare(attacks ? kDefend : kStrike);
+          Require(FindCard(snap, kHost, info.id).energyCost == quote, "Wrong card class reduced the cost");
+          prepare(attacks ? kStrike : kDefend);
+          quote = std::max(0, quote - 1);
+        }
+        if (teamReduction) {
+          prepare(kDefend);
+          Require(FindCard(snap, kHost, info.id).energyCost == 12, "Normal discard reduced Midnight's cost");
+          prepare(kCoin, kGuest);
+          Require(FindCard(snap, kHost, info.id).energyCost == 11, "Ally exhaust did not reduce Midnight's cost");
+          prepare(kCoin);
+          quote = 10;
+        }
+        std::vector<battle::CardInstanceId> exhaustedShivs;
+        if (info.id == kTrap) {
+          prepare(kCoin);  // 留一张非小刀在同一消耗堆，验证不会被自动打出。
+          exhaustedShivs.push_back(prepare(kShiv).id);
+          exhaustedShivs.push_back(prepare(kShiv).id);
         }
         const auto card = FindCard(snap, kHost, info.id);
-        Require(card.upgraded == upgraded && card.energyCost == form.energyCost,
+        Require(card.upgraded == upgraded && card.energyCost >= 0 && card.energyCost == quote,
                 "Public hand form/cost mismatch");
         std::vector<battle::EntityId> targets;
         if (form.playTargets.domain == battle::TargetDomain::LivingEnemies &&
@@ -334,22 +510,88 @@ void CheckPublishedForms() {
                       form.playTargets.minCount == 0 && form.playTargets.maxCount == 0,
                   "New play target domain needs explicit integration coverage");
         }
+        if (!form.unplayable) {
+          const battle::CommandId bad{sequence};
+          const bool enemyTarget = form.playTargets.domain == battle::TargetDomain::LivingEnemies;
+          CheckRejectedPlay(core, {snap.stamp, kHost, bad, sequence++, battle::PlayCardCommand{
+              card.id, {enemyTarget ? FindPlayer(snap, kGuest).combatant.id : snap.enemies.front().combatant.id}}},
+              battle::CommandError::InvalidTarget);
+        }
         const battle::CommandId play{sequence};
-        std::vector<battle::BattleUpdate> updates;
-        updates.push_back(core.submit(kHost, {snap.stamp, kHost, play, sequence++,
-            battle::PlayCardCommand{card.id, std::move(targets)}}));
-        for (const auto domain : choices) {
+        const battle::CommandEnvelope command{snap.stamp, kHost, play, sequence++,
+            battle::PlayCardCommand{card.id, std::move(targets)}};
+        if (form.unplayable) {
+          CheckRejectedPlay(core, command);
+          ++tested;
+          continue;
+        }
+        std::vector<battle::BattleUpdate> updates{core.submit(kHost, command)};
+        std::optional<battle::ChoiceRequestId> previousRequest;
+        for (const auto& expectedChoice : choices) {
+          const auto& rule = expectedChoice.rule;
           const auto waiting = core.snapshot();
           const auto& choice = waiting.pendingChoice;
-          Require(!updates.back().stopped && updates.back().frame && choice &&
-                      CountReceipt({updates.back()}, kHost, play, battle::CommandState::WaitingForInput) == 1 &&
-                      choice->owner == kHost && choice->rule.domain == domain &&
-                      !choice->cardOptions.empty() && choice->cardOptions.front().definition == kDefend,
-                  "Missing real candidate or waiting receipt");
+          const auto& step = updates.back();
+          Require(!step.stopped && step.frame && choice && choice->request != previousRequest &&
+                      CountReceipt({step}, kHost, play, battle::CommandState::WaitingForInput) == 1 &&
+                      CountEvents<battle::ChoiceRequestedEvent>({step}) == 1 &&
+                      FindPlayer(waiting, kHost).energy == FindPlayer(snap, kHost).energy - card.energyCost &&
+                      choice->owner == kHost && choice->rule.domain == rule.domain &&
+                      choice->rule.minCount == rule.minCount && choice->rule.maxCount == rule.maxCount &&
+                      !choice->cardOptions.empty() && choice->options.size() == choice->cardOptions.size(),
+                  "Missing candidate, fresh request, waiting receipt, or single payment");
+          previousRequest = choice->request;
+          CheckCachedReceipt(core, command, step.results.back());
+          const auto source = battle::ChoiceSourceZone(rule.domain).value();
+          const auto candidates = core.pileCards(kHost, source);
+          const auto allowed = [&](const battle::CardView& value) {
+            if (info.id == content::CardId(content::CardPool::Colorless, 14) ||
+                info.id == content::CardId(content::CardPool::Colorless, 15)) {
+              return value.definition == (info.id == content::CardId(content::CardPool::Colorless, 14)
+                                               ? kDefend : kStrike);
+            }
+            if (info.id == content::CardId(content::CardPool::Silent, 220)) return value.definition == kDefend;
+            return !expectedChoice.definitions || std::find(expectedChoice.definitions->begin(),
+                expectedChoice.definitions->end(), value.definition) != expectedChoice.definitions->end();
+          };
+          std::set<battle::CardInstanceId> remaining;
+          for (const auto& candidate : candidates) if (allowed(candidate)) remaining.insert(candidate.id);
+          const auto expectedCount = expectedChoice.sample ? std::min(remaining.size(), expectedChoice.sample)
+                                                           : remaining.size();
+          Require(choice->cardOptions.size() == expectedCount, "Wrong candidate count, filter or sample size");
+          for (std::size_t i = 0; i < choice->cardOptions.size(); ++i) {
+            const auto& candidate = choice->cardOptions[i];
+            const auto actual = std::find_if(candidates.begin(), candidates.end(),
+                [&](const auto& value) { return value.id == candidate.id; });
+            Require(actual != candidates.end() && candidate.definition == actual->definition &&
+                        candidate.energyCost == actual->energyCost && candidate.upgraded == actual->upgraded &&
+                        candidate.id == std::get<battle::CardInstanceId>(choice->options[i]) &&
+                        remaining.erase(candidate.id) == 1, "Bad or duplicate candidate identity, zone, filter or cost");
+          }
+          const auto selected = choice->cardOptions.front().id;
+          const battle::CommandId wrongOwner{guestSequence};
+          CheckRejectedPlay(core, {waiting.stamp, kGuest, wrongOwner, guestSequence++,
+              battle::ChooseCardsCommand{choice->request, {selected}}});
+          const auto omitted = std::find_if(candidates.begin(), candidates.end(), [&](const auto& value) {
+            return remaining.count(value.id) || !allowed(value);
+          });
+          const battle::CommandId invalid{sequence};
+          CheckRejectedPlay(core, {waiting.stamp, kHost, invalid, sequence++,
+              battle::ChooseCardsCommand{choice->request, {omitted != candidates.end() ? omitted->id : card.id}}});
           const battle::CommandId reply{sequence};
-          updates.push_back(core.submit(kHost, {waiting.stamp, kHost, reply, sequence++,
-              battle::ChooseCardsCommand{choice->request, {choice->cardOptions.front().id}}}));
-          Require(CountReceipt({updates.back()}, kHost, reply) == 1, "Valid choice not accepted");
+          const battle::CommandEnvelope answer{waiting.stamp, kHost, reply, sequence++,
+              battle::ChooseCardsCommand{choice->request, {selected}}};
+          updates.push_back(core.submit(kHost, answer));
+          Require(!updates.back().stopped && updates.back().frame && CountReceipt({updates.back()}, kHost, reply) == 1,
+                  "Valid choice not accepted");
+          CheckCachedReceipt(core, answer, updates.back().results.front());
+          if (expectedChoice.sample) {
+            const auto resumed = FindPlayer(core.snapshot(), kHost);
+            Require(resumed.hand.size() == FindPlayer(waiting, kHost).hand.size() + 1 &&
+                        resumed.hand.back().id == selected && resumed.piles.draw + 1 == candidates.size() &&
+                        CountEvents<battle::CardDrawnEvent>(updates) == 0,
+                    "Seek did not move the selected instance alone, or incorrectly counted it as a draw");
+          }
         }
         const auto& update = updates.back();
         Require(!update.stopped && update.frame && CountReceipt({update}, kHost, play) == 1,
@@ -364,25 +606,127 @@ void CheckPublishedForms() {
                   "Starter choice cost, block or destination mismatch");
         }
         Require(after.stamp.version == snap.stamp.version + updates.size() && !after.pendingChoice &&
-                    after.phase == battle::BattlePhase::PlayerAction &&
-                    player.energy == FindPlayer(snap, kHost).energy - form.energyCost + gain &&
-                    FindPlayer(after, kGuest).energy == 20 &&
+                    after.phase == battle::BattlePhase::PlayerAction && !after.outcome &&
+                    player.energy == FindPlayer(snap, kHost).energy - card.energyCost + gain &&
+                    FindPlayer(after, kGuest).energy == FindPlayer(snap, kGuest).energy &&
                     CountEvents<battle::EnergyGainedEvent>(updates) == (gain ? 1u : 0u) &&
                     CountEvents<battle::ChoiceRequestedEvent>(updates) == choices.size() &&
-                    CountEvents<battle::CardPlayedEvent>(updates) == 1 &&
+                    CountEvents<battle::CardPlayedEvent>(updates) == 1 + autoCount &&
                     std::none_of(player.hand.begin(), player.hand.end(),
                                  [&](const auto& value) { return value.id == card.id; }),
                 "Public post-play state or event mismatch");
-        bool moved = false;
-        for (const auto& event : update.frame->events) {
-          if (const auto* move = std::get_if<battle::CardMovedEvent>(&event.data)) {
-            if (move->card.id == card.id && move->from == battle::CardZone::Resolving &&
-                move->to == (form.exhaustOnPlay ? battle::CardZone::Exhaust : battle::CardZone::Discard)) {
-              moved = true;
+        const bool power = info.kind == content::CardKind::Power;
+        const auto destination = form.exhaustOnPlay ? battle::CardZone::Exhaust : battle::CardZone::Discard;
+        std::set<battle::CardInstanceId> played;
+        std::vector<battle::CardInstanceId> children;
+        unsigned moves = 0;
+        for (const auto& step : updates) {
+          for (const auto& event : step.frame->events) {
+            if (const auto* use = std::get_if<battle::CardPlayedEvent>(&event.data)) {
+              const bool parent = use->card.id == card.id;
+              Require(use->player == kHost && played.insert(use->card.id).second &&
+                          use->card.definition == (parent ? info.id : info.id == kTrap ? kShiv : kStrike) &&
+                          use->card.upgraded == ((parent || info.id == kTrap) && upgraded) &&
+                          use->card.energyCost == (parent ? card.energyCost : 0),
+                      "Bad real-play identity or payment event");
+              if (!parent) children.push_back(use->card.id);
+            } else if (const auto* move = std::get_if<battle::CardMovedEvent>(&event.data)) {
+              if (move->card.id != card.id) continue;
+              Require(move->player == kHost && move->from == battle::CardZone::Resolving &&
+                          move->to == destination && &step == &updates.back(), "Wrong final card move");
+              ++moves;
+            } else if (const auto* energy = std::get_if<battle::EnergyGainedEvent>(&event.data)) {
+              Require(energy->player == kHost && energy->amount == gain, "Unexpected energy gain event");
             }
           }
         }
-        Require(moved, "Actual card final move event missing");
+        Require(played.erase(card.id) == 1 && moves == (power ? 0u : 1u),
+                "Missing parent play or incorrect power/discard/exhaust event");
+        for (auto zone : {battle::CardZone::Draw, battle::CardZone::Discard, battle::CardZone::Exhaust}) {
+          const auto pile = core.pileCards(kHost, zone);
+          Require(std::count_if(pile.begin(), pile.end(), [&](const auto& c) { return c.id == card.id; }) ==
+                      (!power && zone == destination), "Wrong parent card destination");
+          if (zone == (autoExhaust ? battle::CardZone::Exhaust : battle::CardZone::Discard)) {
+            for (const auto& child : pile) played.erase(child.id);
+          }
+        }
+        Require(played.empty(), "Auto-played card missing from its destination");
+        if (info.id == kTrap) {
+          const auto exhaust = core.pileCards(kHost, battle::CardZone::Exhaust);
+          Require(children == exhaustedShivs && exhaust.size() == 3 &&
+                      after.enemies.front().combatant.hp == snap.enemies.front().combatant.hp - 2 * (upgraded ? 6 : 4) &&
+                      CountEvents<battle::CardDrawnEvent>(updates) == 0,
+                  "Blade Trap must auto-play only the two initial exhausted Shivs once on its target");
+        } else if (autoCount) {
+          Require(player.piles.draw == 0 && CountEvents<battle::CardDrawnEvent>(updates) == 0 &&
+                      after.enemies.front().combatant.hp == 500 - 6 * static_cast<int>(autoCount),
+                  "Automatic strikes should resolve for free, not count as draws");
+        }
+        if (teamReduction) {
+          Require(after.enemies.front().combatant.hp == 500 - (upgraded ? 72 : 60),
+                  "Midnight's damage should not depend on its discounted payment");
+        }
+        if (randomExhaust) {
+          const auto pile = core.pileCards(kHost, battle::CardZone::Exhaust);
+          Require(player.hand.size() == 1 && pile.size() == 1 && pile.front().id != player.hand.front().id &&
+                      ((pile.front().definition == kStrike && player.hand.front().definition == kDefend) ||
+                       (pile.front().definition == kDefend && player.hand.front().definition == kStrike)),
+                  "Random exhaust must remove exactly one eligible card without requesting input");
+        }
+        if (costChange) {
+          const auto bash = FindCard(after, kHost, kBash).energyCost;
+          const auto strike = FindCard(after, kHost, kStrike).energyCost;
+          Require(FindCard(after, kHost, content::CardId(content::CardPool::Colorless, 54)).energyCost == player.energy &&
+                      FindCard(after, kHost, content::CardId(content::CardPool::Special, 5)).energyCost == 0,
+                  "A fixed-cost modifier leaked into X or unplayable quotes");
+          if (*costChange == battle::CardChange::CostCap) {
+            Require(bash == 1 && strike == 1, "Cost cap should only lower a cost above one");
+          } else if (info.id == content::CardId(content::CardPool::Colorless, 25)) {
+            Require((bash == 0 && strike == 1) || (bash == 2 && strike == 0),
+                    "Madness should make exactly one positive fixed-cost card free");
+          } else {
+            Require(bash == 0 && strike == 0, "Not all eligible cards became free");
+          }
+        }
+        CheckCachedReceipt(core, command, update.results.back());
+        if (info.id == kFan) {
+          Require(Status(player.combatant, battle::kFanStatus) == 1 &&
+                      !Status(FindPlayer(after, kGuest).combatant, battle::kFanStatus) &&
+                      player.hand.size() == (upgraded ? 5u : 4u) &&
+                      std::all_of(player.hand.begin(), player.hand.end(), [](const auto& knife) {
+                        return knife.definition == kShiv && !knife.upgraded && knife.energyCost == 0;
+                      }), "Fan of Knives must generate only ordinary Shivs for its owner");
+          const battle::CommandId child{sequence};
+          const auto hit = core.submit(kHost, {after.stamp, kHost, child, sequence++,
+              battle::PlayCardCommand{player.hand.front().id, {}}});
+          Require(hit.frame && !hit.stopped && CountReceipt({hit}, kHost, child) == 1 &&
+                      CountEvents<battle::DamageAppliedEvent>({hit}) == 1 &&
+                      hit.frame->snapshot.enemies.front().combatant.hp == 496 &&
+                      FindPlayer(hit.frame->snapshot, kHost).piles.exhaust == 1,
+                  "Fan of Knives must make the selected Shiv playable without a target");
+        }
+        if (info.id == kGaze || info.id == kRandomAim) {
+          const bool gaze = info.id == kGaze;
+          const auto status = gaze ? battle::kPetrifyStatus : battle::kRandomAimStatus;
+          Require(Status(player.combatant, status) == 1 && !Status(FindPlayer(after, kGuest).combatant, status) &&
+                      (!gaze || (player.hand.size() == 7 && CountEvents<battle::CardDrawnEvent>(updates) == 3 &&
+                                 player.piles.exhaust == 1)), "Gaze or Random Aim applied to the wrong seat or missed its effect");
+          const battle::CommandId end{sequence}, allyEnd{guestSequence};
+          const auto ready = core.submit(kHost, {after.stamp, kHost, end, sequence++, battle::EndTurnCommand{}});
+          Require(ready.frame && !ready.stopped && CountReceipt({ready}, kHost, end) == 1 &&
+                      ready.frame->snapshot.stamp.round == 1, "First Ready must not start the next round");
+          const auto next = core.submit(kGuest, {ready.frame->snapshot.stamp, kGuest, allyEnd, guestSequence++,
+                                                battle::EndTurnCommand{}});
+          Require(next.frame && !next.stopped && CountReceipt({next}, kGuest, allyEnd) == 1,
+                  "Round with active Gaze or Random Aim must advance");
+          const auto& round = next.frame->snapshot;
+          const auto newPlayer = FindPlayer(round, kHost);
+          const auto teammate = FindPlayer(round, kGuest);
+          Require(round.stamp.round == 2 && newPlayer.hand.size() == (gaze ? 4u : 5u) && teammate.hand.size() == 1 &&
+                      newPlayer.energy == kFormEnergy + !gaze && teammate.energy == kFormEnergy &&
+                      Status(newPlayer.combatant, status) == 1,
+                  "Gaze and Random Aim must affect only their owner's next turn");
+        }
         ++tested;
       } catch (const std::exception& e) {
         ++failed;
@@ -392,7 +736,8 @@ void CheckPublishedForms() {
     }
   }
   std::cout << "[PUBLIC FORMS] " << tested << " passed / " << failed << " failed\n";
-  Require(tested > 0 && failed == 0, "Released public card form regression failed");
+  Require(tested == 576 && tested == published && tested + rejectedForms == content::CardCatalog().size() * 2 &&
+              failed == 0, "Public card form regression: released or rejected form coverage is incomplete");
   std::cout << "[PASS] Released real B forms through public BattleSystem\n";
 }
 
@@ -886,6 +1231,109 @@ void CheckOnlineHistory() {
   std::cout << "[PASS] TCP v5: per-seat draw, HP loss and exhaust histories, guest replay\n";
 }
 
+// 用正式卡牌验证 v5 双端的动态报价、禁打、重放和自动子牌选择；不预设手牌顺序。
+void CheckOnlineCardChains() {
+  using State = battle::CommandState;
+  constexpr auto power = content::CardId(content::CardPool::Ironclad, 230);
+  constexpr auto twice = content::CardId(content::CardPool::Ironclad, 314);
+  constexpr auto sweep = content::CardId(content::CardPool::Ironclad, 214);
+  constexpr auto rhythm = content::CardId(content::CardPool::Ronin, 222);
+  constexpr auto dream = content::CardId(content::CardPool::Ronin, 209);
+  auto host = std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kRoninCharacter));
+  auto guest = std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kIroncladCharacter));
+  host.permanentDeck = {{kPrepare}, {kPrepare}, {dream, true}, {kDefend}, {kStrike}};
+  guest.permanentDeck = {{power}, {twice}, {sweep, true}, {rhythm}};
+  OnlinePair pair(content::BattleContent(), {host, guest});
+  const auto start = pair.Start(content::DragonDefinition(2)->id);
+  const auto hp = start.enemies.front().combatant.hp;
+  Require(FindPlayer(start, kGuest).energy == 4 && FindCard(start, kGuest, sweep).energyCost == 4,
+          "Drawing Rhythm did not update the guest X quote");
+  pair.Submit(kGuest, battle::PlayCardCommand{FindCard(start, kGuest, rhythm).id, {}}, State::Rejected, true);
+  const auto installed = pair.Play(kGuest, power, false);
+  const auto& piles = FindPlayer(installed, kGuest).piles;
+  Require(!piles.exhaust && !piles.discard && FindCard(installed, kGuest, sweep).energyCost == 3,
+          "Power entered normal circulation or left a stale X quote");
+  const auto ready = pair.Play(kGuest, twice, false);
+  const auto x = FindCard(ready, kGuest, sweep);
+  Require(x.energyCost == 2, "TCP X cost did not track remaining energy");
+  pair.Submit(kGuest, battle::PlayCardCommand{x.id, {}}, State::Resolved, true);
+  const auto replay = pair.Snapshot();
+  Require(!FindPlayer(replay, kGuest).energy && FindPlayer(replay, kGuest).piles.discard == 2 &&
+              replay.enemies.front().combatant.hp == hp - 40 &&
+              pair.CountHostEvents<battle::CardPlayedEvent>() == 2 &&
+              pair.CountHostEvents<battle::DamageAppliedEvent>() == 4,
+          "Guest retransmission repeated payment, damage or disposal");
+
+  const auto top = [&](battle::CardDefinitionId parent, battle::CardDefinitionId selected) {
+    const auto play = pair.Submit(kHost, battle::PlayCardCommand{FindCard(pair.Snapshot(), kHost, parent).id, {}},
+                                  State::WaitingForInput);
+    const auto wait = pair.Snapshot();
+    Require(wait.pendingChoice && wait.pendingChoice->owner == kHost &&
+                wait.pendingChoice->rule.domain == battle::TargetDomain::OwnHand &&
+                play.pendingChoice == wait.pendingChoice->request, "Missing owner choice during autoplay");
+    battle::ChooseCardsCommand answer{wait.pendingChoice->request, {FindCard(wait, kHost, selected).id}};
+    pair.Submit(kGuest, answer, State::Rejected);
+    pair.Submit(kHost, answer, State::Resolved);
+    const auto resolved = pair.Receipt(kHost, play.key.id);
+    Require(resolved.state == State::Resolved && !resolved.pendingChoice, "Stale parent receipt");
+    pair.ReplayHost(resolved);
+  };
+  top(kPrepare, kPrepare);
+  top(dream, kStrike);
+  const auto end = pair.Snapshot();
+  const auto actor = FindPlayer(end, kHost);
+  Require(!end.pendingChoice && actor.energy == 1 && actor.combatant.block == 14 &&
+              actor.piles.discard == 2 && actor.piles.exhaust == 2 && actor.hand.size() == 1 &&
+              end.enemies.front().combatant.hp == hp - 46 && FindPlayer(end, kGuest).hand.size() == 1,
+          "Autoplay did not resume from the newly selected top card or leaked guest strength");
+  std::cout << "[PASS] TCP v5: unplayable, power, X replay, nested autoplay choice and retransmission\n";
+}
+
+// 样本里含同定义的不同实例。双方同步同一组候选，访客不能代选，房主重发不再抽样。
+void CheckOnlineDrawSample() {
+  using State = battle::CommandState;
+  IntegrationRegistry registry(500);
+  OnlinePair pair(registry, {MakePlayer(kHost, std::vector<battle::DeckEntry>(10, {kSample, true})),
+                             MakePlayer(kGuest, {{kDefend, false}})});
+  const auto initial = pair.Start(kEnemy);
+  const auto card = FindCard(initial, kHost, kSample);
+  const auto play = pair.Submit(kHost, battle::PlayCardCommand{card.id, {initial.enemies.front().combatant.id}},
+                                State::WaitingForInput);
+  const auto waiting = pair.Snapshot();
+  const auto& sample = waiting.pendingChoice;
+  Require(sample && sample->request == play.pendingChoice && sample->owner == kHost &&
+              sample->rule.domain == battle::TargetDomain::OwnDraw && sample->rule.minCount == 1 &&
+              sample->rule.maxCount == 1 && sample->cardOptions.size() == 3 && sample->options.size() == 3 &&
+              FindPlayer(waiting, kHost).energy == 2 && FindPlayer(waiting, kHost).piles.draw == 5 &&
+              waiting.enemies.front().combatant.hp == 488 && pair.CountHostEvents<battle::DamageAppliedEvent>() == 1,
+          "TCP Seek must pay and attack exactly once before offering a three-instance Draw sample");
+  std::set<battle::CardInstanceId> ids;
+  const auto hand = FindPlayer(initial, kHost).hand;
+  for (std::size_t i = 0; i < sample->cardOptions.size(); ++i) {
+    const auto& option = sample->cardOptions[i];
+    Require(option.definition == kSample && option.upgraded && option.energyCost == 1 &&
+                option.id == std::get<battle::CardInstanceId>(sample->options[i]) && ids.insert(option.id).second &&
+                std::none_of(hand.begin(), hand.end(), [&](const auto& c) { return c.id == option.id; }),
+            "Wrong card view or duplicate instance in TCP draw sample");
+  }
+  pair.ReplayHost(play);
+  const auto selected = sample->cardOptions.back().id;
+  const battle::ChooseCardsCommand answer{sample->request, {selected}};
+  pair.Submit(kGuest, answer, State::Rejected, true);
+  pair.Submit(kHost, battle::ChooseCardsCommand{sample->request, {card.id}}, State::Rejected);
+  pair.Submit(kHost, answer, State::Resolved);
+  const auto resolved = pair.Receipt(kHost, play.key.id);
+  const auto done = pair.Snapshot();
+  const auto player = FindPlayer(done, kHost);
+  Require(resolved.state == State::Resolved && resolved.order == play.order && !resolved.pendingChoice &&
+              !done.pendingChoice && player.energy == 2 && player.hand.size() == 5 && player.hand.back().id == selected &&
+              player.piles.draw == 4 && player.piles.discard == 1 && done.enemies.front().combatant.hp == 488 &&
+              pair.CountHostEvents<battle::CardMovedEvent>() == 2 && !pair.CountHostEvents<battle::CardDrawnEvent>() &&
+              !pair.CountHostEvents<battle::DamageAppliedEvent>(), "TCP Seek resumed with the wrong moves or duplicated effects");
+  pair.ReplayHost(resolved);
+  std::cout << "[PASS] TCP v5: real draw sample, ownership, choice validation and cached retransmission\n";
+}
+
 /***************************************************************************
   函数名称：CheckOnlineDragon
   功    能：以正式卡牌在同场打穿双人巨龙两条生命；转阶段的访客命令重发一次。
@@ -896,10 +1344,13 @@ void CheckOnlineDragon() {
   constexpr auto trip = content::CardId(content::CardPool::Colorless, 28);
   constexpr auto fist = content::CardId(content::CardPool::Ironclad, 107);
   constexpr auto bully = content::CardId(content::CardPool::Ironclad, 203);
+  constexpr auto burn = content::CardId(content::CardPool::Special, 5);
   const auto* dragon = content::DragonDefinition(2);
   Require(dragon && dragon->maxHp == 500 && dragon->secondPhaseHp == 500, "Wrong duo dragon definition");
   auto hunter = std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kSilentCharacter));
   auto warrior = std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kIroncladCharacter));
+  hunter.hp = hunter.maxHp = 90;
+  warrior.hp = warrior.maxHp = 100;
   hunter.permanentDeck.assign(7, {trip, false});
   warrior.permanentDeck = {{fist, true}, {fist, true}, {fist, true}, {bully, true}, {bully, true}};
   OnlinePair pair(content::BattleContent(), {hunter, warrior});
@@ -935,12 +1386,24 @@ void CheckOnlineDragon() {
   const auto next = pair.Send(kGuest, battle::EndTurnCommand{});
   Require(next.stamp.round == 2 && next.enemies.front().intent &&
               next.enemies.front().intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W2) &&
-              FindPlayer(next, kHost).combatant.hp == 30 && FindPlayer(next, kGuest).combatant.hp == 40 &&
+              FindPlayer(next, kHost).combatant.hp == 50 && FindPlayer(next, kGuest).combatant.hp == 60 &&
               pair.CountHostEvents<battle::DamageAppliedEvent>() == 2,
           "W1 did not hit each seat once before advancing to W2");
-  // 一轮后剩 111 易伤，战士已虚弱；两张欺凌+ 各打 379，第一张不应致死。
+  pair.Send(kHost, battle::EndTurnCommand{});
+  const auto afterW2 = pair.Send(kGuest, battle::EndTurnCommand{});
+  Require(afterW2.stamp.round == 3 && afterW2.enemies.front().intent &&
+              afterW2.enemies.front().intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W3) &&
+              FindPlayer(afterW2, kHost).combatant.hp == 6 && FindPlayer(afterW2, kGuest).combatant.hp == 16 &&
+              pair.CountHostEvents<battle::DamageAppliedEvent>() == 4,
+          "W2 did not deliver two hits to each seat before W3");
+  for (const auto player : {kHost, kGuest}) {
+    const auto hand = FindPlayer(afterW2, player).hand;
+    Require(std::count_if(hand.begin(), hand.end(), [&](const auto& card) { return card.definition == burn; }) == 2,
+            "W2 burns missing from a seat's TCP hand snapshot");
+  }
+  // 两轮后剩 110 易伤，战士已虚弱；两张欺凌+ 各打 375，第一张不应致死。
   const auto hit = pair.Play(kGuest, bully, true);
-  Require(!hit.outcome && hit.enemies.front().combatant.hp == 121, "Wrong phase-two damage");
+  Require(!hit.outcome && hit.enemies.front().combatant.hp == 125, "Wrong phase-two damage");
   const auto end = pair.Play(kGuest, bully, true);
   Require(end.outcome == battle::BattleOutcome::Victory && end.enemies.front().phase == 2 &&
               end.enemies.front().combatant.id == first.combatant.id && end.enemies.front().combatant.hp == 0 &&
@@ -974,6 +1437,10 @@ int main() {
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP starters: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineHistory(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP history: " << e.what() << '\n'; ok = false; }
+  try { CheckOnlineCardChains(); }
+  catch (const std::exception& e) { std::cerr << "[FAIL] TCP card chains: " << e.what() << '\n'; ok = false; }
+  try { CheckOnlineDrawSample(); }
+  catch (const std::exception& e) { std::cerr << "[FAIL] TCP draw sample: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineDragon(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP dragon: " << e.what() << '\n'; ok = false; }
   return ok ? 0 : 1;

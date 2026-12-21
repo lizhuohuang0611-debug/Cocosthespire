@@ -47,6 +47,8 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/BattleLifecycle.cpp
     ../Battle/Systems/PlayCardSystem.h
     ../Battle/Systems/PlayCardSystem.cpp
+    ../Battle/Systems/PotionSystem.h
+    ../Battle/Systems/PotionSystem.cpp
     ../Battle/Actions/PlayCardAction.h
     ../Battle/Actions/PlayCardAction.cpp
 )
@@ -102,6 +104,8 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/ContentAssembly.cpp
     ../Battle/Systems/EnemyPlanning.h
     ../Battle/Systems/EnemyPlanning.cpp
+    ../Battle/Systems/BossMechanics.h
+    ../Battle/Systems/BossMechanics.cpp
 )
 
 # CTS_P48B_CORE：运行时内容规则。
@@ -145,4 +149,15 @@ target_sources(cts_core PRIVATE
     ../Battle/Actions/ResourceActions.cpp
     ../Battle/Actions/GroupEffectAction.h
     ../Battle/Actions/GroupEffectAction.cpp
+)
+
+# P8.2 G：战斗内造牌、复制与变化。
+target_sources(cts_core PRIVATE
+    ../Battle/Systems/CardMutationSystem.h
+    ../Battle/Systems/CardMutationSystem.cpp
+    ../Battle/Systems/CardCostSystem.h ../Battle/Systems/CardCostSystem.cpp
+    ../Battle/Systems/CardTriggers.h ../Battle/Systems/CardTriggers.cpp
+    ../Battle/Systems/AdvancedAttack.h ../Battle/Systems/AdvancedAttack.cpp
+    ../Battle/Systems/AutoPlaySystem.h ../Battle/Systems/AutoPlaySystem.cpp
+    ../Battle/Systems/PileOperations.h ../Battle/Systems/PileOperations.cpp
 )

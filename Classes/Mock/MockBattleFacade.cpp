@@ -528,6 +528,7 @@ const BattleViewState& MockBattleFacade::GetState() const
         data.type = card.type;
         data.rarity = card.rarity;
         data.target = card.target;
+        data.faction = card.faction;
         data.upgraded = card.upgraded;
         data.playable = phase_ == TurnPhase::kPlayerTurn && energy_ >= card.cost && !battle_over_;
         view_.hand.push_back(data);

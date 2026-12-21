@@ -63,13 +63,23 @@ struct ChooseCardsCommand {
 };
 
 /***************************************************************************
+  类型名称：UsePotionCommand
+  功    能：请求在战斗中使用一瓶已持有的药水。
+  说    明：只携带药水定义身份与目标；库存校验由冒险层负责。
+ ***************************************************************************/
+struct UsePotionCommand {
+  PotionDefinitionId potion{};
+  std::vector<EntityId> targets;
+};
+
+/***************************************************************************
   类型名称：BattleCommand
   功    能：统一命令载荷
   说    明：公共值类型；不持有内部状态引用。
  ***************************************************************************/
 using BattleCommand = std::variant<
   PlayCardCommand, EndTurnCommand, CancelEndTurnCommand,
-  ChooseTargetCommand, ChooseCardsCommand
+  ChooseTargetCommand, ChooseCardsCommand, UsePotionCommand
 >;
 
 /***************************************************************************

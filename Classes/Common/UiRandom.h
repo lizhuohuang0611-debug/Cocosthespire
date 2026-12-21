@@ -5,6 +5,8 @@
 
 #include <cstdint>
 #include <random>
+#include <sstream>
+#include <string>
 
 #include "Common/BattleApi.h"
 
@@ -23,6 +25,21 @@ public:
         }
         std::uniform_int_distribution<std::uint32_t> distribution(0, count - 1);
         return distribution(engine_);
+    }
+
+    /// 存档用：保存/恢复随机引擎的完整状态，读档后奖励品质序列保持一致。
+    std::string SaveState() const
+    {
+        std::ostringstream stream;
+        stream << engine_;
+        return stream.str();
+    }
+
+    bool LoadState(const std::string& state)
+    {
+        std::istringstream stream(state);
+        stream >> engine_;
+        return !stream.fail();
     }
 
 private:

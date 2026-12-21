@@ -1,12 +1,16 @@
 #include "Common/Constants.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
 #include "Common/GameSession.h"
+#include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
 #include "Common/UiRandom.h"
 #include "Content/Characters.h"
@@ -23,21 +27,15 @@ namespace {
 
 constexpr float kPanelWidth = 380.0f;
 constexpr float kPanelHeight = 460.0f;
-constexpr unsigned kRunSeed = 20261206u;
 
-CardViewData ToCardViewData(const CardData& card)
+unsigned MakeRunSeed()
 {
-    CardViewData data;
-    data.name = card.name;
-    data.description = card.description;
-    data.cost = card.cost;
-    data.type = card.type;
-    data.rarity = card.rarity;
-    data.target = card.target;
-    data.upgraded = card.upgraded;
-    data.damage = card.damage;
-    data.playable = true;
-    return data;
+    std::random_device device;
+    const std::uint64_t now = static_cast<std::uint64_t>(
+        std::chrono::high_resolution_clock::now().time_since_epoch().count());
+    const std::uint64_t mixed = now ^ (static_cast<std::uint64_t>(device()) << 32) ^
+                                (static_cast<std::uint64_t>(device()) << 1);
+    return static_cast<unsigned>(mixed);
 }
 
 std::string BuildDeckSummary(const std::vector<CardData>& deck)
@@ -45,10 +43,11 @@ std::string BuildDeckSummary(const std::vector<CardData>& deck)
     std::vector<std::pair<std::string, int>> counts;
     for (const auto& card : deck)
     {
+        const std::string name = card.name + (card.upgraded ? "+" : "");
         bool found = false;
         for (auto& entry : counts)
         {
-            if (entry.first == card.name)
+            if (entry.first == name)
             {
                 ++entry.second;
                 found = true;
@@ -57,7 +56,7 @@ std::string BuildDeckSummary(const std::vector<CardData>& deck)
         }
         if (!found)
         {
-            counts.emplace_back(card.name, 1);
+            counts.emplace_back(name, 1);
         }
     }
     std::string summary = "初始牌组（" + std::to_string(deck.size()) + " 张）\n";
@@ -133,17 +132,23 @@ private:
         addChild(hp);
 
         auto* relic = theme::MakeLabel("初始遗物：" + data.starting_relic, 14.0f, theme::kGold);
-        relic->setPosition(0, -40);
+        relic->setPosition(0, -38);
         addChild(relic);
 
-        auto* mechanic =
-            theme::MakeWrappedLabel(data.mechanic, 13.0f, 310.0f, Color3B(178, 184, 200));
-        mechanic->setPosition(0, -60);
+        const std::string relic_text = RelicDescription(data.starting_relic);
+        auto* relic_desc = theme::MakeWrappedLabel(
+            relic_text.empty() ? "（暂无说明）" : relic_text, 12.0f, 310.0f, theme::kTextDim);
+        relic_desc->setPosition(0, -54);
+        addChild(relic_desc);
+
+        auto* mechanic = theme::MakeWrappedLabel(
+            "角色特色：" + data.mechanic, 13.0f, 310.0f, Color3B(178, 184, 200));
+        mechanic->setPosition(0, -96);
         addChild(mechanic);
 
         auto* deck = theme::MakeWrappedLabel(BuildDeckSummary(data.starting_deck), 13.0f, 310.0f,
                                              theme::kTextDim);
-        deck->setPosition(0, -140);
+        deck->setPosition(0, -148);
         addChild(deck);
 
         auto* listener = EventListenerTouchOneByOne::create();
@@ -243,6 +248,72 @@ public:
         start_button_->SetOnDisabledClick([this]() { Toast::Show(this, "请先选择一名角色"); });
         start_button_->setPosition(kDesignWidth * 0.5f, 78.0f);
         addChild(start_button_);
+
+        // 本局种子：默认随机，可重掷或手动输入；开始冒险与先古抽取都使用这里显示的种子。
+        run_seed_ = MakeRunSeed();
+        seed_box_ = DrawNode::create();
+        addChild(seed_box_, 20);
+        seed_label_ = theme::MakeLabel("", 15.0f, theme::kGold);
+        seed_label_->setAnchorPoint(Vec2(0, 0.5f));
+        seed_label_->setPosition(54.0f, 72.0f);
+        addChild(seed_label_, 21);
+
+        auto* seed_touch = EventListenerTouchOneByOne::create();
+        seed_touch->setSwallowTouches(true);
+        seed_touch->onTouchBegan = [this](Touch* touch, Event*) {
+            if (ancient_modal_ != nullptr)
+            {
+                return false;
+            }
+            return Rect(40.0f, 56.0f, 380.0f, 32.0f).containsPoint(touch->getLocation());
+        };
+        seed_touch->onTouchEnded = [this](Touch*, Event*) {
+            if (ancient_modal_ != nullptr)
+            {
+                return;
+            }
+            seed_input_active_ = true;
+            seed_input_text_.clear();
+            RefreshSeedLabel();
+        };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(seed_touch, seed_box_);
+
+        auto* reroll = FlatButton::Create("随机种子", Size(130, 40), [this]() {
+            if (ancient_modal_ != nullptr)
+            {
+                return;
+            }
+            seed_input_active_ = false;
+            seed_input_text_.clear();
+            run_seed_ = MakeRunSeed();
+            RefreshSeedLabel();
+        });
+        reroll->setPosition(240.0f, 36.0f);
+        addChild(reroll);
+
+        seed_input_button_ = FlatButton::Create("输入种子", Size(130, 40), [this]() {
+            if (ancient_modal_ != nullptr)
+            {
+                return;
+            }
+            if (seed_input_active_)
+            {
+                ConfirmSeedInput();
+                return;
+            }
+            seed_input_active_ = true;
+            seed_input_text_.clear();
+            RefreshSeedLabel();
+        });
+        seed_input_button_->setPosition(370.0f, 36.0f);
+        addChild(seed_input_button_);
+
+        auto* keyboard = EventListenerKeyboard::create();
+        keyboard->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
+            OnSeedKeyPressed(code);
+        };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(keyboard, this);
+        RefreshSeedLabel();
         return true;
     }
 
@@ -263,8 +334,16 @@ private:
         {
             return;
         }
+        if (seed_input_active_)
+        {
+            ConfirmSeedInput();
+            if (seed_input_active_)
+            {
+                return;
+            }
+        }
         selected_character_ = panels_[selected_]->data();
-        random_ = std::make_unique<UiRandom>(kRunSeed);
+        random_ = std::make_unique<UiRandom>(run_seed_);
         const auto* hero = cts::content::FindCharacterInfo(
             static_cast<cts::battle::CharacterDefinitionId>(selected_character_.definition_id));
         if (hero == nullptr)
@@ -276,7 +355,7 @@ private:
         if (!ancient_offer_)
         {
             // 先古抽取失败不阻断开局：由 B 的默认开局资源直接开始。
-            GameSession::Get().StartNewRun(selected_character_, kRunSeed, std::nullopt);
+            GameSession::Get().StartNewRun(selected_character_, run_seed_, std::nullopt);
             if (GameSession::Get().HasRun())
             {
                 SceneRouter::GoToMap();
@@ -288,6 +367,113 @@ private:
             return;
         }
         ShowAncientModal();
+    }
+
+    void RefreshSeedLabel()
+    {
+        if (seed_label_ == nullptr)
+        {
+            return;
+        }
+        if (seed_box_ != nullptr)
+        {
+            seed_box_->clear();
+            const Rect rect(40.0f, 56.0f, 380.0f, 32.0f);
+            theme::DrawPanel(seed_box_, rect, 6.0f,
+                             theme::ToColor4F(Color3B(26, 29, 40), 0.96f),
+                             theme::ToColor4F(seed_input_active_ ? theme::kGold
+                                                                 : Color3B(70, 76, 94),
+                                              0.9f));
+        }
+        if (seed_input_active_)
+        {
+            const std::string content =
+                seed_input_text_.empty() ? std::string("请输入 1～10 位数字")
+                                         : seed_input_text_ + "|";
+            seed_label_->setString("输入种子：" + content);
+            theme::SetLabelColor(seed_label_, theme::kText);
+        }
+        else
+        {
+            seed_label_->setString("本局种子：" + std::to_string(run_seed_));
+            theme::SetLabelColor(seed_label_, theme::kGold);
+        }
+        if (seed_input_button_ != nullptr)
+        {
+            seed_input_button_->SetText(seed_input_active_ ? "确认种子" : "输入种子");
+        }
+    }
+
+    void ConfirmSeedInput()
+    {
+        if (seed_input_text_.empty())
+        {
+            Toast::Show(this, "请输入 1～10 位数字种子");
+            return;
+        }
+        try
+        {
+            const unsigned long long value = std::stoull(seed_input_text_);
+            if (value > 0xFFFFFFFFULL)
+            {
+                Toast::Show(this, "种子不能超过 4294967295");
+                return;
+            }
+            run_seed_ = static_cast<unsigned>(value);
+        }
+        catch (...)
+        {
+            Toast::Show(this, "种子格式错误");
+            return;
+        }
+        seed_input_active_ = false;
+        seed_input_text_.clear();
+        RefreshSeedLabel();
+        Toast::Show(this, "已设置种子：" + std::to_string(run_seed_));
+    }
+
+    void OnSeedKeyPressed(EventKeyboard::KeyCode code)
+    {
+        if (!seed_input_active_ || ancient_modal_ != nullptr)
+        {
+            return;
+        }
+        char ch = '\0';
+        switch (code)
+        {
+            case EventKeyboard::KeyCode::KEY_0: ch = '0'; break;
+            case EventKeyboard::KeyCode::KEY_1: ch = '1'; break;
+            case EventKeyboard::KeyCode::KEY_2: ch = '2'; break;
+            case EventKeyboard::KeyCode::KEY_3: ch = '3'; break;
+            case EventKeyboard::KeyCode::KEY_4: ch = '4'; break;
+            case EventKeyboard::KeyCode::KEY_5: ch = '5'; break;
+            case EventKeyboard::KeyCode::KEY_6: ch = '6'; break;
+            case EventKeyboard::KeyCode::KEY_7: ch = '7'; break;
+            case EventKeyboard::KeyCode::KEY_8: ch = '8'; break;
+            case EventKeyboard::KeyCode::KEY_9: ch = '9'; break;
+            case EventKeyboard::KeyCode::KEY_BACKSPACE:
+                if (!seed_input_text_.empty())
+                {
+                    seed_input_text_.pop_back();
+                }
+                RefreshSeedLabel();
+                return;
+            case EventKeyboard::KeyCode::KEY_ENTER:
+                ConfirmSeedInput();
+                return;
+            case EventKeyboard::KeyCode::KEY_ESCAPE:
+                seed_input_active_ = false;
+                seed_input_text_.clear();
+                RefreshSeedLabel();
+                return;
+            default:
+                return;
+        }
+        if (ch != '\0' && seed_input_text_.size() < 10)
+        {
+            seed_input_text_.push_back(ch);
+            RefreshSeedLabel();
+        }
     }
 
     void DeferRemove(Node* node)
@@ -668,11 +854,11 @@ private:
             ShowAncientModal();
             return;
         }
-        GameSession::Get().StartNewRun(selected_character_, kRunSeed, std::move(*result));
+        GameSession::Get().StartNewRun(selected_character_, run_seed_, std::move(*result));
         if (!GameSession::Get().HasRun())
         {
             // 先古组合若因资源越界被正式规则拒绝，退回该角色的默认正式开局。
-            GameSession::Get().StartNewRun(selected_character_, kRunSeed, std::nullopt);
+            GameSession::Get().StartNewRun(selected_character_, run_seed_, std::nullopt);
         }
         if (GameSession::Get().HasRun())
         {
@@ -686,6 +872,11 @@ private:
 
     std::vector<CharacterPanel*> panels_;
     FlatButton* start_button_ = nullptr;
+    DrawNode* seed_box_ = nullptr;
+    Label* seed_label_ = nullptr;
+    FlatButton* seed_input_button_ = nullptr;
+    bool seed_input_active_ = false;
+    std::string seed_input_text_;
     size_t selected_ = 999;
     CharacterData selected_character_;
     std::unique_ptr<UiRandom> random_;
@@ -694,6 +885,7 @@ private:
     int pending_ancient_ = -1;
     std::vector<std::size_t> selected_starters_;
     std::vector<std::optional<std::size_t>> selected_picks_;
+    unsigned run_seed_ = 0;
 };
 
 } // namespace

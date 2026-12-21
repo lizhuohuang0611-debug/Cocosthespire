@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "Content/Monsters.h"
+
 namespace cts::content {
 namespace {
 using Id = EventId;
@@ -10,22 +12,9 @@ bool NormalFight(Id id) {
   return id == Id::T06 || id == Id::T22 || id == Id::Y05 || id == Id::Z06 || id == Id::D05;
 }
 
+// 即便组表缺失也必须等到胜利，不能把开战失败的选项当成普通事件直接领奖。
 bool SpecifiedFight(Id id) {
   return id == Id::T23 || id == Id::Y02 || id == Id::Z02 || id == Id::D02;
-}
-
-std::vector<std::uint32_t> SpecifiedLineup(Id id, int stage, bool rematch) {
-  switch (id) {
-    case Id::Y02: return {103, 104};
-    case Id::Z02: return {201, 203};
-    case Id::D02: return {302, 303};
-    case Id::T23: {
-      const auto base = static_cast<std::uint32_t>(stage * 100);
-      if (!rematch) return {base + 1};
-      return {base + 13, base + (stage == 1 ? 4u : 3u)};
-    }
-    default: return {};
-  }
 }
 }  // namespace
 
@@ -164,15 +153,18 @@ std::optional<EventFight> EventRun::BeginBattle(battle::BattleId id) {
   if (!current || current->phase != EventPhase::Chosen || current->choice != 0 ||
       started_.count(id)) return std::nullopt;
   const bool normal = NormalFight(current->id);
-  if (!normal && !SpecifiedFight(current->id)) return std::nullopt;
+  EventFight fight;
+  if (!normal) {
+    const auto* encounter = FindEventEncounter(current->id, rooms_.Map().stage, current->rematch);
+    if (!encounter || encounter->lineup.empty()) return std::nullopt;
+    fight.monsters = encounter->lineup;
+  }
   const auto node = *rooms_.Current();
   // 重试、擂台加赛沿用该问号的首次结算，不再次扣普通保护或改变 p。
   const auto outcome = normal ? QuestionOutcome::NormalBattle : QuestionOutcome::SpecifiedBattle;
   if (!rooms_.Visited(node)->outcome && !rooms_.ResolveEvent(node, outcome)) return std::nullopt;
   auto& room = events_.at(node);
-  EventFight fight;
   if (normal) fight.normal = rooms_.Visited(node)->encounter;
-  else fight.monsters = SpecifiedLineup(room.id, rooms_.Map().stage, room.rematch);
   room.battle = id;
   room.phase = EventPhase::Battle;
   started_.insert(id);

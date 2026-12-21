@@ -12,7 +12,9 @@
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/ReshuffleAction.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/BossMechanics.h"
 #include "Battle/Systems/DrawSystem.h"
+#include "Battle/Systems/CardTriggers.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -56,8 +58,11 @@ StepResult DrawCardsAction::advance(ActionContext& context,
   if (!owner) {
     return ActionFault{ActionFaultCode::StateInvariant};
   }
-  if (!continuation_) owner->lastDrawn.clear();
-  if (remaining_ == 0) return StepCompleted{};
+  if (!continuation_) {
+    owner->lastDrawn.clear();
+    owner->lastDrawnBeforeMutation.reset();
+  }
+  if (remaining_ == 0 || (owner->noDrawRound && owner->noDrawRound == state.stamp.round)) return StepCompleted{};
   const auto player = owner->player;
   switch (DrawSystem::Inspect(state, player, remaining_)) {
     case DrawStep::Stop:
@@ -66,12 +71,8 @@ StepResult DrawCardsAction::advance(ActionContext& context,
       return ActionFault{ActionFaultCode::StateInvariant};
     case DrawStep::DrawOne: {
       const auto drawn = owner->piles.draw.back();
-      // 先登记续接，避免分配失败时本次移牌已发生。
-      // 执行器只提交成功步骤登记的计划；下一步才真正抽下一张。
-      if (remaining_ > 1) {
-        context.scheduleFollowUp(std::make_unique<DrawCardsAction>(
-            actor_, remaining_ - 1, normal_draw_, true));
-      }
+      auto more = remaining_ > 1 ? std::make_unique<DrawCardsAction>(
+          actor_, remaining_ - 1, normal_draw_, true) : nullptr;
       if (!DrawSystem::DrawOne(state, player)) {
         return ActionFault{ActionFaultCode::StateInvariant};
       }
@@ -82,7 +83,10 @@ StepResult DrawCardsAction::advance(ActionContext& context,
       } else {
         ++owner->roundHistory.extraDrawn;
         ++owner->battleHistory.extraDrawn;
+        if (!BossMechanics::ExtraDraw(state)) return ActionFault{ActionFaultCode::StateInvariant};
       }
+      OnRealDraw(context, *owner, drawn);
+      if (more) context.scheduleFollowUp(std::move(more));
       return StepCompleted{};
     }
     case DrawStep::Reshuffle:

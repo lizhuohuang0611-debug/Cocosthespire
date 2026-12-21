@@ -2,9 +2,12 @@
 #include <iostream>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "Content/Events/EventRun.h"
+#include "Content/Monsters.h"
 #include "Content/Relics/RelicCatalog.h"
 
 namespace {
@@ -39,21 +42,23 @@ std::set<Id> Except(Id target) {
 }
 
 // 第六层才出现问号，前面不抽遭遇，便于对照进入前后的快照。
-EventRun Before(int stage, std::uint64_t seed, const Party& party, const std::set<Id>& seen) {
+EventRun Before(int stage, std::uint64_t seed, const Party& party, const std::set<Id>& seen,
+                bool playableOnly = false) {
   StageMap map;
   map.stage = stage;
   map.nodes = {{1, 1, RoomType::Shop, {1}}, {1, 2, RoomType::Campfire, {2}},
                {1, 3, RoomType::Shop, {3}}, {1, 4, RoomType::Campfire, {4}},
                {1, 5, RoomType::Chest, {5}}, {1, 6, RoomType::Event, {6}},
                {1, 7, RoomType::Shop, {}}};
-  EventRun run(map, seed, seen);
+  EventRun run(map, seed, seen, playableOnly);
   for (MapNodeId i = 0; i < question; ++i) Check(run.Enter(i, party).has_value(), "测试路线断开");
   return run;
 }
 
-EventRun Open(Id target, const Party& party, int stage, const std::set<Id>& seen) {
+EventRun Open(Id target, const Party& party, int stage, const std::set<Id>& seen,
+              bool playableOnly = false) {
   for (int seed = 0; seed < 32; ++seed) {
-    auto run = Before(stage, seed, party, seen);
+    auto run = Before(stage, seed, party, seen, playableOnly);
     const auto room = run.Enter(question, party).value();
     if (room.type != RoomType::Event) {
       Check(!run.Current() && run.Seen() == seen, "问号直接转战斗或商店消耗事件");
@@ -433,13 +438,37 @@ void CheckPursuit() {
         "追捕未读取战利品牌组或第三回合截止错误");
 }
 
-void CheckArena() {
+void StartSpecified(EventRun& run, EncounterGroup key, BattleId cancelled, BattleId active) {
+  const auto* expected = FindMonsterEncounter(key);
+  const auto fight = run.BeginBattle(cancelled);
+  Check(expected && fight && !fight->normal && !fight->monsters.empty() &&
+        fight->monsters == expected->lineup, "指定战斗未按目标怪物组顺序开战");
+  std::string names;
+  for (const auto code : fight->monsters) {
+    const auto* monster = FindMonster(code);
+    Check(monster != nullptr, "指定阵容出现未知怪物");
+    if (!names.empty()) names += "＋";
+    names += monster->name;
+  }
+  const auto preview = FindEvent(run.Current()->id)->options[0];
+  const auto label = std::string(expected->tag) + " " + names;
+  Check(names == expected->name && preview.find(label) != std::string_view::npos,
+        "指定战斗的实际出场顺序与预览不符");
+  Check(run.RetryBattle(cancelled) && !run.BeginBattle(cancelled), "取消后复用战斗编号");
+  const auto retry = run.BeginBattle(active);
+  const auto room = run.Rooms().Visited(question);
+  Check(retry && !retry->normal && retry->monsters == fight->monsters &&
+        !run.EndBattle(cancelled, BattleOutcome::Victory, 1) && room && !room->encounter &&
+        room->outcome == QuestionOutcome::SpecifiedBattle && !run.Rooms().NormalBattles() &&
+        run.Rooms().QuestionBattleChance() == 20, "指定战斗重试更换阵容、接受旧回报或消耗普通池");
+}
+
+void CheckArena(int stage, int rematchGroup) {
   const Party duo{Player(a), Player(b)};
-  auto run = Open(Id::T23, duo);
+  auto run = Open(Id::T23, duo, stage, Except(Id::T23), true);
   Choose(run, duo, 0);
-  const auto fight = run.BeginBattle(first).value();
-  Check(!fight.normal && fight.monsters == std::vector<std::uint32_t>{101} &&
-        run.EndBattle(first, BattleOutcome::Victory, 2) && run.Current()->phase == EventPhase::Rematch &&
+  StartSpecified(run, {EncounterPool::Weak, stage, 1}, BattleId{13}, first);
+  Check(run.EndBattle(first, BattleOutcome::Victory, 2) && run.Current()->phase == EventPhase::Rematch &&
         run.Current()->votes.empty() && !run.Settle(duo) && !run.Enter(exitNode, duo) &&
         !run.BeginBattle(second), "擂台首胜应等待第二次共同决定");
   auto stop = run;
@@ -452,10 +481,9 @@ void CheckArena() {
   Check(!run.CanChoose(1, depleted) && run.CanChoose(0, depleted) && run.Choose(a, 1, duo) &&
         run.Choose(b, 0, duo) && run.Current()->phase == EventPhase::Rematch && run.Choose(b, 1, duo) &&
         run.Current()->rematch && !run.BeginBattle(first), "加赛候选、分歧或战斗编号校验错误");
-  const auto rematch = run.BeginBattle(second).value();
+  StartSpecified(run, {EncounterPool::Strong, stage, rematchGroup}, BattleId{14}, second);
   auto saved = run;
-  Check(!rematch.normal && rematch.monsters == std::vector<std::uint32_t>{113, 104} &&
-        saved.Enter(question, duo) && !saved.BeginBattle(BattleId{13}) &&
+  Check(saved.Enter(question, duo) && !saved.BeginBattle(BattleId{15}) &&
         saved.EndBattle(second, BattleOutcome::Victory, 4) && !saved.Rooms().NormalBattles(),
         "加赛阵容、快照恢复或普通计数错误");
   for (const auto& c : Claim(saved, duo).changes)
@@ -463,22 +491,28 @@ void CheckArena() {
   Check(run.EndBattle(second, BattleOutcome::Defeat, 1) && !run.Settle(duo), "加赛失败仍可收钱");
 }
 
-void CheckSpecified(Id id, int stage, const std::vector<std::uint32_t>& lineup, RelicDefinitionId relic) {
+void CheckSpecified(Id id, int stage, RelicDefinitionId relic) {
   const Party duo{Player(a), Player(b)};
+  auto playable = Open(id, duo, stage, Except(id), true);
+  const bool available = id == Id::D02;
+  Check(playable.CanChoose(0, duo) == available && playable.CanChoose(1, duo),
+        "正式冒险只应开放能够兑现的专属遗物战斗");
+  if (!available) Check(!playable.Choose(a, 0, duo), "未实装遗物的接战选项必须拒绝");
+  Choose(playable, duo, 1);
+  Check(!playable.BeginBattle(first) && !Claim(playable, duo).changes[0].eventRelic &&
+        playable.Rooms().Visited(question)->outcome == QuestionOutcome::Avoided, "避战分支错误开战或发奖");
+
   auto run = Open(id, duo, stage);
   Choose(run, duo, 0);
-  const auto fight = run.BeginBattle(first).value();
-  Check(!fight.normal && fight.monsters == lineup && !run.BeginBattle(second) &&
-        !run.EndBattle(second, BattleOutcome::Victory, 1) && !run.EndBattle(first, BattleOutcome::Victory, 0) &&
-        !run.EndBattle(first, static_cast<BattleOutcome>(99), 1) && !run.RetryBattle(second) &&
-        run.Current()->battle == first && !run.Settle(duo), "指定战斗接受非法回报或提前结算");
+  StartSpecified(run, {EncounterPool::Weak, stage, 3}, first, second);
+  Check(!run.BeginBattle(BattleId{13}) && !run.EndBattle(second, BattleOutcome::Victory, 0) &&
+        !run.EndBattle(second, static_cast<BattleOutcome>(99), 1) && !run.RetryBattle(first) &&
+        run.Current()->battle == second && !run.Settle(duo), "指定战斗接受非法回报或提前结算");
   auto lost = run;
-  Check(lost.EndBattle(first, BattleOutcome::Defeat, 1) && lost.Current()->phase == EventPhase::Defeat &&
-        !lost.RetryBattle(first) && !lost.Settle(duo) && !lost.Enter(exitNode, duo), "战败仍能领取或前进");
-  Check(run.RetryBattle(first) && !run.BeginBattle(first) && run.BeginBattle(second).value().monsters == lineup &&
-        !run.EndBattle(first, BattleOutcome::Victory, 1) && run.EndBattle(second, BattleOutcome::Victory, 2) &&
-        !run.EndBattle(second, BattleOutcome::Victory, 2) && !run.Rooms().NormalBattles() &&
-        run.Rooms().Visited(question)->outcome == QuestionOutcome::SpecifiedBattle, "指定战斗重试或计数错误");
+  Check(lost.EndBattle(second, BattleOutcome::Defeat, 1) && lost.Current()->phase == EventPhase::Defeat &&
+        !lost.RetryBattle(second) && !lost.Settle(duo) && !lost.Enter(exitNode, duo), "战败仍能领取或前进");
+  Check(run.EndBattle(second, BattleOutcome::Victory, 2) && !run.EndBattle(second, BattleOutcome::Victory, 2),
+        "指定战斗胜利回报应只接受一次");
   for (const auto& c : Claim(run, duo).changes)
     Check(c.eventRelic == relic && !c.request && !c.goldDelta, "指定战斗未逐人发放专属遗物");
 }
@@ -493,10 +527,12 @@ int main() {
     CheckTogetherAndCards();
     CheckDeckOffersAndLimits();
     CheckPursuit();
-    CheckArena();
-    CheckSpecified(Id::Y02, 1, {103, 104}, RelicDefinitionId{4002});
-    CheckSpecified(Id::Z02, 2, {201, 203}, RelicDefinitionId{4005});
-    CheckSpecified(Id::D02, 3, {302, 303}, RelicDefinitionId{4008});
+    CheckArena(1, 1);
+    CheckArena(2, 4);
+    CheckArena(3, 1);
+    CheckSpecified(Id::Y02, 1, RelicDefinitionId{4002});
+    CheckSpecified(Id::Z02, 2, RelicDefinitionId{4005});
+    CheckSpecified(Id::D02, 3, RelicDefinitionId{4008});
     std::cout << "[PASS] 事件流程、双人选择、牌组目标、战斗重试与奖励结算\n";
     return 0;
   } catch (const std::exception& error) {

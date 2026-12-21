@@ -11,11 +11,13 @@
 #include "Common/GameSession.h"
 #include "Common/OnlineGame.h"
 #include "Common/SceneRouter.h"
+#include "Content/Potions/PotionCatalog.h"
 #include "Integration/AdventureBattleView.h"
 #include "Integration/OnlineBattleView.h"
 #include "Mock/MockBattleClient.h"
 #include "Network/AdventureRunHost.h"
 #include "Scenes/Scenes.h"
+#include "UI/CardView.h"
 #include "UI/HandLayout.h"
 #include "UI/RelicBar.h"
 #include "UI/Theme.h"
@@ -27,9 +29,25 @@ namespace cocosthespire {
 namespace {
 
 constexpr float kEnemyCenterY = 428.0f;
-constexpr float kEnemySpacing = 214.0f;
+constexpr float kEnemySpacing = 235.0f;
+constexpr float kEnemyFieldCenterX = 845.0f;
 constexpr float kPlayerX = 238.0f;
 constexpr float kPlayerY = 402.0f;
+constexpr int kChoicePageSize = 6;
+
+const char* PileName(PileKind kind)
+{
+    switch (kind)
+    {
+        case PileKind::kDraw:
+            return "抽牌堆";
+        case PileKind::kDiscard:
+            return "弃牌堆";
+        case PileKind::kExhaust:
+            return "消耗堆";
+    }
+    return "牌堆";
+}
 
 Color3B EnemyColor(bool boss, size_t index)
 {
@@ -67,6 +85,23 @@ BattleScene* BattleScene::CreateOnline()
         }
         CC_SAFE_DELETE(scene);
         return nullptr;
+    }
+    return nullptr;
+}
+
+BattleScene* BattleScene::CreateBossTest(const BossTestConfig& config)
+{
+    auto* scene = new (std::nothrow) BattleScene();
+    if (scene != nullptr)
+    {
+        scene->boss_test_config_ = config;
+        scene->boss_test_session_ = GameSession::CreateBossTest(config);
+        if (scene->boss_test_session_ && scene->init())
+        {
+            scene->autorelease();
+            return scene;
+        }
+        CC_SAFE_DELETE(scene);
     }
     return nullptr;
 }
@@ -111,7 +146,8 @@ bool BattleScene::init()
     }
     else
     {
-        auto& session = GameSession::Get();
+        local_session_ = boss_test_session_ ? boss_test_session_.get() : &GameSession::Get();
+        auto& session = *local_session_;
         // 正式单机流程：B 的 AdventureRun 已由地图进入当前房间，这里只启动/包装
         // 同一场战斗客户端，不另建第二份永久状态或假战斗。
         if (!session.HasActiveBattle())
@@ -127,7 +163,7 @@ bool BattleScene::init()
             return true;
         }
         auto view = std::make_unique<AdventureBattleView>(*session.battle_client(),
-                                                          session.current_enemy_names());
+                                                          session.current_enemy_lineup());
         facade_ = std::make_unique<BattleFacadeAdapter>(std::move(view));
     }
 
@@ -136,6 +172,7 @@ bool BattleScene::init()
     BuildEnemies();
     BuildHand();
     BuildBottomBar();
+    BuildPotionButton();
     BuildPauseOverlay();
 
     auto* keyboard = EventListenerKeyboard::create();
@@ -154,6 +191,24 @@ bool BattleScene::init()
         else if (code == EventKeyboard::KeyCode::KEY_ESCAPE)
         {
             TogglePause();
+        }
+        else if (code == EventKeyboard::KeyCode::KEY_1)
+        {
+            // 小键盘 1：调试胜利。GLFW 把数字小键盘映射到普通数字键，因此两者都生效。
+            if (!online_ && !battle_finished_ && !resolving_ &&
+                GameSession::Get().DebugWinBattle())
+            {
+                facade_->Poll();
+                ResolveEvents();
+            }
+        }
+        else if (code == EventKeyboard::KeyCode::KEY_3)
+        {
+            // 小键盘 3：调试金币。
+            if (!online_ && GameSession::Get().DebugAddGold(999))
+            {
+                Toast::Show(this, "金币 +999");
+            }
         }
     };
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(keyboard, this);
@@ -193,10 +248,12 @@ void BattleScene::BuildTopBar()
                      theme::ToColor4F(Color3B(64, 70, 92)));
     addChild(bar, 20);
 
-    const std::string title_text =
-        online_ ? "联机合作 · 第 1 层 · 战斗"
-                : ("第 " + std::to_string(GameSession::Get().floor_number()) + " 层 · " +
-                   ToDisplayName(GameSession::Get().current_node_type()));
+    const std::string title_text = boss_test_session_ ?
+        std::string("Boss 测试 · ") + (boss_test_config_.practice ? "练习" : "原始") +
+            " · 种子 " + std::to_string(boss_test_config_.seed) :
+        online_ ? "联机合作 · 第 1 层 · 战斗" :
+        "第 " + std::to_string(local_session_->floor_number()) + " 层 · " +
+            ToDisplayName(local_session_->current_node_type());
     auto* title = theme::MakeLabel(title_text, 20.0f);
     title->setAnchorPoint(Vec2(0, 0.5f));
     title->setPosition(36.0f, 690.0f);
@@ -219,16 +276,23 @@ void BattleScene::BuildTopBar()
     pause_button->setPosition(1200.0f, 690.0f);
     addChild(pause_button, 21);
 
-    // 顶部遗物栏：悬停显示遗物说明。
+    // 遗物单独占顶部栏下方一行，避免被右侧按钮挤掉。
+    auto* relic_row = DrawNode::create();
+    relic_row->drawSolidRect(Vec2(0, 624), Vec2(kDesignWidth, 660),
+                             theme::ToColor4F(Color3B(20, 22, 32), 0.92f));
+    relic_row->drawSegment(Vec2(0, 624), Vec2(kDesignWidth, 624), 1.0f,
+                           theme::ToColor4F(Color3B(48, 52, 68)));
+    addChild(relic_row, 20);
+
     relic_bar_ = RelicBar::Create();
-    relic_bar_->setPosition(770.0f, 690.0f);
+    relic_bar_->setPosition(40.0f, 642.0f);
     if (online_)
     {
         relic_bar_->SetRelics(std::vector<std::string>());
     }
     else
     {
-        relic_bar_->SetRelics(GameSession::Get().relics());
+        relic_bar_->SetRelics(local_session_->relics());
     }
     addChild(relic_bar_, 21);
 }
@@ -243,7 +307,7 @@ void BattleScene::BuildPlayerArea()
     }
     else
     {
-        const auto& session = GameSession::Get();
+        const auto& session = *local_session_;
         color = session.character().id == CharacterId::kSilent ? Color3B(62, 104, 96)
                 : session.character().id == CharacterId::kRonin ? Color3B(88, 78, 132)
                                                                 : Color3B(122, 62, 62);
@@ -272,6 +336,7 @@ void BattleScene::BuildPlayerArea()
     addChild(player_hp_, 10);
 
     player_status_ = StatusRow::Create();
+    player_status_->SetMaxWidth(430.0f);
     player_status_->setPosition(kPlayerX - 110.0f, 266.0f);
     addChild(player_status_, 10);
 
@@ -331,12 +396,17 @@ void BattleScene::BuildEnemies()
         widget.alive = enemy.alive;
         widget.radius = enemy.is_boss ? 78.0f : 56.0f;
 
-        const float center_x = kDesignWidth * 0.5f + 250.0f +
-                               (static_cast<float>(i) - (count - 1) * 0.5f) * kEnemySpacing;
+        // 本体居中，预留的矿石槽和两只小天使放在两侧；退场与唤出不挪动其他目标。
+        const bool flanked = count == 3 && state.enemies.front().is_boss;
+        const int display_index = flanked && i < 2 ? 1 - i : i;
+        const float spacing = count > 1 ? std::min(kEnemySpacing, 590.0f / (count - 1)) : kEnemySpacing;
+        const float center_x = kEnemyFieldCenterX + (display_index - (count - 1) * 0.5f) * spacing;
         widget.center = Vec2(center_x, kEnemyCenterY);
 
         auto* root = Node::create();
+        root->setCascadeOpacityEnabled(true);
         root->setPosition(widget.center);
+        root->setVisible(widget.alive);
         enemy_layer_->addChild(root);
         widget.root = root;
 
@@ -354,11 +424,13 @@ void BattleScene::BuildEnemies()
         root->addChild(body);
 
         auto* name = theme::MakeLabel(enemy.name, 17.0f);
-        name->setPosition(0, widget.radius + 26.0f);
+        name->setPosition(0, widget.radius + 18.0f);
         root->addChild(name);
+        widget.name = name;
 
         auto* intent = IntentBadge::Create();
-        intent->setPosition(0, widget.radius + 62.0f);
+        intent->setPosition(0, widget.radius + 34.0f);
+        intent->setVisible(enemy.has_intent);
         root->addChild(intent);
         widget.intent = intent;
 
@@ -369,6 +441,7 @@ void BattleScene::BuildEnemies()
         widget.hp = hp;
 
         auto* statuses = StatusRow::Create();
+        statuses->SetMaxWidth(enemy.is_boss ? 250.0f : 196.0f);
         statuses->setPosition(-bar_width * 0.5f, -widget.radius - 56.0f);
         root->addChild(statuses);
         widget.statuses = statuses;
@@ -388,10 +461,26 @@ void BattleScene::BuildHand()
 
 void BattleScene::BuildBottomBar()
 {
+    const auto add_pile_listener = [this](Node* icon, const Rect& rect, PileKind kind) {
+        auto* listener = EventListenerTouchOneByOne::create();
+        listener->setSwallowTouches(true);
+        listener->onTouchBegan = [rect](Touch* touch, Event*) {
+            return rect.containsPoint(touch->getLocation());
+        };
+        listener->onTouchEnded = [this, rect, kind](Touch* touch, Event*) {
+            if (rect.containsPoint(touch->getLocation()))
+            {
+                ShowPile(kind);
+            }
+        };
+        icon->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, icon);
+    };
+
     auto* draw_icon = DrawNode::create();
     draw_icon->drawSolidRect(Vec2(30, 26), Vec2(78, 78), theme::ToColor4F(Color3B(46, 52, 68)));
     draw_icon->drawRect(Vec2(30, 26), Vec2(78, 78), theme::ToColor4F(Color3B(90, 98, 122)));
     addChild(draw_icon, 15);
+    add_pile_listener(draw_icon, Rect(18, 2, 84, 78), PileKind::kDraw);
 
     draw_label_ = theme::MakeLabel("抽牌堆 0", 13.0f, theme::kTextDim);
     draw_label_->setPosition(54.0f, 12.0f);
@@ -402,10 +491,22 @@ void BattleScene::BuildBottomBar()
                                 theme::ToColor4F(Color3B(46, 52, 68)));
     discard_icon->drawRect(Vec2(1202, 26), Vec2(1250, 78), theme::ToColor4F(Color3B(90, 98, 122)));
     addChild(discard_icon, 15);
+    add_pile_listener(discard_icon, Rect(1188, 2, 84, 78), PileKind::kDiscard);
 
     discard_label_ = theme::MakeLabel("弃牌堆 0", 13.0f, theme::kTextDim);
     discard_label_->setPosition(1226.0f, 12.0f);
     addChild(discard_label_, 16);
+
+    auto* exhaust_icon = DrawNode::create();
+    exhaust_icon->drawSolidRect(Vec2(1118, 26), Vec2(1166, 78),
+                                theme::ToColor4F(Color3B(46, 52, 68)));
+    exhaust_icon->drawRect(Vec2(1118, 26), Vec2(1166, 78), theme::ToColor4F(Color3B(90, 98, 122)));
+    addChild(exhaust_icon, 15);
+    add_pile_listener(exhaust_icon, Rect(1104, 2, 84, 78), PileKind::kExhaust);
+
+    exhaust_label_ = theme::MakeLabel("消耗堆 0", 13.0f, theme::kTextDim);
+    exhaust_label_->setPosition(1142.0f, 12.0f);
+    addChild(exhaust_label_, 16);
 
     end_turn_button_ = FlatButton::Create("结束回合", Size(166, 62), [this]() { OnEndTurn(); });
     end_turn_button_->SetAccent(true);
@@ -448,7 +549,18 @@ void BattleScene::BuildPauseOverlay()
     resume->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 6.0f);
     pause_overlay_->addChild(resume);
 
-    auto* abandon = FlatButton::Create("放弃本局", Size(260, 54), [this]() {
+    auto* swallow = EventListenerTouchOneByOne::create();
+    swallow->setSwallowTouches(true);
+    swallow->onTouchBegan = [this](Touch*, Event*) { return paused_; };
+    getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+    auto* abandon = FlatButton::Create(boss_test_session_ ? "退出测试" : "放弃本局",
+                                      Size(260, 54), [this]() {
+        if (boss_test_session_)
+        {
+            LeaveBossTest(BossTestResult::Abandoned);
+            return;
+        }
         if (online_)
         {
             LeaveOnlineToMainMenu();
@@ -476,22 +588,37 @@ void BattleScene::RefreshBars()
             {
                 continue;
             }
-            widget.hp->SetValue(enemy.hp, enemy.max_hp, true);
+            const bool appeared = enemy.alive && !widget.alive;
+            widget.hp->SetValue(enemy.hp, enemy.max_hp, !appeared);
             widget.hp->SetBlock(enemy.block);
-            widget.intent->SetIntent(enemy.intent);
+            widget.intent->setVisible(enemy.has_intent);
+            if (enemy.has_intent) widget.intent->SetIntent(enemy.intent);
             widget.statuses->SetStatuses(enemy.statuses);
-            if (!enemy.alive && widget.alive)
+            widget.name->setString(enemy.phase > 1 ?
+                enemy.name + " · 阶段 " + std::to_string(enemy.phase) : enemy.name);
+            if (appeared)
             {
-                widget.alive = false;
-                widget.root->runAction(
-                    Spawn::create(FadeOut::create(0.4f), ScaleTo::create(0.4f, 0.6f), nullptr));
+                widget.root->stopAllActions();
+                widget.root->setPosition(widget.center);
+                widget.root->setOpacity(255);
+                widget.root->setScale(1.0f);
+                widget.root->setVisible(true);
+                AddLog(BattleEvent{BattleEventType::kLog, -1, enemy.id, 0, enemy.name + "登场。"});
             }
+            else if (!enemy.alive && widget.alive)
+            {
+                widget.root->runAction(Sequence::create(
+                    Spawn::create(FadeOut::create(0.32f), ScaleTo::create(0.32f, 0.65f), nullptr),
+                    Hide::create(), nullptr));
+            }
+            widget.alive = enemy.alive;
             break;
         }
     }
 
     draw_label_->setString("抽牌堆 " + std::to_string(state.draw_pile_size));
     discard_label_->setString("弃牌堆 " + std::to_string(state.discard_pile_size));
+    exhaust_label_->setString("消耗堆 " + std::to_string(state.exhaust_pile_size));
 
     if (ally_body_ != nullptr && ally_hp_ != nullptr)
     {
@@ -552,11 +679,12 @@ void BattleScene::RefreshAll()
     if (end_turn_button_ != nullptr)
     {
         end_turn_button_->SetEnabled(state.phase == TurnPhase::kPlayerTurn && !resolving_ &&
-                                     !state.battle_over && !state.pending_choice.active);
-        end_turn_button_->SetText(state.phase == TurnPhase::kPlayerTurn ? "结束回合"
-                                                                        : "敌方行动中");
+                                     !paused_ && !state.battle_over && !state.pending_choice.active);
+        end_turn_button_->SetText(state.pending_choice.active ? "等待选择" :
+                                   state.phase == TurnPhase::kPlayerTurn ? "结束回合" : "敌方行动中");
     }
     RefreshChoicePanel();
+    RefreshPotionButton();
 }
 
 namespace {
@@ -567,14 +695,8 @@ void DeferRemoveNode(Node* node)
     {
         return;
     }
-    node->retain();
-    node->runAction(Sequence::create(
-        DelayTime::create(0.0f),
-        CallFunc::create([node]() {
-            node->removeFromParent();
-            node->release();
-        }),
-        nullptr));
+    node->setVisible(false);
+    node->runAction(Sequence::create(DelayTime::create(0.0f), RemoveSelf::create(), nullptr));
 }
 } // namespace
 
@@ -591,12 +713,13 @@ void BattleScene::RefreshChoicePanel()
             choice_overlay_ = nullptr;
         }
         choice_request_ = -1;
+        choice_page_ = 0;
         choice_selection_.clear();
         return;
     }
 
-    // 同一个请求（例如仅切换选中项）不重建；新请求才重建面板。
-    if (choice_overlay_ != nullptr && choice_request_ == pending.request_id)
+    const bool new_request = choice_request_ != pending.request_id;
+    if (choice_overlay_ != nullptr && !new_request)
     {
         return;
     }
@@ -605,8 +728,12 @@ void BattleScene::RefreshChoicePanel()
         DeferRemoveNode(choice_overlay_);
         choice_overlay_ = nullptr;
     }
-    choice_request_ = pending.request_id;
-    choice_selection_.clear();
+    if (new_request)
+    {
+        choice_request_ = pending.request_id;
+        choice_page_ = 0;
+        choice_selection_.clear();
+    }
 
     auto* overlay = Node::create();
     overlay->setLocalZOrder(7000);
@@ -623,8 +750,13 @@ void BattleScene::RefreshChoicePanel()
 
     const int count = static_cast<int>(pending.option_ids.size());
     const float width = 560.0f;
-    const float height = pending.read_only ? (120.0f + count * 44.0f)
-                                           : (140.0f + count * 58.0f);
+
+    // 旁观队友的选择也使用分页，抽牌堆、弃牌堆中的长列表不能挤出屏幕。
+    const int page_count = std::max(1, (count + kChoicePageSize - 1) / kChoicePageSize);
+    choice_page_ = std::max(0, std::min(choice_page_, page_count - 1));
+    const int start = choice_page_ * kChoicePageSize;
+    const int visible_count = std::max(0, std::min(kChoicePageSize, count - start));
+    const float height = 162.0f + visible_count * 58.0f;
     const Rect panel_rect(kDesignWidth * 0.5f - width * 0.5f,
                           kDesignHeight * 0.5f - height * 0.5f, width, height);
     auto* panel = DrawNode::create();
@@ -633,50 +765,101 @@ void BattleScene::RefreshChoicePanel()
     overlay->addChild(panel);
 
     auto* title = theme::MakeLabel(pending.prompt, 22.0f);
-    title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 36.0f);
-    overlay->addChild(title);
-
-    if (pending.read_only)
+    if (title->getContentSize().width > width - 32.0f)
     {
-        float y = panel_rect.getMaxY() - 88.0f;
-        for (int i = 0; i < count; ++i)
-        {
-            auto* option = theme::MakeLabel(pending.labels[i], 18.0f, Color3B(205, 210, 225));
-            option->setPosition(panel_rect.getMidX(), y);
-            overlay->addChild(option);
-            y -= 44.0f;
-        }
-        return;
+        title->setScale((width - 32.0f) / title->getContentSize().width);
     }
-
-    float y = panel_rect.getMaxY() - 88.0f;
-    for (int i = 0; i < count; ++i)
+    title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 32.0f);
+    overlay->addChild(title);
+    const int selected_count = static_cast<int>(choice_selection_.size());
+    std::string status = pending.read_only ? "只读" : "已选 " + std::to_string(selected_count);
+    status += "  ·  可选 " + std::to_string(pending.min_count);
+    if (pending.min_count != pending.max_count) status += "～" + std::to_string(pending.max_count);
+    status += pending.card_choice ? " 张" : " 个";
+    if (page_count > 1)
     {
-        const int id = pending.option_ids[i];
+        status += "  ·  第 " + std::to_string(choice_page_ + 1) + " / " + std::to_string(page_count) + " 页";
+    }
+    auto* progress = theme::MakeLabel(status, 14.0f, theme::kTextDim);
+    progress->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 60.0f);
+    overlay->addChild(progress);
+
+    float y = panel_rect.getMaxY() - 102.0f;
+    for (int i = 0; i < visible_count; ++i)
+    {
+        const int index = start + i;
+        const int id = pending.option_ids[static_cast<std::size_t>(index)];
         const bool selected =
             std::find(choice_selection_.begin(), choice_selection_.end(), id) !=
             choice_selection_.end();
-        auto* button = FlatButton::Create(pending.labels[i], Size(460, 48),
-                                          [this, i]() { ToggleChoice(i); });
+        auto* button = FlatButton::Create(pending.labels[static_cast<std::size_t>(index)],
+                                          Size(460, 48),
+                                          [this, index]() { ToggleChoice(index); });
+        button->SetEnabled(!pending.read_only);
         button->SetAccent(selected);
         button->setPosition(panel_rect.getMidX(), y);
         overlay->addChild(button);
         y -= 58.0f;
     }
 
-    const int selected_count = static_cast<int>(choice_selection_.size());
-    const bool enough = selected_count >= pending.min_count && selected_count <= pending.max_count;
-    auto* confirm = FlatButton::Create("确认选择", Size(220, 54), [this]() { ConfirmChoice(); });
-    confirm->SetAccent(true);
-    confirm->SetEnabled(enough);
-    confirm->setPosition(panel_rect.getMidX(), panel_rect.origin.y + 44.0f);
-    overlay->addChild(confirm);
+    if (!pending.read_only)
+    {
+        const bool enough = selected_count >= pending.min_count && selected_count <= pending.max_count;
+        auto* confirm = FlatButton::Create(enough && selected_count == 0 ? "跳过" : "确认选择",
+                                           Size(200, 54), [this]() { ConfirmChoice(); });
+        confirm->SetAccent(true);
+        confirm->SetEnabled(enough);
+        confirm->setPosition(panel_rect.getMidX(), panel_rect.origin.y + 44.0f);
+        overlay->addChild(confirm);
+    }
+
+    if (page_count > 1)
+    {
+        auto* prev = FlatButton::Create("上一页", Size(130, 44), [this]() { ChangeChoicePage(-1); });
+        prev->SetEnabled(choice_page_ > 0);
+        prev->setPosition(panel_rect.getMidX() - 190.0f, panel_rect.origin.y + 44.0f);
+        overlay->addChild(prev);
+
+        auto* next = FlatButton::Create("下一页", Size(130, 44), [this]() { ChangeChoicePage(1); });
+        next->SetEnabled(choice_page_ + 1 < page_count);
+        next->setPosition(panel_rect.getMidX() + 190.0f, panel_rect.origin.y + 44.0f);
+        overlay->addChild(next);
+    }
+}
+
+void BattleScene::RebuildChoicePanel()
+{
+    if (choice_overlay_ != nullptr)
+    {
+        DeferRemoveNode(choice_overlay_);
+        choice_overlay_ = nullptr;
+    }
+    RefreshChoicePanel();
+}
+
+void BattleScene::ChangeChoicePage(int delta)
+{
+    const auto& pending = facade_->GetState().pending_choice;
+    if (!pending.active)
+    {
+        return;
+    }
+    const int count = static_cast<int>(pending.option_ids.size());
+    const int page_count = std::max(1, (count + kChoicePageSize - 1) / kChoicePageSize);
+    const int next = std::max(0, std::min(choice_page_ + delta, page_count - 1));
+    if (next == choice_page_)
+    {
+        return;
+    }
+    choice_page_ = next;
+    RebuildChoicePanel();
 }
 
 void BattleScene::ToggleChoice(int index)
 {
     const auto& pending = facade_->GetState().pending_choice;
-    if (index < 0 || index >= static_cast<int>(pending.option_ids.size()))
+    if (!pending.active || pending.read_only || pending.request_id != choice_request_ ||
+        index < 0 || index >= static_cast<int>(pending.option_ids.size()))
     {
         return;
     }
@@ -690,14 +873,14 @@ void BattleScene::ToggleChoice(int index)
     {
         choice_selection_.push_back(id);
     }
-    choice_request_ = -1; // 强制按新的选中状态重建面板
-    RefreshChoicePanel();
+    // 同一请求只重建高亮，不清空已选项；新请求由 RefreshChoicePanel 清空。
+    RebuildChoicePanel();
 }
 
 void BattleScene::ConfirmChoice()
 {
     const auto& pending = facade_->GetState().pending_choice;
-    if (!pending.active)
+    if (resolving_ || !pending.active || pending.read_only || pending.request_id != choice_request_)
     {
         return;
     }
@@ -712,10 +895,410 @@ void BattleScene::ConfirmChoice()
     if (!result.ok())
     {
         Toast::Show(this, result.message);
+        RefreshAll();
         return;
     }
-    choice_request_ = -1;
+    // 联机提交成功只意味着已发送，房主仍可能拒绝。相同请求保留本页和选择，
+    // 只有收到下一步请求或等待结束时才由 RefreshChoicePanel 重置。
+    RefreshChoicePanel();
     ResolveEvents();
+}
+
+void BattleScene::ClosePile()
+{
+    if (pile_panel_ != nullptr)
+    {
+        DeferRemoveNode(pile_panel_);
+        pile_panel_ = nullptr;
+        pile_cards_ = nullptr;
+        pile_page_label_ = nullptr;
+        pile_prev_ = nullptr;
+        pile_next_ = nullptr;
+    }
+}
+
+void BattleScene::BuildPotionButton()
+{
+    if (online_)
+    {
+        return;
+    }
+    potion_button_ = FlatButton::Create("药水", Size(130, 42), [this]() { ShowPotions(); });
+    potion_button_->setPosition(90.0f, 610.0f);
+    addChild(potion_button_, 30);
+    RefreshPotionButton();
+}
+
+void BattleScene::RefreshPotionButton()
+{
+    if (potion_button_ == nullptr)
+    {
+        return;
+    }
+    const auto& session = *local_session_;
+    const auto held = session.held_potions();
+    potion_button_->SetText("药水 " + std::to_string(held.size()) + "/" +
+                            std::to_string(session.potion_capacity()));
+}
+
+void BattleScene::ClosePotionPanel()
+{
+    if (potion_panel_ != nullptr)
+    {
+        DeferRemoveNode(potion_panel_);
+        potion_panel_ = nullptr;
+    }
+}
+
+void BattleScene::ShowPotions()
+{
+    if (online_ || facade_ == nullptr)
+    {
+        return;
+    }
+    if (resolving_ || paused_ || battle_finished_ || facade_->GetState().pending_choice.active)
+    {
+        return;
+    }
+    ClosePotionPanel();
+
+    const auto& session = *local_session_;
+    const auto held = session.held_potions();
+
+    auto* panel = Node::create();
+    panel->setLocalZOrder(6500);
+    addChild(panel);
+    potion_panel_ = panel;
+
+    auto* veil = DrawNode::create();
+    veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.55f));
+    panel->addChild(veil);
+    auto* swallow = EventListenerTouchOneByOne::create();
+    swallow->setSwallowTouches(true);
+    swallow->onTouchBegan = [](Touch*, Event*) { return true; };
+    panel->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+    const float width = 660.0f;
+    const int count = std::max(1, static_cast<int>(held.size()));
+    const float height = 150.0f + count * 76.0f;
+    const Rect rect(kDesignWidth * 0.5f - width * 0.5f, kDesignHeight * 0.5f - height * 0.5f,
+                    width, height);
+    auto* frame = DrawNode::create();
+    theme::DrawPanel(frame, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+                     theme::ToColor4F(theme::kGold, 0.6f));
+    panel->addChild(frame);
+
+    auto* title = theme::MakeLabel(
+        "药水栏 " + std::to_string(held.size()) + " / " +
+            std::to_string(session.potion_capacity()),
+        22.0f);
+    title->setPosition(rect.getMidX(), rect.getMaxY() - 34.0f);
+    panel->addChild(title);
+
+    if (held.empty())
+    {
+        auto* empty = theme::MakeLabel("没有药水", 18.0f, theme::kTextDim);
+        empty->setPosition(rect.getMidX(), rect.getMidY());
+        panel->addChild(empty);
+    }
+
+    float y = rect.getMaxY() - 90.0f;
+    for (int i = 0; i < static_cast<int>(held.size()); ++i)
+    {
+        const auto id = held[static_cast<std::size_t>(i)];
+        const auto* info = cts::content::FindPotionInfo(id);
+        const auto* definition = cts::content::FindPotionBattleDefinition(
+            static_cast<cts::battle::PotionDefinitionId>(id));
+        const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
+        std::string detail = info == nullptr ? std::string() : std::string(info->effect);
+        if (definition == nullptr)
+        {
+            detail += "（仅战斗外可用）";
+        }
+        auto* name_label = theme::MakeLabel(name, 18.0f, theme::kGold);
+        name_label->setAnchorPoint(Vec2(0, 0.5f));
+        name_label->setPosition(rect.origin.x + 34.0f, y + 12.0f);
+        panel->addChild(name_label);
+        auto* detail_label = theme::MakeLabel(detail, 13.0f, theme::kTextDim);
+        detail_label->setAnchorPoint(Vec2(0, 0.5f));
+        detail_label->setPosition(rect.origin.x + 34.0f, y - 14.0f);
+        panel->addChild(detail_label);
+        auto* use =
+            FlatButton::Create("使用", Size(110, 44), [this, i]() { OnPotionClicked(i); });
+        use->SetEnabled(definition != nullptr);
+        use->setPosition(rect.getMaxX() - 80.0f, y);
+        panel->addChild(use);
+        y -= 76.0f;
+    }
+
+    auto* close = FlatButton::Create("关闭", Size(140, 44), [this]() { ClosePotionPanel(); });
+    close->setPosition(rect.getMidX(), rect.origin.y + 40.0f);
+    panel->addChild(close);
+}
+
+void BattleScene::OnPotionClicked(int slot)
+{
+    if (online_ || facade_ == nullptr || resolving_ || paused_ || battle_finished_ ||
+        facade_->GetState().pending_choice.active)
+    {
+        return;
+    }
+    const auto held = local_session_->held_potions();
+    if (slot < 0 || slot >= static_cast<int>(held.size()))
+    {
+        ClosePotionPanel();
+        return;
+    }
+    const auto id = held[static_cast<std::size_t>(slot)];
+    const auto* definition = cts::content::FindPotionBattleDefinition(
+        static_cast<cts::battle::PotionDefinitionId>(id));
+    if (definition == nullptr)
+    {
+        Toast::Show(this, "这瓶药水只能在战斗外使用");
+        return;
+    }
+    if (definition->targets.domain == cts::battle::TargetDomain::LivingEnemies)
+    {
+        ShowPotionTargets(slot);
+        return;
+    }
+    UsePotionAtSlot(slot, -1);
+}
+
+void BattleScene::ShowPotionTargets(int slot)
+{
+    if (facade_ == nullptr)
+    {
+        return;
+    }
+    const auto held = local_session_->held_potions();
+    if (slot < 0 || slot >= static_cast<int>(held.size()))
+    {
+        ClosePotionPanel();
+        return;
+    }
+    const auto& state = facade_->GetState();
+    ClosePotionPanel();
+
+    auto* panel = Node::create();
+    panel->setLocalZOrder(6600);
+    addChild(panel);
+    potion_panel_ = panel;
+
+    auto* veil = DrawNode::create();
+    veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.55f));
+    panel->addChild(veil);
+    auto* swallow = EventListenerTouchOneByOne::create();
+    swallow->setSwallowTouches(true);
+    swallow->onTouchBegan = [](Touch*, Event*) { return true; };
+    panel->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+    std::vector<int> targets;
+    for (const auto& enemy : state.enemies)
+    {
+        if (enemy.alive)
+        {
+            targets.push_back(enemy.id);
+        }
+    }
+    const int count = std::max(1, static_cast<int>(targets.size()));
+    const float width = 520.0f;
+    const float height = 140.0f + count * 64.0f;
+    const Rect rect(kDesignWidth * 0.5f - width * 0.5f, kDesignHeight * 0.5f - height * 0.5f,
+                    width, height);
+    auto* frame = DrawNode::create();
+    theme::DrawPanel(frame, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+                     theme::ToColor4F(theme::kGold, 0.6f));
+    panel->addChild(frame);
+
+    const auto* info = cts::content::FindPotionInfo(held[static_cast<std::size_t>(slot)]);
+    auto* title = theme::MakeLabel(
+        std::string(info == nullptr ? "选择药水目标" : info->name) + " · 选择目标", 20.0f);
+    title->setPosition(rect.getMidX(), rect.getMaxY() - 34.0f);
+    panel->addChild(title);
+
+    float y = rect.getMaxY() - 90.0f;
+    for (int id : targets)
+    {
+        std::string name = "敌人";
+        for (const auto& enemy : state.enemies)
+        {
+            if (enemy.id == id)
+            {
+                name = enemy.name;
+                break;
+            }
+        }
+        auto* button = FlatButton::Create(
+            name, Size(360, 48), [this, slot, id]() { UsePotionAtSlot(slot, id); });
+        button->setPosition(rect.getMidX(), y);
+        panel->addChild(button);
+        y -= 64.0f;
+    }
+    auto* cancel = FlatButton::Create("取消", Size(140, 44), [this]() { ClosePotionPanel(); });
+    cancel->setPosition(rect.getMidX(), rect.origin.y + 40.0f);
+    panel->addChild(cancel);
+}
+
+void BattleScene::UsePotionAtSlot(int slot, int target_id)
+{
+    if (online_ || facade_ == nullptr || paused_ || resolving_ || battle_finished_ ||
+        facade_->GetState().phase != TurnPhase::kPlayerTurn)
+    {
+        return;
+    }
+    const auto held = local_session_->held_potions();
+    if (slot < 0 || slot >= static_cast<int>(held.size()))
+    {
+        ClosePotionPanel();
+        return;
+    }
+    const int potion_id = static_cast<int>(held[static_cast<std::size_t>(slot)]);
+    ClosePotionPanel();
+    const PlayResult result = facade_->UsePotion(potion_id, target_id);
+    if (!result.ok())
+    {
+        Toast::Show(this, result.message);
+        RefreshPotionButton();
+        return;
+    }
+    ResolveEvents();
+    RefreshPotionButton();
+}
+
+void BattleScene::ShowPile(PileKind kind)
+{
+    if (facade_ == nullptr)
+    {
+        return;
+    }
+    if (online_)
+    {
+        Toast::Show(this, "联机战斗暂不支持查看牌堆内容");
+        return;
+    }
+    ClosePile();
+    pile_kind_ = kind;
+    pile_page_ = 0;
+    const auto cards = facade_->GetPileCards(kind);
+
+    pile_panel_ = Node::create();
+    pile_panel_->setLocalZOrder(6000);
+    addChild(pile_panel_);
+
+    auto* veil = DrawNode::create();
+    veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.6f));
+    pile_panel_->addChild(veil);
+    auto* swallow = EventListenerTouchOneByOne::create();
+    swallow->setSwallowTouches(true);
+    swallow->onTouchBegan = [](Touch*, Event*) { return true; };
+    pile_panel_->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+    const float width = 940.0f;
+    const float height = 720.0f;
+    const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
+                    kDesignHeight * 0.5f - height * 0.5f, width, height);
+    auto* panel = DrawNode::create();
+    theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+                     theme::ToColor4F(theme::kGold, 0.6f));
+    pile_panel_->addChild(panel);
+
+    auto* title = theme::MakeLabel(
+        std::string(PileName(kind)) + "（" + std::to_string(cards.size()) + " 张，顺序已隐藏）",
+        22.0f);
+    title->setPosition(rect.getMidX(), rect.getMaxY() - 32.0f);
+    pile_panel_->addChild(title);
+
+    pile_page_label_ = theme::MakeLabel("", 14.0f, theme::kTextDim);
+    pile_page_label_->setPosition(rect.getMidX(), rect.getMaxY() - 62.0f);
+    pile_panel_->addChild(pile_page_label_);
+
+    pile_cards_ = Node::create();
+    pile_panel_->addChild(pile_cards_, 2);
+
+    pile_prev_ = FlatButton::Create("上一页", Size(140, 44), [this]() {
+        if (pile_page_ > 0)
+        {
+            --pile_page_;
+            RefreshPilePage();
+        }
+    });
+    pile_prev_->setPosition(rect.getMidX() - 250.0f, rect.origin.y + 44.0f);
+    pile_panel_->addChild(pile_prev_);
+
+    pile_next_ = FlatButton::Create("下一页", Size(140, 44), [this]() {
+        if (pile_page_ + 1 < pile_page_count_)
+        {
+            ++pile_page_;
+            RefreshPilePage();
+        }
+    });
+    pile_next_->setPosition(rect.getMidX() + 250.0f, rect.origin.y + 44.0f);
+    pile_panel_->addChild(pile_next_);
+
+    auto* close = FlatButton::Create("关闭", Size(140, 46), [this]() { ClosePile(); });
+    close->setPosition(rect.getMidX(), rect.origin.y + 44.0f);
+    pile_panel_->addChild(close);
+
+    RefreshPilePage();
+}
+
+void BattleScene::RefreshPilePage()
+{
+    if (pile_cards_ == nullptr || facade_ == nullptr)
+    {
+        return;
+    }
+    pile_cards_->removeAllChildren();
+    const auto cards = facade_->GetPileCards(pile_kind_);
+    const int per_page = 8;
+    pile_page_count_ = std::max(1, (static_cast<int>(cards.size()) + per_page - 1) / per_page);
+    pile_page_ = std::max(0, std::min(pile_page_, pile_page_count_ - 1));
+    if (pile_page_label_ != nullptr)
+    {
+        pile_page_label_->setString("第 " + std::to_string(pile_page_ + 1) + " / " +
+                                    std::to_string(pile_page_count_) + " 页 · 共 " +
+                                    std::to_string(cards.size()) + " 张");
+    }
+    if (pile_prev_ != nullptr)
+    {
+        pile_prev_->SetEnabled(pile_page_ > 0);
+    }
+    if (pile_next_ != nullptr)
+    {
+        pile_next_->SetEnabled(pile_page_ + 1 < pile_page_count_);
+    }
+    if (cards.empty())
+    {
+        auto* empty = theme::MakeLabel("牌堆为空", 20.0f, theme::kTextDim);
+        empty->setPosition(kDesignWidth * 0.5f, 360.0f);
+        pile_cards_->addChild(empty);
+        return;
+    }
+
+    const int start = pile_page_ * per_page;
+    const int count = std::min(per_page, static_cast<int>(cards.size()) - start);
+    const float scale = 1.2f;
+    const float card_width = kCardWidth * scale;
+    const float card_height = kCardHeight * scale;
+    const float gap_x = 24.0f;
+    const float gap_y = 24.0f;
+    const float top = 620.0f;
+    for (int i = 0; i < count; ++i)
+    {
+        const int row = i / 4;
+        const int column = i % 4;
+        const int row_start = row * 4;
+        const int row_count = std::min(4, count - row_start);
+        const float row_width = row_count * card_width + (row_count - 1) * gap_x;
+        const float start_x = kDesignWidth * 0.5f - row_width * 0.5f + card_width * 0.5f;
+        const float x = start_x + column * (card_width + gap_x);
+        const float y = top - row * (card_height + gap_y) - card_height * 0.5f;
+        auto* card_view = CardView::Create(cards[static_cast<std::size_t>(start + i)]);
+        card_view->setScale(scale);
+        card_view->setPosition(x, y);
+        pile_cards_->addChild(card_view);
+    }
 }
 
 void BattleScene::OnPlayRequested(int hand_index, int target_id)
@@ -726,8 +1309,26 @@ void BattleScene::OnPlayRequested(int hand_index, int target_id)
     }
     if (target_id == -2)
     {
-        Toast::Show(this, "这张牌需要拖到敌人身上");
-        return;
+        const auto& state = facade_->GetState();
+        int alive = 0;
+        int only_enemy = -1;
+        for (const auto& enemy : state.enemies)
+        {
+            if (enemy.alive)
+            {
+                ++alive;
+                only_enemy = enemy.id;
+            }
+        }
+        if (alive == 1)
+        {
+            target_id = only_enemy;
+        }
+        else
+        {
+            Toast::Show(this, "这张牌需要拖到敌人身上");
+            return;
+        }
     }
     const PlayResult result = facade_->PlayCard(hand_index, target_id);
     if (!result.ok())
@@ -743,7 +1344,7 @@ void BattleScene::OnPlayRequested(int hand_index, int target_id)
     }
     if (!online_)
     {
-        GameSession::Get().AddCardPlayed();
+        local_session_->AddCardPlayed();
     }
     hand_->RemoveCardAnimated(hand_index, Vec2(1226.0f, 52.0f));
     ResolveEvents();
@@ -751,7 +1352,8 @@ void BattleScene::OnPlayRequested(int hand_index, int target_id)
 
 void BattleScene::OnEndTurn()
 {
-    if (resolving_ || paused_ || battle_finished_ || facade_->GetState().pending_choice.active)
+    if (resolving_ || paused_ || battle_finished_ || pile_panel_ || potion_panel_ ||
+        facade_->GetState().pending_choice.active)
     {
         return;
     }
@@ -817,7 +1419,7 @@ float BattleScene::ApplyEvent(const BattleEvent& event)
             ShakeAt(PositionOf(event.target_id));
             if (!online_ && event.target_id != 0)
             {
-                GameSession::Get().AddDamageDealt(event.value);
+                local_session_->AddDamageDealt(event.value);
             }
             delay = 0.32f;
             break;
@@ -994,13 +1596,27 @@ int BattleScene::HitTestEnemy(const Vec2& point) const
 
 void BattleScene::TogglePause()
 {
-    if (battle_finished_ || resolving_)
+    if (battle_finished_ || (resolving_ && !boss_test_session_))
     {
         return;
     }
+    if (!paused_)
+    {
+        ClosePile();
+        ClosePotionPanel();
+        if (resolving_) unschedule("battle_event");
+    }
     paused_ = !paused_;
     pause_overlay_->setVisible(paused_);
-    hand_->SetInteractionEnabled(!paused_);
+    if (!paused_ && resolving_)
+    {
+        // 从已经处理的最后一个真实事件继续；不重发上一条战斗命令。
+        PlayNextEvent(0.0f);
+    }
+    else
+    {
+        RefreshAll();
+    }
 }
 
 void BattleScene::CheckBattleEnd()
@@ -1012,6 +1628,15 @@ void BattleScene::CheckBattleEnd()
     battle_finished_ = true;
     const auto& state = facade_->GetState();
     const bool victory = state.victory;
+    if (boss_test_session_)
+    {
+        ShowBanner(victory ? "测试胜利" : "测试失败",
+                   victory ? theme::kGold : Color3B(200, 90, 86));
+        scheduleOnce([this, victory](float) {
+            LeaveBossTest(victory ? BossTestResult::Victory : BossTestResult::Defeat);
+        }, 1.4f, "battle_end");
+        return;
+    }
     if (online_)
     {
         auto& lobby = OnlineGame::Get().lobby();
@@ -1023,7 +1648,7 @@ void BattleScene::CheckBattleEnd()
         scheduleOnce([this](float) { LeaveOnlineToMap(); }, 1.8f, "battle_end");
         return;
     }
-    auto& session = GameSession::Get();
+    auto& session = *local_session_;
     const NodeType room_type = session.current_node_type();
 
     // 把真实终局交回 AdventureRun：奖励、金币、回血和下一场地图都由 B 记录。
@@ -1099,6 +1724,18 @@ void BattleScene::OnlineTick()
     CheckBattleEnd();
 }
 
+void BattleScene::LeaveBossTest(BossTestResult result)
+{
+    if (leaving_boss_test_)
+    {
+        return;
+    }
+    leaving_boss_test_ = true;
+    battle_finished_ = true;
+    // 只销毁本场的临时冒险；不走 FinishBattle、奖励、地图或读写存档。
+    SceneRouter::GoToBossTest(boss_test_config_, result);
+}
+
 void BattleScene::LeaveOnlineToMainMenu()
 {
     unschedule("online_battle_poll");
@@ -1158,6 +1795,18 @@ Scene* CreateBattleScene()
     {
         scene->addChild(layer);
     }
+    return scene;
+}
+
+Scene* CreateBossTestBattleScene(const BossTestConfig& config)
+{
+    auto* layer = BattleScene::CreateBossTest(config);
+    if (layer == nullptr)
+    {
+        return nullptr;
+    }
+    auto* scene = Scene::create();
+    scene->addChild(layer);
     return scene;
 }
 

@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "cocos2d.h"
+#include "Common/BossTestConfig.h"
+#include "Common/GameSession.h"
 #include "Common/IBattleFacade.h"
 #include "UI/BattleLogView.h"
 #include "UI/EnergyOrb.h"
@@ -24,6 +26,7 @@ class BattleScene : public cocos2d::Layer
 public:
     static BattleScene* Create();
     static BattleScene* CreateOnline();
+    static BattleScene* CreateBossTest(const BossTestConfig& config);
     bool init() override;
     void onEnter() override;
     void onExit() override;
@@ -33,6 +36,7 @@ private:
     {
         int id = 0;
         cocos2d::Node* root = nullptr;
+        cocos2d::Label* name = nullptr;
         HealthBar* hp = nullptr;
         IntentBadge* intent = nullptr;
         StatusRow* statuses = nullptr;
@@ -52,14 +56,28 @@ private:
     void RefreshBars();
     void RefreshHand();
     void RefreshChoicePanel();
+    void RebuildChoicePanel();
+    void ChangeChoicePage(int delta);
     void ToggleChoice(int index);
     void ConfirmChoice();
+    void ShowPile(PileKind kind);
+    void RefreshPilePage();
+    void ClosePile();
+
+    void BuildPotionButton();
+    void RefreshPotionButton();
+    void ShowPotions();
+    void ShowPotionTargets(int slot);
+    void OnPotionClicked(int slot);
+    void UsePotionAtSlot(int slot, int target_id);
+    void ClosePotionPanel();
 
     void OnPlayRequested(int hand_index, int target_id);
     void OnEndTurn();
     void OnlineTick();
     void LeaveOnlineToMainMenu();
     void LeaveOnlineToMap();
+    void LeaveBossTest(BossTestResult result);
     void ResolveEvents();
     void PlayNextEvent(float dt);
     void FinishResolution();
@@ -76,6 +94,9 @@ private:
     int HitTestEnemy(const cocos2d::Vec2& point) const;
     void TogglePause();
 
+    BossTestConfig boss_test_config_;
+    std::unique_ptr<GameSession> boss_test_session_;
+    GameSession* local_session_ = nullptr;
     std::unique_ptr<IBattleFacade> facade_;
 
     HandLayout* hand_ = nullptr;
@@ -92,21 +113,35 @@ private:
 
     cocos2d::Label* draw_label_ = nullptr;
     cocos2d::Label* discard_label_ = nullptr;
+    cocos2d::Label* exhaust_label_ = nullptr;
     cocos2d::Label* turn_label_ = nullptr;
     cocos2d::Label* ally_label_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
+    FlatButton* potion_button_ = nullptr;
+    cocos2d::Node* potion_panel_ = nullptr;
     RelicBar* relic_bar_ = nullptr;
     BattleLogView* log_view_ = nullptr;
     cocos2d::Node* pause_overlay_ = nullptr;
     cocos2d::Node* choice_overlay_ = nullptr;
     int choice_request_ = -1;
+    int choice_page_ = 0;
     std::vector<int> choice_selection_;
+
+    cocos2d::Node* pile_panel_ = nullptr;
+    cocos2d::Node* pile_cards_ = nullptr;
+    cocos2d::Label* pile_page_label_ = nullptr;
+    FlatButton* pile_prev_ = nullptr;
+    FlatButton* pile_next_ = nullptr;
+    PileKind pile_kind_ = PileKind::kDraw;
+    int pile_page_ = 0;
+    int pile_page_count_ = 1;
 
     std::vector<BattleEvent> pending_events_;
     size_t pending_index_ = 0;
     bool resolving_ = false;
     bool battle_finished_ = false;
     bool paused_ = false;
+    bool leaving_boss_test_ = false;
     bool online_ = false;
     bool online_host_ = false;
     std::uint64_t last_revision_ = 0;

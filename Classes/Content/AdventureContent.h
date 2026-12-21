@@ -52,9 +52,12 @@ class AdventureContent {
   AdventureContent(const AdventureContent&) = delete;
   AdventureContent& operator=(const AdventureContent&) = delete;
 
-  battle::BattleStartResult Start(battle::BattleId id, std::uint64_t seed, BattleEncounter encounter);
+  // started 只在首帧成功时返回交给核心的实际配置；开战失败时清空。
+  battle::BattleStartResult Start(battle::BattleId id, std::uint64_t seed, BattleEncounter encounter,
+      std::optional<battle::BattleSetup>* started = nullptr);
   // 选项战斗与普通战斗共用实际核心。先 Finish，领取正常战利品后再 CloseEvent。
-  battle::BattleStartResult StartEvent(EventRun& events, battle::BattleId id, std::uint64_t seed);
+  battle::BattleStartResult StartEvent(EventRun& events, battle::BattleId id, std::uint64_t seed,
+      std::optional<battle::BattleSetup>* started = nullptr);
   std::optional<BattleSettlement> Finish();
   bool CloseEvent(EventRun& events);
   /***************************************************************************
@@ -90,7 +93,7 @@ class AdventureContent {
   bool RewardsComplete() const;
   bool Matches(const EventRun& events) const;
   battle::BattleStartResult StartLineup(battle::BattleId id, std::uint64_t seed,
-      const EnemyLineup& lineup, std::optional<StageBoss> boss);
+      const EnemyLineup& lineup, std::optional<StageBoss> boss, std::optional<battle::BattleSetup>* started);
   battle::GameState& game_;
   battle::BattleSystem& core_;
   std::optional<battle::BattleId> active_;

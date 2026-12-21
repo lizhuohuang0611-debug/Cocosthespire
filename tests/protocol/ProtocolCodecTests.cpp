@@ -255,6 +255,12 @@ bool RunProtocolCodecTests()
     passed &= RoundTrips(Message{CommandEnvelopeMessage{MakeEnvelope(
                              ChooseCardsCommand{ChoiceRequestId{6}, {CardInstanceId{1000}}}, CommandId{5}, 5)}},
                          "Codec: CommandEnvelope ChooseCards round-trip");
+    passed &= RoundTrips(Message{CommandEnvelopeMessage{MakeEnvelope(
+                             UsePotionCommand{PotionDefinitionId{102}, {}}, CommandId{6}, 6)}},
+                         "Codec: UsePotion with no target round-trip");
+    passed &= RoundTrips(Message{CommandEnvelopeMessage{MakeEnvelope(
+                             UsePotionCommand{PotionDefinitionId{201}, {EntityId{900}}}, CommandId{7}, 7)}},
+                         "Codec: UsePotion with enemy target round-trip");
 
     CommandResult result;
     result.key = CommandKey{BattleId{7}, kGuestPlayer, CommandId{5}};

@@ -180,7 +180,7 @@ void BossEnergyAndDraw() {
   Fight duo({Warrior(kFirst, {philosopher}), Warrior(kSecond, {philosopher})});
   duo.Next();
   const auto& enemy = duo.state.enemies.front().combatant;
-  Check(duo.state.players[0].combatant.hp == 70 && duo.state.players[1].combatant.hp == 70 &&
+  Check(duo.state.players[0].combatant.hp == 68 && duo.state.players[1].combatant.hp == 68 &&
         duo.state.players[0].energy == 4 && duo.state.players[1].energy == 4 &&
         std::any_of(enemy.statuses.begin(), enemy.statuses.end(), [](const auto& status) {
           return status.type == kStrengthStatus && status.stacks == 2;
@@ -215,23 +215,26 @@ void MindsEye() {
   duel.Submit(kFirst, PlayCardCommand{seats[0].hand.front().id, {}});
   duel.Next();
   Check(seats[0].combatant.hp == 73 && seats[0].hand.size() == 6 &&
-        seats[1].combatant.hp == 67 && seats[1].hand.size() == 5,
+        seats[1].combatant.hp == 65 && seats[1].hand.size() == 5,
         "心眼只检查本人敌方攻击造成的实际失血，不计付血或队友受击");
   duel.Submit(kSecond, PlayCardCommand{seats[1].hand.front().id, {}});
   duel.Next();
   Check(seats[0].combatant.hp == 65 && seats[0].hand.size() == 5 &&
-        seats[1].combatant.hp == 67 && seats[1].hand.size() == 6,
+        seats[1].combatant.hp == 65 && seats[1].hand.size() == 6,
         "心眼应只查上一轮，两段全挡仍加抽");
+  duel.Submit(kFirst, PlayCardCommand{seats[0].hand.front().id, {}});
+  duel.Submit(kSecond, PlayCardCommand{seats[1].hand.front().id, {}});
+  duel.Submit(kSecond, PlayCardCommand{seats[1].hand.front().id, {}});
   duel.Next();
-  Check(seats[0].hand.size() == 6 && seats[1].hand.size() == 6, "饕餮未攻击时双方都触发心眼");
+  Check(seats[0].hand.size() == 6 && seats[1].hand.size() == 6, "分别挡住咀嚼的三段后双方都触发心眼");
 }
 
 void RampartThreshold() {
   const auto rampart = BossRelicId(StageBoss::Giant, 1);
   auto low = Warrior(kFirst, {UncommonRelic(2), rampart});
   auto high = Warrior(kSecond, {rampart});
-  low.permanentDeck.assign(2, DeckEntry{CardId(CardPool::Colorless, 24), false});
-  high.permanentDeck = {kDefend, {kDefend.definition, true}};
+  low.permanentDeck = {{CardId(CardPool::Colorless, 24), false}, {kDefend.definition, true}};
+  high.permanentDeck.assign(2, DeckEntry{kDefend.definition, true});
   Fight fight({low, high});
   const auto& seats = fight.state.players;
   for (unsigned i = 0; i < 2; ++i) {
@@ -240,15 +243,15 @@ void RampartThreshold() {
       fight.Submit(seats[i].player, PlayCardCommand{seats[i].hand.front().id, {}});
     }
   }
-  Check(seats[0].combatant.block == 12 && seats[1].combatant.block == 13, "旧盾边界准备错误");
-  // 饕餮打 8，余盾分别为 4/5；首席第二轮另有船夹板新给的 14 盾。
+  Check(seats[0].combatant.block == 14 && seats[1].combatant.block == 16, "旧盾边界准备错误");
+  // 饕餮打 10，余盾分别为 4/6；首席第二轮另有船夹板新给的 14 盾。
   fight.Next();
   Check(seats[0].energy == 3 && seats[0].combatant.block == 14 &&
         seats[1].energy == 4 && seats[1].combatant.block == 0,
         "壁垒残片须只读清除前的余盾，不能保留旧盾或算入新盾");
   fight.Next();
   Check(seats[0].energy == 4 && seats[0].combatant.block == 0 && seats[1].energy == 3,
-        "双段攻击后余盾 6 只加 1 点，上一轮回能不能残留");
+        "吞食后余盾 6 只加 1 点，上一轮回能不能残留");
 }
 
 void GiantPillow() {
@@ -266,15 +269,15 @@ void GiantPillow() {
   Check(seats[0].combatant.block == 0, "仅一人就绪时不能提前给枕石格挡");
   fight.Submit(kFirst, CancelEndTurnCommand{});
   fight.Next();
-  Check(seats[0].combatant.hp == 76 && seats[1].combatant.hp == 66,
-        "镜中人 7×2：第四张仍应给本人 10 盾，第五张则不给");
+  Check(seats[0].combatant.hp == 74 && seats[1].combatant.hp == 64,
+        "镜中人观察 16：第四张仍应给本人 10 盾，第五张则不给");
   fight.Next();
-  Check(seats[0].combatant.hp == 72 && seats[1].combatant.hp == 62,
+  Check(seats[0].combatant.hp == 60 && seats[1].combatant.hp == 50,
         "新一轮出牌计数归零，双方未出牌均应获得枕石格挡");
 }
 
 void TurnEnding() {
-  // 饕餮首轮对每人造成 8 点伤害。先装奥利哈钢，仍应先按清手前剩余的 4 张牌给盾。
+  // 饕餮首轮对每人造成 10 点伤害。先装奥利哈钢，仍应先按清手前剩余的 4 张牌给盾。
   Fight f({Warrior(kFirst, {CommonRelic(9), RareRelic(10)}, kStrikePlus), Warrior(kSecond, {})});
   const auto& s = f.state;
   f.Submit(kFirst, PlayCardCommand{s.players[0].hand.front().id, {s.enemies.front().combatant.id}});
@@ -282,20 +285,20 @@ void TurnEnding() {
   Check(s.players[0].ready && s.players[0].combatant.block == 0 && s.players[0].hand.size() == 4,
         "仅一方就绪时不能触发回合结束遗物");
   f.Submit(kSecond, EndTurnCommand{});
-  Check(s.players[0].combatant.hp == 76 && s.players[1].combatant.hp == 72,
+  Check(s.players[0].combatant.hp == 74 && s.players[1].combatant.hp == 70,
         "斗篷扣应先给本人 4 盾，随后奥利哈钢不再生效");
   f.Next();
-  Check(s.players[0].combatant.hp == 73, "第二轮斗篷扣应按新手牌给 5 盾，抵挡两段共 8 点伤害");
+  Check(s.players[0].combatant.hp == 71, "第二轮斗篷扣应按新手牌给 5 盾，抵挡吞食的 8 点伤害");
 
   auto empty = Warrior(kSecond, {RareRelic(10), CommonRelic(9)});
   empty.permanentDeck.clear();
   Fight g({Warrior(kFirst, {CommonRelic(9)}, kDefend), empty});
   g.Submit(kFirst, PlayCardCommand{g.state.players[0].hand.front().id, {}});
   g.Next();
-  Check(g.state.players[0].combatant.hp == 77 && g.state.players[1].combatant.hp == 78,
+  Check(g.state.players[0].combatant.hp == 75 && g.state.players[1].combatant.hp == 76,
         "已有 5 盾时不追加，空手无盾的队友应独立获得 6 盾");
   g.Next();
-  Check(g.state.players[0].combatant.hp == 75 && g.state.players[1].combatant.hp == 76,
+  Check(g.state.players[0].combatant.hp == 73 && g.state.players[1].combatant.hp == 74,
         "奥利哈钢每轮独立检查格挡，与是否空手无关");
 }
 }  // namespace

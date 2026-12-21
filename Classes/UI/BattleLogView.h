@@ -31,6 +31,7 @@ private:
     cocos2d::Label* title_ = nullptr;
     cocos2d::Node* line_container_ = nullptr;
     std::vector<std::pair<std::string, cocos2d::Color3B>> lines_;
+    int scroll_lines_ = 0;
     bool open_ = false;
 };
 

@@ -61,6 +61,7 @@ struct BossRelicChoice {
 // 每局每位玩家各持一份记录并传入自己的奖励随机流。不改写牌组、生命或金币。
 class BossRewards {
  public:
+  friend struct SaveLoadAccess;
   // 先预览阶段基础奖励，选取或跳过稀有牌后再用最新永久牌组打开遗物栏。
   std::optional<BossRewardPreview> Preview(StageBoss boss) const;
   // 完整设计池预览，不代表每张牌均已发布。P5B 实机选牌由 AdventureContent

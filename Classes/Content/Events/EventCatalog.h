@@ -2,6 +2,7 @@
 #define COCOSTHESPIRE_CLASSES_CONTENT_EVENTS_EVENTCATALOG_H_
 
 #include <array>
+#include <cstdint>
 #include <set>
 #include <string_view>
 #include <vector>
@@ -32,6 +33,10 @@ struct EventInfo {
 const std::vector<EventInfo>& EventCatalog();
 const EventInfo* FindEvent(EventId id);
 
+struct MonsterEncounter;
+// 指定战斗的预览与开战共用此查询；普通战斗、阶段不符或无加赛时返回空。
+const MonsterEncounter* FindEventEncounter(EventId id, int stage, bool rematch = false);
+
 struct EventPlayer {
   battle::PlayerId player{};
   int hp = 0;
@@ -60,6 +65,21 @@ std::vector<EventId> EventCandidates(int stage, int floor, const std::vector<Eve
                                      const std::set<EventId>& seen);
 bool CanRemoveEventCard(const battle::DeckEntry& entry);
 bool CanUpgradeEventCard(const battle::DeckEntry& entry);
+
+// 界面只读查询：当前选项需要玩家挑哪些永久牌组下标，或是否需要交出一件遗物。
+// 不代玩家选择，也不产生随机结果；实际结算仍由 EventRun/AdventureResources 校验。
+enum class EventDeckTargetMode { None, Required, Optional };
+struct EventTargetRule {
+  EventDeckTargetMode deck = EventDeckTargetMode::None;
+  int minCount = 0;
+  int maxCount = 0;
+  bool relicTrade = false;
+};
+EventTargetRule EventTargetRuleFor(EventId id, std::size_t option, std::uint32_t victoryRound,
+                                   const EventPlayer& player, bool duo);
+std::vector<std::size_t> LegalEventDeckTargets(EventId id, std::size_t option,
+                                               std::uint32_t victoryRound,
+                                               const EventPlayer& player, bool duo);
 
 struct EventRelicInfo {
   battle::RelicDefinitionId id;

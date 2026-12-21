@@ -103,7 +103,8 @@ bool SignedStat(StatusTypeId type) {
 
 bool IsDebuff(StatusTypeId type, std::int32_t stacks) {
   return (SignedStat(type) && stacks < 0) ||
-         (stacks > 0 && (type == kPoisonStatus || type == kRendStatus || Timed(type)));
+         (stacks > 0 && (type == kPoisonStatus || type == kRendStatus ||
+                         type == kPetrifyStatus || Timed(type)));
 }
 
 bool Valid(const std::vector<StatusEffect>& records) {
@@ -134,7 +135,12 @@ bool StatusSystem::IsSupported(StatusTypeId type) {
          type == kWeakStatus || type == kVulnerableStatus ||
          type == kDexterityStatus || type == kFrailStatus ||
          type == kArtifactStatus || type == kTemporaryStrengthStatus ||
-         type == kTemporaryDexterityStatus || type == kFocusStatus || type == kRendStatus;
+         type == kTemporaryDexterityStatus || type == kFocusStatus || type == kRendStatus ||
+         type == kPlatingStatus || type == kPetrifyStatus ||
+         type == kFanStatus || type == kRandomAimStatus ||
+         kIntangibleStatus == type || kReplayStrikeStatus == type ||
+         type == kRegenerationStatus || type == kBarricadeStatus || type == kCrownStatus ||
+         type == kRageStatus || type == kStaggeredStatus || type == kSleepingStatus;
 }
 
 /***************************************************************************
@@ -201,7 +207,8 @@ std::optional<std::int32_t> StatusSystem::Stacks(
 StatusResult StatusSystem::Apply(BattleState& state,
                                  std::optional<EntityId> source,
                                  EntityId target, StatusTypeId type,
-                                 std::int32_t stacks) {
+                                 std::int32_t stacks, bool* debuffApplied) {
+  if (debuffApplied) *debuffApplied = false;
   auto found = Find(state, target);
   if (!found.records || !CanApply(type, stacks)) {
     return StatusResult::Fault;
@@ -217,7 +224,8 @@ StatusResult StatusSystem::Apply(BattleState& state,
     return StatusResult::Skipped;
   }
   // 一次减益施加只消耗一层人工制品；不施加部分层数。
-  if (IsDebuff(type, stacks)) {
+  const bool debuff = IsDebuff(type, stacks);
+  if (debuff) {
     const auto artifact = std::find_if(records.begin(), records.end(),
         [](const auto& entry) { return entry.type == kArtifactStatus; });
     if (artifact != records.end()) {
@@ -243,10 +251,12 @@ StatusResult StatusSystem::Apply(BattleState& state,
       it->source = source;
     }
     state.events.Record(StatusChangedEvent{target, type, value});
+    if (debuffApplied) *debuffApplied = debuff;
     return StatusResult::Changed;
   }
   records.push_back({type, stacks, Duration(type, stacks), source});
   state.events.Record(StatusChangedEvent{target, type, stacks});
+  if (debuffApplied) *debuffApplied = debuff;
   return StatusResult::Changed;
 }
 
@@ -319,15 +329,67 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
   }
   std::int64_t numerator = std::max<std::int64_t>(0,
       static_cast<std::int64_t>(base) + *strength + *temporary +
-      (*rend > 0 ? 2 * static_cast<std::int64_t>(*focus) : 0));
+      static_cast<std::int64_t>(*focus) * (*rend > 0 ? 2 : 1));
   std::int64_t denominator = 1;
+  const auto round = state.stamp.round;
+  const PlayerState* attacker = nullptr;
+  const PlayerState* defender = nullptr;
+  for (const auto& player : state.players) {
+    if (player.entity == actor) attacker = &player;
+    if (player.entity == target) defender = &player;
+  }
+  if (attacker && round && attacker->attackBoostRound == round) numerator *= 2;
   if (*weak > 0) {
     numerator *= 3;
     denominator *= 4;
   }
+
+  // 夹击、残酷只作用于玩家攻击敌人；巨像、肉盾只修正相反方向的攻击。
+  std::int64_t vulnerablePercent = 150;
+  if (attacker && !defender) {
+    if (attacker->crueltyPercent < 0) return std::nullopt;
+    vulnerablePercent += attacker->crueltyPercent;
+    for (const auto& ally : state.players) {
+      if (!ally.isAlive() || ally.entity == actor) continue;
+      const auto& marked = ally.flankedEnemies;
+      if (std::find(marked.begin(), marked.end(), target) != marked.end()) {
+        numerator *= 2;
+        break;
+      }
+    }
+  } else if (defender && !attacker) {
+    if (round && defender->colossusRound == round) {
+      const auto exposed = Stacks(state, actor, kVulnerableStatus);
+      if (!exposed) return std::nullopt;
+      if (*exposed > 0) denominator *= 2;
+    }
+    if (defender->bodyguard && defender->isAlive()) {
+      numerator *= 3;
+      denominator *= 2;
+    }
+    if (std::any_of(state.players.begin(), state.players.end(), [&](const auto& ally) {
+          return ally.entity != target && ally.isAlive() && ally.bodyguard;
+        })) denominator *= 2;
+  }
+  // 巨人的惊醒只是空过；只有米诺陶洛斯冲撞后的僵直会放大攻击。
+  if (!defender) {
+    const auto* enemy = state.findEnemy(target);
+    if (enemy && enemy->mechanic == BossMechanic::Minotaur) {
+      const auto staggered = Stacks(state, target, kStaggeredStatus);
+      if (!staggered) return std::nullopt;
+      if (*staggered > 0) {
+        numerator *= 3;
+        denominator *= 2;
+      }
+    }
+  }
+  // 固定倍率及属性加值在双人上限内均适合 int64_t。残酷可叠加，乘前单独检查；
+  // 所有乘区合并后才做唯一一次除法，不能在虚弱、易伤或减伤之间取整。
   if (*vulnerable > 0) {
-    numerator *= 3;
-    denominator *= 2;
+    if (numerator > std::numeric_limits<std::int64_t>::max() / vulnerablePercent)
+      return std::nullopt;
+    numerator *= vulnerablePercent;
+    denominator *= 100;
   }
   const auto damage = numerator / denominator;
   if (damage > std::numeric_limits<std::int32_t>::max()) {

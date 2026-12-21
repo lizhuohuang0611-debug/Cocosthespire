@@ -133,6 +133,11 @@ namespace cts::battle
     // 若 push_back 分配失败，来源仍未改变。实例 ID 的删除不抛异常。
     destination->push_back(card);
     source->erase(position);
+    // 普通或胜利收尾离开 Resolving 后，本次选择和位置不得流入下一张牌。
+    if (from == CardZone::Resolving && player->resolvingCard == card) {
+      player->resolvingHandIndex.reset();
+      player->lastSelection.reset();
+    }
     // 普通出牌归弃牌堆不算弃置；消耗出牌仍是实际消耗。
     if (from == CardZone::Hand && to == CardZone::Discard) {
       ++player->roundHistory.cardsDiscarded;

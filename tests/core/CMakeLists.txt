@@ -98,3 +98,37 @@ add_test(NAME cts_gap4_tests COMMAND cts_gap4_tests)
 add_executable(cts_gap4_public_tests Gap4PublicTests.cpp)
 target_link_libraries(cts_gap4_public_tests PRIVATE cts_core cts_network cts_protocol)
 add_test(NAME cts_gap4_public_tests COMMAND cts_gap4_public_tests)
+
+# P7-E1：真实房主出牌前置条件。
+add_executable(cts_p7_e1_tests P7E1Tests.cpp)
+target_link_libraries(cts_p7_e1_tests PRIVATE cts_core)
+add_test(NAME cts_p7_e1_tests COMMAND cts_p7_e1_tests)
+
+# P7-K1：固有牌的首手安排。
+add_executable(cts_p7_k1_tests P7K1Tests.cpp)
+target_link_libraries(cts_p7_k1_tests PRIVATE cts_core)
+add_test(NAME cts_p7_k1_tests COMMAND cts_p7_k1_tests)
+
+# P7/P8 核心机制独立验收。
+add_executable(cts_p7_selection_tests P7SelectionTests.cpp)
+target_link_libraries(cts_p7_selection_tests PRIVATE cts_core)
+add_test(NAME cts_p7_selection_tests COMMAND cts_p7_selection_tests)
+
+# P7/P8 核心机制独立验收。
+add_executable(cts_p8_m2_tests P8M2Tests.cpp)
+target_link_libraries(cts_p8_m2_tests PRIVATE cts_core)
+add_test(NAME cts_p8_m2_tests COMMAND cts_p8_m2_tests)
+
+# P8.2 G：动态卡牌实例及可信定义回归。
+add_executable(cts_p8_g_tests P8CardMutationTests.cpp)
+target_link_libraries(cts_p8_g_tests PRIVATE cts_core cts_network cts_protocol)
+add_test(NAME cts_p8_g_tests COMMAND cts_p8_g_tests)
+
+# 费用与实例、逐段攻击、自动出牌及重放均使用正式核心。
+add_executable(cts_card_cost_tests CardCostTests.cpp)
+add_executable(cts_advanced_attack_tests AdvancedAttackTests.cpp)
+add_executable(cts_auto_play_tests AutoPlayTests.cpp)
+foreach(target cts_card_cost_tests cts_advanced_attack_tests cts_auto_play_tests)
+    target_link_libraries(${target} PRIVATE cts_core)
+    add_test(NAME ${target} COMMAND ${target})
+endforeach()

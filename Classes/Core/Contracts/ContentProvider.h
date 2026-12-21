@@ -101,7 +101,13 @@ struct CharacterDefinition {
   功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
   说    明：仅当本地尚未定义该类型时补齐。
  ***************************************************************************/
-struct RelicDefinition { RelicDefinitionId id; std::vector<HookSpec> hooks; };
+enum class DragonRelicEffect { None, G2Shield, W1Shield, Seal, EndHandGuard };
+struct RelicDefinition {
+    RelicDefinitionId id;
+    std::vector<HookSpec> hooks;
+    DragonRelicEffect dragonEffect = DragonRelicEffect::None;
+    bool drawOnFirstHeavyAttack = false;
+};
 
 /***************************************************************************
   类型名称：EnemyDefinition
@@ -113,11 +119,18 @@ struct RelicDefinition { RelicDefinitionId id; std::vector<HookSpec> hooks; };
   功    能：静态敌人定义；可选第二条生命，使用同一策略读取 phase。
   说    明：默认无阶段；第二阶段生命必须为正，转换丢弃溢出伤害。
  ***************************************************************************/
+enum class BossMechanic {
+    None, Taotie, Hematite, Obsidian, Medusa, Giant, Mirror, Minotaur,
+    Angel, CherubA, CherubB, Dragon
+};
 struct EnemyDefinition {
     EnemyDefinitionId id;
     std::int32_t maxHp;
     EnemyPolicyId policy;
     std::optional<std::int32_t> secondPhaseHp;
+    BossMechanic mechanic = BossMechanic::None;
+    int openingBlock = 0;
+    int openingArtifact = 0;
 };
 
 /***************************************************************************
@@ -190,6 +203,14 @@ struct EnemyDecisionView {
     std::vector<CombatantView> enemies;
     std::uint32_t phase = 1;
     bool phaseOpeningPending = false;
+    std::uint32_t lastExecutedMove = 0;
+    CardClass lastPlayedClass = CardClass::Other;
+    bool napping = false;
+    int completedNaps = 0;
+    int rage = 0;
+    int crowns = 0;
+    bool hematiteAlive = false;
+    bool obsidianAlive = false;
 };
 
 /***************************************************************************
@@ -210,6 +231,8 @@ struct EffectHistory {
     std::uint64_t cardsExhausted = 0;
     std::uint64_t hpLost = 0;
     std::uint64_t enemyAttackHpLost = 0;
+    std::uint64_t attacksPlayed = 0, skillsPlayed = 0, powersPlayed = 0;
+    std::uint64_t hpLossCount = 0, kills = 0;
 };
 struct DamageReadResult {
     EntityId target{};
@@ -218,6 +241,16 @@ struct DamageReadResult {
     std::int32_t hpLost = 0;
     bool depletedHp = false;  // 归零不等于真正击杀（可能转阶段）。
     bool killed = false;
+};
+/***************************************************************************
+  类型名称：CardSelectionReadResult
+  功    能：描述本次选牌步骤实际选中或移动的卡牌。
+  说    明：destination 为空表示仅选择；cards 保持提交顺序。
+ ***************************************************************************/
+struct CardSelectionReadResult {
+    CardZone source = CardZone::Hand;
+    std::optional<CardZone> destination;
+    std::vector<CardView> cards;
 };
 struct EffectReadView {
     BattleViewStamp stamp;
@@ -247,6 +280,12 @@ struct EffectReadView {
     std::vector<CardView> ownDiscard;
     std::vector<CardView> ownExhaust;
     std::optional<DamageReadResult> lastDamage;
+    // 仅在本张牌结算期间有效；原手牌位置从 0 开始。
+    std::optional<std::size_t> resolvingHandIndex;
+    std::optional<CardSelectionReadResult> lastSelection;
+    int xValue = 0;  // 自动打出时可与实付费用不同。
+    std::vector<DamageReadResult> playDamage;
+    std::uint64_t teamExhausted = 0;
 };
 
 /***************************************************************************
@@ -297,6 +336,7 @@ public:
     virtual const EnemyDefinition* findEnemy(EnemyDefinitionId) const = 0;
     virtual const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId) const = 0;
     virtual const IContentRule* findRule(ContentRuleId) const = 0;
+    virtual const PotionDefinition* findPotion(PotionDefinitionId) const { return nullptr; }
 };
 
 }  // namespace cts::battle

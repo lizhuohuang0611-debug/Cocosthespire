@@ -45,8 +45,17 @@ const T* Unique(const std::vector<T>& items, Key key, Key T::*member) {
   说    明：占位 ID 仅用于解析器形状检查；不创建真实状态、不执行行为。
  ***************************************************************************/
 bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
+  // 只接受核心已知的条件；不在装配时判断尚未开始的牌堆状态。
+  if (form.playCondition != PlayCondition::None &&
+      form.playCondition != PlayCondition::OwnDrawEmpty) {
+    return false;
+  }
   const auto& rule = form.playTargets;
-  if (form.energyCost < 0 || rule.minCount > rule.maxCount ||
+  if (form.energyCost < 0 || form.energyOnDraw < 0 || form.energyOnExhaust < 0 || form.endTurnDamage < 0 ||
+      form.cardClass > CardClass::Power || form.reduction > CostReduction::TeamExhausted ||
+      (form.xCost && (form.energyCost != 0 || form.unplayable || form.reduction != CostReduction::None)) ||
+      (form.unplayable && (!form.effects.empty() || rule.domain != TargetDomain::None)) ||
+      (form.cardClass == CardClass::Power && form.exhaustOnPlay) || rule.minCount > rule.maxCount ||
       rule.maxCount > 1) {
     return false;
   }
@@ -71,6 +80,19 @@ bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
                                    std::nullopt, true));
 }
 }  // namespace
+
+/***************************************************************************
+  函数名称：ContentAssembly::ValidateCardDefinition
+  功    能：复用正式开场的形态检查，验证新登记的卡牌定义。
+  输入参数：definition、registry。
+  返 回 值：普通形态及存在的升级形态全部合法为 true。
+  说    明：只做解析预检，不改变 RNG、资源或行为队列。
+ ***************************************************************************/
+bool ContentAssembly::ValidateCardDefinition(
+    const CardDefinition& definition, const ContentRegistry& registry) {
+  return ValidForm(definition.base, registry) &&
+         (!definition.upgraded || ValidForm(*definition.upgraded, registry));
+}
 
 /***************************************************************************
   函数名称：ContentAssembly::Build
@@ -115,23 +137,49 @@ std::optional<TurnConfig> ContentAssembly::Build(
     }
     for (const auto id : binding->relics) {
       const auto* relic = registry.findRelic(id);
-      if (!relic || relic->id != id) return std::nullopt;
+      if (!relic || relic->id != id || relic->dragonEffect > DragonRelicEffect::EndHandGuard)
+        return std::nullopt;
+      if (relic->dragonEffect != DragonRelicEffect::None) {
+        config.seats.back().dragonEffects.push_back(relic->dragonEffect);
+      }
+      if (relic->drawOnFirstHeavyAttack) config.seats.back().drawOnFirstHeavyAttack = true;
       for (const auto& hook : relic->hooks) {
         config.hooks.push_back({player.entity, hook, &registry});
       }
     }
   }
+  std::optional<EntityId> taotie, angel;
   for (const auto& enemy : state.enemies) {
     entities.push_back(enemy.entity);
     const auto* binding = Unique(enemies, enemy.entity, &EnemyContentBinding::enemy);
     if (!binding) return std::nullopt;
     const auto* definition = registry.findEnemy(binding->definition);
-    if (!definition || definition->id != binding->definition || definition->maxHp <= 0) {
+    if (!definition || definition->id != binding->definition || definition->maxHp <= 0 ||
+        definition->mechanic > BossMechanic::Dragon || definition->openingBlock < 0 ||
+        definition->openingArtifact < 0 || (definition->secondPhaseHp && *definition->secondPhaseHp <= 0)) {
       return std::nullopt;
     }
     const auto* policy = registry.findEnemyPolicy(definition->policy);
-    if (!policy) return std::nullopt;
-    config.enemies.push_back({enemy.entity, 0, policy});
+    if (!policy && definition->mechanic != BossMechanic::Hematite &&
+        definition->mechanic != BossMechanic::Obsidian) return std::nullopt;
+    // 每个随从归属其前方最近的对应本体；孤立随从不是合法遭遇。
+    std::optional<EntityId> parent;
+    switch (definition->mechanic) {
+      case BossMechanic::Taotie: taotie = enemy.entity; break;
+      case BossMechanic::Angel: angel = enemy.entity; break;
+      case BossMechanic::Hematite: case BossMechanic::Obsidian:
+        if (!taotie) return std::nullopt;
+        parent = taotie;
+        break;
+      case BossMechanic::CherubA: case BossMechanic::CherubB:
+        if (!angel) return std::nullopt;
+        parent = angel;
+        break;
+      default: break;
+    }
+    config.enemies.push_back({enemy.entity, 0, policy, definition->mechanic,
+                              definition->openingBlock, definition->openingArtifact,
+                              definition->secondPhaseHp, parent});
   }
   std::sort(entities.begin(), entities.end());
   if (std::adjacent_find(entities.begin(), entities.end()) != entities.end()) {
@@ -151,8 +199,7 @@ std::optional<TurnConfig> ContentAssembly::Build(
     }
     const auto* definition = registry.findCard(instance.definition);
     if (!definition || definition->id != instance.definition ||
-        !ValidForm(definition->base, registry) ||
-        (definition->upgraded && !ValidForm(*definition->upgraded, registry)) ||
+        !ValidateCardDefinition(*definition, registry) ||
         (instance.upgraded && !definition->upgraded)) {
       return std::nullopt;
     }

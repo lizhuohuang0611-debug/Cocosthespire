@@ -16,7 +16,7 @@ class AdventureBattleView final : public IBattleViewClient
 {
 public:
     AdventureBattleView(cts::content::AdventureBattleClient& client,
-                        const std::vector<std::string>& enemy_names);
+                        const std::vector<battle::EnemyDefinitionId>& lineup);
 
     battle::CommandId submit(battle::BattleViewStamp observed,
                              battle::BattleCommand command) override;
@@ -26,15 +26,21 @@ public:
     const CardData* FindCard(battle::CardDefinitionId definition) const override;
     const CardData* FindCardForm(battle::CardDefinitionId definition, bool upgraded) const override;
     std::string EnemyName(battle::EntityId entity) const override;
+    bool EnemyIsBoss(battle::EntityId entity, int max_hp) const override;
+    std::vector<battle::CardView> PileCards(battle::CardZone zone) const override;
 
 private:
-    void BuildEnemyNames(const std::vector<std::string>& names);
     const CardData* BuildCard(battle::CardDefinitionId definition, bool upgraded) const;
 
     cts::content::AdventureBattleClient& client_;
     mutable std::unordered_map<std::uint32_t, CardData> card_cache_;
     mutable std::unordered_map<std::uint32_t, CardData> upgraded_card_cache_;
-    std::unordered_map<std::uint64_t, std::string> enemy_names_;
+    struct EnemyInfo
+    {
+        std::string name;
+        bool is_boss;
+    };
+    std::unordered_map<battle::EntityId, EnemyInfo> enemies_;
 };
 
 } // namespace cocosthespire

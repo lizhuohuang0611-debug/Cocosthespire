@@ -1,20 +1,22 @@
 #include <algorithm>
+#include <cstdint>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <variant>
+#include <vector>
 
-#include "Battle/Actions/ActionExecutor.h"
-#include "Battle/Systems/ContentAssembly.h"
-#include "Battle/Systems/DrawSystem.h"
-#include "Battle/Systems/PlayCardSystem.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Content/BattleContent.h"
+#include "Content/CardCatalog.h"
 #include "Content/Dragon.h"
 #include "Content/Monsters.h"
+#include "Core/Contracts/BattleSystem.h"
 #include "Core/Contracts/StatusIds.h"
-#include "Model/BattleState.h"
 
 namespace {
 using namespace cts::battle;
@@ -22,242 +24,661 @@ using namespace cts::content;
 constexpr auto Weak = EncounterPool::Weak;
 constexpr auto Strong = EncounterPool::Strong;
 constexpr auto Elite = EncounterPool::Elite;
-constexpr EntityId first{70}, second{20};
-constexpr PlayerId a{1}, b{2};
+constexpr PlayerId a{7}, b{2};
+constexpr int kHp = 2000;
+constexpr auto kHammer = CardId(CardPool::Ironclad, 202);
+constexpr auto kBlood = CardId(CardPool::Ironclad, 206);
+constexpr auto kAttack = CardId(CardPool::Ironclad, 1);
+constexpr auto kSkill = CardId(CardPool::Ironclad, 2);
+constexpr auto kPower = CardId(CardPool::Ironclad, 230);
 
-void Check(bool ok, const char* message) {
+void Check(bool ok, const std::string& message) {
   if (!ok) throw std::runtime_error(message);
 }
 
-struct NoRandom final : DecisionRandom {
-  std::uint32_t uniformIndex(std::uint32_t) override {
-    throw std::runtime_error("固定循环不应消耗随机流");
-  }
-};
+const MonsterInfo& Monster(std::uint32_t code) {
+  const auto* monster = FindMonster(code);
+  Check(monster != nullptr, "未登记怪物 " + std::to_string(code));
+  return *monster;
+}
 
-struct Fight {
-  BattleState state;
-  ActionExecutor executor{state};
-  std::optional<TurnManager> turns;
-
-  Fight(EncounterGroup key, std::size_t players, std::vector<DeckEntry> deck = {}) {
-    const auto& registry = BattleContent();
-    const auto lineup = ResolveEncounter(key, players).value();
-    std::vector<EnemyContentBinding> enemies;
-    std::vector<SeatContentBinding> seats;
-    for (std::size_t i = 0; i < players; ++i) {
-      auto& p = state.players.emplace_back();
-      p.player = i == 0 ? a : b;
-      p.entity = i == 0 ? first : second;
-      p.hp = p.maxHp = 80;
-      DrawSystem::SeedShuffleRandom(p, 13, static_cast<std::uint32_t>(i));
-      seats.push_back({p.player, kIroncladCharacter, {}});
-      for (auto entry : deck) {
-        const auto id = static_cast<CardInstanceId>(state.cardInstances.size() + 1);
-        state.cardInstances.push_back({id, entry.definition, p.player, entry.upgraded});
-        p.piles.draw.push_back(id);
-      }
-    }
-    for (const auto id : lineup) {
-      const auto* def = registry.findEnemy(id);
-      Check(def && def->id == id, "阵容中的敌人未注册");
-      auto& e = state.enemies.emplace_back();
-      e.entity = static_cast<EntityId>(100 + state.enemies.size());
-      e.hp = e.maxHp = def->maxHp;
-      enemies.push_back({e.entity, id});
-    }
-    auto config = ContentAssembly::Build(state, registry, seats, enemies, 13);
-    Check(config && config->enemies.size() == lineup.size(), "遭遇装配失败");
-    turns.emplace(executor, std::move(*config));
-    Check(turns->StartFirstRound() == TurnResult::Advanced, "首轮准备失败");
-  }
-
-  EnemyState& Enemy(std::size_t i = 0) { return state.enemies.at(i); }
-  void Move(std::uint32_t move, std::size_t i = 0) {
-    auto& e = Enemy(i);
-    if (!e.intent || !e.plannedMove || e.intent->moveId != move || e.plannedMove->moveId != move) {
-      throw std::runtime_error("第 " + std::to_string(state.stamp.round) + " 轮应预告 " +
-                               std::to_string(move) + "，实际 " +
-                               std::to_string(e.intent ? e.intent->moveId : 0));
+void CheckMove(const MonsterMove& move) {
+  const auto& support = move.allies;
+  Check(!move.name.empty() && (!move.effects.empty() || !move.special.empty() ||
+        support.target != MonsterSupport::None), "招式缺少名称或行动内容");
+  Check(support.block >= 0 && support.strength >= 0 &&
+        (support.target == MonsterSupport::None) == (!support.block && !support.strength),
+        "友军支援的目标与内容不符");
+  for (const auto& effect : move.effects) {
+    const auto* spec = std::get_if<PrimitiveEffectSpec>(&effect);
+    Check(spec != nullptr, "怪物基础招式不是原子效果");
+    const bool self = spec->targets == TargetBinding::Actor;
+    const bool player = spec->targets == TargetBinding::IntentTargets;
+    if (const auto* hit = std::get_if<DealDamageSpec>(&spec->effect)) {
+      Check(player && hit->amount > 0, "攻击目标或伤害错误");
+    } else if (const auto* guard = std::get_if<GainBlockSpec>(&spec->effect)) {
+      Check(self && guard->amount > 0, "自身格挡目标或数值错误");
+    } else {
+      const auto* status = std::get_if<ApplyStatusSpec>(&spec->effect);
+      Check(status && (player || self) && status->stacks &&
+            StatusSystem::CanApply(status->status, status->stacks), "招式状态或目标非法");
     }
   }
-  void Next() {
-    for (const auto& p : state.players) {
-      if (!p.isAlive()) continue;
-      const auto result = turns->EndTurn(p.player);
-      if (result == TurnResult::Advanced) return;
-      Check(result == TurnResult::Applied, "回合结算未正常完成");
-    }
-    throw std::runtime_error("轮次未推进");
-  }
-};
+}
 
-void CheckCatalogAndBranches() {
+void CheckCatalog() {
+  const auto& registry = BattleContent();
   std::set<std::uint32_t> codes, moves;
   std::set<EnemyDefinitionId> definitions;
-  NoRandom random;
+  std::set<EnemyPolicyId> policies;
   for (const auto& m : Monsters()) {
-    Check(codes.insert(m.code).second && !m.name.empty() && m.solo.maxHp > 0 &&
-          m.duo.maxHp == (m.solo.maxHp * 9 + 4) / 5 && m.duo.policy == m.solo.policy &&
-          definitions.insert(m.solo.id).second && definitions.insert(m.duo.id).second,
-          "怪物编号、名称或生命配置错误");
-    Check(BattleContent().findEnemy(m.solo.id) == &m.solo &&
-          BattleContent().findEnemy(m.duo.id) == &m.duo &&
-          BattleContent().findEnemyPolicy(m.solo.policy) == &m, "怪物注册冲突");
-    Check(m.cycle.size() >= 2 && !m.FindMove(0), "循环为空或接受未知招式");
-    auto checkMove = [&](const MonsterMove& move) {
-      Check(move.id / 10 == m.code && !move.name.empty() && !move.effects.empty() &&
-            moves.insert(move.id).second && m.FindMove(move.id) == &move, "招式编号或效果错误");
-    };
-    for (const auto& move : m.cycle) checkMove(move);
-    if (!m.branch) continue;
-    const auto& branch = *m.branch;
-    checkMove(branch.replacement);
-    Check(branch.turn && branch.turn <= m.cycle.size(), "替换步骤越界");
-    EnemyDecisionView view{branch.turn, EntityId{100}, DecisionReason::RoundPlanning, std::nullopt,
-                           {{first, 80, 80, 0, {}}, {second, 60, 70, 0, {}}},
-                           {{EntityId{200}, 12, 12, 0, {}},
-                            {EntityId{100}, m.solo.maxHp, m.solo.maxHp, 0, {}}}};
-    auto& self = view.enemies.back();
-    if (branch.condition == MonsterCondition::HalfHp) self.hp = self.maxHp / 2 + 1;
-    const auto normal = m.plan(view, random);
-    Check(normal.moveId == m.cycle[branch.turn - 1].id, "不满足条件时错误变招");
-    switch (branch.condition) {
-      case MonsterCondition::HalfHp: --self.hp; break;
-      case MonsterCondition::LastAlive: view.enemies.front().hp = 0; break;
-      case MonsterCondition::Weakened: self.statuses.push_back({kWeakStatus, 1, 1}); break;
-      case MonsterCondition::Vulnerable: self.statuses.push_back({kVulnerableStatus, 1, 1}); break;
-      case MonsterCondition::Poisoned: self.statuses.push_back({kPoisonStatus, 1, std::nullopt}); break;
+    Check(m.code && codes.insert(m.code).second && FindMonster(m.code) == &m && !m.name.empty() &&
+          m.solo.maxHp > 0 && m.duo.maxHp == (m.solo.maxHp * 9 + 4) / 5 &&
+          m.opening.block >= 0 && m.opening.artifact >= 0 && m.opening.metallicize >= 0 &&
+          m.opening.regeneration >= 0, "怪物编号、名称、生命或初始配置错误");
+    Check(m.solo.policy == m.duo.policy && policies.insert(m.solo.policy).second &&
+          registry.findEnemyPolicy(m.solo.policy) == &m, "策略重复或登记错误");
+    for (const auto* def : {&m.solo, &m.duo}) {
+      Check(def->id != EnemyDefinitionId{} && definitions.insert(def->id).second &&
+            registry.findEnemy(def->id) == def && MonsterForDefinition(def->id) == &m,
+            "敌人定义重复或无法反查所属怪物");
     }
-    const auto alternate = m.plan(view, random);
-    Check(alternate.moveId == branch.replacement.id, "达到条件未变招");
-    view.previous = EnemyIntent{normal.moveId, {first}, {}};
-    view.players.front().hp = 0;
-    for (auto reason : {DecisionReason::BoardChanged, DecisionReason::BeforeAction}) {
-      view.reason = reason;
-      Check(m.plan(view, random).moveId == normal.moveId, "同轮重选不能改招");
+    Check(!m.moves.empty() && !m.rotations.empty() && !m.FindMove(0), "招式或轮转登记错误");
+    for (const auto& move : m.moves) {
+      Check(move.id / 10 == m.code && moves.insert(move.id).second && m.FindMove(move.id) == &move,
+            "招式编号重复或 FindMove 返回错误");
+      CheckMove(move);
+    }
+    // 局部号 0 也可能是合法开场，逐号与登记表比对，不把它当作缺省值。
+    for (unsigned id = m.code * 10; id < m.code * 10 + 10; ++id) {
+      const auto it = std::find_if(m.moves.begin(), m.moves.end(),
+                                   [id](const auto& move) { return move.id == id; });
+      Check(m.FindMove(id) == (it == m.moves.end() ? nullptr : &*it), "FindMove 错认未登记的招式");
+    }
+    for (const auto& rotation : m.rotations) {
+      Check(!rotation.empty(), "空轮转");
+      for (auto local : rotation) {
+        Check(local < 10 && m.FindMove(m.code * 10 + local), "轮转引用非法招式");
+      }
     }
   }
-  Check(codes.size() == 36 && moves.size() == 107 && definitions.size() == 72,
-        "怪物、招式或定义数量错误");
   Check(!FindMonster(1) && !MonsterForDefinition(EnemyDefinitionId{101}) &&
-        !ResolveEncounter({Weak, 1, 1}, 0) && !ResolveEncounter({Weak, 1, 1}, 3) &&
-        !ResolveEncounter({Weak, 4, 1}, 1) && !ResolveEncounter({Elite, 2, 4}, 2) &&
-        !ResolveEncounter({Strong, 2, 0}, 1), "不应接受 Boss 或无效组号/人数");
+        !Monster(103).FindMove(1041), "未知编号或其他怪物的招式不应命中");
+  for (const auto& boss : StageBosses()) {
+    for (const auto players : {1, 2}) {
+      for (const auto id : BossLineup(boss.boss, players)) {
+        const auto* definition = FindBossEnemy(id);
+        Check(definition && !MonsterForDefinition(id) && registry.findEnemy(id) == definition,
+              "阶段 Boss、待召唤矿石和小天使只能在首领登记表解析");
+      }
+    }
+  }
+  for (const auto pool : {Weak, Strong, Elite}) {
+    for (int stage : {0, 4}) Check(!ResolveEncounter({pool, stage, 1}, 1), "接受了非法阶段");
+    for (int group : {-1, 0, pool == Elite ? 4 : 5}) {
+      const EncounterGroup key{pool, 2, group};
+      Check(!FindMonsterEncounter(key) && !ResolveEncounter(key, 2), "接受了非法组号");
+    }
+    Check(!ResolveEncounter({pool, 1, 1}, 0) && !ResolveEncounter({pool, 1, 1}, 3), "接受了非法人数");
+  }
 }
+
+PlayerSetup Tester(PlayerId id, std::vector<DeckEntry> deck = {}, int hp = kHp) {
+  return {id, kIroncladCharacter, hp, kHp, std::move(deck), {}};
+}
+
+// 所有实战都走正式开战和命令入口，使用快照中的实体和卡牌实例，不约定分配次序。
+struct Fight {
+  BattleSystem core{BattleContent()};
+  BattleSnapshot state{};
+  ClientSequence next[2]{1, 1};
+  std::string label;
+
+  Fight(EncounterGroup key, std::vector<PlayerSetup> seats = {Tester(a)}) {
+    const auto* group = FindMonsterEncounter(key);
+    const auto ids = ResolveEncounter(key, seats.size());
+    Check(group && ids && ids->size() == group->lineup.size(), "阵容解析失败");
+    label = std::string(group->tag) + (seats.size() == 1 ? " 单人：" : " 双人：");
+    auto start = core.start({BattleId{1}, 13, seats, *ids});
+    Check(!start.error && !start.update.stopped && start.update.frame, label + "开战失败");
+    state = std::move(start.update.frame->snapshot);
+    Check(state.stamp.round == 1 && state.phase == BattlePhase::PlayerAction &&
+          state.players.size() == seats.size() && state.enemies.size() == ids->size(), label + "首帧错误");
+  }
+
+  const CombatantView& Player(std::size_t i = 0) const { return state.players.at(i).combatant; }
+  const EnemyView& Enemy(std::size_t i = 0) const { return state.enemies.at(i); }
+
+  void Move(std::size_t slot, unsigned id, std::vector<EntityId> targets = {}) const {
+    const auto& intent = Enemy(slot).intent;
+    Check(intent && intent->moveId == id && intent->targets == targets,
+          label + "第 " + std::to_string(state.stamp.round) + " 轮站位 " + std::to_string(slot + 1) +
+          " 应预告 " + std::to_string(id) + "，实际 " + std::to_string(intent ? intent->moveId : 0) +
+          " 或目标不符");
+  }
+
+  void Submit(std::size_t seat, BattleCommand command) {
+    const auto player = state.players.at(seat).player;
+    const auto seq = next[seat]++;
+    auto update = core.submit(player, {state.stamp, player, CommandId{seq}, seq, std::move(command)});
+    Check(!update.stopped && update.frame && update.results.size() == 1 &&
+          update.results.front().state == CommandState::Resolved,
+          label + "第 " + std::to_string(state.stamp.round) + " 轮命令未结算");
+    state = std::move(update.frame->snapshot);
+  }
+
+  void Play(std::size_t seat, std::size_t enemy) {
+    const auto card = state.players.at(seat).hand.at(0).id;
+    Submit(seat, PlayCardCommand{card, {Enemy(enemy).combatant.id}});
+  }
+
+  void Next() {
+    const auto round = state.stamp.round;
+    for (std::size_t i = 0; i < state.players.size(); ++i) {
+      if (Player(i).hp > 0) Submit(i, EndTurnCommand{});
+    }
+    Check(state.stamp.round == round + 1 && state.phase == BattlePhase::PlayerAction && !state.outcome,
+          label + "未正常进入下一轮");
+  }
+};
 
 void ExerciseAllGroups() {
   std::set<std::uint32_t> used;
+  std::set<std::string_view> tags;
   for (int stage = 1; stage <= 3; ++stage) {
     for (auto pool : {Weak, Strong, Elite}) {
       for (int group = 1; group <= (pool == Elite ? 3 : 4); ++group) {
         const EncounterGroup key{pool, stage, group};
         const auto* encounter = FindMonsterEncounter(key);
         Check(encounter && !encounter->name.empty() && !encounter->lineup.empty() &&
-              (pool != Elite || encounter->lineup.size() == 1), "遭遇组缺失或精英数量错误");
-        for (auto players : {1, 2}) {
-          Fight f(key, players);
-          const auto ids = ResolveEncounter(key, players).value();
+              !encounter->tag.empty() && tags.insert(encounter->tag).second, "组号缺失或标签重复");
+        for (bool duo : {false, true}) {
+          std::vector<PlayerSetup> seats{Tester(a)};
+          if (duo) seats.push_back(Tester(b));
+          Fight f(key, seats);
+          const auto ids = ResolveEncounter(key, seats.size()).value();
+          const auto opening = f.state.enemies;
+          std::set<EntityId> entities;
+          for (const auto& player : f.state.players) {
+            Check(player.combatant.hp == kHp && player.hand.empty() && entities.insert(player.combatant.id).second,
+                  f.label + "测试席位应满血空手入场");
+          }
+          for (std::size_t i = 0; i < ids.size(); ++i) {
+            const auto& m = Monster(encounter->lineup[i]);
+            const auto& def = duo ? m.duo : m.solo;
+            const auto& actor = opening[i].combatant;
+            Check(ids[i] == def.id && MonsterForDefinition(ids[i]) == &m &&
+                  actor.maxHp == def.maxHp && actor.hp == def.maxHp && entities.insert(actor.id).second,
+                  f.label + "定义、站位、实体或开战生命错误");
+            used.insert(m.code);
+          }
           for (unsigned round = 1; round <= 4; ++round) {
-            for (std::size_t i = 0; i < encounter->lineup.size(); ++i) {
-              const auto* m = FindMonster(encounter->lineup[i]);
-              Check(m && MonsterForDefinition(ids.at(i)) == m &&
-                    m->code / 100 == static_cast<unsigned>(stage) &&
-                    f.Enemy(i).maxHp == (players == 1 ? m->solo : m->duo).maxHp,
-                    "阵容和实际开战配置不符");
-              used.insert(m->code);
-              const auto& step = m->cycle[(round - 1) % m->cycle.size()];
-              f.Move(step.id, i);
-              const auto& intent = *f.Enemy(i).intent;
-              const auto count = step.aim == MonsterAim::Self ? 0 : step.aim == MonsterAim::All ? players : 1;
-              Check(intent.targets.size() == static_cast<std::size_t>(count) &&
-                    intent.previews.size() == step.effects.size(), "目标或逐段预告数量错误");
-              if (players == 2 && step.aim == MonsterAim::Single) {
-                const bool oddRound = (round % 2 == 1);
-                const bool preferFirst = (i % 2 == 0) == oddRound;
-                Check(intent.targets == std::vector<EntityId>{preferFirst ? first : second},
-                      "双人默认单体目标未按位置与轮次交替");
+            Check(f.state.enemies.size() == opening.size(), f.label + "敌人站位被移除");
+            for (std::size_t i = 0; i < opening.size(); ++i) {
+              const auto& e = f.Enemy(i);
+              Check(e.combatant.id == opening[i].combatant.id, f.label + "实体挪位");
+              if (e.combatant.hp == 0) {
+                Check(!e.intent, f.label + "离场后仍有意图");
+                continue;
+              }
+              const auto& m = Monster(encounter->lineup[i]);
+              // 引爆和逃跑也会令该站位失去意图，离场不一定表示失血至零。
+              if (!e.intent && round > 3 && (m.ability == MonsterAbility::Barrel ||
+                                             m.ability == MonsterAbility::Steal)) continue;
+              const auto* move = e.intent ? m.FindMove(e.intent->moveId) : nullptr;
+              Check(move, f.label + "存活敌人的意图缺失或未登记");
+              const bool single = std::any_of(move->effects.begin(), move->effects.end(), [](const auto& effect) {
+                return std::get<PrimitiveEffectSpec>(effect).targets == TargetBinding::IntentTargets;
+              });
+              if (single) {
+                const auto target = f.Player((i + round - 1) % seats.size()).id;
+                Check(e.intent->targets == std::vector<EntityId>{target}, f.label + "单体招式未按开战站位轮换目标");
               }
             }
-            if (round < 4) f.Next();
+            f.Next();  // 第四轮也实际结算，而非只看第四轮预告。
           }
         }
       }
     }
   }
-  Check(used.size() == Monsters().size() && MonsterEncounters().size() == 33, "存在未使用的怪物或多余编组");
+  Check(tags.size() == 33 && MonsterEncounters().size() == tags.size() && used.size() == Monsters().size(),
+        "遭遇数量不符或存在未使用的怪物");
 }
 
-void CheckMultiEnemy() {
-  Fight pair({Weak, 2, 3}, 2);
-  Check(pair.Enemy().intent->targets == std::vector<EntityId>{first} &&
-        pair.Enemy(1).intent->targets == std::vector<EntityId>{second}, "配对怪物起手目标错误");
-  pair.Next();
-  Check(pair.state.players[0].hp == 74 && pair.state.players[1].hp == 76 && pair.Enemy(1).block == 4 &&
-        pair.Enemy(1).intent->targets == std::vector<EntityId>{first}, "分席伤害或交替选敌错误");
-
-  // 首轮重锤击杀同伴，不会立刻变招；下轮矿缝鼠仅剩自己，进入困兽分支。
-  Fight lone({Weak, 1, 3}, 1, {{CardId(CardPool::Ironclad, 202)}, {CardId(CardPool::Ironclad, 202)}});
-  Check(lone.turns->TryPlay(a, CardInstanceId{1}, {lone.Enemy(1).entity}) == PlayCardResult::Resolved &&
-        !lone.Enemy(1).isAlive() && !lone.Enemy(1).intent, "非末敌死亡后仍有意图或提前锁胜");
-  lone.Move(1031);
-  lone.Next();
-  lone.Move(1039);
-  Check(lone.state.players[0].hp == 77 && lone.Enemy(1).block == 0, "已死敌人仍在行动");
-  Check(lone.turns->TryPlay(a, CardInstanceId{2}, {lone.Enemy().entity}) == PlayCardResult::VictoryLocked,
-        "击杀最后一名怪物时应锁胜");
-
-  // 第一名敌人毒死，第二名仍应行动；已公布的第二招不能在敌人序列中改成独存招式。
-  Fight poison({Weak, 2, 3}, 1);
-  poison.Next();
-  poison.Move(2042, 1);
-  Check(StatusSystem::Apply(poison.state, first, poison.Enemy().entity, kPoisonStatus, 20) ==
-        StatusResult::Changed, "准备毒杀失败");
-  const int hp = poison.state.players.front().hp;
-  poison.Next();
-  Check(!poison.Enemy().isAlive() && poison.state.players.front().hp == hp - 6,
-        "毒杀同伴后不应跳过或替换第二名敌人的行动");
-  poison.Next();
-  poison.Move(2049, 1);
+int Stacks(const CombatantView& actor, StatusTypeId status) {
+  for (const auto& item : actor.statuses) if (item.type == status) return item.stacks;
+  return 0;
 }
 
-void CheckEliteBranches() {
-  Fight early({Elite, 1, 1}, 1, {{CardId(CardPool::Colorless, 20)}});
-  Check(early.turns->TryPlay(a, CardInstanceId{1}, {early.Enemy().entity}) == PlayCardResult::Resolved,
-        "无法对精英使用致盲");
-  early.Next();
-  early.Move(1219);
-  early.Next();
-  early.Move(1213);
-  Check(early.state.players.front().hp == 74 &&
-        StatusSystem::Stacks(early.state, early.Enemy().entity, kVulnerableStatus) == 1,
-        "提前致盲应取消追责并使督工易伤");
-
-  for (int remaining : {72, 73}) {
-    Fight priest({Elite, 3, 2}, 1);
-    priest.Next();
-    priest.Enemy().hp = remaining;
-    priest.Next();
-    priest.Move(remaining == 72 ? 3229 : 3223);
-    priest.Enemy().hp = 60;
-    const int hp = priest.state.players.front().hp;
-    priest.Next();
-    Check(hp - priest.state.players.front().hp == (remaining == 72 ? 33 : 25),
-          "半血分支应锁定，逐段加力量，轮初另有最后一点毒伤");
+void CheckBats() {
+  Fight bats({Weak, 1, 4});
+  const unsigned rotation[][3] = {{1051, 1052, 1053}, {1052, 1053, 1051}, {1053, 1051, 1052}};
+  const int losses[] = {8, 11, 12};
+  for (unsigned round = 0; round < 3; ++round) {
+    for (std::size_t i = 0; i < 3; ++i) {
+      const auto move = rotation[round][i];
+      if (move == 1053) bats.Move(i, move);
+      else bats.Move(i, move, {bats.Player().id});
+    }
+    const int hp = bats.Player().hp;
+    bats.Next();
+    const auto& flying = bats.Enemy(2 - round).combatant;
+    Check(hp - bats.Player().hp == losses[round] && flying.block == 6 && Stacks(flying, kStrengthStatus) == 1,
+          "W04 飞离加力、逐段伤害或错位轮转错误");
   }
 
-  // 预告追击第二席后，其付血退场，必须重选第一席而不改变本轮招式或缩减敌人生命。
-  Fight target({Elite, 1, 3}, 2, std::vector<DeckEntry>(6, {CardId(CardPool::Ironclad, 206), false}));
-  target.state.players[1].hp = 1;
-  target.Next();
-  target.Move(1232);
-  Check(target.Enemy().intent->targets == std::vector<EntityId>{second}, "未按最低生命选敌");
-  const auto card = target.state.players[1].piles.hand.front();
-  Check(target.turns->TryPlay(b, card, {target.Enemy().entity}) == PlayCardResult::ActorDied,
-        "御血术没有使预告目标退场");
-  target.Move(1232);
-  Check(target.Enemy().intent->targets == std::vector<EntityId>{first} && target.Enemy().maxHp == 116,
-        "退场重选或人数锁定错误");
+  Fight survivors({Weak, 1, 4}, {Tester(a, {{kHammer}})});
+  const auto left = survivors.Enemy(1).combatant.id;
+  const auto right = survivors.Enemy(2).combatant.id;
+  const auto target = survivors.Player().id;
+  survivors.Play(0, 0);
+  Check(!survivors.Enemy().intent && !survivors.Enemy().combatant.hp, "W04 第一只蝙蝠未死亡");
+  survivors.Move(1, 1052, {target});
+  survivors.Move(2, 1053);
+  survivors.Next();
+  survivors.Move(1, 1053);
+  survivors.Move(2, 1051, {target});
+  Check(survivors.Player().hp == kHp - 5, "W04 已死蝙蝠仍在行动");
+  survivors.Next();
+  survivors.Move(1, 1051, {target});
+  survivors.Move(2, 1052, {target});
+  Check(survivors.Enemy(1).combatant.id == left && survivors.Enemy(2).combatant.id == right &&
+        survivors.Player().hp == kHp - 5 - 6, "W04 同种实体死亡后重排站位或串用力量");
+}
+
+void CheckBeetles() {
+  constexpr EncounterGroup pair{Weak, 1, 3};
+  Fight duo(pair, {Tester(a), Tester(b)});
+  const auto first = duo.Player().id, second = duo.Player(1).id;
+  duo.Move(0, 1031, {first});
+  duo.Move(1, 1041, {second});
+  duo.Next();
+  Check(duo.Player().hp == kHp - 6 && duo.Player(1).hp == kHp &&
+        !Stacks(duo.Player(), kFrailStatus) && !Stacks(duo.Player(), kWeakStatus) &&
+        Stacks(duo.Player(1), kFrailStatus) == 1 && Stacks(duo.Player(1), kWeakStatus) == 1,
+        "W03 钳击与酸液未分别命中两席");
+  duo.Move(0, 1032, {second});
+  duo.Move(1, 1042, {first});
+  duo.Next();
+  Check(duo.Player().hp == kHp - 9 && duo.Player(1).hp == kHp - 9, "W03 重击和喷射落点错误");
+  duo.Move(0, 1033);
+  duo.Move(1, 1043, {second});
+  duo.Next();
+  Check(duo.Enemy().combatant.block == 8 && duo.Player().hp == kHp - 9 && duo.Player(1).hp == kHp - 14,
+        "W03 缩壳或啃咬错误");
+
+  Fight kill(pair, {Tester(a, {{kHammer}, {kHammer}})});
+  kill.Play(0, 1);
+  Check(!kill.Enemy(1).combatant.hp && !kill.Enemy(1).intent && !kill.state.outcome,
+        "W03 非末敌死亡后仍有意图或提前获胜");
+  kill.Move(0, 1031, {kill.Player().id});
+  kill.Next();
+  Check(kill.Player().hp == kHp - 6 && !Stacks(kill.Player(), kFrailStatus) && !Stacks(kill.Player(), kWeakStatus),
+        "W03 已死酸囊虫仍施加减益");
+  kill.Play(0, 0);
+  Check(kill.state.outcome == BattleOutcome::Victory, "W03 最后一名敌人死亡未获胜");
+
+  // 第二轮受虚弱，三次带毒刺击+不足以直接杀死锹甲虫，但 12 毒足够在行动前击杀。
+  PlayerSetup silent{a, kSilentCharacter, kHp, kHp,
+                     std::vector<DeckEntry>(3, {CardId(CardPool::Silent, 105), true}), {}};
+  Fight poison(pair, {silent});
+  poison.Next();
+  for (int i = 0; i < 3; ++i) poison.Play(0, 0);
+  const auto& beetle = poison.Enemy().combatant;
+  Check(beetle.hp > 0 && beetle.hp <= Stacks(beetle, kPoisonStatus), "W03 未形成行动前致死毒伤");
+  poison.Move(0, 1032, {poison.Player().id});
+  const int hp = poison.Player().hp;
+  poison.Next();
+  Check(!poison.Enemy().combatant.hp && !poison.Enemy().intent && poison.Player().hp == hp - 3,
+        "W03 毒杀后不应重击，后位酸囊虫仍应喷射");
+  poison.Move(1, 1043, {poison.Player().id});
+}
+
+void CheckRetarget() {
+  // 第二席首轮未受击，次轮被晶体反冲锁定后用御血术付血退场。
+  Fight f({Elite, 1, 3}, {Tester(a), Tester(b, {{kBlood}}, 2)});
+  const auto first = f.Player().id, second = f.Player(1).id;
+  f.Move(0, 1251, {first});
+  f.Next();
+  f.Move(0, 1252, {second});
+  f.Play(1, 0);
+  f.Move(0, 1252, {first});
+  Check(!f.Player(1).hp && f.Enemy().combatant.maxHp == 148, "E03 目标退场或双人生命锁定错误");
+  f.Next();
+  Check(f.Player().hp == kHp - 10 - 8, "E03 退场重选未实际命中存活席位");
+  f.Move(0, 1253, {first});
+}
+
+// 仅在声明了范围的决策中允许恰好一次抽取。固定招及同轮重选不应碰随机流。
+struct Roll final : DecisionRandom {
+  std::uint32_t bound, value;
+  Roll(std::uint32_t count = 0, std::uint32_t index = 0) : bound(count), value(index) {}
+  std::uint32_t uniformIndex(std::uint32_t count) override {
+    Check(count == bound && value < count, "随机范围错误或重复抽取");
+    bound = 0;
+    return value;
+  }
+};
+
+// 按真实编组构造只读视图。只传入已知结算事实，不从玩家剩余生命或核心接入程度推断。
+struct Decision {
+  const MonsterInfo& monster;
+  EnemyDecisionView view{};
+  MonsterFacts facts{};
+
+  Decision(EncounterGroup key, std::size_t slot = 0, unsigned round = 1, bool duo = false)
+      : monster(Monster(FindMonsterEncounter(key)->lineup.at(slot))) {
+    view.round = round;
+    view.reason = DecisionReason::RoundPlanning;
+    view.players = {{EntityId{70}, kHp, kHp, 0, {}}};
+    if (duo) view.players.push_back({EntityId{20}, kHp, kHp, 0, {}});
+    for (auto code : FindMonsterEncounter(key)->lineup) {
+      const auto& member = Monster(code);
+      const int hp = (duo ? member.duo : member.solo).maxHp;
+      view.enemies.push_back({EntityId{100 + view.enemies.size()}, hp, hp, 0, {}});
+    }
+    view.actor = view.enemies.at(slot).id;
+  }
+
+  void Refresh(unsigned id, DecisionReason reason = DecisionReason::BoardChanged) {
+    view.reason = reason;
+    view.previous = EnemyIntent{id, {}, {}};
+  }
+  void Next(unsigned id) {
+    ++view.round;
+    Refresh(id, DecisionReason::RoundPlanning);
+    facts = {};
+  }
+  EnemyPlan Plan(Roll random = {}) const {
+    auto plan = monster.Decide(view, random, facts);
+    Check(!random.bound, "应抽取随机招式但没有抽取");
+    return plan;
+  }
+  void Expect(unsigned id, std::vector<int> attacks = {}, int block = 0, int strength = 0) const {
+    const auto plan = Plan();
+    std::vector<int> hits;
+    int guard = 0, power = 0;
+    for (const auto& effect : plan.effects) {
+      const auto& spec = std::get<PrimitiveEffectSpec>(effect);
+      if (const auto* hit = std::get_if<DealDamageSpec>(&spec.effect)) hits.push_back(hit->amount);
+      if (const auto* shield = std::get_if<GainBlockSpec>(&spec.effect)) guard += shield->amount;
+      if (const auto* status = std::get_if<ApplyStatusSpec>(&spec.effect)) {
+        if (status->status == kStrengthStatus && spec.targets == TargetBinding::Actor) power += status->stacks;
+      }
+    }
+    Check(plan.moveId == id && hits == attacks && guard == block && power == strength,
+          std::string(monster.name) + " 第 " + std::to_string(view.round) + " 轮应选 " +
+          std::to_string(id) + "，实际 " + std::to_string(plan.moveId) + " 或逐段效果错误");
+  }
+};
+
+void CheckSwordAndMirror() {
+  constexpr EncounterGroup key{Strong, 2, 3};
+  const unsigned expected[] = {2131, 2131, 2132, 2132, 2134};
+  for (unsigned i = 0; i < 5; ++i) {
+    Decision sword(key, 0, 1, true);
+    const auto plan = sword.Plan({5, i});
+    Check(plan.moveId == expected[i], "S07 横斩、二连斩、剑阵的 40/40/20 边界错误");
+    if (i == 4) continue;
+    const auto first = sword.view.players[0].id, second = sword.view.players[1].id;
+    Check(!plan.preferredTargets.empty() && plan.preferredTargets.front() == first, "S07 首席目标错误");
+    sword.view.previous = EnemyIntent{plan.moveId, {first}, {}};
+    sword.view.players[0].hp = 0;
+    for (auto reason : {DecisionReason::BoardChanged, DecisionReason::BeforeAction}) {
+      sword.view.reason = reason;
+      const auto again = sword.Plan();
+      Check(again.moveId == plan.moveId && again.preferredTargets == std::vector<EntityId>{second},
+            "S07 退场重选应保留原招并更换目标");
+    }
+  }
+  Decision sword(key);
+  sword.Next(2134);
+  Check(sword.Plan({2, 0}).moveId == 2131 && sword.Plan({2, 1}).moveId == 2132,
+        "S07 剑阵后应等概率二选一");
+  sword.Next(2132);
+  sword.Expect(2133, {16});
+  sword.view.round = 6;
+  sword.Refresh(2134, DecisionReason::RoundPlanning);
+  sword.Expect(2133, {16});
+
+  Decision mirror(key, 1);
+  mirror.Expect(2140, {}, 8);
+  mirror.Next(2140);
+  mirror.facts.leaderMove = 2132;
+  mirror.Expect(2142, {3, 3});
+  mirror.Next(2142);
+  mirror.facts.leaderMove = 2134;
+  mirror.Expect(2144, {}, 4, 1);
+  mirror.Next(2144);
+  mirror.facts.leaderMove = 2133;
+  mirror.Expect(2143, {10});
+  mirror.view.enemies[0].hp = 0;
+  mirror.Next(2143);
+  mirror.Expect(2143, {10});
+  mirror.Refresh(2144, DecisionReason::RoundPlanning);
+  mirror.Expect(2141, {7});
+}
+
+void CheckFacts() {
+  Decision drill({Weak, 1, 2}, 0, 2);
+  drill.view.enemies[0].block = 1;
+  drill.Expect(1022, {8});
+  drill.Refresh(1022);
+  drill.view.enemies[0].block = 0;
+  drill.Expect(1023, {14});
+  drill.Next(1023);
+  drill.Expect(1024, {3, 3});
+
+  Decision probe({Strong, 1, 1});
+  probe.Next(1111);
+  probe.view.players[0].statuses.push_back({kVulnerableStatus, 1, 1});
+  probe.facts.previousHit = true;
+  probe.Expect(1112, {12});
+  probe.facts.previousHit = false;
+  probe.Expect(1113, {5}, 6);
+  probe.Next(1113);
+  probe.Expect(1111, {7});
+
+  Decision hearing({Elite, 1, 1}, 0, 2);
+  hearing.Refresh(1212);
+  hearing.facts.played = {kAttack, kSkill};
+  hearing.Expect(1212, {}, 8, 2);
+  hearing.facts.played.push_back(kAttack);
+  hearing.Expect(1214, {14});
+  hearing.Next(1214);
+  hearing.Expect(1213, {24});
+
+  Decision crystal({Elite, 1, 3}, 0, 2);
+  crystal.facts.reflectedLoss = 0;
+  crystal.Expect(1252, {8});
+  crystal.facts.reflectedLoss = 9;
+  crystal.Expect(1252, {17});
+  crystal.facts.reflectedLoss = 20;
+  crystal.Expect(1252, {23});
+  crystal.Next(1252);
+  crystal.Expect(1253, {6, 6, 6}, 0, 2);
+
+  Decision imitate({Weak, 2, 2});
+  imitate.Expect(2021, {10});
+  imitate.Refresh(2021);
+  imitate.facts.played = {kAttack, kSkill};
+  imitate.Expect(2023, {5, 5});
+  imitate.facts.played = {kSkill, kPower};
+  imitate.Expect(2024, {}, 12);
+  imitate.facts.played = {kPower, kAttack};
+  imitate.Expect(2025, {}, 0, 3);
+  imitate.facts.played = {CardId(CardPool::Special, 5), kAttack};
+  imitate.Expect(2021, {10});
+  imitate.Next(2021);
+  imitate.facts.played = {kSkill};
+  imitate.Expect(2022, {16});
+
+  Decision bash({Strong, 2, 1}, 0, 2);
+  for (int shield : {16, 5, 0}) {
+    bash.view.enemies[0].block = shield;
+    bash.Expect(2112, {8 + shield});
+  }
+
+  Decision rage({Weak, 3, 2});
+  rage.Refresh(3021);
+  rage.view.enemies[0].hp = 42;
+  rage.Expect(3021, {12}, 6);
+  rage.view.enemies[0].hp = 41;
+  rage.Expect(3024, {5, 5, 5}, 0, 1);
+  rage.view.enemies[0].hp = 82;
+  rage.facts.enraged = true;
+  rage.Expect(3024, {5, 5, 5}, 0, 1);
+  rage.Next(3024);
+  rage.Expect(3024, {5, 5, 5}, 0, 1);
+
+  Decision judge({Strong, 3, 2}, 0, 2);
+  judge.view.enemies[0].statuses.push_back({kArtifactStatus, 1, std::nullopt});
+  judge.Expect(3124, {28});
+  judge.Refresh(3124);
+  judge.view.enemies[0].statuses.clear();
+  judge.Expect(3122, {18});
+
+  Decision champion({Elite, 3, 1});
+  champion.Refresh(3211);
+  champion.view.enemies[0].hp = 55;
+  champion.facts.crossedThreshold = true;
+  champion.Expect(3214, {11, 11}, 0, 2);
+  champion.Next(3214);
+  champion.Expect(3212, {8, 8, 8});
+
+  Decision lions({Elite, 3, 2});
+  lions.view.enemies[1].hp = 40;
+  lions.Expect(3221, {14});
+  lions.view.enemies[1].hp = 39;
+  lions.view.enemies[1].block = 20;
+  lions.Expect(3221, {22});
+  lions.view.actor = lions.view.enemies[1].id;
+  lions.Expect(3222, {7}, 8);
+  lions.view.enemies[0].hp = 24;
+  lions.Expect(3222, {15}, 8);
+  lions.view.enemies[0].hp = 0;
+  lions.Expect(3222, {7}, 8);
+
+  Decision priest({Elite, 3, 3});
+  priest.Refresh(3231);
+  priest.facts.played = {kSkill, kPower};
+  priest.Expect(3231, {14});
+  priest.facts.played.push_back(kAttack);
+  priest.Expect(3234, {22});
+  priest.Next(3234);
+  priest.facts.played = {kAttack, kPower};
+  priest.Expect(3232, {8, 8});
+  priest.facts.played.push_back(kSkill);
+  priest.Expect(3235, {12, 12});
+  priest.Next(3235);
+  priest.facts.played = {kSkill, kAttack};
+  priest.Expect(3233, {28}, 0, 2);
+}
+
+void CheckCompanions() {
+  Decision supply({Strong, 1, 3}, 1, 2);
+  supply.Expect(1142, {4});
+  supply.Refresh(1142);
+  supply.view.enemies[0].hp = 0;
+  supply.Expect(1144, {}, 0, 3);
+  supply.Refresh(1144, DecisionReason::BeforeAction);
+  supply.Expect(1144, {}, 0, 3);
+  supply.Next(1144);
+  supply.Expect(1145, {4}, 5);
+  supply.Next(1145);
+  supply.Expect(1146, {3, 3, 3});
+  supply.Next(1146);
+  supply.Expect(1147, {10});
+  supply.Next(1147);
+  supply.Expect(1145, {4}, 5);
+
+  // 核心可在出牌后或下一次规划时调用策略。以加压实际结算为起点检查整套 C 循环。
+  Fight alone({Strong, 1, 3}, {Tester(a, {{kHammer, true}})});
+  alone.Play(0, 0);
+  Check(!alone.Enemy().combatant.hp && !alone.Enemy().intent, "S03 重锤+ 未击杀风镐工");
+  alone.Next();
+  if (!Stacks(alone.Enemy(1).combatant, kStrengthStatus)) {
+    alone.Move(1, 1144);
+    alone.Next();
+  }
+  const auto target = alone.Player().id;
+  Check(Stacks(alone.Enemy(1).combatant, kStrengthStatus) == 3 && alone.Player().hp == kHp,
+        "S03 加压未获得 3 力量或插入额外行动");
+  alone.Move(1, 1145, {target});
+  alone.Next();
+  Check(alone.Player().hp == kHp - 7 && alone.Enemy(1).combatant.block == 5, "S03 防卫结算错误");
+  alone.Move(1, 1146, {target});
+  alone.Next();
+  Check(alone.Player().hp == kHp - 7 - 18, "S03 高压喷射未逐段应用力量");
+  alone.Move(1, 1147, {target});
+  alone.Next();
+  Check(alone.Player().hp == kHp - 7 - 18 - 13 && Stacks(alone.Player(), kWeakStatus) == 1,
+        "S03 扳手重击伤害或虚弱错误");
+  alone.Move(1, 1145, {target});
+
+  Decision miner({Strong, 1, 4});
+  miner.Next(1151);
+  miner.facts.skipped = true;
+  miner.Expect(1151, {7});
+  miner.Next(1151);
+  miner.Expect(1152, {}, 15);
+
+  Decision ghoul({Elite, 1, 2}, 0, 3);
+  ghoul.facts.firstRound = 3;
+  ghoul.Expect(1221, {9});
+  ghoul.view.round = 4;
+  ghoul.Expect(1222, {4, 4});
+
+  Decision statue({Weak, 2, 3});
+  statue.facts.awakened = false;
+  statue.Expect(2030, {}, 8);
+  statue.Refresh(2030);
+  statue.facts.awakened = true;
+  statue.Expect(2031);
+  statue.Next(2031);
+  statue.Expect(2032, {8});
+  statue.Next(2032);
+  statue.Expect(2033, {4, 4});
+  statue.Next(2033);
+  statue.Expect(2034, {}, 8, 2);
+  statue.Next(2034);
+  statue.Expect(2032, {8});
+  Decision bell({Weak, 2, 3}, 1);
+  bell.Expect(2041, {9});
+  bell.Next(2041);
+  bell.Expect(2042);
+  bell.Refresh(2042);
+  bell.view.enemies[0].hp = 0;
+  bell.Expect(2043, {12});
+  bell.Next(2043);
+  bell.Expect(2044, {7}, 8);
+  bell.Next(2044);
+  bell.Expect(2043, {12});
+
+  Decision thief({Weak, 2, 4}, 0, 3);
+  thief.Expect(2053);
+  Decision rat({Weak, 2, 4}, 2);
+  rat.Expect(2063);
+  rat.Refresh(2063);
+  rat.view.enemies[0].hp = 0;
+  rat.Expect(2064, {}, 0, 2);
+  rat.Next(2064);
+  rat.Expect(2062, {7});
+  rat.view.actor = rat.view.enemies[1].id;
+  rat.Expect(2064, {}, 0, 2);
+
+  Decision escort({Weak, 3, 4}, 1);
+  escort.Expect(3062);
+  escort.view.enemies[0].hp = 0;
+  escort.Expect(3062, {}, 8);
+  escort.view.actor = escort.view.enemies[2].id;
+  escort.Expect(3061, {7}, 4);
+
+  Decision trainer({Strong, 3, 3}, 0, 3);
+  trainer.Expect(3133, {}, 10);
+  trainer.Refresh(3133);
+  trainer.view.enemies[1].hp = 0;
+  trainer.Expect(3134, {}, 10, 3);
 }
 
 void CheckRooms() {
@@ -280,7 +701,13 @@ void CheckRooms() {
             eventFight |= map.nodes[id].type == RoomType::Event;
             Check(lineup && lineup == ResolveEncounter(*room.encounter, 2), "地图组号与阵容不符");
           } else if (room.type == RoomType::Boss) {
-            Check(lineup && *lineup == EnemyLineup{BossDefinition(*map.boss, 2)->id}, "地图 Boss 被替换");
+            for (const auto players : {1, 2}) {
+              const auto bossLineup = CurrentEnemies(rooms, players);
+              Check(bossLineup && *bossLineup == BossLineup(*map.boss, players) &&
+                    !bossLineup->empty() && bossLineup->front() == BossDefinition(*map.boss, players)->id,
+                    "地图 Boss 身份、随从站位或按人数解析的阵容错误");
+            }
+            Check(!CurrentEnemies(rooms, 0) && !CurrentEnemies(rooms, 3), "地图 Boss 接受了非法人数");
           } else {
             Check(!lineup, "非战斗房间不应有敌人");
           }
@@ -308,12 +735,16 @@ void CheckRooms() {
 
 int main() {
   try {
-    CheckCatalogAndBranches();
+    CheckCatalog();
     ExerciseAllGroups();
-    CheckMultiEnemy();
-    CheckEliteBranches();
+    CheckBats();
+    CheckBeetles();
+    CheckRetarget();
+    CheckSwordAndMirror();
+    CheckFacts();
+    CheckCompanions();
     CheckRooms();
-    std::cout << "[PASS] 36 种怪物、107 招、33 组单双人实战及地图接入\n";
+    std::cout << "[PASS] 怪物登记、33 组单双人四轮实战、条件决策及地图接入\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "[FAIL] " << error.what() << '\n';

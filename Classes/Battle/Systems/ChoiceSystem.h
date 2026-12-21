@@ -17,6 +17,11 @@
 
 namespace cts::battle {
 struct BattleState;
+struct CardInstance;
+
+// 确认实例唯一、只属于本人指定牌区。只在本次访问中使用返回值。
+const CardInstance* ChoiceSourceCard(const BattleState& state, PlayerId owner,
+                                     CardInstanceId id, CardZone source);
 
 // 与公共 ChoiceView.options 一致；强类型 ID 防止把卡牌当作实体。
 using ChoiceOption = std::variant<EntityId, CardInstanceId>;
@@ -32,6 +37,10 @@ struct PendingChoice {
   PlayerId owner{};
   TargetRule rule{};
   std::vector<ChoiceOption> options;
+  // 仅房主保存筛选契约，不进入 ChoiceView 或网络协议。
+  std::optional<std::vector<CardDefinitionId>> allowedDefinitions;
+  // 房主抽样出的确切实例；不能让同定义的其余副本也成为候选。
+  std::optional<std::vector<CardInstanceId>> allowedInstances{};
 };
 
 /***************************************************************************
@@ -103,7 +112,11 @@ class ChoiceSession {
     说    明：不自动降低 minCount；没有实际需要时不分配请求 ID。
    ***************************************************************************/
   ChoiceOpenResult Open(const BattleState& state, PlayerId owner,
-                        const TargetRule& rule);
+                        const TargetRule& rule,
+                        const std::optional<std::vector<CardDefinitionId>>&
+                            allowed_definitions = std::nullopt,
+                        const std::optional<std::vector<CardInstanceId>>&
+                            allowed_instances = std::nullopt);
 
   /***************************************************************************
     函数名称：Submit
@@ -167,6 +180,17 @@ enum class ChoiceMoveResult { Moved, InvalidSelection, Closed, InternalFault };
 ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
                                       const ChoiceSelection& selection,
                                       CardZone destination);
+
+/***************************************************************************
+  函数名称：ValidAutomaticCardSelection / ApplyAutomaticCardSelection
+  功    能：验证并执行可信自动选牌规格。
+  输入参数：spec；state/owner：当前房主状态与本人席位。
+  返 回 值：规格是否合法 / 执行结果。
+  说    明：随机状态与牌区仅在整批成功后提交，不使用客户端选择凭据。
+ ***************************************************************************/
+bool ValidAutomaticCardSelection(const AutomaticCardSelectionSpec& spec);
+ChoiceMoveResult ApplyAutomaticCardSelection(
+    BattleState& state, PlayerId owner, const AutomaticCardSelectionSpec& spec);
 
 }  // namespace cts::battle
 #endif  // COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CHOICE_SYSTEM_H_

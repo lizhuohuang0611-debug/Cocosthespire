@@ -3,6 +3,7 @@
 #define COCOSTHESPIRE_SCENES_SCENES_H_
 
 #include "cocos2d.h"
+#include "Common/BossTestConfig.h"
 
 namespace cocosthespire {
 
@@ -10,6 +11,8 @@ cocos2d::Scene* CreateMainMenuScene();
 cocos2d::Scene* CreateCharacterSelectScene();
 cocos2d::Scene* CreateMapScene();
 cocos2d::Scene* CreateBattleScene();
+cocos2d::Scene* CreateBossTestScene(const BossTestConfig& config, BossTestResult result);
+cocos2d::Scene* CreateBossTestBattleScene(const BossTestConfig& config);
 cocos2d::Scene* CreateRewardScene();
 cocos2d::Scene* CreateResultScene(bool victory);
 cocos2d::Scene* CreateOnlineScene();

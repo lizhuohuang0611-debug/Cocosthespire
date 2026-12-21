@@ -38,6 +38,11 @@ const std::array<StageBossInfo, 6>& StageBosses();
 const BossMove* FindBossMove(std::uint32_t moveId);
 // 按开战人数选一次；玩家退场后不重新缩放生命。
 const battle::EnemyDefinition* BossDefinition(StageBoss boss, std::size_t playerCount);
+// 站位即结算顺序：本体在前，矿石为待召唤槽，小天使开场在场。
+// 未知阶段 Boss 或不支持的人数返回空阵容。
+std::vector<battle::EnemyDefinitionId> BossLineup(StageBoss boss, std::size_t playerCount);
+const battle::EnemyDefinition* FindBossEnemy(battle::EnemyDefinitionId id);
+std::string_view BossEnemyName(battle::EnemyDefinitionId id);
 const battle::IEnemyPolicy* FindBossPolicy(battle::EnemyPolicyId id);
 
 }  // namespace cts::content

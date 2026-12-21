@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "Common/BossTestConfig.h"
 #include "Common/GameTypes.h"
 #include "Common/UiRandom.h"
 #include "Content/AdventureBattleClient.h"
@@ -49,6 +50,8 @@ class GameSession
 {
 public:
     static GameSession& Get();
+    // 不接触正式单机单例；返回拥有一场已启动战斗的临时会话。
+    static std::unique_ptr<GameSession> CreateBossTest(const BossTestConfig& config);
     static CharacterData BuildCharacterData(std::uint32_t definition_id);
     static CardData BuildCardData(battle::DeckEntry entry);
 
@@ -102,6 +105,9 @@ public:
     bool BeginBattle();
     /// 将真实终局交回 AdventureRun；成功后再进入奖励/失败流程。
     bool FinishBattle();
+    // 本地调试快捷入口。
+    bool DebugWinBattle();
+    bool DebugAddGold(int amount);
     bool HasActiveBattle() const
     {
         return active_battle_.has_value();
@@ -126,12 +132,29 @@ public:
     std::optional<cts::content::BossRelicOffer> OpenBossRelics();
     bool ChooseBossRelic(cts::battle::RelicDefinitionId id,
                          const std::vector<std::size_t>& targets = {});
+
+    /// 商店：货架、购买卡牌/药水、删牌服务。全部由 AdventureRun 校验与扣款。
+    std::optional<cts::content::ShopStock> OpenShopStock() const;
+    bool BuyShopCard(std::size_t slot);
+    bool BuyShopPotion(std::size_t slot, std::optional<std::size_t> replace = std::nullopt);
+    std::optional<int> ShopRemovalPrice() const;
+    bool RemoveShopCard(std::size_t deck_index);
+    /// 是否持有商店会员卡（用于展示折后价）。
+    bool ShopMember() const;
+    /// 当前持有药水与栏位（商店替换、界面展示用）。
+    std::vector<cts::content::PotionId> held_potions() const;
+    int potion_capacity() const;
+    /// 在非战斗界面使用一瓶局外可用药水（回血）；成功只移除该槽位。
+    bool UsePotionOutsideBattle(std::size_t slot);
     bool AdvanceStage();
     bool Camp(cts::content::CampAction action,
               std::optional<std::size_t> target = std::nullopt);
 
     bool Vote(std::size_t option);
     bool SettleEvent();
+    /// 只按玩家明确选择的目标结算事件，不代选、不自动尝试。
+    bool SettleEventWithTargets(const cts::content::EventTargets& targets,
+                                const cts::content::EventRelicTargets& trade_ins = {});
     const cts::content::EventRoom* current_event() const;
     std::vector<cts::battle::DeckEntry> EventCardOffer(std::size_t group) const;
     bool ChooseEventCard(std::size_t group, std::optional<std::size_t> selected);
@@ -153,8 +176,8 @@ public:
         return *random_;
     }
 
-    /// 当前房间敌人显示名（按实体顺序，供战斗界面使用）。
-    std::vector<std::string> current_enemy_names() const;
+    /// 实际开战阵容，顺序包含尚未登场但已有实体的保留槽。
+    const std::vector<battle::EnemyDefinitionId>& current_enemy_lineup() const;
 
     int cards_played() const
     {
@@ -178,8 +201,13 @@ public:
         return seed_;
     }
 
+    /// 存档/读档：只在地图等非战斗、无待选奖励的安全状态使用。
+    bool SaveGame(const std::string& path) const;
+    bool LoadGame(const std::string& path);
+
 private:
     GameSession() = default;
+    bool BeginBattleWithSeed(std::uint64_t battle_seed);
     void RefreshCaches();
 
     CharacterData character_;

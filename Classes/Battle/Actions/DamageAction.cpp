@@ -9,7 +9,10 @@
 #include <variant>
 
 #include "Battle/Actions/ActionContext.h"
+#include "Battle/Actions/DrawCardsAction.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/CardTriggers.h"
+#include "Model/BattleState.h"
 
 namespace cts::battle {
 
@@ -48,8 +51,41 @@ StepResult DamageAction::advance(ActionContext& context,
   }
 
   // 只有规则结算成功，才读取实际结果并处理死亡。
-  return BattleLifecycle::AfterDamage(context.state(), request_,
-                                      std::get<DamageResult>(resolution));
+  auto& state = context.state();
+  const auto& hit = std::get<DamageResult>(resolution);
+  const auto step = BattleLifecycle::AfterDamage(state, request_, hit);
+  if (hit.skipped || !std::holds_alternative<StepCompleted>(step)) return step;
+  // 空冠只认角色实际执行的攻击牌单段，不读宣告值，也不受转阶段假击杀影响。
+  if (hit.hp_lost >= 15 && request_.kind == DamageKind::Attack && request_.source &&
+      state.findEnemy(request_.target)) {
+    for (auto& p : state.players) {
+      if (p.entity == *request_.source && p.isAlive() && p.drawOnFirstHeavyAttack &&
+          p.resolvingCard && p.resolvingClass == CardClass::Attack) {
+        p.drawOnFirstHeavyAttack = false;
+        context.scheduleFollowUp(std::make_unique<DrawCardsAction>(p.entity, 2));
+        break;
+      }
+    }
+  }
+  for (const auto& p : state.players) {
+    if (!p.isAlive()) continue;
+    if (p.entity == request_.target) {
+      if (hit.hp_lost) QueueCardTriggers(context, p.entity, CardTiming::LostHp);
+      if (request_.kind == DamageKind::Attack && request_.source && state.findEnemy(*request_.source))
+        QueueCardTriggers(context, p.entity, CardTiming::Attacked, *request_.source);
+    }
+    if (request_.kind != DamageKind::Attack || !request_.source) continue;
+    // 相持按每段攻击判定；涂毒和调制只认实际穿盾。转阶段后仍是同一实体。
+    const auto* enemy = state.findEnemy(request_.target);
+    if (!enemy || !enemy->isAlive()) continue;
+    QueueCardTriggers(context, p.entity, CardTiming::EnemyAttacked, request_.target);
+    if (hit.hp_lost && request_.source == p.entity)
+      QueueCardTriggers(context, p.entity, CardTiming::EnemyHit, request_.target);
+    if (hit.hp_lost && request_.source != p.entity)
+      QueueCardTriggers(context, p.entity, CardTiming::AllyHit, request_.target,
+                        CardClass::Other, {}, *request_.source);
+  }
+  return step;
 }
 
 }  // namespace cts::battle

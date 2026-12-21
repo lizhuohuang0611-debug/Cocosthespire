@@ -123,6 +123,8 @@ struct ApplyStatusSpec {
  ***************************************************************************/
 struct RequestChoiceSpec {
   TargetRule rule{};
+  // nullopt = 不筛选；存在但为空 = 无合法定义。由 B 按类型/品质生成。
+  std::optional<std::vector<CardDefinitionId>> allowedDefinitions;
 };
 
 /***************************************************************************
@@ -132,6 +134,20 @@ struct RequestChoiceSpec {
  ***************************************************************************/
 struct MoveChosenCardsSpec {
   CardZone destination = CardZone::Discard;
+  bool selectOnly = false;  // true 时不移动，后续规则读取本次选择。
+};
+
+/***************************************************************************
+  类型名称：AutomaticCardSelectionSpec
+  功    能：由房主从本人牌区随机选一张或选择全部合法实例。
+  说    明：允许仅选择；不建立交互请求；不允许 All 批量入手。
+ ***************************************************************************/
+enum class CardSelectionMode { RandomOne, All };
+struct AutomaticCardSelectionSpec {
+  TargetDomain domain = TargetDomain::OwnHand;
+  CardSelectionMode mode = CardSelectionMode::RandomOne;
+  std::optional<CardZone> destination = CardZone::Exhaust;
+  std::optional<std::vector<CardDefinitionId>> allowedDefinitions;
 };
 
 /***************************************************************************
@@ -170,10 +186,139 @@ struct RemoveStatusSpec {
  ***************************************************************************/
 struct AdjustNormalDrawSpec { std::int32_t delta = 0; };
 
+/***************************************************************************
+  类型名称：CardGenerationEntry / GenerateCardsSpec
+  功    能：从可信定义形态列表生成若干本场实例。
+  说    明：单候选固定生成；多候选等概率有放回；Hand 满时进入 Discard。
+ ***************************************************************************/
+struct CardGenerationEntry {
+  CardDefinitionId definition{};
+  bool upgraded = false;
+};
+struct GenerateCardsSpec {
+  std::vector<CardGenerationEntry> pool;
+  std::uint32_t count = 1;
+  CardZone destination = CardZone::Hand;
+  bool randomPosition = false;
+};
+
+/***************************************************************************
+  类型名称：CardCopySource / CopyCardsSpec
+  功    能：复制正在结算的牌或最近一组实际选择的实例。
+  说    明：每个源实例生成 count 张，保留定义和升级标记，新实例 ID 独立。
+ ***************************************************************************/
+enum class CardCopySource { Resolving, LastSelection };
+struct CopyCardsSpec {
+  CardCopySource source = CardCopySource::Resolving;
+  std::uint32_t count = 1;
+  CardZone destination = CardZone::Discard;
+};
+
+/***************************************************************************
+  类型名称：TransformSelectedCardsSpec
+  功    能：将最近一组实际选择的牌原位替换为指定可信形态。
+  说    明：不改 ID、归属和牌区顺序；不能变化正在结算的牌。
+ ***************************************************************************/
+struct TransformSelectedCardsSpec {
+  CardGenerationEntry replacement;
+};
+
+// 战斗内修饰只作用于实例。卡牌类型由内容装配提供，不按名称推断。
+enum class CardClass { Other, Attack, Skill, Power };
+enum class CostReduction { None, AttacksThisRound, SkillsThisRound, TeamExhausted };
+enum class CardSet { Hand, LastSelection, LastDrawn, RandomPositiveHand, Resolving, RandomDrawNoReplay };
+enum class CardChange { Upgrade, RetainTurn, Ethereal, CostCap, CostFree, CostReduce, Replay, ExhaustOnPlay, Sly };
+enum class ChangeDuration { Turn, Battle, NextPlay };
+struct ModifyCardsSpec {
+  CardSet set = CardSet::Hand;
+  CardChange change = CardChange::Upgrade;
+  ChangeDuration duration = ChangeDuration::Battle;
+  int amount = 0;
+};
+struct AutoPlaySpec {
+  std::uint32_t count = 1;
+  bool useX = false;
+  bool exhaust = false;
+};
+
+// 一条可叠加、按席位登记的触发。延迟值按本人的下一轮计算，不修改静态角色定义。
+enum class CardTiming {
+  Immediate, TurnStart, AfterDraw, TurnEnd, Played, Attacked, Drew, Discarded,
+  Exhausted, LostHp, GainedFocus, EnemyHit, Shuffled, GainedBlock, Killed,
+  AppliedDebuff, AppliedVulnerable, EnemyAttacked, AllyHit
+};
+enum class CardResponse {
+  Block, Energy, Draw, Strength, Dexterity, Focus, Vulnerable, ClearFocus,
+  AdjustDraw, DamageAll, DamageRandom, PoisonAll, PoisonSource, RendSource,
+  Retaliate, Generate, ReturnCard, KeepBlock, KeepHand, PreventFocusLoss,
+  NoDraw, FreeAttack, FreeSkill, ReplayAttack, ReplaySkill, Heal, LoseHp,
+  GrowMaxHp, NextBattle, RandomDiscardReturn, AutoPlay, DoubleBlock, AttackBoost,
+  MultiplyFocus, DrawIfFocused, HandSizeBlock, RememberBlock, BlockStored, ReduceAttacker,
+  LoseStrength, NoCardBlock, DrawOnShuffle, BlockOnDefend,
+  SlySkills, ReturnFirstCard, AutoPlayStrikes, PlayRandomAttack, PlayExhaustedShivs,
+  ReturnAttack, DamageSource, AttackDexterity, Cruelty, FirstCardBlock, Bodyguard, Colossus,
+  Flank, Corruption, ShivBonus, FirstShivBonus, ExtraPoisonTicks, DiscardOne, CopyThirdAttack,
+  BoundHpLoss, WeakenOnAttack, PoisonAllyTarget
+};
+struct CardTriggerSpec {
+  CardTiming timing = CardTiming::Immediate;
+  CardResponse response = CardResponse::Block;
+  int amount = 0;
+  CardClass filter = CardClass::Other;
+  std::uint32_t interval = 1;  // 每几次实际事件生效一次。
+  std::uint32_t delay = 0;     // 当前轮为 0。
+  bool once = false;
+  bool thisTurn = false;
+  CardGenerationEntry generated{};
+  int growth = 0;
+};
+
+// 逐段重读存活目标。攻击次数在该动作开始时冻结，避免把多段合并为一次伤害。
+enum class RepeatSource { Fixed, X, Focus, AttacksBefore, TimesHurt, Selected, Growing, EchoKills, Shiv };
+struct RepeatedAttackSpec {
+  RepeatSource source = RepeatSource::Fixed;
+  int damage = 0;
+  int extra = 0;
+  std::optional<ApplyStatusSpec> afterHit;
+  std::optional<StatusTypeId> requiredStatus;
+};
+struct WeakenXSpec { int extra = 0; };
+struct ClearBlockSpec {};
+struct TriggerPoisonSpec {};
+struct ShuffleDiscardSpec {};
+
+// 候选由静态卡池定义或服务端实际牌堆提供，客户端只能提交会话中的实例 ID。
+enum class PileOperation {
+  Bottom, FetchAttacks, SampleDraw, FetchRare, CopyTop, ReturnAttack, GenerateAttack, Nightmare
+};
+struct PileOperationSpec {
+  PileOperation operation;
+  int amount = 0;
+  std::vector<CardDefinitionId> allowed{};
+  std::vector<CardDefinitionId> multiplayer{};
+};
+
+enum class EnemyOperation {
+  SummonOres, SwallowOres, StartNap, Nap, Wake, AccumulateRage, Crash,
+  Recover, Coronate, GuardParent, GiveCards, TransformCards, ClearWeakVulnerable
+};
+struct EnemyOperationSpec {
+  EnemyOperation operation;
+  int amount = 0;
+  CardDefinitionId card{};
+  CardDefinitionId replacement{};
+  CardZone zone = CardZone::Discard;
+  bool randomPosition = false;
+};
+
 using PrimitiveEffect = std::variant<
     DealDamageSpec, PayHpSpec, GainBlockSpec, DrawCardsSpec,
     ApplyStatusSpec, RequestChoiceSpec, MoveChosenCardsSpec,
-    GainEnergySpec, HealSpec, RemoveStatusSpec, AdjustNormalDrawSpec, DirectDamageSpec>;
+    GainEnergySpec, HealSpec, RemoveStatusSpec, AdjustNormalDrawSpec, DirectDamageSpec,
+    AutomaticCardSelectionSpec, GenerateCardsSpec, CopyCardsSpec,
+    TransformSelectedCardsSpec, ModifyCardsSpec, AutoPlaySpec, CardTriggerSpec,
+    RepeatedAttackSpec, ClearBlockSpec, TriggerPoisonSpec, ShuffleDiscardSpec, WeakenXSpec,
+    PileOperationSpec, EnemyOperationSpec>;
 
 /***************************************************************************
   类型名称：PrimitiveEffectSpec
@@ -213,6 +358,13 @@ struct DeckEntry {
 };
 
 /***************************************************************************
+  类型名称：PlayCondition
+  功    能：定义可信卡牌形态的额外出牌前置条件。
+  说    明：由房主在扣费前读取本人实际状态；不属于效果或网络输入。
+ ***************************************************************************/
+enum class PlayCondition { None, OwnDrawEmpty };
+
+/***************************************************************************
   类型名称：CardForm
   功    能：描述卡牌普通或升级形态的费用、目标与效果。
   说    明：effects 按声明顺序解释，retain 和 exhaustOnPlay 只是定义标记。
@@ -223,6 +375,22 @@ struct CardForm {
   bool exhaustOnPlay = false;
   bool retain = false;
   std::vector<EffectSpec> effects;
+  PlayCondition playCondition = PlayCondition::None;
+  bool innate = false;  // 固有：只影响本场初始抽牌堆的顺序。
+  bool xCost = false;
+  bool unplayable = false;
+  bool ethereal = false;
+  CardClass cardClass = CardClass::Other;
+  CostReduction reduction = CostReduction::None;
+  int energyOnExhaust = 0;
+  int energyOnDraw = 0;
+  int endTurnDamage = 0;
+  bool defendTag = false;  // 仅明确标为防御类的牌，不按能否提供格挡推断。
+  bool strikeTag = false, shivTag = false;
+  bool sly = false, playFromExhaustAtEnd = false;
+  bool afterDrawGeneration = false;  // 允许可信抽后钩子生成单张该基础形态。
+  bool battleStartGeneration = false;  // 允许可信开战钩子生成单张该确切形态。
+  bool battleOnly = false;  // 不进入永久牌组，不参与变化。
 };
 
 /***************************************************************************
@@ -235,6 +403,17 @@ struct CardDefinition {
   std::string displayName;
   CardForm base;
   std::optional<CardForm> upgraded;
+};
+
+/***************************************************************************
+  类型名称：PotionDefinition
+  功    能：静态药水定义：战斗内使用时的目标规则与基础效果。
+  说    明：仅已接入战斗内使用的药水登记；局外治疗由内容层单独处理。
+ ***************************************************************************/
+struct PotionDefinition {
+  PotionDefinitionId id{};
+  TargetRule targets{};
+  std::vector<EffectSpec> effects;
 };
 
 /***************************************************************************

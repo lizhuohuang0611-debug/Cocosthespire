@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -18,8 +19,23 @@ using namespace cts::content;
 using Move = DragonMove;
 
 constexpr PlayerId kFirst{7}, kSecond{2};
-constexpr int kHp = 400;  // 保证能看完两个阶段的完整循环。
+constexpr int kHp = 1000;  // 有意留能叠力量后，仍能看完完整循环。
 constexpr DeckEntry kBreak{CardId(CardPool::Ironclad, 501), true};
+constexpr auto kCoin = CardId(CardPool::Special, 3);
+constexpr auto kMetal = CardId(CardPool::Special, 4);
+constexpr auto kBurn = CardId(CardPool::Special, 5);
+constexpr auto kKeep = CardId(CardPool::Colorless, 38);
+constexpr auto kFill = CardId(CardPool::Colorless, 68);
+
+std::size_t CardsInPiles(const PlayerView& p) {
+  return p.hand.size() + p.piles.draw + p.piles.discard + p.piles.exhaust;
+}
+
+std::size_t HandCount(const PlayerView& p, CardDefinitionId definition) {
+  return static_cast<std::size_t>(std::count_if(p.hand.begin(), p.hand.end(), [=](const auto& card) {
+    return card.definition == definition;
+  }));
+}
 
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
@@ -86,7 +102,11 @@ struct Fight {
     const auto* dragon = DragonDefinition(players.size());
     Check(dragon != nullptr, "缺少巨龙定义");
     auto start = core.start({BattleId{41}, 17, std::move(players), {dragon->id}});
-    Check(!start.error && !start.update.stopped && start.update.frame, "正式巨龙战开场失败");
+    if (start.error || start.update.stopped || !start.update.frame) {
+      throw std::runtime_error("正式巨龙战开场失败，原因=" +
+          std::to_string(start.error ? static_cast<int>(*start.error) : -1) + ", 停止=" +
+          std::to_string(start.update.stopped ? static_cast<int>(*start.update.stopped) : -1));
+    }
     frame = std::move(*start.update.frame);
     Check(frame.snapshot.enemies.size() == 1 && Enemy().phase == 1 &&
           Enemy().combatant.hp == dragon->maxHp, "初始阶段或生命条错误");
@@ -101,7 +121,7 @@ struct Fight {
           std::to_string(Enemy().intent ? Enemy().intent->moveId : 0));
     }
     std::vector<EntityId> targets;
-    if (move != Move::G1 && move != Move::G4 && move != Move::W3) {
+    if (move != Move::G4 && move != Move::W3) {
       for (const auto& p : frame.snapshot.players) {
         if (p.combatant.hp > 0) targets.push_back(p.combatant.id);
       }
@@ -115,14 +135,25 @@ struct Fight {
           update.results.front().state == CommandState::Resolved, "巨龙战命令未正常结算");
     frame = std::move(*update.frame);
   }
-  void Play(std::size_t seat) {
+  void Play(std::size_t seat, CardDefinitionId definition, bool targeted = true) {
     const auto& p = frame.snapshot.players.at(seat);
-    Submit(p.player, PlayCardCommand{p.hand.at(0).id, {Enemy().combatant.id}});
-  }
-  void PlayThreeEach() {
-    for (std::size_t i = 0; i < frame.snapshot.players.size(); ++i) {
-      for (int n = 0; n < 3 && !frame.snapshot.outcome; ++n) Play(i);
+    const auto card = std::find_if(p.hand.begin(), p.hand.end(), [=](const auto& c) {
+      return c.definition == definition;
+    });
+    if (card == p.hand.end()) {
+      throw std::runtime_error("第 " + std::to_string(frame.snapshot.stamp.round) + " 轮席位 " +
+          std::to_string(seat) + " 手牌中没有卡 " + std::to_string(static_cast<unsigned>(definition)));
     }
+    Submit(p.player, PlayCardCommand{card->id, targeted ? std::vector<EntityId>{Enemy().combatant.id}
+                                                       : std::vector<EntityId>{}});
+  }
+  void PlayUpTo(std::size_t seat, int count, CardDefinitionId definition, bool targeted = true) {
+    for (int n = 0; n < count && !frame.snapshot.outcome && HandCount(frame.snapshot.players[seat], definition); ++n) {
+      Play(seat, definition, targeted);
+    }
+  }
+  void PlayThreeEach(CardDefinitionId definition, bool targeted = true) {
+    for (std::size_t i = 0; i < frame.snapshot.players.size(); ++i) PlayUpTo(i, 3, definition, targeted);
   }
   void Next() {
     const auto round = frame.snapshot.stamp.round;
@@ -143,84 +174,124 @@ struct Fight {
 };
 
 void RepeatAndRetarget() {
-  Fight f({Warrior(kFirst, {CardId(CardPool::Ironclad, 206), false}, 2),
-           Warrior(kSecond, {CardId(CardPool::Ironclad, 1), false})});
+  auto first = Warrior(kFirst, {CardId(CardPool::Ironclad, 206), false}, 2);
+  first.permanentDeck.resize(25, first.permanentDeck.front());
+  Fight f({first, Warrior(kSecond, {CardId(CardPool::Ironclad, 1), false})});
   for (int turn = 1; turn <= 4; ++turn) {
     f.Expect(Move::G1);
     if (turn == 2) {
-      f.Play(1);
+      f.Play(1, CardId(CardPool::Ironclad, 1));
       Check(f.Enemy().combatant.block == 24 && f.Enemy().combatant.hp == 500, "完全格挡不算掉血");
     }
     f.Next();
     Check(f.Enemy().combatant.block == 30, "G1 每轮应只获得一次 30 格挡");
+    for (const auto& p : f.frame.snapshot.players) {
+      const int initial = p.player == kFirst ? 25 : 5;
+      Check(CardsInPiles(p) == static_cast<unsigned>(initial + 3 * turn), "G1 应逐席发三张金币");
+    }
   }
   f.Expect(Move::G2);
-  f.Play(0);  // 御血术付血退场，已预告的攻击应当移除第一席。
+  f.Play(0, CardId(CardPool::Ironclad, 206));  // 御血术付血退场，已预告的攻击应当移除第一席。
   Check(f.frame.snapshot.players[0].combatant.hp == 0 && f.Enemy().combatant.maxHp == 500,
         "退场不应缩减巨龙生命");
   f.Expect(Move::G2);
   f.Next();
   f.Expect(Move::G3);
-  Check(f.frame.snapshot.players[1].combatant.hp == kHp - 15, "重选后 G2 应只打存活席位一次");
+  Check(f.frame.snapshot.players[1].combatant.hp == kHp - 15 - 52,
+        "重选后 G2 应只打存活席位一次，退场玩家不再贡献剩余能量");
+  f.Next();
+  Check(CardsInPiles(f.frame.snapshot.players[0]) == 0 && CardsInPiles(f.frame.snapshot.players[1]) == 20,
+        "G3 应只给存活席位增加三张金币");
 }
 
 void TwoLives(bool duo) {
   std::vector<PlayerSetup> players{Warrior(kFirst)};
   if (duo) players.push_back(Warrior(kSecond));
+  const int seats = static_cast<int>(players.size());
+  // 大牌组把两次产出的金币留在弃牌堆，不干扰精确的攻击与过量伤害验证。
+  for (auto& p : players) p.permanentDeck.assign(65, kBreak);
   Fight f(std::move(players));
   const auto& s = f.frame.snapshot;
   const auto entity = f.Enemy().combatant.id;
-  f.PlayThreeEach();
+  f.PlayThreeEach(kBreak.definition);
   f.Expect(Move::G1);  // 本轮受损不撤销预告，下一轮退出 G1。
   f.Next();
   f.Expect(Move::G2);
-  f.PlayThreeEach();
+  const auto coinsInDiscard = [&](PlayerId seat) {
+    const auto discard = f.core.pileCards(seat, CardZone::Discard);
+    return std::count_if(discard.begin(), discard.end(), [](const auto& card) { return card.definition == kCoin; });
+  };
+  for (const auto& p : s.players) {
+    Check(p.piles.discard == 8 && coinsInDiscard(p.player) == 3, "G1 的三张金币应直接进入各自弃牌堆");
+  }
+  f.PlayThreeEach(kBreak.definition);
   f.Next();
   f.Expect(Move::G3);
   for (const auto& p : s.players) {
     Check(p.combatant.hp == kHp - 15 && enemy::Stacks(p.combatant, kFrailStatus) == 1,
           "G2 应对每名玩家造成 15 点伤害和 1 层脆弱");
   }
-  Check(f.Enemy().intent->previews.size() == 3, "G3 应逐段预告");
+  Check(std::count_if(f.Enemy().intent->previews.begin(), f.Enemy().intent->previews.end(),
+                      [](const auto& p) { return p.kind == IntentKind::Attack; }) == 3, "G3 应逐段预告");
   f.Next();
   f.Expect(Move::G4);
-  for (const auto& p : s.players) Check(p.combatant.hp == kHp - 39, "G3 应造成 8 × 3 点伤害");
+  const int afterGreed = kHp - 15 - 3 * (8 + 6 * seats);
+  for (const auto& p : s.players) {
+    Check(p.combatant.hp == afterGreed && p.piles.discard == 21 && coinsInDiscard(p.player) == 6,
+          "G3 应逐席造成三段受力量修正的伤害，再向弃牌堆发三张金币");
+  }
   f.Next();
   f.Expect(Move::G2);
-  Check(f.Enemy().combatant.block == 20 && enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == 4,
-        "G4 应只加一次格挡和永久力量");
+  const int strength = 12 * seats + 4;
+  Check(f.Enemy().combatant.block == 20 && enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == strength,
+        "G4 应只加一次格挡和 4 永久力量");
 
   // 破击+ 对易伤目标每次打 45。此处特意留出不足 45 的血盾，确保致命一段有溢出。
-  if (!duo) { f.Play(0); f.Play(0); }
+  if (!duo) { f.Play(0, kBreak.definition); f.Play(0, kBreak.definition); }
   const auto before = s.stamp;
   Check(f.Enemy().phase == 1 && f.Enemy().combatant.hp + f.Enemy().combatant.block < 45,
         "未构造出第一条生命的过量伤害");
-  f.Play(0);
+  f.Play(0, kBreak.definition);
   f.Expect(Move::W1);
   const int hp = duo ? 500 : 300;
   Check(s.stamp.battle == before.battle && s.stamp.round == before.round && !s.outcome &&
         s.phase == BattlePhase::PlayerAction && f.Enemy().phase == 2 && f.Enemy().combatant.id == entity &&
         f.Enemy().combatant.hp == hp && f.Enemy().combatant.maxHp == hp && f.Enemy().combatant.block == 0 &&
-        enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == 4, "换阶段重开战斗、溢出扣血或丢失力量");
+        enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == strength, "换阶段重开战斗、溢出扣血或丢失力量");
   Check(f.Count<EnemyPhaseChangedEvent>() == 1 && !f.Count<EnemyDiedEvent>() && !f.Count<BattleEndedEvent>(),
         "第一条生命耗尽只应转阶段，不应击杀或结束战斗");
   f.Next();
   f.Expect(Move::W2);
+  const int afterOpening = afterGreed - 40 - strength;
   for (const auto& p : s.players) {
-    Check(p.combatant.hp == kHp - 39 - 44 && enemy::Stacks(p.combatant, kWeakStatus) == 99 &&
+    Check(p.combatant.hp == afterOpening && enemy::Stacks(p.combatant, kWeakStatus) == 99 &&
           enemy::Stacks(p.combatant, kVulnerableStatus) == 99, "W1 必须先攻击再施加两项减益");
   }
+  std::vector<EntityId> hit;
+  for (const auto& event : f.frame.events) {
+    if (const auto* damage = std::get_if<DamageAppliedEvent>(&event.data); damage && damage->source == entity) {
+      hit.push_back(damage->target);
+    }
+    if (const auto* status = std::get_if<StatusChangedEvent>(&event.data); status &&
+        (status->status == kWeakStatus || status->status == kVulnerableStatus) && status->stacks == 99) {
+      Check(static_cast<int>(hit.size()) == seats, "W1 须先打完所有席位，再附加减益");
+    }
+  }
+  Check(hit == f.Enemy().intent->targets, "W1 应按席位顺序各攻击一次");
   f.Next();
   f.Expect(Move::W3);
+  const int afterW2 = afterOpening - 2 * ((15 + strength) * 3 / 2);
   for (const auto& p : s.players) {
-    Check(p.combatant.hp == kHp - 39 - 44 - 2 * 28, "W2 每段均应受力量和易伤修正，分别取整");
+    Check(p.combatant.hp == afterW2 && HandCount(p, kBurn) == 2 && p.hand.size() == 7,
+          "W2 应逐段受力量和易伤修正，另塞两张灼伤但不在当轮扣血");
   }
   f.Next();
   f.Expect(Move::W2);
-  Check(f.Enemy().combatant.block == 30 && enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == 7,
-        "W3 应只加一次 30 格挡和 3 永久力量");
+  for (const auto& p : s.players) Check(p.combatant.hp == afterW2 - 4, "两张灼伤应在下轮结束各造成 2 点伤害");
+  Check(f.Enemy().combatant.block == 30 && enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == strength + 3,
+        "W3 应只加一次 30 格挡和 3 永久力量，二阶段余能不得加力");
   for (int n = 0; n < 6 && !s.outcome; ++n) {
-    f.PlayThreeEach();
+    f.PlayThreeEach(kBreak.definition);
     if (!s.outcome) f.Next();
   }
   Check(s.phase == BattlePhase::Victory && s.outcome == BattleOutcome::Victory &&
@@ -229,19 +300,131 @@ void TwoLives(bool duo) {
         "第二条生命耗尽才应发生一次真正击杀和胜利");
 }
 
+void CoinConversionAndOverflow() {
+  auto warrior = Warrior(kFirst);
+  warrior.permanentDeck.assign(35, kBreak);
+  PlayerSetup keeper{kSecond, kIroncladCharacter, kHp, kHp, std::vector<DeckEntry>(16, {kCoin, false}), {}};
+  keeper.permanentDeck.insert(keeper.permanentDeck.end(), 8, {kKeep, false});
+  keeper.permanentDeck.insert(keeper.permanentDeck.end(), 6, {kFill, false});
+  Fight f({warrior, keeper});
+  const auto player = [&]() -> const PlayerView& { return f.frame.snapshot.players.at(1); };
+  f.Play(1, kCoin, false);  // 为 W1 留下一份已经消耗的金币。
+  for (int round = 1; round <= 4; ++round) {
+    f.PlayUpTo(0, 3, kBreak.definition);
+    f.Next();
+  }
+  f.Play(1, kKeep, false);
+  const auto before = player();
+  const auto draw = f.core.pileCards(kSecond, CardZone::Draw);
+  const auto exhaust = f.core.pileCards(kSecond, CardZone::Exhaust);
+  const auto hasCoin = [](const auto& cards) {
+    return std::any_of(cards.begin(), cards.end(), [](const auto& c) { return c.definition == kCoin; });
+  };
+  Check(hasCoin(before.hand) && draw.size() == 5 && hasCoin(draw) && exhaust.size() == 1 && hasCoin(exhaust),
+        "未在手牌、抽牌堆和消耗堆布置金币");
+  f.Play(0, kBreak.definition);
+  f.Expect(Move::W1);
+  const auto discard = f.core.pileCards(kSecond, CardZone::Discard);
+  Check(hasCoin(discard) && hasCoin(f.core.pileCards(kSecond, CardZone::Draw)) &&
+        HandCount(player(), kCoin) == HandCount(before, kCoin), "第一条生命耗尽不能提前转化金币");
+  f.Next();
+  f.Expect(Move::W2);
+  const auto& hand = player().hand;
+  Check(!f.Count<PileReshuffledEvent>() && hand.size() == before.hand.size() + 5 &&
+        player().piles.exhaust == 1 && player().piles.draw == 0 &&
+        player().piles.discard == before.piles.discard && !HandCount(player(), kCoin),
+        "W1 应原位转化并保留消耗堆，不能挪牌或洗牌");
+  for (std::size_t i = 0; i < before.hand.size(); ++i) {
+    const auto& card = before.hand[i];
+    Check(hand[i].id == card.id && hand[i].definition == (card.definition == kCoin ? kMetal : card.definition),
+          "手牌金币转化更改了牌实例或相对顺序");
+  }
+  const auto checkConverted = [](const auto& prior, auto first, auto last) {
+    for (const auto& card : prior) {
+      Check(std::any_of(first, last, [&](const auto& after) {
+        return after.id == card.id && after.definition == (card.definition == kCoin ? kMetal : card.definition);
+      }), "W1 改变了牌堆实例或漏掉金币转化");
+    }
+  };
+  checkConverted(draw, hand.begin() + before.hand.size(), hand.end());
+  const auto meltedDiscard = f.core.pileCards(kSecond, CardZone::Discard);
+  checkConverted(discard, meltedDiscard.begin(), meltedDiscard.end());
+  const auto afterExhaust = f.core.pileCards(kSecond, CardZone::Exhaust);
+  Check(afterExhaust.size() == 1 && afterExhaust.front().id == exhaust.front().id && hasCoin(afterExhaust),
+        "W1 不得转化已经消耗的金币");
+  const int strength = enemy::Stacks(f.Enemy().combatant, kStrengthStatus);
+  f.Play(1, kKeep, false);
+  f.Play(1, kFill, false);  // 正式抽牌洗入旧弃牌，并达到手牌上限；本回合结束保留整手牌。
+  Check(f.Count<CardDrawnEvent>() == 3 && enemy::Stacks(f.Enemy().combatant, kTemporaryStrengthStatus) == 0,
+        "二阶段实际额外抽三张也不应增加临时力量");
+  const auto full = player();
+  Check(full.hand.size() == 10, "未将手牌填满以验证灼伤溢出");
+  f.Next();
+  f.Expect(Move::W3);
+  Check(player().hand.size() == 10 && !HandCount(player(), kBurn) && player().piles.discard == full.piles.discard + 2 &&
+        player().piles.draw == full.piles.draw && enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == strength,
+        "W2 遇满手应将两张灼伤写入弃牌堆，不挤占或多抽牌，余能也不再加力");
+  const auto overflow = f.core.pileCards(kSecond, CardZone::Discard);
+  Check(std::count_if(overflow.begin(), overflow.end(), [](const auto& c) { return c.definition == kBurn; }) == 2 &&
+        std::equal(full.hand.begin(), full.hand.end(), player().hand.begin(),
+                   [](const auto& a, const auto& b) { return a.id == b.id; }),
+        "W2 满手时弃牌堆应收到两张灼伤、手牌实例与顺序不变");
+}
+
+void GreedPower() {
+  constexpr auto drawOne = CardId(CardPool::Colorless, 4);
+  auto first = Warrior(kFirst);
+  first.permanentDeck[0] = {kFill, false};
+  auto second = Warrior(kSecond, {drawOne, false});
+  second.permanentDeck.push_back({drawOne, false});
+  Fight f({first, second});
+  const auto temp = [&] { return enemy::Stacks(f.Enemy().combatant, kTemporaryStrengthStatus); };
+  const auto power = [&] { return enemy::Stacks(f.Enemy().combatant, kStrengthStatus); };
+  Check(temp() == 0 && power() == 0, "常规抽牌不能给贪婪增加力量");
+  f.Play(0, kFill, false);
+  Check(temp() == 0 && !f.Count<CardDrawnEvent>(), "请求额外抽牌但没有抽到牌，不得增加临时力量");
+  f.Play(1, drawOne, false);
+  Check(temp() == 1 && f.Count<CardDrawnEvent>() == 1, "实际额外抽到一张牌只应增加 1 临时力量");
+  f.Submit(kFirst, EndTurnCommand{});
+  Check(temp() == 1 && power() == 0, "仅准备不能提前结算余能");
+  f.Submit(kFirst, CancelEndTurnCommand{});
+  Check(temp() == 1 && power() == 0 && f.frame.snapshot.players[0].energy == 2,
+        "撤销准备不得转化或清空能量");
+  f.Next();
+  Check(temp() == 0 && power() == 10, "两席余能 2+3 各加双倍永久力量，临时力量在敌回合后清除");
+
+  constexpr auto cloak = CardId(CardPool::Silent, 113);
+  constexpr auto shiv = CardId(CardPool::Special, 2);
+  Fight generated({{kFirst, kSilentCharacter, kHp, kHp, std::vector<DeckEntry>(5, {cloak, true}), {}}});
+  generated.Play(0, cloak, false);
+  Check(HandCount(generated.frame.snapshot.players[0], shiv) == 2 && !generated.Count<CardDrawnEvent>() &&
+        enemy::Stacks(generated.Enemy().combatant, kTemporaryStrengthStatus) == 0,
+        "直接生成到手牌的两张小刀不能按额外抽牌加力");
+}
+
 void PoisonOpening() {
   // 每轮三张致命毒药+，行动前毒伤依次为 21、41、61、81、101，第五次转阶段。
-  const PlayerSetup hunter{kFirst, kSilentCharacter, kHp, kHp,
-                           std::vector<DeckEntry>(5, {CardId(CardPool::Silent, 114), true}), {}};
+  constexpr auto poison = CardId(CardPool::Silent, 114);
+  constexpr auto shine = CardId(CardPool::Colorless, 5);
+  PlayerSetup hunter{kFirst, kSilentCharacter, kHp, kHp, std::vector<DeckEntry>(30, {poison, true}), {}};
+  hunter.permanentDeck[3] = {shine, false};  // 固定种子下在第 5 轮抽到零费亮剑。
   Fight f({hunter});
-  for (int n = 0; n < 5; ++n) {
-    f.PlayThreeEach();
+  for (int round = 1; round <= 5; ++round) {
+    f.PlayThreeEach(poison);
+    if (round == 5) {
+      f.Play(0, shine);
+      Check(enemy::Stacks(f.Enemy().combatant, kTemporaryStrengthStatus) == 1 &&
+            enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == 4,
+            "毒伤转阶段前应同时具有临时和永久力量");
+    }
     f.Next();
   }
   f.Expect(Move::W2);
   const auto& player = f.frame.snapshot.players[0].combatant;
   Check(f.Count<EnemyPhaseChangedEvent>() == 1 && !f.Count<EnemyDiedEvent>() &&
         f.Enemy().phase == 2 && f.Enemy().combatant.hp == 300 && player.hp == kHp - 39 - 44 &&
+        enemy::Stacks(f.Enemy().combatant, kTemporaryStrengthStatus) == 0 &&
+        enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == 4 &&
         enemy::Stacks(player, kWeakStatus) == 99 && enemy::Stacks(player, kVulnerableStatus) == 99,
         "行动前毒伤换阶段必须当次执行 W1，而不是跳过或执行旧意图");
 }
@@ -253,8 +436,10 @@ int main() {
     RepeatAndRetarget();
     TwoLives(false);
     TwoLives(true);
+    CoinConversionAndOverflow();
+    GreedPower();
     PoisonOpening();
-    std::cout << "[PASS] 巨龙单双人双阶段、七招、目标重选、溢出与毒伤转阶段、最终击杀\n";
+    std::cout << "[PASS] 巨龙单双人双阶段、七招、目标重选、金币转化、灼伤溢出、贪婪加力与最终击杀\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "[FAIL] " << error.what() << '\n';

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "Content/Cards/Definitions.h"
+#include "Content/Cards/AdvancedCards.h"
 
 namespace cts::content {
 
@@ -52,6 +53,30 @@ const std::vector<CardInfo>& CardCatalog() {
     cards::Colorless({CardPool::Colorless, entries});
     cards::SpecialCards({CardPool::Special, entries});
     cards::MerchantCards({CardPool::Event, entries});
+    cards::RegisterAdvanced(entries);
+    cards::RegisterReactionCards(entries);
+    cards::RegisterDefenseCards(entries);
+    cards::RegisterScalingCards(entries);
+    cards::RegisterAutoCards(entries);
+    cards::RegisterPileCards(entries);
+    cards::FinalizePools(entries);
+    cards::FinalizePileCards(entries);
+    for (auto& card : entries) {
+      if (!card.playable) continue;
+      const auto kind = card.kind == CardKind::Attack ? battle::CardClass::Attack :
+                        card.kind == CardKind::Skill ? battle::CardClass::Skill :
+                        card.kind == CardKind::Power ? battle::CardClass::Power : battle::CardClass::Other;
+      const bool defend = card.id == CardId(CardPool::Ironclad, 2) || card.id == CardId(CardPool::Silent, 2) ||
+                          card.id == CardId(CardPool::Ronin, 2) || card.id == CardId(CardPool::Colorless, 52);
+      const auto tag = [&](battle::CardForm& form) {
+        form.cardClass = kind;
+        form.defendTag = defend;
+        form.strikeTag = cards::HasStrikeTag(card.id);
+        form.shivTag = card.id == CardId(CardPool::Special, 2);
+      };
+      tag(card.playable->base);
+      if (card.playable->upgraded) tag(*card.playable->upgraded);
+    }
     std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
       return a.id < b.id;
     });

@@ -83,7 +83,9 @@ BattleSnapshot Play(AdventureRun& run, bool attack = true) {
 }
 
 void CheckStage() {
-  AdventureRun run({warrior}, Route(1, {RoomType::Boss}), 4);
+  // 验证战斗的写回，不把普通初始构筑能否战胜新版 Boss 作为结算前提。
+  AncientResult start{ancient::C01, std::vector<DeckEntry>(10, {CardId(CardPool::Ironclad, 113), true}), 80, 80};
+  AdventureRun run({{a, kIroncladCharacter, start}}, Route(1, {RoomType::Boss}), 4);
   Check(!run.StartBattle(first, 42).update.frame && run.Enter(0) && run.StartBattle(first, 42).update.frame,
         "未进房开战或正式入场错误");
   const auto end = Play(run);
@@ -138,20 +140,68 @@ void CheckEventChoices() {
         "事件选牌或蛇戒未带入混合双人开局");
 }
 
+void StartEventWithRetry(AdventureRun& run, BattleId canceled, BattleId retry, std::uint64_t seed,
+                         std::optional<EncounterGroup> specified = std::nullopt) {
+  const auto before = run.Resources().Players().front();
+  const auto node = *run.Rooms().Rooms().Current();
+  const auto start = [&](BattleId id) {
+    const auto result = run.StartBattle(id, seed);
+    const auto& setup = run.StartedSetup();
+    Check(result.update.frame && !result.error && !result.update.stopped && setup &&
+          setup->battle == id && setup->seed == seed && setup->players.size() == 1 &&
+          run.Rooms().Current()->battle == id && run.Rooms().Current()->phase == EventPhase::Battle,
+          "事件开场、配置与当前场次不一致");
+    const auto room = run.Rooms().Rooms().Visited(node).value();
+    Check(room.outcome == (specified ? QuestionOutcome::SpecifiedBattle : QuestionOutcome::NormalBattle) &&
+          room.encounter.has_value() != specified.has_value() &&
+          run.Rooms().Rooms().NormalBattles() == (specified ? 0 : 1), "事件房间的组记录或普通保护次数错误");
+    const auto expected = ResolveEncounter(specified ? *specified : *room.encounter, 1);
+    const auto& s = result.update.frame->snapshot;
+    Check(expected && !expected->empty() && setup->encounter == *expected && s.stamp.battle == id &&
+          s.enemies.size() == expected->size(), "事件首帧未记录实际有序阵容");
+    for (std::size_t i = 0; i < expected->size(); ++i) {
+      const auto* enemy = BattleContent().findEnemy(expected->at(i));
+      Check(enemy && s.enemies[i].combatant.hp == enemy->maxHp, "事件开场配置与首帧敌人不符");
+    }
+    const auto& seat = setup->players.front();
+    Check(seat.player == a && seat.character == kIroncladCharacter && seat.hp == before.hp &&
+          seat.maxHp == before.maxHp && seat.relics.empty() && s.players.at(0).combatant.hp == seat.hp &&
+          std::equal(seat.permanentDeck.begin(), seat.permanentDeck.end(), before.deck.begin(), before.deck.end(),
+                     [](const auto& x, const auto& y) {
+                       return x.definition == y.definition && x.upgraded == y.upgraded;
+                     }), "事件开战未带入可信席位、生命和永久牌组");
+    const auto entry = run.Checkpoint();
+    Check(entry && entry->retrySeed == seed && entry->usedBattles.count(canceled) && entry->usedBattles.count(id) &&
+          entry->rooms.Current()->phase == EventPhase::Chosen && !run.Rooms().Receipt(node),
+          "事件入场检查点丢失种子、场次或提前结算");
+    return setup->encounter;
+  };
+  const auto original = start(canceled);
+  Check(run.Cancel(canceled) && !run.StartedSetup() && !run.Rooms().Current()->battle &&
+        run.Rooms().Current()->phase == EventPhase::Chosen && !run.StartBattle(canceled, seed).update.frame &&
+        !run.StartBattle(retry, seed + 1).update.frame && !run.StartedSetup() &&
+        run.Resources().Players()[0].gold == before.gold && run.Resources().Players()[0].hp == before.hp,
+        "事件取消后残留配置、复用旧编号、更换种子或修改资源");
+  Check(start(retry) == original, "事件重试改变了实际阵容");
+}
+
 void CheckEventFight() {
   const auto route = Route(1, {RoomType::Shop, RoomType::Event, RoomType::Monster});
   AncientResult initial{ancient::B04, StarterDeck(CardPool::Ironclad), 65, 80};
   AdventureRun run({{a, kIroncladCharacter, initial}}, route, EventSeed(route), Except(EventId::T06));
-  Check(run.Enter(0) && run.Enter(1) && run.Vote(a, 0) && run.StartBattle(first, 42).update.frame &&
-        run.Cancel(first) && run.StartBattle(next, 42).update.frame && run.Rooms().Rooms().NormalBattles() == 1,
-        "重试消耗普通保护");
+  Check(run.Enter(0) && run.Enter(1) && !run.StartBattle(first, 42).update.frame && !run.StartedSetup() &&
+        !run.Rooms().Rooms().Visited(1)->encounter && run.Rooms().Rooms().NormalBattles() == 0 && run.Vote(a, 0),
+        "护送未选择时提前抽组或记录开场");
+  StartEventWithRetry(run, first, next, 42);
   const auto end = Play(run);
   FirstPick rng;
   Check(end.outcome == BattleOutcome::Victory && run.Finish() && !run.Finish(), "护送战重复结算");
   const int before = run.Resources().Players()[0].gold;
   Check(before >= 114 && before <= 124 && !run.SettleEvent() && run.OpenCards(next, a, rng) &&
-        run.ChooseCard(next, a, 0) && !run.Enter(2) && run.SettleEvent() && !run.SettleEvent() &&
-        run.Resources().Players()[0].gold == before + 20, "护送正常战利品和额外奖励未分开结算");
+        run.ChooseCard(next, a, 0) && !run.StartedSetup() && !run.Enter(2) && run.SettleEvent() &&
+        !run.SettleEvent() && run.Resources().Players()[0].gold == before + 20 &&
+        run.Rooms().Receipt(1) && run.Rooms().Receipt(1)->changes.at(0).goldDelta == 20,
+        "护送正常战利品和额外奖励未分开结算");
   const auto expected = end.players[0].combatant.hp + 6;
   Check(run.Resources().Players()[0].hp == expected && run.Enter(2) &&
         run.StartBattle(BattleId{103}, 10).update.frame && run.Snapshot().players[0].combatant.hp == expected &&
@@ -249,12 +299,22 @@ void CheckArenaRelic() {
       Check(run.Enter(i) && run.Camp(a, CampAction::Rest), "擂台前路线错误");
     }
     if (!run.Enter(5) || !run.Rooms().Current()) continue;
-    Check(run.Vote(a, 0) && run.StartBattle(first, 7).update.frame &&
-          Play(run).outcome == BattleOutcome::Victory && run.Finish() && !run.SettleEvent(),
-          "擂台首胜不应发放加赛奖励");
-    Check(run.Vote(a, 1) && run.StartBattle(next, 7).update.frame &&
-          Play(run).outcome == BattleOutcome::Victory && run.Finish() && run.SettleEvent() &&
-          !run.SettleEvent() && !run.OpenRelics(a), "擂台加赛未正确兑现或能重复领奖");
+    Check(run.Vote(a, 0), "擂台首场无法选择");
+    StartEventWithRetry(run, first, next, 7, EncounterGroup{EncounterPool::Weak, 1, 1});
+    FirstPick rng;
+    const auto end = Play(run);
+    Check(end.outcome == BattleOutcome::Victory && run.Finish() && !run.StartedSetup() &&
+          run.Rooms().Current()->phase == EventPhase::Rematch && !run.OpenCards(next, a, rng) &&
+          !run.SettleEvent() && !run.Rooms().Receipt(5) && run.Resources().Players()[0].gold == 99 &&
+          run.Resources().Players()[0].hp == std::min(80, end.players[0].combatant.hp + 6),
+          "擂台首胜应只写回战后生命，等待加赛选择");
+    Check(run.Vote(a, 1) && run.Rooms().Current()->rematch, "擂台无法选择加赛");
+    StartEventWithRetry(run, BattleId{103}, BattleId{104}, 7, EncounterGroup{EncounterPool::Strong, 1, 1});
+    Check(Play(run).outcome == BattleOutcome::Victory && run.Finish() && !run.StartedSetup() &&
+          !run.OpenCards(BattleId{104}, a, rng) && run.Resources().Assets(a)->drops.empty() &&
+          run.SettleEvent() && !run.SettleEvent() && !run.OpenRelics(a) && run.Rooms().Receipt(5) &&
+          run.Rooms().Receipt(5)->changes.at(0).request == EventRequest::UncommonRelic,
+          "擂台加赛未正确兑现、误发普通战利品或能重复领奖");
     const auto& assets = *run.Resources().Assets(a);
     const auto& reward = assets.relicOffers.at({1, 5});
     const auto id = reward.slots.at(0).id;
@@ -264,6 +324,32 @@ void CheckArenaRelic() {
     return;
   }
   throw std::runtime_error("未命中地下擂台");
+}
+
+void CheckUnreleasedFights() {
+  constexpr EventId local[] = {EventId::Y02, EventId::Z02};
+  for (int stage = 1; stage <= static_cast<int>(std::size(local)); ++stage) {
+    const auto route = Route(stage, {RoomType::Campfire, RoomType::Event});
+    AdventureRun run({warrior}, route, EventSeed(route), Except(local[stage - 1]));
+    Check(run.Enter(0) && run.Camp(a, CampAction::Rest) && run.Enter(1) && run.Rooms().Current() &&
+          !run.Vote(a, 0) && run.Vote(a, 1) && !run.StartBattle(first, 7).update.frame &&
+          !run.StartedSetup() && run.SettleEvent() &&
+          run.Rooms().Rooms().Visited(1)->outcome == QuestionOutcome::Avoided,
+          "正式冒险不应开放未实装专属遗物的战斗，仍可选择避战");
+  }
+
+  const auto route = Route(3, {RoomType::Campfire, RoomType::Event});
+  AncientResult deck{ancient::C01, std::vector<DeckEntry>(12, {CardId(CardPool::Ironclad, 113), true}),
+                     200, 200};
+  AdventureRun duel({{a, kIroncladCharacter, deck}}, route, EventSeed(route), Except(EventId::D02));
+  Check(duel.Enter(0) && duel.Camp(a, CampAction::Rest) && duel.Enter(1) && duel.Vote(a, 0),
+        "空冠已可结算，正式冒险应开放 D02 接战");
+  StartEventWithRetry(duel, first, next, 7, EncounterGroup{EncounterPool::Weak, 3, 3});
+  FirstPick rng;
+  Check(Play(duel).outcome == BattleOutcome::Victory && duel.Finish() &&
+        !duel.OpenCards(next, a, rng) && duel.SettleEvent() && !duel.SettleEvent() &&
+        duel.Resources().Assets(a)->relics.count(RelicDefinitionId{4008}) == 1,
+        "D02 只可领取一次空冠，不发普通战斗选牌");
 }
 
 void CheckPersonalTrades() {
@@ -371,7 +457,7 @@ void CheckMerchant() {
 }
 
 void CheckPotionSupply() {
-  AncientResult kit{ancient::C08, StarterDeck(CardPool::Ironclad), 80, 80};
+  AncientResult kit{ancient::C08, std::vector<DeckEntry>(10, {CardId(CardPool::Ironclad, 113), true}), 80, 80};
   kit.extraPotionSlots = 1;
   AdventureRun run({{a, kIroncladCharacter, kit}}, Route(1, {RoomType::Boss}), 4);
   const auto* assets = run.Resources().Assets(a);
@@ -387,6 +473,30 @@ void CheckPotionSupply() {
         run.AdvanceStage(Route(2, {RoomType::Monster})) && run.Resources().Assets(a)->potions.held().size() == 1 &&
         run.Resources().Assets(a)->mapPotions.size() == 1 && run.OfferPotion(a, PotionId::BloodPotion) &&
         run.ResolvePotion(a, false) && !run.OfferPotion(a, PotionId::BloodPotion), "跨图库存与新补给未分开");
+}
+
+void CheckBossTestMode() {
+  for (const auto& boss : StageBosses()) {
+    auto route = Route(boss.stage, {RoomType::Boss});
+    route.boss = boss.boss;
+    AdventureRun test({warrior}, route, 0, {}, {}, AdventureMode::BossTest);
+    Check(!test.Checkpoint() && test.Enter(0) && test.StartBattle(first, 0).update.frame &&
+          !test.Checkpoint(), "试炼应绕过奖励历史入场，且不能生成正式检查点");
+    const auto previous = test.Snapshot();
+    Check(test.Cancel(first) && !test.StartBattle(first, 0).update.frame &&
+          test.StartBattle(next, 0).update.frame, "试炼应允许用同一种子和新场次重试");
+    const auto retried = test.Snapshot();
+    Check(retried.players[0].hand.size() == previous.players[0].hand.size() &&
+          std::equal(retried.players[0].hand.begin(), retried.players[0].hand.end(),
+                     previous.players[0].hand.begin(), [](const auto& a, const auto& b) {
+                       return a.definition == b.definition && a.upgraded == b.upgraded;
+                     }), "固定种子重试改变了首手");
+  }
+  AdventureRun test({warrior}, Route(4, {RoomType::Dragon}), 0, {}, {}, AdventureMode::BossTest);
+  Check(test.Enter(0) && test.StartBattle(first, 0).update.frame &&
+        Play(test, false).outcome == BattleOutcome::Defeat && !test.Finish() && !test.Checkpoint() &&
+        test.Resources().Players()[0].hp == 80 && test.Resources().Players()[0].gold == 99,
+        "试炼终局不应写回生命或正式奖励");
 }
 
 void CheckLoss() {
@@ -410,11 +520,13 @@ int main() {
     CheckShopPurchases();
     CheckEliteRelic();
     CheckArenaRelic();
+    CheckUnreleasedFights();
     CheckPersonalTrades();
     CheckShopRemovalAndSavings();
     CheckCardAcquisition();
     CheckMerchant();
     CheckPotionSupply();
+    CheckBossTestMode();
     CheckLoss();
     std::cout << "[PASS] P5B 连续入场、跨图回满、事件奖励、混合双人及取消重试\n";
     return 0;

@@ -1,6 +1,7 @@
 ﻿#ifndef COCOSTHESPIRE_CLASSES_MODEL_BATTLE_STATE_H_
 #define COCOSTHESPIRE_CLASSES_MODEL_BATTLE_STATE_H_
 
+#include <cstdint>
 #include <optional>
 #include <random>
 #include <vector>
@@ -45,6 +46,12 @@ namespace cts::battle
 
   // 房主独立敌人决策流，不使用任何玩家的 shuffleRandom。
   std::mt19937_64 enemyDecisionRandom{};
+  // 开局实例分配结束后设置；新实例单调递增，死亡删除也不重用编号。
+  std::uint64_t nextCardInstanceId = 1;
+  // 本场按需校验并登记的可信定义，不写回永久牌组或全局卡库。
+  std::vector<CardDefinition> generatedCardDefinitions;
+  // 借用已装配的只读注册表，供触发、报价和自动打出校验。只在本场有效。
+  const ContentRegistry* content = nullptr;
 };
 
 } // namespace cts::battle

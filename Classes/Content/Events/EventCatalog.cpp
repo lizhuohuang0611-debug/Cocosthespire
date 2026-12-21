@@ -2,19 +2,57 @@
 
 #include <algorithm>
 #include <limits>
+#include <string>
 
 #include "Content/CardRewards.h"
+#include "Content/Monsters.h"
 #include "Content/Relics/RelicPool.h"
 
 namespace cts::content {
 using battle::DeckEntry;
 using battle::RelicDefinitionId;
 
+const MonsterEncounter* FindEventEncounter(EventId id, int stage, bool rematch) {
+  if (stage < 1 || stage > 3) return nullptr;
+  if (id == EventId::T23) {
+    // 首场 W01/W05/W09；加赛 S01/S08/S09，第二图是强怪池第 4 组。
+    if (rematch) return FindMonsterEncounter({EncounterPool::Strong, stage, stage == 2 ? 4 : 1});
+    return FindMonsterEncounter({EncounterPool::Weak, stage, 1});
+  }
+  constexpr std::array<EventId, 3> local{EventId::Y02, EventId::Z02, EventId::D02};
+  if (rematch || id != local[stage - 1]) return nullptr;
+  return FindMonsterEncounter({EncounterPool::Weak, stage, 3});  // W03/W07/W11
+}
+
+namespace {
+std::string Opponent(EventId id, int stage, bool rematch = false) {
+  const auto* encounter = FindEventEncounter(id, stage, rematch);
+  if (!encounter || encounter->lineup.empty()) return "阵容缺失";
+  return std::string(encounter->tag) + " " + std::string(encounter->name);
+}
+
+std::string ArenaMatchup(int stage) {
+  return Opponent(EventId::T23, stage) + " → " + Opponent(EventId::T23, stage, true);
+}
+}  // namespace
+
 const std::vector<EventInfo>& EventCatalog() {
   constexpr auto Solo = EventDecision::Solo;
   constexpr auto Together = EventDecision::Together;
   constexpr auto Vote = EventDecision::Vote;
   constexpr auto Individual = EventDecision::Individual;
+  // 选项为 string_view，拼接的文案须与目录同寿命。
+  static const std::string arena =
+      "登台：指定战斗，无普通战利品（第 6～9 层，每人能获得金币且罕见常规遗物池有余量）。"
+      "首胜后可每人拿 45 金币收手，或放弃奖金加赛，连胜每人获得 1 件随机罕见常规遗物。"
+      "对阵（首场 → 加赛）：矿洞 " + ArenaMatchup(1) + "；地下古城 " + ArenaMatchup(2) +
+      "；王城与神殿 " + ArenaMatchup(3) + "。";
+  static const std::string shift = "替人交班：指定战斗 " + Opponent(EventId::Y02, 1) +
+      "，胜利获得 ER02 交班牌，每场首次打出基础【打击】后，下次基础【防御】额外获得 6 格挡。";
+  static const std::string guard = "挑战守卫：指定战斗 " + Opponent(EventId::Z02, 2) +
+      "，胜利获得 ER05 缺齿轮，每回合首次用攻击牌造成恰好 2 段攻击后获得 5 格挡。";
+  static const std::string duel = "接战：指定战斗 " + Opponent(EventId::D02, 3) +
+      "，胜利获得 ER08 空冠，每场首次用攻击牌造成至少 15 点单段生命伤害后抽 2 张牌。";
   // 按设计表顺序展示；T22 属于无门槛组。选项下标对应首次选择，不展开后续决策。
   static const std::vector<EventInfo> events{
       {EventId::T01, "路旁诊所", Vote,
@@ -71,11 +109,7 @@ const std::vector<EventInfo>& EventCatalog() {
        {"最平衡的卡牌：50 金币购买 1 张超级铁斩波（1 费，获得 7 格挡，造成 7 伤害，可升级两次）。购买后加入永久牌组并结束事件。",
         "最完美的卡牌：25 金币购买 1 张超级痛击（2 费，造成 10 伤害，施加 2 层易伤，可升级两次）。购买后加入永久牌组并结束事件。",
         "离开。"}},
-      {EventId::T23, "地下擂台", Together,
-       {"登台：指定战斗，无普通战利品（第 6～9 层，每人能获得金币且罕见常规遗物池有余量）。"
-        "首胜后可每人拿 45 金币收手，或放弃奖金加赛，连胜每人获得 1 件随机罕见常规遗物。"
-        "首场 → 加赛：盐井为盐壳甲虫 → 采晶钳兵＋晶背蜗；钟楼为铆钉偶 → 铜面训鸦师＋铜喙鸦；"
-        "断翼庭为折翼哨兵 → 断剑近卫＋银翎雀。", "离开：不战斗、不领奖。"}},
+      {EventId::T23, "地下擂台", Together, {arena, "离开：不战斗、不领奖。"}},
 
       {EventId::T24, "遗物摊", Individual,
        {"普通货箱：支付 65 金币，获得 1 件随机普通常规遗物。",
@@ -90,16 +124,14 @@ const std::vector<EventInfo>& EventCatalog() {
       {EventId::Y01, "井底的灯", Vote,
        {"修好提灯：获得 ER01 回照灯，每场首次将弃牌堆洗回抽牌堆后，可选 1 张洗回的牌加入手牌。",
         "拆卖铜件：获得 55 金币。"}},
-      {EventId::Y02, "留下的工牌", Together,
-       {"替人交班：指定战斗 103 矿缝鼠＋104 晶背蜗，胜利获得 ER02 交班牌，每场首次打出基础【打击】后，下次基础【防御】额外获得 6 格挡。",
-        "退回工牌：恢复 6 生命。"}},
+      {EventId::Y02, "留下的工牌", Together, {shift, "退回工牌：恢复 6 生命。"}},
       {EventId::Y03, "盐晶分拣台", Vote,
        {"保留整块晶体：获得 ER03 盐晶片，每场首次完全格挡一段正数攻击伤害时，下一张攻击牌首段额外造成 8 伤害。",
         "研成粉：自选升级 1 张牌。"}},
       {EventId::Y04, "绳梯", Vote,
        {"爬快一点：下场首回合获得 1 点额外能量。", "练习绳结：自选升级 1 张技能牌。"}},
       {EventId::Y05, "矿车侧翻", Together,
-       {"清理鼠群：普通战斗，胜利后额外自选升级 1 张普通牌。", "绕路：下场第 1 回合获得 5 格挡。"}},
+       {"清理矿道：普通战斗，胜利后额外自选升级 1 张普通牌。", "绕路：下场第 1 回合获得 5 格挡。"}},
       {EventId::Y06, "风镐零件", Vote,
        {"改装刀柄：获得 1 次只含攻击牌的普通角色牌选牌，所选牌升级。",
         "换上护手：获得 1 次只含技能牌的普通角色牌选牌，所选牌升级。"}},
@@ -112,9 +144,7 @@ const std::vector<EventInfo>& EventCatalog() {
       {EventId::Z01, "慢一拍的钟", Vote,
        {"留下慢针：获得 ER04 慢针，每场第 2 回合可保留 1 张手牌，若仍在手中，第 3 回合减 2 费，最低 0，X 费和不可打出牌除外。",
         "立即上弦：下场前 2 个回合各多 1 点能量。"}},
-      {EventId::Z02, "断齿齿轮", Together,
-       {"拆开守卫：指定战斗 201 铆钉偶＋203 铜喙鸦，胜利获得 ER05 缺齿轮，每回合首次用攻击牌造成恰好 2 段攻击后获得 5 格挡。",
-        "捡零件：获得 25 金币。"}},
+      {EventId::Z02, "断齿齿轮", Together, {guard, "捡零件：获得 25 金币。"}},
       {EventId::Z03, "报时员的饭盒", Vote,
        {"带走饭盒：获得 ER06 铜饭盒，每张常规地图第一次到达火堆时恢复 10 生命，不要求休息。",
         "现在吃掉：恢复 18 生命。"}},
@@ -122,7 +152,7 @@ const std::vector<EventInfo>& EventCatalog() {
        {"照向自己：自选 1 张普通角色牌，向永久牌组加入同形态副本。", "照向墙面：罕见无色牌选牌 1 次。"}},
       {EventId::Z05, "换班铃", Vote,
        {"敲两声：自选升级至多 2 张普通牌。", "敲三声：变化 1 张本角色牌，并升级结果。", "离开。"}},
-      {EventId::Z06, "暗门后的人偶", Together,
+      {EventId::Z06, "暗门后的动静", Together,
        {"打开门：普通战斗，胜利后额外获得 1 瓶罕见药水。", "卡住门闩：下场开战获得 1 层人工制品。"}},
       {EventId::Z07, "遗失的时刻", Vote,
        {"追回：下场首回合额外抽 3 张。", "推迟：下场首次打出 2 费及以上的固定费用牌后，返还 2 点能量（须实付至少 2 点）。"}},
@@ -132,9 +162,7 @@ const std::vector<EventInfo>& EventCatalog() {
       {EventId::D01, "折断的羽轴", Vote,
        {"装在护腕上：获得 ER07 羽轴护腕，每场首次实际支付能量使剩余能量从正数降为 0 时获得 10 格挡。",
         "作书签：稀有无色牌选牌 1 次。"}},
-      {EventId::D02, "空冠决斗", Together,
-       {"接战：指定战斗 302 石冠犬＋303 银翎雀，胜利获得 ER08 空冠，每场首次用攻击牌造成至少 15 点单段生命伤害后抽 2 张牌。",
-        "谢绝：下场首回合获得 8 格挡。"}},
+      {EventId::D02, "空冠决斗", Together, {duel, "谢绝：下场首回合获得 8 格挡。"}},
       {EventId::D03, "告解台下", Vote,
        {"拿走灰印：获得 ER09 灰印，每个玩家回合第一次主动消耗一张状态牌后获得 6 格挡。",
         "洗去字迹：自选删 1 张可删除牌。"}},

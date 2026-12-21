@@ -31,6 +31,8 @@ protocol::ChoiceRequestId ToProtocol(cts::battle::ChoiceRequestId value);
 cts::battle::ChoiceRequestId ToBattle(protocol::ChoiceRequestId value);
 protocol::CardDefinitionId ToProtocol(cts::battle::CardDefinitionId value);
 cts::battle::CardDefinitionId ToBattle(protocol::CardDefinitionId value);
+protocol::PotionDefinitionId ToProtocol(cts::battle::PotionDefinitionId value);
+cts::battle::PotionDefinitionId ToBattle(protocol::PotionDefinitionId value);
 protocol::CharacterDefinitionId ToProtocol(cts::battle::CharacterDefinitionId value);
 cts::battle::CharacterDefinitionId ToBattle(protocol::CharacterDefinitionId value);
 protocol::EnemyDefinitionId ToProtocol(cts::battle::EnemyDefinitionId value);
@@ -92,6 +94,8 @@ protocol::ChooseTargetCommand ToProtocol(const cts::battle::ChooseTargetCommand&
 cts::battle::ChooseTargetCommand ToBattle(const protocol::ChooseTargetCommand& value);
 protocol::ChooseCardsCommand ToProtocol(const cts::battle::ChooseCardsCommand& value);
 cts::battle::ChooseCardsCommand ToBattle(const protocol::ChooseCardsCommand& value);
+protocol::UsePotionCommand ToProtocol(const cts::battle::UsePotionCommand& value);
+cts::battle::UsePotionCommand ToBattle(const protocol::UsePotionCommand& value);
 protocol::BattleCommand ToProtocol(const cts::battle::BattleCommand& value);
 cts::battle::BattleCommand ToBattle(const protocol::BattleCommand& value);
 protocol::CommandEnvelope ToProtocol(const cts::battle::CommandEnvelope& value);

@@ -1,6 +1,7 @@
 ﻿#ifndef COCOSTHESPIRE_CLASSES_MODEL_PLAYER_STATE_H_
 #define COCOSTHESPIRE_CLASSES_MODEL_PLAYER_STATE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <random>
@@ -16,6 +17,28 @@ namespace cts::battle
 
     // 存储一名玩家在单场战斗中可变的战斗状态。
     // 游戏运行期间，只有战斗核心应修改权威状态实例。
+    /***************************************************************************
+      类型名称：CardSelectionRecord
+      功    能：保存最近一组成功选择的实例 ID 和牌区。
+      说    明：只在当前出牌链有效；下一组选择覆盖，不持有容器指针。
+     ***************************************************************************/
+    struct CardSelectionRecord {
+        CardZone source = CardZone::Hand;
+        std::optional<CardZone> destination;
+        std::vector<CardInstanceId> cards;
+        // 若随后发生变牌，冻结选择时卡面；ID 仍指向当前实例。
+        std::optional<std::vector<CardView>> viewsBeforeMutation;
+    };
+
+    // 仅在当前战斗持有。触发器按安装顺序保存，不借用卡牌实例或牌堆的地址。
+    struct ActiveCardTrigger {
+        CardTriggerSpec spec;
+        CardInstanceId source{};
+        std::uint32_t startRound = 0;
+        std::uint64_t installedAt = 0, occurrences = 0;
+        EntityId boundTarget{};  // 只跟随原目标；死亡后不转移给其他实体。
+    };
+
     struct PlayerState
     {
         PlayerId player{}; // 冒险过程中的玩家身份。
@@ -54,6 +77,34 @@ namespace cts::battle
 
   // 本实体的状态记录；由 StatusSystem 统一维护。
   std::vector<StatusEffect> statuses;
+  // 本次出牌上下文；追加字段保持现有聚合初始化兼容。
+  std::optional<std::size_t> resolvingHandIndex;
+  std::optional<CardSelectionRecord> lastSelection;
+  // 变牌前的实际抽牌卡面；新抽牌请求开始或轮次清理时复位。
+  std::optional<std::vector<CardView>> lastDrawnBeforeMutation;
+  int xValue = 0;
+  std::uint64_t executionNumber = 0;  // 本次执行的序号；自动打出子牌返回时恢复父序号。
+  int replayAttacks = 0, replaySkills = 0;
+  int freeAttacks = 0, freeSkills = 0;
+  std::vector<DamageReadResult> playDamage;
+  std::vector<ActiveCardTrigger> triggers;
+  std::uint32_t keepHandRound = 0, keepBlockRound = 0, noDrawRound = 0;
+  std::uint32_t protectFocusRound = 0, doubleBlockRound = 0, attackBoostRound = 0;
+  std::uint32_t noCardBlockUntil = 0;
+  // 斩杀收益仅由房主在真实胜利后领取一次；中止、失败均不提交。
+  int earnedMaxHp = 0, nextBattleEnergy = 0, nextBattleDraw = 0;
+  bool slySkills = false, returnFirstCard = false, autoPlayStrikes = false, corruption = false;
+  std::uint32_t returnedCardRound = 0, shivPlayedRound = 0;
+  int shivBonus = 0, firstShivBonus = 0, extraPoisonTicks = 0;
+  int attackDexterity = 0, crueltyPercent = 0;
+  bool firstCardBlock = false, bodyguard = false;
+  std::uint32_t firstBlockRound = 0, colossusRound = 0;
+  std::vector<EntityId> flankedEnemies;
+  std::uint64_t thirdAttackExecution = 0;  // 记录执行而非实例，同一张牌可重复结算。
+  bool dragonG2Shield = false, dragonW1Shield = false, dragonSeal = false;
+  int dragonEndHandGuards = 0;
+  bool drawOnFirstHeavyAttack = false;
+  CardClass resolvingClass = CardClass::Other;
 };
 
 } // namespace cts::battle

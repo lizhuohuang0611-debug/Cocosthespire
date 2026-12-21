@@ -2,24 +2,19 @@
 
 #include <algorithm>
 #include <exception>
+#include <set>
 #include <string>
 #include <utility>
-#include <variant>
 
 #include "Content/BattleContent.h"
+#include "Content/CardDescriptions.h"
 #include "Content/Characters.h"
-#include "Content/Dragon.h"
 #include "Content/Maps/StageMap.h"
-#include "Content/Monsters.h"
+#include "Content/Relics/RelicCatalog.h"
 #include "Content/Relics/RelicRegistry.h"
 
 namespace cocosthespire {
 namespace {
-
-using battle::CardForm;
-using battle::EffectSpec;
-using battle::PrimitiveEffect;
-using battle::PrimitiveEffectSpec;
 
 NodeType ToNodeType(cts::content::RoomType type)
 {
@@ -43,234 +38,6 @@ NodeType ToNodeType(cts::content::RoomType type)
             return NodeType::kDragon;
     }
     return NodeType::kBattle;
-}
-
-CardType ToCardType(cts::content::CardKind kind)
-{
-    switch (kind)
-    {
-        case cts::content::CardKind::Attack:
-            return CardType::kAttack;
-        case cts::content::CardKind::Skill:
-            return CardType::kSkill;
-        case cts::content::CardKind::Power:
-            return CardType::kPower;
-        case cts::content::CardKind::Status:
-            return CardType::kStatus;
-        case cts::content::CardKind::Curse:
-            return CardType::kCurse;
-    }
-    return CardType::kSkill;
-}
-
-CardRarity ToCardRarity(cts::content::Rarity rarity)
-{
-    switch (rarity)
-    {
-        case cts::content::Rarity::Basic:
-            return CardRarity::kBasic;
-        case cts::content::Rarity::Common:
-            return CardRarity::kCommon;
-        case cts::content::Rarity::Uncommon:
-            return CardRarity::kUncommon;
-        case cts::content::Rarity::Rare:
-        case cts::content::Rarity::Ancient:
-        case cts::content::Rarity::Special:
-            return CardRarity::kRare;
-    }
-    return CardRarity::kCommon;
-}
-
-const char* StatusName(battle::StatusTypeId id)
-{
-    switch (static_cast<std::uint32_t>(id))
-    {
-        case 1:
-            return "中毒";
-        case 2:
-            return "力量";
-        case 3:
-            return "虚弱";
-        case 4:
-            return "易伤";
-        case 5:
-            return "敏捷";
-        case 6:
-            return "脆弱";
-        case 7:
-            return "人工制品";
-        case 8:
-            return "临时力量";
-        case 9:
-            return "专注";
-        case 10:
-            return "撕裂";
-        case 11:
-            return "临时敏捷";
-        default:
-            return "状态";
-    }
-}
-
-std::string DescribeEffect(const PrimitiveEffect& effect)
-{
-    if (const auto* damage = std::get_if<battle::DealDamageSpec>(&effect))
-    {
-        return "造成 " + std::to_string(damage->amount) + " 点伤害";
-    }
-    if (const auto* direct = std::get_if<battle::DirectDamageSpec>(&effect))
-    {
-        return "造成 " + std::to_string(direct->amount) + " 点直接伤害";
-    }
-    if (const auto* block = std::get_if<battle::GainBlockSpec>(&effect))
-    {
-        return "获得 " + std::to_string(block->amount) + " 点格挡";
-    }
-    if (const auto* draw = std::get_if<battle::DrawCardsSpec>(&effect))
-    {
-        return "抽 " + std::to_string(draw->count) + " 张牌";
-    }
-    if (const auto* status = std::get_if<battle::ApplyStatusSpec>(&effect))
-    {
-        return std::string("施加 ") + std::to_string(status->stacks) + " 层" +
-               StatusName(status->status);
-    }
-    if (const auto* remove = std::get_if<battle::RemoveStatusSpec>(&effect))
-    {
-        return std::string("移除") + StatusName(remove->status);
-    }
-    if (const auto* hp = std::get_if<battle::PayHpSpec>(&effect))
-    {
-        return "失去 " + std::to_string(hp->amount) + " 点生命";
-    }
-    if (const auto* heal = std::get_if<battle::HealSpec>(&effect))
-    {
-        return "恢复 " + std::to_string(heal->amount) + " 点生命";
-    }
-    if (const auto* energy = std::get_if<battle::GainEnergySpec>(&effect))
-    {
-        return "获得 " + std::to_string(energy->amount) + " 点能量";
-    }
-    if (std::holds_alternative<battle::RequestChoiceSpec>(effect))
-    {
-        return "选择一张牌";
-    }
-    if (std::holds_alternative<battle::MoveChosenCardsSpec>(effect))
-    {
-        return "";
-    }
-    if (const auto* adjust = std::get_if<battle::AdjustNormalDrawSpec>(&effect))
-    {
-        return "下回合抽牌 " + std::to_string(adjust->delta);
-    }
-    return "";
-}
-
-std::string DescribeCard(const battle::CardDefinition& definition, const CardForm& form)
-{
-    std::vector<std::string> parts;
-    for (const auto& spec : form.effects)
-    {
-        if (const auto* primitive = std::get_if<PrimitiveEffectSpec>(&spec))
-        {
-            const std::string text = DescribeEffect(primitive->effect);
-            if (!text.empty())
-            {
-                parts.push_back(text);
-            }
-        }
-    }
-    if (form.exhaustOnPlay)
-    {
-        parts.push_back("消耗");
-    }
-    if (form.retain)
-    {
-        parts.push_back("保留");
-    }
-    if (parts.empty())
-    {
-        return "（效果见正式卡牌数据）";
-    }
-    std::string text;
-    for (std::size_t i = 0; i < parts.size(); ++i)
-    {
-        if (i != 0)
-        {
-            text += "；";
-        }
-        text += parts[i];
-    }
-    (void)definition;
-    return text;
-}
-
-int DamageOf(const CardForm& form)
-{
-    for (const auto& spec : form.effects)
-    {
-        if (const auto* primitive = std::get_if<PrimitiveEffectSpec>(&spec))
-        {
-            if (const auto* damage = std::get_if<battle::DealDamageSpec>(&primitive->effect))
-            {
-                return damage->amount;
-            }
-        }
-    }
-    return 0;
-}
-
-TargetType TargetOf(const CardForm& form)
-{
-    if (form.playTargets.domain == battle::TargetDomain::LivingEnemies &&
-        form.playTargets.maxCount > 0)
-    {
-        return TargetType::kSingleEnemy;
-    }
-    if (form.playTargets.domain == battle::TargetDomain::Self)
-    {
-        return TargetType::kSelf;
-    }
-    for (const auto& spec : form.effects)
-    {
-        if (const auto* primitive = std::get_if<PrimitiveEffectSpec>(&spec))
-        {
-            if (primitive->targets == battle::TargetBinding::AllLivingEnemies)
-            {
-                return TargetType::kAllEnemies;
-            }
-        }
-    }
-    return TargetType::kNone;
-}
-
-CardData ToCardData(const cts::content::CardInfo& info, bool upgraded)
-{
-    CardData data;
-    data.definition_id = static_cast<std::uint32_t>(info.id);
-    data.id = std::to_string(data.definition_id);
-    data.name = std::string(info.name);
-    data.type = ToCardType(info.kind);
-    data.rarity = ToCardRarity(info.rarity);
-    data.upgraded = upgraded;
-    if (info.playable.has_value())
-    {
-        const CardForm& form = upgraded && info.playable->upgraded.has_value()
-                                   ? *info.playable->upgraded
-                                   : info.playable->base;
-        data.cost = form.energyCost;
-        data.damage = DamageOf(form);
-        data.target = TargetOf(form);
-        data.exhaust = form.exhaustOnPlay;
-        data.description = DescribeCard(*info.playable, form);
-    }
-    else
-    {
-        data.cost = info.baseCost.value_or(0);
-        data.target = TargetType::kNone;
-        data.description = "（此形态暂未接入战斗）";
-    }
-    return data;
 }
 
 CharacterId ToCharacterId(cts::battle::CharacterDefinitionId id)
@@ -298,52 +65,25 @@ CharacterData ToCharacterData(const cts::content::CharacterInfo& hero)
     {
         case CharacterId::kSilent:
             data.title = "静默猎手";
-            data.mechanic = "以毒和敏捷消耗敌人，蛇之戒指让开局多抽两张牌。";
+            data.mechanic = "以毒和敏捷持续消耗敌人，靠抽牌与连击掌控节奏。";
             break;
         case CharacterId::kRonin:
             data.title = "浪人";
-            data.mechanic = "在预备与专注之间切换，心眼会在未受伤的回合补充手牌。";
+            data.mechanic = "在预备与专注之间切换，利用专注与撕裂打出连段。";
             break;
         default:
             data.title = "铁甲战士";
-            data.mechanic = "力量与格挡并重，燃烧之血在战斗胜利后恢复生命。";
+            data.mechanic = "力量与格挡并重，通过消耗生命换取爆发。";
             break;
     }
     if (hero.definition.has_value())
     {
         for (const auto& entry : hero.definition->starterDeck)
         {
-            const auto* info = cts::content::FindCardInfo(entry.definition);
-            if (info != nullptr)
-            {
-                data.starting_deck.push_back(ToCardData(*info, entry.upgraded));
-            }
+            data.starting_deck.push_back(GameSession::BuildCardData(entry));
         }
     }
     return data;
-}
-
-std::string EnemyDisplayName(cts::battle::EnemyDefinitionId id)
-{
-    if (const auto* monster = cts::content::MonsterForDefinition(id))
-    {
-        return std::string(monster->name);
-    }
-    for (const auto& boss : cts::content::StageBosses())
-    {
-        if (boss.solo.id == id || boss.duo.id == id)
-        {
-            return std::string(boss.name);
-        }
-    }
-    for (const auto* dragon : {cts::content::DragonDefinition(1), cts::content::DragonDefinition(2)})
-    {
-        if (dragon != nullptr && dragon->id == id)
-        {
-            return "巨龙";
-        }
-    }
-    return "敌人";
 }
 
 } // namespace
@@ -395,10 +135,125 @@ CharacterData GameSession::BuildCharacterData(std::uint32_t definition_id)
     return hero == nullptr ? CharacterData() : ToCharacterData(*hero);
 }
 
+std::unique_ptr<GameSession> GameSession::CreateBossTest(const BossTestConfig& config)
+{
+    using namespace cts::content;
+    constexpr battle::PlayerId player{1};
+    const auto* hero = FindCharacterInfo(config.character);
+    if (hero == nullptr || !hero->definition)
+    {
+        return nullptr;
+    }
+
+    StageMap map;
+    map.stage = 4;
+    map.boss = config.boss;
+    if (config.boss)
+    {
+        const auto& bosses = StageBosses();
+        const auto it = std::find_if(bosses.begin(), bosses.end(), [&](const auto& entry) {
+            return entry.boss == *config.boss;
+        });
+        if (it == bosses.end())
+        {
+            return nullptr;
+        }
+        map.stage = it->stage;
+    }
+    // 正式房型与阶段；入口放在第 1 层，以便 AdventureRun 正常验证进入。
+    map.nodes.push_back({3, 1, config.boss ? RoomType::Boss : RoomType::Dragon, {}});
+
+    AdventureSeat seat{player, config.character, std::nullopt};
+    std::optional<PotionId> potion;
+    if (config.practice)
+    {
+        // 复用正式已确认开局构筑的输入结构。起始遗物已持有，不再额外加先古遗物。
+        const int hp = hero->definition->baseMaxHp + 60;
+        AncientResult build{hero->starterRelic, hero->definition->starterDeck, hp, hp};
+        for (auto& entry : build.deck)
+        {
+            const auto upgraded = NextCardUpgrade(entry);
+            if (!upgraded)
+            {
+                return nullptr;
+            }
+            entry = *upgraded;
+        }
+        const auto extra = [&](std::uint16_t number) {
+            const auto id = CardId(hero->pool, number);
+            const auto* info = FindCardInfo(id);
+            if (info == nullptr || !info->IsCharacterReward(false) || !info->CanPlayForm(true))
+            {
+                return false;
+            }
+            build.deck.push_back({id, true});
+            return true;
+        };
+        switch (hero->pool)
+        {
+            case CardPool::Ironclad:
+                if (!extra(109) || !extra(117) || !extra(202)) return nullptr;
+                potion = PotionId::BloodPotion;
+                break;
+            case CardPool::Silent:
+                if (!extra(111) || !extra(114) || !extra(202)) return nullptr;
+                potion = PotionId::PoisonPotion;
+                break;
+            case CardPool::Ronin:
+                if (!extra(108) || !extra(111) || !extra(206)) return nullptr;
+                // 浪人尚无已发布的战斗药水，不绕过库存或伪造药水定义。
+                break;
+            default:
+                return nullptr;
+        }
+        if (potion)
+        {
+            const auto* info = FindPotionInfo(*potion);
+            if (info == nullptr || !info->rarity ||
+                FindPotionBattleDefinition(static_cast<battle::PotionDefinitionId>(*potion)) == nullptr)
+            {
+                return nullptr;
+            }
+            build.potionRequest = info->rarity;
+        }
+        seat.ancient = std::move(build);
+    }
+
+    try
+    {
+        auto session = std::unique_ptr<GameSession>(new GameSession());
+        session->character_ = ToCharacterData(*hero);
+        session->run_ = std::make_unique<AdventureRun>(
+            std::vector<AdventureSeat>{std::move(seat)}, std::move(map), config.seed,
+            std::set<EventId>{}, AdventureBalance{}, AdventureMode::BossTest);
+        session->battle_client_ = std::make_unique<AdventureBattleClient>(*session->run_, player);
+        if (potion && (!session->run_->OfferPotion(player, *potion) ||
+                       !session->run_->ResolvePotion(player, true)))
+        {
+            return nullptr;
+        }
+        if (!session->EnterNode(0) || !session->BeginBattleWithSeed(config.seed))
+        {
+            return nullptr;
+        }
+        return session;
+    }
+    catch (const std::exception&)
+    {
+        return nullptr;
+    }
+}
+
 CardData GameSession::BuildCardData(battle::DeckEntry entry)
 {
     const auto* info = cts::content::FindCardInfo(entry.definition);
-    return info == nullptr ? CardData() : ToCardData(*info, entry.upgraded);
+    if (info) return ToCardData(*info, entry.upgraded);
+    CardData data;
+    data.definition_id = static_cast<std::uint32_t>(entry.definition);
+    data.upgraded = entry.upgraded;
+    data.unplayable = true;
+    data.name = data.description = cts::content::DescribeCard(entry);
+    return data;
 }
 
 void GameSession::StartNewRun(const CharacterData& character, unsigned seed,
@@ -497,11 +352,8 @@ void GameSession::RefreshCaches()
     {
         for (const auto& entry : players.front().deck)
         {
-            const auto* info = cts::content::FindCardInfo(entry.definition);
-            if (info != nullptr)
-            {
-                deck_.push_back(ToCardData(*info, entry.upgraded));
-            }
+            // 即使某个定义暂时无法显示，也保留原牌组下标供营地、商店提交。
+            deck_.push_back(BuildCardData(entry));
         }
     }
     if (const auto* assets = run_->Resources().Assets(battle::PlayerId{1}))
@@ -617,14 +469,18 @@ std::optional<cts::content::RoomResult> GameSession::EnterNode(int id)
 
 bool GameSession::BeginBattle()
 {
+    const std::uint64_t battle_seed = (static_cast<std::uint64_t>(seed_) << 32) ^
+        (next_battle_id_ * 0x9E3779B97F4A7C15ULL) ^ 0xA5A5A5A5ULL;
+    return BeginBattleWithSeed(battle_seed);
+}
+
+bool GameSession::BeginBattleWithSeed(std::uint64_t battle_seed)
+{
     if (!run_ || !battle_client_ || active_battle_ || !run_->Rooms().Rooms().Current())
     {
         return false;
     }
     const battle::BattleId id{next_battle_id_++};
-    const std::uint64_t battle_seed =
-        (static_cast<std::uint64_t>(seed_) << 32) ^
-        (static_cast<std::uint64_t>(id) * 0x9E3779B97F4A7C15ULL) ^ 0xA5A5A5A5ULL;
     battle::BattleStartResult result;
     try
     {
@@ -640,6 +496,25 @@ bool GameSession::BeginBattle()
     }
     active_battle_ = id;
     finished_battle_.reset();
+    return true;
+}
+
+bool GameSession::DebugWinBattle()
+{
+    if (!battle_client_ || !active_battle_)
+    {
+        return false;
+    }
+    return battle_client_->debugWin();
+}
+
+bool GameSession::DebugAddGold(int amount)
+{
+    if (!run_ || !run_->DebugAddGold(amount))
+    {
+        return false;
+    }
+    RefreshCaches();
     return true;
 }
 
@@ -756,6 +631,128 @@ bool GameSession::ChooseBossRelic(battle::RelicDefinitionId id,
     return true;
 }
 
+std::optional<cts::content::ShopStock> GameSession::OpenShopStock() const
+{
+    if (!run_)
+    {
+        return std::nullopt;
+    }
+    return run_->Stock(battle::PlayerId{1});
+}
+
+bool GameSession::BuyShopCard(std::size_t slot)
+{
+    if (!run_)
+    {
+        return false;
+    }
+    const auto& rooms = run_->Rooms().Rooms();
+    const auto node = rooms.Current();
+    if (!node)
+    {
+        return false;
+    }
+    if (!run_->BuyCard(battle::PlayerId{1}, rooms.Map().stage, *node, slot))
+    {
+        return false;
+    }
+    RefreshCaches();
+    return true;
+}
+
+bool GameSession::BuyShopPotion(std::size_t slot, std::optional<std::size_t> replace)
+{
+    if (!run_)
+    {
+        return false;
+    }
+    const auto& rooms = run_->Rooms().Rooms();
+    const auto node = rooms.Current();
+    if (!node)
+    {
+        return false;
+    }
+    if (!run_->BuyPotion(battle::PlayerId{1}, rooms.Map().stage, *node, slot, replace))
+    {
+        return false;
+    }
+    RefreshCaches();
+    return true;
+}
+
+std::optional<int> GameSession::ShopRemovalPrice() const
+{
+    if (!run_)
+    {
+        return std::nullopt;
+    }
+    return run_->RemovalPrice(battle::PlayerId{1});
+}
+
+bool GameSession::RemoveShopCard(std::size_t deck_index)
+{
+    if (!run_)
+    {
+        return false;
+    }
+    const auto& rooms = run_->Rooms().Rooms();
+    const auto node = rooms.Current();
+    if (!node)
+    {
+        return false;
+    }
+    if (!run_->RemoveAtShop(battle::PlayerId{1}, rooms.Map().stage, *node, deck_index))
+    {
+        return false;
+    }
+    RefreshCaches();
+    return true;
+}
+
+bool GameSession::ShopMember() const
+{
+    if (!run_)
+    {
+        return false;
+    }
+    const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
+    return assets != nullptr && assets->relics.count(cts::content::ShopRelic(9)) != 0;
+}
+
+std::vector<cts::content::PotionId> GameSession::held_potions() const
+{
+    if (!run_)
+    {
+        return {};
+    }
+    const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
+    return assets == nullptr ? std::vector<cts::content::PotionId>{} : assets->potions.held();
+}
+
+int GameSession::potion_capacity() const
+{
+    if (!run_)
+    {
+        return 0;
+    }
+    const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
+    return assets == nullptr ? 0 : static_cast<int>(assets->potions.capacity());
+}
+
+bool GameSession::UsePotionOutsideBattle(std::size_t slot)
+{
+    if (!run_)
+    {
+        return false;
+    }
+    if (!run_->UsePotionOutsideBattle(battle::PlayerId{1}, slot))
+    {
+        return false;
+    }
+    RefreshCaches();
+    return true;
+}
+
 bool GameSession::AdvanceStage()
 {
     if (!run_)
@@ -811,56 +808,27 @@ bool GameSession::SettleEvent()
     {
         return false;
     }
-    const auto try_settle = [this](const cts::content::EventTargets& targets,
-                                   const cts::content::EventRelicTargets& trade_ins) {
-        if (!run_->SettleEvent(targets, trade_ins))
-        {
-            return false;
-        }
-        RefreshCaches();
-        return true;
-    };
-    if (try_settle({}, {}))
-    {
-        return true;
-    }
-    const auto& players = run_->Resources().Players();
-    if (players.empty())
+    if (!run_->SettleEvent())
     {
         return false;
     }
-    const battle::PlayerId player = players.front().player;
-    const auto& deck = players.front().deck;
-    // 正式事件仍由 B 校验目标是否合法。界面暂未提供逐张选择的弹窗时，
-    // 依次尝试合法目标，避免事件因缺少目标而卡死；失败不会提交任何修改。
-    for (std::size_t i = 0; i < deck.size(); ++i)
+    RefreshCaches();
+    return true;
+}
+
+bool GameSession::SettleEventWithTargets(const cts::content::EventTargets& targets,
+                                         const cts::content::EventRelicTargets& trade_ins)
+{
+    if (!run_)
     {
-        if (try_settle(cts::content::EventTargets{{player, {i}}}, {}))
-        {
-            return true;
-        }
+        return false;
     }
-    for (std::size_t i = 0; i < deck.size(); ++i)
+    if (!run_->SettleEvent(targets, trade_ins))
     {
-        for (std::size_t j = i + 1; j < deck.size(); ++j)
-        {
-            if (try_settle(cts::content::EventTargets{{player, {i, j}}}, {}))
-            {
-                return true;
-            }
-        }
+        return false;
     }
-    if (const auto* assets = run_->Resources().Assets(player))
-    {
-        for (const auto id : assets->relics)
-        {
-            if (try_settle({}, cts::content::EventRelicTargets{{player, id}}))
-            {
-                return true;
-            }
-        }
-    }
-    return false;
+    RefreshCaches();
+    return true;
 }
 
 const cts::content::EventRoom* GameSession::current_event() const
@@ -906,23 +874,11 @@ bool GameSession::ChooseEventCard(std::size_t group, std::optional<std::size_t> 
     return true;
 }
 
-std::vector<std::string> GameSession::current_enemy_names() const
+const std::vector<battle::EnemyDefinitionId>& GameSession::current_enemy_lineup() const
 {
-    std::vector<std::string> names;
-    if (!run_)
-    {
-        return names;
-    }
-    const auto lineup = cts::content::CurrentEnemies(run_->Rooms().Rooms(), 1);
-    if (!lineup)
-    {
-        return names;
-    }
-    for (const auto id : *lineup)
-    {
-        names.push_back(EnemyDisplayName(id));
-    }
-    return names;
+    static const std::vector<battle::EnemyDefinitionId> empty;
+    // 开战实参已有 BossLineup 的保留槽，也覆盖事件战的特殊阵容。
+    return run_ && run_->StartedSetup() ? run_->StartedSetup()->encounter : empty;
 }
 
 } // namespace cocosthespire

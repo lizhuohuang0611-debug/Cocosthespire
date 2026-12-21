@@ -221,13 +221,15 @@ void CheckAdventureStartAndBattleSync() {
     {
       const auto* move = monster->FindMove(intent->moveId);
       Require(move != nullptr, "Enemy intent move missing from monster catalog");
-      const std::size_t expected =
-          move->aim == cts::content::MonsterAim::Self
-              ? 0
-              : (move->aim == cts::content::MonsterAim::All ? 2 : 1);
+      const bool targetsPlayer = std::any_of(
+          move->effects.begin(), move->effects.end(), [](const auto& effect) {
+            return std::get<cts::battle::PrimitiveEffectSpec>(effect).targets ==
+                   cts::battle::TargetBinding::IntentTargets;
+          });
+      const std::size_t expected = targetsPlayer ? 1 : 0;
       Require(intent->targets.size() == expected,
               "Duo enemy intent target count invalid");
-      if (move->aim == cts::content::MonsterAim::Single)
+      if (targetsPlayer)
       {
         const std::uint64_t first = (i % 2 == 0) ? 1 : 2;
         Require(static_cast<std::uint64_t>(intent->targets[0]) == first,
@@ -475,7 +477,7 @@ struct FlowStrongSeat {
     const auto kSwift = cts::content::CardId(cts::content::CardPool::Colorless, 27);
     cts::content::AncientResult start{
         cts::content::ancient::A03,
-        {{kBreak, true}, {kBreak, true}, {kSwift, true}, {kSwift, true}, {kSwift, true}},
+        {{kBreak, true}, {kBreak, true}, {kBreak, true}, {kBreak, true}, {kSwift, true}},
         200, 200};
     return cts::content::AdventureSeat{id, cts::content::kIroncladCharacter, start};
   }
@@ -488,8 +490,38 @@ void DriveAdventureBattleToEnd(cts::content::AdventureRun& run,
   std::map<PlayerId, std::uint64_t> sequences;
   auto state = run.Snapshot();
   Require(state.stamp.battle == id, "Adventure battle id mismatch");
+  auto describe = [](const BattleCommand& command) {
+    return std::visit([](const auto& value) {
+      using T = std::decay_t<decltype(value)>;
+      if constexpr (std::is_same_v<T, PlayCardCommand>)
+        return "play:" + std::to_string(static_cast<std::uint64_t>(value.card));
+      else if constexpr (std::is_same_v<T, EndTurnCommand>)
+        return std::string("end");
+      else if constexpr (std::is_same_v<T, ChooseCardsCommand>)
+        return std::string("cards");
+      else if constexpr (std::is_same_v<T, ChooseTargetCommand>)
+        return std::string("targets");
+      else
+        return std::string("other");
+    }, command);
+  };
+  std::vector<std::string> trace;
   auto submit = [&](const PlayerView& player, BattleCommand command) {
     const std::uint64_t sequence = ++sequences[player.player];
+    const auto pending_before = state.pendingChoice.has_value();
+    std::string played_info;
+    if (const auto* play = std::get_if<PlayCardCommand>(&command))
+    {
+      for (const auto& card : player.hand)
+      {
+        if (card.id == play->card)
+        {
+          const auto* info = cts::content::FindCardInfo(card.definition);
+          played_info = " [" + (info ? std::string(info->name) : std::string("?")) +
+                        " def=" + std::to_string(static_cast<std::uint64_t>(card.definition)) + "]";
+        }
+      }
+    }
     const auto update = run.Submit(player.player,
                                    {state.stamp, player.player, CommandId{++command_id},
                                     sequence, command});
@@ -498,13 +530,45 @@ void DriveAdventureBattleToEnd(cts::content::AdventureRun& run,
                            " player=" + std::to_string(static_cast<std::uint64_t>(player.player)) +
                            " hand=" + std::to_string(player.hand.size()) +
                            " energy=" + std::to_string(player.energy) +
-                           " phase=" + std::to_string(static_cast<int>(state.phase));
+                           " phase=" + std::to_string(static_cast<int>(state.phase)) +
+                           " round=" + std::to_string(state.stamp.round) +
+                           " pending=" + std::to_string(state.pendingChoice.has_value()) +
+                           " cmd=" + describe(command);
+      detail += char(10);
+      for (const auto& line : trace) detail += line + char(10);
+      for (std::size_t i = 0; i < state.players.size(); ++i)
+      {
+        detail += " hand" + std::to_string(i + 1) + ":";
+        for (const auto& card : state.players[i].hand)
+        {
+          const auto* info = cts::content::FindCardInfo(card.definition);
+          detail += " " + std::to_string(static_cast<std::uint64_t>(card.id)) + "=" +
+                    (info ? std::string(info->name) : std::string("?"));
+        }
+        detail += char(10);
+      }
       for (const auto& result : update.results) {
         detail += " err=" + std::to_string(static_cast<int>(result.error)) +
                   " state=" + std::to_string(static_cast<int>(result.state));
       }
       throw std::runtime_error(detail);
     }
+    if (trace.size() > 15) trace.erase(trace.begin());
+    std::string line = "  " + describe(command) + played_info + " p=" +
+        std::to_string(static_cast<std::uint64_t>(player.player)) +
+        " r=" + std::to_string(state.stamp.round) +
+        " v=" + std::to_string(state.stamp.version) +
+        " pb=" + std::to_string(pending_before) +
+        " ->";
+    for (const auto& result : update.results)
+      line += " st=" + std::to_string(static_cast<int>(result.state)) +
+              " e=" + std::to_string(static_cast<int>(result.error));
+    const auto& next = *update.frame;
+    line += " ->r=" + std::to_string(next.snapshot.stamp.round) +
+            " pend=" + std::to_string(next.snapshot.pendingChoice.has_value()) +
+            " p1ready=" + std::to_string(next.snapshot.players.size() > 0 && next.snapshot.players[0].ready) +
+            " p2ready=" + std::to_string(next.snapshot.players.size() > 1 && next.snapshot.players[1].ready);
+    trace.push_back(line);
     state = update.frame->snapshot;
   };
   while (!state.outcome) {
@@ -549,6 +613,10 @@ void DriveAdventureBattleToEnd(cts::content::AdventureRun& run,
         const auto& form = card.upgraded && info->playable->upgraded
                                ? *info->playable->upgraded
                                : info->playable->base;
+        if (form.unplayable)
+        {
+          continue;
+        }
         const auto domain = form.playTargets.domain;
         if (domain == TargetDomain::LivingEnemies) {
           if (form.playTargets.maxCount != 1) continue;
@@ -758,8 +826,18 @@ void CheckFullOnlineAdventureFlow() {
       Require(any, "EventCards phase has no pending seat");
     } else if (view.phase == network::OnlineAdventurePhase::Finished ||
                view.phase == network::OnlineAdventurePhase::Defeat) {
-      Require(view.phase == network::OnlineAdventurePhase::Finished && view.won && run.Won(),
-              "Full online adventure flow did not finish in victory");
+      if (view.phase != network::OnlineAdventurePhase::Finished || !view.won || !run.Won())
+      {
+        std::string detail = "Full online adventure flow did not finish in victory phase=" +
+            std::to_string(static_cast<int>(view.phase)) + " won=" + std::to_string(view.won) +
+            " runWon=" + std::to_string(run.Won()) + " steps=" + std::to_string(steps) +
+            " stage=" + std::to_string(view.stage) + " hp=";
+        for (const auto& pv : view.players)
+        {
+          detail += std::to_string(pv.hp) + "/" + std::to_string(pv.maxHp) + ",";
+        }
+        throw std::runtime_error(detail);
+      }
       Require(view.stage == 4 && run.Resources().Players().size() == 2,
               "Full online adventure final stage or players invalid");
       Require(visited_types.count(static_cast<int>(network::OnlineAdventurePhase::Event)) > 0 &&
@@ -773,7 +851,13 @@ void CheckFullOnlineAdventureFlow() {
       Require(false, "Unknown adventure phase");
     }
   }
-  throw std::runtime_error("Full online adventure flow exceeded step budget");
+  {
+    auto view = flow.View();
+    std::string detail = "Full online adventure flow exceeded step budget phase=" +
+        std::to_string(static_cast<int>(view.phase)) + " steps=" + std::to_string(steps) +
+        " stage=" + std::to_string(view.stage);
+    throw std::runtime_error(detail);
+  }
 }
 
 }  // namespace

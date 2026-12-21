@@ -2,8 +2,11 @@
 #ifndef COCOSTHESPIRE_FRAMEWORK_GAME_TYPES_H_
 #define COCOSTHESPIRE_FRAMEWORK_GAME_TYPES_H_
 
+#include <cstdint>
 #include <string>
 #include <vector>
+
+namespace cts::content { struct CardInfo; }
 
 namespace cocosthespire {
 
@@ -48,7 +51,20 @@ enum class StatusType
     kTemporaryStrength,
     kFocus,
     kRend,
-    kTemporaryDexterity
+    kTemporaryDexterity,
+    kPlating,
+    kPetrify,
+    kFan,
+    kRandomAim,
+    kIntangible,
+    kReplay,
+    kRegeneration,
+    kBarricade,
+    kCrown,
+    kRage,
+    kStaggered,
+    kSleeping,
+    kUnknown
 };
 enum class TurnPhase
 {
@@ -73,7 +89,21 @@ enum class IntentKind
     kDefend,
     kBuff,
     kDebuff,
+    kSpecial,
     kUnknown
+};
+enum class PileKind
+{
+    kDraw,
+    kDiscard,
+    kExhaust
+};
+enum class CardFaction
+{
+    kIronclad,
+    kSilent,
+    kRonin,
+    kColorless
 };
 
 /// 卡牌静态数据（B 的 CardLibrary 产出，界面只读）。
@@ -87,12 +117,20 @@ struct CardData
     CardType type = CardType::kAttack;
     CardRarity rarity = CardRarity::kBasic;
     TargetType target = TargetType::kNone;
+    CardFaction faction = CardFaction::kColorless;
     int value = 0;
     int value2 = 0;
-    int damage = 0; // 攻击牌基础伤害（用于力量加成后的绿字显示）
+    int damage = 0; // 攻击牌基础伤害
+    int block = 0;  // 技能牌基础格挡
     bool upgraded = false;
     bool exhaust = false;
+    bool x_cost = false;
+    bool unplayable = false;
+    bool requires_empty_draw = false;
 };
+
+// 局外、单机和联机使用相同的静态形态；实际费用由战斗快照覆盖。
+CardData ToCardData(const cts::content::CardInfo& info, bool upgraded);
 
 /// 卡牌渲染投影（A 的 BattleSystem 提供）。
 struct CardViewData
@@ -104,11 +142,51 @@ struct CardViewData
     CardType type = CardType::kAttack;
     CardRarity rarity = CardRarity::kBasic;
     TargetType target = TargetType::kNone;
+    CardFaction faction = CardFaction::kColorless;
     bool upgraded = false;
     bool playable = true;
-    int damage = 0;             // 受力量加成后的显示伤害
-    bool damage_modified = false; // 是否受力量等修正（绿字显示）
+    int base_damage = 0; // 卡面原始伤害
+    int damage = 0;      // 当前显示伤害（已计入力量、虚弱等）
+    bool damage_modified = false; // 当前伤害与卡面原始伤害不同
+    int base_block = 0;  // 卡面原始格挡
+    int block = 0;       // 当前显示格挡（已计入敏捷、脆弱等）
+    bool block_modified = false; // 当前格挡与卡面原始格挡不同
+    bool x_cost = false;
+    bool unplayable = false;
+    std::string blocked_reason;
+
+    std::string CostLabel() const
+    {
+        if (unplayable) return "禁打";
+        return x_cost ? "X" : std::to_string(cost);
+    }
+
+    std::string ListLabel() const
+    {
+        return name + (upgraded ? "+" : "") + "  ·  " + CostLabel() + (unplayable ? "" : "费");
+    }
 };
+
+inline CardViewData ToCardViewData(const CardData& card)
+{
+    CardViewData data;
+    data.name = card.name;
+    data.description = card.description;
+    data.cost = card.cost;
+    data.type = card.type;
+    data.rarity = card.rarity;
+    data.target = card.target;
+    data.faction = card.faction;
+    data.upgraded = card.upgraded;
+    data.base_damage = card.damage;
+    data.damage = card.damage;
+    data.base_block = card.block;
+    data.block = card.block;
+    data.x_cost = card.x_cost;
+    data.unplayable = card.unplayable;
+    data.playable = !card.unplayable;
+    return data;
+}
 
 struct StatusStack
 {
@@ -156,6 +234,32 @@ inline const char* ToDisplayName(StatusType type)
             return "撕裂";
         case StatusType::kTemporaryDexterity:
             return "临时敏捷";
+        case StatusType::kPlating:
+            return "覆甲";
+        case StatusType::kPetrify:
+            return "石化";
+        case StatusType::kFan:
+            return "刀扇";
+        case StatusType::kRandomAim:
+            return "目中无人";
+        case StatusType::kIntangible:
+            return "无实体";
+        case StatusType::kReplay:
+            return "重放";
+        case StatusType::kRegeneration:
+            return "再生";
+        case StatusType::kBarricade:
+            return "壁垒";
+        case StatusType::kCrown:
+            return "冠冕";
+        case StatusType::kRage:
+            return "怒气";
+        case StatusType::kStaggered:
+            return "僵直";
+        case StatusType::kSleeping:
+            return "打盹";
+        case StatusType::kUnknown:
+            break;
     }
     return "状态";
 }

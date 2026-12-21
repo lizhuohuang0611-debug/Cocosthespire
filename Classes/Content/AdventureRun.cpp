@@ -3,10 +3,9 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <variant>
 
 #include "Content/Events/EventBenefits.h"
-#include "Content/Dragon.h"
-#include "Content/Monsters.h"
 
 namespace cts::content {
 using namespace cts::battle;
@@ -16,8 +15,9 @@ AdventureRun::Session::Session(std::vector<PlayerSetup> players, BattleSystem& c
     : game(BattleContent(), std::move(players)), content(game, core), id(battle), type(room) {}
 
 AdventureRun::AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
-                           std::set<EventId> seen, AdventureBalance balance)
-    : seed_(seed), resources_(seats, seed), rooms_(std::move(map), seed, std::move(seen), true), balance_(balance) {
+                           std::set<EventId> seen, AdventureBalance balance, AdventureMode mode)
+    : seed_(seed), resources_(seats, seed), rooms_(std::move(map), seed, std::move(seen), true),
+      balance_(balance), mode_(mode) {
   if (balance.normalGoldMin < 0 || balance.normalGoldMin > balance.normalGoldMax ||
       balance.eliteGoldMin < 0 || balance.eliteGoldMin > balance.eliteGoldMax ||
       balance.normalGoldMax > 1000000 || balance.eliteGoldMax > 1000000 ||
@@ -33,8 +33,26 @@ AdventureRun::AdventureRun(AdventureCheckpoint saved)
       usedBattles_(std::move(saved.usedBattles)), retrySeed_(saved.retrySeed) {}
 
 std::optional<AdventureCheckpoint> AdventureRun::Checkpoint() const {
+  if (mode_ == AdventureMode::BossTest) return std::nullopt;
   if (session_) return session_->finished ? std::nullopt : entrance_;
   return AdventureCheckpoint{seed_, resources_, rooms_, balance_, usedBattles_, battleCleared_, won_, retrySeed_};
+}
+
+std::vector<CardView> AdventureRun::PileCards(PlayerId player, CardZone zone) const {
+  return core_.pileCards(player, zone);
+}
+
+battle::BattleUpdate AdventureRun::DebugWin(battle::BattleId id) {
+  if (!session_ || session_->id != id) return {};
+  return core_.debugWin(id);
+}
+
+bool AdventureRun::DebugAddGold(int amount) {
+  if (amount <= 0 || !resources_.Ready() || resources_.Players().empty()) return false;
+  auto& player = resources_.players_.front();
+  const int limit = std::numeric_limits<int>::max();
+  player.gold = amount > limit - player.gold ? limit : player.gold + amount;
+  return true;
 }
 
 bool AdventureRun::CanLeave() const {
@@ -194,7 +212,8 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
   const auto room = *rooms.Visited(*rooms.Current());
   const bool dragon = room.type == RoomType::Dragon && rooms.Map().stage == 4;
   const bool boss = room.type == RoomType::Boss && rooms.Map().boss.has_value();
-  if (!dragon && room.type != RoomType::Event && !room.encounter && !boss) {
+  if ((mode_ == AdventureMode::BossTest && !dragon && !boss) ||
+      (!dragon && room.type != RoomType::Event && !room.encounter && !boss)) {
     return {SetupError::InvalidEncounter, {}};
   }
 
@@ -208,14 +227,15 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
       if (BattleContent().findRelic(relic)) seat.relics.push_back(relic);
     }
     // 预检首领的三个实际候选池，不提前登记已见，也不消耗正式奖励的随机数。
-    if (boss) {
+    if (boss && mode_ == AdventureMode::Campaign) {
       auto preview = assets;
       if (!IssueBossOffer(p, preview, *rooms.Map().boss)) return {SetupError::InvalidContent, {}};
     }
     auto prepared = PreparePlayer(std::move(seat));
     if (!std::holds_alternative<PlayerSetup>(prepared)) return {SetupError::InvalidContent, {}};
     auto& entry = players.emplace_back(std::get<PlayerSetup>(std::move(prepared)));
-    // 只在本次入场副本附加已登记的事件效果，不把它当永久遗物。
+    // 只在本次入场副本附加临时效果，不消耗检查点中的收益或写入永久遗物。
+    AppendCardBenefits(entry.relics, assets.nextBattleEnergy, assets.nextBattleDraw);
     for (const auto& benefit : assets.pending) {
       if (benefit.request != EventRequest::NextBattle && benefit.request != EventRequest::DragonPreparation) continue;
       if (const auto relic = EventBenefitRelic(benefit.event, benefit.option, dragon)) {
@@ -224,29 +244,67 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
     }
   }
   auto checkpoint = Checkpoint();
-  BattleSetup started{id, seed, players, {}};
-  if (const auto lineup = CurrentEnemies(rooms_.Rooms(), resources_.Players().size())) started.encounter = *lineup;
   session_.emplace(std::move(players), core_, id, room.type);
   auto& content = session_->content;
-  auto result = dragon ? content.Start(id, seed, DragonEncounter{})
-      : room.type == RoomType::Event ? content.StartEvent(rooms_, id, seed)
-      : room.encounter ? content.Start(id, seed, *room.encounter)
-                       : content.Start(id, seed, *rooms.Map().boss);
+  auto result = dragon ? content.Start(id, seed, DragonEncounter{}, &startedSetup_)
+      : room.type == RoomType::Event ? content.StartEvent(rooms_, id, seed, &startedSetup_)
+      : room.encounter ? content.Start(id, seed, *room.encounter, &startedSetup_)
+                       : content.Start(id, seed, *rooms.Map().boss, &startedSetup_);
   if (result.error || result.update.stopped || !result.update.frame) {
     session_.reset();
   } else {
     usedBattles_.insert(id);
     retrySeed_ = seed;
-    checkpoint->retrySeed = seed;
-    checkpoint->usedBattles.insert(id);
-    entrance_ = std::move(checkpoint);
-    startedSetup_ = std::move(started);
+    if (checkpoint) {
+      checkpoint->retrySeed = seed;
+      checkpoint->usedBattles.insert(id);
+      entrance_ = std::move(checkpoint);
+    }
   }
   return result;
 }
 
 BattleUpdate AdventureRun::Submit(PlayerId player, const CommandEnvelope& command) {
-  return core_.submit(player, command);
+  const auto* use = std::get_if<UsePotionCommand>(&command.command);
+  if (!use || !session_) return core_.submit(player, command);
+
+  auto asset = resources_.assets_.find(player);
+  if (asset == resources_.assets_.end()) return core_.submit(player, command);
+  auto& inventory = asset->second.potions;
+  const auto wanted = static_cast<std::uint32_t>(use->potion);
+  std::optional<std::size_t> slot;
+  for (std::size_t i = 0; i < inventory.held().size(); ++i) {
+    if (static_cast<std::uint32_t>(inventory.held()[i]) == wanted) {
+      slot = i;
+      break;
+    }
+  }
+  // 未持有或不是战斗内可用的药水：直接拒绝，不能让核心凭空结算效果。
+  if (!slot || FindPotionBattleDefinition(use->potion) == nullptr) {
+    BattleUpdate rejected;
+    CommandResult result{{command.observed.battle, player, command.id},
+                         CommandState::Rejected, CommandError::InvalidChoice, std::nullopt,
+                         0, 0, std::nullopt};
+    rejected.results.push_back(result);
+    return rejected;
+  }
+
+  auto update = core_.submit(player, command);
+  bool accepted = false;
+  for (const auto& result : update.results) {
+    if (result.key.battle == command.observed.battle && result.key.player == player &&
+        result.key.id == command.id &&
+        (result.state == CommandState::Resolved ||
+         result.state == CommandState::WaitingForInput)) {
+      accepted = true;
+      break;
+    }
+  }
+  const auto key = std::make_tuple(command.observed.battle, player, command.id);
+  if (accepted && consumed_potion_commands_.insert(key).second) {
+    inventory.Consume(*slot);
+  }
+  return update;
 }
 
 /***************************************************************************
@@ -270,7 +328,7 @@ bool AdventureRun::Cancel(BattleId id, BattleUpdate* update) {
 }
 
 std::optional<BattleSettlement> AdventureRun::Finish() {
-  if (!session_ || session_->finished) return std::nullopt;
+  if (mode_ == AdventureMode::BossTest || !session_ || session_->finished) return std::nullopt;
   auto result = session_->content.Finish();
   if (!result) return std::nullopt;
   session_->finished = true;
@@ -284,11 +342,16 @@ std::optional<BattleSettlement> AdventureRun::Finish() {
   const auto players = session_->game.players();
   for (const auto& seat : players) {
     auto& p = *resources_.Find(seat.player);
+    auto& assets = resources_.assets_.at(seat.player);
+    // 仅在核心接受终局后替换上一战收益；未斩杀时自然清零，取消或重试不走这里。
+    const auto reward = core_.killReward(seat.player);
+    assets.nextBattleEnergy = reward.nextEnergy;
+    assets.nextBattleDraw = reward.nextDraw;
     p.hp = seat.hp;
-    p.maxHp = seat.maxHp;
+    p.maxHp = seat.maxHp + std::min(reward.maxHp, std::numeric_limits<int>::max() - seat.maxHp);
     ConsumeBenefits(p, dragon, victory);
     if (!victory) continue;
-    const auto& relics = resources_.assets_.at(p.player).relics;
+    const auto& relics = assets.relics;
     if (relics.count(UncommonRelic(6)) && p.hp <= p.maxHp / 2) {
       p.hp += std::min(12, p.maxHp - p.hp);
     }
@@ -340,7 +403,7 @@ bool AdventureRun::ChooseCard(BattleId id, PlayerId player, std::optional<std::s
   if (selected && session_->type == RoomType::Boss && rooms_.Rooms().Map().boss == StageBoss::Mirror &&
       resources_.Find(player)->deck.size() >= 4095) return false;
   if (!session_->content.ChooseCard(id, player, selected)) return false;
-  // 仅导出本席位已确认的牌组；不能用 GameState 的战斗结束 HP 覆盖局外恢复。
+  // 仅导出本席位已确认的牌组；不能用战斗结束值覆盖斩杀增加的上限或局外恢复。
   for (auto& seat : session_->game.players()) {
     if (seat.player != player) continue;
     auto& p = *resources_.Find(player);

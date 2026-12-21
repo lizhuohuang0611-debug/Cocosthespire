@@ -12,6 +12,7 @@
 
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/CardTriggers.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -41,10 +42,22 @@ class MoveChosenCardsAction final : public GameAction {
  ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     if (BattleLifecycle::IsClosed(context.state())) return StepCancelChain{};
-    if (MoveSelectedHandCards(context.state(), selection_, destination_) !=
+    auto& state = context.state();
+    auto* owner = state.findPlayer(selection_.owner);
+    const auto source = ChoiceSourceZone(selection_.rule.domain);
+    if (!owner || !source) return ActionFault{ActionFaultCode::StateInvariant};
+    CardSelectionRecord record{*source, destination_, {}};
+    for (const auto& value : selection_.values) {
+      const auto* id = std::get_if<CardInstanceId>(&value);
+      if (!id) return ActionFault{ActionFaultCode::InvalidContinuation};
+      record.cards.push_back(*id);
+    }
+    if (MoveSelectedHandCards(state, selection_, destination_) !=
         ChoiceMoveResult::Moved) {
       return ActionFault{ActionFaultCode::StateInvariant};
     }
+    owner->lastSelection = std::move(record);
+    OnSelectionMoved(context, *owner);
     return StepCompleted{};
   }
  private:
@@ -60,9 +73,13 @@ class MoveChosenCardsAction final : public GameAction {
   返 回 值：无。
   说    明：候选到执行时才生成。
  ***************************************************************************/
-RequestChoiceAction::RequestChoiceAction(EntityId actor, TargetRule rule,
-                                         CardZone destination)
-    : actor_(actor), rule_(rule), destination_(destination) {}
+RequestChoiceAction::RequestChoiceAction(
+    EntityId actor, TargetRule rule, std::optional<CardZone> destination,
+    std::optional<std::vector<CardDefinitionId>> allowed_definitions,
+    std::optional<std::vector<CardInstanceId>> allowed_instances)
+    : actor_(actor), rule_(rule), destination_(destination),
+      allowed_definitions_(std::move(allowed_definitions)),
+      allowed_instances_(std::move(allowed_instances)) {}
 
 /***************************************************************************
   函数名称：RequestChoiceAction::advance
@@ -79,8 +96,8 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
     if (!std::holds_alternative<std::monostate>(input)) {
       return ActionFault{ActionFaultCode::InvalidContinuation};
     }
-    const PlayerState* actor = nullptr;
-    for (const auto& player : state.players) {
+    PlayerState* actor = nullptr;
+    for (auto& player : state.players) {
       if (player.entity != actor_) continue;
       if (actor) return ActionFault{ActionFaultCode::StateInvariant};
       actor = &player;
@@ -89,6 +106,10 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
       return ActionFault{ActionFaultCode::StateInvariant};
     }
     owner_ = actor->player;
+    const auto source = ChoiceSourceZone(rule_.domain);
+    if (!source) return ActionFault{ActionFaultCode::InvalidEffect};
+    // 无候选、满手、选 0 张均为本组空结果，不能读到上一组。
+    actor->lastSelection = CardSelectionRecord{*source, destination_, {}};
     if (destination_ == CardZone::Hand) {
       if (actor->piles.hand.size() > CardPiles::kMaxHandSize) return ActionFault{ActionFaultCode::StateInvariant};
       const auto space = CardPiles::kMaxHandSize - actor->piles.hand.size();
@@ -96,7 +117,8 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
       rule_.maxCount = static_cast<std::uint8_t>(std::min<std::size_t>(rule_.maxCount, space));
     }
     requested_ = true;
-    return WaitForChoice{owner_, rule_};
+    return WaitForChoice{owner_, rule_, std::move(allowed_definitions_),
+                         std::move(allowed_instances_)};
   }
   if (std::holds_alternative<ChoiceSkipped>(input)) return StepCompleted{};
   const auto* selection = std::get_if<ChoiceSelection>(&input);
@@ -108,8 +130,21 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
     return ActionFault{ActionFaultCode::InvalidContinuation};
   }
   if (!selection->values.empty()) {
-    context.scheduleFollowUp(std::make_unique<MoveChosenCardsAction>(
-        *selection, destination_));
+    if (destination_) {
+      context.scheduleFollowUp(std::make_unique<MoveChosenCardsAction>(
+          *selection, *destination_));
+    } else {
+      auto* owner = state.findPlayer(owner_);
+      const auto source = ChoiceSourceZone(rule_.domain);
+      if (!owner || !source) return ActionFault{ActionFaultCode::StateInvariant};
+      CardSelectionRecord record{*source, std::nullopt, {}};
+      for (const auto& value : selection->values) {
+        const auto* id = std::get_if<CardInstanceId>(&value);
+        if (!id) return ActionFault{ActionFaultCode::InvalidContinuation};
+        record.cards.push_back(*id);
+      }
+      owner->lastSelection = std::move(record);
+    }
   }
   return StepCompleted{};
 }

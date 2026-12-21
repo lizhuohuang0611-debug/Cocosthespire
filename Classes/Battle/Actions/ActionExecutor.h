@@ -20,6 +20,14 @@ namespace cts::battle {
 
 struct BattleState;
 
+// 已经取得资源的子计划可登记一个收尾步骤。正常时由 advance 执行；
+// 规则取消时仅允许清理已提交的状态，不能再登记普通效果或等待选择。
+enum class CancelResult { Unwind, ResumeParent, Fault };
+class ActionFinalizer : public GameAction {
+ public:
+  virtual CancelResult cancel(BattleState& state) = 0;
+};
+
 /***************************************************************************
   类型名称：ActionExecutor
   功    能：在同一线程上运行一条根行为链。
@@ -96,6 +104,10 @@ class ActionExecutor {
    ***************************************************************************/
   bool canBegin() const noexcept;
 
+  // 只有手动出牌根持有此续接；轮初自动打出的选择仍由原回合根恢复。
+  bool hasPlayContinuation() const noexcept { return play_.has_value(); }
+  bool hasPotionContinuation() const noexcept { return potion_.has_value(); }
+
   /***************************************************************************
     函数名称：state
     功    能：提供执行器绑定的战斗状态。
@@ -115,19 +127,13 @@ class ActionExecutor {
   void stopForFault(ActionFaultCode code);
 
  private:
-  // 出牌完成所需的值数据；只有 PlayCardSystem 读写。
+  // 手动根只需保留施放者。每张牌的去向和父上下文跟随其自己的收尾行为。
   friend class PlayCardSystem;
-  /***************************************************************************
-    类型名称：PlayContinuation
-    功    能：保存原出牌收尾所需的值数据。
-    说    明：等待期间不依赖 TryPlay 的栈变量。
-   ***************************************************************************/
-  struct PlayContinuation {
-    PlayerId player;
-    CardInstanceId card;
-    CardZone destination;
-  };
-  std::optional<PlayContinuation> play_;
+  std::optional<PlayerId> play_;
+  // 药水使用单独的根续接，不承担卡牌归堆。
+  friend class PotionSystem;
+  struct PotionContinuation { PlayerId player; };
+  std::optional<PotionContinuation> potion_;
   // 会话跟随执行器整场存活；不在每次 begin 时重新编号。
   std::optional<ChoiceSession> choices_;
   ResumeInput resume_input_{std::monostate{}};
@@ -151,6 +157,8 @@ class ActionExecutor {
     说    明：每次只将一个满足依赖的行为入队。
    ***************************************************************************/
   void PromoteNext();
+  // 从最内层向外释放已进入的作用域，不执行被取消的效果。
+  void CancelPlans();
   /***************************************************************************
     函数名称：Fail
     功    能：记录故障并释放所有行为。

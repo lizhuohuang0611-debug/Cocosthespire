@@ -1,12 +1,127 @@
 #include "UI/CardView.h"
 
+#include <algorithm>
+#include <cctype>
 #include <string>
+#include <vector>
 
 #include "UI/Theme.h"
+#include "ui/UIRichText.h"
 
 USING_NS_CC;
 
 namespace cocosthespire {
+namespace {
+
+Color3B FactionColor(CardFaction faction)
+{
+    switch (faction)
+    {
+        case CardFaction::kIronclad:
+            return Color3B(130, 54, 54);
+        case CardFaction::kSilent:
+            return Color3B(44, 108, 78);
+        case CardFaction::kRonin:
+            return Color3B(40, 108, 126);
+        case CardFaction::kColorless:
+            return Color3B(98, 104, 118);
+    }
+    return Color3B(98, 104, 118);
+}
+
+Color3B CardBaseColor(const CardViewData& data)
+{
+    // 状态与诅咒保留自身颜色；其余卡牌按角色/无色区分主色。
+    if (data.type == CardType::kStatus || data.type == CardType::kCurse)
+    {
+        return theme::CardColor(data.type);
+    }
+    return FactionColor(data.faction);
+}
+
+Color3B RarityColor(CardRarity rarity)
+{
+    switch (rarity)
+    {
+        case CardRarity::kBasic:
+            return Color3B(170, 176, 190);
+        case CardRarity::kCommon:
+            return Color3B(235, 238, 245);
+        case CardRarity::kUncommon:
+            return Color3B(86, 160, 242);
+        case CardRarity::kRare:
+            return Color3B(242, 193, 78);
+    }
+    return Color3B(170, 176, 190);
+}
+
+const char* RarityName(CardRarity rarity)
+{
+    switch (rarity)
+    {
+        case CardRarity::kBasic:
+            return "基础";
+        case CardRarity::kCommon:
+            return "普通";
+        case CardRarity::kUncommon:
+            return "罕见";
+        case CardRarity::kRare:
+            return "稀有";
+    }
+    return "普通";
+}
+
+std::string TypeAndRarity(const CardViewData& data)
+{
+    return std::string(ToDisplayName(data.type)) + " · " + RarityName(data.rarity);
+}
+
+void FitLabel(Label* label, float width, float height)
+{
+    const auto size = label->getContentSize();
+    float scale = 1.0f;
+    if (size.width > width) scale = width / size.width;
+    if (size.height * scale > height) scale = height / size.height;
+    label->setScale(scale);
+}
+
+struct NumberReplacement
+{
+    std::size_t start = 0;
+    std::size_t length = 0;
+    std::string text;
+    Color3B color;
+};
+
+Color3B NumberColor(bool higher)
+{
+    return higher ? Color3B(118, 220, 140) : Color3B(240, 110, 110);
+}
+
+void CollectNumberReplacement(const std::string& description, int base, int current,
+                              const char* suffix, std::vector<NumberReplacement>& out)
+{
+    if (base <= 0 || current == base)
+    {
+        return;
+    }
+    const std::string base_text = std::to_string(base);
+    const std::string pattern = base_text + suffix;
+    const Color3B color = NumberColor(current > base);
+    std::size_t pos = 0;
+    while ((pos = description.find(pattern, pos)) != std::string::npos)
+    {
+        const bool preceded_by_digit =
+            pos > 0 && std::isdigit(static_cast<unsigned char>(description[pos - 1]));
+        if (!preceded_by_digit)
+        {
+            out.push_back(NumberReplacement{pos, base_text.size(), std::to_string(current), color});
+        }
+        pos += pattern.size();
+    }
+}
+
+} // namespace
 
 CardView* CardView::Create(const CardViewData& data)
 {
@@ -39,27 +154,24 @@ bool CardView::Init(const CardViewData& data)
     addChild(cost_badge_, 3);
 
     name_label_ = theme::MakeLabel(data.name, 16.0f);
-    name_label_->setPosition(0, 72);
+    name_label_->setPosition(10, 72);
     addChild(name_label_, 2);
 
-    cost_label_ = theme::MakeLabel(std::to_string(data.cost), 18.0f, Color3B(24, 26, 34));
+    cost_label_ = theme::MakeLabel(data.CostLabel(), 18.0f, Color3B(24, 26, 34));
     cost_label_->setPosition(-58, 78);
     addChild(cost_label_, 4);
 
-    type_label_ = theme::MakeLabel(ToDisplayName(data.type), 12.0f, theme::kTextDim);
+    type_label_ = theme::MakeLabel(TypeAndRarity(data), 12.0f, theme::kTextDim);
     type_label_->setPosition(0, -90);
     addChild(type_label_, 2);
 
-    description_label_ = theme::MakeWrappedLabel(data.description, 13.0f, 122.0f);
-    description_label_->setPosition(0, 50);
-    addChild(description_label_, 2);
-
-    // 力量加成后的伤害（绿字），仅在受影响时显示。
+    // 力量、虚弱、敏捷、脆弱等修正后的伤害/格挡数字显示在卡面说明中。
     damage_label_ = theme::MakeLabel("", 14.0f, theme::kPoison);
     damage_label_->setPosition(0, -72);
     damage_label_->setVisible(false);
     addChild(damage_label_, 3);
 
+    BuildDescriptionText();
     Redraw();
     return true;
 }
@@ -67,11 +179,90 @@ bool CardView::Init(const CardViewData& data)
 void CardView::SetData(const CardViewData& data)
 {
     data_ = data;
-    name_label_->setString(data.name);
-    cost_label_->setString(std::to_string(data.cost));
-    type_label_->setString(ToDisplayName(data.type));
-    description_label_->setString(data.description);
+    cost_label_->setString(data.CostLabel());
+    type_label_->setString(TypeAndRarity(data));
+    BuildDescriptionText();
     Redraw();
+}
+
+void CardView::BuildDescriptionText()
+{
+    if (description_text_ != nullptr)
+    {
+        description_text_->removeFromParent();
+        description_text_ = nullptr;
+    }
+
+    const Color3B base_color = data_.playable ? Color3B(222, 226, 238)
+                                               : Color3B(160, 164, 178);
+    std::vector<NumberReplacement> replacements;
+    CollectNumberReplacement(data_.description, data_.base_damage, data_.damage, "点伤害",
+                             replacements);
+    CollectNumberReplacement(data_.description, data_.base_block, data_.block, "点格挡",
+                             replacements);
+    std::sort(replacements.begin(), replacements.end(),
+              [](const NumberReplacement& a, const NumberReplacement& b) {
+                  return a.start < b.start;
+              });
+    std::vector<NumberReplacement> unique;
+    for (const auto& replacement : replacements)
+    {
+        if (unique.empty() ||
+            replacement.start >= unique.back().start + unique.back().length)
+        {
+            unique.push_back(replacement);
+        }
+    }
+
+    description_text_ = ui::RichText::create();
+    description_text_->setFontFace(theme::kFontName);
+    description_text_->setFontSize(13.0f);
+    description_text_->setFontColor("#DEE2EE");
+    description_text_->setContentSize(Size(122.0f, 0.0f));
+    description_text_->setWrapMode(ui::RichText::WrapMode::WRAP_PER_CHAR);
+    description_text_->setHorizontalAlignment(ui::RichText::HorizontalAlignment::CENTER);
+    description_text_->setAnchorPoint(Vec2(0.5f, 1.0f));
+    description_text_->setPosition(Vec2(0.0f, 40.0f));
+
+    const auto add_span = [this](const std::string& text, const Color3B& color) {
+        if (text.empty())
+        {
+            return;
+        }
+        description_text_->pushBackElement(ui::RichElementText::create(
+            1, color, 255, text, theme::kFontName, 13.0f));
+    };
+
+    std::size_t cursor = 0;
+    for (const auto& replacement : unique)
+    {
+        if (replacement.start > cursor)
+        {
+            add_span(data_.description.substr(cursor, replacement.start - cursor), base_color);
+        }
+        add_span(replacement.text, replacement.color);
+        cursor = replacement.start + replacement.length;
+    }
+    if (cursor < data_.description.size())
+    {
+        add_span(data_.description.substr(cursor), base_color);
+    }
+
+    description_text_->formatText();
+    const bool show_reason = !data_.blocked_reason.empty() && !data_.unplayable;
+    const float available = show_reason ? 100.0f : 118.0f;
+    const auto size = description_text_->getContentSize();
+    float scale = 1.0f;
+    if (size.width > 122.0f)
+    {
+        scale = 122.0f / size.width;
+    }
+    if (size.height * scale > available)
+    {
+        scale = available / size.height;
+    }
+    description_text_->setScale(scale);
+    addChild(description_text_, 2);
 }
 
 void CardView::Redraw()
@@ -79,15 +270,16 @@ void CardView::Redraw()
     body_->clear();
     cost_badge_->clear();
 
-    const Color3B base = theme::CardColor(data_.type);
+    const Color3B base = CardBaseColor(data_);
     const Color3B dark = theme::LerpColor(base, Color3B(12, 14, 20), 0.35f);
     const Color3B light = theme::LerpColor(base, Color3B(255, 255, 255), 0.08f);
     const Rect rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight);
 
-    Color4F border = theme::ToColor4F(Color3B(74, 82, 104));
+    Color4F border = theme::ToColor4F(RarityColor(data_.rarity));
     if (data_.upgraded)
     {
-        border = theme::ToColor4F(theme::kGold);
+        border = theme::ToColor4F(
+            theme::LerpColor(RarityColor(data_.rarity), theme::kGold, 0.45f));
     }
     if (dimmed_ || !data_.playable)
     {
@@ -97,6 +289,13 @@ void CardView::Redraw()
     theme::FillRoundRect(body_, rect, 10.0f, border);
     Rect inner(rect.origin.x + 2, rect.origin.y + 2, rect.size.width - 4, rect.size.height - 4);
     theme::FillRoundRect(body_, inner, 8.0f, theme::ToColor4F(dark));
+    if (data_.upgraded && !dimmed_ && data_.playable)
+    {
+        Rect upgraded(rect.origin.x + 5, rect.origin.y + 5, rect.size.width - 10,
+                      rect.size.height - 10);
+        theme::StrokeRoundRect(body_, upgraded, 7.0f, theme::ToColor4F(theme::kGold, 0.85f),
+                               1.5f);
+    }
 
     Rect header(rect.origin.x + 2, 44.0f, rect.size.width - 4, 58.0f);
     theme::FillRoundRect(body_, header, 8.0f, theme::ToColor4F(light, 0.85f));
@@ -112,27 +311,24 @@ void CardView::Redraw()
     {
         theme::SetLabelColor(cost_label_, Color3B(250, 235, 235));
         theme::SetLabelColor(name_label_, theme::kTextDim);
-        theme::SetLabelColor(description_label_, Color3B(160, 164, 178));
     }
     else
     {
         theme::SetLabelColor(cost_label_, Color3B(24, 26, 34));
         theme::SetLabelColor(name_label_, theme::kText);
-        theme::SetLabelColor(description_label_, Color3B(222, 226, 238));
     }
     name_label_->setString(data_.upgraded ? data_.name + "+" : data_.name);
 
-    if (damage_label_ != nullptr)
+    FitLabel(name_label_, 98.0f, 30.0f);
+    FitLabel(cost_label_, 26.0f, 22.0f);
+
+    const bool show_reason = !data_.blocked_reason.empty() && !data_.unplayable;
+    damage_label_->setVisible(show_reason);
+    if (show_reason)
     {
-        if (data_.damage_modified && data_.damage > 0)
-        {
-            damage_label_->setString("伤害 " + std::to_string(data_.damage));
-            damage_label_->setVisible(true);
-        }
-        else
-        {
-            damage_label_->setVisible(false);
-        }
+        theme::SetLabelColor(damage_label_, Color3B(255, 160, 140));
+        damage_label_->setString(data_.blocked_reason);
+        FitLabel(damage_label_, 122.0f, 16.0f);
     }
 }
 

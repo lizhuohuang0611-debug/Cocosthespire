@@ -57,7 +57,7 @@
 
 全量本地回归（Win32 / VS 2026 / Debug，`CTS_BUILD_GAME=ON`）：
 - 完整 `CocosTheSpire.exe` 编译通过（0 errors；仅有 Cocos 预编译库 LNK4099 链接警告）。
-- 35 个 CTest 用例全部通过（`cts_core_tests`、`cts_protocol_tests`、`cts_network_tests`、`cts_real_network_tests`、`cts_content_network_tests`、`cts_adventure_client_tests`、`cts_adventure_online_tests`、`cts_full_run_tests`、`cts_online_lobby_tests` 等 EXIT=0）。
+- 56 个 CTest 用例全部通过（`cts_core_tests`、`cts_protocol_tests`、`cts_network_tests`、`cts_real_network_tests`、`cts_content_network_tests`、`cts_adventure_client_tests`、`cts_adventure_online_tests`、`cts_full_run_tests`、`cts_online_lobby_tests` 等 EXIT=0）。
 
 ## 未完成 / 限制
 - 联机整局地图、战斗、奖励、事件、商店与阶段推进已接通；但双方固定使用铁甲角色，商店药水满栏时尚未提供替换选择界面，地图/战斗断线重连界面与访客动作被拒的细粒度提示仍不完整。
@@ -83,6 +83,6 @@
   - 在真实回环 TCP/UDP 的两套 `OnlineLobby` 上验证开始冒险进入地图、同路线投票进入同一节点；校验 `StartedSetup()` 与实际敌人快照的 duo HP 倍率、首轮单体意图目标数量与站位交替。
   - 自动机器人通过 `BattleFacadeAdapter` 在真实联机战斗中出牌、选目标、结束回合直至胜利；由房主结算并完成双方奖励选牌回到地图，再验证下一层冲突路线随机二选一且两端一致。
   - 直接把 `OnlineAdventureFlow` 与双人 200 HP 测试构筑的真实 `AdventureRun`/战斗核心联动，连续通过地图、战斗、奖励、事件、事件卡、商店、火堆、宝箱、精英/首领遗物、三个首领阶段推进直到击败最终巨龙，覆盖整局四阶段流程与视图编解码往返。
-- 全量回归（Win32 / VS 2026 / Debug，`CTS_BUILD_GAME=ON`）：完整 `CocosTheSpire.exe` 编译通过，35 个 CTest 全部通过（约 22 秒）。
+- 全量回归（Win32 / VS 2026 / Debug，`CTS_BUILD_GAME=ON`）：完整 `CocosTheSpire.exe` 编译通过，56 个 CTest 全部通过（约 26 秒）。
 - 真实 GUI 进程实机自动化评估：`CocosTheSpire.exe` 可正常启动，但窗口类为 GLFW30、界面为 OpenGL 自绘，UIA 无子控件且最小化窗口无法截图；要自动化双窗口只能依赖桌面像素截图与前台点击，易受焦点/分辨率/动画时序影响，未纳入 CTest。当前“本地自动化实机联机测试”以真实回环协议栈 + 真实战斗核心的 C++ 集成测试形式落地，双机局域网与双窗口人工点击验收仍需单独进行。
 

@@ -5,6 +5,7 @@
 #include "Content/Dragon.h"
 #include "Content/Events/EventBenefits.h"
 #include "Content/Monsters.h"
+#include "Content/Potions/PotionCatalog.h"
 #include "Content/Relics/BattleRelics.h"
 #include "Content/Relics/RelicRegistry.h"
 
@@ -45,16 +46,18 @@ class Registry final : public CardRegistry {
   const IContentRule* findRule(ContentRuleId id) const override {
     static const MindsEye eye;
     if (id == kMindsEyeRule) return &eye;
+    if (const auto* rule = FindPotionRule(id)) return rule;
     if (const auto* rule = CardRegistry::findRule(id)) return rule;
     if (const auto* rule = FindRelicRule(id)) return rule;
     return FindEventBenefitRule(id);
   }
 
+  const PotionDefinition* findPotion(PotionDefinitionId id) const override {
+    return FindPotionBattleDefinition(id);
+  }
+
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
-    for (const auto& boss : StageBosses()) {
-      if (boss.solo.id == id) return &boss.solo;
-      if (boss.duo.id == id) return &boss.duo;
-    }
+    if (const auto* boss = FindBossEnemy(id)) return boss;
     for (const auto* dragon : {DragonDefinition(1), DragonDefinition(2)}) {
       if (dragon && dragon->id == id) return dragon;
     }
@@ -121,6 +124,8 @@ PlayerSetupResult PreparePlayer(battle::PlayerSetup player) {
   for (const auto& entry : player.permanentDeck) {
     const auto* card = registry.findCard(entry.definition);
     if (!card || (entry.upgraded && !card->upgraded)) return PlayerSetupIssue::CardUnavailable;
+    const auto& form = entry.upgraded ? *card->upgraded : card->base;
+    if (form.battleOnly) return PlayerSetupIssue::CardUnavailable;
   }
   // 战士的初始遗物只参与战后结算；不能用空钩子绕过 GameState 的入场校验。
   auto& relics = player.relics;

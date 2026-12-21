@@ -1,11 +1,12 @@
 /***************************************************************************
-  阶段 Boss：策略只用本轮只读视图和已公布的上一意图，不在策略对象中记回合。
-  招式逐段登记，敌人计划的 IntentTargets 与玩家出牌的 CommandTargets 不混用。
+  阶段 Boss：用核心提供的已执行招式和本轮事实决策，不在策略对象中记状态。
+  每段伤害独立登记；全部玩家效果按当前存活席位结算，自身效果只执行一次。
  ***************************************************************************/
 #include "Content/StageBoss.h"
 
 #include <algorithm>
 
+#include "Content/CardCatalog.h"
 #include "Content/EnemyEffects.h"
 
 namespace cts::content {
@@ -13,148 +14,159 @@ namespace {
 using namespace cts::battle;
 using namespace enemy;
 
-StageBossInfo Boss(StageBoss boss, std::string_view name, std::string_view hint,
-                   int soloHp, int duoHp) {
+constexpr auto kTemptation = CardId(CardPool::Special, 6);
+constexpr EnemyDefinition kHematite{EnemyDefinitionId{107}, 12, EnemyPolicyId{107},
+                                    std::nullopt, BossMechanic::Hematite};
+constexpr EnemyDefinition kObsidian{EnemyDefinitionId{108}, 12, EnemyPolicyId{108},
+                                    std::nullopt, BossMechanic::Obsidian};
+constexpr EnemyDefinition kCherubASolo{EnemyDefinitionId{109}, 48, EnemyPolicyId{109},
+                                       std::nullopt, BossMechanic::CherubA};
+constexpr EnemyDefinition kCherubBSolo{EnemyDefinitionId{110}, 48, EnemyPolicyId{110},
+                                       std::nullopt, BossMechanic::CherubB};
+constexpr EnemyDefinition kCherubADuo{EnemyDefinitionId{209}, 87, kCherubASolo.policy,
+                                      std::nullopt, BossMechanic::CherubA};
+constexpr EnemyDefinition kCherubBDuo{EnemyDefinitionId{210}, 87, kCherubBSolo.policy,
+                                      std::nullopt, BossMechanic::CherubB};
+constexpr const EnemyDefinition* kAdds[] = {
+    &kHematite, &kObsidian, &kCherubASolo, &kCherubBSolo, &kCherubADuo, &kCherubBDuo};
+
+StageBossInfo Boss(StageBoss boss, BossMechanic mechanic, std::string_view name,
+                   std::string_view hint, int soloHp, int block, int artifact) {
   const auto number = static_cast<std::uint32_t>(boss);
   const EnemyPolicyId policy{100 + number};
   return {boss, static_cast<std::uint8_t>((number + 1) / 2), name, hint,
-          {EnemyDefinitionId{100 + number}, soloHp, policy},
-          {EnemyDefinitionId{200 + number}, duoHp, policy}};
+          {EnemyDefinitionId{100 + number}, soloHp, policy, std::nullopt, mechanic, block, artifact},
+          {EnemyDefinitionId{200 + number}, (soloHp * 9 + 4) / 5, policy,
+           std::nullopt, mechanic, block, artifact}};
 }
 
-// 血线使用比例交叉相乘，避免把巨人的 146.25 或 263.25 四舍五入。
-bool AtMostQuarters(const CombatantView& self, int quarters) {
-  return 4LL * self.hp <= static_cast<std::int64_t>(quarters) * self.maxHp;
-}
+std::uint32_t NextMove(BossMechanic mechanic, const EnemyDecisionView& view) {
+  if (mechanic == BossMechanic::Hematite || mechanic == BossMechanic::Obsidian) return 0;
+  // 同一轮重选目标不推进，也不按模仿当轮最新出牌重新选择分支。
+  // 唯一替换正在预告的招式是沉睡巨人受到实际生命损失，取消尚未执行的打盹。
+  if (view.reason != DecisionReason::RoundPlanning && view.previous) {
+    if (mechanic == BossMechanic::Giant && view.previous->moveId == 302 && !view.napping) return 303;
+    return view.previous->moveId;
+  }
 
-std::uint32_t NextMove(StageBoss boss, const EnemyDecisionView& view,
-                       const CombatantView& self) {
-  const auto round = view.round;
-  const auto previous = view.previous ? view.previous->moveId : 0u;
-  // 目标退场导致本轮再次调用时，只换目标，不能重查血线或推进招式。
-  if (view.reason != DecisionReason::RoundPlanning && previous) return previous;
-
-  switch (boss) {
-    case StageBoss::Taotie:
-      if (round % 3 == 1) return 101;
-      if (round % 3 == 2) return 102;
-      if (round <= 9 && AtMostQuarters(self, 4 - static_cast<int>(round / 3))) return 104;
-      return 103;
-    case StageBoss::Medusa:
-      switch (previous) {
-        case 201: return 202;
-        case 202: return Stacks(self, kWeakStatus) || Stacks(self, kVulnerableStatus) ? 204 : 203;
-        case 203: case 204: return 205;
-        default: return 201;
-      }
-    case StageBoss::Giant:
-      switch (previous) {
-        case 301: case 302:
-          if (round >= 4) return 304;
-          return AtMostQuarters(self, 3) ? 303 : 302;
-        case 303: case 304: case 307: return 305;
-        case 305: return 306;
-        case 306: return 307;
+  const auto last = view.lastExecutedMove;
+  switch (mechanic) {
+    case BossMechanic::Taotie: return last >= 101 && last < 104 ? last + 1 : 101;
+    case BossMechanic::Medusa: return last >= 201 && last < 204 ? last + 1 : 201;
+    case BossMechanic::Giant:
+      switch (last) {
+        case 301: case 302: return view.napping && view.completedNaps < 3 ? 302 : 303;
+        case 303: return 304;
+        case 304: return 305;
         default: return 301;
       }
-    case StageBoss::Mirror:
-      if (previous == 401) {
-        const int strength = Stacks(self, kStrengthStatus);
-        for (const auto& player : view.players) {
-          if (player.hp > 0 && Stacks(player, kStrengthStatus) > strength) return 402;
-        }
-        return 403;
+    case BossMechanic::Mirror:
+      switch (last) {
+        case 401:
+          if (view.lastPlayedClass == CardClass::Skill) return 403;
+          if (view.lastPlayedClass == CardClass::Power) return 405;
+          return 402;
+        case 402: case 403: case 405: return 404;
+        default: return 401;
       }
-      return previous == 402 || previous == 403 ? 404 : 401;
-    case StageBoss::Minotaur:
-      if (round % 3 == 1) return 501;
-      if (round % 3 == 0) return 504;
-      return AtMostQuarters(self, 2) ? 503 : 502;
-    case StageBoss::Angel:
-      if (round % 2 == 0) return 605;
-      if (AtMostQuarters(self, 1)) return 604;
-      if (AtMostQuarters(self, 2)) return 603;
-      if (AtMostQuarters(self, 3)) return 602;
-      return 601;
+    case BossMechanic::Minotaur:
+      switch (last) {
+        case 501: return 502;
+        case 502: return view.rage >= 3 ? 504 : 503;
+        case 503: return 504;
+        case 504: return 505;
+        default: return 501;
+      }
+    case BossMechanic::Angel: return last >= 601 && last < 604 ? last + 1 : 601;
+    case BossMechanic::CherubA: return view.round % 2 ? 611 : 612;
+    case BossMechanic::CherubB: return view.round % 2 ? 621 : 622;
+    default: return 0;  // 矿石没有主动招式。
   }
-  return 0;
 }
 
 class BossPolicy final : public IEnemyPolicy {
  public:
-  explicit BossPolicy(StageBoss boss) : boss_(boss) {}
+  explicit BossPolicy(BossMechanic mechanic) : mechanic_(mechanic) {}
 
   EnemyPlan plan(const EnemyDecisionView& view, DecisionRandom&) const override {
-    const auto self = std::find_if(view.enemies.begin(), view.enemies.end(),
-        [&](const auto& enemy) { return enemy.id == view.actor; });
-    if (!view.round || self == view.enemies.end() || self->hp <= 0) return {};
-    const auto* move = FindBossMove(NextMove(boss_, view, *self));
-    if (!move || move->id / 100 != static_cast<unsigned>(boss_)) return {};
+    if (!view.round || std::none_of(view.enemies.begin(), view.enemies.end(), [&](const auto& e) {
+          return e.id == view.actor && e.hp > 0;
+        })) return {};
+    const auto* move = FindBossMove(NextMove(mechanic_, view));
+    if (!move) return {};
 
     EnemyPlan result{move->id, EnemyTargetPolicy::Fixed, {}, move->effects};
+    // 审判保持同一招式 ID。同轮再读冠冕，才能立即更新预告及实际段数。
+    if (move->id == 603) result.effects.resize(2 + std::clamp(view.crowns, 0, 3));
     if (move->aim == BossAim::Self) return result;
     if (move->aim == BossAim::All) result.targetPolicy = EnemyTargetPolicy::Specified;
-    // 单体招式仅 B05 使用。第 1、4、7…轮换席，按原席位而非活人数轮转。
-    const bool second = move->aim == BossAim::Single && ((view.round - 1) / 3) % 2 == 1;
-    for (std::size_t i = 0; i < view.players.size(); ++i) {
-      const auto& player = view.players[(i + (second ? 1 : 0)) % view.players.size()];
+    for (const auto& player : view.players) {
       if (player.hp > 0) result.preferredTargets.push_back(player.id);
     }
     return result;
   }
 
  private:
-  StageBoss boss_;
+  BossMechanic mechanic_;
 };
 }  // namespace
 
 const std::array<StageBossInfo, 6>& StageBosses() {
   static const std::array<StageBossInfo, 6> bosses = {
-      Boss(StageBoss::Taotie, "暴食·饕餮", "张口后趁易伤出重手。赶在吞咽前打到刻度，就能让它噎住。", 120, 216),
-      Boss(StageBoss::Medusa, "色欲·美杜莎", "蛇发挡住眼睛时，设法让她的虚弱或易伤留到下一轮。", 110, 198),
-      Boss(StageBoss::Giant, "怠惰·沉睡巨人", "钟响前可以布阵，也可以提前惊醒它，趁它坐起时反击。", 195, 351),
-      Boss(StageBoss::Mirror, "嫉妒·镜中人", "它只在取影后的轮初比较力量。比它强，就会被它偷学。", 180, 324),
-      Boss(StageBoss::Minotaur, "暴怒·米诺陶洛斯", "看清它朝谁刨地。挡住下一次冲撞，趁它拔角时还手。", 260, 468),
-      Boss(StageBoss::Angel, "傲慢·堕落天使", "每打掉四分之一生命，冠冕就碎一重。护甲越来越薄，剑越来越快。", 240, 432)};
+      Boss(StageBoss::Taotie, BossMechanic::Taotie, "暴食·饕餮",
+           "留下赤铁矿会让它加力，留下黑曜石会让它再生。两块都击碎能让它失血。", 140, 0, 1),
+      Boss(StageBoss::Medusa, BossMechanic::Medusa, "色欲·美杜莎",
+           "【诱惑】打出可立即抽牌，但会获得石化；不打则在回合结束时正常弃置。", 135, 10, 2),
+      Boss(StageBoss::Giant, BossMechanic::Giant, "怠惰·沉睡巨人",
+           "打盹时让巨人失血才能唤醒它。只打空格挡不够。", 210, 0, 1),
+      Boss(StageBoss::Mirror, BossMechanic::Mirror, "嫉妒·镜中人",
+           "观察回合最后打出的牌型决定下一招。", 195, 12, 2),
+      Boss(StageBoss::Minotaur, BossMechanic::Minotaur, "暴怒·米诺陶洛斯",
+           "完全挡住整招会加快冲撞，冲撞后有一轮增伤窗口。", 285, 0, 2),
+      Boss(StageBoss::Angel, BossMechanic::Angel, "傲慢·堕落天使",
+           "两只小天使轮流保护本体。每轮让本体失去 20 生命可破一冠，最终审判就少一段。", 270, 0, 3)};
   return bosses;
 }
 
 const BossMove* FindBossMove(std::uint32_t moveId) {
+  using Op = EnemyOperation;
   static const BossMove moves[] = {
-      {101, "张口", BossAim::All, {Strike(8), ExposeSelf()}},
-      {102, "合颚", BossAim::All, {Strike(4), Strike(4)}},
-      {103, "加餐", BossAim::Self, {Guard(6), Strength(2)}},
-      {104, "噎住", BossAim::Self, {ExposeSelf()}},
+      {101, "掘地", BossAim::All, {Strike(10), Operation(Op::SummonOres)}},
+      {102, "吞食", BossAim::All, {Strike(8), Operation(Op::SwallowOres)}},
+      {103, "咀嚼", BossAim::All, {Strike(5), Strike(5), Strike(5)}},
+      {104, "猛撞", BossAim::All, {Strike(18), Apply(kFrailStatus, 1)}},
 
-      {201, "游蛇", BossAim::All, {Strike(3), Strike(3), Apply(kPoisonStatus, 2)}},
-      {202, "蛇发覆面", BossAim::All, {Apply(kWeakStatus, 1), Guard(8)}},
-      {203, "直视", BossAim::All, {Strike(15)}},
-      {204, "偏咬", BossAim::All, {Strike(4), Strike(4)}},
-      {205, "蜕皮", BossAim::All, {Strike(7), Strength(1)}},
+      {201, "蛇吻", BossAim::All, {Strike(5), Strike(5), InsertDrawCards(kTemptation, 2)}},
+      {202, "凝视", BossAim::All, {Strike(8), InsertDrawCards(kTemptation, 1)}},
+      {203, "尾击", BossAim::All, {Strike(20)}},
+      {204, "蜕皮", BossAim::Self, {Guard(14), Strength(2), Operation(Op::ClearWeakVulnerable)}},
 
-      {301, "酣眠", BossAim::Self, {Guard(8)}},
-      {302, "翻身", BossAim::All, {Strike(6), Guard(6)}},
-      {303, "惊坐", BossAim::All, {Strike(16), ExposeSelf()}},
-      {304, "钟响", BossAim::Self, {Guard(12), Strength(2)}},
-      {305, "落锤", BossAim::All, {Strike(24)}},
-      {306, "扫臂", BossAim::All, {Strike(7), Strike(7)}},
-      {307, "哈欠", BossAim::Self, {Strength(2), ExposeSelf()}},
+      {301, "横扫", BossAim::All, {Strike(16), Guard(60), Operation(Op::StartNap, 3)}},
+      {302, "打盹", BossAim::Self, {Guard(10), Strength(3), Operation(Op::Nap)}},
+      {303, "惊醒", BossAim::Self, {Operation(Op::Wake)}},
+      {304, "砸地", BossAim::All, {Strike(28)}},
+      {305, "连续捶击", BossAim::All, {Strike(8), Strike(8), Strike(8)}},
 
-      {401, "取影", BossAim::All, {Strike(7), Strike(7), Guard(8)}},
-      {402, "临摹剑锋", BossAim::All, {Strike(5), Strike(5), Strike(5), Strength(2)}},
-      {403, "临摹甲胄", BossAim::All, {Strike(14), Guard(12)}},
-      {404, "碎镜", BossAim::All, {Strike(20), ExposeSelf()}},
+      {401, "观察", BossAim::All, {Strike(16)}},
+      {402, "模仿·攻击", BossAim::All, {Strike(8), Strike(8), Strike(8)}},
+      {403, "模仿·技能", BossAim::All, {Guard(18), Apply(kVulnerableStatus, 1)}},
+      {404, "镜碎", BossAim::All, {Strike(22), Strength(2)}},
+      {405, "模仿·能力", BossAim::Self, {Strength(3)}},
 
-      {501, "刨地", BossAim::Single, {Strike(10), Apply(kVulnerableStatus, 2)}},
-      {502, "长驱", BossAim::Single, {Strike(20), ExposeSelf()}},
-      {503, "红眼连撞", BossAim::Single, {Strike(7), Strike(7), Strike(7), ExposeSelf()}},
-      {504, "拔角", BossAim::All, {Strike(10), Strength(2)}},
+      {501, "横斩", BossAim::All, {Strike(18), Operation(Op::AccumulateRage)}},
+      {502, "连续挥斧", BossAim::All, {Strike(7), Strike(7), Strike(7), Operation(Op::AccumulateRage)}},
+      {503, "践踏", BossAim::All, {Strike(28), Apply(kFrailStatus, 1), Operation(Op::AccumulateRage)}},
+      {504, "失控冲撞", BossAim::All, {Strike(36), Operation(Op::Crash), Strength(2)}},
+      {505, "僵直", BossAim::Self, {Operation(Op::Recover)}},
 
-      {601, "三重冠", BossAim::All, {Strike(16), Guard(15)}},
-      {602, "双翼冠", BossAim::All, {Strike(9), Strike(9), Guard(10)}},
-      {603, "孤星冠", BossAim::All, {Strike(7), Strike(7), Strike(7), Guard(5)}},
-      {604, "无冕", BossAim::All, {Strike(6), Strike(6), Strike(6), Strike(6)}},
-      {605, "降诏", BossAim::All, {Strike(14), Strength(1), ExposeSelf()}}};
+      {601, "俯视", BossAim::All, {Strike(16), Guard(12)}},
+      {602, "光翼", BossAim::All, {Strike(9), Strike(9)}},
+      {603, "最终审判", BossAim::All, {Strike(10), Strike(10), Strike(10), Strike(10), Strike(10)}},
+      {604, "加冕", BossAim::Self, {Operation(Op::Coronate, 3), Strength(2), ApplySelf(kArtifactStatus, 2)}},
+      {611, "守护", BossAim::Self, {Operation(Op::GuardParent, 16)}},
+      {612, "干扰", BossAim::All, {Strike(8), Apply(kWeakStatus, 1)}},
+      {621, "压制", BossAim::All, {Strike(8), Apply(kFrailStatus, 1)}},
+      {622, "守护", BossAim::Self, {Operation(Op::GuardParent, 16)}}};
   for (const auto& move : moves) {
     if (move.id == moveId) return &move;
   }
@@ -170,13 +182,57 @@ const battle::EnemyDefinition* BossDefinition(StageBoss boss, std::size_t player
   return nullptr;
 }
 
+std::vector<battle::EnemyDefinitionId> BossLineup(StageBoss boss, std::size_t playerCount) {
+  const auto* parent = BossDefinition(boss, playerCount);
+  if (!parent) return {};
+  if (boss == StageBoss::Taotie) return {parent->id, kHematite.id, kObsidian.id};
+  if (boss == StageBoss::Angel) {
+    return playerCount == 1 ? std::vector{parent->id, kCherubASolo.id, kCherubBSolo.id}
+                            : std::vector{parent->id, kCherubADuo.id, kCherubBDuo.id};
+  }
+  return {parent->id};
+}
+
+const battle::EnemyDefinition* FindBossEnemy(battle::EnemyDefinitionId id) {
+  for (const auto& boss : StageBosses()) {
+    if (boss.solo.id == id) return &boss.solo;
+    if (boss.duo.id == id) return &boss.duo;
+  }
+  for (const auto* add : kAdds) {
+    if (add->id == id) return add;
+  }
+  return nullptr;
+}
+
+std::string_view BossEnemyName(battle::EnemyDefinitionId id) {
+  for (const auto& boss : StageBosses()) {
+    if (boss.solo.id == id || boss.duo.id == id) return boss.name;
+  }
+  if (id == kHematite.id) return "赤铁矿";
+  if (id == kObsidian.id) return "黑曜石";
+  if (id == kCherubASolo.id || id == kCherubADuo.id) return "小天使甲";
+  if (id == kCherubBSolo.id || id == kCherubBDuo.id) return "小天使乙";
+  return {};
+}
+
 const battle::IEnemyPolicy* FindBossPolicy(battle::EnemyPolicyId id) {
-  static const BossPolicy policies[] = {
-      BossPolicy(StageBoss::Taotie), BossPolicy(StageBoss::Medusa), BossPolicy(StageBoss::Giant),
-      BossPolicy(StageBoss::Mirror), BossPolicy(StageBoss::Minotaur), BossPolicy(StageBoss::Angel)};
-  const auto& bosses = StageBosses();
-  for (std::size_t i = 0; i < bosses.size(); ++i) {
-    if (bosses[i].solo.policy == id) return &policies[i];
+  struct Entry {
+    EnemyPolicyId id;
+    BossPolicy policy;
+  };
+  static const Entry policies[] = {
+      {EnemyPolicyId{101}, BossPolicy(BossMechanic::Taotie)},
+      {EnemyPolicyId{102}, BossPolicy(BossMechanic::Medusa)},
+      {EnemyPolicyId{103}, BossPolicy(BossMechanic::Giant)},
+      {EnemyPolicyId{104}, BossPolicy(BossMechanic::Mirror)},
+      {EnemyPolicyId{105}, BossPolicy(BossMechanic::Minotaur)},
+      {EnemyPolicyId{106}, BossPolicy(BossMechanic::Angel)},
+      {kHematite.policy, BossPolicy(BossMechanic::Hematite)},
+      {kObsidian.policy, BossPolicy(BossMechanic::Obsidian)},
+      {kCherubASolo.policy, BossPolicy(BossMechanic::CherubA)},
+      {kCherubBSolo.policy, BossPolicy(BossMechanic::CherubB)}};
+  for (const auto& entry : policies) {
+    if (entry.id == id) return &entry.policy;
   }
   return nullptr;
 }

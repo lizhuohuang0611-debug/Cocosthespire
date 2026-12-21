@@ -2,6 +2,8 @@
 #define COCOSTHESPIRE_CLASSES_CONTENT_ADVENTURERUN_H_
 
 #if defined(CTS_CONTENT_HAS_P5B)
+#include <tuple>
+
 #include "Content/AdventureContent.h"
 #include "Content/AdventureResources.h"
 
@@ -26,11 +28,14 @@ struct AdventureCheckpoint {
   std::optional<std::uint64_t> retrySeed;
 };
 
+enum class AdventureMode { Campaign, BossTest };
+
 // 房主整局入口。房间外持有资源，战斗内只接受核心的命令回执及真实终局。
 class AdventureRun {
  public:
   AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
-               std::set<EventId> seen = {}, AdventureBalance balance = {});
+               std::set<EventId> seen = {}, AdventureBalance balance = {},
+               AdventureMode mode = AdventureMode::Campaign);
   explicit AdventureRun(AdventureCheckpoint checkpoint);
   // 战斗中返回入场检查点；战后选牌尚未完成时不允许以旧战斗回滚永久收益。
   std::optional<AdventureCheckpoint> Checkpoint() const;
@@ -81,6 +86,10 @@ class AdventureRun {
   const std::optional<battle::BattleSetup>& StartedSetup() const { return startedSetup_; }
   battle::BattleUpdate Submit(battle::PlayerId player, const battle::CommandEnvelope& command);
   battle::BattleSnapshot Snapshot() const { return core_.snapshot(); }
+  std::vector<battle::CardView> PileCards(battle::PlayerId player, battle::CardZone zone) const;
+  // 本地调试入口：直接胜利、直接加金币；不参与联机命令。
+  battle::BattleUpdate DebugWin(battle::BattleId id);
+  bool DebugAddGold(int amount);
   /***************************************************************************
     函数名称：Cancel
     功    能：取消当前战斗并释放冒险会话，可取得真实停止更新。
@@ -123,10 +132,14 @@ class AdventureRun {
   bool battleCleared_ = false;
   bool won_ = false;
   AdventureBalance balance_;
+  AdventureMode mode_ = AdventureMode::Campaign;
   std::set<battle::BattleId> usedBattles_;
   std::optional<std::uint64_t> retrySeed_;
   std::optional<AdventureCheckpoint> entrance_;
   std::optional<battle::BattleSetup> startedSetup_;
+  // 同一药水命令重传时不重复扣库存。
+  std::set<std::tuple<battle::BattleId, battle::PlayerId, battle::CommandId>>
+      consumed_potion_commands_;
 };
 
 }  // namespace cts::content

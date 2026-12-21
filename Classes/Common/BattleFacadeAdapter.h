@@ -4,7 +4,10 @@
 // 目的：契约落地前界面不改动；A 的 LocalBattleClient 到位后替换构造参数即可。
 // 后续应把 BattleScene 直接改为消费 BattleSnapshot，删除本适配器。
 
+#include <cstddef>
 #include <memory>
+#include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -24,7 +27,9 @@ public:
     PlayResult EndTurn() override;
     PlayResult ChooseCards(const std::vector<int>& card_instance_ids) override;
     PlayResult ChooseTargets(const std::vector<int>& entity_ids) override;
+    PlayResult UsePotion(int potion_id, int target_enemy_id) override;
     std::vector<BattleEvent> ConsumeEvents() override;
+    std::vector<CardViewData> GetPileCards(PileKind pile) const override;
     bool IsOver() const override;
     void Poll() override;
     std::uint64_t Revision() const override;
@@ -37,6 +42,7 @@ private:
     std::string TargetName(battle::EntityId id) const;
     PlayResult Submit(battle::BattleCommand command);
     void ApplyUpdates(std::vector<battle::BattleUpdate> updates);
+    void TrackChoice(const battle::BattleFrame& frame);
     void ConvertSnapshot(const battle::BattleSnapshot& snapshot) const;
     void AppendBlockDiff(const battle::BattleSnapshot& snapshot);
     void AppendEvent(const battle::BattleEvent& event, const battle::BattleSnapshot& snapshot);
@@ -45,6 +51,10 @@ private:
     battle::PlayerId local_player_;
     mutable BattleViewState view_;
     std::vector<BattleEvent> events_;
+    std::optional<battle::CardPlayedEvent> choice_source_;
+    std::optional<battle::ChoiceRequestId> choice_request_;
+    std::size_t next_choice_index_ = 0;
+    std::string choice_prompt_;
     mutable bool over_ = false;
     mutable bool victory_ = false;
     mutable battle::EntityId local_entity_{1};

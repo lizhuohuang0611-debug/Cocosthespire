@@ -28,6 +28,7 @@ enum class RunId : std::uint64_t {};
 enum class AdventureRoomId : std::uint64_t {};
 
 enum class CardDefinitionId : std::uint32_t {};
+enum class PotionDefinitionId : std::uint32_t {};
 enum class CharacterDefinitionId : std::uint32_t {};
 enum class EnemyDefinitionId : std::uint32_t {};
 enum class RelicDefinitionId : std::uint32_t {};
@@ -263,12 +264,19 @@ struct ChooseCardsCommand
     std::vector<CardInstanceId> cards;
 };
 
+struct UsePotionCommand
+{
+    PotionDefinitionId potion{};
+    std::vector<EntityId> targets;
+};
+
 using BattleCommand = std::variant<
     PlayCardCommand,
     EndTurnCommand,
     CancelEndTurnCommand,
     ChooseTargetCommand,
-    ChooseCardsCommand>;
+    ChooseCardsCommand,
+    UsePotionCommand>;
 
 struct CardPlayedEvent
 {
