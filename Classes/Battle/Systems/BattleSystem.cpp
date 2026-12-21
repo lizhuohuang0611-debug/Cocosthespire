@@ -11,13 +11,16 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <random>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/ActionExecutor.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/BossMechanics.h"
+#include "Core/Contracts/StatusIds.h"
 #include "Battle/Systems/ContentAssembly.h"
 #include "Battle/Systems/CardMutationSystem.h"
 #include "Battle/Systems/CardCostSystem.h"
@@ -123,13 +126,19 @@ CombatantView Combatant(const Entity& entity) {
   返 回 值：包含实际升级形态费用的 CardView。
   说    明：缺失实例或定义是内部不变量损坏，不虚构默认费用。
  ***************************************************************************/
-CardView HandCard(const BattleState& state,
-                  const std::vector<CardDefinition>& cards, CardInstanceId id) {
-  const auto instance = std::find_if(state.cardInstances.begin(),
-      state.cardInstances.end(), [id](const auto& c) { return c.id == id; });
-  if (instance == state.cardInstances.end()) {
-    throw std::logic_error("Snapshot missing card instance");
-  }
+using CardIndex = std::unordered_map<std::uint64_t, const CardInstance*>;
+CardIndex IndexCards(const BattleState& state) {
+  CardIndex index;
+  index.reserve(state.cardInstances.size());
+  for (const auto& instance : state.cardInstances) index.emplace(static_cast<std::uint64_t>(instance.id), &instance);
+  return index;
+}
+
+CardView HandCard(const BattleState& state, const std::vector<CardDefinition>& cards,
+                  const CardIndex& index, CardInstanceId id) {
+  const auto found = index.find(static_cast<std::uint64_t>(id));
+  if (found == index.end()) throw std::logic_error("Snapshot missing card instance");
+  const auto* instance = found->second;
   const auto* definition = FindBattleCard(state, cards, instance->definition);
   if (!definition || (instance->upgraded && !definition->upgraded)) {
     throw std::logic_error("Snapshot missing card definition");
@@ -137,7 +146,8 @@ CardView HandCard(const BattleState& state,
   const auto& form = instance->upgraded ? *definition->upgraded : definition->base;
   const auto* owner = state.findPlayer(instance->owner);
   if (!owner) throw std::logic_error("Snapshot missing card owner");
-  return {id, instance->definition, instance->upgraded, CardCostSystem::Quote(*owner, *instance, form, &state)};
+  return {id, instance->definition, instance->upgraded,
+          CardCostSystem::Quote(*owner, *instance, form, &state), instance->infection};
 }
 
 /***************************************************************************
@@ -155,6 +165,7 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
   result.phase = state.phase;
   result.outcome = state.outcome;
   result.lastEvent = state.events.lastPublished();
+  const auto index = IndexCards(state);
   for (const auto& player : state.players) {
     PlayerView view{};
     view.player = player.player;
@@ -162,7 +173,7 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
     view.energy = player.energy;
     view.ready = player.ready;
     for (const auto id : player.piles.hand) {
-      view.hand.push_back(HandCard(state, cards, id));
+      view.hand.push_back(HandCard(state, cards, index, id));
     }
     view.piles = {static_cast<std::uint32_t>(player.piles.draw.size()),
                   static_cast<std::uint32_t>(player.piles.discard.size()),
@@ -170,15 +181,17 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
     result.players.push_back(std::move(view));
   }
   for (const auto& enemy : state.enemies) {
-    result.enemies.push_back({Combatant(enemy),
-                              enemy.isAlive() ? enemy.intent : std::nullopt, enemy.phase});
+    auto combatant = Combatant(enemy);
+    if (EnemyDefeat::IsFeigning(enemy)) combatant.statuses.push_back({kFeigningViewStatus, 1, std::nullopt});
+    if (enemy.monsterEscaped) combatant.statuses.push_back({kEscapedViewStatus, 1, std::nullopt});
+    result.enemies.push_back({std::move(combatant), enemy.isAlive() ? enemy.intent : std::nullopt, enemy.phase});
   }
   if (pending) {
     result.pendingChoice = ChoiceView{pending->request, pending->owner,
                                       pending->rule, pending->options};
     for (const auto& option : pending->options) {
       if (const auto* id = std::get_if<CardInstanceId>(&option)) {
-        result.pendingChoice->cardOptions.push_back(HandCard(state, cards, *id));
+        result.pendingChoice->cardOptions.push_back(HandCard(state, cards, index, *id));
       }
     }
   }
@@ -527,7 +540,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
     std::uint64_t card_id = 1;
     for (const auto& entry : setup.players) {
       if (initial.findPlayer(entry.player)) return {SetupError::InvalidParticipants, {}};
-      if (entry.hp <= 0 || entry.maxHp <= 0 || entry.hp > entry.maxHp) {
+      if (entry.hp <= 0 || entry.maxHp <= 0 || entry.hp > entry.maxHp || entry.gold < 0) {
         return {SetupError::InvalidStats, {}};
       }
       // 原型上限避免异常规模；空永久牌组是实际空牌组，不是缺省值。
@@ -546,6 +559,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
                                     static_cast<std::uint32_t>(initial.players.size()));
       DrawSystem::ShuffleInitialDeck(player);
       initial.players.push_back(std::move(player));
+      initial.enemyGold.AddSeat(entry.player, entry.gold);
       seats.push_back({entry.player, entry.character, entry.relics});
     }
     for (const auto id : setup.encounter) {
@@ -559,6 +573,16 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
       enemy.hp = BossMechanics::IsOre(definition->mechanic) ? 0 : enemy.maxHp;
       initial.enemies.push_back(enemy);
       enemies.push_back({enemy.entity, id});
+    }
+    if (setup.players.size() == 2 && std::any_of(setup.encounter.begin(), setup.encounter.end(), [&](auto id) {
+          return content_.findEnemy(id)->monster == MonsterMechanic::Barrel;
+        })) {
+      // 双席公开开战种子不足以推导引信；同一房主和种子重开仍用同一份局部随机流。
+      if (!private_monster_salt_) {
+        std::random_device noise;
+        private_monster_salt_ = (static_cast<std::uint64_t>(noise()) << 32) ^ noise();
+      }
+      initial.monsterPrivateSeed = setup.seed ^ *private_monster_salt_;
     }
     initial.nextCardInstanceId = card_id;
     config = ContentAssembly::Build(initial, content_, seats, enemies, setup.seed);
@@ -739,6 +763,18 @@ KillReward BattleSystem::killReward(PlayerId player) const {
   return {seat->earnedMaxHp, seat->nextBattleEnergy, seat->nextBattleDraw};
 }
 
+int BattleSystem::escapedGold(BattleId battle, PlayerId player) const {
+  if (!session_ || session_->stopped || !session_->published ||
+      session_->published->stamp.battle != battle || !session_->published->outcome) return 0;
+  return session_->state.enemyGold.EscapedLoss(player);
+}
+
+void BattleSystem::debugAddGold(BattleId battle, PlayerId player, int amount) {
+  if (session_ && session_->state.stamp.battle == battle && !session_->Closed()) {
+    session_->state.enemyGold.AddGold(player, amount);
+  }
+}
+
 BattleUpdate BattleSystem::debugWin(BattleId battle) {
   BattleUpdate update;
   if (!session_ || session_->state.stamp.battle != battle || session_->Closed()) return update;
@@ -778,11 +814,11 @@ std::vector<CardView> BattleSystem::pileCards(PlayerId player, CardZone zone) co
     case CardZone::Exhaust: ids = &seat->piles.exhaust; break;
     default: return result;
   }
+  const auto index = IndexCards(session_->state);
   for (const auto id : *ids) {
-    const auto found = std::find_if(session_->state.cardInstances.begin(),
-                                    session_->state.cardInstances.end(),
-                                    [id](const CardInstance& card) { return card.id == id; });
-    if (found == session_->state.cardInstances.end()) continue;
+    const auto entry = index.find(static_cast<std::uint64_t>(id));
+    if (entry == index.end()) continue;
+    const auto* found = entry->second;
     const auto* definition = FindBattleCard(session_->state, session_->cards, found->definition);
     if (!definition || (found->upgraded && !definition->upgraded)) continue;
     const auto& form = found->upgraded ? *definition->upgraded : definition->base;
@@ -790,6 +826,7 @@ std::vector<CardView> BattleSystem::pileCards(PlayerId player, CardZone zone) co
     view.id = found->id;
     view.definition = found->definition;
     view.upgraded = found->upgraded;
+    view.infection = found->infection;
     view.energyCost = CardCostSystem::Quote(*seat, *found, form, &session_->state);
     result.push_back(view);
   }

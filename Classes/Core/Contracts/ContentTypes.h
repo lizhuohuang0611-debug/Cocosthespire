@@ -300,7 +300,7 @@ struct PileOperationSpec {
 
 enum class EnemyOperation {
   SummonOres, SwallowOres, StartNap, Nap, Wake, AccumulateRage, Crash,
-  Recover, Coronate, GuardParent, GiveCards, TransformCards, ClearWeakVulnerable
+  Recover, Coronate, GuardParent, GiveCards, TransformCards, ClearWeakVulnerable, StealGold, Escape
 };
 struct EnemyOperationSpec {
   EnemyOperation operation;

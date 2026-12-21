@@ -20,6 +20,7 @@
 #include "Content/AdventureRun.h"
 #include "Content/BattleContent.h"
 #include "Content/CardCatalog.h"
+#include "Core/Contracts/StatusIds.h"
 #include "Network/AdventureRunHost.h"
 #include "Network/OnlineBattleClient.h"
 #include "Network/ProtocolConversions.h"
@@ -323,6 +324,76 @@ void CheckTerminalFinishAndRewards() {
   std::cout << "[PASS] AdventureRun host: real terminal settlement and both seats rewards\n";
 }
 
+void CheckThiefAfterReconnect() {
+  auto map = MonsterRoute();
+  map.stage = 2;
+  map.boss = content::StageBoss::Giant;
+  std::uint64_t seed = 0;
+  for (;; ++seed) {
+    Require(seed < 128, "Cannot find W08 for TCP integration");
+    content::StageEncounters encounters(map, seed);
+    const auto room = encounters.Enter(0);
+    if (room && room->encounter && room->encounter->group == 4) break;
+  }
+  const auto heavy = content::CardId(content::CardPool::Ironclad, 202);
+  content::AncientResult host{content::ancient::C01, {{heavy, true}}, 80, 80};
+  auto guest = host;
+  guest.goldBonus = 4 - *content::FindCharacterInfo(content::kIroncladCharacter)->startingGold;
+  content::AdventureRun run({{kHost, content::kIroncladCharacter, host},
+                             {kGuest, content::kIroncladCharacter, guest}},
+                            map, seed, {}, {15, 15, 35, 35, 0});
+  Require(run.Enter(0).has_value(), "Cannot enter W08");
+  const int hostGold = run.Resources().Players().at(0).gold;
+  OnlineRunPair pair(run);
+  const auto letThiefEscape = [&] {
+    for (unsigned round = 1; round <= 3; ++round) {
+      for (const auto player : {kHost, kGuest}) {
+        const auto snapshot = pair.Snapshot();
+        Require(snapshot.stamp.round == round && pair.Submit(player, snapshot.stamp, battle::EndTurnCommand{}),
+                "Cannot advance W08 through escape");
+      }
+    }
+    const auto snapshot = pair.Snapshot();
+    const auto guestSnapshot = pair.guest_->latestSnapshot();
+    const auto escaped = [](const battle::EnemyView& enemy) {
+      return enemy.combatant.hp == 0 &&
+             std::any_of(enemy.combatant.statuses.begin(), enemy.combatant.statuses.end(),
+                         [](const auto& status) { return status.type == battle::kEscapedViewStatus; });
+    };
+    Require(snapshot.stamp.round == 4 && escaped(snapshot.enemies.front()) && !snapshot.outcome &&
+                guestSnapshot && escaped(guestSnapshot->enemies.front()) &&
+                run.Resources().Players().at(0).gold == hostGold && run.Resources().Players().at(1).gold == 4,
+            "Escape did not synchronize or permanent coins changed before settlement");
+  };
+  Require(pair.Start(protocol::BattleId{300}, 99), "W08 did not start online");
+  auto privateSetup = *run.StartedSetup();
+  const auto guestSetup = pair.guest_->Session()->CurrentSetup();
+  Require(guestSetup && privateSetup.players.at(0).gold == hostGold && privateSetup.players.at(1).gold == 4,
+          "W08 wallet was not seeded on the host");
+  privateSetup.players.at(0).gold = 0;
+  privateSetup.players.at(1).gold = 0;
+  Require(protocol::EncodeMessage(protocol::StartBattleMessage{*guestSetup}) ==
+              protocol::EncodeMessage(protocol::StartBattleMessage{network::ToProtocol(privateSetup)}),
+          "W08 exposed wallet balances in the v5 setup");
+  letThiefEscape();
+  pair.guest_.reset();
+  pair.Pump([&] { return !pair.host_->BattleRunning() &&
+                         pair.host_->PendingRestoredBattle() == protocol::BattleId{301}; });
+  Require(!pair.hostApi_.Finish() && run.Resources().Players().at(0).gold == hostGold &&
+              run.Resources().Players().at(1).gold == 4,
+          "Disconnect settled an unfinished W08 battle");
+  pair.ConnectGuest("GuestAfterTheft");
+  pair.Pump([&] { return pair.Synced(battle::BattleId{301}); });
+  Require(pair.Snapshot().enemies.front().combatant.hp > 0, "W08 retry carried over the escaped thief");
+  letThiefEscape();
+  pair.FinishBattle();
+  const auto settled = pair.hostApi_.Finish();
+  Require(settled && settled->outcome == battle::BattleOutcome::Victory && !pair.hostApi_.Finish() &&
+              run.Resources().Players().at(0).gold == hostGold && run.Resources().Players().at(1).gold == 15,
+          "Authoritative retry did not apply each seat's actual loss exactly once, before normal loot");
+  std::cout << "[PASS] AdventureRun host: W08 escape, disconnect restore and one-time settlement\n";
+}
+
 }  // namespace
 
 int main() {
@@ -335,6 +406,11 @@ int main() {
   try { CheckTerminalFinishAndRewards(); }
   catch (const std::exception& e) {
     std::cerr << "[FAIL] AdventureRun terminal: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckThiefAfterReconnect(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] AdventureRun W08: " << e.what() << '\n';
     ok = false;
   }
   return ok ? 0 : 1;

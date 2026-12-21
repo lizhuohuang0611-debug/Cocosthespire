@@ -15,17 +15,17 @@ using namespace cts::battle;
 using namespace enemy;
 
 constexpr auto kTemptation = CardId(CardPool::Special, 6);
-constexpr EnemyDefinition kHematite{EnemyDefinitionId{107}, 12, EnemyPolicyId{107},
+const EnemyDefinition kHematite{EnemyDefinitionId{107}, 12, EnemyPolicyId{107},
                                     std::nullopt, BossMechanic::Hematite};
-constexpr EnemyDefinition kObsidian{EnemyDefinitionId{108}, 12, EnemyPolicyId{108},
+const EnemyDefinition kObsidian{EnemyDefinitionId{108}, 12, EnemyPolicyId{108},
                                     std::nullopt, BossMechanic::Obsidian};
-constexpr EnemyDefinition kCherubASolo{EnemyDefinitionId{109}, 48, EnemyPolicyId{109},
+const EnemyDefinition kCherubASolo{EnemyDefinitionId{109}, 48, EnemyPolicyId{109},
                                        std::nullopt, BossMechanic::CherubA};
-constexpr EnemyDefinition kCherubBSolo{EnemyDefinitionId{110}, 48, EnemyPolicyId{110},
+const EnemyDefinition kCherubBSolo{EnemyDefinitionId{110}, 48, EnemyPolicyId{110},
                                        std::nullopt, BossMechanic::CherubB};
-constexpr EnemyDefinition kCherubADuo{EnemyDefinitionId{209}, 87, kCherubASolo.policy,
+const EnemyDefinition kCherubADuo{EnemyDefinitionId{209}, 87, kCherubASolo.policy,
                                       std::nullopt, BossMechanic::CherubA};
-constexpr EnemyDefinition kCherubBDuo{EnemyDefinitionId{210}, 87, kCherubBSolo.policy,
+const EnemyDefinition kCherubBDuo{EnemyDefinitionId{210}, 87, kCherubBSolo.policy,
                                       std::nullopt, BossMechanic::CherubB};
 constexpr const EnemyDefinition* kAdds[] = {
     &kHematite, &kObsidian, &kCherubASolo, &kCherubBSolo, &kCherubADuo, &kCherubBDuo};

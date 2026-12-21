@@ -2,6 +2,7 @@
 #define COCOSTHESPIRE_CLASSES_MODEL_ENEMY_STATE_H_
 
 #include "Common/Ids.h"
+#include "Battle/Systems/EnemyDefeat.h"
 #include <vector>
 
 #include "Model/StatusEffect.h"
@@ -43,6 +44,24 @@ namespace cts::battle
   bool attackHpLostThisMove = false;
   int completedNaps = 0;
   int crownHpLostThisRound = 0;
+
+  MonsterMechanic monster = MonsterMechanic::None;
+  const IEnemyPolicy* monsterPolicy = nullptr;
+  std::uint32_t monsterActionRound = 0;
+  std::uint32_t monsterLastMoveRound = 0;
+  std::uint32_t monsterLastAttack = 0;
+  std::optional<bool> monsterPreviousHit;
+  std::optional<int> monsterShieldBeforeClear;
+  int monsterFuryHits = 0;
+  int monsterMaxAttackLoss = 0;
+  int monsterReflection = 0;
+  unsigned monsterCrossedHealth = 0;
+  bool monsterChampionPending = false;
+  bool monsterEnraged = false;
+  bool monsterAwakened = false;
+  bool monsterLeaderSwordCopied = false;
+  bool monsterEscaped = false;
+  EnemyDefeatState defeat;
 };
 
 } // namespace cts::battle

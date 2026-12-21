@@ -50,13 +50,18 @@ bool EventRun::SamePlayers(const std::vector<EventPlayer>& players) const {
 }
 
 std::optional<RoomResult> EventRun::Enter(MapNodeId node, const std::vector<EventPlayer>& players) {
+  return Enter(node, players, std::nullopt);
+}
+
+std::optional<RoomResult> EventRun::Enter(MapNodeId node, const std::vector<EventPlayer>& players,
+                                        std::optional<EncounterGroup> fixedEncounter) {
   if (!SamePlayers(players)) return std::nullopt;
   if (rooms_.Current() == node) return rooms_.Visited(node);
   if (const auto* current = Current(); current && current->phase != EventPhase::Done) return std::nullopt;
 
   // 房间揭示和正文抽取同时提交，空池不推进怪物随机流、当前节点或已见记录。
   auto next = rooms_;
-  const auto result = next.Enter(node);
+  const auto result = next.Enter(node, fixedEncounter);
   if (!result) return std::nullopt;
   if (result->type == RoomType::Event) {
     const auto& map = next.Map();

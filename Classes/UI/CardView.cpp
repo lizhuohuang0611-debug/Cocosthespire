@@ -165,6 +165,10 @@ bool CardView::Init(const CardViewData& data)
     type_label_->setPosition(0, -90);
     addChild(type_label_, 2);
 
+    infection_label_ = theme::MakeLabel("", 12.0f, Color3B(226, 255, 162));
+    infection_label_->setPosition(10, 54);
+    addChild(infection_label_, 3);
+
     // 力量、虚弱、敏捷、脆弱等修正后的伤害/格挡数字显示在卡面说明中。
     damage_label_ = theme::MakeLabel("", 14.0f, theme::kPoison);
     damage_label_->setPosition(0, -72);
@@ -321,6 +325,14 @@ void CardView::Redraw()
 
     FitLabel(name_label_, 98.0f, 30.0f);
     FitLabel(cost_label_, 26.0f, 22.0f);
+
+    const auto infection = data_.InfectionLabel();
+    infection_label_->setVisible(!infection.empty());
+    if (!infection.empty())
+    {
+        infection_label_->setString(infection);
+        FitLabel(infection_label_, 117.0f, 14.0f);
+    }
 
     const bool show_reason = !data_.blocked_reason.empty() && !data_.unplayable;
     damage_label_->setVisible(show_reason);

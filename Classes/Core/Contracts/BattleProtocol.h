@@ -429,6 +429,7 @@ struct PlayerSetup {
   std::int32_t maxHp;
   std::vector<DeckEntry> permanentDeck;
   std::vector<RelicDefinitionId> relics;
+  std::int32_t gold = 0;  // 房主的开战余额，仅用于权威托管；不下发。
 };
 
 /***************************************************************************

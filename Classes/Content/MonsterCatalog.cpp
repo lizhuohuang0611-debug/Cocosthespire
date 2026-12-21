@@ -5,6 +5,7 @@
 #include "Content/Monsters.h"
 
 #include "Content/EnemyEffects.h"
+#include "Content/CardCatalog.h"
 
 namespace cts::content {
 namespace {
@@ -18,6 +19,13 @@ constexpr auto Weak = EncounterPool::Weak;
 constexpr auto Strong = EncounterPool::Strong;
 constexpr auto Elite = EncounterPool::Elite;
 
+PrimitiveEffectSpec Burn(CardZone zone) {
+  return {TargetBinding::IntentTargets,
+          EnemyOperationSpec{EnemyOperation::GiveCards, 2, CardId(CardPool::Special, 5), {}, zone}};
+}
+PrimitiveEffectSpec StealGold() {
+  return {TargetBinding::IntentTargets, EnemyOperationSpec{EnemyOperation::StealGold, 15}};
+}
 PrimitiveEffectSpec Artifact(int amount) {
   return {TargetBinding::Actor, ApplyStatusSpec{kArtifactStatus, amount}};
 }
@@ -48,9 +56,9 @@ const std::vector<MonsterInfo>& Monsters() {
           {2, "连续重击", {Strike(12), Apply(kVulnerableStatus, 1)}},
           {3, "调整姿态", {Strike(5), Guard(6)}}}, {{1, 2}}},
       {112, "熔渣蜥蜴", 52, {5}, Ability::Burn, {
-          {1, "火星", {Strike(10)}, {}, "向目标手牌加入 2 张灼伤，溢出进入弃牌堆"},
+          {1, "火星", {Strike(10), Burn(CardZone::Hand)}},
           {2, "撕咬", {Strike(6), Strike(6)}},
-          {3, "熔岩喷吐", {Strike(14)}, {}, "向目标弃牌堆加入 2 张灼伤"},
+          {3, "熔岩喷吐", {Strike(14), Burn(CardZone::Discard)}},
           {4, "硬化", {Guard(12), Strength(2)}}}, {{1, 2, 3, 4}}},
       {113, "风镐工", 32, {4}, Ability::None, {
           {1, "连续冲击", {Strike(3), Strike(3), Strike(3)}},
@@ -94,16 +102,19 @@ const std::vector<MonsterInfo>& Monsters() {
           {3, "模仿·攻击", {Strike(5), Strike(5)}}, {4, "模仿·技能", {Guard(12)}},
           {5, "模仿·能力", {Strength(3)}}}, {{1, 2}}},
       {203, "石像鬼", 26, {8, 0, false, true, 8}, Ability::Sleep, {
-          {0, "沉睡", {Guard(8)}}, {1, "苏醒僵直", {}, {}, "本次行动不攻击"},
+          {0, "沉睡", {}, {}, "按金属化层数获得格挡"},
+          {1, "苏醒僵直", {PrimitiveEffectSpec{TargetBinding::Actor, RemoveStatusSpec{kDormantStatus}},
+                           PrimitiveEffectSpec{TargetBinding::Actor, RemoveStatusSpec{kMetallicizeStatus}}},
+           {}, "本次行动不攻击"},
           {2, "爪击", {Strike(8)}}, {3, "撕裂", {Strike(4), Strike(4)}},
           {4, "石化皮肤", {Guard(8), Strength(2)}}}, {{2, 3, 4}}},
       {204, "守钟人", 32, {}, Ability::Bell, {
           {1, "敲击", {Strike(9)}}, {2, "鸣钟", {}, {First, 0, 2}, "唤醒石像鬼"},
           {3, "铜锤", {Strike(12)}}, {4, "自卫", {Strike(7), Guard(8)}}}, {{2, 3, 4}}},
       {205, "窃金鼠", 22, {}, Ability::Steal, {
-          {1, "撕咬", {Strike(6)}, {}, "偷取目标至多 15 金币"},
-          {2, "撕咬", {Strike(6)}, {}, "偷取目标至多 15 金币"},
-          {3, "逃跑", {}, {}, "离场，保留已偷金币"}}, {{1, 2, 3}}},
+          {1, "撕咬", {StealGold(), Strike(6)}},
+          {2, "撕咬", {StealGold(), Strike(6)}},
+          {3, "逃跑", {Operation(EnemyOperation::Escape)}}}, {{1, 2, 3}}},
       {206, "护巢鼠", 16, {}, Ability::ProtectThief, {
           {1, "啃咬", {Strike(5)}}, {2, "扑击", {Strike(7)}}, {3, "掩护", {}, {First, 6}},
           {4, "狂躁", {Strength(2)}}}, {{1, 3, 2}, {3, 2, 1}}},
@@ -132,7 +143,7 @@ const std::vector<MonsterInfo>& Monsters() {
           {3, "长鸣", {Strike(9), Strike(9), Strike(9), Strength(2)}}}, {{1, 2, 3}}},
       {222, "银镜骑士", 300, {10}, Ability::Shatter, {
           {1, "剑盾齐击", {Strike(15), Guard(8)}}, {2, "银光连斩", {Strike(6), Strike(6), Strike(6)}},
-          {3, "纵劈", {Strike(24)}}, {4, "修复镜甲", {Strike(10), Guard(16)}, {}, "清除自身虚弱和易伤"}},
+          {3, "纵劈", {Strike(24)}}, {4, "修复镜甲", {Strike(10), Guard(16), Operation(EnemyOperation::ClearWeakVulnerable)}}},
           {{1, 2, 3, 4}}},
       {223, "瘟疫医生", 84, {0, 1}, Ability::Infection, {
           {1, "飞针", {Strike(8)}}, {2, "防护", {Guard(12)}}, {3, "手术刀", {Strike(16)}}}, {{1, 2, 3}}},
@@ -155,7 +166,7 @@ const std::vector<MonsterInfo>& Monsters() {
           {1, "盾牌撞击", {Strike(10), Guard(8)}}, {2, "重劈", {Strike(16)}},
           {3, "连斩", {Strike(6), Strike(6)}}}, {{1, 2, 3}}},
       {305, "金冠使者", 34, {10, 0, false, false, 0, 10}, Ability::Pride, {
-          {1, "训令", {Apply(kWeakStatus, 1)}, {}, "自身获得 3 再生"},
+          {1, "训令", {Apply(kWeakStatus, 1), ApplySelf(kRegenerationStatus, 3)}},
           {2, "圣光冲击", {Strike(6), Strike(6)}}, {3, "惩戒", {Strike(14)}}}, {{1, 2, 3}}},
       {306, "仪仗卫兵", 22, {}, Ability::Escort, {
           {1, "刺击", {Strike(7)}, {First, 4}}, {2, "列盾", {Apply(kWeakStatus, 1)}, {First, 8}},

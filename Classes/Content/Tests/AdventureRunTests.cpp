@@ -1,10 +1,12 @@
 #include <algorithm>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
 
 #include "Content/AdventureRun.h"
+#include "Content/Dragon.h"
 
 namespace {
 using namespace cts::battle;
@@ -475,25 +477,88 @@ void CheckPotionSupply() {
         run.ResolvePotion(a, false) && !run.OfferPotion(a, PotionId::BloodPotion), "跨图库存与新补给未分开");
 }
 
+void CheckSameOpeningHand(const BattleSnapshot& previous, const BattleSnapshot& retried) {
+  const auto& before = previous.players[0].hand;
+  const auto& after = retried.players[0].hand;
+  Check(after.size() == before.size() && std::equal(after.begin(), after.end(), before.begin(),
+        [](const auto& a, const auto& b) { return a.definition == b.definition && a.upgraded == b.upgraded; }),
+        "固定种子重试改变了首手");
+}
+
+void CheckMonsterTestMode() {
+  Check(MonsterEncounters().size() == 33, "普通与精英遭遇目录数量错误");
+  for (const auto& entry : MonsterEncounters()) {
+    const auto& key = entry.key;
+    const auto type = key.pool == EncounterPool::Elite ? RoomType::Elite : RoomType::Monster;
+    const auto route = Route(key.stage, {type});
+    const auto lineup = ResolveEncounter(key, 1);
+    auto start = [&](AdventureRun& run, std::uint64_t seed) {
+      const auto room = run.Enter(0);
+      Check(room && room->type == type && room->encounter &&
+            FindMonsterEncounter(*room->encounter) == &entry && run.Rooms().Rooms().NormalBattles() == 0,
+            "指定遭遇未记录在房间内，或消耗了随机遭遇池");
+      Check(lineup && run.StartBattle(first, seed).update.frame && run.StartedSetup() &&
+            run.StartedSetup()->encounter == *lineup && !run.Checkpoint(),
+            "试炼没有启动指定的正式阵容");
+    };
+    AdventureRun test({warrior}, route, 0, {}, {}, AdventureMode::BattleTest, key);
+    start(test, 0);
+    const auto previous = test.Snapshot();
+    Check(test.Cancel(first) && !test.Checkpoint(), "退出试炼不应产生检查点");
+    AdventureRun retry({warrior}, route, 0, {}, {}, AdventureMode::BattleTest, key);
+    start(retry, 0);
+    CheckSameOpeningHand(previous, retry.Snapshot());
+    constexpr auto otherSeed = std::numeric_limits<std::uint64_t>::max();
+    AdventureRun varied({warrior}, route, otherSeed, {}, {}, AdventureMode::BattleTest, key);
+    start(varied, otherSeed);
+  }
+
+  const EncounterGroup valid{EncounterPool::Weak, 1, 1};
+  auto rejected = [&](StageMap map, std::optional<EncounterGroup> group) {
+    AdventureRun invalid({warrior}, std::move(map), 0, {}, {}, AdventureMode::BattleTest, group);
+    Check(!invalid.Enter(0) && !invalid.Rooms().Rooms().Current() && !invalid.StartBattle(first, 0).update.frame,
+          "非法试炼选择不应进入房间或回退到随机遭遇");
+  };
+  rejected(Route(1, {RoomType::Monster}), std::nullopt);
+  rejected(Route(1, {RoomType::Monster}), EncounterGroup{EncounterPool::Weak, 1, 99});
+  rejected(Route(2, {RoomType::Monster}), valid);
+  rejected(Route(1, {RoomType::Elite}), valid);
+  rejected(Route(1, {RoomType::Monster, RoomType::Monster}), valid);
+  rejected(Route(1, {RoomType::Event}), std::nullopt);
+  bool campaignRejected = false;
+  try {
+    AdventureRun campaign({warrior}, Route(1, {RoomType::Monster}), 0, {}, {}, AdventureMode::Campaign, valid);
+  } catch (const std::invalid_argument&) {
+    campaignRejected = true;
+  }
+  Check(campaignRejected, "正式冒险不得传入预定试炼遭遇");
+
+  AncientResult build{ancient::C01, std::vector<DeckEntry>(10, {CardId(CardPool::Ironclad, 113), true}), 80, 80};
+  AdventureRun win({{a, kIroncladCharacter, build}}, Route(1, {RoomType::Monster}), 0, {}, {},
+                   AdventureMode::BattleTest, valid);
+  FirstPick random;
+  Check(win.Enter(0) && win.StartBattle(first, 0).update.frame &&
+        Play(win).outcome == BattleOutcome::Victory && !win.Finish() && !win.Checkpoint() &&
+        !win.OpenCards(first, a, random) && win.Resources().Players()[0].gold == 99,
+        "试炼胜利不得结算正式战利品、奖励卡或存档");
+}
+
 void CheckBossTestMode() {
   for (const auto& boss : StageBosses()) {
     auto route = Route(boss.stage, {RoomType::Boss});
     route.boss = boss.boss;
-    AdventureRun test({warrior}, route, 0, {}, {}, AdventureMode::BossTest);
+    AdventureRun test({warrior}, route, 0, {}, {}, AdventureMode::BattleTest);
     Check(!test.Checkpoint() && test.Enter(0) && test.StartBattle(first, 0).update.frame &&
-          !test.Checkpoint(), "试炼应绕过奖励历史入场，且不能生成正式检查点");
+          test.StartedSetup() && test.StartedSetup()->encounter == BossLineup(boss.boss, 1) &&
+          !test.Checkpoint(), "试炼应使用正式首领阵容、绕过奖励历史，且不能生成正式检查点");
     const auto previous = test.Snapshot();
     Check(test.Cancel(first) && !test.StartBattle(first, 0).update.frame &&
           test.StartBattle(next, 0).update.frame, "试炼应允许用同一种子和新场次重试");
-    const auto retried = test.Snapshot();
-    Check(retried.players[0].hand.size() == previous.players[0].hand.size() &&
-          std::equal(retried.players[0].hand.begin(), retried.players[0].hand.end(),
-                     previous.players[0].hand.begin(), [](const auto& a, const auto& b) {
-                       return a.definition == b.definition && a.upgraded == b.upgraded;
-                     }), "固定种子重试改变了首手");
+    CheckSameOpeningHand(previous, test.Snapshot());
   }
-  AdventureRun test({warrior}, Route(4, {RoomType::Dragon}), 0, {}, {}, AdventureMode::BossTest);
-  Check(test.Enter(0) && test.StartBattle(first, 0).update.frame &&
+  AdventureRun test({warrior}, Route(4, {RoomType::Dragon}), 0, {}, {}, AdventureMode::BattleTest);
+  Check(test.Enter(0) && test.StartBattle(first, 0).update.frame && test.StartedSetup() &&
+        test.StartedSetup()->encounter == EnemyLineup{DragonDefinition(1)->id} &&
         Play(test, false).outcome == BattleOutcome::Defeat && !test.Finish() && !test.Checkpoint() &&
         test.Resources().Players()[0].hp == 80 && test.Resources().Players()[0].gold == 99,
         "试炼终局不应写回生命或正式奖励");
@@ -526,6 +591,7 @@ int main() {
     CheckCardAcquisition();
     CheckMerchant();
     CheckPotionSupply();
+    CheckMonsterTestMode();
     CheckBossTestMode();
     CheckLoss();
     std::cout << "[PASS] P5B 连续入场、跨图回满、事件奖励、混合双人及取消重试\n";

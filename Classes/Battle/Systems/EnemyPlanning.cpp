@@ -15,10 +15,12 @@
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/DamageAction.h"
 #include "Battle/Actions/GainBlockAction.h"
+#include "Battle/Actions/ResourceActions.h"
 #include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/BossMechanics.h"
 #include "Battle/Systems/CardMutationSystem.h"
+#include "Battle/Systems/EnemyReactions.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Battle/Systems/TurnManager.h"
 #include "Model/BattleState.h"
@@ -95,6 +97,7 @@ EnemyDecisionView MakeView(const BattleState& state, const EnemyState& enemy,
   view.phaseOpeningPending = enemy.phaseOpeningPending;
   view.lastExecutedMove = enemy.lastExecutedMove;
   view.lastPlayedClass = enemy.lastPlayedClass;
+  if (enemy.monster != MonsterMechanic::None) view.monsterFacts = EnemyReactions::Facts(state, enemy);
   view.napping = StatusSystem::Stacks(state, enemy.entity, kSleepingStatus).value_or(0) > 0;
   view.completedNaps = enemy.completedNaps;
   view.rage = StatusSystem::Stacks(state, enemy.entity, kRageStatus).value_or(0);
@@ -142,7 +145,9 @@ bool ValidOperation(const BattleState& state, const EnemyState& enemy,
   if (op.operation == Op::GiveCards || op.operation == Op::TransformCards) {
     if (binding != TargetBinding::IntentTargets || !state.content) return false;
     if (op.operation == Op::GiveCards) {
-      return (enemy.mechanic == Boss::Medusa || enemy.mechanic == Boss::Dragon) &&
+      return (enemy.mechanic == Boss::Medusa || enemy.mechanic == Boss::Dragon ||
+              (enemy.monster == MonsterMechanic::Burn && op.amount == 2 && !op.randomPosition &&
+               (op.zone == CardZone::Hand || op.zone == CardZone::Discard))) &&
              ValidGeneration({{{op.card, false}}, static_cast<std::uint32_t>(op.amount),
                               op.zone, op.randomPosition}, *state.content);
     }
@@ -151,6 +156,8 @@ bool ValidOperation(const BattleState& state, const EnemyState& enemy,
     return enemy.mechanic == Boss::Dragon && from && from->id == op.card &&
            to && to->id == op.replacement && op.card != op.replacement;
   }
+  if (op.operation == Op::StealGold)
+    return binding == TargetBinding::IntentTargets && enemy.monster == MonsterMechanic::Steal && op.amount == 15;
   if (binding != TargetBinding::Actor) return false;
   switch (op.operation) {
     case Op::SummonOres: case Op::SwallowOres: return enemy.mechanic == Boss::Taotie;
@@ -159,7 +166,8 @@ bool ValidOperation(const BattleState& state, const EnemyState& enemy,
     case Op::Coronate: return enemy.mechanic == Boss::Angel && op.amount <= 3;
     case Op::GuardParent: return enemy.bossParent &&
         (enemy.mechanic == Boss::CherubA || enemy.mechanic == Boss::CherubB);
-    case Op::ClearWeakVulnerable: return enemy.mechanic == Boss::Medusa;
+    case Op::ClearWeakVulnerable: return enemy.mechanic == Boss::Medusa || enemy.monster == MonsterMechanic::Shatter;
+    case Op::Escape: return enemy.monster == MonsterMechanic::Steal && op.amount == 0;
     default: return false;
   }
 }
@@ -174,6 +182,9 @@ bool ValidPlan(const BattleState& state, const EnemyState& enemy, const EnemyPla
     default:
       return false;
   }
+  if (plan.aid.target > EnemySupport::AllOthers || plan.aid.block < 0 || plan.aid.strength < 0 ||
+      ((plan.aid.block || plan.aid.strength) && (plan.aid.target == EnemySupport::None ||
+                                                enemy.mechanic != BossMechanic::None))) return false;
   std::vector<EntityId> seen;
   for (const auto id : plan.preferredTargets) {
     if (std::find(seen.begin(), seen.end(), id) != seen.end() ||
@@ -192,6 +203,9 @@ bool ValidPlan(const BattleState& state, const EnemyState& enemy, const EnemyPla
       if (!actor || block->amount < 0) return false;
     } else if (const auto* status = std::get_if<ApplyStatusSpec>(&primitive->effect)) {
       if ((!actor && !target) || !StatusSystem::CanApply(status->status, status->stacks)) return false;
+    } else if (const auto* remove = std::get_if<RemoveStatusSpec>(&primitive->effect)) {
+      if (!actor || remove->count ||
+          (remove->status != kDormantStatus && remove->status != kMetallicizeStatus)) return false;
     } else if (const auto* operation = std::get_if<EnemyOperationSpec>(&primitive->effect)) {
       if (!ValidOperation(state, enemy, primitive->targets, *operation)) return false;
     } else {
@@ -294,14 +308,16 @@ EnemyIntent MakeIntent(const EnemyDecisionView& view, BossMechanic mechanic,
           intent.previews.push_back({IntentKind::Special, 0, 1, kStaggeredStatus});
           break;
         case Op::GiveCards:
-        case Op::TransformCards:
+        case Op::TransformCards: case Op::StealGold: case Op::Escape:
           intent.previews.push_back({IntentKind::Special, op->amount, 1, std::nullopt});
           break;
         default: break;
       }
     }
   }
-  // v5：观察仍显示本轮攻击；附加 Special.amount 传递当前预计的模仿招式 ID。
+  if (plan.aid.block) intent.previews.push_back({IntentKind::Special, plan.aid.block, 1, std::nullopt});
+  if (plan.aid.strength) intent.previews.push_back({IntentKind::Special, plan.aid.strength, 1, kStrengthStatus});
+  // 观察仍显示本轮攻击；附加 Special.amount 传递当前预计的模仿招式 ID。
   if (mechanic == BossMechanic::Mirror && plan.moveId == 401) {
     const int next = view.lastPlayedClass == CardClass::Skill ? 403 :
                      view.lastPlayedClass == CardClass::Power ? 405 : 402;
@@ -344,7 +360,17 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
     const auto view = MakeView(state, enemy, reason);
     auto plan = policy.plan(view, random);
     if (!ValidPlan(state, enemy, plan)) return false;
-    auto intent = MakeIntent(view, enemy.mechanic, plan, ChooseTargets(state, plan, random));
+    std::vector<EntityId> targets;
+    if (force && enemy.monster != MonsterMechanic::None && enemy.intent && NeedsTargets(plan) &&
+        !enemy.intent->targets.empty() && std::all_of(enemy.intent->targets.begin(), enemy.intent->targets.end(),
+          [&](auto id) { return std::any_of(view.players.begin(), view.players.end(), [&](const auto& p) {
+            return p.id == id && p.hp > 0;
+          }); })) {
+      targets = enemy.intent->targets;
+    } else {
+      targets = ChooseTargets(state, plan, random);
+    }
+    auto intent = MakeIntent(view, enemy.mechanic, plan, std::move(targets));
     const bool changed = !SameIntent(enemy.intent, std::optional<EnemyIntent>{intent});
     enemy.plannedMove = std::move(plan);
     enemy.intent = std::move(intent);
@@ -457,6 +483,15 @@ class ExecuteEnemyOperation final : public GameAction {
         if (!ok) return Fault();
         break;
       }
+      case Op::StealGold: {
+        const auto player = std::find_if(state.players.begin(), state.players.end(), [&](const auto& p) {
+          return p.entity == target_;
+        });
+        if (player == state.players.end()) return Fault();
+        if (player->isAlive()) state.enemyGold.Steal(actor_, player->player, spec_.amount);
+        break;
+      }
+      case Op::Escape: return EscapeWithGold(state, actor_);
       case Op::ClearWeakVulnerable:
         if (!clear(kWeakStatus) || !clear(kVulnerableStatus)) return Fault();
         break;
@@ -501,6 +536,10 @@ void AppendEffects(const EnemyState& enemy,
       actions.push_back(std::make_unique<GainBlockAction>(enemy.entity, block->amount));
       continue;
     }
+    if (const auto* remove = std::get_if<RemoveStatusSpec>(&spec.effect)) {
+      actions.push_back(std::make_unique<RemoveStatusAction>(enemy.entity, remove->status, remove->count));
+      continue;
+    }
     const auto targets = spec.targets == TargetBinding::Actor
                              ? std::vector<EntityId>{enemy.entity}
                              : enemy.intent->targets;
@@ -537,11 +576,21 @@ bool EnemyPlanning::Refresh(BattleState& state, const TurnConfig& config,
       }
       enemy.plannedMove.reset();
     } else if (!BossMechanics::IsOre(enemy.mechanic) && binding->policy &&
-               !RefreshOne(state, enemy, *binding->policy, reason)) {
+               !RefreshOne(state, enemy, *binding->policy, reason,
+                           reason == DecisionReason::BoardChanged && enemy.monsterActionRound != state.stamp.round &&
+                           EnemyReactions::ReplansOnBoardChange(enemy.monster))) {
       return false;
     }
   }
   return true;
+}
+
+bool EnemyPlanning::RefreshMonster(BattleState& state, EnemyState& enemy) {
+  if (!enemy.monsterPolicy || !enemy.isAlive() || !enemy.intent || enemy.monsterActionRound == state.stamp.round ||
+      (state.phase != BattlePhase::PlayerAction && state.phase != BattlePhase::EndTurnSettlement &&
+       state.phase != BattlePhase::EnemyAction))
+    return true;
+  return RefreshOne(state, enemy, *enemy.monsterPolicy, DecisionReason::BoardChanged, true);
 }
 
 bool EnemyPlanning::RefreshBoss(BattleState& state, EnemyState& enemy) {
@@ -581,6 +630,23 @@ ExecuteEnemyPlanAction::ExecuteEnemyPlanAction(
     EntityId enemy, std::shared_ptr<const TurnConfig> config)
     : enemy_(enemy), config_(std::move(config)) {}
 
+namespace {
+class FinishMonsterMove final : public GameAction {
+ public:
+  FinishMonsterMove(EntityId entity, std::uint32_t move) : entity_(entity), move_(move) {}
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    auto& state = context.state();
+    auto* enemy = state.findEnemy(entity_);
+    if (!enemy || !EnemyReactions::AfterMove(state, *enemy, move_))
+      return ActionFault{ActionFaultCode::StateInvariant};
+    return StepCompleted{};
+  }
+ private:
+  EntityId entity_;
+  std::uint32_t move_;
+};
+}
+
 StepResult ExecuteEnemyPlanAction::advance(ActionContext& context,
                                            const ResumeInput&) {
   auto& state = context.state();
@@ -599,17 +665,35 @@ StepResult ExecuteEnemyPlanAction::advance(ActionContext& context,
   }
   const auto* binding = FindConfig(*config_, enemy_);
   if (!binding || !binding->policy ||
-      !RefreshOne(state, *enemy, *binding->policy, DecisionReason::BeforeAction)) {
+      !RefreshOne(state, *enemy, *binding->policy, DecisionReason::BeforeAction,
+                  EnemyReactions::ReplansOnBoardChange(enemy->monster))) {
     return ActionFault{ActionFaultCode::InvalidEffect};
   }
   std::vector<std::unique_ptr<GameAction>> actions;
   AppendEffects(*enemy, actions);
+  const auto& aid = enemy->plannedMove->aid;
+  if (aid.target != EnemySupport::None) {
+    for (std::size_t slot = 0; slot < state.enemies.size(); ++slot) {
+      const auto& other = state.enemies[slot];
+      if (!other.isAlive() || other.entity == enemy->entity ||
+          (aid.target == EnemySupport::First && slot != 0) ||
+          (aid.target == EnemySupport::Second && slot != 1)) continue;
+      if (aid.block) actions.push_back(std::make_unique<GainBlockAction>(other.entity, aid.block));
+      if (aid.strength) actions.push_back(std::make_unique<ApplyStatusAction>(enemy->entity, other.entity,
+                                                                               kStrengthStatus, aid.strength));
+    }
+  }
+  if (enemy->monster != MonsterMechanic::None && !EnemyReactions::BeforeMove(state, *enemy, *enemy->plannedMove))
+    return ActionFault{ActionFaultCode::StateInvariant};
   BossMechanics::BeforeMove(context, *enemy);
   // 强制开场行动由 B 在 phaseOpeningPending=true 时返回；实际执行才消费。
   enemy->phaseOpeningPending = false;
   enemy->lastExecutedMove = enemy->plannedMove->moveId;
   enemy->attackHpLostThisMove = false;
   for (auto& action : actions) context.scheduleFollowUp(std::move(action));
+  if (enemy->monster != MonsterMechanic::None) {
+    context.scheduleFollowUp(std::make_unique<FinishMonsterMove>(enemy_, enemy->lastExecutedMove));
+  }
   return StepCompleted{};
 }
 }  // namespace cts::battle
