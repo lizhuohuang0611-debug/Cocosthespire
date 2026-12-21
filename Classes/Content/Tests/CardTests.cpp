@@ -17,7 +17,10 @@
 #include "Battle/Systems/PlayCardSystem.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Battle/Systems/TurnManager.h"
+#include "Content/BattleContent.h"
 #include "Content/CardCatalog.h"
+#include "Content/Monsters.h"
+#include "Core/Contracts/BattleSystem.h"
 #include "Core/Contracts/StatusIds.h"
 #include "Model/BattleState.h"
 
@@ -1351,11 +1354,35 @@ void CheckRonin(bool up) {
   surprise.ExpectDamage(up ? 20 : 16);
   surprise.Check(surprise.Actor().piles.hand.size() == (up ? 3u : 2u), "抽牌张数错误");
 }
+// 同一怪物定义在一场出现三次。群体牌必须按实体逐一命中，不能按定义去重或重复结算胜利。
+void CheckBatSweep() {
+  const auto lineup = ResolveEncounter({EncounterPool::Weak, 1, 4}, 1).value();
+  Require(lineup.size() == 3 && lineup[0] == lineup[1] && lineup[1] == lineup[2], "蝙蝠群阵容错误");
+  for (const bool upgraded : {false, true}) {
+    BattleSystem core(BattleContent());
+    const DeckEntry sweep{CardId(Ironclad, 103), upgraded};
+    const auto start = core.start({BattleId{71}, 236, {{kA, kIroncladCharacter, 80, 80, {sweep}, {}}}, lineup});
+    Require(start.update.frame && !start.update.stopped, "蝙蝠群开场失败");
+    const auto& s = start.update.frame->snapshot;
+    const CommandEnvelope command{s.stamp, kA, CommandId{1}, 1, PlayCardCommand{s.players.front().hand.at(0).id, {}}};
+    const auto update = core.submit(kA, command);
+    Require(update.frame && !update.stopped && !core.submit(kA, command).frame, "群体攻击未结算或被重发");
+    const auto& after = update.frame->snapshot;
+    std::set<EntityId> targets;
+    for (const auto& enemy : after.enemies) {
+      Require(targets.insert(enemy.combatant.id).second && enemy.combatant.hp == (upgraded ? 0 : 2),
+              "突破没有逐个命中三只独立蝙蝠");
+    }
+    Require(targets.size() == 3 && after.players.front().combatant.hp == 79 &&
+            (upgraded ? after.outcome == BattleOutcome::Victory : !after.outcome), "突破付血或终局错误");
+  }
+}
 }  // namespace
 
 int main() {
   try {
     CheckCatalog();
+    CheckBatSweep();
     CheckMissingUpgrade();
     CheckMerchantCards();
     Fight(Card(CardPool::Special, "金币"), false).Play({}, 0, true, 2);

@@ -399,9 +399,9 @@ void CheckShortfall() {
   Check(run.game.players()[1].permanentDeck.size() == 12, "跳过奖励改变了猎手牌组");
 }
 
-EventRun ChosenEvent(EventId id, const std::vector<EventPlayer>& players) {
+EventRun ChosenEvent(EventId id, const std::vector<EventPlayer>& players, int stage = 1) {
   StageMap map;
-  map.stage = 1;
+  map.stage = stage;
   for (int floor = 1; floor <= 6; ++floor) {
     map.nodes.push_back({1, floor, floor == 6 ? RoomType::Event : RoomType::Shop,
                          {static_cast<MapNodeId>(floor)}});
@@ -417,6 +417,74 @@ EventRun ChosenEvent(EventId id, const std::vector<EventPlayer>& players) {
     return events;
   }
   throw std::runtime_error("未找到事件测试种子");
+}
+
+void CheckSpecifiedRetry(Run& run, EventRun& events, EncounterGroup group, BattleId canceled, BattleId retry) {
+  const auto seats = run.game.players();
+  const auto expected = ResolveEncounter(group, seats.size());
+  std::optional<BattleSetup> started;
+  const auto start = [&](BattleId id) {
+    const auto result = run.content.StartEvent(events, id, 7, &started);
+    Check(result.update.frame && !result.error && !result.update.stopped && started &&
+          started->battle == id && started->seed == 7 && started->players.size() == seats.size() &&
+          expected && !expected->empty() && started->encounter == *expected,
+          "指定战斗开场配置与对应人数的有序阵容不符");
+    const auto& s = result.update.frame->snapshot;
+    Check(s.stamp.battle == id && s.stamp.round == 1 && s.enemies.size() == expected->size() &&
+          events.Current()->battle == id && events.Rooms().NormalBattles() == 0 &&
+          events.Rooms().Visited(5)->outcome == QuestionOutcome::SpecifiedBattle &&
+          !events.Rooms().Visited(5)->encounter, "指定战斗首帧或问号记录错误");
+    for (std::size_t i = 0; i < expected->size(); ++i) {
+      const auto* enemy = BattleContent().findEnemy(expected->at(i));
+      Check(enemy && s.enemies[i].combatant.hp == enemy->maxHp && s.enemies[i].intent,
+            "指定战斗敌人顺序、首轮生命或意图错误");
+    }
+    for (std::size_t i = 0; i < seats.size(); ++i) {
+      const auto& p = started->players[i];
+      Check(p.player == seats[i].player && p.character == seats[i].character && p.hp == seats[i].hp &&
+            p.relics == seats[i].relics && s.players.at(i).combatant.hp == p.hp,
+            "指定战斗丢失席位、生命或战斗遗物");
+    }
+  };
+  start(canceled);
+  Check(run.content.CancelEvent(events, canceled) && events.Current()->phase == EventPhase::Chosen &&
+        !run.content.StartEvent(events, canceled, 7, &started).update.frame && !started && !events.Current()->battle,
+        "指定战取消后复用旧场次或失败仍输出旧配置");
+  start(retry);
+}
+
+void CheckSpecifiedBattles() {
+  constexpr EventId local[] = {EventId::Y02, EventId::Z02, EventId::D02};
+  for (bool duo : {false, true}) {
+    std::vector<PlayerSetup> seats{Warrior()};
+    if (duo) seats.push_back(Hunter());
+    std::vector<EventPlayer> players;
+    for (auto& seat : seats) {
+      // 固定攻击牌，三图都经真实首胜进入加赛选择，不依赖初始牌组的抽牌顺序。
+      seat.permanentDeck.assign(10, DeckEntry{CardId(CardPool::Colorless, 53), true});
+      players.push_back({seat.player, seat.hp, seat.maxHp, 99, FindCharacterInfo(seat.character)->pool,
+                         seat.permanentDeck});
+      players.back().hasUncommonRelic = true;
+    }
+    for (int stage = 1; stage <= 3; ++stage) {
+      // 专属遗物战只在目录模式验证阵容；正式冒险仍须通过实装门禁。
+      Run challenge(seats);
+      auto event = ChosenEvent(local[stage - 1], players, stage);
+      CheckSpecifiedRetry(challenge, event, {EncounterPool::Weak, stage, 3}, kBattle, kNext);
+
+      Run arena(seats);
+      auto match = ChosenEvent(EventId::T23, players, stage);
+      CheckSpecifiedRetry(arena, match, {EncounterPool::Weak, stage, 1}, kBattle, kNext);
+      const auto end = arena.PlayToEnd(true);
+      Check(end.outcome == BattleOutcome::Victory && arena.content.Finish() && arena.content.CloseEvent(match) &&
+            match.Current()->phase == EventPhase::Rematch, "擂台首胜未进入加赛选择");
+      auto survivors = players;
+      for (std::size_t i = 0; i < survivors.size(); ++i) survivors[i].hp = end.players[i].combatant.hp;
+      for (const auto& p : survivors) Check(match.Choose(p.player, 1, survivors), "无法共同选择加赛");
+      CheckSpecifiedRetry(arena, match, {EncounterPool::Strong, stage, stage == 2 ? 4 : 1},
+                          BattleId{3}, BattleId{4});
+    }
+  }
 }
 
 void CheckEventBattles() {
@@ -449,10 +517,14 @@ void CheckEventBattles() {
         events.Current()->phase == EventPhase::Rematch && !events.Settle({player}), "擂台首胜提前发奖");
   player.hp = arena.game.players().front().hp;
   Check(events.Choose(kFirst, 1, {player}), "无法选择加赛");
-  const auto second = arena.content.StartEvent(events, kNext, 7);
-  Check(second.update.frame && second.update.frame->snapshot.players[0].combatant.hp == player.hp &&
-        second.update.frame->snapshot.enemies.size() == 2 && events.Rooms().NormalBattles() == 0,
-        "指定加赛重置生命或消耗普通战斗保护");
+  std::optional<BattleSetup> started;
+  const auto second = arena.content.StartEvent(events, kNext, 7, &started);
+  const auto overseer = ResolveEncounter({EncounterPool::Strong, 1, 1}, 1);
+  Check(second.update.frame && started && overseer && started->encounter == *overseer &&
+        second.update.frame->snapshot.players[0].combatant.hp == player.hp &&
+        second.update.frame->snapshot.enemies.size() == 1 &&
+        second.update.frame->snapshot.enemies[0].combatant.hp == 56 && events.Rooms().NormalBattles() == 0,
+        "加赛应为单个 56 生命的 S01 重锤监工，不重置生命或消耗普通战斗保护");
   arena.sequences.clear();
   Check(arena.PlayToEnd(true).outcome == BattleOutcome::Victory && arena.content.Finish() &&
         arena.content.CloseEvent(events), "加赛胜利结算失败");
@@ -480,10 +552,14 @@ void CheckFailurePaths() {
   // 先占用一个场次 ID，让核心拒绝已在 GameState 中登记的入场，验证自动解锁。
   Run retry({Warrior()});
   const auto boss = StageBosses().front().solo.id;
-  Check(retry.core.start({kBattle, 42, {Warrior()}, {boss}}).update.frame.has_value(), "准备场次失败");
+  std::optional<BattleSetup> started = BattleSetup{kBattle, 42, {Warrior()}, {boss}};
+  Check(retry.core.start(*started).update.frame.has_value(), "准备场次失败");
   retry.core.abort(kBattle, BattleStopReason::RoomAborted);
-  Check(retry.content.Start(kBattle, 42, kOpening).error.has_value(), "不允许复用战斗 ID");
-  retry.Start(kOpening, kNext);
+  Check(retry.content.Start(kBattle, 42, kOpening, &started).error && !started,
+        "核心拒绝旧场次时不应输出新配置或保留旧配置");
+  Check(retry.content.Start(kNext, 42, kOpening, &started).update.frame && started &&
+        started->battle == kNext && started->encounter == ResolveEncounter(kOpening, 1).value(),
+        "核心拒绝后无法取得新场次的实际配置");
 
   // 可信永久牌组已满：核心拒绝追加后原候选保持可见，允许改为跳过。
   auto full = Warrior();
@@ -551,6 +627,7 @@ int main() {
     CheckSeatRewards();
     CheckShortfall();
     CheckEventBattles();
+    CheckSpecifiedBattles();
     CheckFailurePaths();
     std::cout << "[PASS] P5B 正式建角、单/双人各 39 组遭遇、选牌恢复、终局和跨战斗奖励\n";
     return 0;

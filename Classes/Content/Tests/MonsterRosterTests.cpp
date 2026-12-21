@@ -1,0 +1,289 @@
+#include <algorithm>
+#include <cstdint>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <variant>
+#include <vector>
+
+#include "Content/BattleContent.h"
+#include "Content/Monsters.h"
+#include "Core/Contracts/BattleSystem.h"
+#include "Core/Contracts/StatusIds.h"
+
+namespace {
+using namespace cts::battle;
+using namespace cts::content;
+using Statuses = std::map<StatusTypeId, int>;
+using Hits = std::vector<std::tuple<EntityId, EntityId, int>>;  // 行动者、目标、单段伤害
+
+struct FirstMove {
+  std::string_view name;
+  std::vector<int> hits{};
+  int block = 0;
+  Statuses debuffs{};
+  int strength = 0;
+};
+
+struct Initial {
+  int hp;
+  int block = 0;
+  int artifact = 0;
+  bool barricade = false;
+  bool asleep = false;
+  int metallicize = 0;
+  int regeneration = 0;
+
+  int MaxHp(std::size_t seats) const { return seats == 1 ? hp : (18 * hp + 9) / 10; }
+};
+
+struct Member {
+  std::string_view name;
+  Initial initial;
+  std::vector<FirstMove> openers;
+};
+
+struct Group {
+  std::string_view tag;
+  std::string_view name;
+  std::vector<Member> lineup;
+};
+
+// 按《普通怪物与精英设计》逐站位列出，重复定义也不合并。首招只列可执行的自身和对玩家效果。
+const Group kGroups[] = {
+    {"W01", "矿道猎犬", {{"矿道猎犬", {38}, {{"撕咬", {6}}}}}},
+    {"W02", "废弃凿岩机", {{"废弃凿岩机", {15, 20, 1, true}, {{"蓄力", {}, 10, {}, 3}}}}},
+    {"W03", "锹甲虫＋酸囊虫", {
+        {"锹甲虫", {25}, {{"钳击", {6}}}},
+        {"酸囊虫", {15, 5}, {{"酸液", {}, 0, {{kFrailStatus, 1}, {kWeakStatus, 1}}}}}}},
+    {"W04", "洞穴蝙蝠×3", {
+        {"洞穴蝙蝠", {11}, {{"撕咬", {1, 1, 1}}}},
+        {"洞穴蝙蝠", {11}, {{"俯冲", {5}}}},
+        {"洞穴蝙蝠", {11}, {{"飞离", {}, 6, {}, 1}}}}},
+    {"S01", "重锤监工", {{"重锤监工", {56}, {{"试探一击", {7}, 0, {{kVulnerableStatus, 1}}}}}}},
+    {"S02", "熔渣蜥蜴", {{"熔渣蜥蜴", {52, 5}, {{"火星", {10}}}}}},
+    {"S03", "风镐工＋供气工", {
+        {"风镐工", {32, 4}, {{"连续冲击", {3, 3, 3}}}},
+        {"供气工", {22}, {{"增压", {}, 10}}}}},
+    {"S04", "爆破工＋炸药桶×2", {
+        {"爆破工", {40}, {{"投掷碎石", {7}}}},
+        {"炸药桶", {12}, {{"倒计时"}}},
+        {"炸药桶", {12}, {{"倒计时"}}}}},
+    {"E01", "盲眼矿兽", {{"盲眼矿兽", {78}, {{"试探", {9}}}}}},
+    {"E02", "矿工食尸鬼×3", {
+        {"持镐食尸鬼", {28}, {{"挥镐", {9}}}},
+        {"背筐食尸鬼", {24, 8}, {{"掩护", {}, 6}}},
+        {"提灯食尸鬼", {20}, {{"扬尘", {}, 0, {{kWeakStatus, 1}, {kVulnerableStatus, 1}}}}}}},
+    {"E03", "晶背兽", {{"晶背兽", {82, 0, 1}, {{"蓄能", {10}}}}}},
+
+    {"W05", "铁甲河蟹", {{"铁甲河蟹", {65, 12}, {{"横钳", {12}, 10}}}}},
+    {"W06", "镜池水妖", {{"镜池水妖", {50}, {{"模仿", {10}}}}}},
+    {"W07", "石像鬼＋守钟人", {
+        {"石像鬼", {26, 8, 0, false, true, 8}, {{"沉睡", {}, 8}}},
+        {"守钟人", {32}, {{"敲击", {9}}}}}},
+    {"W08", "窃金鼠＋护巢鼠×2", {
+        {"窃金鼠", {22}, {{"撕咬", {6}}}},
+        {"护巢鼠", {16}, {{"啃咬", {5}}}},
+        {"护巢鼠", {16}, {{"掩护"}}}}},
+    {"S05", "闸门守卫", {{"闸门守卫", {78, 0, 1}, {{"举盾推进", {13}, 16}}}}},
+    {"S06", "巨型水蛭", {{"巨型水蛭", {68}, {{"毒液", {11}, 0, {{kPoisonStatus, 3}}}}}}},
+    {"S07", "镜廊剑士＋镜中倒影", {
+        {"镜廊剑士", {46}, {{"横斩", {12}}, {"二连斩", {5, 5}}, {"剑阵", {}, 8, {}, 1}}},
+        {"镜中倒影", {30}, {{"显形", {}, 8}}}}},
+    {"S08", "古城行刑官", {{"古城行刑官", {80, 0, 1}, {{"连斩", {6, 6}}}}}},
+    {"E04", "钟楼守卫", {{"钟楼守卫", {147, 0, 1}, {{"铜锤", {16}}}}}},
+    {"E05", "银镜骑士", {{"银镜骑士", {300, 10}, {{"剑盾齐击", {15}, 8}}}}},
+    {"E06", "瘟疫医生＋试药鼠×2", {
+        {"瘟疫医生", {84, 0, 1}, {{"飞针", {8}}}},
+        {"试药鼠", {27}, {{"啃咬", {5}}}},
+        {"试药鼠", {27}, {{"疯狂撕咬", {3, 3}}}}}},
+
+    {"W09", "城墙弩炮", {{"城墙弩炮", {76, 8, 1}, {{"校射", {14}}}}}},
+    {"W10", "断角斗士", {{"断角斗士", {82}, {{"肩撞", {12}, 6}}}}},
+    {"W11", "网斗士＋重装角斗士", {
+        {"网斗士", {28}, {{"撒网", {4}, 0, {{kFrailStatus, 1}}}}},
+        {"重装角斗士", {48, 8}, {{"盾牌撞击", {10}, 8}}}}},
+    {"W12", "金冠使者＋仪仗卫兵×2", {
+        {"金冠使者", {34, 10, 0, false, false, 0, 10}, {{"训令", {}, 0, {{kWeakStatus, 1}}}}},
+        {"仪仗卫兵", {22}, {{"列盾", {}, 0, {{kWeakStatus, 1}}}}},
+        {"仪仗卫兵", {22}, {{"刺击", {7}}}}}},
+    {"S09", "赤拳斗士", {{"赤拳斗士", {96, 0, 1}, {{"架势", {16}, 10}}}}},
+    {"S10", "神殿裁判官", {{"神殿裁判官", {90, 12, 1}, {{"宣告", {15}, 0, {{kFrailStatus, 1}}}}}}},
+    {"S11", "驯兽师＋战狮", {
+        {"驯兽师", {36}, {{"鞭打", {7}, 0, {{kWeakStatus, 1}}}}},
+        {"战狮", {58}, {{"扑击", {10}}}}}},
+    {"S12", "殿前死士×3", {
+        {"殿前死士", {30}, {{"突刺", {6}}}},
+        {"殿前死士", {30}, {{"突刺", {6}}}},
+        {"殿前死士", {30}, {{"突刺", {6}}}}}},
+    {"E07", "竞技场冠军", {{"竞技场冠军", {120, 0, 1}, {{"盾拳", {18}, 10}}}}},
+    {"E08", "神殿双狮", {
+        {"神殿战狮", {54, 0, 1}, {{"猛扑", {14}}}},
+        {"神殿战狮", {54, 0, 1}, {{"蹲守", {7}, 8}}}}},
+    {"E09", "戒律祭司", {{"戒律祭司", {116, 12, 2}, {{"禁武", {14}}}}}},
+};
+static_assert(std::size(kGroups) == 33);
+
+void Check(bool ok, const std::string& message) {
+  if (!ok) throw std::runtime_error(message);
+}
+
+std::string Position(const Group& group, std::size_t i) {
+  return std::string(group.tag) + " 第" + std::to_string(i + 1) + "位 " +
+         std::string(group.lineup[i].name) + "：";
+}
+
+void CheckRegistration(const MonsterInfo& monster, const Initial& expected, const std::string& where) {
+  Check(monster.solo.maxHp == expected.MaxHp(1) && monster.duo.maxHp == expected.MaxHp(2),
+        where + "单人或双人最大生命错误");
+  const auto& actual = monster.opening;
+  Check(actual.block == expected.block && actual.artifact == expected.artifact &&
+        actual.barricade == expected.barricade && actual.asleep == expected.asleep &&
+        actual.metallicize == expected.metallicize && actual.regeneration == expected.regeneration,
+        where + "初始格挡或状态登记错误");
+}
+
+void CheckIntent(const Member& member, const MonsterInfo& monster, const EnemyView& enemy,
+                 EntityId target, Hits& expectedHits, const std::string& where) {
+  Check(enemy.intent.has_value(), where + "缺少首招预告");
+  const auto& intent = *enemy.intent;
+  const auto* move = monster.FindMove(intent.moveId);
+  Check(move != nullptr, where + "预告的招式未登记");
+  const auto first = std::find_if(member.openers.begin(), member.openers.end(),
+      [&](const FirstMove& candidate) { return candidate.name == move->name; });
+  Check(first != member.openers.end(), where + "首招错误，实际为" + std::string(move->name));
+
+  std::vector<int> hits;
+  int block = 0;
+  Statuses statuses;
+  for (const auto& preview : intent.previews) {
+    switch (preview.kind) {
+      case IntentKind::Attack:
+        Check(preview.repetitions == 1, where + "连击必须逐段预告");
+        hits.push_back(preview.amount);
+        break;
+      case IntentKind::Block:
+        block += preview.amount;
+        break;
+      case IntentKind::Status:
+        Check(preview.status.has_value(), where + "预告缺少状态类型");
+        statuses[*preview.status] += preview.amount;
+        break;
+      case IntentKind::Special: break;  // 友方支援等特殊效果不视为自身格挡或玩家减益。
+    }
+  }
+  Check(hits == first->hits, where + "首招基础伤害或段数错误");
+  const bool single = !first->hits.empty() || !first->debuffs.empty();
+  // 倒计时和护巢鼠的掩护没有对玩家或自身的基础效果，不约束特殊效果的接入形式。
+  if (!single && !first->block && !first->strength) return;
+  Check(block == first->block, where + "首招自身格挡错误");
+  auto expectedStatuses = first->debuffs;
+  if (first->strength) expectedStatuses[kStrengthStatus] = first->strength;
+  Check(statuses == expectedStatuses, where + "首招状态类型或层数错误");
+  Check(single ? intent.targets == std::vector<EntityId>{target} : intent.targets.empty(),
+        where + "首招目标不符");
+  for (int amount : first->hits) expectedHits.emplace_back(enemy.combatant.id, target, amount);
+}
+
+void CheckBattle(const Group& group, const MonsterEncounter& encounter, std::size_t seats) {
+  const auto label = std::string(group.tag) + (seats == 1 ? " 单人：" : " 双人：");
+  const auto lineup = ResolveEncounter(encounter.key, seats);
+  Check(lineup && lineup->size() == group.lineup.size(), label + "阵容解析数量错误");
+  std::vector<PlayerSetup> players{{PlayerId{7}, kIroncladCharacter, 2000, 2000, {}, {}}};
+  if (seats == 2) players.push_back({PlayerId{2}, kIroncladCharacter, 2000, 2000, {}, {}});
+  BattleSystem core{BattleContent()};
+  const auto start = core.start({BattleId{1}, 42, players, *lineup});
+  Check(!start.error && !start.update.stopped && start.update.frame, label + "开战失败");
+  const auto& opening = start.update.frame->snapshot;
+  Check(opening.stamp.round == 1 && opening.players.size() == seats &&
+        opening.enemies.size() == group.lineup.size(), label + "首帧人数或敌人数错误");
+  std::set<EntityId> entities;
+  for (std::size_t i = 0; i < seats; ++i) {
+    const auto& player = opening.players[i];
+    Check(player.player == players[i].player && entities.insert(player.combatant.id).second,
+          label + "开战席位顺序或实体错误");
+  }
+  Hits expectedHits;
+  for (std::size_t i = 0; i < group.lineup.size(); ++i) {
+    const auto where = Position(group, i) + (seats == 1 ? "单人" : "双人");
+    const auto* monster = MonsterForDefinition((*lineup)[i]);
+    Check(monster && monster->code == encounter.lineup[i] &&
+          (*lineup)[i] == (seats == 1 ? monster->solo.id : monster->duo.id), where + "解析顺序或定义错误");
+    const auto& enemy = opening.enemies[i];
+    const auto& member = group.lineup[i];
+    const auto hp = member.initial.MaxHp(seats);
+    Check(entities.insert(enemy.combatant.id).second, where + "实体编号重复");
+    Check(enemy.combatant.hp == hp && enemy.combatant.maxHp == hp, where + "未按人数满血开战");
+    CheckIntent(member, *monster, enemy, opening.players[i % seats].combatant.id, expectedHits, where);
+  }
+
+  // 不出牌。逐段核对攻击来源、顺序和落点，排除下一轮开始时的中毒等非攻击失血。
+  Hits actualHits;
+  for (const auto& player : players) {
+    const auto update = core.submit(player.player,
+        {core.snapshot().stamp, player.player, CommandId{1}, 1, EndTurnCommand{}});
+    Check(!update.stopped && update.frame && update.results.size() == 1 &&
+          update.results.front().state == CommandState::Resolved, label + "结束回合失败");
+    for (const auto& event : update.frame->events) {
+      const auto* hit = std::get_if<DamageAppliedEvent>(&event.data);
+      if (!hit || hit->kind != DamageKind::Attack) continue;
+      Check(hit->source.has_value(), label + "攻击缺少来源实体");
+      actualHits.emplace_back(*hit->source, hit->target, hit->hpLost);
+    }
+  }
+  const auto next = core.snapshot();
+  Check(next.stamp.round == 2 && next.phase == BattlePhase::PlayerAction && !next.outcome,
+        label + "首轮未正常执行完毕");
+  Check(actualHits == expectedHits, label + "首轮实际攻击顺序、来源、目标或逐段伤害错误");
+}
+
+void CheckRoster() {
+  const auto& encounters = MonsterEncounters();
+  Check(encounters.size() == std::size(kGroups), "遭遇总数应为 33 组");
+  std::map<std::string_view, std::uint32_t> codes;
+  std::size_t index = 0;
+  for (int stage = 1; stage <= 3; ++stage) {
+    for (auto pool : {EncounterPool::Weak, EncounterPool::Strong, EncounterPool::Elite}) {
+      const int count = pool == EncounterPool::Elite ? 3 : 4;
+      for (int number = 1; number <= count; ++number, ++index) {
+        const auto& group = kGroups[index];
+        const auto label = std::string(group.tag) + "：";
+        const auto* encounter = FindMonsterEncounter({pool, stage, number});
+        Check(encounter == &encounters[index] && encounter->key.stage == stage &&
+              encounter->key.pool == pool && encounter->key.group == number && encounter->tag == group.tag,
+              label + "阶段、遭遇池、组号、标签或目录顺序错误");
+        Check(encounter->name == group.name && encounter->lineup.size() == group.lineup.size(),
+              label + "组名或出场数量错误");
+        for (std::size_t i = 0; i < group.lineup.size(); ++i) {
+          const auto& member = group.lineup[i];
+          const auto where = Position(group, i);
+          const auto code = encounter->lineup[i];
+          const auto* monster = FindMonster(code);
+          Check(monster && monster->code == code && monster->name == member.name, where + "名称或顺序错误");
+          Check(codes.emplace(member.name, code).first->second == code, where + "同名实体未共用定义");
+          CheckRegistration(*monster, member.initial, where);
+        }
+        CheckBattle(group, *encounter, 1);
+        CheckBattle(group, *encounter, 2);
+      }
+    }
+  }
+  Check(codes.size() == Monsters().size(), "存在未编入阵容或重复登记的怪物");
+}
+}  // namespace
+
+int main() {
+  try {
+    CheckRoster();
+    std::cout << "[PASS] 33 组怪物的有序阵容、初始登记及单双人首轮实战\n";
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "[FAIL] " << error.what() << '\n';
+    return 1;
+  }
+}
