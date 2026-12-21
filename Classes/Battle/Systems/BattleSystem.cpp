@@ -76,6 +76,10 @@ bool SameCommand(const BattleCommand& a, const BattleCommand& b) {
     const auto& y = std::get<ChooseCardsCommand>(b);
     return x->request == y.request && x->cards == y.cards;
   }
+  if (const auto* x = std::get_if<UsePotionCommand>(&a)) {
+    const auto& y = std::get<UsePotionCommand>(b);
+    return x->potion == y.potion && x->targets == y.targets;
+  }
   return true;
 }
 
@@ -676,6 +680,11 @@ BattleUpdate BattleSystem::submit(PlayerId authenticatedPlayer,
       }
     } else if (const auto* play = std::get_if<PlayCardCommand>(&envelope.command)) {
       dispatched = MapPlay(s.turns.TryPlay(authenticatedPlayer, play->card, play->targets));
+    } else if (const auto* potion = std::get_if<UsePotionCommand>(&envelope.command)) {
+      const auto* definition = content_.findPotion(potion->potion);
+      dispatched = definition ? MapPlay(s.turns.UsePotion(authenticatedPlayer, *definition,
+                                                          potion->targets))
+                              : Reject(CommandError::InvalidChoice);
     } else if (std::holds_alternative<EndTurnCommand>(envelope.command)) {
       dispatched = MapTurn(s.turns.EndTurn(authenticatedPlayer));
     } else {

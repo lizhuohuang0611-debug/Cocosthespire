@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -17,6 +18,8 @@
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/EffectResolver.h"
+#include "Battle/Systems/PotionSystem.h"
+#include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
 #include "Battle/Systems/RuntimeEffectSystem.h"
 
@@ -205,7 +208,27 @@ PlayCardResult PlayCardSystem::TryPlay(
         form.playTargets.domain != TargetDomain::LivingEnemies) return PlayCardResult::InvalidContent;
   }
   // 在扣费前构造完整效果列表，避免后一个非法效果导致半张牌生效。
-  auto resolution = RuntimeEffectSystem::Resolve(form.effects, player->entity, targets, registry,
+  // 士兵炖汤：名称含「打击」的牌获得重放，实际多执行对应次数，仍只支付一次费用。
+  int replays = 0;
+  if (definition.displayName.find("打击") != std::string::npos) {
+    const auto layers = StatusSystem::Stacks(state, player->entity, kReplayStrikeStatus);
+    if (!layers) {
+      executor.stopForFault(ActionFaultCode::StateInvariant);
+      return PlayCardResult::InternalFault;
+    }
+    replays = std::max(0, *layers);
+    if (replays > 16) return PlayCardResult::InvalidContent;
+  }
+  std::vector<EffectSpec> resolved_effects;
+  if (replays == 0) {
+    resolved_effects = form.effects;
+  } else {
+    resolved_effects.reserve(form.effects.size() * static_cast<std::size_t>(replays + 1));
+    for (int i = 0; i <= replays; ++i) {
+      resolved_effects.insert(resolved_effects.end(), form.effects.begin(), form.effects.end());
+    }
+  }
+  auto resolution = RuntimeEffectSystem::Resolve(resolved_effects, player->entity, targets, registry,
                                                  std::nullopt, true);
   auto* effects = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
       &resolution);
@@ -272,10 +295,13 @@ PlayCardResult PlayCardSystem::Finish(ActionExecutor& executor) {
 PlayResumeResult PlayCardSystem::Resume(
     ActionExecutor& executor, BattleId battle, ChoiceRequestId request,
     PlayerId owner, const std::vector<ChoiceOption>& values) {
-  if (!executor.play_) return {ChoiceReplyResult::NoPending, std::nullopt};
+  if (!executor.play_ && !executor.potion_) {
+    return {ChoiceReplyResult::NoPending, std::nullopt};
+  }
   const auto reply = executor.submitChoice(battle, request, owner, values);
   if (reply != ChoiceReplyResult::Accepted) return {reply, std::nullopt};
-  return {reply, Finish(executor)};
+  if (executor.play_) return {reply, Finish(executor)};
+  return {reply, PotionSystem::Finish(executor)};
 }
 
 }  // namespace cts::battle

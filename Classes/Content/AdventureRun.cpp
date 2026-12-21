@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <variant>
 
 #include "Content/Events/EventBenefits.h"
 
@@ -245,7 +246,46 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
 }
 
 BattleUpdate AdventureRun::Submit(PlayerId player, const CommandEnvelope& command) {
-  return core_.submit(player, command);
+  const auto* use = std::get_if<UsePotionCommand>(&command.command);
+  if (!use || !session_) return core_.submit(player, command);
+
+  auto asset = resources_.assets_.find(player);
+  if (asset == resources_.assets_.end()) return core_.submit(player, command);
+  auto& inventory = asset->second.potions;
+  const auto wanted = static_cast<std::uint32_t>(use->potion);
+  std::optional<std::size_t> slot;
+  for (std::size_t i = 0; i < inventory.held().size(); ++i) {
+    if (static_cast<std::uint32_t>(inventory.held()[i]) == wanted) {
+      slot = i;
+      break;
+    }
+  }
+  // 未持有或不是战斗内可用的药水：直接拒绝，不能让核心凭空结算效果。
+  if (!slot || FindPotionBattleDefinition(use->potion) == nullptr) {
+    BattleUpdate rejected;
+    CommandResult result{{command.observed.battle, player, command.id},
+                         CommandState::Rejected, CommandError::InvalidChoice, std::nullopt,
+                         0, 0, std::nullopt};
+    rejected.results.push_back(result);
+    return rejected;
+  }
+
+  auto update = core_.submit(player, command);
+  bool accepted = false;
+  for (const auto& result : update.results) {
+    if (result.key.battle == command.observed.battle && result.key.player == player &&
+        result.key.id == command.id &&
+        (result.state == CommandState::Resolved ||
+         result.state == CommandState::WaitingForInput)) {
+      accepted = true;
+      break;
+    }
+  }
+  const auto key = std::make_tuple(command.observed.battle, player, command.id);
+  if (accepted && consumed_potion_commands_.insert(key).second) {
+    inventory.Consume(*slot);
+  }
+  return update;
 }
 
 /***************************************************************************

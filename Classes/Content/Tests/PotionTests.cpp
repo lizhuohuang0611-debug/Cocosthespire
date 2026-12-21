@@ -84,11 +84,15 @@ void Rewards() {
   Check(bag.Take(1) == Result::Replaced && !bag.pending() &&
         bag.held() == std::vector<Id>{Id::BloodPotion, Id::SoldiersStew, Id::DuplicationPotion},
         "仅替换选中的栏位");
+  PotionInventory consumed(iron);
+  Check(consumed.Offer(Id::BloodPotion) && consumed.Take() == Result::Added &&
+        !consumed.Consume(1) && consumed.Consume(0) && consumed.held().empty(),
+        "战斗内消耗应只移除指定槽位");
 }
 
 void OutsideBattle() {
   PotionInventory bag(iron);
-  for (auto id : {Id::BloodPotion, Id::SpringTonic, Id::DewTonic}) {
+  for (auto id : {Id::Ashwater, Id::SpringTonic, Id::DewTonic}) {
     Check(bag.Offer(id) && bag.Take() == Result::Added, "局外用药准备失败");
   }
   Check(bag.Offer(Id::SunriseTonic), "满栏应允许待领");
@@ -105,13 +109,20 @@ void OutsideBattle() {
   hp = 10;
   bag.canGainPotion = false;
   Check(bag.UseOutsideBattle(1, hp, maxHp) && hp == 22 && maxHp == 70 &&
-        bag.held() == std::vector<Id>{Id::BloodPotion, Id::DewTonic} &&
+        bag.held() == std::vector<Id>{Id::Ashwater, Id::DewTonic} &&
         bag.pending() == Id::SunriseTonic && bag.Take() == Result::Blocked,
         "添水仅阻止获得，成功使用应只移除指定槽位并保留待领");
   bag.canGainPotion = true;
   Check(bag.Take() == Result::Added && bag.UseOutsideBattle(1, hp, maxHp) && hp == 28 &&
         bag.UseOutsideBattle(1, hp, maxHp) && hp == 48 && !bag.UseOutsideBattle(1, hp, maxHp) &&
-        bag.held() == std::vector<Id>{Id::BloodPotion}, "治疗量、腾位后领取或使用后压槽错误");
+        bag.held() == std::vector<Id>{Id::Ashwater}, "治疗量、腾位后领取或使用后压槽错误");
+
+  PotionInventory blood(iron);
+  Check(blood.Offer(Id::BloodPotion) && blood.Take() == Result::Added, "鲜血药水准备失败");
+  hp = 10;
+  maxHp = 70;
+  Check(blood.UseOutsideBattle(0, hp, maxHp) && hp == 24 && blood.held().empty(),
+        "鲜血药水局外应按最大生命 20% 恢复并消耗");
 
   PotionInventory other(ronin);
   maxHp = std::numeric_limits<int>::max();

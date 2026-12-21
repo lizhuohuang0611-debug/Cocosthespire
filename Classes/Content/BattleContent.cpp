@@ -5,6 +5,7 @@
 #include "Content/Dragon.h"
 #include "Content/Events/EventBenefits.h"
 #include "Content/Monsters.h"
+#include "Content/Potions/PotionCatalog.h"
 #include "Content/Relics/BattleRelics.h"
 #include "Content/Relics/RelicRegistry.h"
 
@@ -45,9 +46,14 @@ class Registry final : public CardRegistry {
   const IContentRule* findRule(ContentRuleId id) const override {
     static const MindsEye eye;
     if (id == kMindsEyeRule) return &eye;
+    if (const auto* rule = FindPotionRule(id)) return rule;
     if (const auto* rule = CardRegistry::findRule(id)) return rule;
     if (const auto* rule = FindRelicRule(id)) return rule;
     return FindEventBenefitRule(id);
+  }
+
+  const PotionDefinition* findPotion(PotionDefinitionId id) const override {
+    return FindPotionBattleDefinition(id);
   }
 
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {

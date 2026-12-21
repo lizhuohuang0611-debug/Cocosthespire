@@ -48,7 +48,9 @@ enum class StatusType
     kTemporaryStrength,
     kFocus,
     kRend,
-    kTemporaryDexterity
+    kTemporaryDexterity,
+    kIntangible,
+    kReplay
 };
 enum class TurnPhase
 {
@@ -162,6 +164,10 @@ inline const char* ToDisplayName(StatusType type)
             return "撕裂";
         case StatusType::kTemporaryDexterity:
             return "临时敏捷";
+        case StatusType::kIntangible:
+            return "无实体";
+        case StatusType::kReplay:
+            return "重放";
     }
     return "状态";
 }

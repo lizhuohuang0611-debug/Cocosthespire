@@ -117,6 +117,8 @@ class ActionExecutor {
  private:
   // 出牌完成所需的值数据；只有 PlayCardSystem 读写。
   friend class PlayCardSystem;
+  // 药水完成所需的值数据；只有 PotionSystem 读写。
+  friend class PotionSystem;
   /***************************************************************************
     类型名称：PlayContinuation
     功    能：保存原出牌收尾所需的值数据。
@@ -127,7 +129,11 @@ class ActionExecutor {
     CardInstanceId card;
     CardZone destination;
   };
+  struct PotionContinuation {
+    PlayerId player;
+  };
   std::optional<PlayContinuation> play_;
+  std::optional<PotionContinuation> potion_;
   // 会话跟随执行器整场存活；不在每次 begin 时重新编号。
   std::optional<ChoiceSession> choices_;
   ResumeInput resume_input_{std::monostate{}};

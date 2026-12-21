@@ -1,9 +1,34 @@
 #include "Content/Potions/PotionCatalog.h"
 
 #include <algorithm>
+#include <limits>
+
+#include "Core/Contracts/StatusIds.h"
 
 namespace cts::content {
 namespace {
+
+// 鲜血药水：按最大生命的百分比恢复，数值由内容规则在执行时读取真实最大生命。
+constexpr battle::ContentRuleId kBloodPotionHealRule{6001};
+
+class BloodPotionHealRule final : public battle::IContentRule {
+ public:
+  std::vector<battle::PrimitiveEffectSpec> evaluate(
+      const battle::EffectReadView& view,
+      const std::vector<std::int32_t>& args) const override {
+    if (args.size() != 1 || args.front() <= 0) return {};
+    for (const auto& combatant : view.combatants) {
+      if (combatant.id != view.actor) continue;
+      const std::int64_t amount =
+          static_cast<std::int64_t>(combatant.maxHp) * args.front() / 100;
+      if (amount <= 0) return {};
+      return {{battle::TargetBinding::Actor,
+               battle::HealSpec{static_cast<std::int32_t>(std::min<std::int64_t>(
+                   amount, std::numeric_limits<std::int32_t>::max()))}}};
+    }
+    return {};
+  }
+};
 
 // 未定品质可按明确名称核对发放，但不参与任何品质筛选。
 bool RegularFor(CardPool character, const PotionInfo* info) {
@@ -17,7 +42,7 @@ const std::vector<PotionInfo>& PotionCatalog() {
   using Id = PotionId;
   static const std::vector<PotionInfo> catalog{
       // 战士、猎手角色设计索引所列的六瓶，数值按各自的 Spire Codex 药水条目核对。
-      {Id::BloodPotion, "鲜血药水", CardPool::Ironclad, Rarity::Common, "恢复最大生命值的 20%。"},
+      {Id::BloodPotion, "鲜血药水", CardPool::Ironclad, Rarity::Common, "恢复最大生命值的 20%。", 0, 20},
       {Id::Ashwater, "灰水", CardPool::Ironclad, Rarity::Uncommon, "消耗任意张手牌。"},
       {Id::SoldiersStew, "士兵炖汤", CardPool::Ironclad, Rarity::Rare,
        "本场战斗中，名称含有“打击”的牌均获得 1 层重放。"},
@@ -48,6 +73,51 @@ const PotionInfo* FindPotionInfo(PotionId id) {
   for (const auto& info : PotionCatalog()) {
     if (info.id == id) return &info;
   }
+  return nullptr;
+}
+
+const battle::PotionDefinition* FindPotionBattleDefinition(battle::PotionDefinitionId id) {
+  using namespace battle;
+  static const PotionDefinition blood{
+      static_cast<PotionDefinitionId>(PotionId::BloodPotion), {},
+      {CustomEffectSpec{kBloodPotionHealRule, {20}}}};
+  static const PotionDefinition ashwater{
+      static_cast<PotionDefinitionId>(PotionId::Ashwater), {},
+      {PrimitiveEffectSpec{TargetBinding::Actor,
+           RequestChoiceSpec{TargetRule{TargetDomain::OwnHand, 0, 255}, std::nullopt}},
+       PrimitiveEffectSpec{TargetBinding::ChoiceTargets,
+           MoveChosenCardsSpec{CardZone::Exhaust}}}};
+  static const PotionDefinition stew{
+      static_cast<PotionDefinitionId>(PotionId::SoldiersStew), {},
+      {PrimitiveEffectSpec{TargetBinding::Actor,
+           ApplyStatusSpec{kReplayStrikeStatus, 1}}}};
+  static const PotionDefinition poison{
+      static_cast<PotionDefinitionId>(PotionId::PoisonPotion),
+      TargetRule{TargetDomain::LivingEnemies, 1, 1},
+      {PrimitiveEffectSpec{TargetBinding::CommandTargets,
+           ApplyStatusSpec{kPoisonStatus, 6}}}};
+  static const PotionDefinition cunning{
+      static_cast<PotionDefinitionId>(PotionId::CunningPotion), {},
+      {PrimitiveEffectSpec{TargetBinding::Actor,
+           GenerateCardsSpec{{CardGenerationEntry{CardId(CardPool::Special, 2), true}},
+                             3, CardZone::Hand}}}};
+  static const PotionDefinition ghost{
+      static_cast<PotionDefinitionId>(PotionId::GhostInAJar), {},
+      {PrimitiveEffectSpec{TargetBinding::Actor,
+           ApplyStatusSpec{kIntangibleStatus, 1}}}};
+  const auto key = static_cast<std::uint32_t>(id);
+  if (key == static_cast<std::uint32_t>(PotionId::BloodPotion)) return &blood;
+  if (key == static_cast<std::uint32_t>(PotionId::Ashwater)) return &ashwater;
+  if (key == static_cast<std::uint32_t>(PotionId::SoldiersStew)) return &stew;
+  if (key == static_cast<std::uint32_t>(PotionId::PoisonPotion)) return &poison;
+  if (key == static_cast<std::uint32_t>(PotionId::CunningPotion)) return &cunning;
+  if (key == static_cast<std::uint32_t>(PotionId::GhostInAJar)) return &ghost;
+  return nullptr;
+}
+
+const battle::IContentRule* FindPotionRule(battle::ContentRuleId id) {
+  static const BloodPotionHealRule rule;
+  if (id == kBloodPotionHealRule) return &rule;
   return nullptr;
 }
 
@@ -94,9 +164,21 @@ bool PotionInventory::Skip() {
 bool PotionInventory::UseOutsideBattle(std::size_t slot, int& hp, int& maxHp) {
   if (slot >= held_.size() || hp <= 0 || hp >= maxHp) return false;
   const auto* info = FindPotionInfo(held_[slot]);
-  if (!info || info->outsideBattleHeal <= 0) return false;
-  hp += std::min(info->outsideBattleHeal, maxHp - hp);
-  held_.erase(held_.begin() + slot);
+  if (!info) return false;
+  std::int64_t amount = info->outsideBattleHeal;
+  if (info->outsideBattleHealPercent > 0) {
+    amount = static_cast<std::int64_t>(maxHp) * info->outsideBattleHealPercent / 100;
+  }
+  if (amount <= 0) return false;
+  const auto gain = static_cast<int>(std::min<std::int64_t>(amount, maxHp - hp));
+  hp += gain;
+  held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(slot));
+  return true;
+}
+
+bool PotionInventory::Consume(std::size_t slot) {
+  if (slot >= held_.size()) return false;
+  held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(slot));
   return true;
 }
 

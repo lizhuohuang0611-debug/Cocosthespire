@@ -85,6 +85,13 @@ void CheckTransactions() {
   Check(!run.Stock(a) && run.Enter(0), "未到商店不应有库存");
   const auto stock = run.Stock(a).value();
   const auto original = run.Resources().Players()[0];
+  const auto potion_slot = std::find_if(stock.potions.begin(), stock.potions.end(),
+      [](const auto& slot) {
+        const auto* info = FindPotionInfo(slot.potion);
+        return info && (info->outsideBattleHeal > 0 || info->outsideBattleHealPercent > 0);
+      });
+  Check(potion_slot != stock.potions.end(), "商店应提供至少一瓶局外可用药水");
+  const auto potion_index = static_cast<std::size_t>(potion_slot - stock.potions.begin());
   Check(stock.cards.size() == 6 && stock.potions.size() == 3 && !run.BuyCard(a, 2, 0, 0) &&
         !run.BuyPotion(a, 1, 0, 0, 0) && !run.BuyCard(a, 1, 0, 6) &&
         run.Resources().Players()[0].gold == original.gold, "非法商店操作扣款");
@@ -92,16 +99,25 @@ void CheckTransactions() {
       [](const auto& x, const auto& y) { return x.price < y.price; });
   const auto index = static_cast<std::size_t>(cheapest - stock.cards.begin());
   Check(run.BuyCard(a, 1, 0, index) && !run.BuyCard(a, 1, 0, index) &&
-        run.BuyPotion(a, 1, 0, 0) && !run.BuyPotion(a, 1, 0, 0), "同一商品重复购买");
-  Check(run.Enter(0) && run.Stock(a)->cards[index].sold && run.Stock(a)->potions[0].sold &&
-        !run.Stock(b)->cards[index].sold && !run.Stock(b)->potions[0].sold &&
-        run.Resources().Players()[0].gold == original.gold - cheapest->price - stock.potions[0].price &&
+        run.BuyPotion(a, 1, 0, potion_index) && !run.BuyPotion(a, 1, 0, potion_index),
+        "同一商品重复购买");
+  Check(run.Enter(0) && run.Stock(a)->cards[index].sold &&
+        run.Stock(a)->potions[potion_index].sold &&
+        !run.Stock(b)->cards[index].sold && !run.Stock(b)->potions[potion_index].sold &&
+        run.Resources().Players()[0].gold ==
+            original.gold - cheapest->price - stock.potions[potion_index].price &&
         run.Resources().Players()[1].gold == 249 && run.Resources().Players()[0].deck.size() == 11,
         "售罄、价格或个人库存错误");
   AdventureRun restored(run.Checkpoint().value());
+  const auto* used_info = FindPotionInfo(stock.potions[potion_index].potion);
+  const int heal = used_info->outsideBattleHeal > 0
+                       ? used_info->outsideBattleHeal
+                       : static_cast<int>(static_cast<long long>(original.maxHp) *
+                                          used_info->outsideBattleHealPercent / 100);
   Check(!restored.BuyCard(a, 1, 0, index) && !restored.UsePotionOutsideBattle(b, 0) &&
         restored.UsePotionOutsideBattle(a, 0) && !restored.UsePotionOutsideBattle(a, 0) &&
-        restored.Resources().Players()[0].hp == original.hp + FindPotionInfo(stock.potions[0].potion)->outsideBattleHeal,
+        restored.Resources().Players()[0].hp ==
+            std::min(original.maxHp, original.hp + heal),
         "房间检查点重复发货或药水重复核销");
   Check(restored.Enter(1) && !restored.Stock(a) && !restored.BuyPotion(a, 1, 0, 1), "离店仍可购买");
 }

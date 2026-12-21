@@ -26,6 +26,8 @@
 #include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/HookSystem.h"
 #include "Battle/Systems/EnemyPlanning.h"
+#include "Battle/Systems/PotionSystem.h"
+#include "Battle/Systems/StatusSystem.h"
 
 namespace cts::battle {
 namespace {
@@ -450,6 +452,34 @@ class FinishStartPlayerTurnAction final : public GameAction {
   功    能：清除普通格挡、结算中毒，再准备存活玩家的能量与手牌。
   说    明：用后续步骤检查毒伤后的真实存活状态，不提前抽牌。
  ***************************************************************************/
+/***************************************************************************
+  类型名称：DecayIntangibleAction
+  功    能：玩家轮初减少 1 层无实体。
+  说    明：无实体覆盖其后的敌方行动；敌方行动结束、新轮开始时才衰减，
+            不能沿用回合末衰减导致刚获得的 1 层立刻消失。
+ ***************************************************************************/
+class DecayIntangibleAction final : public GameAction {
+ public:
+  explicit DecayIntangibleAction(EntityId target) : target_(target) {}
+
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    auto& state = context.state();
+    if (BattleLifecycle::IsClosed(state)) {
+      return StepCancelChain{};
+    }
+    if (!StatusSystem::Stacks(state, target_, kIntangibleStatus)) {
+      return Fault();
+    }
+    if (StatusSystem::Decay(state, target_, kIntangibleStatus) == StatusResult::Fault) {
+      return Fault();
+    }
+    return StepCompleted{};
+  }
+
+ private:
+  EntityId target_;
+};
+
 class StartPlayerTurnAction final : public GameAction {
  public:
   /***************************************************************************
@@ -483,6 +513,7 @@ class StartPlayerTurnAction final : public GameAction {
       return StepCompleted{};
     }
     context.scheduleFollowUp(std::make_unique<PoisonTickAction>(player->entity));
+    context.scheduleFollowUp(std::make_unique<DecayIntangibleAction>(player->entity));
     context.scheduleFollowUp(
         std::make_unique<FinishStartPlayerTurnAction>(player_, config_));
     player->blockBeforeTurn = player->block;
@@ -1138,6 +1169,47 @@ PlayCardResult TurnManager::TryPlay(
   return AfterPlay(PlayCardSystem::TryPlay(executor_, player, card, *definition,
                                          targets, config_->registry,
                                          std::move(after_finish)));
+}
+
+/***************************************************************************
+  函数名称：TurnManager::UsePotion
+  功    能：受理药水使用并检查回合门槛。
+  输入参数：player：身份；definition：可信定义；targets：目标实体。
+  返 回 值：药水结果，必要时转换为后续回合的终局或故障。
+  说    明：定义来自内容注册表；不让客户端提交费用与效果。
+ ***************************************************************************/
+PlayCardResult TurnManager::UsePotion(PlayerId player,
+                                      const PotionDefinition& definition,
+                                      const std::vector<EntityId>& targets) {
+  if (executor_.lastFault()) {
+    return PlayCardResult::InternalFault;
+  }
+  if (!executor_.canBegin()) {
+    return PlayCardResult::Busy;
+  }
+  const auto& state = executor_.state();
+  if (BattleLifecycle::IsClosed(state)) {
+    return PlayCardResult::BattleClosed;
+  }
+  if (state.phase != BattlePhase::PlayerAction) {
+    return PlayCardResult::WrongPhase;
+  }
+  const auto* owner = state.findPlayer(player);
+  if (!owner) {
+    return PlayCardResult::UnknownPlayer;
+  }
+  if (!owner->isAlive()) {
+    return PlayCardResult::PlayerDead;
+  }
+  if (owner->ready) {
+    return PlayCardResult::AlreadyReady;
+  }
+  if (state.stamp.round == 0 || !ValidConfig(state, *config_)) {
+    StopFault(executor_);
+    return PlayCardResult::InternalFault;
+  }
+  return AfterPlay(PotionSystem::TryUse(executor_, player, definition, targets,
+                                        config_->registry));
 }
 
 /***************************************************************************

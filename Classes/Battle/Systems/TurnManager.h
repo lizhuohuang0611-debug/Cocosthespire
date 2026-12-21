@@ -146,6 +146,9 @@ class TurnManager {
   返 回 值：回应结果及出牌结果。
   说    明：普通入口等待期间仍返回 Busy。
  ***************************************************************************/
+  PlayCardResult UsePotion(PlayerId player, const PotionDefinition& definition,
+                           const std::vector<EntityId>& targets);
+
   PlayResumeResult ResumePlay(BattleId battle, ChoiceRequestId request,
                               PlayerId owner,
                               const std::vector<ChoiceOption>& values);

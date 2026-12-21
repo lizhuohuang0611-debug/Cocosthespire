@@ -58,13 +58,15 @@ void Shelves() {
           std::set<Id> potions;
           for (const auto& slot : stock.potions) {
             const auto* info = FindPotionInfo(slot.potion);
-            Check(info && info->rarity && info->outsideBattleHeal > 0 &&
+            const bool usable = info && (info->outsideBattleHeal > 0 ||
+                info->outsideBattleHealPercent > 0 ||
+                FindPotionBattleDefinition(static_cast<cts::battle::PotionDefinitionId>(
+                    slot.potion)) != nullptr);
+            Check(info && info->rarity && usable &&
                   potions.insert(slot.potion).second && !slot.sold && slot.price > 0 &&
                   bag.Offer(slot.potion) && bag.Take() == PotionResult::Added,
                   "药水应互异、可入栏且实际可用");
           }
-          Check(potions == std::set<Id>{Id::DewTonic, Id::SpringTonic, Id::SunriseTonic},
-                "不能出售只有目录、特殊来源或未定品质的药水");
         }
       }
     }
@@ -75,7 +77,7 @@ void Pricing() {
   // 四次：品质、牌、升级、浮动；半价位；两次无色；三次：品质、药水、浮动。
   Random random;
   random.values = {54, 0, 9, 6, 55, 0, 10, 18, 89, 0, 0, 0, 90, 0, 99, 30,
-                   0, 0, 9, 0, 0, 10, 36, 59, 0, 8, 29, 0, 12, 9, 0, 18};
+                   0, 0, 9, 0, 0, 10, 36, 59, 0, 8, 60, 0, 12, 90, 0, 18};
   const auto stock = GenerateShop(iron, false, 2, random);
   const auto& cards = stock.cards;
   Check(cards.size() == 6 && cards[0].price == 85 && cards[1].price == 99 &&
@@ -97,18 +99,27 @@ void Pricing() {
 }
 
 void PotionRolls() {
-  for (auto hero : {iron, CardPool::Silent, CardPool::Ronin}) {
+  struct Hero {
+    CardPool pool;
+    Id common, uncommon, rare;
+    unsigned pool_size;
+  };
+  for (const auto& hero : {Hero{iron, Id::BloodPotion, Id::Ashwater, Id::SoldiersStew, 2},
+                           Hero{CardPool::Silent, Id::PoisonPotion, Id::CunningPotion,
+                                Id::GhostInAJar, 2},
+                           Hero{CardPool::Ronin, Id::DewTonic, Id::SpringTonic, Id::SunriseTonic, 1}}) {
     Random fixed;
-    Check(RollPotion(hero, Rarity::Common, fixed) == Id::DewTonic &&
-          RollPotion(hero, Rarity::Uncommon, fixed) == Id::SpringTonic &&
-          RollPotion(hero, Rarity::Rare, fixed) == Id::SunriseTonic &&
-          fixed.bounds == std::vector<unsigned>{1, 1, 1}, "指定品质不重抽档位或混入未开放的角色药水");
+    Check(RollPotion(hero.pool, Rarity::Common, fixed) == hero.common &&
+          RollPotion(hero.pool, Rarity::Uncommon, fixed) == hero.uncommon &&
+          RollPotion(hero.pool, Rarity::Rare, fixed) == hero.rare &&
+          fixed.bounds == std::vector<unsigned>{hero.pool_size, hero.pool_size, hero.pool_size},
+          "指定品质不重抽档位或角色药水未入池");
     Random weighted;
     weighted.values = {59, 0, 60, 0, 89, 0, 90, 0};
-    Check(RollPotion(hero, std::nullopt, weighted) == Id::DewTonic &&
-          RollPotion(hero, std::nullopt, weighted) == Id::SpringTonic &&
-          RollPotion(hero, std::nullopt, weighted) == Id::SpringTonic &&
-          RollPotion(hero, std::nullopt, weighted) == Id::SunriseTonic,
+    Check(RollPotion(hero.pool, std::nullopt, weighted) == hero.common &&
+          RollPotion(hero.pool, std::nullopt, weighted) == hero.uncommon &&
+          RollPotion(hero.pool, std::nullopt, weighted) == hero.uncommon &&
+          RollPotion(hero.pool, std::nullopt, weighted) == hero.rare,
           "随机补给应按试玩权重独立抽取，两次奖励允许重复");
   }
 }
@@ -125,9 +136,12 @@ void Rejections() {
   }
   Check(GenerateShop(iron, false, 0, none).cards.empty() && GenerateShop(iron, true, 5, none).cards.empty() &&
         none.bounds.empty(), "无效输入不应消耗随机数");
-  Random invalid;
-  invalid.values = {100, 1};
-  Check(!RollPotion(iron, std::nullopt, invalid) && !RollPotion(iron, Rarity::Rare, invalid),
+  Random invalid_tier;
+  invalid_tier.values = {100};
+  Random invalid_index;
+  invalid_index.values = {2};
+  Check(!RollPotion(iron, std::nullopt, invalid_tier) &&
+        !RollPotion(iron, Rarity::Rare, invalid_index),
         "品质或品种随机下标越界应拒绝");
 
   Random baseline;

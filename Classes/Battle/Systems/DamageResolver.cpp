@@ -6,6 +6,8 @@
 
 #include <algorithm>
 
+#include "Battle/Systems/StatusSystem.h"
+#include "Core/Contracts/StatusIds.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -15,7 +17,7 @@ namespace {
 // hp 和 block 是原对象成员的引用；给它们赋值就会修改真实战斗状态。
 // 这样无需为两个状态结构体引入共同父类，也不需要复制伤害公式。
 DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
-                               const DamageRequest& request) {
+                               const DamageRequest& request, bool intangible) {
   // 不合法的数据属于核心内部故障，不尝试偷偷修正它。
   if (max_hp <= 0 || hp < 0 || hp > max_hp || block < 0) {
     return ActionFault{ActionFaultCode::StateInvariant};
@@ -34,10 +36,12 @@ DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
     result.block_absorbed = std::min(block, request.amount);
   }
   const int remaining = request.amount - result.block_absorbed;
+  // 无实体：格挡照常吸收，实际生命损失每次最多 1 点。
+  const int limited = intangible ? std::min(remaining, 1) : remaining;
 
   // 实际扣血不能大于当前 HP，否则会出现负数生命值。
   // 先计算全部结果，再统一写回，避免在计算途中改变状态。
-  result.hp_lost = std::min(hp, remaining);
+  result.hp_lost = std::min(hp, limited);
   block -= result.block_absorbed;
   hp -= result.hp_lost;
   // 前面已经排除了死亡目标，因此这里的 0 HP 表示本次新死亡。
@@ -68,14 +72,16 @@ DamageResolution DamageResolver::Resolve(BattleState& state,
   // DamageRequest 使用 EntityId，而不是 PlayerId，因为玩家和敌人
   // 都可以受到伤害。这里从当前状态重新查找，而不是使用旧指针。
   // 战斗初始化应保证同场 EntityId 唯一；本阶段沿用这个不变量。
+  const auto intangible = StatusSystem::Stacks(state, request.target, kIntangibleStatus);
+  const bool limited = intangible && *intangible > 0;
   for (auto& player : state.players) {
     if (player.entity == request.target) {
-      return ApplyToTarget(player.hp, player.maxHp, player.block, request);
+      return ApplyToTarget(player.hp, player.maxHp, player.block, request, limited);
     }
   }
   for (auto& enemy : state.enemies) {
     if (enemy.entity == request.target) {
-      return ApplyToTarget(enemy.hp, enemy.maxHp, enemy.block, request);
+      return ApplyToTarget(enemy.hp, enemy.maxHp, enemy.block, request, limited);
     }
   }
 

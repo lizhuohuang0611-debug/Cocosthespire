@@ -41,6 +41,10 @@ StatusType FromStatusId(battle::StatusTypeId id)
             return StatusType::kRend;
         case 11:
             return StatusType::kTemporaryDexterity;
+        case 12:
+            return StatusType::kIntangible;
+        case 13:
+            return StatusType::kReplay;
         default:
             return StatusType::kThorns;
     }
@@ -675,6 +679,7 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
     }
     battle::CommandId id{};
     std::vector<battle::BattleUpdate> updates;
+    const bool potion_command = std::holds_alternative<battle::UsePotionCommand>(command);
     try
     {
         id = client_->submit(snapshot->stamp, std::move(command));
@@ -708,7 +713,9 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
                     break;
                 case battle::CommandError::InvalidChoice:
                     // 此分支仅处理出牌回执，不用于选择回应。
-                    result = PlayResult::Fail(PlayCardError::kConditionNotMet, "出牌条件不满足");
+                    result = PlayResult::Fail(PlayCardError::kConditionNotMet,
+                                              potion_command ? "这瓶药水现在无法使用"
+                                                             : "出牌条件不满足");
                     break;
                 case battle::CommandError::WrongPhase:
                     result = PlayResult::Fail(PlayCardError::kNotPlayerTurn, "现在不是你的回合");
@@ -754,6 +761,17 @@ PlayResult BattleFacadeAdapter::PlayCard(int hand_index, int target_enemy_id)
 PlayResult BattleFacadeAdapter::EndTurn()
 {
     return Submit(battle::EndTurnCommand{});
+}
+
+PlayResult BattleFacadeAdapter::UsePotion(int potion_id, int target_enemy_id)
+{
+    battle::UsePotionCommand command;
+    command.potion = battle::PotionDefinitionId{static_cast<std::uint32_t>(potion_id)};
+    if (target_enemy_id >= 0)
+    {
+        command.targets.push_back(EntityId{static_cast<std::uint64_t>(target_enemy_id)});
+    }
+    return Submit(std::move(command));
 }
 
 PlayResult BattleFacadeAdapter::ChooseCards(const std::vector<int>& card_instance_ids)

@@ -25,6 +25,9 @@ inline constexpr StatusTypeId kTemporaryStrengthStatus{8};
 inline constexpr StatusTypeId kFocusStatus{9};
 inline constexpr StatusTypeId kRendStatus{10};
 inline constexpr StatusTypeId kTemporaryDexterityStatus{11};
+// 药水接入：无实体把所有生命损失压到每次 1 点；重放让名称含「打击」的牌多执行一次。
+inline constexpr StatusTypeId kIntangibleStatus{12};
+inline constexpr StatusTypeId kReplayStrikeStatus{13};
 
 }  // namespace cts::battle
 

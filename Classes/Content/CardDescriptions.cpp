@@ -30,7 +30,9 @@ constexpr StatusText kStatuses[] = {
     {kTemporaryStrengthStatus, "临时力量", "与力量相加，自身行动结束时清除。", true},
     {kFocusStatus, "专注", "攻击有撕裂的敌人时，每点专注使每段基础伤害增加2点。因敌人攻击失去生命时清空。", true},
     {kRendStatus, "撕裂", "攻击此目标时，攻击者的专注提供额外伤害。撕裂层数不影响加成。", false},
-    {kTemporaryDexterityStatus, "临时敏捷", "与敏捷相加，自身行动结束时清除。", true}};
+    {kTemporaryDexterityStatus, "临时敏捷", "与敏捷相加，自身行动结束时清除。", true},
+    {kIntangibleStatus, "无实体", "每次受到的生命损失最多为1点。自身行动结束时减少1层。", false},
+    {kReplayStrikeStatus, "重放", "名称含「打击」的牌额外执行对应次数。本场战斗持续。", false}};
 
 const StatusText* FindStatus(StatusTypeId id) {
   for (const auto& status : kStatuses) {

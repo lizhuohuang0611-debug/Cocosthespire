@@ -134,7 +134,8 @@ bool StatusSystem::IsSupported(StatusTypeId type) {
          type == kWeakStatus || type == kVulnerableStatus ||
          type == kDexterityStatus || type == kFrailStatus ||
          type == kArtifactStatus || type == kTemporaryStrengthStatus ||
-         type == kTemporaryDexterityStatus || type == kFocusStatus || type == kRendStatus;
+         type == kTemporaryDexterityStatus || type == kFocusStatus || type == kRendStatus ||
+         type == kIntangibleStatus || type == kReplayStrikeStatus;
 }
 
 /***************************************************************************

@@ -55,7 +55,11 @@ std::optional<int> RollPrice(int base, DecisionRandom& random) {
 std::vector<PotionId> UsablePotions(CardPool character, Rarity rarity) {
   auto pool = PotionCandidates(character, rarity);
   pool.erase(std::remove_if(pool.begin(), pool.end(), [](PotionId id) {
-    return FindPotionInfo(id)->outsideBattleHeal <= 0;
+    const auto* info = FindPotionInfo(id);
+    if (!info) return true;
+    const bool outside = info->outsideBattleHeal > 0 || info->outsideBattleHealPercent > 0;
+    return !outside &&
+        FindPotionBattleDefinition(static_cast<battle::PotionDefinitionId>(id)) == nullptr;
   }), pool.end());
   return pool;
 }
