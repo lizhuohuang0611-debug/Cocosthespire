@@ -30,6 +30,7 @@ constexpr float kEnemyCenterY = 428.0f;
 constexpr float kEnemySpacing = 214.0f;
 constexpr float kPlayerX = 238.0f;
 constexpr float kPlayerY = 402.0f;
+constexpr int kChoicePageSize = 6;
 
 Color3B EnemyColor(bool boss, size_t index)
 {
@@ -551,12 +552,13 @@ void BattleScene::RefreshChoicePanel()
             choice_overlay_ = nullptr;
         }
         choice_request_ = -1;
+        choice_page_ = 0;
         choice_selection_.clear();
         return;
     }
 
-    // 同一个请求（例如仅切换选中项）不重建；新请求才重建面板。
-    if (choice_overlay_ != nullptr && choice_request_ == pending.request_id)
+    const bool new_request = choice_request_ != pending.request_id;
+    if (choice_overlay_ != nullptr && !new_request)
     {
         return;
     }
@@ -565,8 +567,12 @@ void BattleScene::RefreshChoicePanel()
         DeferRemoveNode(choice_overlay_);
         choice_overlay_ = nullptr;
     }
-    choice_request_ = pending.request_id;
-    choice_selection_.clear();
+    if (new_request)
+    {
+        choice_request_ = pending.request_id;
+        choice_page_ = 0;
+        choice_selection_.clear();
+    }
 
     auto* overlay = Node::create();
     overlay->setLocalZOrder(7000);
@@ -583,21 +589,19 @@ void BattleScene::RefreshChoicePanel()
 
     const int count = static_cast<int>(pending.option_ids.size());
     const float width = 560.0f;
-    const float height = pending.read_only ? (120.0f + count * 44.0f)
-                                           : (140.0f + count * 58.0f);
-    const Rect panel_rect(kDesignWidth * 0.5f - width * 0.5f,
-                          kDesignHeight * 0.5f - height * 0.5f, width, height);
-    auto* panel = DrawNode::create();
-    theme::DrawPanel(panel, panel_rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
-                     theme::ToColor4F(theme::kGold, 0.6f));
-    overlay->addChild(panel);
-
-    auto* title = theme::MakeLabel(pending.prompt, 22.0f);
-    title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 36.0f);
-    overlay->addChild(title);
 
     if (pending.read_only)
     {
+        const float height = 120.0f + count * 44.0f;
+        const Rect panel_rect(kDesignWidth * 0.5f - width * 0.5f,
+                              kDesignHeight * 0.5f - height * 0.5f, width, height);
+        auto* panel = DrawNode::create();
+        theme::DrawPanel(panel, panel_rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+                         theme::ToColor4F(theme::kGold, 0.6f));
+        overlay->addChild(panel);
+        auto* title = theme::MakeLabel(pending.prompt, 22.0f);
+        title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 36.0f);
+        overlay->addChild(title);
         float y = panel_rect.getMaxY() - 88.0f;
         for (int i = 0; i < count; ++i)
         {
@@ -609,15 +613,43 @@ void BattleScene::RefreshChoicePanel()
         return;
     }
 
-    float y = panel_rect.getMaxY() - 88.0f;
-    for (int i = 0; i < count; ++i)
+    const int page_count = std::max(1, (count + kChoicePageSize - 1) / kChoicePageSize);
+    choice_page_ = std::max(0, std::min(choice_page_, page_count - 1));
+    const int start = choice_page_ * kChoicePageSize;
+    const int visible_count = std::max(0, std::min(kChoicePageSize, count - start));
+    const float height =
+        140.0f + visible_count * 58.0f + (page_count > 1 ? 60.0f : 0.0f);
+    const Rect panel_rect(kDesignWidth * 0.5f - width * 0.5f,
+                          kDesignHeight * 0.5f - height * 0.5f, width, height);
+    auto* panel = DrawNode::create();
+    theme::DrawPanel(panel, panel_rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+                     theme::ToColor4F(theme::kGold, 0.6f));
+    overlay->addChild(panel);
+
+    auto* title = theme::MakeLabel(pending.prompt, 22.0f);
+    title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 36.0f);
+    overlay->addChild(title);
+    if (page_count > 1)
     {
-        const int id = pending.option_ids[i];
+        auto* page_label = theme::MakeLabel(
+            "第 " + std::to_string(choice_page_ + 1) + " / " + std::to_string(page_count) +
+                " 页",
+            13.0f, theme::kTextDim);
+        page_label->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 64.0f);
+        overlay->addChild(page_label);
+    }
+
+    float y = panel_rect.getMaxY() - (page_count > 1 ? 100.0f : 88.0f);
+    for (int i = 0; i < visible_count; ++i)
+    {
+        const int index = start + i;
+        const int id = pending.option_ids[static_cast<std::size_t>(index)];
         const bool selected =
             std::find(choice_selection_.begin(), choice_selection_.end(), id) !=
             choice_selection_.end();
-        auto* button = FlatButton::Create(pending.labels[i], Size(460, 48),
-                                          [this, i]() { ToggleChoice(i); });
+        auto* button = FlatButton::Create(pending.labels[static_cast<std::size_t>(index)],
+                                          Size(460, 48),
+                                          [this, index]() { ToggleChoice(index); });
         button->SetAccent(selected);
         button->setPosition(panel_rect.getMidX(), y);
         overlay->addChild(button);
@@ -626,11 +658,52 @@ void BattleScene::RefreshChoicePanel()
 
     const int selected_count = static_cast<int>(choice_selection_.size());
     const bool enough = selected_count >= pending.min_count && selected_count <= pending.max_count;
-    auto* confirm = FlatButton::Create("确认选择", Size(220, 54), [this]() { ConfirmChoice(); });
+    auto* confirm = FlatButton::Create("确认选择", Size(200, 54), [this]() { ConfirmChoice(); });
     confirm->SetAccent(true);
     confirm->SetEnabled(enough);
     confirm->setPosition(panel_rect.getMidX(), panel_rect.origin.y + 44.0f);
     overlay->addChild(confirm);
+
+    if (page_count > 1)
+    {
+        auto* prev = FlatButton::Create("上一页", Size(130, 44), [this]() { ChangeChoicePage(-1); });
+        prev->SetEnabled(choice_page_ > 0);
+        prev->setPosition(panel_rect.getMidX() - 190.0f, panel_rect.origin.y + 44.0f);
+        overlay->addChild(prev);
+
+        auto* next = FlatButton::Create("下一页", Size(130, 44), [this]() { ChangeChoicePage(1); });
+        next->SetEnabled(choice_page_ + 1 < page_count);
+        next->setPosition(panel_rect.getMidX() + 190.0f, panel_rect.origin.y + 44.0f);
+        overlay->addChild(next);
+    }
+}
+
+void BattleScene::RebuildChoicePanel()
+{
+    if (choice_overlay_ != nullptr)
+    {
+        DeferRemoveNode(choice_overlay_);
+        choice_overlay_ = nullptr;
+    }
+    RefreshChoicePanel();
+}
+
+void BattleScene::ChangeChoicePage(int delta)
+{
+    const auto& pending = facade_->GetState().pending_choice;
+    if (!pending.active)
+    {
+        return;
+    }
+    const int count = static_cast<int>(pending.option_ids.size());
+    const int page_count = std::max(1, (count + kChoicePageSize - 1) / kChoicePageSize);
+    const int next = std::max(0, std::min(choice_page_ + delta, page_count - 1));
+    if (next == choice_page_)
+    {
+        return;
+    }
+    choice_page_ = next;
+    RebuildChoicePanel();
 }
 
 void BattleScene::ToggleChoice(int index)
@@ -650,8 +723,8 @@ void BattleScene::ToggleChoice(int index)
     {
         choice_selection_.push_back(id);
     }
-    choice_request_ = -1; // 强制按新的选中状态重建面板
-    RefreshChoicePanel();
+    // 同一请求只重建高亮，不清空已选项；新请求由 RefreshChoicePanel 清空。
+    RebuildChoicePanel();
 }
 
 void BattleScene::ConfirmChoice()
@@ -672,9 +745,11 @@ void BattleScene::ConfirmChoice()
     if (!result.ok())
     {
         Toast::Show(this, result.message);
+        RefreshAll();
         return;
     }
     choice_request_ = -1;
+    choice_page_ = 0;
     ResolveEvents();
 }
 

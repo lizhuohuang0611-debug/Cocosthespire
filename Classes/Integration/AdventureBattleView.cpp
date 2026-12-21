@@ -5,6 +5,7 @@
 #include <variant>
 
 #include "Content/CardCatalog.h"
+#include "Content/CardDescriptions.h"
 
 namespace cocosthespire {
 namespace {
@@ -220,7 +221,7 @@ const CardData* AdventureBattleView::BuildCard(battle::CardDefinitionId definiti
         data.cost = form.energyCost;
         data.damage = DamageOf(form);
         data.target = TargetOf(form);
-        data.description = DescribeForm(form);
+        data.description = cts::content::DescribeCard(info->id, upgraded);
         data.exhaust = form.exhaustOnPlay;
     }
     else

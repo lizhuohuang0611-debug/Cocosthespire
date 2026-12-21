@@ -7,6 +7,7 @@
 #include <variant>
 
 #include "Content/BattleContent.h"
+#include "Content/CardDescriptions.h"
 #include "Content/Characters.h"
 #include "Content/Dragon.h"
 #include "Content/Maps/StageMap.h"
@@ -262,7 +263,7 @@ CardData ToCardData(const cts::content::CardInfo& info, bool upgraded)
         data.damage = DamageOf(form);
         data.target = TargetOf(form);
         data.exhaust = form.exhaustOnPlay;
-        data.description = DescribeCard(*info.playable, form);
+        data.description = cts::content::DescribeCard(info.id, upgraded);
     }
     else
     {

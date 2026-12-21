@@ -52,6 +52,8 @@ private:
     void RefreshBars();
     void RefreshHand();
     void RefreshChoicePanel();
+    void RebuildChoicePanel();
+    void ChangeChoicePage(int delta);
     void ToggleChoice(int index);
     void ConfirmChoice();
 
@@ -96,6 +98,7 @@ private:
     cocos2d::Node* pause_overlay_ = nullptr;
     cocos2d::Node* choice_overlay_ = nullptr;
     int choice_request_ = -1;
+    int choice_page_ = 0;
     std::vector<int> choice_selection_;
 
     std::vector<BattleEvent> pending_events_;
