@@ -40,6 +40,19 @@ std::vector<CardView> AdventureRun::PileCards(PlayerId player, CardZone zone) co
   return core_.pileCards(player, zone);
 }
 
+battle::BattleUpdate AdventureRun::DebugWin(battle::BattleId id) {
+  if (!session_ || session_->id != id) return {};
+  return core_.debugWin(id);
+}
+
+bool AdventureRun::DebugAddGold(int amount) {
+  if (amount <= 0 || !resources_.Ready() || resources_.Players().empty()) return false;
+  auto& player = resources_.players_.front();
+  const int limit = std::numeric_limits<int>::max();
+  player.gold = amount > limit - player.gold ? limit : player.gold + amount;
+  return true;
+}
+
 bool AdventureRun::CanLeave() const {
   if (session_ || won_ || !resources_.Ready() || RequiresBossChoice()) return false;
   const auto node = rooms_.Rooms().Current();

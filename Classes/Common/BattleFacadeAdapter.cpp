@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "Content/CardDescriptions.h"
 #include "Core/Contracts/StatusIds.h"
@@ -63,6 +64,21 @@ int DamageOf(const CardForm& form)
             if (const auto* damage = std::get_if<battle::DealDamageSpec>(&primitive->effect))
             {
                 return damage->amount;
+            }
+        }
+    }
+    return 0;
+}
+
+int BlockOf(const CardForm& form)
+{
+    for (const auto& spec : form.effects)
+    {
+        if (const auto* primitive = std::get_if<PrimitiveEffectSpec>(&spec))
+        {
+            if (const auto* block = std::get_if<battle::GainBlockSpec>(&primitive->effect))
+            {
+                return block->amount;
             }
         }
     }
@@ -261,6 +277,97 @@ int AttackPreviewAmount(const battle::BattleSnapshot& snapshot,
     return static_cast<int>(numerator / denominator);
 }
 
+int PlayerCardAttackPreview(const battle::BattleSnapshot& snapshot,
+                            const battle::PlayerView& player, int base, TargetType target)
+{
+    if (base <= 0)
+    {
+        return base;
+    }
+    const int strength = StatusStacks(player.combatant.statuses, battle::kStrengthStatus);
+    const int temporary =
+        StatusStacks(player.combatant.statuses, battle::kTemporaryStrengthStatus);
+    const int weak = StatusStacks(player.combatant.statuses, battle::kWeakStatus);
+    const int focus = StatusStacks(player.combatant.statuses, battle::kFocusStatus);
+
+    // 目标易伤/撕裂只在目标明确时展示：单体牌且场上仅一名存活敌人，或群体牌且
+    // 所有存活敌人的易伤/撕裂状态一致。多目标状态不一致时不猜测某个目标。
+    const battle::EnemyView* target_enemy = nullptr;
+    std::vector<const battle::EnemyView*> living;
+    for (const auto& enemy : snapshot.enemies)
+    {
+        if (enemy.combatant.hp > 0)
+        {
+            living.push_back(&enemy);
+        }
+    }
+    if (target == TargetType::kSingleEnemy && living.size() == 1)
+    {
+        target_enemy = living.front();
+    }
+    else if (target == TargetType::kAllEnemies && !living.empty())
+    {
+        const bool first_vulnerable =
+            StatusStacks(living.front()->combatant.statuses, battle::kVulnerableStatus) > 0;
+        const bool first_rend =
+            StatusStacks(living.front()->combatant.statuses, battle::kRendStatus) > 0;
+        bool same = true;
+        for (const auto* enemy : living)
+        {
+            if ((StatusStacks(enemy->combatant.statuses, battle::kVulnerableStatus) > 0) !=
+                    first_vulnerable ||
+                (StatusStacks(enemy->combatant.statuses, battle::kRendStatus) > 0) != first_rend)
+            {
+                same = false;
+                break;
+            }
+        }
+        if (same)
+        {
+            target_enemy = living.front();
+        }
+    }
+    const int vulnerable = target_enemy != nullptr
+        ? StatusStacks(target_enemy->combatant.statuses, battle::kVulnerableStatus) : 0;
+    const int rend = target_enemy != nullptr
+        ? StatusStacks(target_enemy->combatant.statuses, battle::kRendStatus) : 0;
+
+    std::int64_t numerator = std::max<std::int64_t>(
+        0, static_cast<std::int64_t>(base) + strength + temporary +
+               (rend > 0 ? 2 : 1) * static_cast<std::int64_t>(focus));
+    std::int64_t denominator = 1;
+    if (weak > 0)
+    {
+        numerator *= 3;
+        denominator *= 4;
+    }
+    if (vulnerable > 0)
+    {
+        numerator *= 3;
+        denominator *= 2;
+    }
+    return static_cast<int>(numerator / denominator);
+}
+
+int PlayerCardBlockPreview(const battle::PlayerView& player, int base)
+{
+    if (base <= 0)
+    {
+        return base;
+    }
+    const int dexterity = StatusStacks(player.combatant.statuses, battle::kDexterityStatus);
+    const int temporary =
+        StatusStacks(player.combatant.statuses, battle::kTemporaryDexterityStatus);
+    const int frail = StatusStacks(player.combatant.statuses, battle::kFrailStatus);
+    std::int64_t block = std::max<std::int64_t>(
+        0, static_cast<std::int64_t>(base) + dexterity + temporary);
+    if (frail > 0)
+    {
+        block = block * 3 / 4;
+    }
+    return static_cast<int>(block);
+}
+
 }  // namespace
 
 CardData ToCardData(const cts::content::CardInfo& info, bool upgraded)
@@ -299,6 +406,7 @@ CardData ToCardData(const cts::content::CardInfo& info, bool upgraded)
     data.unplayable = form.unplayable;
     data.requires_empty_draw = form.playCondition == battle::PlayCondition::OwnDrawEmpty;
     data.damage = DamageOf(form);
+    data.block = BlockOf(form);
     data.target = TargetOf(form);
     data.exhaust = form.exhaustOnPlay;
     return data;
@@ -559,17 +667,14 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
 
     const bool player_turn = snapshot.phase == battle::BattlePhase::PlayerAction &&
                              !player.ready && !snapshot.outcome && !snapshot.pendingChoice;
-    const int strength = StatusStacks(player.combatant.statuses, battle::kStrengthStatus);
     for (const auto& card : player.hand)
     {
         auto data = ProjectCard(*client_, card, &player);
         data.playable = data.playable && player_turn && player.energy >= card.energyCost;
-        // 保留原有力量加成的绿字，不用它覆盖正式卡面说明。
-        if (data.damage > 0 && strength > 0)
-        {
-            data.damage += strength;
-            data.damage_modified = true;
-        }
+        data.damage = PlayerCardAttackPreview(snapshot, player, data.base_damage, data.target);
+        data.damage_modified = data.damage != data.base_damage;
+        data.block = PlayerCardBlockPreview(player, data.base_block);
+        data.block_modified = data.block != data.base_block;
         view_.hand.push_back(std::move(data));
     }
 

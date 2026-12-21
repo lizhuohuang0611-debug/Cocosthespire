@@ -112,7 +112,8 @@ struct CardData
     CardFaction faction = CardFaction::kColorless;
     int value = 0;
     int value2 = 0;
-    int damage = 0; // 攻击牌基础伤害（用于力量加成后的绿字显示）
+    int damage = 0; // 攻击牌基础伤害
+    int block = 0;  // 技能牌基础格挡
     bool upgraded = false;
     bool exhaust = false;
     bool x_cost = false;
@@ -136,8 +137,12 @@ struct CardViewData
     CardFaction faction = CardFaction::kColorless;
     bool upgraded = false;
     bool playable = true;
-    int damage = 0;             // 受力量加成后的显示伤害
-    bool damage_modified = false; // 是否受力量等修正（绿字显示）
+    int base_damage = 0; // 卡面原始伤害
+    int damage = 0;      // 当前显示伤害（已计入力量、虚弱等）
+    bool damage_modified = false; // 当前伤害与卡面原始伤害不同
+    int base_block = 0;  // 卡面原始格挡
+    int block = 0;       // 当前显示格挡（已计入敏捷、脆弱等）
+    bool block_modified = false; // 当前格挡与卡面原始格挡不同
     bool x_cost = false;
     bool unplayable = false;
     std::string blocked_reason;
@@ -165,7 +170,10 @@ inline CardViewData ToCardViewData(const CardData& card)
     data.target = card.target;
     data.faction = card.faction;
     data.upgraded = card.upgraded;
+    data.base_damage = card.damage;
     data.damage = card.damage;
+    data.base_block = card.block;
+    data.block = card.block;
     data.x_cost = card.x_cost;
     data.unplayable = card.unplayable;
     data.playable = !card.unplayable;

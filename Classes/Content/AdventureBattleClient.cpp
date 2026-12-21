@@ -135,6 +135,16 @@ bool AdventureBattleClient::cancel(BattleId id) {
   return true;
 }
 
+bool AdventureBattleClient::debugWin() {
+  if (!open_ || stopped_ || !battle_) return false;
+  auto update = run_.DebugWin(*battle_);
+  if (!update.frame || update.frame->snapshot.outcome != battle::BattleOutcome::Victory) {
+    return false;
+  }
+  AcceptUpdate(std::move(update));
+  return true;
+}
+
 /***************************************************************************
   函数名称：AcceptUpdate
   功    能：采纳匹配本场与本席位的回执、最新快照并保存完整更新。
