@@ -105,6 +105,9 @@ public:
     bool BeginBattle();
     /// 将真实终局交回 AdventureRun；成功后再进入奖励/失败流程。
     bool FinishBattle();
+    // 本地调试快捷入口。
+    bool DebugWinBattle();
+    bool DebugAddGold(int amount);
     bool HasActiveBattle() const
     {
         return active_battle_.has_value();

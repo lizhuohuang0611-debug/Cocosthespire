@@ -114,7 +114,7 @@ public:
         BuildHeader();
         // 地图内容高于屏幕，放进裁剪容器里上下滚动（类似原版地图）。
         auto* stencil = DrawNode::create();
-        stencil->drawSolidRect(Vec2(0, 70), Vec2(kDesignWidth, 650), Color4F(1, 1, 1, 1));
+        stencil->drawSolidRect(Vec2(0, 70), Vec2(kDesignWidth, 624), Color4F(1, 1, 1, 1));
         auto* clip = ClippingNode::create(stencil);
         clip->setAlphaThreshold(0.05f);
         addChild(clip, 5);
@@ -151,6 +151,28 @@ public:
             }
         };
         getEventDispatcher()->addEventListenerWithSceneGraphPriority(wheel, this);
+
+        auto* debug_keys = EventListenerKeyboard::create();
+        debug_keys->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
+            if (code == EventKeyboard::KeyCode::KEY_2)
+            {
+                // 小键盘 2：调试进入下一层。GLFW 把数字小键盘映射到普通数字键。
+                if (modal_ == nullptr && deck_panel_ == nullptr)
+                {
+                    DebugNextFloor();
+                }
+            }
+            else if (code == EventKeyboard::KeyCode::KEY_3)
+            {
+                // 小键盘 3：调试金币。
+                if (GameSession::Get().DebugAddGold(999))
+                {
+                    RefreshHeader();
+                    Toast::Show(this, "金币 +999");
+                }
+            }
+        };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(debug_keys, this);
 
         auto* scroll_hint = theme::MakeLabel("拖动地图或滚轮上下滚动", 13.0f, theme::kTextDim);
         scroll_hint->setPosition(kDesignWidth * 0.5f, 38.0f);
@@ -299,6 +321,7 @@ private:
             DeferRemove(modal_);
             modal_ = nullptr;
         }
+        shop_gold_label_ = nullptr;
     }
 
     void FinishNode()
@@ -394,10 +417,10 @@ private:
             }
         }
 
-        auto* gold = theme::MakeLabel("当前金币 " + std::to_string(session.gold()), 14.0f,
-                                      theme::kTextDim);
-        gold->setPosition(kDesignWidth * 0.5f, top - 66.0f);
-        modal_->addChild(gold);
+        shop_gold_label_ = theme::MakeLabel("当前金币 " + std::to_string(session.gold()), 14.0f,
+                                             theme::kTextDim);
+        shop_gold_label_->setPosition(kDesignWidth * 0.5f, top - 66.0f);
+        modal_->addChild(shop_gold_label_);
 
         float y = top - 116.0f;
         AddModalOption(y, "卡牌  " + std::to_string(cards) + " 件在售",
@@ -1285,9 +1308,16 @@ private:
         deck_label_->setPosition(650.0f, 690.0f);
         addChild(deck_label_, 21);
 
-        // 顶部遗物栏：悬停显示遗物说明。
+        // 遗物单独占顶部栏下方一行，避免被右侧按钮挤掉。
+        auto* relic_row = DrawNode::create();
+        relic_row->drawSolidRect(Vec2(0, 624), Vec2(kDesignWidth, 660),
+                                 theme::ToColor4F(Color3B(20, 22, 32), 0.92f));
+        relic_row->drawSegment(Vec2(0, 624), Vec2(kDesignWidth, 624), 1.0f,
+                               theme::ToColor4F(Color3B(48, 52, 68)));
+        addChild(relic_row, 20);
+
         relic_bar_ = RelicBar::Create();
-        relic_bar_->setPosition(770.0f, 690.0f);
+        relic_bar_->setPosition(40.0f, 642.0f);
         addChild(relic_bar_, 21);
 
         auto* deck_button =
@@ -1340,6 +1370,10 @@ private:
         {
             relic_bar_->SetRelics(session.relics());
         }
+        if (shop_gold_label_ != nullptr)
+        {
+            shop_gold_label_->setString("当前金币 " + std::to_string(session.gold()));
+        }
         RefreshPotionButton();
     }
 
@@ -1391,7 +1425,7 @@ private:
 
         // 内容总高与可滚动范围；进入地图时滚到当前位置（没有则停在底部）。
         content_height_ = max_y + 90.0f;
-        min_scroll_ = std::min(0.0f, 580.0f - content_height_);
+        min_scroll_ = std::min(0.0f, 554.0f - content_height_);
         if (session.current_node() >= 0)
         {
             const auto it = positions.find(session.current_node());
@@ -1449,7 +1483,7 @@ private:
             listener->setSwallowTouches(true);
             listener->onTouchBegan = [root](Touch* touch, Event*) {
                 const Vec2 point = touch->getLocation();
-                if (point.y < 70.0f || point.y > 650.0f)
+                if (point.y < 70.0f || point.y > 624.0f)
                 {
                     return false;
                 }
@@ -1457,7 +1491,7 @@ private:
             };
             listener->onTouchEnded = [this, root, node](Touch* touch, Event*) {
                 const Vec2 point = touch->getLocation();
-                if (point.y < 70.0f || point.y > 650.0f)
+                if (point.y < 70.0f || point.y > 624.0f)
                 {
                     return;
                 }
@@ -1469,6 +1503,40 @@ private:
             root->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, root);
         }
         return root;
+    }
+
+    void DebugNextFloor()
+    {
+        auto& session = GameSession::Get();
+        if (!session.HasRun())
+        {
+            return;
+        }
+        const auto available = session.map().AvailableNodes(session.current_node());
+        if (available.empty())
+        {
+            Toast::Show(this, "当前没有可进入的下一层");
+            return;
+        }
+        const MapNode* target = nullptr;
+        for (int id : available)
+        {
+            const auto* node = session.map().Find(id);
+            if (node == nullptr)
+            {
+                continue;
+            }
+            if (target == nullptr || node->floor < target->floor)
+            {
+                target = node;
+            }
+        }
+        if (target == nullptr)
+        {
+            Toast::Show(this, "当前没有可进入的下一层");
+            return;
+        }
+        EnterNode(*target);
     }
 
     void EnterNode(const MapNode& node)
@@ -1656,13 +1724,14 @@ private:
     int deck_page_ = 0;
     int deck_page_count_ = 1;
     RelicBar* relic_bar_ = nullptr;
+    Label* shop_gold_label_ = nullptr;
     FlatButton* potion_button_ = nullptr;
     Node* modal_ = nullptr;
     std::vector<ModalOption> modal_options_;
     std::size_t event_option_ = 0;
     std::vector<std::size_t> event_targets_;
     std::optional<cts::battle::RelicDefinitionId> event_relic_trade_;
-    float content_height_ = 580.0f;
+    float content_height_ = 554.0f;
     float min_scroll_ = 0.0f;
     float scroll_ = 0.0f;
     float last_touch_y_ = 0.0f;

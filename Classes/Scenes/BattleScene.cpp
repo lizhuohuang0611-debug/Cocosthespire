@@ -192,6 +192,24 @@ bool BattleScene::init()
         {
             TogglePause();
         }
+        else if (code == EventKeyboard::KeyCode::KEY_1)
+        {
+            // 小键盘 1：调试胜利。GLFW 把数字小键盘映射到普通数字键，因此两者都生效。
+            if (!online_ && !battle_finished_ && !resolving_ &&
+                GameSession::Get().DebugWinBattle())
+            {
+                facade_->Poll();
+                ResolveEvents();
+            }
+        }
+        else if (code == EventKeyboard::KeyCode::KEY_3)
+        {
+            // 小键盘 3：调试金币。
+            if (!online_ && GameSession::Get().DebugAddGold(999))
+            {
+                Toast::Show(this, "金币 +999");
+            }
+        }
     };
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(keyboard, this);
     if (online_)
@@ -258,9 +276,16 @@ void BattleScene::BuildTopBar()
     pause_button->setPosition(1200.0f, 690.0f);
     addChild(pause_button, 21);
 
-    // 顶部遗物栏：悬停显示遗物说明。
+    // 遗物单独占顶部栏下方一行，避免被右侧按钮挤掉。
+    auto* relic_row = DrawNode::create();
+    relic_row->drawSolidRect(Vec2(0, 624), Vec2(kDesignWidth, 660),
+                             theme::ToColor4F(Color3B(20, 22, 32), 0.92f));
+    relic_row->drawSegment(Vec2(0, 624), Vec2(kDesignWidth, 624), 1.0f,
+                           theme::ToColor4F(Color3B(48, 52, 68)));
+    addChild(relic_row, 20);
+
     relic_bar_ = RelicBar::Create();
-    relic_bar_->setPosition(770.0f, 690.0f);
+    relic_bar_->setPosition(40.0f, 642.0f);
     if (online_)
     {
         relic_bar_->SetRelics(std::vector<std::string>());
@@ -427,7 +452,7 @@ void BattleScene::BuildBottomBar()
     draw_icon->drawSolidRect(Vec2(30, 26), Vec2(78, 78), theme::ToColor4F(Color3B(46, 52, 68)));
     draw_icon->drawRect(Vec2(30, 26), Vec2(78, 78), theme::ToColor4F(Color3B(90, 98, 122)));
     addChild(draw_icon, 15);
-    add_pile_listener(draw_icon, Rect(30, 26, 48, 52), PileKind::kDraw);
+    add_pile_listener(draw_icon, Rect(18, 2, 84, 78), PileKind::kDraw);
 
     draw_label_ = theme::MakeLabel("抽牌堆 0", 13.0f, theme::kTextDim);
     draw_label_->setPosition(54.0f, 12.0f);
@@ -438,11 +463,22 @@ void BattleScene::BuildBottomBar()
                                 theme::ToColor4F(Color3B(46, 52, 68)));
     discard_icon->drawRect(Vec2(1202, 26), Vec2(1250, 78), theme::ToColor4F(Color3B(90, 98, 122)));
     addChild(discard_icon, 15);
-    add_pile_listener(discard_icon, Rect(1202, 26, 48, 52), PileKind::kDiscard);
+    add_pile_listener(discard_icon, Rect(1188, 2, 84, 78), PileKind::kDiscard);
 
     discard_label_ = theme::MakeLabel("弃牌堆 0", 13.0f, theme::kTextDim);
     discard_label_->setPosition(1226.0f, 12.0f);
     addChild(discard_label_, 16);
+
+    auto* exhaust_icon = DrawNode::create();
+    exhaust_icon->drawSolidRect(Vec2(1118, 26), Vec2(1166, 78),
+                                theme::ToColor4F(Color3B(46, 52, 68)));
+    exhaust_icon->drawRect(Vec2(1118, 26), Vec2(1166, 78), theme::ToColor4F(Color3B(90, 98, 122)));
+    addChild(exhaust_icon, 15);
+    add_pile_listener(exhaust_icon, Rect(1104, 2, 84, 78), PileKind::kExhaust);
+
+    exhaust_label_ = theme::MakeLabel("消耗堆 0", 13.0f, theme::kTextDim);
+    exhaust_label_->setPosition(1142.0f, 12.0f);
+    addChild(exhaust_label_, 16);
 
     end_turn_button_ = FlatButton::Create("结束回合", Size(166, 62), [this]() { OnEndTurn(); });
     end_turn_button_->SetAccent(true);
@@ -554,6 +590,7 @@ void BattleScene::RefreshBars()
 
     draw_label_->setString("抽牌堆 " + std::to_string(state.draw_pile_size));
     discard_label_->setString("弃牌堆 " + std::to_string(state.discard_pile_size));
+    exhaust_label_->setString("消耗堆 " + std::to_string(state.exhaust_pile_size));
 
     if (ally_label_ != nullptr)
     {

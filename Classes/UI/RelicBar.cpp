@@ -11,8 +11,8 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
-constexpr float kBadgeSize = 34.0f;
-constexpr float kBadgeGap = 40.0f;
+constexpr float kBadgeSize = 30.0f;
+constexpr float kBadgeGap = 34.0f;
 
 } // namespace
 

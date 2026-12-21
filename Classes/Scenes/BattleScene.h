@@ -109,6 +109,7 @@ private:
 
     cocos2d::Label* draw_label_ = nullptr;
     cocos2d::Label* discard_label_ = nullptr;
+    cocos2d::Label* exhaust_label_ = nullptr;
     cocos2d::Label* turn_label_ = nullptr;
     cocos2d::Label* ally_label_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;

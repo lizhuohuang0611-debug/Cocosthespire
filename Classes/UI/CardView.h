@@ -7,6 +7,12 @@
 #include "cocos2d.h"
 #include "Common/GameTypes.h"
 
+namespace cocos2d {
+namespace ui {
+class RichText;
+}
+}
+
 namespace cocosthespire {
 
 constexpr float kCardWidth = 150.0f;
@@ -42,6 +48,7 @@ public:
 
 private:
     bool Init(const CardViewData& data);
+    void BuildDescriptionText();
     void Redraw();
     void ApplyTransform(bool animated);
 
@@ -51,7 +58,7 @@ private:
     cocos2d::Label* name_label_ = nullptr;
     cocos2d::Label* cost_label_ = nullptr;
     cocos2d::Label* type_label_ = nullptr;
-    cocos2d::Label* description_label_ = nullptr;
+    cocos2d::ui::RichText* description_text_ = nullptr;
     cocos2d::Label* damage_label_ = nullptr;
 
     cocos2d::Vec2 base_position_;

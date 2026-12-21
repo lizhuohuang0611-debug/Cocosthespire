@@ -91,6 +91,8 @@ class AdventureBattleClient final : public battle::IBattleClient {
               已停止时可能没有新的 Core 更新，不伪造帧、回执或事件。
    ***************************************************************************/
   bool cancel(battle::BattleId id);
+  // 本地调试：把当前场次直接推进到胜利，并把真实更新放入消费队列。
+  bool debugWin();
 
  private:
   /***************************************************************************

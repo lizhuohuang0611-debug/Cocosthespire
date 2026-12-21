@@ -739,6 +739,32 @@ KillReward BattleSystem::killReward(PlayerId player) const {
   return {seat->earnedMaxHp, seat->nextBattleEnergy, seat->nextBattleDraw};
 }
 
+BattleUpdate BattleSystem::debugWin(BattleId battle) {
+  BattleUpdate update;
+  if (!session_ || session_->state.stamp.battle != battle || session_->Closed()) return update;
+  auto& state = session_->state;
+  for (auto& enemy : state.enemies) {
+    if (enemy.isAlive()) {
+      enemy.hp = 0;
+      enemy.block = 0;
+      state.events.Record(EnemyDiedEvent{enemy.entity});
+    }
+    if (enemy.intent) {
+      enemy.intent.reset();
+      state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
+    }
+    enemy.plannedMove.reset();
+  }
+  state.phase = BattlePhase::VictorySettlement;
+  state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+  if (!session_->FinalizeVictory()) {
+    session_->Stop(BattleStopReason::InternalFault, update);
+    return update;
+  }
+  update.frame = session_->Publish();
+  return update;
+}
+
 std::vector<CardView> BattleSystem::pileCards(PlayerId player, CardZone zone) const {
   std::vector<CardView> result;
   if (!session_ || !session_->published) return result;

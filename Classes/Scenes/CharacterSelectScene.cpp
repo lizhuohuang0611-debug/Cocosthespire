@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Common/GameSession.h"
+#include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
 #include "Common/UiRandom.h"
 #include "Content/Characters.h"
@@ -131,17 +132,23 @@ private:
         addChild(hp);
 
         auto* relic = theme::MakeLabel("初始遗物：" + data.starting_relic, 14.0f, theme::kGold);
-        relic->setPosition(0, -40);
+        relic->setPosition(0, -38);
         addChild(relic);
 
-        auto* mechanic =
-            theme::MakeWrappedLabel(data.mechanic, 13.0f, 310.0f, Color3B(178, 184, 200));
-        mechanic->setPosition(0, -60);
+        const std::string relic_text = RelicDescription(data.starting_relic);
+        auto* relic_desc = theme::MakeWrappedLabel(
+            relic_text.empty() ? "（暂无说明）" : relic_text, 12.0f, 310.0f, theme::kTextDim);
+        relic_desc->setPosition(0, -54);
+        addChild(relic_desc);
+
+        auto* mechanic = theme::MakeWrappedLabel(
+            "角色特色：" + data.mechanic, 13.0f, 310.0f, Color3B(178, 184, 200));
+        mechanic->setPosition(0, -96);
         addChild(mechanic);
 
         auto* deck = theme::MakeWrappedLabel(BuildDeckSummary(data.starting_deck), 13.0f, 310.0f,
                                              theme::kTextDim);
-        deck->setPosition(0, -140);
+        deck->setPosition(0, -148);
         addChild(deck);
 
         auto* listener = EventListenerTouchOneByOne::create();
@@ -244,10 +251,32 @@ public:
 
         // 本局种子：默认随机，可重掷或手动输入；开始冒险与先古抽取都使用这里显示的种子。
         run_seed_ = MakeRunSeed();
+        seed_box_ = DrawNode::create();
+        addChild(seed_box_, 20);
         seed_label_ = theme::MakeLabel("", 15.0f, theme::kGold);
         seed_label_->setAnchorPoint(Vec2(0, 0.5f));
-        seed_label_->setPosition(40.0f, 68.0f);
-        addChild(seed_label_);
+        seed_label_->setPosition(54.0f, 72.0f);
+        addChild(seed_label_, 21);
+
+        auto* seed_touch = EventListenerTouchOneByOne::create();
+        seed_touch->setSwallowTouches(true);
+        seed_touch->onTouchBegan = [this](Touch* touch, Event*) {
+            if (ancient_modal_ != nullptr)
+            {
+                return false;
+            }
+            return Rect(40.0f, 56.0f, 380.0f, 32.0f).containsPoint(touch->getLocation());
+        };
+        seed_touch->onTouchEnded = [this](Touch*, Event*) {
+            if (ancient_modal_ != nullptr)
+            {
+                return;
+            }
+            seed_input_active_ = true;
+            seed_input_text_.clear();
+            RefreshSeedLabel();
+        };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(seed_touch, seed_box_);
 
         auto* reroll = FlatButton::Create("随机种子", Size(130, 40), [this]() {
             if (ancient_modal_ != nullptr)
@@ -262,17 +291,22 @@ public:
         reroll->setPosition(240.0f, 36.0f);
         addChild(reroll);
 
-        auto* input = FlatButton::Create("输入种子", Size(130, 40), [this]() {
+        seed_input_button_ = FlatButton::Create("输入种子", Size(130, 40), [this]() {
             if (ancient_modal_ != nullptr)
             {
+                return;
+            }
+            if (seed_input_active_)
+            {
+                ConfirmSeedInput();
                 return;
             }
             seed_input_active_ = true;
             seed_input_text_.clear();
             RefreshSeedLabel();
         });
-        input->setPosition(370.0f, 36.0f);
-        addChild(input);
+        seed_input_button_->setPosition(370.0f, 36.0f);
+        addChild(seed_input_button_);
 
         auto* keyboard = EventListenerKeyboard::create();
         keyboard->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
@@ -341,15 +375,32 @@ private:
         {
             return;
         }
+        if (seed_box_ != nullptr)
+        {
+            seed_box_->clear();
+            const Rect rect(40.0f, 56.0f, 380.0f, 32.0f);
+            theme::DrawPanel(seed_box_, rect, 6.0f,
+                             theme::ToColor4F(Color3B(26, 29, 40), 0.96f),
+                             theme::ToColor4F(seed_input_active_ ? theme::kGold
+                                                                 : Color3B(70, 76, 94),
+                                              0.9f));
+        }
         if (seed_input_active_)
         {
-            seed_label_->setString(
-                "输入种子：" + (seed_input_text_.empty() ? std::string("…") : seed_input_text_) +
-                "（回车确认，Esc 取消）");
+            const std::string content =
+                seed_input_text_.empty() ? std::string("请输入 1～10 位数字")
+                                         : seed_input_text_ + "|";
+            seed_label_->setString("输入种子：" + content);
+            theme::SetLabelColor(seed_label_, theme::kText);
         }
         else
         {
             seed_label_->setString("本局种子：" + std::to_string(run_seed_));
+            theme::SetLabelColor(seed_label_, theme::kGold);
+        }
+        if (seed_input_button_ != nullptr)
+        {
+            seed_input_button_->SetText(seed_input_active_ ? "确认种子" : "输入种子");
         }
     }
 
@@ -821,7 +872,9 @@ private:
 
     std::vector<CharacterPanel*> panels_;
     FlatButton* start_button_ = nullptr;
+    DrawNode* seed_box_ = nullptr;
     Label* seed_label_ = nullptr;
+    FlatButton* seed_input_button_ = nullptr;
     bool seed_input_active_ = false;
     std::string seed_input_text_;
     size_t selected_ = 999;

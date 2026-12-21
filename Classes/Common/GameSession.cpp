@@ -65,15 +65,15 @@ CharacterData ToCharacterData(const cts::content::CharacterInfo& hero)
     {
         case CharacterId::kSilent:
             data.title = "静默猎手";
-            data.mechanic = "以毒和敏捷消耗敌人，蛇之戒指让开局多抽两张牌。";
+            data.mechanic = "以毒和敏捷持续消耗敌人，靠抽牌与连击掌控节奏。";
             break;
         case CharacterId::kRonin:
             data.title = "浪人";
-            data.mechanic = "在预备与专注之间切换，心眼会在未受伤的回合补充手牌。";
+            data.mechanic = "在预备与专注之间切换，利用专注与撕裂打出连段。";
             break;
         default:
             data.title = "铁甲战士";
-            data.mechanic = "力量与格挡并重，燃烧之血在战斗胜利后恢复生命。";
+            data.mechanic = "力量与格挡并重，通过消耗生命换取爆发。";
             break;
     }
     if (hero.definition.has_value())
@@ -496,6 +496,25 @@ bool GameSession::BeginBattleWithSeed(std::uint64_t battle_seed)
     }
     active_battle_ = id;
     finished_battle_.reset();
+    return true;
+}
+
+bool GameSession::DebugWinBattle()
+{
+    if (!battle_client_ || !active_battle_)
+    {
+        return false;
+    }
+    return battle_client_->debugWin();
+}
+
+bool GameSession::DebugAddGold(int amount)
+{
+    if (!run_ || !run_->DebugAddGold(amount))
+    {
+        return false;
+    }
+    RefreshCaches();
     return true;
 }
 
