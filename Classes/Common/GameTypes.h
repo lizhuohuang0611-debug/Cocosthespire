@@ -90,6 +90,13 @@ enum class PileKind
     kDiscard,
     kExhaust
 };
+enum class CardFaction
+{
+    kIronclad,
+    kSilent,
+    kRonin,
+    kColorless
+};
 
 /// 卡牌静态数据（B 的 CardLibrary 产出，界面只读）。
 struct CardData
@@ -102,6 +109,7 @@ struct CardData
     CardType type = CardType::kAttack;
     CardRarity rarity = CardRarity::kBasic;
     TargetType target = TargetType::kNone;
+    CardFaction faction = CardFaction::kColorless;
     int value = 0;
     int value2 = 0;
     int damage = 0; // 攻击牌基础伤害（用于力量加成后的绿字显示）
@@ -125,6 +133,7 @@ struct CardViewData
     CardType type = CardType::kAttack;
     CardRarity rarity = CardRarity::kBasic;
     TargetType target = TargetType::kNone;
+    CardFaction faction = CardFaction::kColorless;
     bool upgraded = false;
     bool playable = true;
     int damage = 0;             // 受力量加成后的显示伤害
@@ -154,6 +163,7 @@ inline CardViewData ToCardViewData(const CardData& card)
     data.type = card.type;
     data.rarity = card.rarity;
     data.target = card.target;
+    data.faction = card.faction;
     data.upgraded = card.upgraded;
     data.damage = card.damage;
     data.x_cost = card.x_cost;

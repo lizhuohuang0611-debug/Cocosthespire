@@ -358,6 +358,7 @@ private:
     void ShowShopModal()
     {
         auto& session = GameSession::Get();
+        RefreshHeader();
         const float height = 560.0f;
         BeginModal("商店", height);
         const float top = kDesignHeight * 0.5f + height * 0.5f;
@@ -454,6 +455,7 @@ private:
                                }
                                if (GameSession::Get().BuyShopCard(i))
                                {
+                                   RefreshHeader();
                                    ShowShopCards();
                                }
                                else
@@ -506,6 +508,7 @@ private:
                                }
                                if (GameSession::Get().ChooseRelic(static_cast<std::size_t>(i)))
                                {
+                                   RefreshHeader();
                                    ShowShopRelics();
                                }
                                else
@@ -569,6 +572,7 @@ private:
                                {
                                    if (current.BuyShopPotion(static_cast<std::size_t>(i)))
                                    {
+                                       RefreshHeader();
                                        ShowShopPotions();
                                    }
                                    else
@@ -672,6 +676,7 @@ private:
                                        static_cast<std::size_t>(shop_slot),
                                        static_cast<std::size_t>(i)))
                                {
+                                   RefreshHeader();
                                    ShowShopPotions();
                                }
                                else
@@ -738,6 +743,7 @@ private:
                                if (GameSession::Get().RemoveShopCard(index))
                                {
                                    Toast::Show(this, "已移除卡牌");
+                                   RefreshHeader();
                                    ShowShopModal();
                                }
                                else

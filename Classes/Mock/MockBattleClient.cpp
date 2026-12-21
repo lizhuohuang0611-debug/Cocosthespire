@@ -136,6 +136,7 @@ void MockBattleClient::RefreshSnapshot()
         data.type = card.type;
         data.rarity = card.rarity;
         data.target = card.target;
+        data.faction = card.faction;
         data.upgraded = card.upgraded;
         hand_cards_.push_back(data);
     }

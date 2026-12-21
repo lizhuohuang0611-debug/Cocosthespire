@@ -271,6 +271,21 @@ CardData ToCardData(const cts::content::CardInfo& info, bool upgraded)
     data.name = std::string(info.name);
     data.type = ToCardType(info.kind);
     data.rarity = ToCardRarity(info.rarity);
+    switch (info.pool)
+    {
+        case cts::content::CardPool::Ironclad:
+            data.faction = CardFaction::kIronclad;
+            break;
+        case cts::content::CardPool::Silent:
+            data.faction = CardFaction::kSilent;
+            break;
+        case cts::content::CardPool::Ronin:
+            data.faction = CardFaction::kRonin;
+            break;
+        default:
+            data.faction = CardFaction::kColorless;
+            break;
+    }
     data.upgraded = upgraded;
     data.description = cts::content::DescribeCard(info.id, upgraded);
     if (!info.CanPlayForm(upgraded))
