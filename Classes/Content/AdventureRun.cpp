@@ -15,8 +15,9 @@ AdventureRun::Session::Session(std::vector<PlayerSetup> players, BattleSystem& c
     : game(BattleContent(), std::move(players)), content(game, core), id(battle), type(room) {}
 
 AdventureRun::AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
-                           std::set<EventId> seen, AdventureBalance balance)
-    : seed_(seed), resources_(seats, seed), rooms_(std::move(map), seed, std::move(seen), true), balance_(balance) {
+                           std::set<EventId> seen, AdventureBalance balance, AdventureMode mode)
+    : seed_(seed), resources_(seats, seed), rooms_(std::move(map), seed, std::move(seen), true),
+      balance_(balance), mode_(mode) {
   if (balance.normalGoldMin < 0 || balance.normalGoldMin > balance.normalGoldMax ||
       balance.eliteGoldMin < 0 || balance.eliteGoldMin > balance.eliteGoldMax ||
       balance.normalGoldMax > 1000000 || balance.eliteGoldMax > 1000000 ||
@@ -32,6 +33,7 @@ AdventureRun::AdventureRun(AdventureCheckpoint saved)
       usedBattles_(std::move(saved.usedBattles)), retrySeed_(saved.retrySeed) {}
 
 std::optional<AdventureCheckpoint> AdventureRun::Checkpoint() const {
+  if (mode_ == AdventureMode::BossTest) return std::nullopt;
   if (session_) return session_->finished ? std::nullopt : entrance_;
   return AdventureCheckpoint{seed_, resources_, rooms_, balance_, usedBattles_, battleCleared_, won_, retrySeed_};
 }
@@ -197,7 +199,8 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
   const auto room = *rooms.Visited(*rooms.Current());
   const bool dragon = room.type == RoomType::Dragon && rooms.Map().stage == 4;
   const bool boss = room.type == RoomType::Boss && rooms.Map().boss.has_value();
-  if (!dragon && room.type != RoomType::Event && !room.encounter && !boss) {
+  if ((mode_ == AdventureMode::BossTest && !dragon && !boss) ||
+      (!dragon && room.type != RoomType::Event && !room.encounter && !boss)) {
     return {SetupError::InvalidEncounter, {}};
   }
 
@@ -211,7 +214,7 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
       if (BattleContent().findRelic(relic)) seat.relics.push_back(relic);
     }
     // 预检首领的三个实际候选池，不提前登记已见，也不消耗正式奖励的随机数。
-    if (boss) {
+    if (boss && mode_ == AdventureMode::Campaign) {
       auto preview = assets;
       if (!IssueBossOffer(p, preview, *rooms.Map().boss)) return {SetupError::InvalidContent, {}};
     }
@@ -239,9 +242,11 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
   } else {
     usedBattles_.insert(id);
     retrySeed_ = seed;
-    checkpoint->retrySeed = seed;
-    checkpoint->usedBattles.insert(id);
-    entrance_ = std::move(checkpoint);
+    if (checkpoint) {
+      checkpoint->retrySeed = seed;
+      checkpoint->usedBattles.insert(id);
+      entrance_ = std::move(checkpoint);
+    }
   }
   return result;
 }
@@ -310,7 +315,7 @@ bool AdventureRun::Cancel(BattleId id, BattleUpdate* update) {
 }
 
 std::optional<BattleSettlement> AdventureRun::Finish() {
-  if (!session_ || session_->finished) return std::nullopt;
+  if (mode_ == AdventureMode::BossTest || !session_ || session_->finished) return std::nullopt;
   auto result = session_->content.Finish();
   if (!result) return std::nullopt;
   session_->finished = true;

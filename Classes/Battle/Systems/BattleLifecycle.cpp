@@ -10,7 +10,9 @@
 
 #include "Model/BattleState.h"
 #include "Battle/Systems/StatusSystem.h"
+#include "Battle/Systems/BossMechanics.h"
 #include "Battle/Systems/CardTriggers.h"
+#include "Battle/Systems/EnemyPlanning.h"
 
 namespace cts::battle {
 namespace {
@@ -119,6 +121,9 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
       break;
     }
   }
+  if (!BossMechanics::AfterDamage(state, request, result)) {
+    return ActionFault{ActionFaultCode::StateInvariant};
+  }
   if (!result.target_died) {
     return StepCompleted{};
   }
@@ -142,6 +147,7 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
     enemy.intent.reset();
     enemy.plannedMove.reset();
     state.events.Record(EnemyPhaseChangedEvent{enemy.entity, enemy.phase, enemy.hp, enemy.maxHp});
+    if (!EnemyPlanning::RefreshBoss(state, enemy)) return ActionFault{ActionFaultCode::InvalidEffect};
     return StepCompleted{};
   }
   // 玩家死亡和敌人死亡都由 HP 表示；只有玩家需要清理自己的牌区。
@@ -166,6 +172,7 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
       state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
     }
     enemy.plannedMove.reset();
+    if (!BossMechanics::AfterEnemyDeath(state, enemy)) return ActionFault{ActionFaultCode::InvalidEffect};
     break;
   }
 

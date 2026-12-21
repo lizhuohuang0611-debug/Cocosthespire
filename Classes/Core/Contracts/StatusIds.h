@@ -35,6 +35,12 @@ inline constexpr StatusTypeId kPetrifyStatus{18};
 // 刀扇、目中无人：本场持续的正面能力，按层叠加。
 inline constexpr StatusTypeId kFanStatus{19};
 inline constexpr StatusTypeId kRandomAimStatus{20};
+inline constexpr StatusTypeId kRegenerationStatus{21};
+inline constexpr StatusTypeId kBarricadeStatus{22};
+inline constexpr StatusTypeId kCrownStatus{23};
+inline constexpr StatusTypeId kRageStatus{24};
+inline constexpr StatusTypeId kStaggeredStatus{25};
+inline constexpr StatusTypeId kSleepingStatus{26};
 
 }  // namespace cts::battle
 

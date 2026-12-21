@@ -137,23 +137,49 @@ std::optional<TurnConfig> ContentAssembly::Build(
     }
     for (const auto id : binding->relics) {
       const auto* relic = registry.findRelic(id);
-      if (!relic || relic->id != id) return std::nullopt;
+      if (!relic || relic->id != id || relic->dragonEffect > DragonRelicEffect::EndHandGuard)
+        return std::nullopt;
+      if (relic->dragonEffect != DragonRelicEffect::None) {
+        config.seats.back().dragonEffects.push_back(relic->dragonEffect);
+      }
+      if (relic->drawOnFirstHeavyAttack) config.seats.back().drawOnFirstHeavyAttack = true;
       for (const auto& hook : relic->hooks) {
         config.hooks.push_back({player.entity, hook, &registry});
       }
     }
   }
+  std::optional<EntityId> taotie, angel;
   for (const auto& enemy : state.enemies) {
     entities.push_back(enemy.entity);
     const auto* binding = Unique(enemies, enemy.entity, &EnemyContentBinding::enemy);
     if (!binding) return std::nullopt;
     const auto* definition = registry.findEnemy(binding->definition);
-    if (!definition || definition->id != binding->definition || definition->maxHp <= 0) {
+    if (!definition || definition->id != binding->definition || definition->maxHp <= 0 ||
+        definition->mechanic > BossMechanic::Dragon || definition->openingBlock < 0 ||
+        definition->openingArtifact < 0 || (definition->secondPhaseHp && *definition->secondPhaseHp <= 0)) {
       return std::nullopt;
     }
     const auto* policy = registry.findEnemyPolicy(definition->policy);
-    if (!policy) return std::nullopt;
-    config.enemies.push_back({enemy.entity, 0, policy});
+    if (!policy && definition->mechanic != BossMechanic::Hematite &&
+        definition->mechanic != BossMechanic::Obsidian) return std::nullopt;
+    // 每个随从归属其前方最近的对应本体；孤立随从不是合法遭遇。
+    std::optional<EntityId> parent;
+    switch (definition->mechanic) {
+      case BossMechanic::Taotie: taotie = enemy.entity; break;
+      case BossMechanic::Angel: angel = enemy.entity; break;
+      case BossMechanic::Hematite: case BossMechanic::Obsidian:
+        if (!taotie) return std::nullopt;
+        parent = taotie;
+        break;
+      case BossMechanic::CherubA: case BossMechanic::CherubB:
+        if (!angel) return std::nullopt;
+        parent = angel;
+        break;
+      default: break;
+    }
+    config.enemies.push_back({enemy.entity, 0, policy, definition->mechanic,
+                              definition->openingBlock, definition->openingArtifact,
+                              definition->secondPhaseHp, parent});
   }
   std::sort(entities.begin(), entities.end());
   if (std::adjacent_find(entities.begin(), entities.end()) != entities.end()) {

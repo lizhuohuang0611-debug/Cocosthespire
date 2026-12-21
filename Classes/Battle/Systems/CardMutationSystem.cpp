@@ -118,7 +118,7 @@ bool ReadCards(const BattleState& state, const ContentRegistry& registry,
   说    明：满手分流至弃牌堆；不经过普通 Draw 或 Move，不增加抽弃消耗统计。
  ***************************************************************************/
 bool AddInstance(BattleState& state, PlayerState& player,
-                 const CardGenerationEntry& entry, CardZone zone) {
+                 const CardGenerationEntry& entry, CardZone zone, bool randomPosition = false) {
   if (state.cardInstances.size() >= kMaxInstances ||
       state.nextCardInstanceId == 0 ||
       state.nextCardInstanceId == std::numeric_limits<std::uint64_t>::max() ||
@@ -134,7 +134,13 @@ bool AddInstance(BattleState& state, PlayerState& player,
   }
   state.cardInstances.push_back({id, entry.definition, player.player,
                                  entry.upgraded});
-  destination->push_back(id);
+  if (randomPosition) {
+    // size()+1 个插槽含堆顶与堆底；已有牌的相对顺序不变。
+    const auto position = card_detail::RandomIndex(player.effectRandom, destination->size() + 1);
+    destination->insert(destination->begin() + position, id);
+  } else {
+    destination->push_back(id);
+  }
   ++state.nextCardInstanceId;
   return true;
 }
@@ -233,7 +239,8 @@ const CardDefinition* FindBattleCard(const BattleState& state,
  ***************************************************************************/
 bool ValidGeneration(const GenerateCardsSpec& spec,
                      const ContentRegistry& registry) {
-  if (!ValidDestination(spec.destination) || spec.count > kMaxBatch ||
+  if (!ValidDestination(spec.destination) || (spec.randomPosition && spec.destination != CardZone::Draw) ||
+      spec.count > kMaxBatch ||
       spec.pool.empty() || spec.pool.size() > 4096) return false;
   std::set<std::pair<CardDefinitionId, bool>> seen;
   for (const auto& entry : spec.pool) {
@@ -263,7 +270,8 @@ bool ValidCopy(const CopyCardsSpec& spec) {
  ***************************************************************************/
 bool ValidTransform(const TransformSelectedCardsSpec& spec,
                     const ContentRegistry& registry) {
-  return Definition(registry, spec.replacement) != nullptr;
+  const auto* def = Definition(registry, spec.replacement);
+  return def && !Form(*def, spec.replacement.upgraded).battleOnly;
 }
 
 /***************************************************************************
@@ -300,7 +308,7 @@ bool CardMutationSystem::Generate(BattleState& state,
       const auto& entry = spec.pool[card_detail::RandomIndex(player->effectRandom,
                                                             spec.pool.size())];
       if (!RegisterDefinition(staged, registry, entry) ||
-          !AddInstance(staged, *player, entry, spec.destination)) return false;
+          !AddInstance(staged, *player, entry, spec.destination, spec.randomPosition)) return false;
     }
   }
   Commit(state, staged);
@@ -367,7 +375,9 @@ bool CardMutationSystem::Transform(BattleState& state,
   const auto& ids = player->lastSelection->cards;
   if (ids.size() > kMaxBatch) return false;
   for (const auto id : ids) {
-    if (!FindOwned(state, owner, id) ||
+    const auto* instance = FindOwned(state, owner, id);
+    const auto* def = instance ? Definition(registry, {instance->definition, instance->upgraded}) : nullptr;
+    if (!def || Form(*def, instance->upgraded).battleOnly ||
         std::find(player->piles.resolving.begin(), player->piles.resolving.end(),
                   id) != player->piles.resolving.end()) return false;
   }
@@ -381,6 +391,49 @@ bool CardMutationSystem::Transform(BattleState& state,
       card = CardInstance{card.id, spec.replacement.definition, card.owner,
                           spec.replacement.upgraded};
     }
+  }
+  Commit(state, staged);
+  return true;
+}
+bool CardMutationSystem::ReplaceInPiles(BattleState& state, const ContentRegistry& registry,
+                                       PlayerId owner, CardDefinitionId from, CardDefinitionId to,
+                                       std::uint32_t removeFirst) {
+  if (BattleLifecycle::IsClosed(state) || from == to || !Definition(registry, {from, false}) ||
+      !Definition(registry, {to, false}) || removeFirst > kMaxBatch) return false;
+  const auto* player = state.findPlayer(owner);
+  if (!player || !player->isAlive()) return false;
+  const auto& piles = player->piles;
+  std::set<CardInstanceId> matches;
+  std::set<CardInstanceId> removed;
+  // 封住浇口先取手牌，再取抽牌堆、弃牌堆；每区按现有容器顺序。
+  for (const auto* pile : {&piles.hand, &piles.draw, &piles.discard}) {
+    for (const auto id : *pile) {
+      const auto* card = FindOwned(state, owner, id);
+      if (!card) return false;
+      if (card->definition != from) continue;
+      if (!matches.insert(id).second) return false;
+      if (removed.size() < removeFirst) removed.insert(id);
+    }
+  }
+  if (matches.empty()) return true;
+  for (const auto* pile : {&piles.exhaust, &piles.resolving}) {
+    for (const auto id : *pile) if (matches.count(id)) return false;
+  }
+  BattleState staged = state;
+  auto* seat = staged.findPlayer(owner);
+  if ((removed.size() < matches.size() && !RegisterDefinition(staged, registry, {to, false})) ||
+      !card_detail::FreezeHistory(staged, *seat, registry)) return false;
+  const auto strip = [&](auto& pile) {
+    pile.erase(std::remove_if(pile.begin(), pile.end(), [&](auto id) { return removed.count(id) > 0; }), pile.end());
+  };
+  strip(seat->piles.hand);
+  strip(seat->piles.draw);
+  strip(seat->piles.discard);
+  auto& cards = staged.cardInstances;
+  cards.erase(std::remove_if(cards.begin(), cards.end(), [&](const auto& card) { return removed.count(card.id) > 0; }),
+              cards.end());
+  for (auto& card : cards) {
+    if (matches.count(card.id)) card = CardInstance{card.id, to, owner, false};
   }
   Commit(state, staged);
   return true;

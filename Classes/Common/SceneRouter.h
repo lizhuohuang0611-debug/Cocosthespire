@@ -2,6 +2,8 @@
 #ifndef COCOSTHESPIRE_FRAMEWORK_SCENE_ROUTER_H_
 #define COCOSTHESPIRE_FRAMEWORK_SCENE_ROUTER_H_
 
+#include "Common/BossTestConfig.h"
+
 namespace cocos2d {
 class Scene;
 }
@@ -15,6 +17,9 @@ public:
     static void GoToCharacterSelect();
     static void GoToMap();
     static void GoToBattle();
+    static void GoToBossTest(const BossTestConfig& config = {},
+                             BossTestResult result = BossTestResult::None);
+    static bool GoToBossTestBattle(const BossTestConfig& config);
     static void GoToReward();
     static void GoToResult(bool victory);
     static void GoToOnline();

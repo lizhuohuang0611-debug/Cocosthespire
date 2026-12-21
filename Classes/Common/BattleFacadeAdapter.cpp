@@ -8,6 +8,8 @@
 #include <variant>
 
 #include "Content/CardDescriptions.h"
+#include "Content/Dragon.h"
+#include "Content/StageBoss.h"
 #include "Core/Contracts/StatusIds.h"
 #include "Core/Contracts/ContentTypes.h"
 
@@ -132,8 +134,20 @@ StatusType FromStatusId(battle::StatusTypeId id)
             return StatusType::kIntangible;
         case static_cast<unsigned>(battle::kReplayStrikeStatus):
             return StatusType::kReplay;
+        case static_cast<unsigned>(battle::kRegenerationStatus):
+            return StatusType::kRegeneration;
+        case static_cast<unsigned>(battle::kBarricadeStatus):
+            return StatusType::kBarricade;
+        case static_cast<unsigned>(battle::kCrownStatus):
+            return StatusType::kCrown;
+        case static_cast<unsigned>(battle::kRageStatus):
+            return StatusType::kRage;
+        case static_cast<unsigned>(battle::kStaggeredStatus):
+            return StatusType::kStaggered;
+        case static_cast<unsigned>(battle::kSleepingStatus):
+            return StatusType::kSleeping;
         default:
-            return StatusType::kThorns;
+            return StatusType::kUnknown;
     }
 }
 
@@ -148,7 +162,7 @@ IntentKind FromIntentKind(battle::IntentKind kind)
         case battle::IntentKind::Status:
             return IntentKind::kDebuff;
         case battle::IntentKind::Special:
-            return IntentKind::kBuff;
+            return IntentKind::kSpecial;
     }
     return IntentKind::kUnknown;
 }
@@ -259,6 +273,108 @@ int AttackPreviewAmount(const battle::BattleSnapshot& snapshot,
         denominator *= 2;
     }
     return static_cast<int>(numerator / denominator);
+}
+
+std::string DisplayStatus(battle::StatusTypeId id)
+{
+    const auto type = FromStatusId(id);
+    return type == StatusType::kUnknown ? cts::content::StatusName(id) : ToDisplayName(type);
+}
+
+std::string SpecialPreview(const battle::EnemyIntent& intent, const battle::IntentPreview& preview)
+{
+    if (preview.status) return DisplayStatus(*preview.status);
+    switch (intent.moveId)
+    {
+        case 101: return "召唤矿石";
+        case 102: return "失去 " + std::to_string(preview.amount) + " 生命";
+        case 201:
+        case 202: return "加入诱惑×" + std::to_string(preview.amount);
+        case static_cast<unsigned>(cts::content::DragonMove::G1):
+        case static_cast<unsigned>(cts::content::DragonMove::G3):
+            return "加入金币×" + std::to_string(preview.amount);
+        case static_cast<unsigned>(cts::content::DragonMove::W1): return "熔化金币";
+        case static_cast<unsigned>(cts::content::DragonMove::W2):
+            return "加入灼伤×" + std::to_string(preview.amount);
+        default: return "特殊行动";
+    }
+}
+
+IntentView ProjectIntent(const battle::BattleSnapshot& snapshot, const battle::EnemyView& enemy,
+                         const battle::PlayerView& local)
+{
+    const auto& intent = *enemy.intent;
+    IntentView view;
+    if (const auto* move = cts::content::FindBossMove(intent.moveId))
+    {
+        view.title = move->name;
+    }
+    const auto target = std::find_if(snapshot.players.begin(), snapshot.players.end(),
+        [&](const auto& player) {
+            return !intent.targets.empty() && player.combatant.id == intent.targets.front();
+        });
+    const bool local_target = std::find(intent.targets.begin(), intent.targets.end(),
+                                        local.combatant.id) != intent.targets.end();
+    const auto* damage_target = local_target || target == snapshot.players.end() ? &local : &*target;
+    int components = 0;
+    const auto append = [&](const std::string& text) {
+        if (components > 0) view.text += components % 2 == 0 ? "\n" : " · ";
+        view.text += text;
+        ++components;
+    };
+    for (std::size_t i = 0; i < intent.previews.size(); ++i)
+    {
+        const auto& preview = intent.previews[i];
+        if (preview.kind == battle::IntentKind::Special && intent.moveId == 401 &&
+            (preview.amount == 402 || preview.amount == 403 || preview.amount == 405))
+        {
+            if (const auto* next = cts::content::FindBossMove(static_cast<unsigned>(preview.amount)))
+                view.follow_up = "下招：" + std::string(next->name);
+            continue;
+        }
+        // 守护的 Special 标记把同额格挡指向本体，不应显示成两次独立效果。
+        if (preview.kind == battle::IntentKind::Special && (intent.moveId == 611 || intent.moveId == 622))
+            continue;
+        if (view.kind == IntentKind::kUnknown) view.kind = FromIntentKind(preview.kind);
+        const auto repeat = [](unsigned hits) { return hits > 1 ? "×" + std::to_string(hits) : ""; };
+        switch (preview.kind)
+        {
+            case battle::IntentKind::Attack:
+            {
+                const int amount = AttackPreviewAmount(snapshot, enemy, preview.amount, damage_target);
+                unsigned hits = std::max(1u, preview.repetitions);
+                // 只合并同值的连续攻击。不同攻击段不折成一个总数，以免掩盖每段格挡与叠层。
+                while (i + 1 < intent.previews.size())
+                {
+                    const auto& next = intent.previews[i + 1];
+                    if (next.kind != battle::IntentKind::Attack ||
+                        AttackPreviewAmount(snapshot, enemy, next.amount, damage_target) != amount) break;
+                    hits += std::max(1u, next.repetitions);
+                    ++i;
+                }
+                view.kind = IntentKind::kAttack;
+                std::string who = "攻";
+                if (snapshot.players.size() > 1)
+                    who = intent.targets.size() > 1 ? "群攻" : local_target ? "攻你" : "攻队友";
+                append(who + " " + std::to_string(amount) + repeat(hits));
+                break;
+            }
+            case battle::IntentKind::Block:
+                append(std::string(intent.moveId == 611 || intent.moveId == 622 ? "本体格挡 " : "格挡 ") +
+                       std::to_string(preview.amount) + repeat(preview.repetitions));
+                break;
+            case battle::IntentKind::Status:
+                append((preview.status ? DisplayStatus(*preview.status) : "状态") +
+                       (preview.amount < 0 ? " " : " +") + std::to_string(preview.amount) +
+                       repeat(preview.repetitions));
+                break;
+            case battle::IntentKind::Special:
+                append(SpecialPreview(intent, preview));
+                break;
+        }
+    }
+    if (view.text.empty() && view.title.empty()) view.text = "特殊行动";
+    return view;
 }
 
 }  // namespace
@@ -480,64 +596,16 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         view.max_hp = enemy.combatant.maxHp;
         view.block = enemy.combatant.block;
         view.alive = enemy.combatant.hp > 0;
-        view.is_boss = view.max_hp >= 100;
+        view.is_boss = client_->EnemyIsBoss(enemy.combatant.id, view.max_hp);
+        view.phase = enemy.phase;
         for (const auto& status : enemy.combatant.statuses)
         {
             view.statuses.push_back(StatusStack{FromStatusId(status.type), status.stacks});
         }
-        if (enemy.intent && !enemy.intent->previews.empty())
+        view.has_intent = view.alive && enemy.intent.has_value();
+        if (view.has_intent)
         {
-            int attack_hits = 0;
-            int first_attack = 0;
-            int total_attack = 0;
-            bool same_attack = true;
-            bool has_attack = false;
-            for (const auto& preview : enemy.intent->previews)
-            {
-                if (preview.kind != battle::IntentKind::Attack)
-                {
-                    continue;
-                }
-                const int modified =
-                    AttackPreviewAmount(snapshot, enemy, preview.amount, local);
-                const int repetitions = std::max(1, static_cast<int>(preview.repetitions));
-                if (!has_attack)
-                {
-                    first_attack = modified;
-                    has_attack = true;
-                }
-                else if (modified != first_attack)
-                {
-                    same_attack = false;
-                }
-                total_attack += modified * repetitions;
-                attack_hits += repetitions;
-            }
-            if (has_attack)
-            {
-                view.intent.kind = IntentKind::kAttack;
-                if (same_attack)
-                {
-                    view.intent.value = first_attack;
-                    view.intent.hits = attack_hits;
-                }
-                else
-                {
-                    view.intent.value = total_attack;
-                    view.intent.hits = 1;
-                }
-            }
-            else
-            {
-                const battle::IntentPreview& preview = enemy.intent->previews.front();
-                view.intent.kind = FromIntentKind(preview.kind);
-                view.intent.value = preview.amount;
-                view.intent.hits = static_cast<int>(preview.repetitions);
-                if (preview.kind == battle::IntentKind::Status && preview.status.has_value())
-                {
-                    view.intent.text = cts::content::StatusName(*preview.status);
-                }
-            }
+            view.intent = ProjectIntent(snapshot, enemy, player);
         }
         view_.enemies.push_back(view);
     }
@@ -757,7 +825,7 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
         const std::string who = target == 0 ? std::string("你")
                                             : target == -1 ? std::string("队友")
                                                            : client_->EnemyName(changed->target);
-        const std::string name = cts::content::StatusName(changed->status);
+        const std::string name = DisplayStatus(changed->status);
         if (changed->stacks == 0)
         {
             events_.push_back(
@@ -794,7 +862,8 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
     if (const auto* phase = std::get_if<battle::EnemyPhaseChangedEvent>(&event.data))
     {
         events_.push_back(BattleEvent{BattleEventType::kLog, 0, ToViewEntity(phase->enemy), 0,
-                                      "敌人进入第 " + std::to_string(phase->phase) + " 阶段。"});
+                                      client_->EnemyName(phase->enemy) + "进入第 " +
+                                          std::to_string(phase->phase) + " 阶段。"});
         return;
     }
     if (const auto* ready = std::get_if<battle::ReadyChangedEvent>(&event.data))

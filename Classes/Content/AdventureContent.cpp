@@ -27,9 +27,9 @@ BattleStartResult AdventureContent::Start(BattleId id, std::uint64_t seed, Battl
     return result;
   }
   if (const auto* boss = std::get_if<StageBoss>(&encounter)) {
-    const auto* def = BossDefinition(*boss, count);
-    if (!def) return {SetupError::InvalidEncounter, {}};
-    return StartLineup(id, seed, {def->id}, *boss, started);
+    const auto lineup = BossLineup(*boss, count);
+    if (lineup.empty()) return {SetupError::InvalidEncounter, {}};
+    return StartLineup(id, seed, lineup, *boss, started);
   }
   const auto group = ResolveEncounter(std::get<EncounterGroup>(encounter), count);
   if (!group) return {SetupError::InvalidEncounter, {}};

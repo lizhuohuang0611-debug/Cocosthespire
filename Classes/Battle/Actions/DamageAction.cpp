@@ -9,6 +9,7 @@
 #include <variant>
 
 #include "Battle/Actions/ActionContext.h"
+#include "Battle/Actions/DrawCardsAction.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/CardTriggers.h"
 #include "Model/BattleState.h"
@@ -54,6 +55,18 @@ StepResult DamageAction::advance(ActionContext& context,
   const auto& hit = std::get<DamageResult>(resolution);
   const auto step = BattleLifecycle::AfterDamage(state, request_, hit);
   if (hit.skipped || !std::holds_alternative<StepCompleted>(step)) return step;
+  // 空冠只认角色实际执行的攻击牌单段，不读宣告值，也不受转阶段假击杀影响。
+  if (hit.hp_lost >= 15 && request_.kind == DamageKind::Attack && request_.source &&
+      state.findEnemy(request_.target)) {
+    for (auto& p : state.players) {
+      if (p.entity == *request_.source && p.isAlive() && p.drawOnFirstHeavyAttack &&
+          p.resolvingCard && p.resolvingClass == CardClass::Attack) {
+        p.drawOnFirstHeavyAttack = false;
+        context.scheduleFollowUp(std::make_unique<DrawCardsAction>(p.entity, 2));
+        break;
+      }
+    }
+  }
   for (const auto& p : state.players) {
     if (!p.isAlive()) continue;
     if (p.entity == request_.target) {

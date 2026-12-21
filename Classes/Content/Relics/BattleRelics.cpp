@@ -135,6 +135,8 @@ const battle::RelicDefinition* FindBattleRelic(battle::RelicDefinitionId id) {
       On(CommonRelic(21), HookPoint::BattleStarted, Enemies(kVulnerableStatus, 1)),
       On(CommonRelic(27), HookPoint::BattleStarted, Enemies(kWeakStatus, 1)),
       On(kTwistedFunnel, HookPoint::BattleStarted, Enemies(kPoisonStatus, 4)),
+      // 空冠按每场实际攻击伤害触发，由房主在首次单段穿盾 >= 15 时结算。
+      {RelicDefinitionId{4008}, {}, DragonRelicEffect::None, true},
       On(BossRelicId(StageBoss::Medusa, 1), HookPoint::AfterNormalDraw, CustomEffectSpec{kSnakeEye, {}}),
       {BossRelicId(StageBoss::Medusa, 2), {{HookPoint::TurnStarting, 0, {
           PrimitiveEffectSpec{TargetBinding::Actor, GainEnergySpec{1}},

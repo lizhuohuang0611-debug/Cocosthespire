@@ -12,6 +12,7 @@
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/ReshuffleAction.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/BossMechanics.h"
 #include "Battle/Systems/DrawSystem.h"
 #include "Battle/Systems/CardTriggers.h"
 #include "Model/BattleState.h"
@@ -82,6 +83,7 @@ StepResult DrawCardsAction::advance(ActionContext& context,
       } else {
         ++owner->roundHistory.extraDrawn;
         ++owner->battleHistory.extraDrawn;
+        if (!BossMechanics::ExtraDraw(state)) return ActionFault{ActionFaultCode::StateInvariant};
       }
       OnRealDraw(context, *owner, drawn);
       if (more) context.scheduleFollowUp(std::move(more));

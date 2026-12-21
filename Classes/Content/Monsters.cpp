@@ -203,14 +203,13 @@ std::optional<EnemyLineup> CurrentEnemies(const StageEncounters& rooms, std::siz
   const auto result = rooms.Visited(*current);
   if (!result) return std::nullopt;
   if (result->encounter) return ResolveEncounter(*result->encounter, playerCount);
-  const EnemyDefinition* boss = nullptr;
   if (result->type == RoomType::Boss && rooms.Map().boss) {
-    boss = BossDefinition(*rooms.Map().boss, playerCount);
+    auto lineup = BossLineup(*rooms.Map().boss, playerCount);
+    if (!lineup.empty()) return lineup;
   } else if (result->type == RoomType::Dragon && rooms.Map().stage == 4) {
-    boss = DragonDefinition(playerCount);
+    if (const auto* dragon = DragonDefinition(playerCount)) return EnemyLineup{dragon->id};
   }
-  if (!boss) return std::nullopt;
-  return EnemyLineup{boss->id};
+  return std::nullopt;
 }
 
 }  // namespace cts::content

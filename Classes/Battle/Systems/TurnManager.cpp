@@ -19,6 +19,7 @@
 #include "Battle/Actions/DamageAction.h"
 #include "Battle/Actions/DrawCardsAction.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/BossMechanics.h"
 #include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/CardMutationSystem.h"
 #include "Battle/Systems/CardCostSystem.h"
@@ -372,6 +373,7 @@ class EndPlayerTurnAction final : public GameAction {
     QueueCardTriggers(context, player->entity, CardTiming::TurnEnd);
     QueueExhaustedAtEnd(context, player->entity);
     QueuePlating(context, player->entity);
+    BossMechanics::BeforeHandDamage(context, player_);
     context.scheduleFollowUp(std::make_unique<EndHandEffects>(player_, config_));
     context.scheduleFollowUp(
         std::make_unique<DiscardHandAction>(player_, config_));
@@ -655,6 +657,7 @@ class PrepareRoundAction final : public GameAction {
       state.phase = BattlePhase::NextRound;
     }
     ++state.stamp.round;
+    BossMechanics::BeginRound(state);
     // PhaseChanged 同时携带轮次：首轮 Initialization 的轮次变化也记录。
     state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
     for (auto& player : state.players) {
@@ -704,6 +707,7 @@ class BeginBattleHooksAction final : public GameAction {
     // CTS_P48_SEED：独立于每席位洗牌的敌人决策流。
     context.state().content = config_->registry;
     context.state().enemyDecisionRandom.seed(config_->enemyDecisionSeed ^ 0x454E454D59524E47ULL);
+    if (!BossMechanics::Initialize(context.state(), *config_)) return Fault();
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::BattleStarted, std::nullopt));
     context.scheduleFollowUp(std::make_unique<PrepareRoundAction>(config_, true));
@@ -814,10 +818,16 @@ class EnemyAction final : public GameAction {
     if (!enemy->isAlive()) {
       return StepCompleted{};
     }
+    const auto barricade = StatusSystem::Stacks(state, enemy_, kBarricadeStatus);
+    if (!barricade) return Fault();
+    if (*barricade == 0) enemy->block = 0;
     context.scheduleFollowUp(std::make_unique<PoisonTickAction>(enemy_));
-    context.scheduleFollowUp(
-        std::make_unique<PerformEnemyAttackAction>(enemy_, config_));
-    enemy->block = 0;
+    // 已召唤的矿石可正常吃毒，但没有主动招式或意图。
+    if (BossMechanics::IsOre(enemy->mechanic)) {
+      context.scheduleFollowUp(std::make_unique<DecayTimedStatusesAction>(enemy_));
+    } else {
+      context.scheduleFollowUp(std::make_unique<PerformEnemyAttackAction>(enemy_, config_));
+    }
     return StepCompleted{};
   }
 
@@ -954,6 +964,8 @@ class BeginEndTurnAction final : public GameAction {
     context.scheduleFollowUp(std::make_unique<BeginEnemyPhaseAction>(config_));
     state.phase = BattlePhase::EndTurnSettlement;
     state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+    // 在任何末伤、弃牌或席位退场前，仅在全员确认的边界读取一次实际余能。
+    if (!BossMechanics::SettleEnergy(state)) return Fault();
     return StepCompleted{};
   }
 

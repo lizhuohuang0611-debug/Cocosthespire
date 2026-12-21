@@ -199,6 +199,7 @@ struct GenerateCardsSpec {
   std::vector<CardGenerationEntry> pool;
   std::uint32_t count = 1;
   CardZone destination = CardZone::Hand;
+  bool randomPosition = false;
 };
 
 /***************************************************************************
@@ -297,6 +298,19 @@ struct PileOperationSpec {
   std::vector<CardDefinitionId> multiplayer{};
 };
 
+enum class EnemyOperation {
+  SummonOres, SwallowOres, StartNap, Nap, Wake, AccumulateRage, Crash,
+  Recover, Coronate, GuardParent, GiveCards, TransformCards, ClearWeakVulnerable
+};
+struct EnemyOperationSpec {
+  EnemyOperation operation;
+  int amount = 0;
+  CardDefinitionId card{};
+  CardDefinitionId replacement{};
+  CardZone zone = CardZone::Discard;
+  bool randomPosition = false;
+};
+
 using PrimitiveEffect = std::variant<
     DealDamageSpec, PayHpSpec, GainBlockSpec, DrawCardsSpec,
     ApplyStatusSpec, RequestChoiceSpec, MoveChosenCardsSpec,
@@ -304,7 +318,7 @@ using PrimitiveEffect = std::variant<
     AutomaticCardSelectionSpec, GenerateCardsSpec, CopyCardsSpec,
     TransformSelectedCardsSpec, ModifyCardsSpec, AutoPlaySpec, CardTriggerSpec,
     RepeatedAttackSpec, ClearBlockSpec, TriggerPoisonSpec, ShuffleDiscardSpec, WeakenXSpec,
-    PileOperationSpec>;
+    PileOperationSpec, EnemyOperationSpec>;
 
 /***************************************************************************
   类型名称：PrimitiveEffectSpec
@@ -375,6 +389,8 @@ struct CardForm {
   bool strikeTag = false, shivTag = false;
   bool sly = false, playFromExhaustAtEnd = false;
   bool afterDrawGeneration = false;  // 允许可信抽后钩子生成单张该基础形态。
+  bool battleStartGeneration = false;  // 允许可信开战钩子生成单张该确切形态。
+  bool battleOnly = false;  // 不进入永久牌组，不参与变化。
 };
 
 /***************************************************************************

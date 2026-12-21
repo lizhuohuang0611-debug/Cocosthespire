@@ -17,6 +17,7 @@
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/ActionExecutor.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/BossMechanics.h"
 #include "Battle/Systems/ContentAssembly.h"
 #include "Battle/Systems/CardMutationSystem.h"
 #include "Battle/Systems/CardCostSystem.h"
@@ -554,11 +555,8 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
       }
       EnemyState enemy;
       enemy.entity = EntityId{entity_id++};
-      enemy.hp = enemy.maxHp = definition->maxHp;
-      if (definition->secondPhaseHp && *definition->secondPhaseHp <= 0) {
-        return {SetupError::InvalidContent, {}};
-      }
-      enemy.secondPhaseHp = definition->secondPhaseHp;
+      enemy.maxHp = definition->maxHp;
+      enemy.hp = BossMechanics::IsOre(definition->mechanic) ? 0 : enemy.maxHp;
       initial.enemies.push_back(enemy);
       enemies.push_back({enemy.entity, id});
     }

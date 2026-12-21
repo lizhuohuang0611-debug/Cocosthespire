@@ -105,8 +105,13 @@ void CheckCatalog() {
   Check(!FindMonster(1) && !MonsterForDefinition(EnemyDefinitionId{101}) &&
         !Monster(103).FindMove(1041), "未知编号或其他怪物的招式不应命中");
   for (const auto& boss : StageBosses()) {
-    Check(!MonsterForDefinition(boss.solo.id) && !MonsterForDefinition(boss.duo.id),
-          "阶段 Boss 不应混入怪物登记表");
+    for (const auto players : {1, 2}) {
+      for (const auto id : BossLineup(boss.boss, players)) {
+        const auto* definition = FindBossEnemy(id);
+        Check(definition && !MonsterForDefinition(id) && registry.findEnemy(id) == definition,
+              "阶段 Boss、待召唤矿石和小天使只能在首领登记表解析");
+      }
+    }
   }
   for (const auto pool : {Weak, Strong, Elite}) {
     for (int stage : {0, 4}) Check(!ResolveEncounter({pool, stage, 1}, 1), "接受了非法阶段");
@@ -696,7 +701,13 @@ void CheckRooms() {
             eventFight |= map.nodes[id].type == RoomType::Event;
             Check(lineup && lineup == ResolveEncounter(*room.encounter, 2), "地图组号与阵容不符");
           } else if (room.type == RoomType::Boss) {
-            Check(lineup && *lineup == EnemyLineup{BossDefinition(*map.boss, 2)->id}, "地图 Boss 被替换");
+            for (const auto players : {1, 2}) {
+              const auto bossLineup = CurrentEnemies(rooms, players);
+              Check(bossLineup && *bossLineup == BossLineup(*map.boss, players) &&
+                    !bossLineup->empty() && bossLineup->front() == BossDefinition(*map.boss, players)->id,
+                    "地图 Boss 身份、随从站位或按人数解析的阵容错误");
+            }
+            Check(!CurrentEnemies(rooms, 0) && !CurrentEnemies(rooms, 3), "地图 Boss 接受了非法人数");
           } else {
             Check(!lineup, "非战斗房间不应有敌人");
           }

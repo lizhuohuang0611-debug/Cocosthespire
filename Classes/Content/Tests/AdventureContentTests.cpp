@@ -34,6 +34,12 @@ PlayerSetup Warrior() { return std::get<PlayerSetup>(NewPlayer(kFirst, kIronclad
 PlayerSetup Hunter() { return std::get<PlayerSetup>(NewPlayer(kSecond, kSilentCharacter)); }
 PlayerSetup Ronin(PlayerId id = kFirst) { return std::get<PlayerSetup>(NewPlayer(id, kRoninCharacter)); }
 
+PlayerSetup BossReady(PlayerSetup hero) {
+  // 保留角色、生命、遗物和牌组张数；多血量首领仍以正式卡牌稳定击败。
+  hero.permanentDeck.assign(hero.permanentDeck.size(), {CardId(CardPool::Colorless, 53), true});
+  return hero;
+}
+
 void CheckSetup() {
   auto hero = Warrior();
   Check(hero.permanentDeck.size() == 10 && hero.hp == 80 && hero.relics.empty(),
@@ -70,9 +76,14 @@ void CheckSetup() {
   hero.relics.clear();
   hero.permanentDeck = {{CardId(CardPool::Colorless, 20), true}};
   Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "已发布的致盲+应可装配");
-  hero.permanentDeck = {{CardId(CardPool::Ironclad, 502), false}, {CardId(CardPool::Ironclad, 502), true},
-                        {CardId(CardPool::Special, 6), false}};
-  Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "腐化两种形态和未升级的直视应可装配");
+  hero.permanentDeck = {{CardId(CardPool::Ironclad, 502), false}, {CardId(CardPool::Ironclad, 502), true}};
+  Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "腐化两种形态应可装配");
+  const auto temptation = CardId(CardPool::Special, 6);
+  const auto* temporary = BattleContent().findCard(temptation);
+  hero.permanentDeck.push_back({temptation, false});
+  Check(temporary && temporary->base.battleOnly && !temporary->base.unplayable &&
+        std::get<PlayerSetupIssue>(PreparePlayer(hero)) == PlayerSetupIssue::CardUnavailable,
+        "可打出的战斗专属诱惑不能装入正式永久牌组");
   // 发布不等于可主动打出；T21 只能换定义升阶，不能使用升级布尔值。
   hero.permanentDeck = {{CardId(CardPool::Ronin, 222), true}, {CardId(CardPool::Special, 5), false}};
   Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "禁打但已发布的形态应可装配");
@@ -159,22 +170,66 @@ void CheckEncounters() {
       const auto s = run.Start(room, id);
       Check(s.stamp.round == 1 && s.enemies.size() == lineup.size() && s.players.size() == players.size() &&
             s.players[0].hand.size() == 5 && (!duo || s.players[1].hand.size() == 7), "首轮阵容或手牌错误");
+      const auto* boss = std::get_if<StageBoss>(&room);
+      const bool ores = boss && *boss == StageBoss::Taotie;
+      const bool cherubs = boss && *boss == StageBoss::Angel;
+      int openingDamage = 0;
       for (std::size_t i = 0; i < lineup.size(); ++i) {
         const auto& enemy = s.enemies[i];
-        Check(enemy.intent && enemy.combatant.hp == BattleContent().findEnemy(lineup[i])->maxHp,
-              "首轮意图缺失或敌人生命倍率重复");
+        const auto* def = BattleContent().findEnemy(lineup[i]);
+        const bool dormant = ores && i > 0;
+        Check(def && enemy.combatant.maxHp == def->maxHp &&
+              enemy.combatant.hp == (dormant ? 0 : def->maxHp) && enemy.intent.has_value() != dormant,
+              "首轮意图、待召唤矿石或敌人生命倍率错误");
+      }
+      if (boss) {
+        struct Opening { int solo, duo, damage, segments; unsigned move; };
+        constexpr Opening openings[] = {{140, 252, 10, 1, 101}, {135, 243, 5, 2, 201},
+            {210, 378, 16, 1, 301}, {195, 351, 16, 1, 401}, {285, 513, 18, 1, 501},
+            {270, 486, 16, 1, 601}};
+        const auto expected = openings[static_cast<unsigned>(*boss) - 1];
+        const auto& leader = s.enemies.front();
+        openingDamage = expected.damage * expected.segments + (cherubs ? 8 : 0);
+        Check(s.enemies.size() == (ores || cherubs ? 3u : 1u) &&
+              leader.combatant.hp == (duo ? expected.duo : expected.solo) &&
+              leader.intent->moveId == expected.move, "阶段 Boss 开场阵容、生命或首招不符");
+        unsigned segments = 0;
+        for (const auto& preview : leader.intent->previews) {
+          if (preview.kind != IntentKind::Attack) continue;
+          Check(preview.amount == expected.damage, "阶段 Boss 首招单段伤害错误");
+          segments += preview.repetitions;
+        }
+        Check(segments == static_cast<unsigned>(expected.segments), "阶段 Boss 首招段数错误");
+        if (cherubs) {
+          Check(s.enemies[1].combatant.hp == (duo ? 87 : 48) && s.enemies[2].combatant.hp == (duo ? 87 : 48) &&
+                s.enemies[1].intent->moveId == 611 && s.enemies[2].intent->moveId == 621,
+                "小天使甲乙生命、顺序或首招错误");
+        }
       }
       for (const auto& seat : players) run.Submit(seat.player, EndTurnCommand{});
       const auto second = run.core.snapshot();
       Check(second.stamp.round == 2 && (!duo || second.players[1].hand.size() == 5),
             "敌人行动未结束或蛇戒重复抽牌");
+      if (boss) {
+        for (std::size_t i = 0; i < players.size(); ++i) {
+          Check(second.players[i].combatant.hp == players[i].hp - openingDamage,
+                "阶段 Boss 首轮攻击及小天使压制应分别命中每名玩家");
+        }
+      }
+      if (ores) {
+        for (std::size_t i = 1; i <= 2; ++i) {
+          Check(second.enemies[i].combatant.id == s.enemies[i].combatant.id &&
+                second.enemies[i].combatant.hp == 12 && !second.enemies[i].intent,
+                "掘地后应激活原站位的两块矿石，不为矿石安排行动");
+        }
+      }
       Check(!run.content.Finish() && !run.content.Cancel(BattleId{999}) && run.content.Cancel(id),
             "非终局误结算或无法取消房间");
     };
     for (const auto& group : MonsterEncounters()) {
       verify(group.key, ResolveEncounter(group.key, players.size()).value());
     }
-    for (const auto& boss : StageBosses()) verify(boss.boss, {duo ? boss.duo.id : boss.solo.id});
+    for (const auto& boss : StageBosses()) verify(boss.boss, BossLineup(boss.boss, players.size()));
     Check(total == 39, "遗漏普通怪、精英或阶段 Boss");
   }
 }
@@ -239,9 +294,9 @@ void CheckRoninPrep() {
             "预备恢复后应只扣一次能量，选中牌进入抽牌堆而非弃牌堆");
       const auto turn = run.Submit(kFirst, EndTurnCommand{});
       const auto& next = turn.frame->snapshot.players.front();
-      Check(next.combatant.hp == (upgraded ? 75 : 74) && next.hand.size() == (upgraded ? 6u : 5u) &&
+      Check(next.combatant.hp == (upgraded ? 75 : 72) && next.hand.size() == (upgraded ? 6u : 5u) &&
             next.hand.front().id == selected && run.game.players().front().permanentDeck.size() == 10,
-            "预备应使指定实例最先抽回，差 1 盾失血和全挡对心眼的影响不同");
+            "预备应使指定实例最先抽回；未挡住的 3 点伤害会阻止心眼额外抽牌");
       exercised = true;
       break;
     }
@@ -259,20 +314,26 @@ void CheckRoninCombat() {
   auto attacker = Ronin();
   auto defender = Ronin(kSecond);
   const auto card = [](unsigned n) { return CardId(CardPool::Ronin, n); };
-  attacker.permanentDeck = {{card(3), false}, {card(104), false}, {card(1), false}};
+  const auto blind = CardId(CardPool::Colorless, 20);
+  const auto guard = CardId(CardPool::Colorless, 4);
+  attacker.permanentDeck = {{card(3), false}, {card(104), false}, {card(1), false}, {blind, false}};
   defender.hp = 73;
-  defender.permanentDeck = {{card(3), true}, {card(2), true}, {card(215), false}, {card(215), true}};
+  defender.permanentDeck = {{card(3), true}, {card(2), true}, {card(215), false}, {card(215), true}, {guard, false}};
   Run run({attacker, defender});
   const auto start = run.Start(StageBoss::Taotie);
   const auto target = start.enemies.front().combatant.id;
-  const auto play = [&](std::size_t index, unsigned n, std::vector<EntityId> targets = {}) {
+  const auto playCard = [&](std::size_t index, CardDefinitionId definition, std::vector<EntityId> targets) {
     const auto snapshot = run.core.snapshot();
     const auto& player = snapshot.players[index];
     for (const auto& held : player.hand) {
-      if (held.definition == card(n)) return run.Submit(player.player, PlayCardCommand{held.id, targets});
+      if (held.definition == definition) return run.Submit(player.player, PlayCardCommand{held.id, targets});
     }
     throw std::runtime_error("浪人实战测试缺牌");
   };
+  const auto play = [&](std::size_t index, unsigned n, std::vector<EntityId> targets = {}) {
+    return playCard(index, card(n), std::move(targets));
+  };
+  playCard(0, blind, {target});  // 先用一次正式减益消耗新版饕餮的人工制品。
   play(0, 3);
   const auto thrust = play(0, 104, {target});
   const auto& torn = thrust.frame->snapshot.enemies.front().combatant;
@@ -297,12 +358,13 @@ void CheckRoninCombat() {
           "治疗应封顶，满血不应再发布事件");
   }
   play(1, 2);
+  playCard(1, guard, {});  // 8 + 4 格挡完整挡住新版掘地的 10 点攻击。
   run.Submit(kFirst, EndTurnCommand{});
   const auto turn = run.Submit(kSecond, EndTurnCommand{});
   const auto& seats = turn.frame->snapshot.players;
   Check(Stacks(turn.frame->snapshot.enemies.front().combatant, kRendStatus) == 0,
         "敌人行动结束后应扣除一层撕裂");
-  Check(seats[0].combatant.hp == 67 && Stacks(seats[0].combatant, kFocusStatus) == 0 &&
+  Check(seats[0].combatant.hp == 65 && Stacks(seats[0].combatant, kFocusStatus) == 0 &&
         seats[1].combatant.hp == 65 && Stacks(seats[1].combatant, kFocusStatus) == 2,
         "本人敌方攻击失血才清专注；队友完全格挡后受毒伤仍保留专注");
 }
@@ -310,13 +372,20 @@ void CheckRoninCombat() {
 void CheckDarkShackles() {
   for (bool upgraded : {false, true}) {
     auto hero = Warrior();
-    hero.permanentDeck = {{CardId(CardPool::Colorless, 1), upgraded}};
+    const auto shackles = CardId(CardPool::Colorless, 1);
+    const auto trip = CardId(CardPool::Colorless, 28);
+    hero.permanentDeck = {{shackles, upgraded}, {trip, false}, {trip, false}, {trip, false}};
     Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "黑暗镣铐两种形态均应可装配");
     Run run({hero});
     const auto start = run.Start(StageBoss::Angel);
     const auto& hand = start.players.front().hand;
-    Check(hand.size() == 1 && hand.front().upgraded == upgraded, "黑暗镣铐入战形态错误");
-    const auto play = run.Submit(kFirst, PlayCardCommand{hand.front().id, {start.enemies.front().combatant.id}});
+    const auto boss = start.enemies.front().combatant.id;
+    const auto card = std::find_if(hand.begin(), hand.end(), [=](const auto& c) { return c.definition == shackles; });
+    Check(card != hand.end() && card->upgraded == upgraded, "黑暗镣铐入战形态错误");
+    for (const auto& held : hand) {
+      if (held.definition == trip) run.Submit(kFirst, PlayCardCommand{held.id, {boss}});
+    }
+    const auto play = run.Submit(kFirst, PlayCardCommand{card->id, {boss}});
     const auto& played = play.frame->snapshot;
     const int reduction = upgraded ? 15 : 9;
     Check(played.players.front().energy == 3 && played.players.front().piles.exhaust == 1 &&
@@ -324,9 +393,9 @@ void CheckDarkShackles() {
           "黑暗镣铐应零费消耗并使目标临时失去 9/15 点力量");
     const auto turn = run.Submit(kFirst, EndTurnCommand{});
     const auto& next = turn.frame->snapshot;
-    Check(next.stamp.round == 2 && next.players.front().combatant.hp == hero.hp - (16 - reduction) &&
+    Check(next.stamp.round == 2 && next.players.front().combatant.hp == hero.hp - (16 - reduction) - 8 &&
           Stacks(next.enemies.front().combatant, kTemporaryStrengthStatus) == 0,
-          "黑暗镣铐应削减三重冠的 16 点伤害，并在敌人行动后失效");
+          "黑暗镣铐只削减本体俯视的 16 点伤害，不影响随从的 8 点压制，之后失效");
   }
 }
 
@@ -337,7 +406,8 @@ void CheckMerchantCards() {
       auto hero = Warrior();
       hero.permanentDeck = {entry};
       Run run({hero});
-      const auto start = run.Start(StageBoss::Taotie);
+      // 验证易伤层数，不让新版饕餮的开场人工制品吞掉此测试的唯一减益。
+      const auto start = run.Start(kOpening);
       const auto& enemy = start.enemies[0].combatant;
       const auto& hand = start.players[0].hand;
       Check(hand.size() == 1 && !hand[0].upgraded && hand[0].definition ==
@@ -357,7 +427,7 @@ void CheckMerchantCards() {
 }
 
 void CheckBossAndNextBattle() {
-  Run run({Warrior()});
+  Run run({BossReady(Warrior())});
   FirstPick random;
   Check(run.content.Start(kBattle, 42, StageBoss{}).error == SetupError::InvalidEncounter,
         "未知 Boss 未拒绝");
@@ -638,7 +708,7 @@ void CheckHunterBossReward() {
   Check(pool.size() >= 4, "猎手正式稀有池不足四张");
   // 故意传普通升级牌，验证阶段首领强制改成未升级稀有牌。
   for (const std::size_t required : {3u, 4u, 2u}) {
-    Run run({Hunter()});
+    Run run({BossReady(Hunter())});
     run.Start(StageBoss::Taotie);
     Check(run.PlayToEnd(true).outcome == BattleOutcome::Victory && run.content.Finish(),
           "猎手阶段首领战斗失败");

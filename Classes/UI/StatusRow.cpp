@@ -1,5 +1,6 @@
 #include "UI/StatusRow.h"
 
+#include <algorithm>
 #include <string>
 
 #include "UI/Theme.h"
@@ -9,9 +10,10 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
-constexpr float kBadgeWidth = 46.0f;
+constexpr float kBadgeWidth = 66.0f;
 constexpr float kBadgeHeight = 22.0f;
-constexpr float kBadgeGap = 50.0f;
+constexpr float kBadgeGap = 70.0f;
+constexpr int kBadgesPerRow = 3;
 
 Color3B ColorOf(StatusType type)
 {
@@ -51,52 +53,21 @@ Color3B ColorOf(StatusType type)
             return Color3B(150, 200, 220);
         case StatusType::kReplay:
             return Color3B(210, 170, 90);
+        case StatusType::kRegeneration:
+            return Color3B(48, 111, 77);
+        case StatusType::kBarricade:
+            return Color3B(50, 92, 133);
+        case StatusType::kCrown:
+            return Color3B(129, 94, 33);
+        case StatusType::kRage:
+            return Color3B(147, 59, 49);
+        case StatusType::kStaggered:
+        case StatusType::kSleeping:
+            return Color3B(97, 74, 138);
+        case StatusType::kUnknown:
+            break;
     }
     return Color3B(140, 148, 168);
-}
-
-const char* ShortName(StatusType type)
-{
-    switch (type)
-    {
-        case StatusType::kStrength:
-            return "力";
-        case StatusType::kDexterity:
-            return "敏";
-        case StatusType::kVulnerable:
-            return "易";
-        case StatusType::kWeak:
-            return "弱";
-        case StatusType::kPoison:
-            return "毒";
-        case StatusType::kThorns:
-            return "荆";
-        case StatusType::kFrail:
-            return "脆";
-        case StatusType::kArtifact:
-            return "器";
-        case StatusType::kTemporaryStrength:
-            return "力";
-        case StatusType::kFocus:
-            return "专";
-        case StatusType::kRend:
-            return "裂";
-        case StatusType::kTemporaryDexterity:
-            return "敏";
-        case StatusType::kPlating:
-            return "甲";
-        case StatusType::kPetrify:
-            return "石";
-        case StatusType::kFan:
-            return "扇";
-        case StatusType::kRandomAim:
-            return "随";
-        case StatusType::kIntangible:
-            return "无";
-        case StatusType::kReplay:
-            return "重";
-    }
-    return "?";
 }
 
 }  // namespace
@@ -126,6 +97,11 @@ bool StatusRow::Init()
 
 void StatusRow::SetStatuses(const std::vector<StatusStack>& statuses)
 {
+    if (std::equal(statuses.begin(), statuses.end(), statuses_.begin(), statuses_.end(),
+        [](const auto& a, const auto& b) { return a.type == b.type && a.amount == b.amount; }))
+    {
+        return;
+    }
     statuses_ = statuses;
     Rebuild();
 }
@@ -141,19 +117,23 @@ void StatusRow::Rebuild()
         {
             continue;
         }
+        const Vec2 center((index % kBadgesPerRow) * kBadgeGap,
+                          -(index / kBadgesPerRow) * (kBadgeHeight + 3.0f));
         auto* badge = DrawNode::create();
-        badge->setPosition(index * kBadgeGap, 0);
+        badge->setPosition(center);
         const Color3B color = ColorOf(status.type);
-        Rect rect(-kBadgeWidth * 0.5f, -kBadgeHeight * 0.5f, kBadgeWidth, kBadgeHeight);
+        const Rect rect(-kBadgeWidth * 0.5f, -kBadgeHeight * 0.5f, kBadgeWidth, kBadgeHeight);
         theme::FillRoundRect(badge, rect, 7.0f, theme::ToColor4F(color, 0.9f));
         theme::StrokeRoundRect(
             badge, rect, 7.0f,
             theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.3f)), 1.0f);
         container_->addChild(badge);
 
-        auto* label =
-            theme::MakeLabel(ShortName(status.type) + std::to_string(status.amount), 13.0f);
-        label->setPosition(index * kBadgeGap, 0);
+        auto* label = theme::MakeLabel(std::string(ToDisplayName(status.type)) + " " +
+                                       std::to_string(status.amount), 13.0f);
+        const float text_width = label->getContentSize().width;
+        if (text_width > kBadgeWidth - 6.0f) label->setScale((kBadgeWidth - 6.0f) / text_width);
+        label->setPosition(center);
         container_->addChild(label, 2);
         ++index;
     }
