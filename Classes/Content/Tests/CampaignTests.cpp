@@ -6,6 +6,8 @@
 
 #include "Content/AdventureRun.h"
 #include "Content/Dragon.h"
+#include "Content/Events/EventBenefits.h"
+#include "Core/Contracts/StatusIds.h"
 
 namespace {
 using namespace cts::battle;
@@ -234,20 +236,66 @@ void CheckMirrorAndPrices() {
 }
 
 void CheckFinalEvents() {
-  for (unsigned seed = 1; seed <= 16; ++seed) {
-    AdventureRun run({warrior}, GenerateStageMap(4, seed).value(), seed);
-    Check(run.Enter(2).has_value(), "最终备战事件没有可用选项");
-    const auto id = run.Rooms().Current()->id;
-    Check(id == EventId::F01 || id == EventId::F04, "不能抽到没有实机效果的备战事件");
-    if (id == EventId::F01) Check(!run.Vote(a, 1), "不可兑现的招式前格挡不应开放");
-    Check(run.Vote(a, 0) && run.SettleEvent() && run.Enter(3), "最终备战未完成");
-    const auto start = run.StartBattle(first, 42);
-    Check(start.update.frame.has_value(), "最终备战无法开战");
-    const auto& slot = start.update.frame->snapshot.players.front();
-    if (id == EventId::F01) Check(slot.energy == 5, "首轮巨龙能量未兑现");
-    else Check(!slot.combatant.statuses.empty(), "刻盾未发放人工制品");
-    Check(run.Cancel(first) && run.Resources().Assets(a)->pending.size() == 1,
-          "巨龙重试丢失已登记的个人奖励");
+  for (const auto id : {EventId::F01, EventId::F02, EventId::F03, EventId::F04, EventId::F05}) {
+    std::set<EventId> seen;
+    for (const auto& event : EventCatalog()) if (event.id != id) seen.insert(event.id);
+    for (std::size_t option : {0u, 1u}) {
+      constexpr unsigned seed = 7;
+      AdventureRun run({warrior}, GenerateStageMap(4, seed).value(), seed, seen);
+      Check(run.Enter(2) && run.Rooms().Current() && run.Rooms().Current()->id == id &&
+            run.Vote(a, option) && run.SettleEvent() && run.Enter(3), "备战事件任一分支都应可正式选择和结算");
+      const auto benefit = EventBenefitRelic(id, option, true).value();
+      const auto* assets = run.Resources().Assets(a);
+      Check(assets->pending.size() == 1 && assets->pending.front().event == id &&
+            assets->pending.front().option == option && !assets->relics.count(benefit),
+            "巨龙备战应只登记一次、不能写入永久遗物");
+      const auto verify = [&](BattleId battle) {
+        const auto start = run.StartBattle(battle, 42);
+        const auto& setup = run.StartedSetup();
+        Check(start.update.frame && setup && setup->encounter == EnemyLineup{DragonDefinition(1)->id} &&
+              std::count(setup->players[0].relics.begin(), setup->players[0].relics.end(), benefit) == 1,
+              "巨龙入场未恰好装配所选分支");
+        const auto& slot = start.update.frame->snapshot.players.front();
+        const auto stacks = [&](StatusTypeId kind) {
+          const auto& statuses = slot.combatant.statuses;
+          const auto it = std::find_if(statuses.begin(), statuses.end(), [=](const auto& s) { return s.type == kind; });
+          return it == statuses.end() ? 0 : it->stacks;
+        };
+        const bool coin = id == EventId::F02 && option == 0;
+        const bool tool = id == EventId::F05;
+        Check(slot.energy == (id == EventId::F01 && option == 0 ? 5 : 3) && slot.combatant.block == 0 &&
+              stacks(kArtifactStatus) == (id == EventId::F04 && option == 0 ? 1 : 0) &&
+              stacks(kStrengthStatus) == (id == EventId::F04 && option == 1 ? 2 : 0) &&
+              slot.hand.size() == (coin || tool ? 6u : 5u), "巨龙首轮实际资源或状态不符");
+        if (coin || tool) {
+          const auto card = coin ? CardId(CardPool::Special, 3) : CardId(CardPool::Colorless, option == 0 ? 10 : 12);
+          const bool upgraded = tool && option == 0;
+          Check(std::count_if(slot.hand.begin(), slot.hand.end(), [&](const auto& held) {
+                  return held.definition == card && held.upgraded == upgraded;
+                }) == 1 && setup->players[0].permanentDeck.size() == 10 &&
+                run.Resources().Players()[0].deck.size() == 10,
+                "临时牌形态错误、重复生成或被写入永久牌组");
+        }
+      };
+      verify(first);
+      Check(run.Cancel(first) && run.Resources().Assets(a)->pending.size() == 1,
+            "巨龙重试丢失已登记的个人奖励");
+      verify(second);
+
+      // 用同一备战事件连到非巨龙实战，验证入场过滤而不只是合法地图没有其他出口。
+      AdventureRun other({Fixture(a)}, Map(4, {RoomType::Event, RoomType::Boss}), seed, seen);
+      Check(other.Enter(0) && other.Vote(a, option) && other.SettleEvent() && other.Enter(1),
+            "非巨龙战隔离夹具未保留待兑现收益");
+      const auto start = other.StartBattle(first, 42);
+      const auto& setup = other.StartedSetup();
+      Check(start.update.frame && setup && setup->encounter == BossLineup(StageBoss::Taotie, 1) &&
+            setup->players[0].relics.empty(), "巨龙备战分支错误装入非巨龙战");
+      const auto& slot = start.update.frame->snapshot.players.front();
+      Check(slot.energy == 3 && slot.hand.size() == 5 && slot.combatant.block == 0 &&
+            slot.combatant.statuses.empty(), "非巨龙战首轮受到了巨龙备战收益");
+      Win(other);
+      Check(other.Resources().Assets(a)->pending.size() == 1, "非巨龙胜利不得核销备战收益");
+    }
   }
 }
 

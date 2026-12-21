@@ -34,6 +34,15 @@ namespace cts::battle
   std::optional<std::int32_t> secondPhaseHp;
   std::uint32_t phase = 1;
   bool phaseOpeningPending = false;
+
+  BossMechanic mechanic = BossMechanic::None;
+  const IEnemyPolicy* bossPolicy = nullptr;
+  std::optional<EntityId> bossParent;
+  std::uint32_t lastExecutedMove = 0;
+  CardClass lastPlayedClass = CardClass::Other;
+  bool attackHpLostThisMove = false;
+  int completedNaps = 0;
+  int crownHpLostThisRound = 0;
 };
 
 } // namespace cts::battle

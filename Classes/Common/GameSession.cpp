@@ -2,15 +2,14 @@
 
 #include <algorithm>
 #include <exception>
+#include <set>
 #include <string>
 #include <utility>
 
 #include "Content/BattleContent.h"
 #include "Content/CardDescriptions.h"
 #include "Content/Characters.h"
-#include "Content/Dragon.h"
 #include "Content/Maps/StageMap.h"
-#include "Content/Monsters.h"
 #include "Content/Relics/RelicCatalog.h"
 #include "Content/Relics/RelicRegistry.h"
 
@@ -87,29 +86,6 @@ CharacterData ToCharacterData(const cts::content::CharacterInfo& hero)
     return data;
 }
 
-std::string EnemyDisplayName(cts::battle::EnemyDefinitionId id)
-{
-    if (const auto* monster = cts::content::MonsterForDefinition(id))
-    {
-        return std::string(monster->name);
-    }
-    for (const auto& boss : cts::content::StageBosses())
-    {
-        if (boss.solo.id == id || boss.duo.id == id)
-        {
-            return std::string(boss.name);
-        }
-    }
-    for (const auto* dragon : {cts::content::DragonDefinition(1), cts::content::DragonDefinition(2)})
-    {
-        if (dragon != nullptr && dragon->id == id)
-        {
-            return "巨龙";
-        }
-    }
-    return "敌人";
-}
-
 } // namespace
 
 const MapNode* RunMap::Find(int id) const
@@ -157,6 +133,115 @@ CharacterData GameSession::BuildCharacterData(std::uint32_t definition_id)
     const auto* hero = cts::content::FindCharacterInfo(
         static_cast<battle::CharacterDefinitionId>(definition_id));
     return hero == nullptr ? CharacterData() : ToCharacterData(*hero);
+}
+
+std::unique_ptr<GameSession> GameSession::CreateBossTest(const BossTestConfig& config)
+{
+    using namespace cts::content;
+    constexpr battle::PlayerId player{1};
+    const auto* hero = FindCharacterInfo(config.character);
+    if (hero == nullptr || !hero->definition)
+    {
+        return nullptr;
+    }
+
+    StageMap map;
+    map.stage = 4;
+    map.boss = config.boss;
+    if (config.boss)
+    {
+        const auto& bosses = StageBosses();
+        const auto it = std::find_if(bosses.begin(), bosses.end(), [&](const auto& entry) {
+            return entry.boss == *config.boss;
+        });
+        if (it == bosses.end())
+        {
+            return nullptr;
+        }
+        map.stage = it->stage;
+    }
+    // 正式房型与阶段；入口放在第 1 层，以便 AdventureRun 正常验证进入。
+    map.nodes.push_back({3, 1, config.boss ? RoomType::Boss : RoomType::Dragon, {}});
+
+    AdventureSeat seat{player, config.character, std::nullopt};
+    std::optional<PotionId> potion;
+    if (config.practice)
+    {
+        // 复用正式已确认开局构筑的输入结构。起始遗物已持有，不再额外加先古遗物。
+        const int hp = hero->definition->baseMaxHp + 60;
+        AncientResult build{hero->starterRelic, hero->definition->starterDeck, hp, hp};
+        for (auto& entry : build.deck)
+        {
+            const auto upgraded = NextCardUpgrade(entry);
+            if (!upgraded)
+            {
+                return nullptr;
+            }
+            entry = *upgraded;
+        }
+        const auto extra = [&](std::uint16_t number) {
+            const auto id = CardId(hero->pool, number);
+            const auto* info = FindCardInfo(id);
+            if (info == nullptr || !info->IsCharacterReward(false) || !info->CanPlayForm(true))
+            {
+                return false;
+            }
+            build.deck.push_back({id, true});
+            return true;
+        };
+        switch (hero->pool)
+        {
+            case CardPool::Ironclad:
+                if (!extra(109) || !extra(117) || !extra(202)) return nullptr;
+                potion = PotionId::BloodPotion;
+                break;
+            case CardPool::Silent:
+                if (!extra(111) || !extra(114) || !extra(202)) return nullptr;
+                potion = PotionId::PoisonPotion;
+                break;
+            case CardPool::Ronin:
+                if (!extra(108) || !extra(111) || !extra(206)) return nullptr;
+                // 浪人尚无已发布的战斗药水，不绕过库存或伪造药水定义。
+                break;
+            default:
+                return nullptr;
+        }
+        if (potion)
+        {
+            const auto* info = FindPotionInfo(*potion);
+            if (info == nullptr || !info->rarity ||
+                FindPotionBattleDefinition(static_cast<battle::PotionDefinitionId>(*potion)) == nullptr)
+            {
+                return nullptr;
+            }
+            build.potionRequest = info->rarity;
+        }
+        seat.ancient = std::move(build);
+    }
+
+    try
+    {
+        auto session = std::unique_ptr<GameSession>(new GameSession());
+        session->character_ = ToCharacterData(*hero);
+        session->run_ = std::make_unique<AdventureRun>(
+            std::vector<AdventureSeat>{std::move(seat)}, std::move(map), config.seed,
+            std::set<EventId>{}, AdventureBalance{}, AdventureMode::BossTest);
+        session->battle_client_ = std::make_unique<AdventureBattleClient>(*session->run_, player);
+        if (potion && (!session->run_->OfferPotion(player, *potion) ||
+                       !session->run_->ResolvePotion(player, true)))
+        {
+            return nullptr;
+        }
+        if (!session->EnterNode(0) || !session->BeginBattleWithSeed(config.seed))
+        {
+            return nullptr;
+        }
+        return session;
+    }
+    catch (const std::exception&)
+    {
+        return nullptr;
+    }
 }
 
 CardData GameSession::BuildCardData(battle::DeckEntry entry)
@@ -384,14 +469,18 @@ std::optional<cts::content::RoomResult> GameSession::EnterNode(int id)
 
 bool GameSession::BeginBattle()
 {
+    const std::uint64_t battle_seed = (static_cast<std::uint64_t>(seed_) << 32) ^
+        (next_battle_id_ * 0x9E3779B97F4A7C15ULL) ^ 0xA5A5A5A5ULL;
+    return BeginBattleWithSeed(battle_seed);
+}
+
+bool GameSession::BeginBattleWithSeed(std::uint64_t battle_seed)
+{
     if (!run_ || !battle_client_ || active_battle_ || !run_->Rooms().Rooms().Current())
     {
         return false;
     }
     const battle::BattleId id{next_battle_id_++};
-    const std::uint64_t battle_seed =
-        (static_cast<std::uint64_t>(seed_) << 32) ^
-        (static_cast<std::uint64_t>(id) * 0x9E3779B97F4A7C15ULL) ^ 0xA5A5A5A5ULL;
     battle::BattleStartResult result;
     try
     {
@@ -766,23 +855,11 @@ bool GameSession::ChooseEventCard(std::size_t group, std::optional<std::size_t> 
     return true;
 }
 
-std::vector<std::string> GameSession::current_enemy_names() const
+const std::vector<battle::EnemyDefinitionId>& GameSession::current_enemy_lineup() const
 {
-    std::vector<std::string> names;
-    if (!run_)
-    {
-        return names;
-    }
-    const auto lineup = cts::content::CurrentEnemies(run_->Rooms().Rooms(), 1);
-    if (!lineup)
-    {
-        return names;
-    }
-    for (const auto id : *lineup)
-    {
-        names.push_back(EnemyDisplayName(id));
-    }
-    return names;
+    static const std::vector<battle::EnemyDefinitionId> empty;
+    // 开战实参已有 BossLineup 的保留槽，也覆盖事件战的特殊阵容。
+    return run_ && run_->StartedSetup() ? run_->StartedSetup()->encounter : empty;
 }
 
 } // namespace cocosthespire

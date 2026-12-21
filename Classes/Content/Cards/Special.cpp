@@ -10,14 +10,17 @@ void SpecialCards(Pool cards) {
   };
   cards.Add(2, "小刀", Attack, Special, shiv(4), shiv(6));
 
-  // 巨龙及首领遗物带入的牌。未给出升级形态时不补造升级数值。
-  cards.Add(3, "金币", Skill, Special, Exhaust(Self(0, {Energy(2)})), std::nullopt);
+  // 巨龙和模具事件使用同一枚金币。抽后钩子仅授权其基础形态。
+  auto coin = Exhaust(Self(0, {Energy(2)}));
+  coin.afterDrawGeneration = true;
+  cards.Add(3, "金币", Skill, Special, std::move(coin), std::nullopt);
   cards.Pending(4, "熔化金属", CardKind::Status, Special, kUnplayable, std::nullopt);
   cards.Pending(5, "灼伤", CardKind::Status, Special, kUnplayable, std::nullopt);
-  // 美杜莎与蛇瞳共用同一牌面：未打出时保留，只有打出才获得石化。
-  auto gaze = Retain(Exhaust(Self(0, {Draw(3), Gain(battle::kPetrifyStatus, 1)})));
-  gaze.afterDrawGeneration = true;
-  cards.Add(6, "直视", Skill, Special, std::move(gaze), std::nullopt);
+  // 美杜莎和蛇瞳共用状态牌。它可主动打出，不算技能，未打出正常弃置。
+  auto temptation = Exhaust(Self(0, {Draw(3), Gain(battle::kPetrifyStatus, 1)}));
+  temptation.afterDrawGeneration = true;
+  temptation.battleOnly = true;
+  cards.Add(6, "诱惑", CardKind::Status, Special, std::move(temptation), std::nullopt);
   cards.Pending(7, "铃铛的诅咒", CardKind::Curse, Special, std::nullopt, std::nullopt);
 }
 

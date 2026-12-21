@@ -7,6 +7,7 @@
 
 #include "Battle/Actions/StatusActions.h"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -238,6 +239,18 @@ StepResult DecayTimedStatusesAction::advance(ActionContext& context,
       StatusSystem::Remove(state, target_, kTemporaryStrengthStatus, std::nullopt) == StatusResult::Fault ||
       StatusSystem::Remove(state, target_, kTemporaryDexterityStatus, std::nullopt) == StatusResult::Fault) {
     return Fault();
+  }
+  const auto regeneration = StatusSystem::Stacks(state, target_, kRegenerationStatus);
+  if (!regeneration) return Fault();
+  if (*regeneration > 0) {
+    if (auto* enemy = state.findEnemy(target_)) {
+      if (enemy->hp > enemy->maxHp) return Fault();
+      enemy->hp += std::min(*regeneration, enemy->maxHp - enemy->hp);
+      if (StatusSystem::Decay(state, target_, kRegenerationStatus) == StatusResult::Fault) return Fault();
+    } else {
+      context.scheduleFollowUp(std::make_unique<HealAction>(target_, *regeneration));
+      context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(target_, kRegenerationStatus, 1));
+    }
   }
   return StepCompleted{};
 }

@@ -57,7 +57,14 @@ enum class StatusType
     kFan,
     kRandomAim,
     kIntangible,
-    kReplay
+    kReplay,
+    kRegeneration,
+    kBarricade,
+    kCrown,
+    kRage,
+    kStaggered,
+    kSleeping,
+    kUnknown
 };
 enum class TurnPhase
 {
@@ -82,6 +89,7 @@ enum class IntentKind
     kDefend,
     kBuff,
     kDebuff,
+    kSpecial,
     kUnknown
 };
 enum class PileKind
@@ -230,6 +238,20 @@ inline const char* ToDisplayName(StatusType type)
             return "无实体";
         case StatusType::kReplay:
             return "重放";
+        case StatusType::kRegeneration:
+            return "再生";
+        case StatusType::kBarricade:
+            return "壁垒";
+        case StatusType::kCrown:
+            return "冠冕";
+        case StatusType::kRage:
+            return "怒气";
+        case StatusType::kStaggered:
+            return "僵直";
+        case StatusType::kSleeping:
+            return "打盹";
+        case StatusType::kUnknown:
+            break;
     }
     return "状态";
 }

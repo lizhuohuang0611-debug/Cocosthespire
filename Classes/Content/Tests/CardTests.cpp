@@ -40,7 +40,7 @@ constexpr CardInstanceId kCard{1};
 constexpr auto kSkill = CardId(Colorless, 24);   // 优秀直觉
 constexpr auto kAttack = CardId(Colorless, 27);  // 迅捷打击
 constexpr auto kShiv = CardId(CardPool::Special, 2);
-constexpr auto kGaze = CardId(CardPool::Special, 6);
+constexpr auto kTemptation = CardId(CardPool::Special, 6);
 constexpr auto kSample = CardId(Colorless, 48);
 
 void Require(bool ok, std::string_view message) {
@@ -690,9 +690,9 @@ void CheckCatalog() {
     Require((card.rarity == Rarity::Special) == special, "特殊牌归属错误");
     CheckForms(card);
     if (card.pool == CardPool::Event || card.id == CardId(CardPool::Special, 3) ||
-        card.id == CardId(CardPool::Special, 4) || card.id == CardId(CardPool::Special, 5) || card.id == kGaze) {
+        card.id == CardId(CardPool::Special, 4) || card.id == CardId(CardPool::Special, 5) || card.id == kTemptation) {
       Require(card.CanPlayForm(false) && !card.CanPlayForm(true) && !card.upgradedCost,
-              "三阶事件卡、金币、状态牌和直视不能再叠加普通升级");
+              "三阶事件卡、金币、状态牌和诱惑不能再叠加普通升级");
     } else {
       Require(card.CanPlayForm(false) == card.CanPlayForm(true), "常规实装牌应同时发布基础和升级形态");
     }
@@ -712,7 +712,7 @@ void CheckCatalog() {
   Require(total.size() == 6 && total[Ironclad] == 90 && total[Silent] == 91 && total[Ronin] == 64 &&
           total[Colorless] == 58 && total[CardPool::Special] == 7 && total[CardPool::Event] == 6,
           "设计卡池数量错误");
-  // 283 种双形态；金币、熔化金属、灼伤、直视及六张事件牌各只有一种形态。
+  // 283 种双形态；金币、熔化金属、灼伤、诱惑及六张事件牌各只有一种形态。
   constexpr int expectedDefinitions = 283 + 4 + 6;
   constexpr int expectedForms = 283 * 2 + 4 + 6;
   const auto checkChoice = [&](CardPool pool, std::uint16_t number, std::string_view name,
@@ -760,7 +760,7 @@ void CheckCatalog() {
     Require((FindCardInfo(id) != nullptr) == present && (present || !registry.findCard(id)),
             "无色牌编号或空号错误");
   }
-  for (auto name : {"巨石", "小刀", "金币", "熔化金属", "灼伤", "直视", "铃铛的诅咒"}) {
+  for (auto name : {"巨石", "小刀", "金币", "熔化金属", "灼伤", "诱惑", "铃铛的诅咒"}) {
     Card(CardPool::Special, name);
   }
   const auto& rhythm = Card(Ronin, "节律");
@@ -776,7 +776,7 @@ void CheckCatalog() {
   CheckDeck(Silent, {{"打击", 5}, {"防御", 5}, {"中和", 1}, {"生存者", 1}}, {});
   CheckDeck(Ronin, {{"打击", 4}, {"防御", 4}, {"凝神", 1}, {"预备", 1}}, {});
   Require(Card(Ronin, "凝神").id == CardId(Ronin, 3) && !Card(Colorless, "发现").playable &&
-          Card(Colorless, "黑暗镣铐").CanPlayForm(true) && !NextCardUpgrade({kGaze, false}) &&
+          Card(Colorless, "黑暗镣铐").CanPlayForm(true) && !NextCardUpgrade({kTemptation, false}) &&
           !NextCardUpgrade({CardId(CardPool::Special, 3), false}), "初始牌编号或未发布形态错误");
 }
 
@@ -1100,7 +1100,7 @@ void CheckSilent(bool up) {
               trick.Actor().energy == registry.hero.baseEnergy - 2 && trick.Actor().piles.hand.empty(),
               "手上技法赋予的奇巧应由主动弃牌触发一次");
   trick.ExpectDamage(0);
-  Fight trap(registry, Card(Silent, "刀刃陷阱"), up, {kEnemy, kSelected}, {kShiv, kShiv, kGaze});
+  Fight trap(registry, Card(Silent, "刀刃陷阱"), up, {kEnemy, kSelected}, {kShiv, kShiv, CardId(Colorless, 12)});
   const auto knives = trap.ExpectedHand();
   const auto wanted = Fight::Pile{knives[2], knives[0], knives[1]};
   trap.Check(trap.turns->TryPlay(kA, knives[2], {}) == PlayCardResult::Resolved &&
@@ -1198,19 +1198,23 @@ void CheckPurify(bool up) {
   }
 }
 
-void CheckGaze() {
-  const auto& card = Card(CardPool::Special, "直视");
-  Require(card.id == kGaze && card.playable && card.playable->base.retain &&
+void CheckTemptation() {
+  const auto& card = Card(CardPool::Special, "诱惑");
+  Require(card.id == kTemptation && card.kind == CardKind::Status && card.baseCost == 0 && card.playable &&
+          card.playable->base.cardClass == CardClass::Other && !card.playable->base.retain &&
+          !card.playable->base.ethereal && card.playable->base.exhaustOnPlay && card.playable->base.battleOnly &&
           card.playable->base.afterDrawGeneration && !card.playable->base.unplayable,
-          "直视应为可打出、保留且可在常规抽牌后生成的单形态技能");
-  Fight kept(card, false);
-  kept.ExpectRetain(true);
-  kept.ExpectStatus(kActor, kPetrifyStatus, 0);
+          "诱惑应为零费、消耗、可打出且仅限战斗的非保留状态牌");
+  Fight unused(card, false);
+  unused.ExpectRetain(false);
+  unused.ExpectStatus(kActor, kPetrifyStatus, 0);
+  unused.Check(unused.Actor().piles.exhaust.empty(), "没打出的诱惑应弃置而非消耗");
   Fight game(card, false);
   const auto hand = game.ExpectedHand(3);
   game.Play({}, 0, true);
-  game.Check(game.Actor().piles.hand == hand && game.Actor().roundHistory.extraDrawn == 3,
-             "直视应免费抽取三张实际牌并消耗");
+  game.Check(game.Actor().piles.hand == hand && game.Actor().roundHistory.extraDrawn == 3 &&
+             game.Actor().roundHistory.cardsPlayed == 1 && !game.Actor().roundHistory.skillsPlayed &&
+             !game.Actor().battleHistory.skillsPlayed, "诱惑应免费实抽三张并消耗，但不计为技能");
   game.ExpectStatus(kActor, kPetrifyStatus, 1);
   game.ExpectStatus(kAlly, kPetrifyStatus, 0);
   game.Check(game.turns->EndTurn(kA) == TurnResult::Applied && game.turns->EndTurn(kB) == TurnResult::Advanced &&
@@ -1993,7 +1997,7 @@ int main() {
     CheckBatSweep();
     CheckMissingUpgrade();
     CheckMerchantCards();
-    CheckGaze();
+    CheckTemptation();
     Fight(Card(CardPool::Special, "金币"), false).Play({}, 0, true, 2);
     for (bool up : {false, true}) {
       CheckTopChoices(up);

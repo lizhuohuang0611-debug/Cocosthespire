@@ -23,9 +23,10 @@ void Colorless(Pool cards) {
             Innate(Enemy(1, {Dynamic(Rule::DrawPileDamage)})),
             Innate(Enemy(0, {Dynamic(Rule::DrawPileDamage)})));
   cards.Pending(9, "应急按钮", Skill, Uncommon, 0, 0);
+  auto purifyPlus = Retain(Exhaust(Self(0, {ChooseHand(0, 5), ExhaustChosen()})));
+  purifyPlus.battleStartGeneration = true;
   cards.Add(10, "净化", Skill, Uncommon,
-            Retain(Exhaust(Self(0, {ChooseHand(0, 3), ExhaustChosen()}))),
-            Retain(Exhaust(Self(0, {ChooseHand(0, 5), ExhaustChosen()}))));
+            Retain(Exhaust(Self(0, {ChooseHand(0, 3), ExhaustChosen()}))), std::move(purifyPlus));
   cards.Pending(16, "神气制胜", Power, Uncommon, 0, 0);
   cards.Pending(17, "炸弹", Skill, Uncommon, 2, 2);
   const auto foresight = Self(0, {Draw(2), ChooseHand(), TopChosen()});
@@ -71,8 +72,9 @@ void Colorless(Pool cards) {
   cards.Add(53, "究极打击", Attack, Uncommon, Enemy(1, {Hit(14)}), Enemy(1, {Hit(20)}));
   cards.Pending(54, "连射", Attack, Uncommon, kXCost, kXCost);
 
-  cards.Add(12, "战略大师", Skill, Rare,
-            Exhaust(Self(0, {Draw(3)})), Exhaust(Self(0, {Draw(4)})));
+  auto master = Exhaust(Self(0, {Draw(3)}));
+  master.battleStartGeneration = true;
+  cards.Add(12, "战略大师", Skill, Rare, std::move(master), Exhaust(Self(0, {Draw(4)})));
   cards.Pending(13, "乱战", Power, Rare, 2, 1);
   // 两种检索均由 FinalizePools 在完整目录上装配；没有白名单时不发布。
   cards.Pending(14, "秘密技法", Skill, Rare, 0, 0);

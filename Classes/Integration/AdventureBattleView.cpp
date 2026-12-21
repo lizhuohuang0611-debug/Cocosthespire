@@ -1,36 +1,46 @@
 #include "Integration/AdventureBattleView.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
 #include "Content/CardCatalog.h"
+#include "Content/Dragon.h"
+#include "Content/Monsters.h"
+#include "Content/StageBoss.h"
 
 namespace cocosthespire {
 
 AdventureBattleView::AdventureBattleView(cts::content::AdventureBattleClient& client,
-                                         const std::vector<std::string>& enemy_names)
+                                         const std::vector<battle::EnemyDefinitionId>& lineup)
     : client_(client)
 {
-    BuildEnemyNames(enemy_names);
-}
-
-void AdventureBattleView::BuildEnemyNames(const std::vector<std::string>& names)
-{
+    using namespace cts::content;
     const auto snapshot = client_.latestSnapshot();
     if (!snapshot)
     {
         return;
     }
-    for (std::size_t i = 0; i < snapshot->enemies.size(); ++i)
+    const auto& bosses = StageBosses();
+    for (std::size_t i = 0; i < std::min(snapshot->enemies.size(), lineup.size()); ++i)
     {
-        const std::uint64_t entity = static_cast<std::uint64_t>(snapshot->enemies[i].combatant.id);
-        if (i < names.size() && !names[i].empty())
+        const auto definition = lineup[i];
+        const auto entity = snapshot->enemies[i].combatant.id;
+        // 初始快照含沉睡/未唤出的实体；此处按原始槽绑定身份，不按存活者重编号。
+        if (const auto name = BossEnemyName(definition); !name.empty())
         {
-            enemy_names_[entity] = names[i];
+            const bool main_boss = std::any_of(bosses.begin(), bosses.end(), [definition](const auto& boss) {
+                return boss.solo.id == definition || boss.duo.id == definition;
+            });
+            enemies_.emplace(entity, EnemyInfo{std::string(name), main_boss});
         }
-        else
+        else if (definition == DragonDefinition(1)->id || definition == DragonDefinition(2)->id)
         {
-            enemy_names_[entity] = "敌人 " + std::to_string(i + 1);
+            enemies_.emplace(entity, EnemyInfo{"巨龙", true});
+        }
+        else if (const auto* monster = MonsterForDefinition(definition))
+        {
+            enemies_.emplace(entity, EnemyInfo{std::string(monster->name), false});
         }
     }
 }
@@ -84,8 +94,14 @@ const CardData* AdventureBattleView::FindCardForm(battle::CardDefinitionId defin
 
 std::string AdventureBattleView::EnemyName(battle::EntityId entity) const
 {
-    const auto it = enemy_names_.find(static_cast<std::uint64_t>(entity));
-    return it == enemy_names_.end() ? "敌人" : it->second;
+    const auto it = enemies_.find(entity);
+    return it == enemies_.end() ? "敌人" : it->second.name;
+}
+
+bool AdventureBattleView::EnemyIsBoss(battle::EntityId entity, int max_hp) const
+{
+    const auto it = enemies_.find(entity);
+    return it == enemies_.end() ? IBattleViewClient::EnemyIsBoss(entity, max_hp) : it->second.is_boss;
 }
 
 std::vector<battle::CardView> AdventureBattleView::PileCards(battle::CardZone zone) const

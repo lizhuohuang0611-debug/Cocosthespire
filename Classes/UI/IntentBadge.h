@@ -17,7 +17,9 @@ private:
     bool Init();
 
     cocos2d::DrawNode* background_ = nullptr;
+    cocos2d::Label* title_ = nullptr;
     cocos2d::Label* label_ = nullptr;
+    cocos2d::Label* follow_up_ = nullptr;
 };
 
 }  // namespace cocosthespire

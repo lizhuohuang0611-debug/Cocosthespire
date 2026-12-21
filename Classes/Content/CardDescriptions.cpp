@@ -39,7 +39,13 @@ constexpr StatusText kStatuses[] = {
     {kPlatingStatus, "覆甲", "每回合结束时，获得等同于覆甲层数的格挡，随后减少1层。", false},
     {kPetrifyStatus, "石化", "每层使每回合的常规抽牌减少1张，最低为0。额外抽牌不受影响，持续到战斗结束。", false},
     {kIntangibleStatus, "无实体", "每次受到的生命损失最多为1点。下一回合开始结算完中毒后减少1层。", false},
-    {kReplayStrikeStatus, "重放", "名称含「打击」的牌额外执行对应次数。本场战斗持续。", false}};
+    {kReplayStrikeStatus, "重放", "名称含「打击」的牌额外执行对应次数。本场战斗持续。", false},
+    {kRegenerationStatus, "再生", "行动结束时按层数恢复生命，随后减少1层。", false},
+    {kBarricadeStatus, "壁垒", "开始行动时不清除剩余格挡。", false},
+    {kCrownStatus, "冠冕", "每层使最终审判增加1段。每个玩家回合本体首次实际失去20点生命时破1冠。", false},
+    {kRageStatus, "怒气", "以整招为单位累计，最多3层；失控冲撞会清空。", false},
+    {kStaggeredStatus, "僵直", "下一招空过。米诺陶洛斯僵直时受到的攻击伤害增加50%，与易伤乘算；沉睡巨人惊醒时不增加承伤。", false},
+    {kSleepingStatus, "打盹", "实际失去生命会提前惊醒。只消耗格挡不会唤醒。", false}};
 
 const StatusText* FindStatus(StatusTypeId id) {
   for (const auto& status : kStatuses) {

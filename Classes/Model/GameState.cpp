@@ -21,7 +21,8 @@ namespace {
  ***************************************************************************/
 bool ValidCard(const ContentRegistry& content, const DeckEntry& entry) {
   const auto* card = content.findCard(entry.definition);
-  return card && card->id == entry.definition && (!entry.upgraded || card->upgraded);
+  return card && card->id == entry.definition && (!entry.upgraded || card->upgraded) &&
+         !(entry.upgraded ? card->upgraded->battleOnly : card->base.battleOnly);
 }
 }  // namespace
 

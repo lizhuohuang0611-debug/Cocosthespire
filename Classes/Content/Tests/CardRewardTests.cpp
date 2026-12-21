@@ -7,11 +7,13 @@
 #include "Battle/Actions/ActionExecutor.h"
 #include "Battle/Systems/ContentAssembly.h"
 #include "Battle/Systems/DrawSystem.h"
+#include "Battle/Systems/StatusSystem.h"
 #include "Content/BattleContent.h"
 #include "Content/CardRewards.h"
 #include "Content/Maps/Encounters.h"
 #include "Content/Relics/AncientRelics.h"
 #include "Content/Relics/BossRewards.h"
+#include "Core/Contracts/StatusIds.h"
 #include "Model/BattleState.h"
 
 namespace {
@@ -59,10 +61,21 @@ void ShopAndTransforms() {
         TransformCandidates(CardId(CardPool::Silent, 1), false).size() == 80 &&
         TransformCandidates(CardId(CardPool::Ironclad, 103), true).size() == 84,
         "变化不应保留原牌、跨池或忽略多人限制");
-  const auto metal = TransformCandidates(CardId(CardPool::Special, 4), false);
-  Check(metal.size() == 1 && metal.front().definition == CardId(CardPool::Special, 5) &&
-        !metal.front().upgraded && TransformCandidates(CardId(CardPool::Ronin, 601), false).empty() &&
+  constexpr auto metal = CardId(CardPool::Special, 4);
+  constexpr auto burn = CardId(CardPool::Special, 5);
+  constexpr auto temptation = CardId(CardPool::Special, 6);
+  for (bool duo : {false, true}) {
+    const auto fromMetal = TransformCandidates(metal, duo);
+    const auto fromBurn = TransformCandidates(burn, duo);
+    Check(fromMetal.size() == 1 && fromMetal.front().definition == burn && !fromMetal.front().upgraded &&
+          fromBurn.size() == 1 && fromBurn.front().definition == metal && !fromBurn.front().upgraded &&
+          TransformCandidates(temptation, duo).empty(), "诱惑不能参与状态牌之间的变化");
+  }
+  Check(TransformCandidates(CardId(CardPool::Ronin, 601), false).empty() &&
         TransformCandidates(CardId(CardPool::Special, 7), false).empty(), "特殊牌变化错误");
+  const auto prepared = PreparePlayer({PlayerId{1}, kIroncladCharacter, 80, 80, {{temptation}}, {}});
+  const auto* issue = std::get_if<PlayerSetupIssue>(&prepared);
+  Check(issue && *issue == PlayerSetupIssue::CardUnavailable, "仅限战斗的诱惑不能加入永久牌组");
 }
 
 void PlayablePools() {
@@ -221,7 +234,11 @@ void FirstEncounter() {
   auto start = offer.Confirm({ancient::B08}, 70, 70, draws).value();
   Check(start.hp == 40 && start.HasPlayableDeck(), "基础训练手册开局错误");
   const auto map = GenerateStageMap(1, 1234).value();
-  const auto* definition = BossDefinition(map.boss.value(), 1);
+  const auto boss = map.boss.value();
+  Check(boss == StageBoss::Taotie || boss == StageBoss::Medusa, "第一阶段 Boss 错误");
+  const bool taotie = boss == StageBoss::Taotie;
+  const auto lineup = BossLineup(boss, 1);
+  Check(lineup.size() == (taotie ? 3 : 1), "第一阶段 Boss 阵容错误");
   const auto& registry = BattleContent();
   const auto& hero = *FindCharacterInfo(kSilentCharacter);
   BattleState state;
@@ -238,16 +255,33 @@ void FirstEncounter() {
   }
   state.nextCardInstanceId = state.cardInstances.size() + 1;
   state.content = &registry;
-  auto& enemy = state.enemies.emplace_back();
-  enemy.entity = EntityId{20};
-  enemy.hp = enemy.maxHp = definition->maxHp;
+  std::vector<EnemyContentBinding> bindings;
+  for (const auto id : lineup) {
+    const auto* definition = registry.findEnemy(id);
+    Check(definition != nullptr, "首领阵容缺少正式定义");
+    auto& enemy = state.enemies.emplace_back();
+    enemy.entity = EntityId{20 + bindings.size()};
+    enemy.hp = enemy.maxHp = definition->maxHp;
+    bindings.push_back({enemy.entity, id});
+  }
   auto config = ContentAssembly::Build(state, registry, {{player.player, hero.id, {hero.starterRelic}}},
-                                       {{enemy.entity, definition->id}}, 1234);
+                                       bindings, 1234);
   ActionExecutor executor(state);
   TurnManager turns(executor, std::move(config.value()));
   Check(turns.StartFirstRound() == TurnResult::Advanced && player.piles.hand.size() == 7 &&
-        player.energy == 3 && enemy.intent && enemy.intent->moveId / 100 == static_cast<unsigned>(*map.boss),
-        "从开局、地图、角色和遗物到正式 Boss 战斗的接入失败");
+        player.energy == 3 && player.hp == 40, "B08 和蛇之戒指未接入正式首领战斗");
+  const auto& enemy = state.enemies.front();
+  Check(enemy.hp == (taotie ? 140 : 135) && enemy.hp == enemy.maxHp && enemy.block == (taotie ? 0 : 10) &&
+        StatusSystem::Stacks(state, enemy.entity, kArtifactStatus) == (taotie ? 1 : 2) &&
+        enemy.intent && enemy.intent->moveId == (taotie ? 101u : 201u) &&
+        enemy.intent->targets == std::vector<EntityId>{player.entity},
+        "地图首领的开场生命、防护或首招错误");
+  if (taotie) {
+    for (std::size_t i : {1u, 2u}) {
+      const auto& ore = state.enemies[i];
+      Check(ore.maxHp == 12 && !ore.hp && !ore.intent, "矿石应在掘地前休眠");
+    }
+  }
 }
 }  // namespace
 

@@ -84,6 +84,12 @@ public:
         addChild(online);
         button_y -= 76.0f;
 
+        auto* boss_test = FlatButton::Create("Boss 测试", Size(320, 62),
+                                             []() { SceneRouter::GoToBossTest(); });
+        boss_test->setPosition(kDesignWidth * 0.5f, button_y);
+        addChild(boss_test);
+        button_y -= 76.0f;
+
         auto* quit =
             FlatButton::Create("退出游戏", Size(320, 62), []() { Director::getInstance()->end(); });
         quit->setPosition(kDesignWidth * 0.5f, button_y);
@@ -91,7 +97,7 @@ public:
 
         auto* hint = theme::MakeLabel("鼠标拖拽手牌出牌 · 空格结束回合 · Tab 查看战斗历史 · F11 全屏",
                                       15.0f, theme::kTextDim);
-        hint->setPosition(kDesignWidth * 0.5f, 112.0f);
+        hint->setPosition(kDesignWidth * 0.5f, 88.0f);
         addChild(hint);
 
         auto* footer =

@@ -57,10 +57,7 @@ class Registry final : public CardRegistry {
   }
 
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
-    for (const auto& boss : StageBosses()) {
-      if (boss.solo.id == id) return &boss.solo;
-      if (boss.duo.id == id) return &boss.duo;
-    }
+    if (const auto* boss = FindBossEnemy(id)) return boss;
     for (const auto* dragon : {DragonDefinition(1), DragonDefinition(2)}) {
       if (dragon && dragon->id == id) return dragon;
     }
@@ -127,6 +124,8 @@ PlayerSetupResult PreparePlayer(battle::PlayerSetup player) {
   for (const auto& entry : player.permanentDeck) {
     const auto* card = registry.findCard(entry.definition);
     if (!card || (entry.upgraded && !card->upgraded)) return PlayerSetupIssue::CardUnavailable;
+    const auto& form = entry.upgraded ? *card->upgraded : card->base;
+    if (form.battleOnly) return PlayerSetupIssue::CardUnavailable;
   }
   // 战士的初始遗物只参与战后结算；不能用空钩子绕过 GameState 的入场校验。
   auto& relics = player.relics;

@@ -101,7 +101,13 @@ struct CharacterDefinition {
   功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
   说    明：仅当本地尚未定义该类型时补齐。
  ***************************************************************************/
-struct RelicDefinition { RelicDefinitionId id; std::vector<HookSpec> hooks; };
+enum class DragonRelicEffect { None, G2Shield, W1Shield, Seal, EndHandGuard };
+struct RelicDefinition {
+    RelicDefinitionId id;
+    std::vector<HookSpec> hooks;
+    DragonRelicEffect dragonEffect = DragonRelicEffect::None;
+    bool drawOnFirstHeavyAttack = false;
+};
 
 /***************************************************************************
   类型名称：EnemyDefinition
@@ -113,11 +119,18 @@ struct RelicDefinition { RelicDefinitionId id; std::vector<HookSpec> hooks; };
   功    能：静态敌人定义；可选第二条生命，使用同一策略读取 phase。
   说    明：默认无阶段；第二阶段生命必须为正，转换丢弃溢出伤害。
  ***************************************************************************/
+enum class BossMechanic {
+    None, Taotie, Hematite, Obsidian, Medusa, Giant, Mirror, Minotaur,
+    Angel, CherubA, CherubB, Dragon
+};
 struct EnemyDefinition {
     EnemyDefinitionId id;
     std::int32_t maxHp;
     EnemyPolicyId policy;
     std::optional<std::int32_t> secondPhaseHp;
+    BossMechanic mechanic = BossMechanic::None;
+    int openingBlock = 0;
+    int openingArtifact = 0;
 };
 
 /***************************************************************************
@@ -190,6 +203,14 @@ struct EnemyDecisionView {
     std::vector<CombatantView> enemies;
     std::uint32_t phase = 1;
     bool phaseOpeningPending = false;
+    std::uint32_t lastExecutedMove = 0;
+    CardClass lastPlayedClass = CardClass::Other;
+    bool napping = false;
+    int completedNaps = 0;
+    int rage = 0;
+    int crowns = 0;
+    bool hematiteAlive = false;
+    bool obsidianAlive = false;
 };
 
 /***************************************************************************
