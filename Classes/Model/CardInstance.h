@@ -8,9 +8,24 @@
 #ifndef COCOSTHESPIRE_CLASSES_MODEL_CARDINSTANCE_H_
 #define COCOSTHESPIRE_CLASSES_MODEL_CARDINSTANCE_H_
 
+#include <cstdint>
+#include <vector>
+
 #include "Common/Ids.h"
+#include "Core/Contracts/ContentTypes.h"
 
 namespace cts::battle {
+
+// 只记录已生效的操作及期限，不缓存费用，也不在过期时恢复旧报价。
+struct CardCostChange {
+  CardChange change = CardChange::CostFree;
+  ChangeDuration duration = ChangeDuration::Battle;
+  int amount = 0;
+  // 用轮内计数把动态减费放回封顶之前或之后；跨轮保留的修改从零开始。
+  std::uint64_t attacksBefore = 0;
+  std::uint64_t skillsBefore = 0;
+  std::uint64_t teamExhaustedBefore = 0;  // 跨轮保留，与本轮牌型计数分开。
+};
 
 /***************************************************************************
   类型名称：CardInstance
@@ -22,6 +37,17 @@ struct CardInstance {
   CardDefinitionId definition{};  // 指向静态定义的 ID。
   PlayerId owner{};  // 拥有该牌的玩家。
   bool upgraded = false;  // 是否使用升级形态。
+  int replay = 0;  // 本场附加执行次数，非额外支付或复制。
+  bool exhaustOnPlay = false;
+  bool retainTurn = false;
+  bool ethereal = false;
+  // 仅由本轮效果赋予的标记才需复原；原有升级和本场效果不能误清。
+  bool upgradeTurn = false;
+  bool etherealTurn = false;
+  bool exhaustOnPlayTurn = false;
+  std::vector<CardCostChange> costChanges{};  // 按生效顺序重算。
+  bool sly = false, slyTurn = false;
+  int attackGrowth = 0;  // 同名牌不共享，洗回牌堆不重置。
 };
 
 }  // namespace cts::battle

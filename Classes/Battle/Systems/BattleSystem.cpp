@@ -19,6 +19,7 @@
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/ContentAssembly.h"
 #include "Battle/Systems/CardMutationSystem.h"
+#include "Battle/Systems/CardCostSystem.h"
 #include "Battle/Systems/DrawSystem.h"
 #include "Model/BattleState.h"
 
@@ -129,7 +130,9 @@ CardView HandCard(const BattleState& state,
     throw std::logic_error("Snapshot missing card definition");
   }
   const auto& form = instance->upgraded ? *definition->upgraded : definition->base;
-  return {id, instance->definition, instance->upgraded, form.energyCost};
+  const auto* owner = state.findPlayer(instance->owner);
+  if (!owner) throw std::logic_error("Snapshot missing card owner");
+  return {id, instance->definition, instance->upgraded, CardCostSystem::Quote(*owner, *instance, form, &state)};
 }
 
 /***************************************************************************
@@ -311,6 +314,7 @@ DispatchResult MapTurn(TurnResult result) {
     case TurnResult::NoTransition:
     case TurnResult::VictoryLocked:
     case TurnResult::Defeat: return {};
+    case TurnResult::WaitingForInput: return {CommandState::WaitingForInput, CommandError::None, false};
     case TurnResult::Busy: return Reject(CommandError::WaitingForChoice);
     case TurnResult::BattleClosed: return Reject(CommandError::BattleClosed);
     case TurnResult::WrongPhase: return Reject(CommandError::WrongPhase);
@@ -721,6 +725,13 @@ BattleSnapshot BattleSystem::snapshot() const {
   return *session_->published;
 }
 
+KillReward BattleSystem::killReward(PlayerId player) const {
+  if (!session_ || !session_->published || session_->published->outcome != BattleOutcome::Victory) return {};
+  const auto* seat = session_->state.findPlayer(player);
+  if (!seat) return {};
+  return {seat->earnedMaxHp, seat->nextBattleEnergy, seat->nextBattleDraw};
+}
+
 std::vector<CardView> BattleSystem::pileCards(PlayerId player, CardZone zone) const {
   std::vector<CardView> result;
   if (!session_ || !session_->published) return result;
@@ -746,7 +757,7 @@ std::vector<CardView> BattleSystem::pileCards(PlayerId player, CardZone zone) co
     view.id = found->id;
     view.definition = found->definition;
     view.upgraded = found->upgraded;
-    view.energyCost = form.energyCost;
+    view.energyCost = CardCostSystem::Quote(*seat, *found, form, &session_->state);
     result.push_back(view);
   }
   // 界面只展示牌堆内容，不暴露真实抽牌顺序；按定义排序。

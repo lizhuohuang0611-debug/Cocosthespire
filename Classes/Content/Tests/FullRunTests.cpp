@@ -64,12 +64,12 @@ void TakeReward(AdventureRun& run, BattleId id, RoomType type, RunRandom& random
   RewardOptions options;
   if (type != RoomType::Boss && random.uniformIndex(3) == 0) options.rarity = Rarity::Uncommon;
   const auto offer = run.OpenCards(id, kPlayer, random, options).value();
-  // 固定回放策略：只取本层展示的目标牌，否则按计划跳过。战栗、熔融之拳叠易伤，
-  // 欺凌转化为零费伤害，主宰转力量后由飞剑回旋镖、与我一战！多次命中。
+  // 仅在指定楼层领取展示的目标牌，其余跳过。前期靠过牌、易伤和欺凌，
+  // 后期由地狱狂徒自动打出剑柄打击，绯红披风的失血累积扯碎的攻击段数。
   static const std::map<BattleId, std::uint16_t> picks{
-      {BattleId{2}, 119}, {BattleId{3}, 203}, {BattleId{6}, 107}, {BattleId{8}, 107},
-      {BattleId{11}, 310}, {BattleId{12}, 203}, {BattleId{15}, 119}, {BattleId{17}, 203},
-      {BattleId{20}, 203}, {BattleId{22}, 310}, {BattleId{23}, 111}, {BattleId{30}, 205}};
+      {BattleId{1}, 117}, {BattleId{2}, 109}, {BattleId{3}, 203}, {BattleId{6}, 119},
+      {BattleId{11}, 319}, {BattleId{14}, 223}, {BattleId{22}, 322}, {BattleId{31}, 213},
+      {BattleId{33}, 306}};
   std::optional<std::size_t> slot;
   if (const auto pick = picks.find(id); pick != picks.end()) {
     for (std::size_t i = 0; i < offer.choices.size(); ++i) {
@@ -113,13 +113,16 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter) {
     enemy = std::max_element(enemy, state.enemies.end(), [](const auto& a, const auto& b) {
       return TargetPriority(a) < TargetPriority(b);
     });
-    // 每张牌结算后重读易伤：先用战栗、主宰或痛击起手，有易伤才优先翻倍再转力量。
-    constexpr std::array<int, 9> setup{119, 310, 3, 107, 205, 111, 203, 1, 2};
-    constexpr std::array<int, 9> combo{119, 107, 310, 205, 111, 3, 203, 1, 2};
+    // 先回能、挂能力和易伤；与我一战！先加力量，扯碎再打多段伤害。
+    // 有易伤时先打欺凌和剑柄打击，否则先用上勾拳或痛击补易伤。
+    constexpr std::array<int, 13> setup{223, 322, 319, 119, 205, 306, 213, 3, 203, 109, 117, 1, 2};
+    constexpr std::array<int, 13> combo{223, 322, 319, 119, 205, 306, 203, 109, 213, 3, 117, 1, 2};
     for (const auto number : enemy::Stacks(enemy->combatant, kVulnerableStatus) ? combo : setup) {
       for (const auto& card : player.hand) {
         if (card.definition != CardId(CardPool::Ironclad, number) || card.energyCost > player.energy) continue;
-        if (number == 111 || number == 2) return PlayCardCommand{card.id, {}};
+        const auto& definition = FindCardInfo(card.definition)->playable.value();
+        const auto& form = card.upgraded ? definition.upgraded.value() : definition.base;
+        if (form.playTargets.domain == TargetDomain::None) return PlayCardCommand{card.id, {}};
         return PlayCardCommand{card.id, {enemy->combatant.id}};
       }
     }
@@ -149,6 +152,7 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
   }
 
   int transitions = 0, endings = 0;
+  bool phaseFollowUpDamage = false;
   ClientSequence sequence = 0;
   auto state = opening;
   while (!state.outcome) {
@@ -158,21 +162,34 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
     Check(update.frame && !update.stopped && !update.results.empty() &&
           update.results.front().state == CommandState::Resolved, "战斗命令未正常结算");
     state = update.frame->snapshot;
+    // 转阶段事件必须给足第二条生命。帧末快照还要逐段扣除同一命令中随后命中的伤害，
+    // 不把第一条生命的过量伤害或玩家受到的伤害带进第二阶段。
+    std::optional<int> phaseHp;
     for (const auto& event : update.frame->events) {
       if (const auto* change = std::get_if<EnemyPhaseChangedEvent>(&event.data)) {
         const auto& enemy = state.enemies.at(0);
         Check(dragon && change->enemy == opening.enemies[0].combatant.id && change->phase == 2 &&
-              change->hp == dragon->secondPhaseHp && enemy.combatant.id == change->enemy &&
-              enemy.phase == 2 && enemy.combatant.hp == change->hp && !state.outcome && !run.Won(),
+              change->hp == dragon->secondPhaseHp && change->maxHp == change->hp &&
+              enemy.combatant.id == change->enemy && enemy.combatant.maxHp == change->hp &&
+              enemy.phase == 2 && !state.outcome && !run.Won(),
               "巨龙第一条生命耗尽时未原地换阶段或提前通关");
+        phaseHp = change->hp;
         ++transitions;
+      }
+      const auto* damage = std::get_if<DamageAppliedEvent>(&event.data);
+      if (phaseHp && damage && damage->target == opening.enemies[0].combatant.id) {
+        Check(damage->hpLost >= 0 && damage->hpLost <= *phaseHp, "巨龙第二阶段实伤越界");
+        *phaseHp -= damage->hpLost;
+        phaseFollowUpDamage |= damage->hpLost > 0;
       }
       if (std::holds_alternative<BattleEndedEvent>(event.data)) ++endings;
     }
+    if (phaseHp) Check(state.enemies.at(0).combatant.hp == *phaseHp, "换阶段后续伤害与快照不符");
   }
   Check(state.stamp.battle == id && state.outcome == BattleOutcome::Victory && endings == 1 &&
         transitions == (dragon ? 1 : 0) && !run.Won(), "战斗胜利、换阶段或终局次数错误");
   if (dragon) {
+    Check(!starter || phaseFollowUpDamage, "正式路线没有在巨龙换阶段同帧造成后续实伤");
     const auto& enemy = state.enemies.at(0);
     Check(enemy.combatant.id == opening.enemies[0].combatant.id && enemy.phase == 2 &&
           enemy.combatant.hp == 0, "终局未击杀同一巨龙的第二条生命");
@@ -201,12 +218,34 @@ void StarterCamp(AdventureRun& run, std::uint64_t floor) {
     return;
   }
   const auto& deck = run.Resources().Players().at(0).deck;
-  const auto target = CardId(CardPool::Ironclad, floor == 34 ? 203 : floor == 4 ? 2 : 1);
+  const auto target = CardId(CardPool::Ironclad, floor == 34 ? 119 : floor == 4 ? 2 : 1);
   const auto it = std::find_if(deck.begin(), deck.end(), [target](const auto& card) {
     return card.definition == target && !card.upgraded;
   });
   Check(it != deck.end() && run.Camp(kPlayer, floor == 34 ? CampAction::Upgrade : CampAction::Remove,
-                                    static_cast<std::size_t>(it - deck.begin())), "火堆删牌或升级欺凌失败");
+                                    static_cast<std::size_t>(it - deck.begin())), "火堆删牌或升级战栗失败");
+}
+
+void StarterShop(AdventureRun& run, int stage, MapNodeId node) {
+  // 第一家删最后一张防御，第二家删打击，使用商店实时价格扣款。
+  const auto price = run.RemovalPrice(kPlayer).value();
+  const auto& player = run.Resources().Players().at(0);
+  const int gold = player.gold;
+  Check(run.RemoveAtShop(kPlayer, stage, node, stage == 1 ? 5 : 0) &&
+        player.gold == gold - price, "商店付费删牌失败");
+  if (stage != 2) return;
+
+  // 第二家再从真实货架购买与我一战！，沿用当前有效折扣。
+  const auto stock = run.Stock(kPlayer).value();
+  const auto item = std::find_if(stock.cards.begin(), stock.cards.end(), [](const auto& slot) {
+    return !slot.sold && slot.card.definition == CardId(CardPool::Ironclad, 205);
+  });
+  Check(item != stock.cards.end(), "第二家商店没有与我一战！");
+  const auto slot = static_cast<std::size_t>(item - stock.cards.begin());
+  const int beforePurchase = player.gold;
+  Check(run.BuyCard(kPlayer, stage, node, slot) && player.gold == beforePurchase - item->price &&
+        player.deck.back().definition == item->card.definition && run.Stock(kPlayer)->cards.at(slot).sold,
+        "商店购牌未扣款、未入组或未标记售罄");
 }
 
 void FullRun(std::uint64_t& visited, RunRandom* starter = nullptr) {
@@ -228,13 +267,7 @@ void FullRun(std::uint64_t& visited, RunRandom* starter = nullptr) {
       Check(room && room->type == expected.type, "进房失败或房间类型错误");
       switch (room->type) {
         case RoomType::Shop:
-          if (starter) {
-            // 第一家删最后一张防御，第二家删打击，使用商店实时价格扣款。
-            const auto price = run.RemovalPrice(kPlayer).value();
-            const int gold = run.Resources().Players().at(0).gold;
-            Check(run.RemoveAtShop(kPlayer, stage, node, stage == 1 ? 5 : 0) &&
-                  run.Resources().Players().at(0).gold == gold - price, "商店付费删牌失败");
-          }
+          if (starter) StarterShop(run, stage, node);
           break;
         case RoomType::Campfire:
           if (starter) StarterCamp(run, visited);

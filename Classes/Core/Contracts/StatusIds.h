@@ -25,6 +25,12 @@ inline constexpr StatusTypeId kTemporaryStrengthStatus{8};
 inline constexpr StatusTypeId kFocusStatus{9};
 inline constexpr StatusTypeId kRendStatus{10};
 inline constexpr StatusTypeId kTemporaryDexterityStatus{11};
+// 覆甲按层给盾后衰减；石化仅限制轮初常规补牌，不自然衰减。
+inline constexpr StatusTypeId kPlatingStatus{17};
+inline constexpr StatusTypeId kPetrifyStatus{18};
+// 刀扇、目中无人：本场持续的正面能力，按层叠加。
+inline constexpr StatusTypeId kFanStatus{19};
+inline constexpr StatusTypeId kRandomAimStatus{20};
 
 }  // namespace cts::battle
 

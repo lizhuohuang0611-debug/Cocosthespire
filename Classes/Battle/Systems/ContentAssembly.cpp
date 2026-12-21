@@ -51,7 +51,11 @@ bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
     return false;
   }
   const auto& rule = form.playTargets;
-  if (form.energyCost < 0 || rule.minCount > rule.maxCount ||
+  if (form.energyCost < 0 || form.energyOnDraw < 0 || form.energyOnExhaust < 0 || form.endTurnDamage < 0 ||
+      form.cardClass > CardClass::Power || form.reduction > CostReduction::TeamExhausted ||
+      (form.xCost && (form.energyCost != 0 || form.unplayable || form.reduction != CostReduction::None)) ||
+      (form.unplayable && (!form.effects.empty() || rule.domain != TargetDomain::None)) ||
+      (form.cardClass == CardClass::Power && form.exhaustOnPlay) || rule.minCount > rule.maxCount ||
       rule.maxCount > 1) {
     return false;
   }

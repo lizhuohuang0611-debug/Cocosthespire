@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "Battle/Systems/CardCostSystem.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -35,8 +36,10 @@ CardView ReadCard(const BattleState& state, const ContentRegistry& content,
       (it->upgraded && !definition->upgraded)) {
     throw std::logic_error("Event card definition missing");
   }
+  const auto* player = state.findPlayer(owner);
+  if (!player) throw std::logic_error("Event card owner missing");
   const auto& form = it->upgraded ? *definition->upgraded : definition->base;
-  return {id, it->definition, it->upgraded, form.energyCost};
+  return {id, it->definition, it->upgraded, CardCostSystem::Quote(*player, *it, form, &state)};
 }
 }  // namespace
 

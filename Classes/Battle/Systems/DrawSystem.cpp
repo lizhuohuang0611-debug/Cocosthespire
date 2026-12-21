@@ -55,14 +55,15 @@ void Shuffle(std::vector<CardInstanceId>& cards, std::mt19937_64& engine) {
 }
 
 /***************************************************************************
-  函数名称：ValidDiscard
+  函数名称：ValidPile
   功    能：检查待洗牌的每张实例及其唯一归属。
-  输入参数：state：全部战斗数据；player：弃牌堆归属玩家。
+  输入参数：state：全部战斗数据；player：归属玩家；pile：参与洗牌的牌堆。
   返 回 值：全部实例有效且各出现一次时为 true。
   说    明：小牌组使用线性遍历，覆盖本区及跨席位重复；检查期间不修改任何数据。
  ***************************************************************************/
-bool ValidDiscard(const BattleState& state, const PlayerState& player) {
-  for (const auto id : player.piles.discard) {
+bool ValidPile(const BattleState& state, const PlayerState& player,
+               const std::vector<CardInstanceId>& pile) {
+  for (const auto id : pile) {
     std::size_t instances = 0;
     for (const auto& card : state.cardInstances) {
       if (card.id == id) {
@@ -176,16 +177,29 @@ ShuffleResult DrawSystem::Reshuffle(BattleState& state, PlayerId player) {
   if (step != DrawStep::Reshuffle) {
     return ShuffleResult::Fault;
   }
+  return ShuffleDiscard(state, player);
+}
+
+ShuffleResult DrawSystem::ShuffleDiscard(BattleState& state, PlayerId player) {
+  if (BattleLifecycle::IsClosed(state)) return ShuffleResult::Skipped;
   auto* owner = state.findPlayer(player);
-  if (!ValidDiscard(state, *owner)) {
+  if (!owner) return ShuffleResult::Fault;
+  auto& draw = owner->piles.draw;
+  auto& discard = owner->piles.discard;
+  if (!owner->isAlive() || discard.empty()) return ShuffleResult::Skipped;
+  if (!ValidPile(state, *owner, draw) || !ValidPile(state, *owner, discard)) {
     return ShuffleResult::Fault;
   }
-  // draw 此时为空，swap 直接交换两份 vector 的内容与所有权。
-  // 不逐张移牌，因此不会因前几张合法、后一张非法而留下半套洗牌。
-  owner->piles.draw.swap(owner->piles.discard);
-  Shuffle(owner->piles.draw, owner->shuffleRandom);
-  state.events.Record(PileReshuffledEvent{player,
-      static_cast<std::uint32_t>(owner->piles.draw.size())});
+  // 事件只记本次转移张数；混洗时原抽牌堆也参与同一次洗牌。
+  const auto moved = static_cast<std::uint32_t>(discard.size());
+  if (draw.empty()) {
+    draw.swap(discard);
+  } else {
+    draw.insert(draw.end(), discard.begin(), discard.end());
+    discard.clear();
+  }
+  Shuffle(draw, owner->shuffleRandom);
+  state.events.Record(PileReshuffledEvent{player, moved});
   return ShuffleResult::Shuffled;
 }
 

@@ -30,6 +30,15 @@ namespace cts::battle
         std::optional<std::vector<CardView>> viewsBeforeMutation;
     };
 
+    // 仅在当前战斗持有。触发器按安装顺序保存，不借用卡牌实例或牌堆的地址。
+    struct ActiveCardTrigger {
+        CardTriggerSpec spec;
+        CardInstanceId source{};
+        std::uint32_t startRound = 0;
+        std::uint64_t installedAt = 0, occurrences = 0;
+        EntityId boundTarget{};  // 只跟随原目标；死亡后不转移给其他实体。
+    };
+
     struct PlayerState
     {
         PlayerId player{}; // 冒险过程中的玩家身份。
@@ -73,6 +82,25 @@ namespace cts::battle
   std::optional<CardSelectionRecord> lastSelection;
   // 变牌前的实际抽牌卡面；新抽牌请求开始或轮次清理时复位。
   std::optional<std::vector<CardView>> lastDrawnBeforeMutation;
+  int xValue = 0;
+  std::uint64_t executionNumber = 0;  // 本次执行的序号；自动打出子牌返回时恢复父序号。
+  int replayAttacks = 0, replaySkills = 0;
+  int freeAttacks = 0, freeSkills = 0;
+  std::vector<DamageReadResult> playDamage;
+  std::vector<ActiveCardTrigger> triggers;
+  std::uint32_t keepHandRound = 0, keepBlockRound = 0, noDrawRound = 0;
+  std::uint32_t protectFocusRound = 0, doubleBlockRound = 0, attackBoostRound = 0;
+  std::uint32_t noCardBlockUntil = 0;
+  // 斩杀收益仅由房主在真实胜利后领取一次；中止、失败均不提交。
+  int earnedMaxHp = 0, nextBattleEnergy = 0, nextBattleDraw = 0;
+  bool slySkills = false, returnFirstCard = false, autoPlayStrikes = false, corruption = false;
+  std::uint32_t returnedCardRound = 0, shivPlayedRound = 0;
+  int shivBonus = 0, firstShivBonus = 0, extraPoisonTicks = 0;
+  int attackDexterity = 0, crueltyPercent = 0;
+  bool firstCardBlock = false, bodyguard = false;
+  std::uint32_t firstBlockRound = 0, colossusRound = 0;
+  std::vector<EntityId> flankedEnemies;
+  std::uint64_t thirdAttackExecution = 0;  // 记录执行而非实例，同一张牌可重复结算。
 };
 
 } // namespace cts::battle

@@ -76,6 +76,31 @@ void ActionExecutor::PromoteNext() {
   }
 }
 
+void ActionExecutor::CancelPlans() {
+  current_.reset();
+  queue_.clear();
+  // 仅访问已经登记、尚未执行的收尾。已完成的子牌和未开始的下一张牌
+  // 都没有待执行的收尾，不会重复归堆或提前处理。
+  while (!plans_.empty()) {
+    auto& plan = plans_.back();
+    for (auto i = plan.next; i < plan.actions.size(); ++i) {
+      auto* finalizer = dynamic_cast<ActionFinalizer*>(plan.actions[i].get());
+      if (!finalizer) continue;
+      const auto result = finalizer->cancel(state_);
+      if (result == CancelResult::Fault) {
+        Fail(ActionFaultCode::StateInvariant);
+        return;
+      }
+      if (result == CancelResult::ResumeParent) {
+        plans_.pop_back();
+        return;
+      }
+    }
+    plans_.pop_back();
+  }
+  active_ = false;
+}
+
 /***************************************************************************
   函数名称：ActionExecutor::Fail
   功    能：保存错误并停止。
@@ -159,7 +184,7 @@ ExecutorState ActionExecutor::runUntilBlocked() {
         }
         if (!choices_) choices_.emplace(state_.stamp.battle);
         const auto opened = choices_->Open(state_, wait->owner, wait->rule,
-                                           wait->allowedDefinitions);
+                                           wait->allowedDefinitions, wait->allowedInstances);
         if (opened == ChoiceOpenResult::Opened) {
           const auto pending = choices_->pending();
           state_.events.RecordChoiceRequested(state_, ChoiceView{pending->request,
@@ -176,14 +201,10 @@ ExecutorState ActionExecutor::runUntilBlocked() {
         break;
       }
 
-      // 正常取消表示规则已经生效（例如最后一个敌人死亡）。
-      // 不能像故障那样锁死执行器，也不能执行原链的剩余步骤。
+      // 取消时不进入另一条根链；仅按依赖逆序完成已提交步骤的必要清理。
       if (std::holds_alternative<StepCancelChain>(result)) {
-        current_.reset();
-        queue_.clear();
-        plans_.clear();
-        active_ = false;
-        break;
+        CancelPlans();
+        continue;
       }
 
       // 当前行为结束不等于整条链结束。其子计划仍待展开。

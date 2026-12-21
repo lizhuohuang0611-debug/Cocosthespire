@@ -2,8 +2,11 @@
 #ifndef COCOSTHESPIRE_FRAMEWORK_GAME_TYPES_H_
 #define COCOSTHESPIRE_FRAMEWORK_GAME_TYPES_H_
 
+#include <cstdint>
 #include <string>
 #include <vector>
+
+namespace cts::content { struct CardInfo; }
 
 namespace cocosthespire {
 
@@ -48,7 +51,11 @@ enum class StatusType
     kTemporaryStrength,
     kFocus,
     kRend,
-    kTemporaryDexterity
+    kTemporaryDexterity,
+    kPlating,
+    kPetrify,
+    kFan,
+    kRandomAim
 };
 enum class TurnPhase
 {
@@ -98,7 +105,13 @@ struct CardData
     int damage = 0; // 攻击牌基础伤害（用于力量加成后的绿字显示）
     bool upgraded = false;
     bool exhaust = false;
+    bool x_cost = false;
+    bool unplayable = false;
+    bool requires_empty_draw = false;
 };
+
+// 局外、单机和联机使用相同的静态形态；实际费用由战斗快照覆盖。
+CardData ToCardData(const cts::content::CardInfo& info, bool upgraded);
 
 /// 卡牌渲染投影（A 的 BattleSystem 提供）。
 struct CardViewData
@@ -114,7 +127,38 @@ struct CardViewData
     bool playable = true;
     int damage = 0;             // 受力量加成后的显示伤害
     bool damage_modified = false; // 是否受力量等修正（绿字显示）
+    bool x_cost = false;
+    bool unplayable = false;
+    std::string blocked_reason;
+
+    std::string CostLabel() const
+    {
+        if (unplayable) return "禁打";
+        return x_cost ? "X" : std::to_string(cost);
+    }
+
+    std::string ListLabel() const
+    {
+        return name + (upgraded ? "+" : "") + "  ·  " + CostLabel() + (unplayable ? "" : "费");
+    }
 };
+
+inline CardViewData ToCardViewData(const CardData& card)
+{
+    CardViewData data;
+    data.name = card.name;
+    data.description = card.description;
+    data.cost = card.cost;
+    data.type = card.type;
+    data.rarity = card.rarity;
+    data.target = card.target;
+    data.upgraded = card.upgraded;
+    data.damage = card.damage;
+    data.x_cost = card.x_cost;
+    data.unplayable = card.unplayable;
+    data.playable = !card.unplayable;
+    return data;
+}
 
 struct StatusStack
 {
@@ -162,6 +206,14 @@ inline const char* ToDisplayName(StatusType type)
             return "撕裂";
         case StatusType::kTemporaryDexterity:
             return "临时敏捷";
+        case StatusType::kPlating:
+            return "覆甲";
+        case StatusType::kPetrify:
+            return "石化";
+        case StatusType::kFan:
+            return "刀扇";
+        case StatusType::kRandomAim:
+            return "目中无人";
     }
     return "状态";
 }

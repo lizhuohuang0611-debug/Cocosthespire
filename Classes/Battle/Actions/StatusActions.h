@@ -17,6 +17,9 @@
 
 namespace cts::battle {
 
+// 轮末实际结算时读取覆甲，先获非卡牌格挡，再衰减一层。
+void QueuePlating(ActionContext& context, EntityId target);
+
 /***************************************************************************
   类型名称：ApplyStatusAction
   功    能：施加状态
@@ -89,8 +92,8 @@ class StatusDamageAction final : public GameAction {
 
 /***************************************************************************
   类型名称：PoisonTickAction
-  功    能：实体行动起点的中毒结算
-  说    明：按当前毒层登记 Poison DamageAction，再登记存活者减一层。
+  功    能：实体行动起点或卡牌主动触发的中毒结算。
+  说    明：每次独立结算当前层数并衰减；只有首段汇总触媒次数。
  ***************************************************************************/
 class PoisonTickAction final : public GameAction {
  public:
@@ -115,6 +118,8 @@ class PoisonTickAction final : public GameAction {
 
  private:
   EntityId target_;
+  // 空值为初次触发，0 表示最后一段；不按触媒数一次分配整批行为。
+  std::optional<std::int64_t> remaining_;
 };
 
 /***************************************************************************

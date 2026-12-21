@@ -210,6 +210,8 @@ struct EffectHistory {
     std::uint64_t cardsExhausted = 0;
     std::uint64_t hpLost = 0;
     std::uint64_t enemyAttackHpLost = 0;
+    std::uint64_t attacksPlayed = 0, skillsPlayed = 0, powersPlayed = 0;
+    std::uint64_t hpLossCount = 0, kills = 0;
 };
 struct DamageReadResult {
     EntityId target{};
@@ -260,6 +262,9 @@ struct EffectReadView {
     // 仅在本张牌结算期间有效；原手牌位置从 0 开始。
     std::optional<std::size_t> resolvingHandIndex;
     std::optional<CardSelectionReadResult> lastSelection;
+    int xValue = 0;  // 自动打出时可与实付费用不同。
+    std::vector<DamageReadResult> playDamage;
+    std::uint64_t teamExhausted = 0;
 };
 
 /***************************************************************************

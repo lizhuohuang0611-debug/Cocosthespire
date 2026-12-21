@@ -17,6 +17,11 @@
 
 namespace cts::battle {
 struct BattleState;
+struct CardInstance;
+
+// 确认实例唯一、只属于本人指定牌区。只在本次访问中使用返回值。
+const CardInstance* ChoiceSourceCard(const BattleState& state, PlayerId owner,
+                                     CardInstanceId id, CardZone source);
 
 // 与公共 ChoiceView.options 一致；强类型 ID 防止把卡牌当作实体。
 using ChoiceOption = std::variant<EntityId, CardInstanceId>;
@@ -34,6 +39,8 @@ struct PendingChoice {
   std::vector<ChoiceOption> options;
   // 仅房主保存筛选契约，不进入 ChoiceView 或网络协议。
   std::optional<std::vector<CardDefinitionId>> allowedDefinitions;
+  // 房主抽样出的确切实例；不能让同定义的其余副本也成为候选。
+  std::optional<std::vector<CardInstanceId>> allowedInstances{};
 };
 
 /***************************************************************************
@@ -107,7 +114,9 @@ class ChoiceSession {
   ChoiceOpenResult Open(const BattleState& state, PlayerId owner,
                         const TargetRule& rule,
                         const std::optional<std::vector<CardDefinitionId>>&
-                            allowed_definitions = std::nullopt);
+                            allowed_definitions = std::nullopt,
+                        const std::optional<std::vector<CardInstanceId>>&
+                            allowed_instances = std::nullopt);
 
   /***************************************************************************
     函数名称：Submit

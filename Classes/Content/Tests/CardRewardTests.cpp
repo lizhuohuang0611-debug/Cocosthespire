@@ -50,6 +50,8 @@ void ShopAndTransforms() {
   for (bool duo : {false, true}) {
     Check(RewardCards(CardPool::Event, duo).empty() &&
           TransformCandidates(CardId(CardPool::Event, 11), duo).empty(), "事件专属牌不得出现在奖励或变化池");
+    Check(RewardCards(CardPool::Ironclad, duo, Rarity::Ancient).empty() &&
+          RewardCards(CardPool::Special, duo).empty(), "先古牌和特殊牌发布后仍不得进入常规奖励池");
   }
   Random none;
   Check(!ColorlessShop(0, none) && !ColorlessShop(5, none) && none.bounds.empty(), "非法商店阶段");
@@ -64,23 +66,36 @@ void ShopAndTransforms() {
 }
 
 void PlayablePools() {
-  // 发布清单独立于设计池；逐项检查多人限制、角色、品质和两种形态。
+  // 角色稀有牌列出全部正式候选，其余清单保留已验收的最低集合。
   const auto checkPool = [](CardPool pool, Rarity rarity, const std::vector<std::uint16_t>& shared,
                             const std::vector<std::uint16_t>& duoOnly = {}) {
     for (bool multiplayer : {false, true}) {
-      const auto all = RewardCards(pool, multiplayer, rarity);
-      auto expected = shared;
-      if (multiplayer) expected.insert(expected.end(), duoOnly.begin(), duoOnly.end());
+      std::set<CardDefinitionId> design;
+      for (const auto& entry : RewardCards(pool, multiplayer, rarity)) {
+        Check(!entry.upgraded && design.insert(entry.definition).second, "设计奖励池重复或错误升级");
+      }
       for (bool upgraded : {false, true}) {
-        const auto playable = PlayableRewardCards(pool, multiplayer, rarity, upgraded);
-        Check(playable.size() == expected.size(), "可执行奖励池数量错误");
-        for (auto number : expected) {
-          const auto id = CardId(pool, number);
-          const auto matches = [=](const auto& entry) { return entry.definition == id; };
-          Check(std::count_if(all.begin(), all.end(), matches) == 1 &&
-                std::count_if(playable.begin(), playable.end(), matches) == 1 &&
-                std::find_if(playable.begin(), playable.end(), matches)->upgraded == upgraded &&
-                FindCardInfo(id)->CanPlayForm(upgraded), "设计归属或发布形态错误");
+        std::set<CardDefinitionId> expected, actual;
+        for (const auto& card : CardCatalog()) {
+          const bool eligible = card.pool == pool && card.rarity == rarity &&
+                                (multiplayer || !card.multiplayerOnly);
+          Check((design.count(card.id) != 0) == eligible, "设计奖励池角色、品质或多人限制错误");
+          const auto* def = BattleContent().findCard(card.id);
+          const bool published = def && (!upgraded || def->upgraded);
+          Check(published == card.CanPlayForm(upgraded), "目录和正式注册表发布状态不符");
+          if (eligible && published) expected.insert(card.id);
+        }
+        for (const auto& entry : PlayableRewardCards(pool, multiplayer, rarity, upgraded)) {
+          Check(entry.upgraded == upgraded && actual.insert(entry.definition).second,
+                "正式奖励池重复或形态错误");
+        }
+        Check(actual == expected, "正式奖励池遗漏已发布形态或混入未发布牌");
+        if (rarity == Rarity::Rare && pool != CardPool::Colorless) {
+          Check(actual.size() == shared.size() + (multiplayer ? duoOnly.size() : 0), "角色正式稀有池数量错误");
+        }
+        for (auto number : shared) Check(actual.count(CardId(pool, number)), "已验收的常规奖励缺失");
+        for (auto number : duoOnly) {
+          Check((actual.count(CardId(pool, number)) != 0) == multiplayer, "多人限定牌缺失或进入单人池");
         }
       }
     }
@@ -88,16 +103,25 @@ void PlayablePools() {
   checkPool(CardPool::Ironclad, Rarity::Common,
             {102, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 115, 117, 118, 119});
   checkPool(CardPool::Ironclad, Rarity::Uncommon,
-            {201, 202, 203, 204, 205, 206, 208, 210, 213, 216, 217, 220, 221, 223}, {402, 403});
-  checkPool(CardPool::Ironclad, Rarity::Rare, {301, 304, 305, 308, 310, 311, 312, 313});
-  checkPool(CardPool::Silent, Rarity::Common, {101, 102, 105, 108, 109, 110, 111, 114, 115, 117, 118, 119});
-  checkPool(CardPool::Silent, Rarity::Uncommon, {202, 205, 206, 209, 212, 214, 215, 217, 221, 223, 224}, {403});
-  checkPool(CardPool::Silent, Rarity::Rare, {303, 305});
-  checkPool(CardPool::Ronin, Rarity::Common, {102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 114, 116});
-  checkPool(CardPool::Ronin, Rarity::Uncommon, {201, 202, 206, 207, 212, 215, 216, 217, 221});
-  checkPool(CardPool::Ronin, Rarity::Rare, {304, 305, 306});
-  checkPool(CardPool::Colorless, Rarity::Uncommon, {4, 5, 6, 10, 18, 20, 24, 27, 28, 41, 43, 46, 49, 52, 53});
-  checkPool(CardPool::Colorless, Rarity::Rare, {12, 62, 66, 68});
+            {201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 213, 216, 217, 218, 220,
+             221, 223, 224, 227, 229, 231, 232, 233, 234, 235}, {401, 402, 403});
+  checkPool(CardPool::Ironclad, Rarity::Rare,
+            {301, 302, 303, 304, 305, 306, 308, 309, 310, 311, 312, 313,
+             314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325}, {404, 405});
+  checkPool(CardPool::Silent, Rarity::Common,
+            {101, 102, 103, 105, 107, 108, 109, 110, 111, 114, 115, 117, 118, 119, 120});
+  checkPool(CardPool::Silent, Rarity::Uncommon,
+            {202, 203, 205, 206, 209, 211, 212, 214, 215, 217, 220, 221, 223, 224,
+             225, 227, 229, 230, 234}, {401, 402, 403});
+  checkPool(CardPool::Silent, Rarity::Rare,
+            {301, 302, 303, 305, 307, 308, 309, 310, 311, 312, 313,
+             314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 325}, {404});
+  checkPool(CardPool::Ronin, Rarity::Common, {102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 114, 116});
+  checkPool(CardPool::Ronin, Rarity::Uncommon, {201, 202, 205, 206, 207, 212, 213, 215, 216, 217, 221});
+  checkPool(CardPool::Ronin, Rarity::Rare, {301, 302, 303, 304, 305, 306, 309, 311, 312});
+  checkPool(CardPool::Colorless, Rarity::Uncommon,
+            {1, 4, 5, 6, 10, 18, 20, 23, 24, 27, 28, 41, 43, 46, 48, 49, 52, 53});
+  checkPool(CardPool::Colorless, Rarity::Rare, {12, 33, 35, 56, 61, 62, 65, 66, 68});
   const auto base = PlayableRewardCards(CardPool::Colorless, false, Rarity::Uncommon, false);
   const auto a = base.front().definition, b = base.back().definition;
   const std::vector<DeckEntry> duplicates{{a, false}, {a, true}, {b, false}, {a, false}};
@@ -108,20 +132,29 @@ void PlayablePools() {
         picks->front().definition == a && !picks->front().upgraded && picks->back().definition == b,
         "同名多副本或不同升级形态不能重复出现在一组奖励中");
 
-  // 完整预览可展示未发布卡，但不能锁定它；仍可以选取同组的可用牌。
-  const auto rare = RewardCards(CardPool::Ironclad, false, Rarity::Rare);
-  const auto available = [](const auto& card) { return FindCardInfo(card.definition)->CanPlayForm(false); };
-  const auto first = std::find_if(rare.begin(), rare.end(), available);
-  const auto pending = std::find_if_not(rare.begin(), rare.end(), available);
-  Check(first != rare.end() && pending != rare.end(), "需要一张未发布及一张已发布的稀有牌");
-  Random rolls({static_cast<unsigned>(pending - rare.begin()),
-                static_cast<unsigned>(first - rare.begin() - (pending < first)), 0});
-  BossRewards previews;
-  auto boss = StageBoss::Taotie;
-  const auto* offer = previews.OpenCards(boss, CardPool::Ironclad, false, rolls);
-  Check(offer && !previews.ResolveCards(boss, 0) && !offer->resolved &&
-        previews.ResolveCards(boss, 1) && offer->selected == 1 && !previews.ResolveCards(boss, 1),
-        "不能锁定未发布的牌，拒绝后应允许改选正式候选");
+  // 完整预览可展示未发布卡，但不能锁定它；拒绝后可改选或显式跳过。
+  for (const auto pool : {CardPool::Ironclad, CardPool::Silent}) {
+    const auto rare = RewardCards(pool, false, Rarity::Rare);
+    const auto available = [](const auto& card) { return FindCardInfo(card.definition)->CanPlayForm(false); };
+    const auto first = std::find_if(rare.begin(), rare.end(), available);
+    const auto pending = std::find_if_not(rare.begin(), rare.end(), available);
+    Check(first != rare.end() && pending != rare.end(), "需要一张未发布及一张已发布的稀有牌");
+    if (pool == CardPool::Ironclad) {
+      Check(rare.size() == 25 && pending->definition == CardId(pool, 307), "战士单人稀有池应仅有痛殴待发布");
+    }
+    Random rolls({static_cast<unsigned>(pending - rare.begin()),
+                  static_cast<unsigned>(first - rare.begin() - (pending < first)), 0});
+    BossRewards previews;
+    const auto boss = StageBoss::Taotie;
+    const auto* offer = previews.OpenCards(boss, pool, false, rolls);
+    Check(offer && offer->choices.size() == 3 && offer->choices[0].definition == pending->definition &&
+          offer->choices[1].definition == first->definition && !previews.ResolveCards(boss, 0) &&
+          !offer->resolved, "不能锁定未发布的牌");
+    auto skip = previews;
+    Check(previews.ResolveCards(boss, 1) && offer->selected == 1 && !previews.ResolveCards(boss, 1) &&
+          skip.ResolveCards(boss, std::nullopt) && !skip.ResolveCards(boss, std::nullopt),
+          "拒绝后应允许改选正式候选或跳过一次");
+  }
 }
 
 void GenerationPools() {
@@ -161,14 +194,17 @@ void StageRewards() {
         !rewards.Open(first, {}, random) && !rewards.ResolveCards(first, 3) &&
         rewards.OpenCards(first, CardPool::Silent, false, random) == cards && random.bounds.size() == 3,
         "未处理选牌时不能更换 Boss、越界、提前选遗物或重抽");
-  for (const auto& entry : cards->choices) {
+  const auto published = PlayableRewardCards(CardPool::Silent, false, Rarity::Rare, false);
+  Check(published.size() == 22, "猎手单人正式稀有池应有 22 种，足额支持问号牌");
+  for (std::size_t i = 0; i < cards->choices.size(); ++i) {
+    const auto& entry = cards->choices[i];
     const auto* card = FindCardInfo(entry.definition);
-    Check(card->pool == CardPool::Silent && card->rarity == Rarity::Rare && !entry.upgraded,
-          "首领奖励混入其他角色、非稀有牌或被强制升级");
+    Check(card && card->pool == CardPool::Silent && card->rarity == Rarity::Rare && !entry.upgraded &&
+          entry.definition == published[i].definition && card->CanPlayForm(false),
+          "首项脚本应展示三张已发布、未升级的猎手稀有牌");
   }
-  Check(!rewards.ResolveCards(first, 0) && !cards->resolved &&
-        rewards.ResolveCards(first, std::nullopt) && !rewards.ResolveCards(first, std::nullopt),
-        "未发布的稀有牌不能锁定选择，拒绝后仍可跳过一次");
+  Check(rewards.ResolveCards(first, 0) && cards->resolved && cards->selected == 0 &&
+        !rewards.ResolveCards(first, std::nullopt), "已发布的稀有牌只能锁定一次");
   const auto* offer = rewards.Open(first, StarterDeck(CardPool::Silent), random);
   Check(offer && rewards.Choose(first, GeneralBossRelicId(1)), "破碎金冠应能确认");
   const auto next = StageBoss::Giant;
@@ -200,6 +236,8 @@ void FirstEncounter() {
     state.cardInstances.push_back({id, card.definition, player.player, card.upgraded});
     player.piles.draw.push_back(id);
   }
+  state.nextCardInstanceId = state.cardInstances.size() + 1;
+  state.content = &registry;
   auto& enemy = state.enemies.emplace_back();
   enemy.entity = EntityId{20};
   enemy.hp = enemy.maxHp = definition->maxHp;

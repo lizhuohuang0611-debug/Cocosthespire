@@ -84,12 +84,12 @@ class StatusSystem {
     函数名称：Apply
     功    能：施加状态；力量与敏捷允许负层，减益可被人工制品抵消。
     输入参数：state：战斗；source：可选来源；target：目标；type：类型；stacks：数量。
-    返 回 值：StatusResult。
-    说    明：先检查全部状态记录及整数上界，再更新。
+    返 回 值：StatusResult；debuffApplied 可选，只有实际施加减益时写 true。
+    说    明：消耗人工制品也属于 Changed，但不算成功施加减益。
    ***************************************************************************/
   static StatusResult Apply(BattleState& state, std::optional<EntityId> source,
                             EntityId target, StatusTypeId type,
-                            std::int32_t stacks);
+                            std::int32_t stacks, bool* debuffApplied = nullptr);
 
   /***************************************************************************
     函数名称：Decay
@@ -106,7 +106,7 @@ class StatusSystem {
     功    能：计算一次普通攻击进入 DamageAction 前的伤害。
     输入参数：state：战斗；actor：攻击者；target：受击者；base：基础伤害。
     返 回 值：修正值；输入非法为 nullopt。
-    说    明：力量加法，再乘虚弱 3/4、易伤 3/2，最后统一向下取整。
+    说    明：先加力量、专注，再合并虚弱、易伤和双方能力倍率，最后统一向下取整。
    ***************************************************************************/
   static std::optional<std::int32_t> AttackAmount(
       const BattleState& state, EntityId actor, EntityId target,

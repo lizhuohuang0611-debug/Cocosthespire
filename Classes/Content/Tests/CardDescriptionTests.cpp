@@ -1,4 +1,6 @@
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <variant>
@@ -41,6 +43,15 @@ void CheckCatalog() {
       }
       Check((text.find("保留。") != std::string::npos) == form.retain, label);
       Check((text.find("本牌消耗。") != std::string::npos) == form.exhaustOnPlay, label);
+      Check((text.find("固有。") != std::string::npos) == form.innate, label);
+      Check((text.find("不可打出。") != std::string::npos) == form.unplayable, label);
+      if (form.ethereal) Check(text.find("虚无。") != std::string::npos, label);
+      if (form.playCondition == PlayCondition::OwnDrawEmpty) {
+        Check(text.find("抽牌堆为空") != std::string::npos, label);
+      }
+      for (const auto* keyword : {"固有。", "保留。", "本牌消耗。", "不可打出。", "虚无。"}) {
+        Check(text.find(std::string(keyword) + keyword) == std::string::npos, label);
+      }
       bool hasRule = false;
       std::size_t groups = 0;
       for (const auto& effect : form.effects) {
@@ -57,9 +68,18 @@ void CheckCatalog() {
           }
           Check(text.find(name) != std::string::npos, label);
         }
-        if (std::holds_alternative<RequestChoiceSpec>(p->effect)) {
-          const auto prompt = DescribeCardChoice(card.id, up, groups++);
+        const auto* pile = std::get_if<PileOperationSpec>(&p->effect);
+        if (pile && pile->operation == PileOperation::SampleDraw) {
+          const TargetRule draw{TargetDomain::OwnDraw, 1, 1};
+          const auto prompt = DescribeCardChoice(card.id, up, groups++, &draw);
           Check(!prompt.empty() && text.find(prompt) != std::string::npos, label);
+          ++choices;
+        }
+        if (const auto* request = std::get_if<RequestChoiceSpec>(&p->effect)) {
+          const auto prompt = DescribeCardChoice(card.id, up, groups);
+          Check(!prompt.empty() && text.find(prompt) != std::string::npos &&
+                DescribeCardChoice(card.id, up, groups, &request->rule) == prompt, label);
+          ++groups;
           ++choices;
         }
       }
@@ -70,6 +90,39 @@ void CheckCatalog() {
   Check(forms > 0 && dynamic > 0 && choices > 0, "缺少实装形态或规则样例");
   std::cout << "[PASS] " << forms << " forms, " << dynamic << " dynamic forms, "
             << choices << " choice steps\n";
+}
+
+// TSV 只作交接验收，运行游戏无需读取。兼容 Windows 检出的 CRLF 和导出的 LF。
+void CheckDescriptionsFile(bool exportFile) {
+  constexpr const char* pools[] = {"", "战士", "猎手", "浪人", "无色", "特殊", "事件"};
+  std::ostringstream rows;
+  rows << "\xef\xbb\xbf卡池\t局部编号\t定义ID\t卡名\t是否升级\t正式卡面说明（战斗与局外一致）\n";
+  for (const auto& card : CardCatalog()) {
+    const auto id = static_cast<std::uint32_t>(card.id);
+    for (bool up : {false, true}) {
+      if (!card.CanPlayForm(up)) continue;
+      rows << pools[static_cast<unsigned>(card.pool)] << '\t' << (id & 0xffffu) << '\t' << id << '\t'
+           << card.name << (up ? "+\t是\t" : "\t否\t") << DescribeCard(card.id, up) << '\n';
+    }
+  }
+  if (exportFile) {
+    std::ofstream output(CTS_CARD_TSV, std::ios::binary);
+    output << rows.str();
+    output.close();
+    Check(!output.fail(), "无法写入卡面交接表");
+  }
+  std::ifstream input(CTS_CARD_TSV);
+  Check(input.is_open(), "找不到卡面交接表");
+  std::istringstream expected(rows.str());
+  std::string line, actual;
+  int number = 0;
+  while (std::getline(expected, line)) {
+    ++number;
+    Check(static_cast<bool>(std::getline(input, actual)), "卡面交接表缺行");
+    if (!actual.empty() && actual.back() == '\r') actual.pop_back();
+    Check(line == actual, "卡面交接表第 " + std::to_string(number) + " 行不符，请核对后运行 --export-tsv");
+  }
+  Check(!std::getline(input, actual) && input.eof(), "卡面交接表有多余行或读取错误");
 }
 
 void CheckCards() {
@@ -99,8 +152,8 @@ void CheckCards() {
   Expect(r, 107, true, "若你没有专注，造成15点伤害。");
   Expect(r, 109, false, "造成4点伤害。对所有敌人造成3点伤害。");
   Expect(r, 110, false, "造成6点伤害。目标本回合失去2点力量。");
-  Expect(r, 207, false, "造成3点伤害2次。若目标仍存活且有撕裂，抽1张牌。");
-  Expect(r, 207, true, "造成4点伤害2次。若目标仍存活且有撕裂，抽2张牌。");
+  Expect(r, 207, false, "造成3点伤害2次。若攻击前目标有撕裂，抽1张牌。");
+  Expect(r, 207, true, "造成4点伤害2次。若攻击前目标有撕裂，抽2张牌。");
   Expect(r, 216, true, "移除自身2层脆弱。移除自身2层易伤。获得10点格挡。");
   Expect(r, 306, false, "抽2张牌。本次抽到的牌每有1点费用，获得1点能量。");
   Expect(c, 10, true, "保留。选至多5张手牌消耗。本牌消耗。");
@@ -138,24 +191,90 @@ void CheckCards() {
         "可选上限或候选牌区错误");
 }
 
+void CheckCardOperations() {
+  constexpr auto i = CardPool::Ironclad, s = CardPool::Silent, r = CardPool::Ronin;
+  constexpr auto c = CardPool::Colorless;
+  Expect(c, 2, false, "此牌尚未开放");
+  Expect(c, 2, true, "此牌尚未开放");
+  Expect(c, 1, false, "目标本回合失去9点力量。本牌消耗。");
+  Expect(c, 1, true, "目标本回合失去15点力量。本牌消耗。");
+  Expect(c, 3, false, "固有。对所有敌人造成11点伤害。本牌消耗。");
+  Expect(c, 8, true, "固有。造成等同于你当前抽牌堆张数的伤害。");
+  Expect(c, 14, false, "从抽牌堆选1张技能牌加入手牌。本牌消耗。");
+  Expect(c, 15, true, "从抽牌堆选1张攻击牌加入手牌。");
+  Expect(i, 101, false, "造成6点伤害。将本牌的1张复制品放入弃牌堆。");
+  Expect(i, 104, true, "造成24点伤害。随机消耗1张手牌。");
+  Expect(i, 120, false, "获得7点格挡。随机消耗1张手牌。");
+  Expect(i, 120, true, "获得9点格挡。选1张手牌消耗。");
+  Expect(i, 226, false, "消耗手中的所有非攻击牌。本次每消耗1张牌，获得5点格挡。");
+  Expect(i, 303, true, "消耗所有手牌。本次每消耗1张牌，就对目标造成10点伤害。本牌消耗。");
+  Expect(i, 315, false, "将手中的所有攻击牌原位变为【巨石】。");
+  Expect(i, 315, true, "将手中的所有攻击牌原位变为【巨石+】。");
+  Expect(i, 316, true, "消耗所有手牌。本次每消耗1张牌，生成1张随机升级版战士奖励牌加入手牌，手牌满时改放入弃牌堆。");
+  Expect(i, 401, true, "造成13点伤害。所有存活玩家各生成1张【群情激愤+】，放入弃牌堆。");
+  Expect(s, 112, true, "生成4张【小刀】，加入手牌，手牌满时改放入弃牌堆。本牌消耗。");
+  Expect(s, 201, false, "固有。造成11点伤害。本牌消耗。");
+  Expect(s, 216, true, "保留。弃置所有手牌。本次每弃置1张牌，抽1张牌。本牌消耗。");
+  Expect(s, 222, true, "分2次，每次选1张手牌弃置。生成2张【小刀+】，加入手牌，手牌满时改放入弃牌堆。");
+  Expect(s, 301, true, "固有。造成13点伤害。给予目标2层易伤。本牌消耗。");
+  Expect(s, 302, false, "仅当你的抽牌堆为空时才能打出。对所有敌人造成60点伤害。");
+  Expect(s, 302, true, "仅当你的抽牌堆为空时才能打出。对所有敌人造成75点伤害。");
+  Expect(s, 316, true, "弃置所有手牌。本次每弃置1张牌，生成1张【小刀+】加入手牌，手牌满时改放入弃牌堆。");
+  Expect(s, 401, false, "所有存活玩家各生成2张【小刀】，加入手牌，手牌满时改放入弃牌堆。");
+  Expect(r, 113, true, "保留。选1张手牌放到抽牌堆顶。若放回的是攻击牌，所有敌人本回合失去4点力量；若放回的是其他牌，获得1点能量。");
+  Expect(r, 119, false, "选至多2张手牌弃置。本次每弃置1张牌，获得5点格挡。");
+  Expect(r, 120, true, "获得6点格挡。将本牌的1张复制品放入弃牌堆。");
+  Expect(r, 203, true, "造成8点伤害。若打出前本牌在手牌最左侧，基础伤害变为3倍。");
+  Expect(r, 218, false, "固有。给予目标2层虚弱。");
+
+  Check(DescribeCardChoice(CardId(i, 120), false).empty() &&
+        DescribeCardChoice(CardId(i, 120), true) == "选1张手牌消耗" &&
+        DescribeCardChoice(CardId(i, 315), true).empty(), "自动处理不能误报交互选择");
+  Check(DescribeCardChoice(CardId(i, 114), false) == "选1张手牌在本场战斗中升级" &&
+        DescribeCardChoice(CardId(i, 114), true).empty(), "仅选择升级不应误写为弃置");
+  Check(DescribeCardChoice(CardId(s, 222), true, 0) == "选1张手牌弃置" &&
+        DescribeCardChoice(CardId(s, 222), true, 1) == "选1张手牌弃置" &&
+        DescribeCardChoice(CardId(s, 222), true, 2).empty(), "隐秘匕首应先完成两次选牌");
+  const TargetRule draw{TargetDomain::OwnDraw, 1, 1};
+  const TargetRule hand{TargetDomain::OwnHand, 0, 1};
+  Check(DescribeCardChoice(CardId(c, 14), false, 0, &draw) == "从抽牌堆选1张技能牌加入手牌" &&
+        DescribeCardChoice(CardId(c, 15), true, 0, &draw) == "从抽牌堆选1张攻击牌加入手牌" &&
+        DescribeCardChoice(CardId(r, 119), true, 0, &hand) == "选至多1张手牌弃置",
+        "应保留检索类型并使用房主实际数量上限");
+  Check(DescribeCardChoice(CardId(s, 222), true, 0, &draw).empty() &&
+        DescribeCardChoice(CardId(c, 50), false).empty() &&
+        DescribeCardChoice(draw) == "从抽牌堆选1张牌" &&
+        DescribeCardChoice(TargetRule{TargetDomain::OwnExhaust, 1, 3}) == "从消耗堆选1～3张牌" &&
+        DescribeCardChoice(TargetRule{TargetDomain::OwnDiscard, 0, 2}) == "从弃牌堆选至多2张牌",
+        "无可靠出牌上下文的选择只提示真实牌区与数量");
+}
+
 void CheckStatuses() {
   for (const auto id : {kPoisonStatus, kStrengthStatus, kWeakStatus, kVulnerableStatus,
                         kDexterityStatus, kFrailStatus, kArtifactStatus, kTemporaryStrengthStatus,
-                        kFocusStatus, kRendStatus, kTemporaryDexterityStatus}) {
+                        kFocusStatus, kRendStatus, kTemporaryDexterityStatus, kPlatingStatus, kPetrifyStatus,
+                        kFanStatus, kRandomAimStatus}) {
     Check(StatusName(id) != "未知状态" && DescribeStatus(id) != "未知状态" &&
           !DescribeStatus(id).empty(), "状态缺少说明");
   }
   Check(StatusName(kVulnerableStatus) == "易伤" && StatusName(kFrailStatus) == "脆弱" &&
-        DescribeStatus(kFocusStatus).find("撕裂") != std::string::npos &&
-        StatusName(StatusTypeId{}) == "未知状态", "易伤、脆弱或专注说明错误");
+        DescribeStatus(kFocusStatus).find("增加1点") != std::string::npos &&
+        DescribeStatus(kFocusStatus).find("撕裂则改为增加2点") != std::string::npos &&
+        DescribeStatus(kFocusStatus).find("失去生命时清空") != std::string::npos &&
+        DescribeStatus(kRendStatus).find("目标行动结束时减少1层") != std::string::npos &&
+        StatusName(StatusTypeId{}) == "未知状态", "易伤、脆弱、专注或撕裂说明错误");
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   try {
+    Check(argc == 1 || (argc == 2 && std::string(argv[1]) == "--export-tsv"),
+          "用法：cts_card_description_tests [--export-tsv]");
     CheckCatalog();
     CheckCards();
+    CheckCardOperations();
     CheckStatuses();
+    CheckDescriptionsFile(argc == 2);
     std::cout << "[PASS] Card descriptions, choice prompts and status text\n";
     return 0;
   } catch (const std::exception& e) {

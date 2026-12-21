@@ -21,21 +21,6 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
-CardViewData ToViewData(const CardData& card)
-{
-    CardViewData data;
-    data.name = card.name;
-    data.description = card.description;
-    data.cost = card.cost;
-    data.type = card.type;
-    data.rarity = card.rarity;
-    data.target = card.target;
-    data.upgraded = card.upgraded;
-    data.damage = card.damage;
-    data.playable = true;
-    return data;
-}
-
 std::string DeckEntryName(const cts::battle::DeckEntry& entry)
 {
     const auto* info = cts::content::FindCardInfo(entry.definition);
@@ -139,7 +124,7 @@ private:
         const int count = static_cast<int>(choices_.size());
         for (int i = 0; i < count; ++i)
         {
-            auto* card = CardView::Create(ToViewData(choices_[static_cast<std::size_t>(i)]));
+            auto* card = CardView::Create(ToCardViewData(choices_[static_cast<std::size_t>(i)]));
             const Vec2 home(kDesignWidth * 0.5f +
                                 (static_cast<float>(i) - (count - 1) * 0.5f) * 210.0f,
                             330.0f);
