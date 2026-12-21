@@ -15,6 +15,13 @@
 
 namespace cts::battle {
 
+// 只由房主结算读取，不能通过客户端命令提供或重复领取。
+struct KillReward {
+  int maxHp = 0;
+  int nextEnergy = 0;
+  int nextDraw = 0;
+};
+
 /***************************************************************************
   类型名称：BattleSystem
   功    能：持有单场权威状态，验证命令并返回结算点快照与回执。
@@ -62,6 +69,7 @@ class BattleSystem {
     说    明：没有已发布帧时抛出 logic_error；不泄露抽牌顺序或 RNG。
    ***************************************************************************/
   BattleSnapshot snapshot() const;
+  KillReward killReward(PlayerId player) const;
 
   /***************************************************************************
     函数名称：pileCards

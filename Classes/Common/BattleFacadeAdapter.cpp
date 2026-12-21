@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <variant>
 
 #include "Content/CardDescriptions.h"
 #include "Core/Contracts/StatusIds.h"
@@ -12,7 +14,84 @@
 namespace cocosthespire {
 namespace {
 
+using battle::CardForm;
 using battle::EntityId;
+using battle::PrimitiveEffectSpec;
+
+CardType ToCardType(cts::content::CardKind kind)
+{
+    switch (kind)
+    {
+        case cts::content::CardKind::Attack:
+            return CardType::kAttack;
+        case cts::content::CardKind::Skill:
+            return CardType::kSkill;
+        case cts::content::CardKind::Power:
+            return CardType::kPower;
+        case cts::content::CardKind::Status:
+            return CardType::kStatus;
+        case cts::content::CardKind::Curse:
+            return CardType::kCurse;
+    }
+    return CardType::kSkill;
+}
+
+CardRarity ToCardRarity(cts::content::Rarity rarity)
+{
+    switch (rarity)
+    {
+        case cts::content::Rarity::Basic:
+            return CardRarity::kBasic;
+        case cts::content::Rarity::Common:
+            return CardRarity::kCommon;
+        case cts::content::Rarity::Uncommon:
+            return CardRarity::kUncommon;
+        case cts::content::Rarity::Rare:
+        case cts::content::Rarity::Ancient:
+        case cts::content::Rarity::Special:
+            return CardRarity::kRare;
+    }
+    return CardRarity::kCommon;
+}
+
+int DamageOf(const CardForm& form)
+{
+    for (const auto& spec : form.effects)
+    {
+        if (const auto* primitive = std::get_if<PrimitiveEffectSpec>(&spec))
+        {
+            if (const auto* damage = std::get_if<battle::DealDamageSpec>(&primitive->effect))
+            {
+                return damage->amount;
+            }
+        }
+    }
+    return 0;
+}
+
+TargetType TargetOf(const CardForm& form)
+{
+    if (form.playTargets.domain == battle::TargetDomain::LivingEnemies &&
+        form.playTargets.maxCount > 0)
+    {
+        return TargetType::kSingleEnemy;
+    }
+    if (form.playTargets.domain == battle::TargetDomain::Self)
+    {
+        return TargetType::kSelf;
+    }
+    for (const auto& spec : form.effects)
+    {
+        if (const auto* primitive = std::get_if<PrimitiveEffectSpec>(&spec))
+        {
+            if (primitive->targets == battle::TargetBinding::AllLivingEnemies)
+            {
+                return TargetType::kAllEnemies;
+            }
+        }
+    }
+    return TargetType::kNone;
+}
 
 StatusType FromStatusId(battle::StatusTypeId id)
 {
@@ -41,9 +120,17 @@ StatusType FromStatusId(battle::StatusTypeId id)
             return StatusType::kRend;
         case 11:
             return StatusType::kTemporaryDexterity;
-        case 12:
+        case static_cast<unsigned>(battle::kFanStatus):
+            return StatusType::kFan;
+        case static_cast<unsigned>(battle::kRandomAimStatus):
+            return StatusType::kRandomAim;
+        case static_cast<unsigned>(battle::kPlatingStatus):
+            return StatusType::kPlating;
+        case static_cast<unsigned>(battle::kPetrifyStatus):
+            return StatusType::kPetrify;
+        case static_cast<unsigned>(battle::kIntangibleStatus):
             return StatusType::kIntangible;
-        case 13:
+        case static_cast<unsigned>(battle::kReplayStrikeStatus):
             return StatusType::kReplay;
         default:
             return StatusType::kThorns;
@@ -74,6 +161,58 @@ std::string CardLabel(const IBattleViewClient& client, const battle::CardView& c
         return "卡牌";
     }
     return data->name + (card.upgraded ? "+" : "");
+}
+
+// 同一实例可在战斗中变牌或升级。按本帧的定义和形态重新投影，不能缓存实例的旧面值。
+CardViewData ProjectCard(const IBattleViewClient& client, const battle::CardView& card,
+                         const battle::PlayerView* owner = nullptr)
+{
+    const auto* definition = client.FindCardForm(card.definition, card.upgraded);
+    CardViewData data;
+    if (definition)
+    {
+        data = ToCardViewData(*definition);
+        const auto has = [owner](battle::StatusTypeId id) {
+            return owner && std::any_of(owner->combatant.statuses.begin(), owner->combatant.statuses.end(),
+                [id](const auto& status) { return status.type == id && status.stacks > 0; });
+        };
+        if (data.target == TargetType::kSingleEnemy)
+        {
+            if (card.definition == cts::content::CardId(cts::content::CardPool::Special, 2) && has(battle::kFanStatus))
+            {
+                data.target = TargetType::kAllEnemies;
+                data.description = "刀扇：攻击所有敌人。" + data.description;
+            }
+            else if (has(battle::kRandomAimStatus))
+            {
+                data.target = TargetType::kNone;
+                data.description = "随机选敌。" + data.description;
+            }
+        }
+        if (data.unplayable)
+        {
+            data.blocked_reason = "此牌不可打出";
+        }
+        else if (owner && definition->requires_empty_draw && owner->piles.draw != 0)
+        {
+            data.playable = false;
+            data.blocked_reason = "抽牌堆尚未清空";
+        }
+    }
+    else
+    {
+        const auto* info = cts::content::FindCardInfo(card.definition);
+        data.name = info ? std::string(info->name) : "未知卡牌";
+        data.description = cts::content::DescribeCard(card.definition, card.upgraded);
+        data.unplayable = true;
+        data.playable = false;
+        data.blocked_reason = data.description;
+    }
+    data.instance_id = static_cast<int>(card.id);
+    data.upgraded = card.upgraded;
+    // 包含减费、临时修饰及 X 费实付报价。X 只改变角标文字。
+    data.cost = card.energyCost;
+    return data;
 }
 
 int StatusStacks(const std::vector<battle::StatusView>& statuses, battle::StatusTypeId type)
@@ -107,7 +246,7 @@ int AttackPreviewAmount(const battle::BattleSnapshot& snapshot,
     const int rend = StatusStacks(target.statuses, battle::kRendStatus);
     std::int64_t numerator = std::max<std::int64_t>(
         0, static_cast<std::int64_t>(base) + strength + temporary +
-               (rend > 0 ? 2 * static_cast<std::int64_t>(focus) : 0));
+               (rend > 0 ? 2 : 1) * static_cast<std::int64_t>(focus));
     std::int64_t denominator = 1;
     if (weak > 0)
     {
@@ -124,13 +263,42 @@ int AttackPreviewAmount(const battle::BattleSnapshot& snapshot,
 
 }  // namespace
 
+CardData ToCardData(const cts::content::CardInfo& info, bool upgraded)
+{
+    CardData data;
+    data.definition_id = static_cast<std::uint32_t>(info.id);
+    data.id = std::to_string(data.definition_id);
+    data.name = std::string(info.name);
+    data.type = ToCardType(info.kind);
+    data.rarity = ToCardRarity(info.rarity);
+    data.upgraded = upgraded;
+    data.description = cts::content::DescribeCard(info.id, upgraded);
+    if (!info.CanPlayForm(upgraded))
+    {
+        data.unplayable = true;
+        return data;
+    }
+    const auto& form = upgraded ? *info.playable->upgraded : info.playable->base;
+    data.cost = form.energyCost;
+    data.x_cost = form.xCost;
+    data.unplayable = form.unplayable;
+    data.requires_empty_draw = form.playCondition == battle::PlayCondition::OwnDrawEmpty;
+    data.damage = DamageOf(form);
+    data.target = TargetOf(form);
+    data.exhaust = form.exhaustOnPlay;
+    return data;
+}
+
 BattleFacadeAdapter::BattleFacadeAdapter(std::unique_ptr<IBattleViewClient> client,
                                          battle::PlayerId local_player)
     : client_(std::move(client)), local_player_(local_player)
 {
     // 开场帧（初始化阶段、首轮抽牌等）在这里消费掉，否则它们会留在客户端队列里，
     // 第一次出牌时才被 pollUpdates 取回并重播“敌方回合→你的回合”横幅。
-    client_->pollUpdates();
+    for (const auto& update : client_->pollUpdates())
+    {
+        if (update.frame) TrackChoice(*update.frame);
+    }
     if (const auto snapshot = client_->latestSnapshot())
     {
         ConvertSnapshot(*snapshot);
@@ -215,6 +383,41 @@ void BattleFacadeAdapter::Poll()
 std::uint64_t BattleFacadeAdapter::Revision() const
 {
     return revision_;
+}
+
+// 只有新出牌或新的等待请求才能推进提示；GetState、翻页、重发和拒绝不消耗步骤。
+void BattleFacadeAdapter::TrackChoice(const battle::BattleFrame& frame)
+{
+    const auto& pending = frame.snapshot.pendingChoice;
+    if (!pending || !battle::IsCardChoiceDomain(pending->rule.domain))
+    {
+        choice_source_.reset();
+        choice_request_.reset();
+        return;
+    }
+    if (choice_request_ == pending->request) return;
+    choice_request_ = pending->request;
+    choice_prompt_.clear();
+    for (const auto& event : frame.events)
+    {
+        if (const auto* played = std::get_if<battle::CardPlayedEvent>(&event.data))
+        {
+            choice_source_ = *played;
+            next_choice_index_ = 0;
+        }
+    }
+    if (!choice_source_ || choice_source_->player != pending->owner) return;
+    const auto& source = choice_source_->card;
+    choice_prompt_ = cts::content::DescribeCardChoice(
+        source.definition, source.upgraded, next_choice_index_, &pending->rule);
+    // 由其他效果插入的跨堆请求不能占掉本牌的下一次选择。
+    if (choice_prompt_.empty()) return;
+    ++next_choice_index_;
+    if (next_choice_index_ > 1 || !cts::content::DescribeCardChoice(
+            source.definition, source.upgraded, next_choice_index_).empty())
+    {
+        choice_prompt_ = "第" + std::to_string(next_choice_index_) + "次：" + choice_prompt_;
+    }
 }
 
 void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot) const
@@ -341,39 +544,18 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
 
     const bool player_turn = snapshot.phase == battle::BattlePhase::PlayerAction &&
                              !player.ready && !snapshot.outcome && !snapshot.pendingChoice;
-    int strength = 0;
-    for (const auto& status : player.combatant.statuses)
-    {
-        if (static_cast<std::uint32_t>(status.type) ==
-            static_cast<std::uint32_t>(battle::kStrengthStatus))
-        {
-            strength = status.stacks;
-        }
-    }
+    const int strength = StatusStacks(player.combatant.statuses, battle::kStrengthStatus);
     for (const auto& card : player.hand)
     {
-        CardViewData data;
-        data.instance_id = static_cast<int>(card.id);
-        data.cost = card.energyCost;
-        data.upgraded = card.upgraded;
-        data.target = TargetType::kNone;
-        data.playable = player_turn && player.energy >= card.energyCost;
-        if (const CardData* definition = client_->FindCardForm(card.definition, card.upgraded))
+        auto data = ProjectCard(*client_, card, &player);
+        data.playable = data.playable && player_turn && player.energy >= card.energyCost;
+        // 保留原有力量加成的绿字，不用它覆盖正式卡面说明。
+        if (data.damage > 0 && strength > 0)
         {
-            data.name = definition->name;
-            data.description = definition->description;
-            data.type = definition->type;
-            data.rarity = definition->rarity;
-            data.target = definition->target;
-            data.damage = definition->damage;
-            // 与原版一致：力量加成后的伤害用绿字显示。
-            if (definition->damage > 0 && strength > 0)
-            {
-                data.damage += strength;
-                data.damage_modified = true;
-            }
+            data.damage += strength;
+            data.damage_modified = true;
         }
-        view_.hand.push_back(data);
+        view_.hand.push_back(std::move(data));
     }
 
     view_.pending_choice = PendingChoiceView{};
@@ -388,40 +570,21 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         pending.min_count = choice.rule.minCount;
         pending.max_count = choice.rule.maxCount;
         pending.card_choice = battle::IsCardChoiceDomain(choice.rule.domain);
+        // options 决定合法实例及顺序，cardOptions 提供它们此刻的形态与报价。
+        // 仅为没有 cardOptions 的旧手牌请求保留兼容路径，不从隐藏牌堆补候选。
+        std::unordered_map<battle::CardInstanceId, const battle::CardView*> candidates;
+        const auto& cards = choice.cardOptions.empty() && owned &&
+                                    choice.rule.domain == battle::TargetDomain::OwnHand
+                                ? player.hand : choice.cardOptions;
+        for (const auto& card : cards) candidates.emplace(card.id, &card);
         for (const auto& option : choice.options)
         {
             if (const auto* card = std::get_if<battle::CardInstanceId>(&option))
             {
                 pending.option_ids.push_back(static_cast<int>(*card));
-                std::string label = "卡牌";
-                for (const auto& hand_card : player.hand)
-                {
-                    if (hand_card.id == *card)
-                    {
-                        if (const CardData* def = client_->FindCardForm(hand_card.definition,
-                                                                        hand_card.upgraded))
-                        {
-                            label = def->name;
-                        }
-                        break;
-                    }
-                }
-                if (label == "卡牌")
-                {
-                    for (const auto& card_option : choice.cardOptions)
-                    {
-                        if (card_option.id == *card)
-                        {
-                            if (const CardData* def = client_->FindCardForm(
-                                    card_option.definition, card_option.upgraded))
-                            {
-                                label = def->name;
-                            }
-                            break;
-                        }
-                    }
-                }
-                pending.labels.push_back(label);
+                const auto found = candidates.find(*card);
+                pending.labels.push_back(found == candidates.end() ? "未知卡牌" :
+                    ProjectCard(*client_, *found->second).ListLabel());
             }
             else if (const auto* entity = std::get_if<battle::EntityId>(&option))
             {
@@ -429,19 +592,22 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
                 pending.labels.push_back(TargetName(*entity));
             }
         }
-        if (!owned)
+        if (pending.card_choice)
         {
-            pending.prompt = "等待队友做出选择...";
-        }
-        else if (pending.card_choice)
-        {
-            pending.prompt = "选择 " + std::to_string(pending.min_count) + " 张手牌";
+            if (choice_request_ == choice.request && choice_source_ &&
+                choice_source_->player == choice.owner)
+            {
+                pending.prompt = choice_prompt_;
+            }
+            // 触发效果或中途加入时不一定有出牌事件。只用公开的来源和范围。
+            if (pending.prompt.empty()) pending.prompt = cts::content::DescribeCardChoice(choice.rule);
         }
         else
         {
             pending.prompt = "选择目标";
         }
-        view_.pending_choice = pending;
+        if (!owned) pending.prompt = "等待队友做出选择：" + pending.prompt;
+        view_.pending_choice = std::move(pending);
     }
 
     view_.draw_pile_size = static_cast<int>(player.piles.draw);
@@ -562,11 +728,7 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
     }
     if (const auto* moved = std::get_if<battle::CardMovedEvent>(&event.data))
     {
-        if (moved->from == battle::CardZone::Draw && moved->to == battle::CardZone::Hand)
-        {
-            // 抽牌已由 CardDrawnEvent 记录。
-            return;
-        }
+        // 正常抽牌单独发布 CardDrawnEvent；这里的抽牌堆入手是检索，不计作抽牌。
         std::string verb = "移动";
         if (moved->to == battle::CardZone::Discard)
         {
@@ -661,6 +823,7 @@ void BattleFacadeAdapter::ApplyUpdates(std::vector<battle::BattleUpdate> updates
         {
             continue;
         }
+        TrackChoice(*update.frame);
         for (const auto& event : update.frame->events)
         {
             AppendEvent(event, update.frame->snapshot);
@@ -677,6 +840,7 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
     {
         return PlayResult::Fail(PlayCardError::kBattleOver, "战斗尚未开始");
     }
+    const bool playing = std::holds_alternative<battle::PlayCardCommand>(command);
     battle::CommandId id{};
     std::vector<battle::BattleUpdate> updates;
     const bool potion_command = std::holds_alternative<battle::UsePotionCommand>(command);
@@ -695,7 +859,7 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
     {
         for (const auto& command_result : update.results)
         {
-            if (command_result.key.id != id ||
+            if (command_result.key.player != local_player_ || command_result.key.id != id ||
                 command_result.state != battle::CommandState::Rejected)
             {
                 continue;
@@ -712,10 +876,12 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
                     result = PlayResult::Fail(PlayCardError::kCardNotInHand, "这张牌不在手牌中");
                     break;
                 case battle::CommandError::InvalidChoice:
-                    // 此分支仅处理出牌回执，不用于选择回应。
                     result = PlayResult::Fail(PlayCardError::kConditionNotMet,
-                                              potion_command ? "这瓶药水现在无法使用"
-                                                             : "出牌条件不满足");
+                                              potion_command ? "这瓶药水现在无法使用" :
+                                              playing ? "出牌条件不满足" : "选择无效，请重新选择");
+                    break;
+                case battle::CommandError::WaitingForChoice:
+                    result = PlayResult::Fail(PlayCardError::kConditionNotMet, "请先完成当前选择");
                     break;
                 case battle::CommandError::WrongPhase:
                     result = PlayResult::Fail(PlayCardError::kNotPlayerTurn, "现在不是你的回合");
@@ -749,9 +915,36 @@ PlayResult BattleFacadeAdapter::PlayCard(int hand_index, int target_enemy_id)
         return PlayResult::Fail(PlayCardError::kCardNotInHand, "这张牌不在手牌中");
     }
 
+    const auto& card = hand[static_cast<std::size_t>(hand_index)];
+    const auto data = ProjectCard(*client_, card, local);
+    if (!data.blocked_reason.empty())
+    {
+        return PlayResult::Fail(PlayCardError::kConditionNotMet, data.blocked_reason);
+    }
+    if (local->energy < card.energyCost)
+    {
+        return PlayResult::Fail(PlayCardError::kNotEnoughEnergy, "能量不足");
+    }
     battle::PlayCardCommand command;
-    command.card = hand[static_cast<std::size_t>(hand_index)].id;
-    if (target_enemy_id >= 0)
+    command.card = card.id;
+    const auto* info = cts::content::FindCardInfo(card.definition);
+    if (info && info->CanPlayForm(card.upgraded))
+    {
+        const auto& form = card.upgraded ? *info->playable->upgraded : info->playable->base;
+        if (form.playTargets.domain == battle::TargetDomain::OtherLivingPlayers)
+        {
+            // 当前上限两人。只能指定唯一存活队友，不能将视图中的 -1 当作实体 ID。
+            for (const auto& player : snapshot->players)
+            {
+                if (player.player != local->player && player.combatant.hp > 0)
+                    command.targets.push_back(player.combatant.id);
+            }
+            if (command.targets.size() != 1)
+                return PlayResult::Fail(PlayCardError::kInvalidTarget, "没有可选的存活队友");
+            return Submit(std::move(command));
+        }
+    }
+    if (target_enemy_id >= 0 && data.target == TargetType::kSingleEnemy)
     {
         command.targets.push_back(EntityId{static_cast<std::uint64_t>(target_enemy_id)});
     }
@@ -839,23 +1032,7 @@ std::vector<CardViewData> BattleFacadeAdapter::GetPileCards(PileKind pile) const
     std::vector<CardViewData> result;
     for (const auto& card : client_->PileCards(zone))
     {
-        CardViewData data;
-        data.instance_id = static_cast<int>(card.id);
-        data.cost = card.energyCost;
-        data.upgraded = card.upgraded;
-        data.playable = true;
-        data.target = TargetType::kNone;
-        if (const CardData* definition =
-                client_->FindCardForm(card.definition, card.upgraded))
-        {
-            data.name = definition->name;
-            data.description = definition->description;
-            data.type = definition->type;
-            data.rarity = definition->rarity;
-            data.target = definition->target;
-            data.damage = definition->damage;
-        }
-        result.push_back(data);
+        result.push_back(ProjectCard(*client_, card));
     }
     return result;
 }

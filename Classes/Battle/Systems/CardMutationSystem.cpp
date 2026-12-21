@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/CardCostSystem.h"
 #include "Battle/Systems/ContentAssembly.h"
 #include "Model/BattleState.h"
 
@@ -94,15 +95,17 @@ const CardInstance* FindOwned(const BattleState& state, PlayerId owner,
   return count == 1 ? found : nullptr;
 }
 bool ReadCards(const BattleState& state, const ContentRegistry& registry,
-               PlayerId owner, const std::vector<CardInstanceId>& ids,
-               std::vector<CardView>& output) {
+               const PlayerState& player, const std::vector<CardInstanceId>& ids,
+               bool drawn, std::vector<CardView>& output) {
   for (const auto id : ids) {
-    const auto* card = FindOwned(state, owner, id);
+    const auto* card = FindOwned(state, player.player, id);
     if (!card) return false;
     const auto* def = Definition(registry, {card->definition, card->upgraded});
     if (!def) return false;
-    output.push_back({id, card->definition, card->upgraded,
-                      Form(*def, card->upgraded).energyCost});
+    const auto& form = Form(*def, card->upgraded);
+    // 实抽费用求和只计固定费用；选择卡面则与普通报价一致。
+    const int cost = drawn && form.xCost ? 0 : CardCostSystem::Quote(player, *card, form, &state);
+    output.push_back({id, card->definition, card->upgraded, cost});
   }
   return true;
 }
@@ -136,22 +139,42 @@ bool AddInstance(BattleState& state, PlayerState& player,
   return true;
 }
 
+}  // namespace
+
+namespace card_detail {
+// 先读完两组旧卡面再提交；已在抽牌、选牌时冻结的历史不会被覆盖。
+bool FreezeHistory(const BattleState& state, PlayerState& player,
+                   const ContentRegistry& registry) {
+  const bool selection = player.lastSelection && !player.lastSelection->viewsBeforeMutation;
+  const bool drawn = !player.lastDrawn.empty() && !player.lastDrawnBeforeMutation;
+  std::vector<CardView> selectedCards, drawnCards;
+  if (selection && !ReadCards(state, registry, player, player.lastSelection->cards,
+                              false, selectedCards)) return false;
+  if (drawn && !ReadCards(state, registry, player, player.lastDrawn,
+                          true, drawnCards)) return false;
+  if (selection) player.lastSelection->viewsBeforeMutation = std::move(selectedCards);
+  if (drawn) player.lastDrawnBeforeMutation = std::move(drawnCards);
+  return true;
+}
+
 /***************************************************************************
   函数名称：RandomIndex
   功    能：按已有 P6/P8 无偏采样算法从效果流中选索引。
-  输入参数：player、count（非零）。
+  输入参数：玩家效果流、count（非零）。
   返 回 值：合法索引。
   说    明：唯一候选不推进随机流；不同玩家独立。
  ***************************************************************************/
-std::size_t RandomIndex(PlayerState& player, std::size_t count) {
+std::size_t RandomIndex(std::mt19937_64& random, std::size_t count) {
   if (count == 1) return 0;
   const auto bound = static_cast<std::uint64_t>(count);
   const auto threshold = (std::uint64_t{0} - bound) % bound;
   std::uint64_t value;
-  do { value = player.effectRandom(); } while (value < threshold);
+  do { value = random(); } while (value < threshold);
   return static_cast<std::size_t>(value % bound);
 }
+}  // namespace card_detail
 
+namespace {
 /***************************************************************************
   函数名称：Commit
   功    能：将已经完整通过验证的副本变化提交到真实状态。
@@ -274,7 +297,8 @@ bool CardMutationSystem::Generate(BattleState& state,
   for (const auto owner : owners) {
     auto* player = staged.findPlayer(owner);
     for (std::uint32_t i = 0; i < spec.count; ++i) {
-      const auto& entry = spec.pool[RandomIndex(*player, spec.pool.size())];
+      const auto& entry = spec.pool[card_detail::RandomIndex(player->effectRandom,
+                                                            spec.pool.size())];
       if (!RegisterDefinition(staged, registry, entry) ||
           !AddInstance(staged, *player, entry, spec.destination)) return false;
     }
@@ -310,7 +334,8 @@ bool CardMutationSystem::Copy(BattleState& state, const ContentRegistry& registr
   for (const auto id : ids) {
     const auto* card = FindOwned(state, owner, id);
     if (!card) return false;
-    entries.push_back({card->definition, card->upgraded});
+    // 复制保留本场形态，不把本轮升级固化到新 ID；其余修饰由新实例默认初始化。
+    entries.push_back({card->definition, card->upgraded && !card->upgradeTurn});
   }
   BattleState staged = state;
   auto* dest = staged.findPlayer(owner);
@@ -349,21 +374,12 @@ bool CardMutationSystem::Transform(BattleState& state,
   BattleState staged = state;
   auto* target = staged.findPlayer(owner);
   if (!RegisterDefinition(staged, registry, spec.replacement)) return false;
-  // 冻结已经发生的抽牌/选择历史。变化后 live pile 读取新卡面，历史仍为旧卡面。
-  if (!target->lastSelection->viewsBeforeMutation) {
-    std::vector<CardView> old;
-    if (!ReadCards(staged, registry, owner, ids, old)) return false;
-    target->lastSelection->viewsBeforeMutation = std::move(old);
-  }
-  if (!target->lastDrawnBeforeMutation) {
-    std::vector<CardView> old;
-    if (!ReadCards(staged, registry, owner, target->lastDrawn, old)) return false;
-    target->lastDrawnBeforeMutation = std::move(old);
-  }
+  if (!card_detail::FreezeHistory(staged, *target, registry)) return false;
   for (auto& card : staged.cardInstances) {
     if (std::find(ids.begin(), ids.end(), card.id) != ids.end()) {
-      card.definition = spec.replacement.definition;
-      card.upgraded = spec.replacement.upgraded;
+      // 同 ID、同归属、原牌区；只使用替换形态，不继承任何旧实例修饰。
+      card = CardInstance{card.id, spec.replacement.definition, card.owner,
+                          spec.replacement.upgraded};
     }
   }
   Commit(state, staged);

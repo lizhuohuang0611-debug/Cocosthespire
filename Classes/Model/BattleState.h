@@ -50,6 +50,8 @@ namespace cts::battle
   std::uint64_t nextCardInstanceId = 1;
   // 本场按需校验并登记的可信定义，不写回永久牌组或全局卡库。
   std::vector<CardDefinition> generatedCardDefinitions;
+  // 借用已装配的只读注册表，供触发、报价和自动打出校验。只在本场有效。
+  const ContentRegistry* content = nullptr;
 };
 
 } // namespace cts::battle

@@ -147,6 +147,33 @@ void SoldiersStew() {
   Check(battle.Self().energy == 2, "重放不应重复扣费");
 }
 
+void StewStacksWithCardReplay() {
+  Battle battle;
+  constexpr auto combo = CardId(CardPool::Ironclad, 314);
+  constexpr auto strike = CardId(CardPool::Ironclad, 1);
+  battle.Start({{combo}, {strike}});
+  const auto find = [&](CardDefinitionId definition) {
+    const auto hand = battle.Self().hand;
+    const auto it = std::find_if(hand.begin(), hand.end(),
+        [=](const CardView& card) { return card.definition == definition; });
+    Check(it != hand.end(), "测试手牌缺少重放组合");
+    return it->id;
+  };
+  Check(battle.Submit(UsePotionCommand{PotionRef(PotionId::SoldiersStew), {}})
+            .results.front().state == CommandState::Resolved, "士兵炖汤未受理");
+  Check(battle.Submit(PlayCardCommand{find(combo), {}})
+            .results.front().state == CommandState::Resolved, "连环拳未受理");
+  const auto enemy = battle.Enemy().combatant;
+  const auto play = battle.Submit(PlayCardCommand{find(strike), {enemy.id}});
+  Check(play.frame && play.results.front().state == CommandState::Resolved &&
+        battle.Enemy().combatant.hp == enemy.hp - 18 && battle.Self().energy == 1 &&
+        battle.Self().piles.discard == 2, "药水与卡牌重放应相加，但仅扣费和归堆一次");
+  const auto& events = play.frame->events;
+  Check(std::count_if(events.begin(), events.end(), [](const auto& event) {
+    return std::holds_alternative<CardPlayedEvent>(event.data);
+  }) == 3, "每次重放必须发布实际出牌事件，不能只复制伤害效果");
+}
+
 void Ashwater() {
   Battle battle;
   battle.Start({{CardId(CardPool::Ironclad, 1), false}, {CardId(CardPool::Ironclad, 2), false}});
@@ -162,6 +189,10 @@ void Ashwater() {
   const auto after = battle.core.snapshot();
   Check(after.players.front().hand.size() == 1 && after.players.front().piles.exhaust == 1,
         "灰水应消耗所选的手牌");
+  const auto next = battle.Submit(EndTurnCommand{});
+  Check(next.frame && next.results.front().state == CommandState::Resolved &&
+        next.frame->snapshot.stamp.round == after.stamp.round + 1,
+        "灰水恢复后必须释放用药续接，不能阻止下一轮");
 }
 
 }  // namespace
@@ -174,6 +205,7 @@ int main() {
     CunningPotion();
     GhostInAJar();
     SoldiersStew();
+    StewStacksWithCardReplay();
     Ashwater();
     std::cout << "[PASS] 六瓶角色药水的战斗内效果、重放、无实体与灰水选牌\n";
     return 0;

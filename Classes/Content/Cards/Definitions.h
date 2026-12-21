@@ -48,6 +48,9 @@ void Ronin(Pool cards);
 void Colorless(Pool cards);
 void SpecialCards(Pool cards);
 void MerchantCards(Pool cards);
+// 所有池完成登记后再发布依赖类型白名单或随机候选的形态。
+void FinalizePools(std::vector<CardInfo>& entries);
+bool HasStrikeTag(battle::CardDefinitionId id);
 
 // Self 无须选目标，Enemy 选择一个敌人。自身与全体敌人效果均独立于命令目标。
 inline CardForm Self(int cost, std::vector<EffectSpec> effects) {
@@ -68,6 +71,23 @@ inline CardForm Exhaust(CardForm form) {
 inline CardForm Retain(CardForm form) {
   form.retain = true;
   return form;
+}
+inline CardForm Innate(CardForm form) {
+  form.innate = true;
+  return form;
+}
+inline PrimitiveEffectSpec CopyToDiscard() {
+  return {TargetBinding::Actor,
+          battle::CopyCardsSpec{battle::CardCopySource::Resolving, 1, battle::CardZone::Discard}};
+}
+inline PrimitiveEffectSpec Shivs(std::uint32_t count, bool upgraded = false,
+                                 TargetBinding targets = TargetBinding::Actor) {
+  return {targets, battle::GenerateCardsSpec{{{CardId(CardPool::Special, 2), upgraded}}, count}};
+}
+inline PrimitiveEffectSpec AllHand(std::optional<battle::CardZone> destination,
+    std::optional<std::vector<battle::CardDefinitionId>> allowed = std::nullopt) {
+  return {TargetBinding::Actor, battle::AutomaticCardSelectionSpec{
+      battle::TargetDomain::OwnHand, battle::CardSelectionMode::All, destination, std::move(allowed)}};
 }
 inline PrimitiveEffectSpec Hit(int amount) {
   return {TargetBinding::CommandTargets, battle::DealDamageSpec{amount}};
@@ -125,13 +145,15 @@ enum class Rule : std::uint32_t {
   ExtraHitIfVulnerable = 1004, StrengthBlock = 1005, VulnerableStrength = 1006,
   ContinueOnAttack = 1007, ExhaustDamage = 1008, ExhaustThreshold = 1009, AllyBlock = 1010,
   ExtraHitsAfterHpLoss = 1011, BlockAfterExhaust = 1012, StrikeDamage = 1013,
+  BlockPerExhaust = 1014, HitsPerExhaust = 1015, GeneratePerExhaust = 1016,
   PoisonIfPoisoned = 2001, HitsPerSkill = 2002, HandPenalty = 2003,
   BlockOnDrawnSkill = 2004, EnemyPoisonBlock = 2005, BattleDrawDamage = 2006,
-  RoundDiscardDamage = 2007,
+  RoundDiscardDamage = 2007, DrawPerDiscard = 2008, ShivsPerDiscard = 2009,
   FocusBlock = 3001, HitWithoutFocus = 3002, FocusPenalty = 3003, FocusOnKill = 3004,
   DrawOnRend = 3005, GainWithoutFocus = 3006, SpendFocus = 3007, ConvertFocus = 3008,
-  DrawnEnergy = 3009,
-  DrawWithoutAttack = 4001, DebuffDamage = 4002, EmptyHandBonus = 4003, PriorPlays = 4004
+  DrawnEnergy = 3009, TopCardBonus = 3010, BlockPerDiscard = 3011, LeftmostDamage = 3012,
+  DrawWithoutAttack = 4001, DebuffDamage = 4002, EmptyHandBonus = 4003, PriorPlays = 4004,
+  DrawPileDamage = 4005
 };
 inline battle::CustomEffectSpec Dynamic(Rule rule, std::vector<std::int32_t> args = {}) {
   return {static_cast<battle::ContentRuleId>(rule), std::move(args)};

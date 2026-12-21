@@ -13,9 +13,11 @@ using Id = EventId;
 
 // 按事件编号和选项分配稳定的战斗专用 ID；相同数值的不同来源也能同时装配。
 constexpr std::uint32_t kRelicBase = 810000, kRuleBase = 820000;
+// 事件编号从 1 起，保留个位给不依赖事件的单场开局收益。
+constexpr std::uint32_t kCardEnergy = 1, kCardDraw = 2;
 
 struct Benefit final : IContentRule {
-  EventId event;
+  std::optional<EventId> event;
   std::uint32_t option;
   HookPoint point;
   PrimitiveEffectSpec reward;
@@ -23,11 +25,11 @@ struct Benefit final : IContentRule {
   ContentRuleId rule{};
   RelicDefinition relic{};
 
-  Benefit(EventId source, std::uint32_t choice, HookPoint hook, PrimitiveEffect effect,
+  Benefit(std::optional<EventId> source, std::uint32_t choice, HookPoint hook, PrimitiveEffect effect,
           std::uint32_t rounds = 1, TargetBinding target = TargetBinding::Actor)
       : event(source), option(choice), point(hook), reward{target, std::move(effect)},
         lastRound(rounds) {
-    const auto key = static_cast<std::uint32_t>(event) * 10u + option;
+    const auto key = static_cast<std::uint32_t>(event.value_or(EventId{})) * 10u + option;
     relic.id = RelicDefinitionId{kRelicBase + key};
     // 真正的开战状态直接交给核心；格挡和能量要等清盾、恢复基础能量之后再发。
     if (point == HookPoint::BattleStarted) {
@@ -48,6 +50,8 @@ struct Benefit final : IContentRule {
 const auto& Benefits() {
   // 额外抽牌不改变正常补牌量；两者由核心分别统计，且都受实际手牌上限约束。
   static const Benefit items[] = {
+      {std::nullopt, kCardEnergy, HookPoint::TurnStarting, GainEnergySpec{1}},
+      {std::nullopt, kCardDraw, HookPoint::AfterNormalDraw, DrawCardsSpec{1}},
       {Id::T04, 2, HookPoint::TurnStarting, GainBlockSpec{8}},
       {Id::T05, 2, HookPoint::TurnStarting, GainBlockSpec{10}},
       {Id::T15, 0, HookPoint::BattleStarted, ApplyStatusSpec{kStrengthStatus, 1}},
@@ -76,6 +80,11 @@ std::optional<battle::RelicDefinitionId> EventBenefitRelic(EventId id, std::size
   }
   // T12-1 在胜利写回时兑现。没有对应触发点、选牌或生成牌能力的分支不发占位遗物。
   return std::nullopt;
+}
+
+void AppendCardBenefits(std::vector<battle::RelicDefinitionId>& relics, int energy, int draw) {
+  if (energy > 0) relics.insert(relics.end(), energy, battle::RelicDefinitionId{kRelicBase + kCardEnergy});
+  if (draw > 0) relics.insert(relics.end(), draw, battle::RelicDefinitionId{kRelicBase + kCardDraw});
 }
 
 const battle::RelicDefinition* FindEventBenefit(battle::RelicDefinitionId id) {

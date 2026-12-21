@@ -12,6 +12,7 @@
 
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/CardTriggers.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -56,6 +57,7 @@ class MoveChosenCardsAction final : public GameAction {
       return ActionFault{ActionFaultCode::StateInvariant};
     }
     owner->lastSelection = std::move(record);
+    OnSelectionMoved(context, *owner);
     return StepCompleted{};
   }
  private:
@@ -73,9 +75,11 @@ class MoveChosenCardsAction final : public GameAction {
  ***************************************************************************/
 RequestChoiceAction::RequestChoiceAction(
     EntityId actor, TargetRule rule, std::optional<CardZone> destination,
-    std::optional<std::vector<CardDefinitionId>> allowed_definitions)
+    std::optional<std::vector<CardDefinitionId>> allowed_definitions,
+    std::optional<std::vector<CardInstanceId>> allowed_instances)
     : actor_(actor), rule_(rule), destination_(destination),
-      allowed_definitions_(std::move(allowed_definitions)) {}
+      allowed_definitions_(std::move(allowed_definitions)),
+      allowed_instances_(std::move(allowed_instances)) {}
 
 /***************************************************************************
   函数名称：RequestChoiceAction::advance
@@ -113,7 +117,8 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
       rule_.maxCount = static_cast<std::uint8_t>(std::min<std::size_t>(rule_.maxCount, space));
     }
     requested_ = true;
-    return WaitForChoice{owner_, rule_, allowed_definitions_};
+    return WaitForChoice{owner_, rule_, std::move(allowed_definitions_),
+                         std::move(allowed_instances_)};
   }
   if (std::holds_alternative<ChoiceSkipped>(input)) return StepCompleted{};
   const auto* selection = std::get_if<ChoiceSelection>(&input);

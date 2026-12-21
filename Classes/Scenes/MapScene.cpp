@@ -79,30 +79,9 @@ Color3B NodeColor(NodeType type)
     return Color3B(90, 96, 112);
 }
 
-CardViewData ToCardViewData(const CardData& card)
-{
-    CardViewData data;
-    data.name = card.name;
-    data.description = card.description;
-    data.cost = card.cost;
-    data.type = card.type;
-    data.rarity = card.rarity;
-    data.target = card.target;
-    data.upgraded = card.upgraded;
-    data.damage = card.damage;
-    data.playable = true;
-    return data;
-}
-
 std::string EntryName(const cts::battle::DeckEntry& entry)
 {
-    const auto* info = cts::content::FindCardInfo(entry.definition);
-    std::string name = info == nullptr ? "未知卡牌" : std::string(info->name);
-    if (entry.upgraded)
-    {
-        name += "+";
-    }
-    return name;
+    return ToCardViewData(GameSession::BuildCardData(entry)).ListLabel();
 }
 
 std::string EntryDescription(const cts::battle::DeckEntry& entry)
@@ -181,6 +160,11 @@ public:
         potion_button_->setPosition(90.0f, 38.0f);
         addChild(potion_button_, 21);
         RefreshPotionButton();
+
+        seed_label_ = theme::MakeLabel("", 13.0f, theme::kTextDim);
+        seed_label_->setAnchorPoint(Vec2(0, 0.5f));
+        seed_label_->setPosition(170.0f, 38.0f);
+        addChild(seed_label_, 21);
 
         BuildMap();
         RefreshHeader();
@@ -286,13 +270,21 @@ private:
         modal_->addChild(background);
         auto* label =
             theme::MakeLabel(text, 20.0f, accent ? Color3B(20, 22, 30) : theme::kText);
-        label->setPosition(rect.getMidX(), description.empty() ? center_y : center_y + 10.0f);
+        if (label->getContentSize().width > width - 24.0f)
+        {
+            label->setScale((width - 24.0f) / label->getContentSize().width);
+        }
+        label->setPosition(rect.getMidX(), description.empty() ? center_y : center_y + 14.0f);
         modal_->addChild(label);
         if (!description.empty())
         {
             auto* desc_label =
                 theme::MakeWrappedLabel(description, 12.0f, width - 24.0f, theme::kTextDim);
             desc_label->setAnchorPoint(Vec2(0.5f, 0.5f));
+            if (desc_label->getContentSize().height > 28.0f)
+            {
+                desc_label->setScale(28.0f / desc_label->getContentSize().height);
+            }
             desc_label->setPosition(rect.getMidX(), center_y - 12.0f);
             modal_->addChild(desc_label);
         }
@@ -1122,7 +1114,7 @@ private:
         for (int i = 0; i < count; ++i)
         {
             const CardData card = GameSession::BuildCardData(offer[static_cast<std::size_t>(i)]);
-            AddModalOption(top - 104.0f - i * 80.0f, card.name,
+            AddModalOption(top - 104.0f - i * 80.0f, ToCardViewData(card).ListLabel(),
                            [this, group, i]() {
                                if (GameSession::Get().ChooseEventCard(static_cast<std::size_t>(group),
                                                                       static_cast<std::size_t>(i)))
@@ -1208,7 +1200,11 @@ private:
         {
             const int index = candidates[static_cast<std::size_t>(start + k)];
             const auto& card = session.deck()[static_cast<std::size_t>(index)];
-            const std::string name = card.name + (card.upgraded ? "+" : "");
+            const battle::DeckEntry entry{
+                static_cast<battle::CardDefinitionId>(card.definition_id), card.upgraded};
+            const auto next = upgrade ? cts::content::NextCardUpgrade(entry) : std::nullopt;
+            std::string name = ToCardViewData(card).ListLabel();
+            if (next) name += "  →  " + EntryName(*next);
             AddModalOption(360.0f + height * 0.5f - 96.0f - k * 62.0f, name,
                            [this, upgrade, index, name]() {
                                auto& s = GameSession::Get();
@@ -1221,7 +1217,7 @@ private:
                                }
                                Toast::Show(this, (upgrade ? "升级：" : "删除：") + name);
                                FinishNode();
-                           });
+                           }, false, next ? EntryDescription(*next) : card.description);
         }
 
         const float button_y = 360.0f - height * 0.5f + 44.0f;
@@ -1330,6 +1326,10 @@ private:
         hp_bar_->SetBlock(0);
         gold_label_->setString("金币 " + std::to_string(session.gold()));
         deck_label_->setString("牌组 " + std::to_string(session.deck().size()) + " 张");
+        if (seed_label_ != nullptr)
+        {
+            seed_label_->setString("种子 " + std::to_string(session.seed()));
+        }
         if (relic_bar_ != nullptr)
         {
             relic_bar_->SetRelics(session.relics());
@@ -1665,6 +1665,7 @@ private:
     Label* floor_label_ = nullptr;
     Label* gold_label_ = nullptr;
     Label* deck_label_ = nullptr;
+    Label* seed_label_ = nullptr;
 };
 
 }  // namespace

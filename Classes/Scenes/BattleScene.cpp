@@ -548,8 +548,8 @@ void BattleScene::RefreshAll()
     {
         end_turn_button_->SetEnabled(state.phase == TurnPhase::kPlayerTurn && !resolving_ &&
                                      !state.battle_over && !state.pending_choice.active);
-        end_turn_button_->SetText(state.phase == TurnPhase::kPlayerTurn ? "结束回合"
-                                                                        : "敌方行动中");
+        end_turn_button_->SetText(state.pending_choice.active ? "等待选择" :
+                                   state.phase == TurnPhase::kPlayerTurn ? "结束回合" : "敌方行动中");
     }
     RefreshChoicePanel();
     RefreshPotionButton();
@@ -563,6 +563,7 @@ void DeferRemoveNode(Node* node)
     {
         return;
     }
+    node->setVisible(false);
     node->retain();
     node->runAction(Sequence::create(
         DelayTime::create(0.0f),
@@ -625,35 +626,12 @@ void BattleScene::RefreshChoicePanel()
     const int count = static_cast<int>(pending.option_ids.size());
     const float width = 560.0f;
 
-    if (pending.read_only)
-    {
-        const float height = 120.0f + count * 44.0f;
-        const Rect panel_rect(kDesignWidth * 0.5f - width * 0.5f,
-                              kDesignHeight * 0.5f - height * 0.5f, width, height);
-        auto* panel = DrawNode::create();
-        theme::DrawPanel(panel, panel_rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
-                         theme::ToColor4F(theme::kGold, 0.6f));
-        overlay->addChild(panel);
-        auto* title = theme::MakeLabel(pending.prompt, 22.0f);
-        title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 36.0f);
-        overlay->addChild(title);
-        float y = panel_rect.getMaxY() - 88.0f;
-        for (int i = 0; i < count; ++i)
-        {
-            auto* option = theme::MakeLabel(pending.labels[i], 18.0f, Color3B(205, 210, 225));
-            option->setPosition(panel_rect.getMidX(), y);
-            overlay->addChild(option);
-            y -= 44.0f;
-        }
-        return;
-    }
-
+    // 旁观队友的选择也使用分页，抽牌堆、弃牌堆中的长列表不能挤出屏幕。
     const int page_count = std::max(1, (count + kChoicePageSize - 1) / kChoicePageSize);
     choice_page_ = std::max(0, std::min(choice_page_, page_count - 1));
     const int start = choice_page_ * kChoicePageSize;
     const int visible_count = std::max(0, std::min(kChoicePageSize, count - start));
-    const float height =
-        140.0f + visible_count * 58.0f + (page_count > 1 ? 60.0f : 0.0f);
+    const float height = 162.0f + visible_count * 58.0f;
     const Rect panel_rect(kDesignWidth * 0.5f - width * 0.5f,
                           kDesignHeight * 0.5f - height * 0.5f, width, height);
     auto* panel = DrawNode::create();
@@ -662,19 +640,26 @@ void BattleScene::RefreshChoicePanel()
     overlay->addChild(panel);
 
     auto* title = theme::MakeLabel(pending.prompt, 22.0f);
-    title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 36.0f);
+    if (title->getContentSize().width > width - 32.0f)
+    {
+        title->setScale((width - 32.0f) / title->getContentSize().width);
+    }
+    title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 32.0f);
     overlay->addChild(title);
+    const int selected_count = static_cast<int>(choice_selection_.size());
+    std::string status = pending.read_only ? "只读" : "已选 " + std::to_string(selected_count);
+    status += "  ·  可选 " + std::to_string(pending.min_count);
+    if (pending.min_count != pending.max_count) status += "～" + std::to_string(pending.max_count);
+    status += pending.card_choice ? " 张" : " 个";
     if (page_count > 1)
     {
-        auto* page_label = theme::MakeLabel(
-            "第 " + std::to_string(choice_page_ + 1) + " / " + std::to_string(page_count) +
-                " 页",
-            13.0f, theme::kTextDim);
-        page_label->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 64.0f);
-        overlay->addChild(page_label);
+        status += "  ·  第 " + std::to_string(choice_page_ + 1) + " / " + std::to_string(page_count) + " 页";
     }
+    auto* progress = theme::MakeLabel(status, 14.0f, theme::kTextDim);
+    progress->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 60.0f);
+    overlay->addChild(progress);
 
-    float y = panel_rect.getMaxY() - (page_count > 1 ? 100.0f : 88.0f);
+    float y = panel_rect.getMaxY() - 102.0f;
     for (int i = 0; i < visible_count; ++i)
     {
         const int index = start + i;
@@ -685,19 +670,23 @@ void BattleScene::RefreshChoicePanel()
         auto* button = FlatButton::Create(pending.labels[static_cast<std::size_t>(index)],
                                           Size(460, 48),
                                           [this, index]() { ToggleChoice(index); });
+        button->SetEnabled(!pending.read_only);
         button->SetAccent(selected);
         button->setPosition(panel_rect.getMidX(), y);
         overlay->addChild(button);
         y -= 58.0f;
     }
 
-    const int selected_count = static_cast<int>(choice_selection_.size());
-    const bool enough = selected_count >= pending.min_count && selected_count <= pending.max_count;
-    auto* confirm = FlatButton::Create("确认选择", Size(200, 54), [this]() { ConfirmChoice(); });
-    confirm->SetAccent(true);
-    confirm->SetEnabled(enough);
-    confirm->setPosition(panel_rect.getMidX(), panel_rect.origin.y + 44.0f);
-    overlay->addChild(confirm);
+    if (!pending.read_only)
+    {
+        const bool enough = selected_count >= pending.min_count && selected_count <= pending.max_count;
+        auto* confirm = FlatButton::Create(enough && selected_count == 0 ? "跳过" : "确认选择",
+                                           Size(200, 54), [this]() { ConfirmChoice(); });
+        confirm->SetAccent(true);
+        confirm->SetEnabled(enough);
+        confirm->setPosition(panel_rect.getMidX(), panel_rect.origin.y + 44.0f);
+        overlay->addChild(confirm);
+    }
 
     if (page_count > 1)
     {
@@ -744,7 +733,8 @@ void BattleScene::ChangeChoicePage(int delta)
 void BattleScene::ToggleChoice(int index)
 {
     const auto& pending = facade_->GetState().pending_choice;
-    if (index < 0 || index >= static_cast<int>(pending.option_ids.size()))
+    if (!pending.active || pending.read_only || pending.request_id != choice_request_ ||
+        index < 0 || index >= static_cast<int>(pending.option_ids.size()))
     {
         return;
     }
@@ -765,7 +755,7 @@ void BattleScene::ToggleChoice(int index)
 void BattleScene::ConfirmChoice()
 {
     const auto& pending = facade_->GetState().pending_choice;
-    if (!pending.active)
+    if (resolving_ || !pending.active || pending.read_only || pending.request_id != choice_request_)
     {
         return;
     }
@@ -783,8 +773,9 @@ void BattleScene::ConfirmChoice()
         RefreshAll();
         return;
     }
-    choice_request_ = -1;
-    choice_page_ = 0;
+    // 联机提交成功只意味着已发送，房主仍可能拒绝。相同请求保留本页和选择，
+    // 只有收到下一步请求或等待结束时才由 RefreshChoicePanel 重置。
+    RefreshChoicePanel();
     ResolveEvents();
 }
 

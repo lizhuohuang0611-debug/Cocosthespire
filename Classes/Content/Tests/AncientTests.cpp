@@ -108,9 +108,17 @@ void CheckPreview() {
           cards[2].definition == CardId(Colorless, 3), "无色牌应从完整 58 张中不放回抽取");
   Require(!book.Confirm({A03, {}, {std::nullopt}}, 80, 80, random) &&
           !book.Confirm({A03, {}, {3}}, 80, 80, random), "A03 必须且只能拿展示的一张");
-  auto result = book.Confirm({A03, {}, {0}}, 80, 80, random).value();
-  Require(!result.HasPlayableDeck() && SameCard(cards[0], result.deck.back()) &&
-          !result.deck.back().upgraded, "未发布的设计牌不能被替换或宣称可战斗");
+  const auto result = book.Confirm({A03, {}, {1}}, 80, 80, random).value();
+  Require(!CardRegistry{}.findCard(cards[1].definition) && !result.HasPlayableDeck() &&
+          SameCard(cards[1], result.deck.back()) && !result.deck.back().upgraded && random.bounds.size() == 6,
+          "未发布的发现不能被替换或宣称可战斗，确认时不得重抽");
+  // 相同的首项抽取脚本，独立确认另外两种选择。
+  for (const std::size_t pick : {0u, 2u}) {
+    const auto playable = Offer(A03).Confirm({A03, {}, {pick}}, 80, 80, random).value();
+    Require(CardRegistry{}.findCard(cards[pick].definition) && playable.HasPlayableDeck() &&
+            SameCard(cards[pick], playable.deck.back()) && !playable.deck.back().upgraded && random.bounds.size() == 6,
+            "同一展示中的黑暗镣铐和闪亮登场应可直接入战，确认时不得重抽");
+  }
 
   for (bool multi : {false, true}) {
     std::vector<CardDefinitionId> rare;

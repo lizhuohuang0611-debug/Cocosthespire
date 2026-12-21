@@ -4,8 +4,9 @@
 #include <utility>
 #include <vector>
 
-#include "Content/Relics/RelicCatalog.h"
+#include "Content/CardCatalog.h"
 #include "Content/Relics/BossRewards.h"
+#include "Content/Relics/RelicCatalog.h"
 #include "Core/Contracts/StatusIds.h"
 
 namespace cts::content {
@@ -14,6 +15,7 @@ using namespace cts::battle;
 
 constexpr ContentRuleId kRoundBlock{5001}, kBlockIfNone{5002}, kHandBlock{5003}, kEmptyDraw{5004};
 constexpr ContentRuleId kWhiteRobe{5005}, kRampart{5006}, kNormalDraw{5007}, kGiantPillow{5008};
+constexpr ContentRuleId kSnakeEye{5009}, kBell{5011};  // 5010 为初始遗物心眼。
 
 struct WhiteRobe final : IContentRule {
   std::vector<PrimitiveEffectSpec> evaluate(
@@ -42,6 +44,22 @@ struct NormalDraw final : IContentRule {
     const auto delta = view.stamp.round == 1 ? args[0] : args[1];
     if (!delta) return {};
     return {{TargetBinding::Actor, AdjustNormalDrawSpec{delta}}};
+  }
+};
+
+struct SnakeEye final : IContentRule {
+  std::vector<PrimitiveEffectSpec> evaluate(
+      const EffectReadView& view, const std::vector<std::int32_t>& args) const override {
+    if (!args.empty() || view.hook != HookPoint::AfterNormalDraw || view.stamp.round % 3 != 1) return {};
+    return {{TargetBinding::Actor, GenerateCardsSpec{{{CardId(CardPool::Special, 6), false}}, 1}}};
+  }
+};
+
+struct Bell final : IContentRule {
+  std::vector<PrimitiveEffectSpec> evaluate(
+      const EffectReadView& view, const std::vector<std::int32_t>& args) const override {
+    if (!args.empty() || view.hook != HookPoint::AfterNormalDraw || view.stamp.round < 2) return {};
+    return {{TargetBinding::Actor, DrawCardsSpec{2}}};
   }
 };
 
@@ -117,12 +135,15 @@ const battle::RelicDefinition* FindBattleRelic(battle::RelicDefinitionId id) {
       On(CommonRelic(21), HookPoint::BattleStarted, Enemies(kVulnerableStatus, 1)),
       On(CommonRelic(27), HookPoint::BattleStarted, Enemies(kWeakStatus, 1)),
       On(kTwistedFunnel, HookPoint::BattleStarted, Enemies(kPoisonStatus, 4)),
+      On(BossRelicId(StageBoss::Medusa, 1), HookPoint::AfterNormalDraw, CustomEffectSpec{kSnakeEye, {}}),
       {BossRelicId(StageBoss::Medusa, 2), {{HookPoint::TurnStarting, 0, {
           PrimitiveEffectSpec{TargetBinding::Actor, GainEnergySpec{1}},
           CustomEffectSpec{kNormalDraw, {-1, 0}}}}}},
       On(BossRelicId(StageBoss::Giant, 1), HookPoint::TurnStarting, CustomEffectSpec{kRampart, {}}),
-      // 按交接的正常抽牌 4/7/7/7 口径，不将后续 +2 计为额外抽牌。
-      On(BossRelicId(StageBoss::Giant, 2), HookPoint::TurnStarting, CustomEffectSpec{kNormalDraw, {-1, 2}}),
+      // 首轮减正常抽牌；后续与蛇瞳同优先级，按获得顺序生成或额外抽牌。
+      {BossRelicId(StageBoss::Giant, 2), {
+          {HookPoint::TurnStarting, 0, {CustomEffectSpec{kNormalDraw, {-1, 0}}}},
+          {HookPoint::AfterNormalDraw, 0, {CustomEffectSpec{kBell, {}}}}}},
       On(BossRelicId(StageBoss::Giant, 3), HookPoint::TurnEnding, CustomEffectSpec{kGiantPillow, {}}),
       On(BossRelicId(StageBoss::Angel, 3), HookPoint::TurnStarting, CustomEffectSpec{kWhiteRobe, {}}),
       BossEnergy(1), BossEnergy(2), BossEnergy(4), BossEnergy(5), BossEnergy(8), BossEnergy(18),
@@ -150,7 +171,11 @@ const battle::IContentRule* FindRelicRule(battle::ContentRuleId id) {
   static const WhiteRobe whiteRobe;
   static const Rampart rampart;
   static const NormalDraw normalDraw;
+  static const SnakeEye snakeEye;
+  static const Bell bell;
   static const GiantPillow giantPillow;
+  if (id == kSnakeEye) return &snakeEye;
+  if (id == kBell) return &bell;
   if (id == kWhiteRobe) return &whiteRobe;
   if (id == kRampart) return &rampart;
   if (id == kNormalDraw) return &normalDraw;

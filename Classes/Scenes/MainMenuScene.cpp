@@ -1,6 +1,5 @@
 #include "Common/AdventureSave.h"
 #include "Common/Constants.h"
-#include "Common/Display.h"
 #include "Common/GameSession.h"
 #include "Common/SceneRouter.h"
 #include "Scenes/Scenes.h"
@@ -94,18 +93,6 @@ public:
                                       15.0f, theme::kTextDim);
         hint->setPosition(kDesignWidth * 0.5f, 112.0f);
         addChild(hint);
-
-        FlatButton* fullscreen = nullptr;
-        fullscreen = FlatButton::Create("全屏", Size(130, 40), [fullscreen]() {
-            const bool now_fullscreen = ToggleFullscreen();
-            if (fullscreen != nullptr)
-            {
-                fullscreen->SetText(now_fullscreen ? "窗口化" : "全屏");
-            }
-        });
-        fullscreen->SetFontSize(16.0f);
-        fullscreen->setPosition(kDesignWidth * 0.5f, 208.0f);
-        addChild(fullscreen);
 
         auto* footer =
             theme::MakeLabel("程序设计范式 2026 · 选题三 · 卡组构筑冒险", 14.0f, theme::kTextDim);

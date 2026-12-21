@@ -1,135 +1,287 @@
-/***************************************************************************
-  文件名称：PlayCardAction.cpp
-  功    能：实现扣费、移牌和效果链的登记。
-  调用关系：执行器调用根行为 advance，再依次推进效果和内部收尾行为。
-  说    明：正常收尾一定晚于所有效果及其派生行为；取消时普通收尾也被丢弃。
- ***************************************************************************/
 #include "Battle/Actions/PlayCardAction.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
-#include <memory>
+#include <optional>
 #include <utility>
+#include <variant>
 
 #include "Battle/Actions/ActionContext.h"
+#include "Battle/Actions/ActionExecutor.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/CardCostSystem.h"
 #include "Battle/Systems/CardPileSystem.h"
+#include "Battle/Systems/CardTriggers.h"
+#include "Battle/Systems/RuntimeEffectSystem.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
 namespace {
 
-/***************************************************************************
-  类型名称：FinishPlayCardAction
-  功    能：执行普通出牌收尾。
-  说    明：只在本 cpp 内可见；不会被外部模块创建。
- ***************************************************************************/
-class FinishPlayCardAction final : public GameAction {
+// 自动子牌可在选牌中挂起。只保存外层读视图的临时输入，不回滚实际资源、历史或随机流。
+class RestoreParentPlay final : public ActionFinalizer {
  public:
-  /***************************************************************************
-    函数名称：FinishPlayCardAction
-    功    能：保存结算区的牌和目的区。
-    输入参数：player/card：身份；destination：弃牌或消耗区。
-    返 回 值：无。
-    说    明：不立即移动。
-   ***************************************************************************/
-  FinishPlayCardAction(PlayerId player, CardInstanceId card,
-                       CardZone destination)
-      : player_(player), card_(card), destination_(destination) {}
+  explicit RestoreParentPlay(PlayerState& p)
+      : owner(p.player), execution(p.executionNumber), card(p.resolvingCard),
+        index(p.resolvingHandIndex), paid(p.paidEnergy),
+        x(p.xValue), selection(std::move(p.lastSelection)), drawn(std::move(p.lastDrawn)),
+        before(std::move(p.lastDrawnBeforeMutation)), damage(p.lastDamage),
+        hits(std::move(p.playDamage)) {}
 
-  /***************************************************************************
-    函数名称：advance
-    功    能：将已完成所有效果的牌从结算区移走。
-    输入参数：context：权威状态；恢复输入不用。
-    返 回 值：完成或内部故障。
-    说    明：此行为是效果列表的最后一个兄弟步骤。
-   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
-    if (CardPileSystem::Move(context.state(), player_, card_,
-                             CardZone::Resolving, destination_) !=
-        CardMoveResult::Moved) {
-      return ActionFault{ActionFaultCode::StateInvariant};
-    }
+    if (!Restore(context.state())) return ActionFault{ActionFaultCode::StateInvariant};
     return StepCompleted{};
   }
+
+  CancelResult cancel(BattleState& state) override {
+    if (!Restore(state)) return CancelResult::Fault;
+    // 轮初自动出牌付血退场时，保留存活队友的回合准备；终局则始终逐层清理。
+    if (!card && !BattleLifecycle::IsClosed(state) && !state.findPlayer(owner)->isAlive()) {
+      return CancelResult::ResumeParent;
+    }
+    return CancelResult::Unwind;
+  }
+
+ private:
+  bool Restore(BattleState& state) {
+    auto* player = state.findPlayer(owner);
+    if (!player) return false;
+    if (!player->isAlive()) return true;
+    auto& p = *player;
+    // 多层自动打出可能已经移除被选过或抽过的能力牌。不能把失效 ID 交回父牌。
+    const auto gone = [&](CardInstanceId id) {
+      return std::none_of(state.cardInstances.begin(), state.cardInstances.end(),
+                          [id](const auto& c) { return c.id == id; });
+    };
+    // 实时修饰只接收仍存在的 ID；冻结的卡面须保留整组（如弃掉的奇巧能力也计入弃牌数）。
+    drawn.erase(std::remove_if(drawn.begin(), drawn.end(), gone), drawn.end());
+    if (selection) {
+      auto& ids = selection->cards;
+      ids.erase(std::remove_if(ids.begin(), ids.end(), gone), ids.end());
+    }
+    p.executionNumber = execution;
+    p.resolvingCard = card;
+    p.resolvingHandIndex = index;
+    p.paidEnergy = paid;
+    p.xValue = x;
+    p.lastSelection = std::move(selection);
+    p.lastDrawn = std::move(drawn);
+    p.lastDrawnBeforeMutation = std::move(before);
+    p.lastDamage = damage;
+    p.playDamage = std::move(hits);
+    return true;
+  }
+
+  PlayerId owner;
+  std::uint64_t execution;
+  std::optional<CardInstanceId> card;
+  std::optional<std::size_t> index;
+  int paid, x;
+  std::optional<CardSelectionRecord> selection;
+  std::vector<CardInstanceId> drawn;
+  std::optional<std::vector<CardView>> before;
+  std::optional<DamageReadResult> damage;
+  std::vector<DamageReadResult> hits;
+};
+
+// 原牌只有一个收尾，位于所有执行及其子计划之后。取消时只做归宿，不再触发消耗等效果。
+class FinishPlayCardAction final : public ActionFinalizer {
+ public:
+  FinishPlayCardAction(PlayerId player, CardInstanceId card, CardZone destination, bool power)
+      : player_(player), card_(card), destination_(destination), power_(power) {}
+
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    if (!Finish(context.state(), &context)) return ActionFault{ActionFaultCode::StateInvariant};
+    return StepCompleted{};
+  }
+
+  CancelResult cancel(BattleState& state) override {
+    return Finish(state, nullptr) ? CancelResult::Unwind : CancelResult::Fault;
+  }
+
+ private:
+  bool Finish(BattleState& state, ActionContext* context) {
+    auto* player = state.findPlayer(player_);
+    if (!player) return false;
+    player->executionNumber = 0;
+    if (!player->isAlive()) {
+      // 死亡处理已经移除了本人的全部实例，不能恢复任一层临时出牌上下文。
+      player->resolvingCard.reset();
+      player->paidEnergy = player->xValue = 0;
+      player->playDamage.clear();
+      return true;
+    }
+    auto& resolving = player->piles.resolving;
+    if (player->resolvingCard != card_ || resolving.empty() || resolving.back() != card_) {
+      return false;
+    }
+    auto& cards = state.cardInstances;
+    const auto it = std::find_if(cards.begin(), cards.end(),
+                                 [&](const auto& c) { return c.id == card_; });
+    if (it == cards.end() || it->owner != player_) return false;
+    if (power_ && !it->exhaustOnPlay) {
+      // 普通能力直接退场；若实例被明确赋予消耗（如剑鞘打击的副本），仍按该标记归宿。
+      resolving.pop_back();
+      cards.erase(it);
+    } else {
+      // 消耗标记可在结算中获得；终局取消只清理牌区，不再执行怀旧置顶。
+      auto to = destination_;
+      if (it->exhaustOnPlay) to = CardZone::Exhaust;
+      if (to == CardZone::Draw && (!context || BattleLifecycle::IsClosed(state))) to = CardZone::Discard;
+      if (CardPileSystem::Move(state, player_, card_, CardZone::Resolving, to) !=
+          CardMoveResult::Moved) return false;
+      if (context && to == CardZone::Exhaust) OnCardExhausted(*context, player->entity, card_);
+    }
+    player->resolvingCard.reset();
+    player->resolvingHandIndex.reset();
+    player->lastSelection.reset();
+    player->paidEnergy = player->xValue = 0;
+    return true;
+  }
+
+  PlayerId player_;
+  CardInstanceId card_;
+  CardZone destination_;
+  bool power_;
+};
+
+class ReplayAction final : public GameAction {
+ public:
+  ReplayAction(PlayerId player, CardInstanceId card, PlayCardOptions options)
+      : player_(player), card_(card), options_(std::move(options)) {}
+  StepResult advance(ActionContext& context, const ResumeInput&) override;
 
  private:
   PlayerId player_;
   CardInstanceId card_;
-  CardZone destination_;
+  PlayCardOptions options_;
 };
+
+// 每次实际执行时才更新计数；在此之前战斗可能已经结束，不能预记整组次数。
+void BeginExecution(ActionContext& context, PlayerState& player, CardInstanceId card,
+                    int paid, PlayCardOptions options,
+                    std::vector<std::unique_ptr<GameAction>> effects) {
+  player.paidEnergy = paid;
+  player.lastSelection.reset();
+  player.lastDrawn.clear();
+  player.lastDrawnBeforeMutation.reset();
+  player.lastDamage.reset();
+  player.playDamage.clear();
+  for (auto* history : {&player.roundHistory, &player.battleHistory}) {
+    ++history->cardsPlayed;
+    switch (options.kind) {
+      case CardClass::Attack: ++history->attacksPlayed; break;
+      case CardClass::Skill: ++history->skillsPlayed; break;
+      case CardClass::Power: ++history->powersPlayed; break;
+      case CardClass::Other: break;
+    }
+  }
+  player.executionNumber = player.battleHistory.cardsPlayed;
+  if (options.kind == CardClass::Attack) {
+    if (player.attackDexterity > 0) player.attackDexterity = 0;
+    if (player.roundHistory.attacksPlayed == 3) player.thirdAttackExecution = player.executionNumber;
+  }
+  context.events().RecordCardPlayed(context.state(), player.player, card, paid);
+  for (auto& effect : effects) context.scheduleFollowUp(std::move(effect));
+  if (!player.triggers.empty()) {
+    context.scheduleFollowUp(MakePlayedTrigger(player.entity, options.kind, card));
+  }
+  if (options.repeats > 0) {
+    --options.repeats;
+    context.scheduleFollowUp(std::make_unique<ReplayAction>(player.player, card, std::move(options)));
+  }
+}
+
+StepResult ReplayAction::advance(ActionContext& context, const ResumeInput&) {
+  auto& state = context.state();
+  if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
+  auto* player = state.findPlayer(player_);
+  if (!player) return ActionFault{ActionFaultCode::StateInvariant};
+  if (!player->isAlive()) return StepCancelChain{};
+  if (player->resolvingCard != card_) return ActionFault{ActionFaultCode::StateInvariant};
+  // 不再校验首次目标的存活，也不重新选敌。各基础行为跳过死亡目标，独立效果照常执行。
+  auto result = RuntimeEffectSystem::Resolve(options_.replayEffects, player->entity,
+      options_.targets, options_.registry, std::nullopt, true);
+  auto* effects = std::get_if<std::vector<std::unique_ptr<GameAction>>>(&result);
+  if (!effects) return ActionFault{ActionFaultCode::InvalidEffect};
+  BeginExecution(context, *player, card_, 0, std::move(options_), std::move(*effects));
+  return StepCompleted{};
+}
 
 }  // namespace
 
-/***************************************************************************
-  函数名称：PlayCardAction::PlayCardAction
-  功    能：保存已经准备好的出牌参数。
-  输入参数：player/card/cost/destination/effects：身份、费用、目的区、效果。
-  返 回 值：无。
-  说    明：std::move 转移效果列表的独占所有权。
- ***************************************************************************/
-PlayCardAction::PlayCardAction(
-    PlayerId player, CardInstanceId card, int cost, CardZone destination,
-    std::vector<std::unique_ptr<GameAction>> effects,
-    std::unique_ptr<GameAction> after_finish)
+PlayCardAction::PlayCardAction(PlayerId player, CardInstanceId card, int cost,
+    CardZone destination, std::vector<std::unique_ptr<GameAction>> effects,
+    std::unique_ptr<GameAction> after_finish, PlayCardOptions options)
     : player_(player), card_(card), cost_(cost), destination_(destination),
-      effects_(std::move(effects)),
-      after_finish_(std::move(after_finish)) {}
+      effects_(std::move(effects)), after_finish_(std::move(after_finish)),
+      options_(std::move(options)) {}
 
-/***************************************************************************
-  函数名称：PlayCardAction::advance
-  功    能：将合法出牌变为已生效的根步骤。
-  输入参数：context：当前战斗及后续计划；恢复输入不用。
-  返 回 值：完成或内部故障。
-  说    明：先登记局部后续计划，再移牌扣费；执行器只在根行为成功时提交计划。
- ***************************************************************************/
-StepResult PlayCardAction::advance(ActionContext& context,
-                                   const ResumeInput&) {
+StepResult PlayCardAction::advance(ActionContext& context, const ResumeInput&) {
   auto& state = context.state();
   auto* player = state.findPlayer(player_);
-  if (BattleLifecycle::IsClosed(state) ||
-      state.phase != BattlePhase::PlayerAction || !player ||
-      !player->isAlive() || player->ready || cost_ < 0 ||
-      player->energy < cost_ ||
-      (destination_ != CardZone::Discard &&
-       destination_ != CardZone::Exhaust)) {
+  const bool automatic = options_.automaticFrom.has_value();
+  const auto source = options_.automaticFrom.value_or(CardZone::Hand);
+  if (!player || !player->isAlive() || BattleLifecycle::IsClosed(state) ||
+      cost_ < 0 || player->energy < cost_ || (automatic && cost_ != 0) ||
+      (!automatic && (player->ready || state.phase != BattlePhase::PlayerAction)) ||
+      (destination_ != CardZone::Discard && destination_ != CardZone::Exhaust)) {
     return ActionFault{ActionFaultCode::StateInvariant};
   }
 
-  // 先分配收尾对象及登记计划。若分配失败，尚未扣费或移牌。
-  auto finish = std::make_unique<FinishPlayCardAction>(
-      player_, card_, destination_);
-  for (auto& effect : effects_) {
-    context.scheduleFollowUp(std::move(effect));
+  std::optional<std::size_t> index;
+  if (source == CardZone::Hand) {
+    const auto& hand = player->piles.hand;
+    const auto pos = std::find(hand.begin(), hand.end(), card_);
+    if (pos == hand.end()) return ActionFault{ActionFaultCode::StateInvariant};
+    index = static_cast<std::size_t>(std::distance(hand.begin(), pos));
+  } else if (source == CardZone::Draw) {
+    const auto& draw = player->piles.draw;
+    if (draw.empty() || draw.back() != card_) return ActionFault{ActionFaultCode::StateInvariant};
   }
-  context.scheduleFollowUp(std::move(finish));
-  if (after_finish_) context.scheduleFollowUp(std::move(after_finish_));
+  // 父牌暂停期间子牌可能升级、变化或移除实例；保留选择/抽牌时的卡面。
+  if (automatic && (!options_.registry || !card_detail::FreezeHistory(state, *player, *options_.registry))) {
+    return ActionFault{ActionFaultCode::StateInvariant};
+  }
+  if (CardPileSystem::Move(state, player_, card_, source, CardZone::Resolving) !=
+      CardMoveResult::Moved) return ActionFault{ActionFaultCode::StateInvariant};
 
-  // 在离手前获取实际位置，不能用实例 ID 推断手牌下标。
-  const auto position = std::find(player->piles.hand.begin(),
-                                  player->piles.hand.end(), card_);
-  if (position == player->piles.hand.end()) {
-    return ActionFault{ActionFaultCode::StateInvariant};
+  // 以离手/入结算顺序占用本轮首次资格，不能被先收尾的子牌抢走。消耗仍占用资格。
+  if (player->returnFirstCard && player->returnedCardRound != state.stamp.round &&
+      (options_.kind == CardClass::Attack || options_.kind == CardClass::Skill)) {
+    player->returnedCardRound = state.stamp.round;
+    if (destination_ == CardZone::Discard) destination_ = CardZone::Draw;
   }
-  const auto hand_index = static_cast<std::size_t>(
-      std::distance(player->piles.hand.begin(), position));
-  // 只有移牌成功才扣费；Move 会检查唯一归属及源区。
-  if (CardPileSystem::Move(state, player_, card_, CardZone::Hand,
-                           CardZone::Resolving) != CardMoveResult::Moved) {
-    return ActionFault{ActionFaultCode::StateInvariant};
+  auto finish = std::make_unique<FinishPlayCardAction>(player_, card_, destination_,
+      options_.kind == CardClass::Power);
+  std::unique_ptr<RestoreParentPlay> restore;
+  if (automatic) restore = std::make_unique<RestoreParentPlay>(*player);
+  auto instance = std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
+                               [&](const auto& c) { return c.id == card_; });
+  CardCostSystem::Paid(*instance);
+  if (options_.kind == CardClass::Attack) {
+    if (player->replayAttacks > 0) --player->replayAttacks;
+    if (!options_.xCost && player->freeAttacks > 0) --player->freeAttacks;
+  } else if (options_.kind == CardClass::Skill) {
+    // 谋划专家只改变此次真正打出的实例，并将已获得的本轮奇巧延长到战斗结束。
+    if (player->slySkills) {
+      instance->sly = true;
+      instance->slyTurn = false;
+    }
+    if (player->replaySkills > 0) --player->replaySkills;
+    if (!options_.xCost && player->freeSkills > 0) --player->freeSkills;
   }
-  player->energy -= cost_;
-  ++player->roundHistory.cardsPlayed;
-  ++player->battleHistory.cardsPlayed;
   player->resolvingCard = card_;
-  player->resolvingHandIndex = hand_index;
-  player->lastSelection.reset();
-  player->paidEnergy = cost_;
-  player->lastDrawn.clear();
-  player->lastDrawnBeforeMutation.reset();
-  player->lastDamage.reset();
-  state.events.RecordCardPlayed(state, player_, card_, cost_);
+  player->resolvingHandIndex = index;
+  player->xValue = options_.xCost ? player->energy : 0;
+  player->energy -= cost_;
+  BeginExecution(context, *player, card_, cost_, std::move(options_), std::move(effects_));
+  context.scheduleFollowUp(std::move(finish));
+  // 完成消耗等归堆派生效果后才恢复父牌，子牌触发的抽牌不能覆盖父牌的历史。
+  if (restore) context.scheduleFollowUp(std::move(restore));
+  if (after_finish_) context.scheduleFollowUp(std::move(after_finish_));
   return StepCompleted{};
 }
 
