@@ -1,8 +1,11 @@
 #include "Common/BattleFacadeAdapter.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 
+#include "Content/CardDescriptions.h"
 #include "Core/Contracts/StatusIds.h"
 #include "Core/Contracts/ContentTypes.h"
 
@@ -57,6 +60,62 @@ IntentKind FromIntentKind(battle::IntentKind kind)
             return IntentKind::kBuff;
     }
     return IntentKind::kUnknown;
+}
+
+std::string CardLabel(const IBattleViewClient& client, const battle::CardView& card)
+{
+    const CardData* data = client.FindCardForm(card.definition, card.upgraded);
+    if (data == nullptr)
+    {
+        return "卡牌";
+    }
+    return data->name + (card.upgraded ? "+" : "");
+}
+
+int StatusStacks(const std::vector<battle::StatusView>& statuses, battle::StatusTypeId type)
+{
+    for (const auto& status : statuses)
+    {
+        if (status.type == type)
+        {
+            return status.stacks;
+        }
+    }
+    return 0;
+}
+
+int AttackPreviewAmount(const battle::BattleSnapshot& snapshot,
+                        const battle::EnemyView& enemy, int base,
+                        const battle::PlayerView* target_player)
+{
+    if (snapshot.players.empty())
+    {
+        return base;
+    }
+    const auto& target = target_player != nullptr ? target_player->combatant
+                                                   : snapshot.players.front().combatant;
+    const int strength = StatusStacks(enemy.combatant.statuses, battle::kStrengthStatus);
+    const int temporary =
+        StatusStacks(enemy.combatant.statuses, battle::kTemporaryStrengthStatus);
+    const int weak = StatusStacks(enemy.combatant.statuses, battle::kWeakStatus);
+    const int focus = StatusStacks(enemy.combatant.statuses, battle::kFocusStatus);
+    const int vulnerable = StatusStacks(target.statuses, battle::kVulnerableStatus);
+    const int rend = StatusStacks(target.statuses, battle::kRendStatus);
+    std::int64_t numerator = std::max<std::int64_t>(
+        0, static_cast<std::int64_t>(base) + strength + temporary +
+               (rend > 0 ? 2 * static_cast<std::int64_t>(focus) : 0));
+    std::int64_t denominator = 1;
+    if (weak > 0)
+    {
+        numerator *= 3;
+        denominator *= 4;
+    }
+    if (vulnerable > 0)
+    {
+        numerator *= 3;
+        denominator *= 2;
+    }
+    return static_cast<int>(numerator / denominator);
 }
 
 }  // namespace
@@ -221,10 +280,57 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         }
         if (enemy.intent && !enemy.intent->previews.empty())
         {
-            const battle::IntentPreview& preview = enemy.intent->previews.front();
-            view.intent.kind = FromIntentKind(preview.kind);
-            view.intent.value = preview.amount;
-            view.intent.hits = static_cast<int>(preview.repetitions);
+            int attack_hits = 0;
+            int first_attack = 0;
+            int total_attack = 0;
+            bool same_attack = true;
+            bool has_attack = false;
+            for (const auto& preview : enemy.intent->previews)
+            {
+                if (preview.kind != battle::IntentKind::Attack)
+                {
+                    continue;
+                }
+                const int modified =
+                    AttackPreviewAmount(snapshot, enemy, preview.amount, local);
+                const int repetitions = std::max(1, static_cast<int>(preview.repetitions));
+                if (!has_attack)
+                {
+                    first_attack = modified;
+                    has_attack = true;
+                }
+                else if (modified != first_attack)
+                {
+                    same_attack = false;
+                }
+                total_attack += modified * repetitions;
+                attack_hits += repetitions;
+            }
+            if (has_attack)
+            {
+                view.intent.kind = IntentKind::kAttack;
+                if (same_attack)
+                {
+                    view.intent.value = first_attack;
+                    view.intent.hits = attack_hits;
+                }
+                else
+                {
+                    view.intent.value = total_attack;
+                    view.intent.hits = 1;
+                }
+            }
+            else
+            {
+                const battle::IntentPreview& preview = enemy.intent->previews.front();
+                view.intent.kind = FromIntentKind(preview.kind);
+                view.intent.value = preview.amount;
+                view.intent.hits = static_cast<int>(preview.repetitions);
+                if (preview.kind == battle::IntentKind::Status && preview.status.has_value())
+                {
+                    view.intent.text = cts::content::StatusName(*preview.status);
+                }
+            }
         }
         view_.enemies.push_back(view);
     }
@@ -423,27 +529,80 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
     }
     if (const auto* phase = std::get_if<battle::PhaseChangedEvent>(&event.data))
     {
-        const bool player_turn = phase->phase == battle::BattlePhase::PlayerAction;
-        events_.push_back(
-            BattleEvent{player_turn ? BattleEventType::kTurnStart : BattleEventType::kTurnEnd, 0,
-                        -1, static_cast<int>(phase->round), ""});
+        // 胜利结算阶段不是敌方回合；只有真正的玩家/敌人行动阶段才切换横幅。
+        if (phase->phase == battle::BattlePhase::PlayerAction)
+        {
+            events_.push_back(BattleEvent{BattleEventType::kTurnStart, 0, -1,
+                                          static_cast<int>(phase->round), "你的回合开始。"});
+        }
+        else if (phase->phase == battle::BattlePhase::EnemyAction)
+        {
+            events_.push_back(BattleEvent{BattleEventType::kTurnEnd, 0, -1,
+                                          static_cast<int>(phase->round), "敌方回合开始。"});
+        }
         return;
     }
     if (const auto* played = std::get_if<battle::CardPlayedEvent>(&event.data))
     {
-        if (const CardData* card = client_->FindCardForm(played->card.definition,
-                                                         played->card.upgraded))
-        {
-            const bool local = played->player == local_player_;
-            events_.push_back(BattleEvent{BattleEventType::kLog, 0, -1, 0,
-                                          std::string(local ? "你" : "队友") + "打出【" +
-                                              card->name + "】。"});
-        }
+        const bool local = played->player == local_player_;
+        events_.push_back(BattleEvent{BattleEventType::kLog, 0, -1, 0,
+                                      std::string(local ? "你" : "队友") + "打出【" +
+                                          CardLabel(*client_, played->card) + "】。"});
         return;
     }
-    if (std::holds_alternative<battle::CardDrawnEvent>(event.data))
+    if (const auto* drawn = std::get_if<battle::CardDrawnEvent>(&event.data))
     {
-        events_.push_back(BattleEvent{BattleEventType::kDraw, 0, -1, 1, ""});
+        events_.push_back(BattleEvent{BattleEventType::kDraw, 0, -1, 1,
+                                      "抽到【" + CardLabel(*client_, drawn->card) + "】。"});
+        return;
+    }
+    if (const auto* moved = std::get_if<battle::CardMovedEvent>(&event.data))
+    {
+        if (moved->from == battle::CardZone::Draw && moved->to == battle::CardZone::Hand)
+        {
+            // 抽牌已由 CardDrawnEvent 记录。
+            return;
+        }
+        std::string verb = "移动";
+        if (moved->to == battle::CardZone::Discard)
+        {
+            verb = "弃置";
+        }
+        else if (moved->to == battle::CardZone::Exhaust)
+        {
+            verb = "消耗";
+        }
+        else if (moved->to == battle::CardZone::Draw)
+        {
+            verb = "置于抽牌堆顶";
+        }
+        else if (moved->to == battle::CardZone::Hand)
+        {
+            verb = "加入手牌";
+        }
+        events_.push_back(BattleEvent{BattleEventType::kLog, 0, -1, 0,
+                                      "将【" + CardLabel(*client_, moved->card) + "】" + verb +
+                                          "。"});
+        return;
+    }
+    if (const auto* changed = std::get_if<battle::StatusChangedEvent>(&event.data))
+    {
+        const int target = ToViewEntity(changed->target);
+        const std::string who = target == 0 ? std::string("你")
+                                            : target == -1 ? std::string("队友")
+                                                           : client_->EnemyName(changed->target);
+        const std::string name = cts::content::StatusName(changed->status);
+        if (changed->stacks == 0)
+        {
+            events_.push_back(
+                BattleEvent{BattleEventType::kLog, 0, target, 0, who + "的" + name + "消失。"});
+        }
+        else
+        {
+            events_.push_back(BattleEvent{BattleEventType::kLog, 0, target, changed->stacks,
+                                          who + "的" + name + "变为 " +
+                                              std::to_string(changed->stacks) + " 层。"});
+        }
         return;
     }
     if (std::holds_alternative<battle::BattleEndedEvent>(event.data))

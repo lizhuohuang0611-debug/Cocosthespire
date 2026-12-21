@@ -761,8 +761,26 @@ void BattleScene::OnPlayRequested(int hand_index, int target_id)
     }
     if (target_id == -2)
     {
-        Toast::Show(this, "这张牌需要拖到敌人身上");
-        return;
+        const auto& state = facade_->GetState();
+        int alive = 0;
+        int only_enemy = -1;
+        for (const auto& enemy : state.enemies)
+        {
+            if (enemy.alive)
+            {
+                ++alive;
+                only_enemy = enemy.id;
+            }
+        }
+        if (alive == 1)
+        {
+            target_id = only_enemy;
+        }
+        else
+        {
+            Toast::Show(this, "这张牌需要拖到敌人身上");
+            return;
+        }
     }
     const PlayResult result = facade_->PlayCard(hand_index, target_id);
     if (!result.ok())
