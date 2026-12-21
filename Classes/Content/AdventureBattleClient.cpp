@@ -95,6 +95,10 @@ std::vector<BattleUpdate> AdventureBattleClient::pollUpdates() {
   return result;
 }
 
+std::vector<battle::CardView> AdventureBattleClient::pileCards(battle::CardZone zone) const {
+  return run_.PileCards(player_, zone);
+}
+
 /***************************************************************************
   函数名称：finish
   功    能：把真实终局提交给局外唯一所有者。

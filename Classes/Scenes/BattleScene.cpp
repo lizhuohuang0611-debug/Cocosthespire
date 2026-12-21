@@ -16,6 +16,7 @@
 #include "Mock/MockBattleClient.h"
 #include "Network/AdventureRunHost.h"
 #include "Scenes/Scenes.h"
+#include "UI/CardView.h"
 #include "UI/HandLayout.h"
 #include "UI/RelicBar.h"
 #include "UI/Theme.h"
@@ -31,6 +32,20 @@ constexpr float kEnemySpacing = 214.0f;
 constexpr float kPlayerX = 238.0f;
 constexpr float kPlayerY = 402.0f;
 constexpr int kChoicePageSize = 6;
+
+const char* PileName(PileKind kind)
+{
+    switch (kind)
+    {
+        case PileKind::kDraw:
+            return "抽牌堆";
+        case PileKind::kDiscard:
+            return "弃牌堆";
+        case PileKind::kExhaust:
+            return "消耗堆";
+    }
+    return "牌堆";
+}
 
 Color3B EnemyColor(bool boss, size_t index)
 {
@@ -361,10 +376,26 @@ void BattleScene::BuildHand()
 
 void BattleScene::BuildBottomBar()
 {
+    const auto add_pile_listener = [this](Node* icon, const Rect& rect, PileKind kind) {
+        auto* listener = EventListenerTouchOneByOne::create();
+        listener->setSwallowTouches(true);
+        listener->onTouchBegan = [rect](Touch* touch, Event*) {
+            return rect.containsPoint(touch->getLocation());
+        };
+        listener->onTouchEnded = [this, rect, kind](Touch* touch, Event*) {
+            if (rect.containsPoint(touch->getLocation()))
+            {
+                ShowPile(kind);
+            }
+        };
+        icon->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, icon);
+    };
+
     auto* draw_icon = DrawNode::create();
     draw_icon->drawSolidRect(Vec2(30, 26), Vec2(78, 78), theme::ToColor4F(Color3B(46, 52, 68)));
     draw_icon->drawRect(Vec2(30, 26), Vec2(78, 78), theme::ToColor4F(Color3B(90, 98, 122)));
     addChild(draw_icon, 15);
+    add_pile_listener(draw_icon, Rect(30, 26, 48, 52), PileKind::kDraw);
 
     draw_label_ = theme::MakeLabel("抽牌堆 0", 13.0f, theme::kTextDim);
     draw_label_->setPosition(54.0f, 12.0f);
@@ -375,6 +406,7 @@ void BattleScene::BuildBottomBar()
                                 theme::ToColor4F(Color3B(46, 52, 68)));
     discard_icon->drawRect(Vec2(1202, 26), Vec2(1250, 78), theme::ToColor4F(Color3B(90, 98, 122)));
     addChild(discard_icon, 15);
+    add_pile_listener(discard_icon, Rect(1202, 26, 48, 52), PileKind::kDiscard);
 
     discard_label_ = theme::MakeLabel("弃牌堆 0", 13.0f, theme::kTextDim);
     discard_label_->setPosition(1226.0f, 12.0f);
@@ -751,6 +783,154 @@ void BattleScene::ConfirmChoice()
     choice_request_ = -1;
     choice_page_ = 0;
     ResolveEvents();
+}
+
+void BattleScene::ClosePile()
+{
+    if (pile_panel_ != nullptr)
+    {
+        DeferRemoveNode(pile_panel_);
+        pile_panel_ = nullptr;
+        pile_cards_ = nullptr;
+        pile_page_label_ = nullptr;
+        pile_prev_ = nullptr;
+        pile_next_ = nullptr;
+    }
+}
+
+void BattleScene::ShowPile(PileKind kind)
+{
+    if (facade_ == nullptr)
+    {
+        return;
+    }
+    if (online_)
+    {
+        Toast::Show(this, "联机战斗暂不支持查看牌堆内容");
+        return;
+    }
+    ClosePile();
+    pile_kind_ = kind;
+    pile_page_ = 0;
+    const auto cards = facade_->GetPileCards(kind);
+
+    pile_panel_ = Node::create();
+    pile_panel_->setLocalZOrder(6000);
+    addChild(pile_panel_);
+
+    auto* veil = DrawNode::create();
+    veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.6f));
+    pile_panel_->addChild(veil);
+    auto* swallow = EventListenerTouchOneByOne::create();
+    swallow->setSwallowTouches(true);
+    swallow->onTouchBegan = [](Touch*, Event*) { return true; };
+    pile_panel_->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+    const float width = 940.0f;
+    const float height = 720.0f;
+    const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
+                    kDesignHeight * 0.5f - height * 0.5f, width, height);
+    auto* panel = DrawNode::create();
+    theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+                     theme::ToColor4F(theme::kGold, 0.6f));
+    pile_panel_->addChild(panel);
+
+    auto* title = theme::MakeLabel(
+        std::string(PileName(kind)) + "（" + std::to_string(cards.size()) + " 张，顺序已隐藏）",
+        22.0f);
+    title->setPosition(rect.getMidX(), rect.getMaxY() - 32.0f);
+    pile_panel_->addChild(title);
+
+    pile_page_label_ = theme::MakeLabel("", 14.0f, theme::kTextDim);
+    pile_page_label_->setPosition(rect.getMidX(), rect.getMaxY() - 62.0f);
+    pile_panel_->addChild(pile_page_label_);
+
+    pile_cards_ = Node::create();
+    pile_panel_->addChild(pile_cards_, 2);
+
+    pile_prev_ = FlatButton::Create("上一页", Size(140, 44), [this]() {
+        if (pile_page_ > 0)
+        {
+            --pile_page_;
+            RefreshPilePage();
+        }
+    });
+    pile_prev_->setPosition(rect.getMidX() - 250.0f, rect.origin.y + 44.0f);
+    pile_panel_->addChild(pile_prev_);
+
+    pile_next_ = FlatButton::Create("下一页", Size(140, 44), [this]() {
+        if (pile_page_ + 1 < pile_page_count_)
+        {
+            ++pile_page_;
+            RefreshPilePage();
+        }
+    });
+    pile_next_->setPosition(rect.getMidX() + 250.0f, rect.origin.y + 44.0f);
+    pile_panel_->addChild(pile_next_);
+
+    auto* close = FlatButton::Create("关闭", Size(140, 46), [this]() { ClosePile(); });
+    close->setPosition(rect.getMidX(), rect.origin.y + 44.0f);
+    pile_panel_->addChild(close);
+
+    RefreshPilePage();
+}
+
+void BattleScene::RefreshPilePage()
+{
+    if (pile_cards_ == nullptr || facade_ == nullptr)
+    {
+        return;
+    }
+    pile_cards_->removeAllChildren();
+    const auto cards = facade_->GetPileCards(pile_kind_);
+    const int per_page = 8;
+    pile_page_count_ = std::max(1, (static_cast<int>(cards.size()) + per_page - 1) / per_page);
+    pile_page_ = std::max(0, std::min(pile_page_, pile_page_count_ - 1));
+    if (pile_page_label_ != nullptr)
+    {
+        pile_page_label_->setString("第 " + std::to_string(pile_page_ + 1) + " / " +
+                                    std::to_string(pile_page_count_) + " 页 · 共 " +
+                                    std::to_string(cards.size()) + " 张");
+    }
+    if (pile_prev_ != nullptr)
+    {
+        pile_prev_->SetEnabled(pile_page_ > 0);
+    }
+    if (pile_next_ != nullptr)
+    {
+        pile_next_->SetEnabled(pile_page_ + 1 < pile_page_count_);
+    }
+    if (cards.empty())
+    {
+        auto* empty = theme::MakeLabel("牌堆为空", 20.0f, theme::kTextDim);
+        empty->setPosition(kDesignWidth * 0.5f, 360.0f);
+        pile_cards_->addChild(empty);
+        return;
+    }
+
+    const int start = pile_page_ * per_page;
+    const int count = std::min(per_page, static_cast<int>(cards.size()) - start);
+    const float scale = 1.2f;
+    const float card_width = kCardWidth * scale;
+    const float card_height = kCardHeight * scale;
+    const float gap_x = 24.0f;
+    const float gap_y = 24.0f;
+    const float top = 620.0f;
+    for (int i = 0; i < count; ++i)
+    {
+        const int row = i / 4;
+        const int column = i % 4;
+        const int row_start = row * 4;
+        const int row_count = std::min(4, count - row_start);
+        const float row_width = row_count * card_width + (row_count - 1) * gap_x;
+        const float start_x = kDesignWidth * 0.5f - row_width * 0.5f + card_width * 0.5f;
+        const float x = start_x + column * (card_width + gap_x);
+        const float y = top - row * (card_height + gap_y) - card_height * 0.5f;
+        auto* card_view = CardView::Create(cards[static_cast<std::size_t>(start + i)]);
+        card_view->setScale(scale);
+        card_view->setPosition(x, y);
+        pile_cards_->addChild(card_view);
+    }
 }
 
 void BattleScene::OnPlayRequested(int hand_index, int target_id)

@@ -803,6 +803,45 @@ std::vector<BattleEvent> BattleFacadeAdapter::ConsumeEvents()
     return events;
 }
 
+std::vector<CardViewData> BattleFacadeAdapter::GetPileCards(PileKind pile) const
+{
+    battle::CardZone zone = battle::CardZone::Draw;
+    switch (pile)
+    {
+        case PileKind::kDraw:
+            zone = battle::CardZone::Draw;
+            break;
+        case PileKind::kDiscard:
+            zone = battle::CardZone::Discard;
+            break;
+        case PileKind::kExhaust:
+            zone = battle::CardZone::Exhaust;
+            break;
+    }
+    std::vector<CardViewData> result;
+    for (const auto& card : client_->PileCards(zone))
+    {
+        CardViewData data;
+        data.instance_id = static_cast<int>(card.id);
+        data.cost = card.energyCost;
+        data.upgraded = card.upgraded;
+        data.playable = true;
+        data.target = TargetType::kNone;
+        if (const CardData* definition =
+                client_->FindCardForm(card.definition, card.upgraded))
+        {
+            data.name = definition->name;
+            data.description = definition->description;
+            data.type = definition->type;
+            data.rarity = definition->rarity;
+            data.target = definition->target;
+            data.damage = definition->damage;
+        }
+        result.push_back(data);
+    }
+    return result;
+}
+
 bool BattleFacadeAdapter::IsOver() const
 {
     return over_;

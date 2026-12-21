@@ -721,6 +721,43 @@ BattleSnapshot BattleSystem::snapshot() const {
   return *session_->published;
 }
 
+std::vector<CardView> BattleSystem::pileCards(PlayerId player, CardZone zone) const {
+  std::vector<CardView> result;
+  if (!session_ || !session_->published) return result;
+  const auto* seat = session_->state.findPlayer(player);
+  if (!seat) return result;
+  const std::vector<CardInstanceId>* ids = nullptr;
+  switch (zone) {
+    case CardZone::Draw: ids = &seat->piles.draw; break;
+    case CardZone::Hand: ids = &seat->piles.hand; break;
+    case CardZone::Discard: ids = &seat->piles.discard; break;
+    case CardZone::Exhaust: ids = &seat->piles.exhaust; break;
+    default: return result;
+  }
+  for (const auto id : *ids) {
+    const auto found = std::find_if(session_->state.cardInstances.begin(),
+                                    session_->state.cardInstances.end(),
+                                    [id](const CardInstance& card) { return card.id == id; });
+    if (found == session_->state.cardInstances.end()) continue;
+    const auto* definition = FindBattleCard(session_->state, session_->cards, found->definition);
+    if (!definition || (found->upgraded && !definition->upgraded)) continue;
+    const auto& form = found->upgraded ? *definition->upgraded : definition->base;
+    CardView view;
+    view.id = found->id;
+    view.definition = found->definition;
+    view.upgraded = found->upgraded;
+    view.energyCost = form.energyCost;
+    result.push_back(view);
+  }
+  // 界面只展示牌堆内容，不暴露真实抽牌顺序；按定义排序。
+  std::sort(result.begin(), result.end(), [](const CardView& a, const CardView& b) {
+    if (a.definition != b.definition) return a.definition < b.definition;
+    if (a.upgraded != b.upgraded) return a.upgraded < b.upgraded;
+    return a.id < b.id;
+  });
+  return result;
+}
+
 /***************************************************************************
   函数名称：BattleSystem::abort
   功    能：停止匹配的活跃战斗。

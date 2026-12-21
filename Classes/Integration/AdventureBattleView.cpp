@@ -258,4 +258,9 @@ std::string AdventureBattleView::EnemyName(battle::EntityId entity) const
     return it == enemy_names_.end() ? "敌人" : it->second;
 }
 
+std::vector<battle::CardView> AdventureBattleView::PileCards(battle::CardZone zone) const
+{
+    return client_.pileCards(zone);
+}
+
 } // namespace cocosthespire
