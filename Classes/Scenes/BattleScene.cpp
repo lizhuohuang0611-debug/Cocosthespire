@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "Audio/MusicManager.h"
 #include "Common/BattleFacadeAdapter.h"
 #include "Common/Constants.h"
 #include "Common/GameSession.h"
@@ -166,6 +167,21 @@ bool BattleScene::init()
                                                           session.current_enemy_lineup());
         facade_ = std::make_unique<BattleFacadeAdapter>(std::move(view));
     }
+
+    bool boss_music = false;
+    int stage = 1;
+    if (!online_ && local_session_ != nullptr)
+    {
+        const NodeType type = local_session_->current_node_type();
+        boss_music = type == NodeType::kBoss || type == NodeType::kDragon;
+        stage = local_session_->act() + 1;
+        if (boss_test_session_)
+        {
+            boss_music = true;
+            stage = 1;
+        }
+    }
+    MusicManager::Get().PlayBattle(boss_music, stage);
 
     BuildTopBar();
     BuildPlayerArea();

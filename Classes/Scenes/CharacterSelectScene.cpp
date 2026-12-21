@@ -1,3 +1,4 @@
+#include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
 #include <algorithm>
@@ -213,6 +214,7 @@ public:
             return false;
         }
         theme::AddBackground(this);
+        MusicManager::Get().PlayMainMenu();
 
         auto* title = theme::MakeLabel("选择你的角色", 36.0f);
         title->setPosition(kDesignWidth * 0.5f, 636.0f);

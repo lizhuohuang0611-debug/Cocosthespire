@@ -1,3 +1,4 @@
+#include "Audio/MusicManager.h"
 #include "Common/AdventureSave.h"
 #include "Common/Constants.h"
 #include "Common/GameSession.h"
@@ -33,6 +34,7 @@ public:
             return false;
         }
         theme::AddBackground(this);
+        MusicManager::Get().PlayMainMenu();
 
         auto* title = theme::MakeLabel("COCOS THE SPIRE", 62.0f, theme::kGold);
         title->enableShadow(Color4B(0, 0, 0, 160), Size(3, -3));

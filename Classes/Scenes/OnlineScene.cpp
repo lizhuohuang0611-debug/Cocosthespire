@@ -1,3 +1,4 @@
+#include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
 #include <cstdint>
@@ -111,6 +112,7 @@ public:
             return false;
         }
         theme::AddBackground(this);
+        MusicManager::Get().PlayMainMenu();
 
         auto* title = theme::MakeLabel("联机合作", 40.0f, theme::kGold);
         title->setPosition(kDesignWidth * 0.5f, 664.0f);
