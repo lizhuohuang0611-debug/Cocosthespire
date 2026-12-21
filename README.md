@@ -57,6 +57,16 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A Win32 `
 - 尚未验证：完整 `CocosTheSpire` 目标已在 Win32 / VS 2026 / Debug 下真实编译通过，全部 35 个 CTest 用例通过（含本机回环 UDP/TCP 的联机开战、在线视图适配与双人回合同步测试）；但尚未进行两机局域网实测与双窗口真实 GUI 点击验收，联机界面布局与动画效果也未经人工截图核对。
 - 详细记录见 [联机大厅接入与房主冒险权威记录](docs/development/network-online-lobby-log.md)。
 
+## 界面与交互修复
+
+- 卡面统一使用 `Content/CardDescriptions`，战斗、奖励、牌组、商店与事件共用同一份文本。
+- 战斗中可查看抽牌堆与弃牌堆（按定义排序，不暴露抽牌顺序）；战斗历史支持滚轮翻看更早记录。
+- 选牌面板同一请求保留已选项并支持分页；隐藏暂停层不再拦截点击；单敌人时自动索敌。
+- 敌人意图按力量、虚弱、易伤等修正后显示，状态意图显示具体状态名；胜利结算不再误报敌方回合。
+- 火堆按正式可升级/可删除规则筛选并分页；商店接入卡牌、药水、遗物与删牌服务；事件与首领遗物目标由玩家选择。
+- 地图自动存档并提供手动存档；主菜单显示「继续游戏」；地图种子随机生成。
+- 卡牌稀有度边框与升级内描边；战斗日志与状态变化记录更完整。
+
 ## 目录结构
 
 - `Classes/Core/`：战斗系统、状态、抽牌、敌人规划与公共契约。
@@ -75,6 +85,8 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A Win32 `
 
 ```powershell
 .\build\Classes\Content\Debug\cts_full_run_tests.exe
+.\build\Classes\Content\Debug\cts_card_description_tests.exe
+.\build\Classes\Content\Debug\cts_adventure_save_tests.exe
 ```
 
 ## 文档
