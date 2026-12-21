@@ -7,6 +7,8 @@
 #include "Common/GameSession.h"
 #include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
+#include "Content/CardCatalog.h"
+#include "Content/Events/EventCatalog.h"
 #include "Content/Relics/BossRewards.h"
 #include "Content/StageBoss.h"
 #include "Scenes/Scenes.h"
@@ -32,6 +34,29 @@ CardViewData ToViewData(const CardData& card)
     data.damage = card.damage;
     data.playable = true;
     return data;
+}
+
+std::string DeckEntryName(const cts::battle::DeckEntry& entry)
+{
+    const auto* info = cts::content::FindCardInfo(entry.definition);
+    std::string name = info == nullptr ? "未知卡牌" : std::string(info->name);
+    if (entry.upgraded)
+    {
+        name += "+";
+    }
+    return name;
+}
+
+bool BossEditable(const cts::battle::DeckEntry& entry)
+{
+    const auto* info = cts::content::FindCardInfo(entry.definition);
+    if (info == nullptr || info->pool == cts::content::CardPool::Event ||
+        info->pool == cts::content::CardPool::Special ||
+        info->rarity == cts::content::Rarity::Special)
+    {
+        return false;
+    }
+    return cts::content::CanRemoveEventCard(entry);
 }
 
 class RewardLayer : public Layer
@@ -75,9 +100,12 @@ public:
         const auto offer = session.OpenCardRewards();
         if (!offer || offer->choices.empty())
         {
-            // 候选不足时 B 允许显式跳过；零候选也通过同一入口结算，
-            // 不能把“没有可展示的牌”留成未完成奖励而卡住下一房间。
-            session.ChooseCard(std::nullopt);
+            // 候选不足或本次没有可发的牌时，不替玩家做决定：明确提示后由玩家确认跳过。
+            hint->setString("本次奖励没有可选的牌");
+            skip_ = FlatButton::Create("确认跳过", Size(240, 58), [this]() { SkipCard(); });
+            skip_->SetAccent(true);
+            skip_->setPosition(kDesignWidth * 0.5f, 120.0f);
+            addChild(skip_);
         }
         else
         {
@@ -102,14 +130,7 @@ public:
     void onEnter() override
     {
         Layer::onEnter();
-        if (!flow_started_)
-        {
-            flow_started_ = true;
-            if (choices_.empty())
-            {
-                scheduleOnce([this](float) { AfterCards(); }, 0.0f, "after_cards");
-            }
-        }
+        flow_started_ = true;
     }
 
 private:
@@ -229,8 +250,28 @@ private:
         SceneRouter::GoToMap();
     }
 
+    void CloseRelicModal()
+    {
+        if (relic_modal_ == nullptr)
+        {
+            return;
+        }
+        Node* old = relic_modal_;
+        relic_modal_ = nullptr;
+        // 回调里可能正处在旧按钮的触摸事件中，推迟一帧再移除，避免释放正在使用的节点。
+        old->retain();
+        old->runAction(Sequence::create(
+            DelayTime::create(0.0f),
+            CallFunc::create([old]() {
+                old->removeFromParent();
+                old->release();
+            }),
+            nullptr));
+    }
+
     void BeginRelicModal(const std::string& title, float height)
     {
+        CloseRelicModal();
         relic_modal_ = Node::create();
         relic_modal_->setLocalZOrder(100);
         addChild(relic_modal_);
@@ -300,6 +341,182 @@ private:
         relic_modal_->addChild(skip);
     }
 
+    int BossTargetCount(cts::battle::RelicDefinitionId id) const
+    {
+        if (id == cts::content::GeneralBossRelicId(12))
+        {
+            return 3;
+        }
+        if (id == cts::content::GeneralBossRelicId(14))
+        {
+            return 2;
+        }
+        if (id == cts::content::BossRelicId(cts::content::StageBoss::Mirror, 3))
+        {
+            return 1;
+        }
+        return 0;
+    }
+
+    void ConfirmBossRelic(cts::battle::RelicDefinitionId id)
+    {
+        auto& session = GameSession::Get();
+        const int need = BossTargetCount(id);
+        if (need > 0)
+        {
+            ShowBossTargetModal(id, 0);
+            return;
+        }
+        if (session.ChooseBossRelic(id, {}))
+        {
+            session.AdvanceStage();
+            SceneRouter::GoToMap();
+        }
+        else
+        {
+            Toast::Show(this, "选择首领遗物失败");
+        }
+    }
+
+    void ShowBossTargetModal(cts::battle::RelicDefinitionId id, int page)
+    {
+        auto& session = GameSession::Get();
+        const auto* run = session.run();
+        if (run == nullptr || run->Resources().Players().empty())
+        {
+            return;
+        }
+        const auto& deck = run->Resources().Players().front().deck;
+        const int need = BossTargetCount(id);
+        if (pending_boss_relic_ != id)
+        {
+            pending_boss_relic_ = id;
+            boss_targets_.clear();
+        }
+        std::vector<std::size_t> legal;
+        for (std::size_t i = 0; i < deck.size(); ++i)
+        {
+            if (BossEditable(deck[i]))
+            {
+                legal.push_back(i);
+            }
+        }
+        if (static_cast<int>(legal.size()) < need)
+        {
+            Toast::Show(this, "可选择的牌不足");
+            ShowBossRelicModalIfAvailable();
+            return;
+        }
+        constexpr int kPageSize = 6;
+        const int pages =
+            std::max(1, (static_cast<int>(legal.size()) + kPageSize - 1) / kPageSize);
+        page = std::max(0, std::min(page, pages - 1));
+        const int count =
+            std::min(kPageSize, static_cast<int>(legal.size()) - page * kPageSize);
+        const float height = 640.0f;
+        BeginRelicModal("选择 " + std::to_string(need) + " 张牌作为目标", height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+        float y = top - 100.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const std::size_t index =
+                legal[static_cast<std::size_t>(page * kPageSize + i)];
+            const bool chosen =
+                std::find(boss_targets_.begin(), boss_targets_.end(), index) != boss_targets_.end();
+            std::string text = DeckEntryName(deck[index]);
+            if (chosen)
+            {
+                text += "  [已选]";
+            }
+            auto* button = FlatButton::Create(text, Size(520, 46), [this, id, index, page]() {
+                const auto it = std::find(boss_targets_.begin(), boss_targets_.end(), index);
+                if (it != boss_targets_.end())
+                {
+                    boss_targets_.erase(it);
+                }
+                else if (static_cast<int>(boss_targets_.size()) < BossTargetCount(id))
+                {
+                    boss_targets_.push_back(index);
+                }
+                else
+                {
+                    Toast::Show(this, "已选满 " + std::to_string(BossTargetCount(id)) + " 张");
+                }
+                ShowBossTargetModal(id, page);
+            });
+            button->setPosition(kDesignWidth * 0.5f, y);
+            relic_modal_->addChild(button);
+            y -= 62.0f;
+        }
+        auto* count_label = theme::MakeLabel(
+            "已选 " + std::to_string(boss_targets_.size()) + " / " + std::to_string(need),
+            14.0f, theme::kTextDim);
+        count_label->setPosition(kDesignWidth * 0.5f, y - 6.0f);
+        relic_modal_->addChild(count_label);
+
+        if (pages > 1)
+        {
+            auto* prev = FlatButton::Create("上一页", Size(160, 42), [this, id, page]() {
+                ShowBossTargetModal(id, page - 1);
+            });
+            prev->setPosition(kDesignWidth * 0.5f - 110.0f, 190.0f);
+            relic_modal_->addChild(prev);
+            auto* next = FlatButton::Create("下一页", Size(160, 42), [this, id, page]() {
+                ShowBossTargetModal(id, page + 1);
+            });
+            next->setPosition(kDesignWidth * 0.5f + 110.0f, 190.0f);
+            relic_modal_->addChild(next);
+            auto* page_label = theme::MakeLabel(
+                std::to_string(page + 1) + " / " + std::to_string(pages), 14.0f,
+                theme::kTextDim);
+            page_label->setPosition(kDesignWidth * 0.5f, 190.0f);
+            relic_modal_->addChild(page_label);
+        }
+
+        auto* confirm = FlatButton::Create("确认选择", Size(200, 48), [this, id]() {
+            if (static_cast<int>(boss_targets_.size()) != BossTargetCount(id))
+            {
+                Toast::Show(this, "请先选满目标");
+                return;
+            }
+            std::vector<std::size_t> targets = boss_targets_;
+            std::sort(targets.begin(), targets.end());
+            auto& current = GameSession::Get();
+            if (current.ChooseBossRelic(id, targets))
+            {
+                pending_boss_relic_ = cts::battle::RelicDefinitionId{};
+                boss_targets_.clear();
+                current.AdvanceStage();
+                SceneRouter::GoToMap();
+            }
+            else
+            {
+                Toast::Show(this, "这些目标无法选择，请重新选择");
+            }
+        });
+        confirm->SetAccent(true);
+        confirm->SetEnabled(static_cast<int>(boss_targets_.size()) == need);
+        confirm->setPosition(kDesignWidth * 0.5f - 120.0f, 120.0f);
+        relic_modal_->addChild(confirm);
+
+        auto* cancel = FlatButton::Create("取消", Size(200, 48), [this]() {
+            pending_boss_relic_ = cts::battle::RelicDefinitionId{};
+            boss_targets_.clear();
+            ShowBossRelicModalIfAvailable();
+        });
+        cancel->setPosition(kDesignWidth * 0.5f + 120.0f, 120.0f);
+        relic_modal_->addChild(cancel);
+    }
+
+    void ShowBossRelicModalIfAvailable()
+    {
+        const auto offer = GameSession::Get().OpenBossRelics();
+        if (offer)
+        {
+            ShowBossRelicModal(*offer);
+        }
+    }
+
     void ShowBossRelicModal(const cts::content::BossRelicOffer& offer)
     {
         BeginRelicModal("选择一件首领遗物", 460.0f);
@@ -311,29 +528,7 @@ private:
             const std::string description = RelicDescription(name);
             const float y = panel_top - 116.0f - i * 104.0f;
             auto* button = FlatButton::Create(name, Size(500, 48), [this, id]() {
-                auto& session = GameSession::Get();
-                std::vector<std::size_t> targets;
-                if (id == cts::content::GeneralBossRelicId(12))
-                {
-                    targets = {0, 1, 2};
-                }
-                else if (id == cts::content::GeneralBossRelicId(14))
-                {
-                    targets = {0, 1};
-                }
-                else if (id == cts::content::BossRelicId(cts::content::StageBoss::Mirror, 3))
-                {
-                    targets = {0};
-                }
-                if (session.ChooseBossRelic(id, targets))
-                {
-                    session.AdvanceStage();
-                    SceneRouter::GoToMap();
-                }
-                else
-                {
-                    Toast::Show(this, "选择首领遗物失败");
-                }
+                ConfirmBossRelic(id);
             });
             button->setPosition(kDesignWidth * 0.5f, y);
             relic_modal_->addChild(button);
@@ -351,9 +546,12 @@ private:
     std::vector<CardData> choices_;
     std::vector<CardView*> cards_;
     FlatButton* confirm_ = nullptr;
+    FlatButton* skip_ = nullptr;
     int selected_ = -1;
     bool flow_started_ = false;
     Node* relic_modal_ = nullptr;
+    cts::battle::RelicDefinitionId pending_boss_relic_{};
+    std::vector<std::size_t> boss_targets_;
 };
 
 } // namespace

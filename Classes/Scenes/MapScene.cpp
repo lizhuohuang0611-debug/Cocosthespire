@@ -9,6 +9,7 @@
 #include "Common/GameSession.h"
 #include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
+#include "Content/CardCatalog.h"
 #include "Content/Events/EventCatalog.h"
 #include "Scenes/Scenes.h"
 #include "UI/CardView.h"
@@ -525,29 +526,49 @@ private:
         AddModalOption(290.0f, "删除一张牌", [this]() { ShowDeckPick(false); });
     }
 
-    void ShowDeckPick(bool upgrade)
+    void ShowDeckPick(bool upgrade, int page = 0)
     {
         auto& session = GameSession::Get();
         std::vector<int> candidates;
         for (int i = 0; i < static_cast<int>(session.deck().size()); ++i)
         {
-            if (!upgrade || !session.deck()[static_cast<std::size_t>(i)].upgraded)
+            const auto& card = session.deck()[static_cast<std::size_t>(i)];
+            const battle::DeckEntry entry{
+                static_cast<battle::CardDefinitionId>(card.definition_id), card.upgraded};
+            if (upgrade)
+            {
+                if (cts::content::CanUpgradeEventCard(entry) &&
+                    cts::content::NextCardUpgrade(entry).has_value())
+                {
+                    candidates.push_back(i);
+                }
+            }
+            else if (cts::content::CanRemoveEventCard(entry))
             {
                 candidates.push_back(i);
             }
         }
         if (candidates.empty())
         {
-            Toast::Show(this, upgrade ? "没有可升级的牌" : "牌组为空");
+            Toast::Show(this, upgrade ? "没有可升级的牌" : "没有可删除的牌");
             return;
         }
-        const int shown = std::min<int>(8, static_cast<int>(candidates.size()));
-        const float height = 150.0f + shown * 62.0f;
+
+        const int per_page = 6;
+        const int page_count =
+            std::max(1, (static_cast<int>(candidates.size()) + per_page - 1) / per_page);
+        page = std::max(0, std::min(page, page_count - 1));
+        const int start = page * per_page;
+        const int shown =
+            std::min(per_page, static_cast<int>(candidates.size()) - start);
+        const float height =
+            150.0f + shown * 62.0f + (page_count > 1 ? 60.0f : 0.0f);
         BeginModal(upgrade ? "选择一张牌升级" : "选择一张牌删除", height);
         for (int k = 0; k < shown; ++k)
         {
-            const int index = candidates[static_cast<std::size_t>(k)];
-            const std::string name = session.deck()[static_cast<std::size_t>(index)].name;
+            const int index = candidates[static_cast<std::size_t>(start + k)];
+            const auto& card = session.deck()[static_cast<std::size_t>(index)];
+            const std::string name = card.name + (card.upgraded ? "+" : "");
             AddModalOption(360.0f + height * 0.5f - 96.0f - k * 62.0f, name,
                            [this, upgrade, index, name]() {
                                auto& s = GameSession::Get();
@@ -562,7 +583,27 @@ private:
                                FinishNode();
                            });
         }
-        AddModalOption(360.0f - height * 0.5f + 34.0f, "取消", [this]() { CloseModal(); });
+
+        const float button_y = 360.0f - height * 0.5f + 44.0f;
+        auto* cancel = FlatButton::Create("取消", Size(150, 46), [this]() { ShowRestModal(); });
+        cancel->setPosition(kDesignWidth * 0.5f, button_y);
+        modal_->addChild(cancel);
+        if (page_count > 1)
+        {
+            auto* prev = FlatButton::Create("上一页", Size(150, 46), [this, upgrade, page]() {
+                ShowDeckPick(upgrade, page - 1);
+            });
+            prev->SetEnabled(page > 0);
+            prev->setPosition(kDesignWidth * 0.5f - 180.0f, button_y);
+            modal_->addChild(prev);
+
+            auto* next = FlatButton::Create("下一页", Size(150, 46), [this, upgrade, page]() {
+                ShowDeckPick(upgrade, page + 1);
+            });
+            next->SetEnabled(page + 1 < page_count);
+            next->setPosition(kDesignWidth * 0.5f + 180.0f, button_y);
+            modal_->addChild(next);
+        }
     }
     Vec2 NodePosition(const MapNode& node) const
     {
