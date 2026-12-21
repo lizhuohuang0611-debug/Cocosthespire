@@ -290,6 +290,7 @@ void BattleScene::BuildPlayerArea()
     addChild(player_hp_, 10);
 
     player_status_ = StatusRow::Create();
+    player_status_->SetMaxWidth(430.0f);
     player_status_->setPosition(kPlayerX - 110.0f, 266.0f);
     addChild(player_status_, 10);
 
@@ -359,6 +360,7 @@ void BattleScene::BuildEnemies()
         widget.hp = hp;
 
         auto* statuses = StatusRow::Create();
+        statuses->SetMaxWidth(enemy.is_boss ? 250.0f : 196.0f);
         statuses->setPosition(-bar_width * 0.5f, -widget.radius - 56.0f);
         root->addChild(statuses);
         widget.statuses = statuses;
