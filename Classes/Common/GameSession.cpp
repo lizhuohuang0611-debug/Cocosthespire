@@ -12,6 +12,7 @@
 #include "Content/Dragon.h"
 #include "Content/Maps/StageMap.h"
 #include "Content/Monsters.h"
+#include "Content/Relics/RelicCatalog.h"
 #include "Content/Relics/RelicRegistry.h"
 
 namespace cocosthespire {
@@ -755,6 +756,114 @@ bool GameSession::ChooseBossRelic(battle::RelicDefinitionId id,
     }
     RefreshCaches();
     return true;
+}
+
+std::optional<cts::content::ShopStock> GameSession::OpenShopStock() const
+{
+    if (!run_)
+    {
+        return std::nullopt;
+    }
+    return run_->Stock(battle::PlayerId{1});
+}
+
+bool GameSession::BuyShopCard(std::size_t slot)
+{
+    if (!run_)
+    {
+        return false;
+    }
+    const auto& rooms = run_->Rooms().Rooms();
+    const auto node = rooms.Current();
+    if (!node)
+    {
+        return false;
+    }
+    if (!run_->BuyCard(battle::PlayerId{1}, rooms.Map().stage, *node, slot))
+    {
+        return false;
+    }
+    RefreshCaches();
+    return true;
+}
+
+bool GameSession::BuyShopPotion(std::size_t slot, std::optional<std::size_t> replace)
+{
+    if (!run_)
+    {
+        return false;
+    }
+    const auto& rooms = run_->Rooms().Rooms();
+    const auto node = rooms.Current();
+    if (!node)
+    {
+        return false;
+    }
+    if (!run_->BuyPotion(battle::PlayerId{1}, rooms.Map().stage, *node, slot, replace))
+    {
+        return false;
+    }
+    RefreshCaches();
+    return true;
+}
+
+std::optional<int> GameSession::ShopRemovalPrice() const
+{
+    if (!run_)
+    {
+        return std::nullopt;
+    }
+    return run_->RemovalPrice(battle::PlayerId{1});
+}
+
+bool GameSession::RemoveShopCard(std::size_t deck_index)
+{
+    if (!run_)
+    {
+        return false;
+    }
+    const auto& rooms = run_->Rooms().Rooms();
+    const auto node = rooms.Current();
+    if (!node)
+    {
+        return false;
+    }
+    if (!run_->RemoveAtShop(battle::PlayerId{1}, rooms.Map().stage, *node, deck_index))
+    {
+        return false;
+    }
+    RefreshCaches();
+    return true;
+}
+
+bool GameSession::ShopMember() const
+{
+    if (!run_)
+    {
+        return false;
+    }
+    const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
+    return assets != nullptr && assets->relics.count(cts::content::ShopRelic(9)) != 0;
+}
+
+std::vector<cts::content::PotionId> GameSession::held_potions() const
+{
+    if (!run_)
+    {
+        return {};
+    }
+    const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
+    return assets == nullptr ? std::vector<cts::content::PotionId>{} : assets->potions.held();
+}
+
+int GameSession::potion_capacity() const
+{
+    if (!run_)
+    {
+        return 0;
+    }
+    const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
+    return assets == nullptr ? 0 : static_cast<int>(assets->potions.capacity());
 }
 
 bool GameSession::AdvanceStage()

@@ -12,6 +12,7 @@
 #include "Content/CardCatalog.h"
 #include "Content/CardDescriptions.h"
 #include "Content/Events/EventCatalog.h"
+#include "Content/Potions/PotionCatalog.h"
 #include "Content/Relics/RelicPool.h"
 #include "Scenes/Scenes.h"
 #include "UI/CardView.h"
@@ -357,28 +358,103 @@ private:
     void ShowShopModal()
     {
         auto& session = GameSession::Get();
-        const auto offer = session.OpenRelics();
-        if (!offer || offer->slots.empty())
+        const float height = 560.0f;
+        BeginModal("商店", height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+
+        int cards = 0;
+        int potions = 0;
+        if (const auto stock = session.OpenShopStock())
         {
-            BeginModal("商店", 240.0f);
-            AddModalOption(400.0f, "离开商店", [this]() { FinishNode(); });
+            for (const auto& slot : stock->cards)
+            {
+                if (!slot.sold)
+                {
+                    ++cards;
+                }
+            }
+            for (const auto& slot : stock->potions)
+            {
+                if (!slot.sold)
+                {
+                    ++potions;
+                }
+            }
+        }
+        int relics = 0;
+        if (const auto offer = session.OpenRelics())
+        {
+            for (const auto& slot : offer->slots)
+            {
+                if (!slot.taken)
+                {
+                    ++relics;
+                }
+            }
+        }
+
+        auto* gold = theme::MakeLabel("当前金币 " + std::to_string(session.gold()), 14.0f,
+                                      theme::kTextDim);
+        gold->setPosition(kDesignWidth * 0.5f, top - 66.0f);
+        modal_->addChild(gold);
+
+        float y = top - 116.0f;
+        AddModalOption(y, "卡牌  " + std::to_string(cards) + " 件在售",
+                       [this]() { ShowShopCards(); }, false, "购买角色牌与无色牌");
+        y -= 80.0f;
+        AddModalOption(y, "遗物  " + std::to_string(relics) + " 件在售",
+                       [this]() { ShowShopRelics(); }, false, "购买本店遗物");
+        y -= 80.0f;
+        AddModalOption(y, "药水  " + std::to_string(potions) + " 瓶在售",
+                       [this]() { ShowShopPotions(); }, false, "购买药水");
+        y -= 80.0f;
+        const auto price = session.ShopRemovalPrice();
+        AddModalOption(y,
+                       price ? ("删牌服务  " + std::to_string(*price) + " 金币")
+                             : std::string("删牌服务  已使用"),
+                       [this]() { ShowShopRemoval(); }, false, "从永久牌组中移除一张牌");
+        y -= 80.0f;
+        AddModalOption(y, "离开商店", [this]() { FinishNode(); }, true);
+    }
+
+    void ShowShopCards()
+    {
+        auto& session = GameSession::Get();
+        const auto stock = session.OpenShopStock();
+        const float height = 620.0f;
+        BeginModal("商店 · 卡牌", height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+        if (!stock || stock->cards.empty())
+        {
+            AddModalOption(top - 120.0f, "本店暂时没有卡牌", []() {});
+            AddModalOption(top - 200.0f, "返回商店", [this]() { ShowShopModal(); }, true);
             return;
         }
-        const int count = static_cast<int>(offer->slots.size());
-        const float height = 190.0f + count * 86.0f;
-        BeginModal("商店：可购买一件遗物", height);
-        const float top = kDesignHeight * 0.5f + height * 0.5f;
-        for (int i = 0; i < count; ++i)
+        float y = top - 100.0f;
+        for (std::size_t i = 0; i < stock->cards.size(); ++i)
         {
-            const auto& slot = offer->slots[static_cast<std::size_t>(i)];
-            const std::string name = RelicName(slot.id);
-            const std::string desc = RelicDescription(name) + "  价格 " +
-                                     std::to_string(slot.Price(false));
-            AddModalOption(top - 104.0f - i * 86.0f, name,
-                           [this, i]() {
-                               if (GameSession::Get().ChooseRelic(static_cast<std::size_t>(i)))
+            const auto& slot = stock->cards[i];
+            std::string name = EntryName(slot.card);
+            if (slot.sold)
+            {
+                name += "  [已售出]";
+            }
+            else
+            {
+                name += "   " + std::to_string(slot.price) + " 金币";
+            }
+            const std::string desc = slot.sold ? std::string("已售出") : EntryDescription(slot.card);
+            const bool sold = slot.sold;
+            AddModalOption(y, name,
+                           [this, i, sold]() {
+                               if (sold)
                                {
-                                   FinishNode();
+                                   Toast::Show(this, "这件商品已经售出");
+                                   return;
+                               }
+                               if (GameSession::Get().BuyShopCard(i))
+                               {
+                                   ShowShopCards();
                                }
                                else
                                {
@@ -386,8 +462,237 @@ private:
                                }
                            },
                            false, desc);
+            y -= 74.0f;
         }
-        AddModalOption(top - 104.0f - count * 86.0f, "离开商店", [this]() { FinishNode(); });
+        AddModalOption(y - 10.0f, "返回商店", [this]() { ShowShopModal(); }, true);
+    }
+
+    void ShowShopRelics()
+    {
+        auto& session = GameSession::Get();
+        const auto offer = session.OpenRelics();
+        if (!offer || offer->slots.empty())
+        {
+            BeginModal("商店 · 遗物", 340.0f);
+            AddModalOption(480.0f, "本店遗物已售罄", []() {});
+            AddModalOption(400.0f, "返回商店", [this]() { ShowShopModal(); }, true);
+            return;
+        }
+        const int count = static_cast<int>(offer->slots.size());
+        const float height = 190.0f + count * 84.0f;
+        BeginModal("商店 · 遗物", height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+        float y = top - 100.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& slot = offer->slots[static_cast<std::size_t>(i)];
+            const std::string relic_name = RelicName(slot.id);
+            std::string name = relic_name;
+            if (slot.taken)
+            {
+                name += "  [已售出]";
+            }
+            else
+            {
+                name += "   " + std::to_string(slot.Price(session.ShopMember())) + " 金币";
+            }
+            const bool taken = slot.taken;
+            AddModalOption(y, name,
+                           [this, i, taken]() {
+                               if (taken)
+                               {
+                                   Toast::Show(this, "这件遗物已经售出");
+                                   return;
+                               }
+                               if (GameSession::Get().ChooseRelic(static_cast<std::size_t>(i)))
+                               {
+                                   ShowShopRelics();
+                               }
+                               else
+                               {
+                                   Toast::Show(this, "金币不足或无法购买");
+                               }
+                           },
+                           false, RelicDescription(relic_name));
+            y -= 84.0f;
+        }
+        AddModalOption(y - 10.0f, "返回商店", [this]() { ShowShopModal(); }, true);
+    }
+
+    void ShowShopPotions()
+    {
+        auto& session = GameSession::Get();
+        const auto stock = session.OpenShopStock();
+        if (!stock || stock->potions.empty())
+        {
+            BeginModal("商店 · 药水", 340.0f);
+            AddModalOption(480.0f, "本店药水已售罄", []() {});
+            AddModalOption(400.0f, "返回商店", [this]() { ShowShopModal(); }, true);
+            return;
+        }
+        const int count = static_cast<int>(stock->potions.size());
+        const float height = 250.0f + count * 84.0f;
+        BeginModal("商店 · 药水", height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+        auto* held = theme::MakeLabel(
+            "药水栏 " + std::to_string(session.held_potions().size()) + " / " +
+                std::to_string(session.potion_capacity()),
+            14.0f, theme::kTextDim);
+        held->setPosition(kDesignWidth * 0.5f, top - 66.0f);
+        modal_->addChild(held);
+        float y = top - 116.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& slot = stock->potions[static_cast<std::size_t>(i)];
+            const auto* potion = cts::content::FindPotionInfo(slot.potion);
+            std::string name = potion == nullptr ? "未知药水" : std::string(potion->name);
+            if (slot.sold)
+            {
+                name += "  [已售出]";
+            }
+            else
+            {
+                name += "   " + std::to_string(slot.price) + " 金币";
+            }
+            const std::string desc = potion == nullptr ? std::string() : std::string(potion->effect);
+            const bool sold = slot.sold;
+            AddModalOption(y, name,
+                           [this, i, sold]() {
+                               if (sold)
+                               {
+                                   Toast::Show(this, "这瓶药水已经售出");
+                                   return;
+                               }
+                               auto& current = GameSession::Get();
+                               const auto held_now = current.held_potions();
+                               if (held_now.size() < static_cast<std::size_t>(current.potion_capacity()))
+                               {
+                                   if (current.BuyShopPotion(static_cast<std::size_t>(i)))
+                                   {
+                                       ShowShopPotions();
+                                   }
+                                   else
+                                   {
+                                       Toast::Show(this, "无法购买这瓶药水");
+                                   }
+                               }
+                               else
+                               {
+                                   ShowShopPotionReplace(i);
+                               }
+                           },
+                           false, desc);
+            y -= 84.0f;
+        }
+        AddModalOption(y - 10.0f, "返回商店", [this]() { ShowShopModal(); }, true);
+    }
+
+    void ShowShopPotionReplace(int shop_slot)
+    {
+        auto& session = GameSession::Get();
+        const auto held = session.held_potions();
+        const int count = static_cast<int>(held.size());
+        const float height = 190.0f + (count + 1) * 76.0f;
+        BeginModal("药水栏已满 · 选择要替换的药水", height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+        float y = top - 100.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto* potion = cts::content::FindPotionInfo(held[static_cast<std::size_t>(i)]);
+            const std::string name = potion == nullptr ? "未知药水" : std::string(potion->name);
+            AddModalOption(y, "替换 " + name,
+                           [this, shop_slot, i]() {
+                               if (GameSession::Get().BuyShopPotion(
+                                       static_cast<std::size_t>(shop_slot),
+                                       static_cast<std::size_t>(i)))
+                               {
+                                   ShowShopPotions();
+                               }
+                               else
+                               {
+                                   Toast::Show(this, "无法购买这瓶药水");
+                               }
+                           },
+                           false, potion == nullptr ? std::string() : std::string(potion->effect));
+            y -= 76.0f;
+        }
+        AddModalOption(y, "取消", [this]() { ShowShopPotions(); }, true);
+    }
+
+    void ShowShopRemoval(int page = 0)
+    {
+        auto& session = GameSession::Get();
+        const auto price = session.ShopRemovalPrice();
+        if (!price)
+        {
+            BeginModal("商店 · 删牌服务", 340.0f);
+            AddModalOption(480.0f, "本店删牌服务已使用", []() {});
+            AddModalOption(400.0f, "返回商店", [this]() { ShowShopModal(); }, true);
+            return;
+        }
+        const auto* run = session.run();
+        if (run == nullptr || run->Resources().Players().empty())
+        {
+            ShowShopModal();
+            return;
+        }
+        const auto& deck = run->Resources().Players().front().deck;
+        std::vector<std::size_t> legal;
+        for (std::size_t i = 0; i < deck.size(); ++i)
+        {
+            if (cts::content::CanRemoveEventCard(deck[i]))
+            {
+                legal.push_back(i);
+            }
+        }
+        if (legal.empty())
+        {
+            BeginModal("商店 · 删牌服务", 340.0f);
+            AddModalOption(480.0f, "没有可以移除的牌", []() {});
+            AddModalOption(400.0f, "返回商店", [this]() { ShowShopModal(); }, true);
+            return;
+        }
+        constexpr int kPageSize = 6;
+        const int pages = (static_cast<int>(legal.size()) + kPageSize - 1) / kPageSize;
+        page = std::max(0, std::min(page, pages - 1));
+        const int count =
+            std::min(kPageSize, static_cast<int>(legal.size()) - page * kPageSize);
+        const int extra_rows = pages > 1 ? 3 : 1;
+        const float height = 230.0f + count * 74.0f + extra_rows * 70.0f;
+        BeginModal("商店 · 删牌服务  " + std::to_string(*price) + " 金币", height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+        float y = top - 100.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const std::size_t index =
+                legal[static_cast<std::size_t>(page * kPageSize + i)];
+            const auto& entry = deck[index];
+            AddModalOption(y, EntryName(entry),
+                           [this, index]() {
+                               if (GameSession::Get().RemoveShopCard(index))
+                               {
+                                   Toast::Show(this, "已移除卡牌");
+                                   ShowShopModal();
+                               }
+                               else
+                               {
+                                   Toast::Show(this, "金币不足或无法移除");
+                               }
+                           },
+                           false, EntryDescription(entry));
+            y -= 74.0f;
+        }
+        y -= 10.0f;
+        if (pages > 1)
+        {
+            AddModalOption(y, "上一页  (" + std::to_string(page + 1) + " / " +
+                                   std::to_string(pages) + ")",
+                           [this, page]() { ShowShopRemoval(page - 1); }, false);
+            y -= 70.0f;
+            AddModalOption(y, "下一页", [this, page]() { ShowShopRemoval(page + 1); }, false);
+            y -= 70.0f;
+        }
+        AddModalOption(y, "返回商店", [this]() { ShowShopModal(); }, true);
     }
 
     float MeasureEventOptionHeight(const std::string& text) const
