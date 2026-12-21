@@ -33,6 +33,10 @@ struct EventInfo {
 const std::vector<EventInfo>& EventCatalog();
 const EventInfo* FindEvent(EventId id);
 
+struct MonsterEncounter;
+// 指定战斗的预览与开战共用此查询；普通战斗、阶段不符或无加赛时返回空。
+const MonsterEncounter* FindEventEncounter(EventId id, int stage, bool rematch = false);
+
 struct EventPlayer {
   battle::PlayerId player{};
   int hp = 0;

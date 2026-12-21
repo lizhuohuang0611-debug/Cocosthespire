@@ -1,13 +1,16 @@
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <iostream>
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <variant>
 
 #include "Content/AdventureRun.h"
 #include "Content/Dragon.h"
+#include "Content/EnemyEffects.h"
 
 namespace {
 using namespace cts::battle;
@@ -66,7 +69,7 @@ void TakeReward(AdventureRun& run, BattleId id, RoomType type, RunRandom& random
   static const std::map<BattleId, std::uint16_t> picks{
       {BattleId{2}, 119}, {BattleId{3}, 203}, {BattleId{6}, 107}, {BattleId{8}, 107},
       {BattleId{11}, 310}, {BattleId{12}, 203}, {BattleId{15}, 119}, {BattleId{17}, 203},
-      {BattleId{23}, 111}, {BattleId{30}, 205}};
+      {BattleId{20}, 203}, {BattleId{22}, 310}, {BattleId{23}, 111}, {BattleId{30}, 205}};
   std::optional<std::size_t> slot;
   if (const auto pick = picks.find(id); pick != picks.end()) {
     for (std::size_t i = 0; i < offer.choices.size(); ++i) {
@@ -75,20 +78,48 @@ void TakeReward(AdventureRun& run, BattleId id, RoomType type, RunRandom& random
     Check(slot.has_value(), "固定路线目标牌不在正式奖励中");
   }
   Check(run.ChooseCard(id, kPlayer, slot), "正式战后选牌失败");
+
+  // 只领战后已经掉落的药水；缺血至少一瓶暖泉饮时，依次使用库存补给。
+  const auto& potions = run.Resources().Assets(kPlayer)->potions;
+  if (run.RevealPotion(kPlayer)) {
+    Check(run.ResolvePotion(kPlayer, !potions.full()), "战后药水领取或跳过失败");
+  }
+  const auto& player = run.Resources().Players().at(0);
+  while (!potions.held().empty() && player.maxHp - player.hp >= 12) {
+    Check(run.UsePotionOutsideBattle(kPlayer, 0), "战后治疗药水使用失败");
+  }
+}
+
+// 继续集火已叠易伤的敌人；否则先消除本轮攻击最高的威胁，同伤害先收掉血盾少的。
+auto TargetPriority(const EnemyView& enemy) {
+  const auto& unit = enemy.combatant;
+  int attack = 0;
+  if (enemy.intent) {
+    for (const auto& preview : enemy.intent->previews) {
+      if (preview.kind == IntentKind::Attack) attack += preview.amount * preview.repetitions;
+    }
+  }
+  return std::make_tuple(unit.hp > 0, enemy::Stacks(unit, kVulnerableStatus), attack, -unit.hp - unit.block);
 }
 
 BattleCommand NextCommand(const BattleSnapshot& state, bool starter) {
   const auto& player = state.players.at(0);
-  const auto enemy = std::find_if(state.enemies.begin(), state.enemies.end(), [](const auto& e) {
+  auto enemy = std::find_if(state.enemies.begin(), state.enemies.end(), [](const auto& e) {
     return e.combatant.hp > 0;
   });
   Check(player.player == kPlayer && player.combatant.hp > 0 && !player.ready &&
         enemy != state.enemies.end(), "缺少可行动的战士或存活目标");
   if (starter) {
-    for (const auto number : {119, 107, 310, 301, 205, 111, 3, 203, 1, 2}) {
+    enemy = std::max_element(enemy, state.enemies.end(), [](const auto& a, const auto& b) {
+      return TargetPriority(a) < TargetPriority(b);
+    });
+    // 每张牌结算后重读易伤：先用战栗、主宰或痛击起手，有易伤才优先翻倍再转力量。
+    constexpr std::array<int, 9> setup{119, 310, 3, 107, 205, 111, 203, 1, 2};
+    constexpr std::array<int, 9> combo{119, 107, 310, 205, 111, 3, 203, 1, 2};
+    for (const auto number : enemy::Stacks(enemy->combatant, kVulnerableStatus) ? combo : setup) {
       for (const auto& card : player.hand) {
         if (card.definition != CardId(CardPool::Ironclad, number) || card.energyCost > player.energy) continue;
-        if (number == 301 || number == 111 || number == 2) return PlayCardCommand{card.id, {}};
+        if (number == 111 || number == 2) return PlayCardCommand{card.id, {}};
         return PlayCardCommand{card.id, {enemy->combatant.id}};
       }
     }
@@ -219,7 +250,14 @@ void FullRun(std::uint64_t& visited, RunRandom* starter = nullptr) {
         case RoomType::Event: throw std::runtime_error("固定路线不应进入事件");
       }
       if (room->type == RoomType::Chest || room->type == RoomType::Elite) {
-        Check(run.ChooseRelic(kPlayer, stage, node, std::nullopt), "未能明确放弃房间遗物");
+        std::optional<std::size_t> slot;
+        if (starter) {
+          // 餐券进店回血，熔火之蛋强化后续攻击牌，船夹板抵挡第二轮伤害。
+          const auto offer = run.OpenRelics(kPlayer).value();
+          const auto relic = offer.slots.at(0).id;
+          if (relic == CommonRelic(18) || relic == UncommonRelic(8) || relic == UncommonRelic(2)) slot = 0;
+        }
+        Check(run.ChooseRelic(kPlayer, stage, node, slot), "房间遗物领取或跳过失败");
       } else if (room->type == RoomType::Boss) {
         const auto offer = run.OpenBossRelics(kPlayer);
         Check(floor == 11 && offer && offer->boss == map.boss && !offer->selected,
@@ -230,8 +268,9 @@ void FullRun(std::uint64_t& visited, RunRandom* starter = nullptr) {
           ++bosses;
           continue;
         }
-        // 第三栏为专属；镜中人改选第一栏有代价的通用遗物，避免印章需要选牌。
-        const auto relic = offer->relics[offer->boss == StageBoss::Mirror ? 0 : 2];
+        // 剪刀路线用颈环补足首领战能量；其余取专属，镜中人避开需选牌的印章。
+        const auto relic = starter && stage == 2 ? GeneralBossRelicId(18)
+                                                : offer->relics[offer->boss == StageBoss::Mirror ? 0 : 2];
         Check(run.ChooseBossRelic(kPlayer, offer->boss, relic) &&
               run.Resources().Assets(kPlayer)->relics.count(relic), "首领遗物未入库");
         ++bosses;

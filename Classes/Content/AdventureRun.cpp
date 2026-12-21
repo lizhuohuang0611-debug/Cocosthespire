@@ -5,8 +5,6 @@
 #include <stdexcept>
 
 #include "Content/Events/EventBenefits.h"
-#include "Content/Dragon.h"
-#include "Content/Monsters.h"
 
 namespace cts::content {
 using namespace cts::battle;
@@ -228,14 +226,12 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
     }
   }
   auto checkpoint = Checkpoint();
-  BattleSetup started{id, seed, players, {}};
-  if (const auto lineup = CurrentEnemies(rooms_.Rooms(), resources_.Players().size())) started.encounter = *lineup;
   session_.emplace(std::move(players), core_, id, room.type);
   auto& content = session_->content;
-  auto result = dragon ? content.Start(id, seed, DragonEncounter{})
-      : room.type == RoomType::Event ? content.StartEvent(rooms_, id, seed)
-      : room.encounter ? content.Start(id, seed, *room.encounter)
-                       : content.Start(id, seed, *rooms.Map().boss);
+  auto result = dragon ? content.Start(id, seed, DragonEncounter{}, &startedSetup_)
+      : room.type == RoomType::Event ? content.StartEvent(rooms_, id, seed, &startedSetup_)
+      : room.encounter ? content.Start(id, seed, *room.encounter, &startedSetup_)
+                       : content.Start(id, seed, *rooms.Map().boss, &startedSetup_);
   if (result.error || result.update.stopped || !result.update.frame) {
     session_.reset();
   } else {
@@ -244,7 +240,6 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
     checkpoint->retrySeed = seed;
     checkpoint->usedBattles.insert(id);
     entrance_ = std::move(checkpoint);
-    startedSetup_ = std::move(started);
   }
   return result;
 }
