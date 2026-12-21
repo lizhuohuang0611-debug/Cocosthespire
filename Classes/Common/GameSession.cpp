@@ -812,56 +812,27 @@ bool GameSession::SettleEvent()
     {
         return false;
     }
-    const auto try_settle = [this](const cts::content::EventTargets& targets,
-                                   const cts::content::EventRelicTargets& trade_ins) {
-        if (!run_->SettleEvent(targets, trade_ins))
-        {
-            return false;
-        }
-        RefreshCaches();
-        return true;
-    };
-    if (try_settle({}, {}))
-    {
-        return true;
-    }
-    const auto& players = run_->Resources().Players();
-    if (players.empty())
+    if (!run_->SettleEvent())
     {
         return false;
     }
-    const battle::PlayerId player = players.front().player;
-    const auto& deck = players.front().deck;
-    // 正式事件仍由 B 校验目标是否合法。界面暂未提供逐张选择的弹窗时，
-    // 依次尝试合法目标，避免事件因缺少目标而卡死；失败不会提交任何修改。
-    for (std::size_t i = 0; i < deck.size(); ++i)
+    RefreshCaches();
+    return true;
+}
+
+bool GameSession::SettleEventWithTargets(const cts::content::EventTargets& targets,
+                                         const cts::content::EventRelicTargets& trade_ins)
+{
+    if (!run_)
     {
-        if (try_settle(cts::content::EventTargets{{player, {i}}}, {}))
-        {
-            return true;
-        }
+        return false;
     }
-    for (std::size_t i = 0; i < deck.size(); ++i)
+    if (!run_->SettleEvent(targets, trade_ins))
     {
-        for (std::size_t j = i + 1; j < deck.size(); ++j)
-        {
-            if (try_settle(cts::content::EventTargets{{player, {i, j}}}, {}))
-            {
-                return true;
-            }
-        }
+        return false;
     }
-    if (const auto* assets = run_->Resources().Assets(player))
-    {
-        for (const auto id : assets->relics)
-        {
-            if (try_settle({}, cts::content::EventRelicTargets{{player, id}}))
-            {
-                return true;
-            }
-        }
-    }
-    return false;
+    RefreshCaches();
+    return true;
 }
 
 const cts::content::EventRoom* GameSession::current_event() const

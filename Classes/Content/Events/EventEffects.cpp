@@ -249,6 +249,51 @@ void ApplyBranch(const EventRoom& room, const EventPlayer& p, Random& rng, Event
 }
 }  // namespace
 
+EventTargetRule EventTargetRuleFor(EventId id, std::size_t option, std::uint32_t victoryRound,
+                                   const EventPlayer& player, bool duo) {
+  EventTargetRule rule;
+  if (id == Id::T27 && option == 0) {
+    rule.relicTrade = true;
+    return rule;
+  }
+  const auto edit = TargetFor(id, option, victoryRound);
+  if (edit == Edit::None) return rule;
+  rule.deck = EventDeckTargetMode::Required;
+  rule.minCount = 1;
+  rule.maxCount = 1;
+  const bool optional = edit == Edit::Common && (id == Id::T19 || id == Id::Z05);
+  if (optional) {
+    rule.deck = EventDeckTargetMode::Optional;
+    rule.minCount = 0;
+    rule.maxCount = 2;
+  } else if (id == Id::T22) {
+    rule.deck = EventDeckTargetMode::Optional;
+    rule.minCount = 0;
+    rule.maxCount = 1;
+  } else if (id == Id::Y05) {
+    const bool any = std::any_of(player.deck.begin(), player.deck.end(),
+        [&](const auto& entry) { return LegalTarget(edit, player, entry, duo); });
+    if (!any) {
+      rule.deck = EventDeckTargetMode::Optional;
+      rule.minCount = 0;
+      rule.maxCount = 1;
+    }
+  }
+  return rule;
+}
+
+std::vector<std::size_t> LegalEventDeckTargets(EventId id, std::size_t option,
+                                               std::uint32_t victoryRound,
+                                               const EventPlayer& player, bool duo) {
+  std::vector<std::size_t> result;
+  const auto edit = TargetFor(id, option, victoryRound);
+  if (edit == Edit::None) return result;
+  for (std::size_t i = 0; i < player.deck.size(); ++i) {
+    if (LegalTarget(edit, player, player.deck[i], duo)) result.push_back(i);
+  }
+  return result;
+}
+
 bool EventRun::ValidOption(const EventRoom& room, std::size_t option,
                            const std::vector<EventPlayer>& players) const {
   const auto id = room.id;

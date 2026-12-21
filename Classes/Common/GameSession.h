@@ -132,6 +132,9 @@ public:
 
     bool Vote(std::size_t option);
     bool SettleEvent();
+    /// 只按玩家明确选择的目标结算事件，不代选、不自动尝试。
+    bool SettleEventWithTargets(const cts::content::EventTargets& targets,
+                                const cts::content::EventRelicTargets& trade_ins = {});
     const cts::content::EventRoom* current_event() const;
     std::vector<cts::battle::DeckEntry> EventCardOffer(std::size_t group) const;
     bool ChooseEventCard(std::size_t group, std::optional<std::size_t> selected);

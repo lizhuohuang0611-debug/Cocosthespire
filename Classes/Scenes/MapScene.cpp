@@ -10,7 +10,9 @@
 #include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
 #include "Content/CardCatalog.h"
+#include "Content/CardDescriptions.h"
 #include "Content/Events/EventCatalog.h"
+#include "Content/Relics/RelicPool.h"
 #include "Scenes/Scenes.h"
 #include "UI/CardView.h"
 #include "UI/HealthBar.h"
@@ -88,6 +90,22 @@ CardViewData ToCardViewData(const CardData& card)
     data.damage = card.damage;
     data.playable = true;
     return data;
+}
+
+std::string EntryName(const cts::battle::DeckEntry& entry)
+{
+    const auto* info = cts::content::FindCardInfo(entry.definition);
+    std::string name = info == nullptr ? "未知卡牌" : std::string(info->name);
+    if (entry.upgraded)
+    {
+        name += "+";
+    }
+    return name;
+}
+
+std::string EntryDescription(const cts::battle::DeckEntry& entry)
+{
+    return cts::content::DescribeCard(entry);
 }
 
 class MapLayer : public Layer
@@ -443,8 +461,61 @@ private:
             Toast::Show(this, "这个选项当前不可选择");
             return;
         }
-        if (session.SettleEvent())
+        event_option_ = static_cast<std::size_t>(option);
+        event_targets_.clear();
+        event_relic_trade_.reset();
+        BeginEventResolution();
+    }
+
+    void BeginEventResolution()
+    {
+        auto& session = GameSession::Get();
+        const auto* event = session.current_event();
+        const auto* run = session.run();
+        if (event == nullptr || run == nullptr || run->Resources().Players().empty())
         {
+            SceneRouter::GoToMap();
+            return;
+        }
+        const auto& player = run->Resources().Players().front();
+        const bool duo = run->Resources().Players().size() == 2;
+        const auto rule = cts::content::EventTargetRuleFor(
+            event->id, event_option_, event->victoryRound, player, duo);
+        if (rule.relicTrade)
+        {
+            ShowEventRelicPicker();
+            return;
+        }
+        if (rule.deck != cts::content::EventDeckTargetMode::None)
+        {
+            ShowEventTargetPicker(0);
+            return;
+        }
+        SettleEventAndContinue();
+    }
+
+    void SettleEventAndContinue()
+    {
+        auto& session = GameSession::Get();
+        cts::content::EventTargets targets;
+        cts::content::EventRelicTargets trade_ins;
+        const auto* run = session.run();
+        if (run != nullptr && !run->Resources().Players().empty())
+        {
+            const auto player = run->Resources().Players().front().player;
+            if (!event_targets_.empty())
+            {
+                targets[player] = event_targets_;
+            }
+            if (event_relic_trade_)
+            {
+                trade_ins[player] = *event_relic_trade_;
+            }
+        }
+        if (session.SettleEventWithTargets(targets, trade_ins))
+        {
+            event_targets_.clear();
+            event_relic_trade_.reset();
             ShowNextEventCardOffer(0);
             return;
         }
@@ -452,10 +523,200 @@ private:
         // StartEvent 负责校验选项并转入战斗，不在这里自造战斗。
         if (session.BeginBattle())
         {
+            event_targets_.clear();
+            event_relic_trade_.reset();
             SceneRouter::GoToBattle();
             return;
         }
-        Toast::Show(this, "这个事件还需要选择牌或遗物，暂未结算");
+        Toast::Show(this, "这个选项还需要选择目标，或当前无法结算");
+    }
+
+    void ShowEventRelicPicker()
+    {
+        auto& session = GameSession::Get();
+        const auto* run = session.run();
+        if (run == nullptr || run->Resources().Players().empty())
+        {
+            return;
+        }
+        const auto& player = run->Resources().Players().front();
+        std::vector<cts::battle::RelicDefinitionId> relics;
+        for (const auto id : player.tradeableRelics)
+        {
+            if (cts::content::CanTradeInRelic(id))
+            {
+                relics.push_back(id);
+            }
+        }
+        if (relics.empty())
+        {
+            Toast::Show(this, "没有可以交换的遗物");
+            return;
+        }
+        const int count = static_cast<int>(relics.size());
+        const float height = 190.0f + count * 80.0f;
+        BeginModal("事件：选择要交出的遗物", height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+        float y = top - 100.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto id = relics[static_cast<std::size_t>(i)];
+            const std::string relic_name = RelicName(id);
+            AddModalOption(y, relic_name,
+                           [this, id]() {
+                               event_relic_trade_ = id;
+                               SettleEventAndContinue();
+                           },
+                           false, RelicDescription(relic_name));
+            y -= 80.0f;
+        }
+    }
+
+    void ShowEventTargetPicker(int page)
+    {
+        auto& session = GameSession::Get();
+        const auto* event = session.current_event();
+        const auto* run = session.run();
+        if (event == nullptr || run == nullptr || run->Resources().Players().empty())
+        {
+            return;
+        }
+        const auto& player = run->Resources().Players().front();
+        const bool duo = run->Resources().Players().size() == 2;
+        const auto rule = cts::content::EventTargetRuleFor(
+            event->id, event_option_, event->victoryRound, player, duo);
+        if (rule.deck == cts::content::EventDeckTargetMode::None)
+        {
+            SettleEventAndContinue();
+            return;
+        }
+        const auto legal = cts::content::LegalEventDeckTargets(
+            event->id, event_option_, event->victoryRound, player, duo);
+        event_targets_.erase(
+            std::remove_if(event_targets_.begin(), event_targets_.end(),
+                           [&legal](std::size_t index) {
+                               return std::find(legal.begin(), legal.end(), index) == legal.end();
+                           }),
+            event_targets_.end());
+        const int max_count = std::min<int>(rule.maxCount, static_cast<int>(legal.size()));
+        constexpr int kPageSize = 6;
+        const int pages =
+            std::max(1, (static_cast<int>(legal.size()) + kPageSize - 1) / kPageSize);
+        page = std::max(0, std::min(page, pages - 1));
+        const int count =
+            std::min(kPageSize, static_cast<int>(legal.size()) - page * kPageSize);
+        const float height = 640.0f;
+        const std::string range = rule.minCount == max_count
+                                      ? std::to_string(max_count) + " 张"
+                                      : std::to_string(rule.minCount) + "～" +
+                                            std::to_string(max_count) + " 张";
+        BeginModal("事件：选择 " + range + "牌", height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+        float y = top - 100.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const std::size_t index =
+                legal[static_cast<std::size_t>(page * kPageSize + i)];
+            const auto& entry = player.deck[index];
+            std::string text = EntryName(entry);
+            if (std::find(event_targets_.begin(), event_targets_.end(), index) !=
+                event_targets_.end())
+            {
+                text += "  [已选]";
+            }
+            AddModalOption(y, text,
+                           [this, index, page]() {
+                               const auto it =
+                                   std::find(event_targets_.begin(), event_targets_.end(), index);
+                               if (it != event_targets_.end())
+                               {
+                                   event_targets_.erase(it);
+                               }
+                               else
+                               {
+                                   auto& current = GameSession::Get();
+                                   const auto* ev = current.current_event();
+                                   const auto* r = current.run();
+                                   if (ev != nullptr && r != nullptr &&
+                                       !r->Resources().Players().empty())
+                                   {
+                                       const auto& p = r->Resources().Players().front();
+                                       const auto current_rule =
+                                           cts::content::EventTargetRuleFor(
+                                               ev->id, event_option_, ev->victoryRound, p,
+                                               r->Resources().Players().size() == 2);
+                                       if (static_cast<int>(event_targets_.size()) <
+                                           current_rule.maxCount)
+                                       {
+                                           event_targets_.push_back(index);
+                                       }
+                                       else
+                                       {
+                                           Toast::Show(this, "最多选择 " +
+                                                                 std::to_string(
+                                                                     current_rule.maxCount) +
+                                                                 " 张");
+                                       }
+                                   }
+                               }
+                               ShowEventTargetPicker(page);
+                           },
+                           false, EntryDescription(entry));
+            y -= 62.0f;
+        }
+        auto* count_label = theme::MakeLabel(
+            "已选 " + std::to_string(event_targets_.size()) + " / " +
+                std::to_string(max_count) + " 张",
+            14.0f, theme::kTextDim);
+        count_label->setPosition(kDesignWidth * 0.5f, y - 4.0f);
+        modal_->addChild(count_label);
+
+        if (pages > 1)
+        {
+            auto* prev = FlatButton::Create("上一页", Size(160, 42), [this, page]() {
+                ShowEventTargetPicker(page - 1);
+            });
+            prev->setPosition(kDesignWidth * 0.5f - 110.0f, 190.0f);
+            modal_->addChild(prev);
+            auto* next = FlatButton::Create("下一页", Size(160, 42), [this, page]() {
+                ShowEventTargetPicker(page + 1);
+            });
+            next->setPosition(kDesignWidth * 0.5f + 110.0f, 190.0f);
+            modal_->addChild(next);
+            auto* page_label = theme::MakeLabel(
+                std::to_string(page + 1) + " / " + std::to_string(pages), 14.0f,
+                theme::kTextDim);
+            page_label->setPosition(kDesignWidth * 0.5f, 190.0f);
+            modal_->addChild(page_label);
+        }
+
+        auto* confirm = FlatButton::Create("确认", Size(220, 48), [this]() {
+            auto& current = GameSession::Get();
+            const auto* ev = current.current_event();
+            const auto* r = current.run();
+            if (ev == nullptr || r == nullptr || r->Resources().Players().empty())
+            {
+                return;
+            }
+            const auto& p = r->Resources().Players().front();
+            const auto current_rule = cts::content::EventTargetRuleFor(
+                ev->id, event_option_, ev->victoryRound, p,
+                r->Resources().Players().size() == 2);
+            if (static_cast<int>(event_targets_.size()) < current_rule.minCount)
+            {
+                Toast::Show(this, "还需要选择 " +
+                                      std::to_string(current_rule.minCount -
+                                                     static_cast<int>(event_targets_.size())) +
+                                      " 张牌");
+                return;
+            }
+            SettleEventAndContinue();
+        });
+        confirm->SetAccent(true);
+        confirm->SetEnabled(static_cast<int>(event_targets_.size()) >= rule.minCount &&
+                            static_cast<int>(event_targets_.size()) <= max_count);
+        confirm->setPosition(kDesignWidth * 0.5f, 120.0f);
+        modal_->addChild(confirm);
     }
 
     void ShowNextEventCardOffer(int group)
@@ -998,6 +1259,9 @@ private:
     RelicBar* relic_bar_ = nullptr;
     Node* modal_ = nullptr;
     std::vector<ModalOption> modal_options_;
+    std::size_t event_option_ = 0;
+    std::vector<std::size_t> event_targets_;
+    std::optional<cts::battle::RelicDefinitionId> event_relic_trade_;
     float content_height_ = 580.0f;
     float min_scroll_ = 0.0f;
     float scroll_ = 0.0f;
