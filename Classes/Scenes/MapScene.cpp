@@ -616,11 +616,13 @@ private:
                        std::to_string(session.potion_capacity()),
                    height);
         const float top = kDesignHeight * 0.5f + height * 0.5f;
+        float y = top - 100.0f;
         if (held.empty())
         {
-            AddModalOption(top - 100.0f, "没有药水", []() {});
+            AddModalOption(y, "没有药水", []() {});
+            // 空栏提示也要占一行，否则会与下方「关闭」按钮的点击区域重叠。
+            y -= 82.0f;
         }
-        float y = top - 100.0f;
         for (int i = 0; i < count; ++i)
         {
             const auto id = held[static_cast<std::size_t>(i)];
