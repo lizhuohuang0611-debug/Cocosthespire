@@ -222,6 +222,9 @@ void CardView::BuildDescriptionText()
     description_text_->setFontFace(theme::kFontName);
     description_text_->setFontSize(13.0f);
     description_text_->setFontColor("#DEE2EE");
+    // RichText 继承 Widget，默认 ignoreContentAdaptWithSize(true)，
+    // 不关闭的话 formatText 会走不换行分支，长描述会全部挤在一行。
+    description_text_->ignoreContentAdaptWithSize(false);
     description_text_->setContentSize(Size(122.0f, 0.0f));
     description_text_->setWrapMode(ui::RichText::WrapMode::WRAP_PER_CHAR);
     description_text_->setHorizontalAlignment(ui::RichText::HorizontalAlignment::CENTER);
