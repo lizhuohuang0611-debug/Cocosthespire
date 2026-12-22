@@ -203,7 +203,7 @@ A2 先造成 8 点基础伤害，随后按此刻仍存活的矿石结算下表�
 
 ## 相对旧试玩版的验收索引
 
-[阶段策略](StageBoss.cpp)和[战斗测试](Tests/StageBossTests.cpp)使用下列新版机制，保留 [StageBoss 身份](StageBoss.h)和战后遗物归属。正式冒险与主菜单「Boss 测试」复用同一有序阵容；测试不经过正式奖励和存档。
+[阶段策略](StageBoss.cpp)和[战斗测试](Tests/StageBossTests.cpp)使用下列新版机制，保留 [StageBoss 身份](StageBoss.h)和战后遗物归属。正式冒险与主菜单「全怪物测试」的 Boss 页复用同一有序阵容；测试不经过正式奖励和存档。
 
 | Boss | 不再使用的试玩判定 | 应验证的行为 |
 |---|---|---|

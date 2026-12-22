@@ -45,6 +45,9 @@ class DamageAction final : public GameAction {
                      const ResumeInput& input) override;
 
  private:
+  friend class EnemyDefeat;
+  static StepResult ResolveHit(ActionContext& context, const DamageRequest& request);
+
   DamageRequest request_;  // 保存伤害参数，而不是整个战斗状态。
 };
 

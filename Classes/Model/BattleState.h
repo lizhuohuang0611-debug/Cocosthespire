@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Battle/Systems/BattleEventDispatcher.h"
+#include "Battle/Systems/EnemyGold.h"
 #include "Common/Ids.h"
 #include "Core/Contracts/BattleTypes.h"
 #include "Model/EnemyState.h"
@@ -46,6 +47,10 @@ namespace cts::battle
 
   // 房主独立敌人决策流，不使用任何玩家的 shuffleRandom。
   std::mt19937_64 enemyDecisionRandom{};
+  std::vector<CardDefinitionId> monsterPlayedThisRound;
+  std::optional<std::uint64_t> monsterPrivateSeed;
+  EnemyDefeatBatchState defeatBatch;
+  EnemyGold enemyGold;
   // 开局实例分配结束后设置；新实例单调递增，死亡删除也不重用编号。
   std::uint64_t nextCardInstanceId = 1;
   // 本场按需校验并登记的可信定义，不写回永久牌组或全局卡库。

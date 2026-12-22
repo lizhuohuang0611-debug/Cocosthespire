@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 #include "Battle/Systems/CardCostSystem.h"
@@ -25,21 +26,27 @@ namespace {
   说    明：已验证的战斗实例缺少定义属于内部故障；不猜测费用。
  ***************************************************************************/
 CardView ReadCard(const BattleState& state, const ContentRegistry& content,
-                  PlayerId owner, CardInstanceId id) {
-  const auto it = std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
-                               [id](const auto& c) { return c.id == id; });
-  if (it == state.cardInstances.end() || it->owner != owner) {
+                  PlayerId owner, const CardInstance* card) {
+  if (!card || card->owner != owner) {
     throw std::logic_error("Event card instance missing or wrong owner");
   }
-  const auto* definition = content.findCard(it->definition);
-  if (!definition || definition->id != it->definition ||
-      (it->upgraded && !definition->upgraded)) {
+  const auto* definition = content.findCard(card->definition);
+  if (!definition || definition->id != card->definition ||
+      (card->upgraded && !definition->upgraded)) {
     throw std::logic_error("Event card definition missing");
   }
   const auto* player = state.findPlayer(owner);
   if (!player) throw std::logic_error("Event card owner missing");
-  const auto& form = it->upgraded ? *definition->upgraded : definition->base;
-  return {id, it->definition, it->upgraded, CardCostSystem::Quote(*player, *it, form, &state)};
+  const auto& form = card->upgraded ? *definition->upgraded : definition->base;
+  return {card->id, card->definition, card->upgraded,
+          CardCostSystem::Quote(*player, *card, form, &state), card->infection};
+}
+
+CardView ReadCard(const BattleState& state, const ContentRegistry& content,
+                  PlayerId owner, CardInstanceId id) {
+  const auto it = std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
+                               [id](const auto& c) { return c.id == id; });
+  return ReadCard(state, content, owner, it == state.cardInstances.end() ? nullptr : &*it);
 }
 }  // namespace
 
@@ -93,9 +100,24 @@ void BattleEventDispatcher::RecordCardMove(const BattleState& state,
  ***************************************************************************/
 void BattleEventDispatcher::RecordChoiceRequested(const BattleState& state, ChoiceView choice) {
   if (!content_) return;
+  // The rule can offer an entire enlarged draw pile. Index only card options;
+  // iteration still follows the public, sorted candidate IDs, not the deck.
+  std::unordered_map<CardInstanceId, const CardInstance*> indexed;
+  if (choice.options.size() > CardPiles::kMaxHandSize) {
+    for (const auto& option : choice.options) {
+      if (const auto* id = std::get_if<CardInstanceId>(&option)) indexed.emplace(*id, nullptr);
+    }
+    if (!indexed.empty()) {
+      for (const auto& card : state.cardInstances) {
+        const auto it = indexed.find(card.id);
+        if (it != indexed.end()) it->second = &card;
+      }
+    }
+  }
   for (const auto& option : choice.options) {
     if (const auto* id = std::get_if<CardInstanceId>(&option)) {
-      choice.cardOptions.push_back(ReadCard(state, *content_, choice.owner, *id));
+      choice.cardOptions.push_back(indexed.empty() ? ReadCard(state, *content_, choice.owner, *id)
+          : ReadCard(state, *content_, choice.owner, indexed.at(*id)));
     }
   }
   Record(ChoiceRequestedEvent{std::move(choice)});

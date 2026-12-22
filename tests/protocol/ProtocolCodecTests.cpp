@@ -404,7 +404,7 @@ bool RunProtocolCodecTests()
     // 边界：不支持的协议版本。
     {
         std::vector<std::uint8_t> bytes = EncodeMessage(Message{PingMessage{1}});
-        bytes[4] = 1;  // 旧版客户端必须明确拒绝。
+        bytes[4] = 5;  // v5 的卡面没有感染字段，必须在帧头拒绝。
         bytes[5] = 0;
         FrameDecoder decoder;
         decoder.Append(bytes.data(), bytes.size());
@@ -655,6 +655,91 @@ bool RunProtocolCodecTests()
                                 domain,
                             "Codec: v5 target domain round-trip");
         }
+    }
+
+    // v6: hand/choice/event cards use the same layout; snapshot recovery must
+    // carry infection without reconstructing it from previous events.
+    {
+        const CardView a{CardInstanceId{1000}, CardDefinitionId{1}, false, 1, 2};
+        const CardView b{CardInstanceId{1001}, CardDefinitionId{1}, true, 0, 4};
+        BattleSnapshot snap = MakeSnapshot();
+        snap.players[0].hand = {a, b};
+        ChoiceView choice;
+        choice.owner = kHostPlayer;
+        choice.rule = {TargetDomain::OwnHand, 1, 1};
+        choice.options = {b.id};
+        choice.cardOptions = {b};
+        snap.pendingChoice = choice;
+        const auto checkCard = [](const CardView& card, const CardView& expected) {
+            return card.id == expected.id && card.definition == expected.definition &&
+                   card.upgraded == expected.upgraded && card.energyCost == expected.energyCost &&
+                   card.infection == expected.infection;
+        };
+        auto verify = [&](const Message& input, Message& output) {
+            const auto bytes = EncodeMessage(input);
+            FrameDecoder decoder;
+            decoder.Append(bytes.data(), bytes.size());
+            FrameHeader header;
+            std::vector<std::uint8_t> payload;
+            return decoder.Next(&header, &payload) == FrameStatus::Ok && header.version == 6 &&
+                   DecodeMessage(header.type, payload.data(), payload.size(), output) == DecodeStatus::Ok &&
+                   EncodeMessage(output) == bytes;
+        };
+        Message output;
+        bool ok = verify(Message{SnapshotResponseMessage{snap}}, output);
+        if (ok)
+        {
+            const auto& recovered = std::get<SnapshotResponseMessage>(output).snapshot;
+            ok = recovered.players.size() == snap.players.size() &&
+                 recovered.players[0].hand.size() == 2 &&
+                 checkCard(recovered.players[0].hand[0], a) &&
+                 checkCard(recovered.players[0].hand[1], b) && recovered.pendingChoice &&
+                 recovered.pendingChoice->cardOptions.size() == 1 &&
+                 checkCard(recovered.pendingChoice->cardOptions[0], b);
+        }
+        passed &= Check(ok, "Codec: v6 snapshot recovers exact infected hand and choice cards");
+
+        BattleFrame frame{snap, {{snap.stamp.battle, snap.stamp.version, snap.lastEvent,
+                                  ChoiceRequestedEvent{choice}}}};
+        ok = verify(Message{BattleFrameMessage{frame}}, output);
+        if (ok)
+        {
+            const auto& restored = std::get<BattleFrameMessage>(output).frame;
+            const auto* event = std::get_if<ChoiceRequestedEvent>(&restored.events[0].data);
+            ok = event && event->choice.cardOptions.size() == 1 &&
+                 checkCard(event->choice.cardOptions[0], b);
+        }
+        passed &= Check(ok, "Codec: v6 choice event preserves infection");
+
+        snap.players[0].hand[0].infection = -1;
+        const auto badPayload = EncodePayload(Message{SnapshotResponseMessage{snap}}, nullptr);
+        passed &= Check(DecodeMessage(static_cast<std::uint16_t>(MessageType::SnapshotResponse),
+                badPayload.data(), badPayload.size(), output) == DecodeStatus::InvalidPayload,
+                "Codec: v6 negative infection rejected");
+    }
+
+    // E05 can grow an entire search candidate list. Both the current choice
+    // and its request event fit the packet limit without truncation.
+    {
+        constexpr std::uint32_t candidates = 16384;
+        auto snap = MakeSnapshot();
+        snap.players[0].hand.clear();
+        snap.players[0].piles = {candidates, 0, 0};
+        ChoiceView choice;
+        choice.owner = kHostPlayer;
+        choice.rule = {TargetDomain::OwnDraw, 1, 1};
+        choice.options.reserve(candidates);
+        choice.cardOptions.reserve(candidates);
+        for (std::uint32_t i = 1; i <= candidates; ++i)
+        {
+            choice.options.emplace_back(CardInstanceId{i});
+            choice.cardOptions.push_back({CardInstanceId{i}, CardDefinitionId{1}, false, 1, 0});
+        }
+        snap.pendingChoice = choice;
+        const BattleFrame frame{snap, {{snap.stamp.battle, snap.stamp.version, snap.lastEvent,
+                                       ChoiceRequestedEvent{choice}}}};
+        passed &= RoundTrips(Message{BattleFrameMessage{frame}}, "Codec: E05 large choice frame retains every candidate");
+        passed &= RoundTrips(Message{SnapshotResponseMessage{snap}}, "Codec: E05 large choice resumes from snapshot");
     }
 
     return passed;

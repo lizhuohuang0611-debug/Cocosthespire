@@ -80,6 +80,7 @@ struct CardView {
     CardDefinitionId definition;
     bool upgraded;
     std::int32_t energyCost;
+    std::int32_t infection = 0;
 };
 
 /***************************************************************************
@@ -123,6 +124,19 @@ enum class BossMechanic {
     None, Taotie, Hematite, Obsidian, Medusa, Giant, Mirror, Minotaur,
     Angel, CherubA, CherubB, Dragon
 };
+// 可信内容选择核心支持的普通怪规则；不由客户端或 moveId 分配规则。
+enum class MonsterMechanic {
+    None, Overload, Probe, Burn, Supply, Demolition, Barrel, Hearing, FeignDeath, Reflection,
+    Imitate, Sleep, Bell, Steal, ProtectThief, ShieldBash, Drain, Swordsman, Mirror,
+    Pendulum, Shatter, Infection, Enrage, Pride, Escort, Fury, Judgment, Train,
+    LifeLink, Champion, Imbalance, Discipline
+};
+enum class EnemySupport { None, First, Second, AllOthers };
+struct EnemyAid {
+    EnemySupport target = EnemySupport::None;
+    int block = 0;
+    int strength = 0;
+};
 struct EnemyDefinition {
     EnemyDefinitionId id;
     std::int32_t maxHp;
@@ -131,6 +145,8 @@ struct EnemyDefinition {
     BossMechanic mechanic = BossMechanic::None;
     int openingBlock = 0;
     int openingArtifact = 0;
+    std::vector<ApplyStatusSpec> openingStatuses{};
+    MonsterMechanic monster = MonsterMechanic::None;
 };
 
 /***************************************************************************
@@ -150,6 +166,7 @@ struct EnemyPlan {
     EnemyTargetPolicy targetPolicy;
     std::vector<EntityId> preferredTargets;
     std::vector<EffectSpec> effects;
+    EnemyAid aid{};
 };
 
 /***************************************************************************
@@ -194,6 +211,22 @@ enum class DecisionReason { RoundPlanning, BoardChanged, BeforeAction };
   功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
   说    明：仅当本地尚未定义该类型时补齐。
  ***************************************************************************/
+struct MonsterFacts {
+    std::optional<bool> previousHit;
+    std::optional<std::uint32_t> leaderMove;
+    std::optional<bool> awakened;
+    std::vector<CardDefinitionId> played;
+    int reflectedLoss = 0;
+    bool crossedThreshold = false;
+    bool enraged = false;
+    bool skipped = false;
+    std::uint32_t firstRound = 1;
+    std::optional<int> shieldBeforeClear;
+    bool leaderDead = false;
+    bool leaderLastAttackReady = false;
+    std::uint32_t leaderLastAttack = 0;
+    bool leaderSwordCopied = false;
+};
 struct EnemyDecisionView {
     std::uint32_t round;
     EntityId actor;
@@ -211,6 +244,7 @@ struct EnemyDecisionView {
     int crowns = 0;
     bool hematiteAlive = false;
     bool obsidianAlive = false;
+    std::optional<MonsterFacts> monsterFacts;
 };
 
 /***************************************************************************

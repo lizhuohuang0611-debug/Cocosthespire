@@ -80,6 +80,8 @@ bool Initialize(BattleState& state, const TurnConfig& config) {
     });
     if (binding == config.enemies.end()) return false;
     enemy.mechanic = binding->mechanic;
+    enemy.monster = binding->monster;
+    enemy.monsterPolicy = enemy.monster != MonsterMechanic::None ? binding->policy : nullptr;
     enemy.bossPolicy = binding->mechanic != BossMechanic::None ? binding->policy : nullptr;
     enemy.bossParent = binding->bossParent;
     if (binding->secondPhaseHp) enemy.secondPhaseHp = binding->secondPhaseHp;
@@ -92,6 +94,9 @@ bool Initialize(BattleState& state, const TurnConfig& config) {
     if (binding->openingBlock > 0) enemy.block = binding->openingBlock;
     if (binding->openingArtifact > 0 && !AddSelfStatus(state, enemy, kArtifactStatus, binding->openingArtifact))
       return false;
+    for (const auto& status : binding->openingStatuses) {
+      if (!AddSelfStatus(state, enemy, status.status, status.stacks)) return false;
+    }
     if (enemy.mechanic == BossMechanic::Giant && !AddSelfStatus(state, enemy, kBarricadeStatus, 1)) return false;
     if (enemy.mechanic == BossMechanic::Angel && !AddSelfStatus(state, enemy, kCrownStatus, 3)) return false;
   }

@@ -204,7 +204,7 @@ std::size_t CountReceipt(const std::vector<battle::BattleUpdate>& updates,
 
 /***************************************************************************
   函数名称：EncodedFrame / EncodedSnapshot / EncodedReceipt
-  功    能：用生产 v5 编码核对双端帧、快照以及同席位的重发回执。
+  功    能：用生产 v6 编码核对双端帧、快照以及同席位的重发回执。
   说    明：比较完整公开字段，不替代规则断言。
  **************************************************************************/
 std::vector<std::uint8_t> EncodedFrame(const battle::BattleFrame& frame) {
@@ -835,7 +835,7 @@ class OnlinePair {
     说    明：房间 Ready 与战斗 Ready 是两种状态。
    ***************************************************************************/
   battle::BattleSnapshot Start(battle::EnemyDefinitionId enemy) {
-    Require(protocol::kProtocolVersion == 5, "Review integration coverage for new wire version");
+    Require(protocol::kProtocolVersion == 6, "Review integration coverage for new wire version");
     Pump([&] { return host_->GuestJoined() && guest_->JoinAccepted(); });
     Require(guest_->SendReady(true) && host_client_->SetLocalReady(true), "Lobby ready failed");
     Pump([&] {
@@ -1194,7 +1194,7 @@ void CheckOnlineStarters() {
               guest.combatant.hp == 75 && guest.hand.size() == 6 && guest.hand.front().id == top &&
               pair.CountHostEvents<battle::CardDrawnEvent>() == 11,
           "Wrong draw order, repeated Snake Ring or missing Mind's Eye draw");
-  std::cout << "[PASS] TCP v5: official Silent/Ronin choices, rejects, replay, resume and next draw\n";
+  std::cout << "[PASS] TCP v6: official Silent/Ronin choices, rejects, replay, resume and next draw\n";
 }
 
 /***************************************************************************
@@ -1228,10 +1228,10 @@ void CheckOnlineHistory() {
               FindPlayer(after, kGuest).energy == 1 && FindPlayer(after, kGuest).piles.discard == 1 &&
               pair.CountHostEvents<battle::DamageAppliedEvent>() == 1,
           "Guest draw history, cost or duplicate command handling incorrect");
-  std::cout << "[PASS] TCP v5: per-seat draw, HP loss and exhaust histories, guest replay\n";
+  std::cout << "[PASS] TCP v6: per-seat draw, HP loss and exhaust histories, guest replay\n";
 }
 
-// 用正式卡牌验证 v5 双端的动态报价、禁打、重放和自动子牌选择；不预设手牌顺序。
+// 用正式卡牌验证 v6 双端的动态报价、禁打、重放和自动子牌选择；不预设手牌顺序。
 void CheckOnlineCardChains() {
   using State = battle::CommandState;
   constexpr auto power = content::CardId(content::CardPool::Ironclad, 230);
@@ -1286,7 +1286,7 @@ void CheckOnlineCardChains() {
               actor.piles.discard == 2 && actor.piles.exhaust == 2 && actor.hand.size() == 1 &&
               end.enemies.front().combatant.hp == hp - 46 && FindPlayer(end, kGuest).hand.size() == 1,
           "Autoplay did not resume from the newly selected top card or leaked guest strength");
-  std::cout << "[PASS] TCP v5: unplayable, power, X replay, nested autoplay choice and retransmission\n";
+  std::cout << "[PASS] TCP v6: unplayable, power, X replay, nested autoplay choice and retransmission\n";
 }
 
 // 样本里含同定义的不同实例。双方同步同一组候选，访客不能代选，房主重发不再抽样。
@@ -1331,7 +1331,7 @@ void CheckOnlineDrawSample() {
               pair.CountHostEvents<battle::CardMovedEvent>() == 2 && !pair.CountHostEvents<battle::CardDrawnEvent>() &&
               !pair.CountHostEvents<battle::DamageAppliedEvent>(), "TCP Seek resumed with the wrong moves or duplicated effects");
   pair.ReplayHost(resolved);
-  std::cout << "[PASS] TCP v5: real draw sample, ownership, choice validation and cached retransmission\n";
+  std::cout << "[PASS] TCP v6: real draw sample, ownership, choice validation and cached retransmission\n";
 }
 
 /***************************************************************************
@@ -1411,7 +1411,91 @@ void CheckOnlineDragon() {
               pair.CountHostEvents<battle::EnemyDiedEvent>() == 1 &&
               pair.CountHostEvents<battle::BattleEndedEvent>() == 1,
           "Second dragon life must finish exactly once");
-  std::cout << "[PASS] TCP v5: official duo dragon 500 + 500, same entity, replay and victory\n";
+  std::cout << "[PASS] TCP v6: official duo dragon 500 + 500, same entity, replay and victory\n";
+}
+
+void CheckOnlineMonsterCards() {
+  auto host = std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kIroncladCharacter));
+  auto guest = std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kIroncladCharacter));
+  host.hp = host.maxHp = guest.hp = guest.maxHp = 1000;
+  host.permanentDeck.assign(3, {kDefend, false});
+  guest.permanentDeck.assign(1, {kDefend, false});
+  const auto* doctor = content::FindMonster(223);
+  const auto* knight = content::FindMonster(222);
+  Require(doctor && knight, "Missing official E05/E06 content");
+  {
+    OnlinePair pair(content::BattleContent(), {host, guest});
+    const auto initial = pair.Start(doctor->duo.id);
+    const auto player = FindPlayer(initial, kHost);
+    const auto partner = FindPlayer(initial, kGuest);
+    Require(player.hand.size() == 3 && partner.hand.size() == 1 && partner.hand.front().infection == 1 &&
+                std::count_if(player.hand.begin(), player.hand.end(), [](const auto& card) {
+                  return card.infection == 1;
+                }) == 2,
+            "Official Plague Doctor must infect each seat independently in the first TCP frame");
+    const auto picked = std::find_if(player.hand.begin(), player.hand.end(), [](const auto& card) {
+      return card.infection != 0;
+    });
+    const auto position = static_cast<std::size_t>(picked - player.hand.begin());
+    const auto played = pair.Send(kHost, battle::PlayCardCommand{picked->id, {}});
+    const auto after = FindPlayer(played, kHost);
+    Require(after.combatant.hp == player.combatant.hp - 1 && after.hand.size() == 2,
+            "Infection must apply a single HP loss before the infected Defend settles");
+    for (std::size_t i = 0, j = 0; i < player.hand.size(); ++i) {
+      if (i == position) continue;
+      const bool neighbor = i + 1 == position || i == position + 1;
+      Require(after.hand[j].id == player.hand[i].id &&
+                  after.hand[j].infection == player.hand[i].infection + (neighbor ? 1 : 0),
+              "TCP snapshots must publish the captured original neighbors with updated infection");
+      ++j;
+    }
+    Require(FindPlayer(played, kGuest).hand[0].infection == 1 &&
+                std::any_of(pair.Events().begin(), pair.Events().end(), [](const auto& event) {
+                  const auto* hit = std::get_if<battle::DamageAppliedEvent>(&event.data);
+                  return hit && hit->kind == battle::DamageKind::HpLoss && hit->hpLost == 1 && hit->blockAbsorbed == 0;
+                }), "TCP frame must carry HpLoss and leave the other seat alone");
+  }
+  {
+    host.permanentDeck.assign(5, {kDefend, false});
+    guest.permanentDeck.assign(5, {kDefend, false});
+    OnlinePair pair(content::BattleContent(), {host, guest});
+    auto frame = pair.Start(knight->duo.id);
+    const auto assertDeck = [](const auto& snap, std::uint32_t total, int stacks) {
+      for (const auto& player : snap.players) {
+        Require(player.hand.size() == 5 && player.hand.size() + player.piles.draw == total &&
+                    player.piles.discard == 0 && player.piles.exhaust == 0,
+                "TCP snapshot must count the complete shuffled-and-copied deck of each seat");
+      }
+      const auto& statuses = snap.enemies.front().combatant.statuses;
+      for (const auto type : {battle::kShatterStatus, battle::kStrengthStatus}) {
+        const auto found = std::find_if(statuses.begin(), statuses.end(), [type](const auto& item) {
+          return item.type == type;
+        });
+        const int expected = type == battle::kShatterStatus ? stacks : 2 * stacks;
+        Require(expected == 0 ? found == statuses.end() :
+                    found != statuses.end() && found->stacks == expected && !found->remainingTurns,
+                "TCP snapshot must expose persistent shared Shatter and Strength");
+      }
+    };
+    assertDeck(frame, 5, 0);
+    const auto endRound = [&] {
+      pair.Send(kHost, battle::EndTurnCommand{});
+      return pair.Send(kGuest, battle::EndTurnCommand{});
+    };
+    frame = endRound();
+    assertDeck(frame, 10, 2);
+    Require(pair.CountHostEvents<battle::PileReshuffledEvent>() == 2, "One real shuffle per seat");
+    frame = endRound();
+    // The previously discarded hands remain in the discard pile; drawing the
+    // remaining five cards does not yet trigger another shuffle.
+    Require(frame.players[0].piles.discard == 5 && frame.players[0].piles.draw == 0 &&
+                pair.CountHostEvents<battle::PileReshuffledEvent>() == 0,
+            "No Shatter until there is a real shuffle");
+    frame = endRound();
+    assertDeck(frame, 20, 4);
+    Require(pair.CountHostEvents<battle::PileReshuffledEvent>() == 2, "Second real shuffle doubles again");
+  }
+  std::cout << "[PASS] TCP v6: official E05/E06 pile growth, shared status and per-seat infection\n";
 }
 
 }  // namespace
@@ -1443,5 +1527,7 @@ int main() {
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP draw sample: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineDragon(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP dragon: " << e.what() << '\n'; ok = false; }
+  try { CheckOnlineMonsterCards(); }
+  catch (const std::exception& e) { std::cerr << "[FAIL] TCP monster cards: " << e.what() << '\n'; ok = false; }
   return ok ? 0 : 1;
 }

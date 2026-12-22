@@ -64,6 +64,11 @@ enum class StatusType
     kRage,
     kStaggered,
     kSleeping,
+    kDormant,
+    kMetallicize,
+    kShatter,
+    kFeigning,
+    kEscaped,
     kUnknown
 };
 enum class TurnPhase
@@ -154,6 +159,12 @@ struct CardViewData
     bool x_cost = false;
     bool unplayable = false;
     std::string blocked_reason;
+    std::int32_t infection = 0;
+
+    std::string InfectionLabel() const
+    {
+        return infection > 0 ? "感染×" + std::to_string(infection) : "";
+    }
 
     std::string CostLabel() const
     {
@@ -163,7 +174,9 @@ struct CardViewData
 
     std::string ListLabel() const
     {
-        return name + (upgraded ? "+" : "") + "  ·  " + CostLabel() + (unplayable ? "" : "费");
+        const auto infection_label = InfectionLabel();
+        return name + (upgraded ? "+" : "") + "  ·  " + CostLabel() + (unplayable ? "" : "费") +
+               (infection_label.empty() ? "" : "  ·  " + infection_label);
     }
 };
 
@@ -258,6 +271,16 @@ inline const char* ToDisplayName(StatusType type)
             return "僵直";
         case StatusType::kSleeping:
             return "打盹";
+        case StatusType::kDormant:
+            return "沉睡";
+        case StatusType::kMetallicize:
+            return "金属化";
+        case StatusType::kShatter:
+            return "破碎";
+        case StatusType::kFeigning:
+            return "假死";
+        case StatusType::kEscaped:
+            return "逃离";
         case StatusType::kUnknown:
             break;
     }

@@ -7,11 +7,13 @@
 #include "Battle/Actions/GroupEffectAction.h"
 #include <algorithm>
 #include <memory>
+#include <utility>
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/GainBlockAction.h"
 #include "Battle/Actions/ResourceActions.h"
 #include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/EnemyDefeat.h"
 #include "Model/BattleState.h"
 namespace cts::battle {
 /***************************************************************************
@@ -65,10 +67,17 @@ StepResult GroupEffectAction::advance(ActionContext& context, const ResumeInput&
       break;
     default: return ActionFault{ActionFaultCode::InvalidEffect};
   }
+  if (const auto* damage = std::get_if<DealDamageSpec>(&spec_.effect)) {
+    std::vector<std::unique_ptr<GameAction>> hits;
+    hits.reserve(chosen.size());
+    for (const auto target : chosen) {
+      hits.push_back(std::make_unique<StatusDamageAction>(actor_, target, damage->amount));
+    }
+    EnemyDefeat::ScheduleBatch(context, std::move(hits));
+    return StepCompleted{};
+  }
   for (const auto target : chosen) {
-    if (const auto* damage = std::get_if<DealDamageSpec>(&spec_.effect)) {
-      context.scheduleFollowUp(std::make_unique<StatusDamageAction>(actor_, target, damage->amount));
-    } else if (const auto* status = std::get_if<ApplyStatusSpec>(&spec_.effect)) {
+    if (const auto* status = std::get_if<ApplyStatusSpec>(&spec_.effect)) {
       context.scheduleFollowUp(std::make_unique<ApplyStatusAction>(actor_, target, status->status, status->stacks));
     } else if (const auto* block = std::get_if<GainBlockSpec>(&spec_.effect)) {
       // 队友获得的是直接格挡，不读取受益者敏捷来修正施放者卡牌。

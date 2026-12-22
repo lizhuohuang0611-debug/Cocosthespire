@@ -21,7 +21,6 @@
 namespace cts::battle {
 namespace {
 constexpr std::size_t kMaxBatch = 128;
-constexpr std::size_t kMaxInstances = 16384;
 
 /***************************************************************************
   函数名称：ValidDestination / Definition / Form
@@ -105,7 +104,7 @@ bool ReadCards(const BattleState& state, const ContentRegistry& registry,
     const auto& form = Form(*def, card->upgraded);
     // 实抽费用求和只计固定费用；选择卡面则与普通报价一致。
     const int cost = drawn && form.xCost ? 0 : CardCostSystem::Quote(player, *card, form, &state);
-    output.push_back({id, card->definition, card->upgraded, cost});
+    output.push_back({id, card->definition, card->upgraded, cost, card->infection});
   }
   return true;
 }
@@ -119,7 +118,7 @@ bool ReadCards(const BattleState& state, const ContentRegistry& registry,
  ***************************************************************************/
 bool AddInstance(BattleState& state, PlayerState& player,
                  const CardGenerationEntry& entry, CardZone zone, bool randomPosition = false) {
-  if (state.cardInstances.size() >= kMaxInstances ||
+  if (state.cardInstances.size() >= CardMutationSystem::kMaxInstances ||
       state.nextCardInstanceId == 0 ||
       state.nextCardInstanceId == std::numeric_limits<std::uint64_t>::max() ||
       player.piles.hand.size() > CardPiles::kMaxHandSize) return false;
@@ -387,9 +386,11 @@ bool CardMutationSystem::Transform(BattleState& state,
   if (!card_detail::FreezeHistory(staged, *target, registry)) return false;
   for (auto& card : staged.cardInstances) {
     if (std::find(ids.begin(), ids.end(), card.id) != ids.end()) {
-      // 同 ID、同归属、原牌区；只使用替换形态，不继承任何旧实例修饰。
+      // 感染随原手牌实例保留；替换形态不继承原定义的其他实例修饰。
+      const auto infection = card.infection;
       card = CardInstance{card.id, spec.replacement.definition, card.owner,
                           spec.replacement.upgraded};
+      card.infection = infection;
     }
   }
   Commit(state, staged);
@@ -433,7 +434,11 @@ bool CardMutationSystem::ReplaceInPiles(BattleState& state, const ContentRegistr
   cards.erase(std::remove_if(cards.begin(), cards.end(), [&](const auto& card) { return removed.count(card.id) > 0; }),
               cards.end());
   for (auto& card : cards) {
-    if (matches.count(card.id)) card = CardInstance{card.id, to, owner, false};
+    if (matches.count(card.id)) {
+      const auto infection = card.infection;
+      card = CardInstance{card.id, to, owner, false};
+      card.infection = infection;
+    }
   }
   Commit(state, staged);
   return true;

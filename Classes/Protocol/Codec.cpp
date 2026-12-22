@@ -162,6 +162,7 @@ void Write(BinaryWriter& writer, const CardView& value)
     WriteId(writer, value.definition);
     writer.Bool(value.upgraded);
     writer.I32(value.energyCost);
+    writer.I32(value.infection);
 }
 
 CardView ReadCardView(BinaryReader& reader)
@@ -171,6 +172,8 @@ CardView ReadCardView(BinaryReader& reader)
     value.definition = ReadId<CardDefinitionId>(reader);
     value.upgraded = reader.Bool();
     value.energyCost = reader.I32();
+    value.infection = reader.I32();
+    if (value.infection < 0) reader.Fail();
     return value;
 }
 

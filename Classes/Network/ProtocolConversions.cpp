@@ -416,6 +416,7 @@ protocol::CardView ToProtocol(const cts::battle::CardView& value)
     result.definition = ToProtocol(value.definition);
     result.upgraded = value.upgraded;
     result.energyCost = value.energyCost;
+    result.infection = value.infection;
     return result;
 }
 
@@ -426,6 +427,7 @@ cts::battle::CardView ToBattle(const protocol::CardView& value)
     result.definition = ToBattle(value.definition);
     result.upgraded = value.upgraded;
     result.energyCost = value.energyCost;
+    result.infection = value.infection;
     return result;
 }
 

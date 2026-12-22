@@ -104,6 +104,10 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/ContentAssembly.cpp
     ../Battle/Systems/EnemyPlanning.h
     ../Battle/Systems/EnemyPlanning.cpp
+    ../Battle/Systems/EnemyReactions.cpp
+    ../Battle/Systems/EnemyDefeat.cpp
+    ../Battle/Systems/EnemyGold.cpp
+    ../Battle/Systems/EnemyCards.cpp
     ../Battle/Systems/BossMechanics.h
     ../Battle/Systems/BossMechanics.cpp
 )

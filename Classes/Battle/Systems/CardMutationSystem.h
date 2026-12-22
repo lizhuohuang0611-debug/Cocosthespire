@@ -7,6 +7,7 @@
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CARD_MUTATION_SYSTEM_H_
 #define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CARD_MUTATION_SYSTEM_H_
 
+#include <cstddef>
 #include <vector>
 
 #include "Core/Contracts/ContentProvider.h"
@@ -32,6 +33,9 @@ const CardDefinition* FindBattleCard(const BattleState& state,
  ***************************************************************************/
 class CardMutationSystem {
  public:
+  // 造牌与整组复制共用战斗容量；超限拒绝整批，不截断。
+  static constexpr std::size_t kMaxInstances = 16384;
+
   /***************************************************************************
     函数名称：Generate / Copy / Transform
     功    能：按可信规格修改指定存活玩家的本场实例。

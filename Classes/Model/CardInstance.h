@@ -48,6 +48,7 @@ struct CardInstance {
   std::vector<CardCostChange> costChanges{};  // 按生效顺序重算。
   bool sly = false, slyTurn = false;
   int attackGrowth = 0;  // 同名牌不共享，洗回牌堆不重置。
+  std::int32_t infection = 0;  // 只存在于手牌；离手时清零。
 };
 
 }  // namespace cts::battle
