@@ -41,6 +41,8 @@ class AdventureRun {
   // 战斗中返回入场检查点；战后选牌尚未完成时不允许以旧战斗回滚永久收益。
   std::optional<AdventureCheckpoint> Checkpoint() const;
   bool Won() const { return won_; }
+  /// 当前房间是否停在“尚未完成”的战斗房间，需要读档后重新进入。
+  bool CurrentRoomNeedsResume() const;
   AdventureRun(const AdventureRun&) = delete;
   AdventureRun& operator=(const AdventureRun&) = delete;
 

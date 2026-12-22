@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "Audio/MusicManager.h"
+#include "Common/AdventureSave.h"
 #include "Common/BattleFacadeAdapter.h"
 #include "Common/Constants.h"
 #include "Common/GameSession.h"
@@ -538,8 +539,10 @@ void BattleScene::BuildPauseOverlay()
     veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.6f));
     pause_overlay_->addChild(veil);
 
-    const Rect panel_rect(kDesignWidth * 0.5f - 220.0f, kDesignHeight * 0.5f - 130.0f, 440.0f,
-                          260.0f);
+    const bool can_save = !online_ && !boss_test_session_;
+    const float panel_height = can_save ? 340.0f : 260.0f;
+    const Rect panel_rect(kDesignWidth * 0.5f - 220.0f,
+                          kDesignHeight * 0.5f - panel_height * 0.5f, 440.0f, panel_height);
     auto* panel = DrawNode::create();
     theme::DrawPanel(panel, panel_rect, 12.0f, theme::ToColor4F(Color3B(26, 29, 40)),
                      theme::ToColor4F(theme::kGold, 0.5f));
@@ -549,9 +552,11 @@ void BattleScene::BuildPauseOverlay()
     title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 52.0f);
     pause_overlay_->addChild(title);
 
+    const float resume_y = can_save ? panel_rect.getMidY() + 46.0f
+                                    : panel_rect.getMidY() - 6.0f;
     auto* resume = FlatButton::Create("继续战斗", Size(260, 54), [this]() { TogglePause(); });
     resume->SetAccent(true);
-    resume->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 6.0f);
+    resume->setPosition(panel_rect.getMidX(), resume_y);
     pause_overlay_->addChild(resume);
 
     auto* swallow = EventListenerTouchOneByOne::create();
@@ -559,8 +564,23 @@ void BattleScene::BuildPauseOverlay()
     swallow->onTouchBegan = [this](Touch*, Event*) { return paused_; };
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
 
-    auto* abandon = FlatButton::Create(boss_test_session_ ? "退出测试" : "放弃本局",
-                                      Size(260, 54), [this]() {
+    if (can_save)
+    {
+        auto* save_quit = FlatButton::Create("保存并退出", Size(260, 54), [this]() {
+            if (local_session_ == nullptr || !local_session_->SaveRoomEntry(SaveFilePath()))
+            {
+                Toast::Show(this, "保存失败，无法退出");
+                return;
+            }
+            SceneRouter::GoToMainMenu();
+        });
+        save_quit->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 18.0f);
+        pause_overlay_->addChild(save_quit);
+    }
+
+    auto* abandon = FlatButton::Create(
+        boss_test_session_ ? "退出测试" : (online_ ? "退出联机" : "放弃本局游戏"),
+        Size(260, 54), [this]() {
         if (boss_test_session_)
         {
             LeaveBossTest(BossTestResult::Abandoned);
@@ -571,9 +591,17 @@ void BattleScene::BuildPauseOverlay()
             LeaveOnlineToMainMenu();
             return;
         }
+        if (!DeleteSaveFile())
+        {
+            Toast::Show(this, "删除存档失败");
+            return;
+        }
+        GameSession::Get().ClearRoomEntry();
         SceneRouter::GoToMainMenu();
     });
-    abandon->setPosition(panel_rect.getMidX(), panel_rect.origin.y + 52.0f);
+    const float abandon_y = can_save ? panel_rect.getMidY() - 82.0f
+                                     : panel_rect.origin.y + 52.0f;
+    abandon->setPosition(panel_rect.getMidX(), abandon_y);
     pause_overlay_->addChild(abandon);
 
     CreateMusicToggleButton(
@@ -1654,11 +1682,19 @@ void BattleScene::CheckBattleEnd()
         return;
     }
 
+    const bool final_victory = victory && session.IsFinalMap() &&
+                               (room_type == NodeType::kDragon || room_type == NodeType::kBoss);
+    if (!victory || final_victory)
+    {
+        // 本局结束（失败或最终胜利）后不再保留可继续的存档。
+        DeleteSaveFile();
+        session.ClearRoomEntry();
+    }
+
     if (victory)
     {
         ShowBanner("胜利", theme::kGold);
-        if (session.IsFinalMap() &&
-            (room_type == NodeType::kDragon || room_type == NodeType::kBoss))
+        if (final_victory)
         {
             scheduleOnce([](float) { SceneRouter::GoToResult(true); }, 1.4f, "battle_end");
         }

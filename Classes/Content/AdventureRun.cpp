@@ -61,6 +61,23 @@ bool AdventureRun::DebugAddGold(int amount) {
   return true;
 }
 
+bool AdventureRun::CurrentRoomNeedsResume() const {
+  if (mode_ == AdventureMode::BattleTest || won_ || !resources_.Ready()) return false;
+  const auto node = rooms_.Rooms().Current();
+  if (!node) return false;
+  const auto room = rooms_.Rooms().Visited(*node);
+  if (!room) return false;
+  switch (room->type) {
+    case RoomType::Monster:
+    case RoomType::Elite:
+    case RoomType::Boss:
+    case RoomType::Dragon:
+      return !battleCleared_;
+    default:
+      return false;
+  }
+}
+
 bool AdventureRun::CanLeave() const {
   if (session_ || won_ || !resources_.Ready() || RequiresBossChoice()) return false;
   const auto node = rooms_.Rooms().Current();
