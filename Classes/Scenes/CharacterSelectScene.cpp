@@ -230,6 +230,7 @@ public:
             FlatButton::Create("← 返回", Size(120, 44), []() { SceneRouter::GoToMainMenu(); });
         back->setPosition(90.0f, 660.0f);
         addChild(back);
+        CreateMusicToggleButton(this, Vec2(kDesignWidth - 132.0f, 660.0f));
 
         const auto& heroes = cts::content::Characters();
         for (size_t i = 0; i < heroes.size(); ++i)

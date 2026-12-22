@@ -575,6 +575,11 @@ void BattleScene::BuildPauseOverlay()
     });
     abandon->setPosition(panel_rect.getMidX(), panel_rect.origin.y + 52.0f);
     pause_overlay_->addChild(abandon);
+
+    CreateMusicToggleButton(
+        pause_overlay_,
+        Vec2(panel_rect.getMaxX() - 75.0f, panel_rect.getMaxY() - 28.0f),
+        Size(130.0f, 38.0f));
 }
 
 void BattleScene::RefreshBars()

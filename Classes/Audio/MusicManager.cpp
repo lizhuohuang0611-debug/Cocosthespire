@@ -86,25 +86,55 @@ void MusicManager::PlayBattle(bool boss, int stage)
 
 void MusicManager::Stop()
 {
-    if (current_id_ != -1)
+    if (current_id_ == -1)
     {
         if (previous_id_ != -1)
         {
             AudioEngine::stop(previous_id_);
             previous_id_ = -1;
         }
-        previous_id_ = current_id_;
-        previous_volume_ = current_volume_;
-        previous_start_volume_ = current_volume_;
-        current_id_ = -1;
-        current_path_.clear();
-        current_volume_ = 0.0f;
+        return;
+    }
+    if (previous_id_ != -1)
+    {
+        AudioEngine::stop(previous_id_);
+        previous_id_ = -1;
+    }
+    previous_id_ = current_id_;
+    previous_volume_ = current_volume_;
+    previous_start_volume_ = current_volume_;
+    current_id_ = -1;
+    current_path_.clear();
+    current_volume_ = 0.0f;
+}
+
+void MusicManager::SetEnabled(bool enabled)
+{
+    if (enabled_ == enabled)
+    {
+        return;
+    }
+    enabled_ = enabled;
+    if (!enabled_)
+    {
+        Stop();
+        return;
+    }
+    if (!desired_path_.empty())
+    {
+        PlayTrack(desired_path_);
     }
 }
 
 void MusicManager::PlayTrack(const std::string& path)
 {
-    if (path.empty() || path == current_path_)
+    if (path.empty())
+    {
+        return;
+    }
+    // 关闭音乐时仍记录场景要求的曲目，重新开启后直接从当前场景的音乐开始。
+    desired_path_ = path;
+    if (!enabled_ || path == current_path_)
     {
         return;
     }

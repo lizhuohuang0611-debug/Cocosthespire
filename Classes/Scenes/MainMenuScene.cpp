@@ -50,6 +50,8 @@ public:
                              theme::ToColor4F(theme::kGold, 0.35f));
         addChild(divider);
 
+        CreateMusicToggleButton(this, Vec2(kDesignWidth - 132.0f, 660.0f));
+
         const bool has_save = HasSaveFile();
         float button_y = 438.0f;
         if (has_save)

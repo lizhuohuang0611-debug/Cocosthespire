@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
 USING_NS_CC;
@@ -397,6 +398,32 @@ void FlatButton::onExit()
         mouse_listener_ = nullptr;
     }
     Node::onExit();
+}
+
+FlatButton* CreateMusicToggleButton(Node* parent, const Vec2& position, const Size& size)
+{
+    auto* button = FlatButton::Create("", size, nullptr);
+    if (button == nullptr)
+    {
+        return nullptr;
+    }
+    auto refresh = [button]() {
+        const bool enabled = MusicManager::Get().IsEnabled();
+        button->SetText(enabled ? "音乐：开" : "音乐：关");
+        button->SetAccent(enabled);
+    };
+    button->SetOnClick([button, refresh]() {
+        MusicManager::Get().SetEnabled(!MusicManager::Get().IsEnabled());
+        refresh();
+    });
+    button->SetFontSize(18.0f);
+    refresh();
+    button->setPosition(position);
+    if (parent != nullptr)
+    {
+        parent->addChild(button);
+    }
+    return button;
 }
 
 }  // namespace cocosthespire
