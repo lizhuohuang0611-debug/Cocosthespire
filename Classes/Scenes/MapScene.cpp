@@ -6,6 +6,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "Audio/MusicManager.h"
 #include "Common/AdventureSave.h"
 #include "Common/GameSession.h"
 #include "Common/RelicInfo.h"
@@ -111,6 +112,7 @@ public:
             return false;
         }
         theme::AddBackground(this);
+        MusicManager::Get().PlayMap();
         BuildHeader();
         // 地图内容高于屏幕，放进裁剪容器里上下滚动（类似原版地图）。
         auto* stencil = DrawNode::create();
@@ -327,6 +329,7 @@ private:
     void FinishNode()
     {
         CloseModal();
+        MusicManager::Get().PlayMap();
         RefreshHeader();
         BuildMap();
     }
@@ -380,6 +383,7 @@ private:
 
     void ShowShopModal()
     {
+        MusicManager::Get().PlayShop();
         auto& session = GameSession::Get();
         RefreshHeader();
         const float height = 560.0f;

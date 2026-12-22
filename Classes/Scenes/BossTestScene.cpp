@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 #include "Common/SceneRouter.h"
 #include "UI/Theme.h"
@@ -24,9 +25,11 @@ public:
         if (!Layer::init()) return false;
         config_ = config;
         theme::AddBackground(this);
+        MusicManager::Get().PlayMainMenu();
 
         AddLabel("全怪物测试", 42, Vec2(640, 668), theme::kGold);
         AddLabel("独立单机战斗 · 不使用冒险存档，不发放奖励", 18, Vec2(640, 622), theme::kTextDim);
+        CreateMusicToggleButton(this, Vec2(kDesignWidth - 132.0f, 660.0f));
         BuildEncounterPages(config.encounter);
         hint_ = AddLabel("", 16, Vec2(640, 363), theme::kTextDim);
 
