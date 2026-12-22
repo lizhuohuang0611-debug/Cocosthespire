@@ -225,6 +225,11 @@ public:
     {
         resume_room_ = false;
     }
+    /// 战斗房间尚未完成时，即使存档标志丢失也应重新进入。
+    bool CurrentRoomNeedsResume() const
+    {
+        return run_ != nullptr && run_->CurrentRoomNeedsResume();
+    }
 
 private:
     GameSession() = default;

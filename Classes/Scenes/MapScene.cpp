@@ -193,18 +193,12 @@ public:
         BuildMap();
         RefreshHeader();
         auto& session = GameSession::Get();
-        if (session.ShouldResumeRoom())
+        if (session.ShouldResumeRoom() || session.CurrentRoomNeedsResume())
         {
-            // 读到的房间入口存档：等地图初始化完成后，自动重新进入该房间。
+            // 读到的存档停在未完成的房间：等地图进入运行状态后自动重新进入。
+            // 同时兼容旧存档/标志丢失：战斗房间未完成时也强制回到该房间。
             session.ClearResumeRoom();
-            const int node_id = session.current_node();
-            scheduleOnce([this, node_id](float) {
-                const MapNode* node = GameSession::Get().map().Find(node_id);
-                if (node != nullptr)
-                {
-                    EnterNode(*node);
-                }
-            }, 0.0f, "resume_room");
+            pending_room_resume_ = session.current_node();
         }
         else if (!ResumeEvent() && !ResumeMapPotion() && !ResumeShopPotion())
         {
@@ -215,6 +209,24 @@ public:
             }
         }
         return true;
+    }
+
+    void onEnterTransitionDidFinish() override
+    {
+        Layer::onEnterTransitionDidFinish();
+        if (pending_room_resume_ >= 0)
+        {
+            // 等地图的转场动画结束后再重新进入房间，避免在 TransitionFade 中再次替换场景。
+            const int node_id = pending_room_resume_;
+            pending_room_resume_ = -1;
+            scheduleOnce([this, node_id](float) {
+                const MapNode* node = GameSession::Get().map().Find(node_id);
+                if (node != nullptr)
+                {
+                    EnterNode(*node);
+                }
+            }, 0.0f, "resume_room");
+        }
     }
 
 private:
@@ -2225,6 +2237,7 @@ private:
     FlatButton* deck_next_ = nullptr;
     int deck_page_ = 0;
     int deck_page_count_ = 1;
+    int pending_room_resume_ = -1;
     RelicBar* relic_bar_ = nullptr;
     Label* shop_gold_label_ = nullptr;
     FlatButton* potion_button_ = nullptr;
