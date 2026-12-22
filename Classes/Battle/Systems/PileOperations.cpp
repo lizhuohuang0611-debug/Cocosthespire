@@ -28,7 +28,8 @@ bool Valid(const PileOperationSpec& spec, const ContentRegistry& registry) {
   switch (spec.operation) {
     case Op::Bottom: return spec.amount == 0;
     case Op::CopyTop:
-    case Op::ReturnAttack: return spec.amount == 1;
+    case Op::ReturnAttack:
+    case Op::FetchSkills: return spec.amount == 1;
     case Op::FetchAttacks:
     case Op::SampleDraw:
     case Op::Nightmare: return spec.amount > 0 && spec.amount <= 128;
@@ -89,7 +90,8 @@ bool Fetch(BattleState& state, PlayerState& player, const PileOperationSpec& spe
   const auto source = returning ? CardZone::Discard : CardZone::Draw;
   auto& pile = returning ? player.piles.discard : player.piles.draw;
   Ids ids;
-  // 天选按原堆从顶到底检索。暴力、好勇斗狠先筛选出实际攻击实例，再无放回抽样。
+  // 天选按原堆从顶到底检索。按牌型检索则先筛选真实实例，再无放回抽样。
+  const auto kind = spec.operation == Op::FetchSkills ? CardClass::Skill : CardClass::Attack;
   for (auto it = pile.rbegin(); it != pile.rend(); ++it) {
     const auto* card = ChoiceSourceCard(state, player.player, *it, source);
     if (!card) return false;
@@ -98,7 +100,7 @@ bool Fetch(BattleState& state, PlayerState& player, const PileOperationSpec& spe
     const auto& form = card->upgraded ? *def->upgraded : def->base;
     if (spec.operation == Op::FetchRare ?
         std::binary_search(spec.allowed.begin(), spec.allowed.end(), card->definition) :
-        form.cardClass == CardClass::Attack) ids.push_back(*it);
+        form.cardClass == kind) ids.push_back(*it);
   }
   if (ids.empty()) return true;
   if (spec.operation != Op::FetchRare) Sample(ids, player.effectRandom, spec.amount);
@@ -208,6 +210,7 @@ class PileAction final : public GameAction {
         break;
       case Op::Bottom:
       case Op::FetchAttacks:
+      case Op::FetchSkills:
       case Op::FetchRare:
       case Op::ReturnAttack: {
         // 本批只可能在手、抽、弃之间转移；失败时不提交部分移动、事件或随机数。

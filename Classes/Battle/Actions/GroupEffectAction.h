@@ -25,15 +25,15 @@ class GroupEffectAction final : public GameAction {
     说    明：不保存跨行为引用，不直接写伤害或状态。
    ***************************************************************************/
   GroupEffectAction(EntityId actor, PrimitiveEffectSpec spec,
-                    std::vector<EntityId> targets, bool card_modifier)
+                    std::vector<EntityId> targets, bool card_modifier, bool card_attack = false)
       : actor_(actor), spec_(std::move(spec)), targets_(std::move(targets)),
-        card_modifier_(card_modifier) {}
+        card_modifier_(card_modifier), card_attack_(card_attack) {}
   StepResult advance(ActionContext& context, const ResumeInput& input) override;
  private:
   EntityId actor_;
   PrimitiveEffectSpec spec_;
   std::vector<EntityId> targets_;
-  bool card_modifier_;
+  bool card_modifier_, card_attack_;
 };
 }  // namespace cts::battle
 #endif  // COCOSTHESPIRE_CLASSES_BATTLE_ACTIONS_GROUP_EFFECT_ACTION_H_

@@ -186,6 +186,7 @@ bool BeginExecution(ActionContext& context, PlayerState& player, CardInstanceId 
     }
   }
   player.executionNumber = player.battleHistory.cardsPlayed;
+  EventRelicRuntime::OnCardExecutionStarted(context, player, card, options.kind);
   if (options.kind == CardClass::Attack) {
     if (player.attackDexterity > 0) player.attackDexterity = 0;
     if (player.roundHistory.attacksPlayed == 3) player.thirdAttackExecution = player.executionNumber;
@@ -197,6 +198,7 @@ bool BeginExecution(ActionContext& context, PlayerState& player, CardInstanceId 
   if (!player.triggers.empty()) {
     context.scheduleFollowUp(MakePlayedTrigger(player.entity, options.kind, card));
   }
+  EventRelicRuntime::QueueCardExecutionFinished(context, player, options.kind);
   if (options.repeats > 0) {
     --options.repeats;
     context.scheduleFollowUp(std::make_unique<ReplayAction>(player.player, card, std::move(options)));
@@ -213,7 +215,7 @@ StepResult ReplayAction::advance(ActionContext& context, const ResumeInput&) {
   if (player->resolvingCard != card_) return ActionFault{ActionFaultCode::StateInvariant};
   // 不再校验首次目标的存活，也不重新选敌。各基础行为跳过死亡目标，独立效果照常执行。
   auto result = RuntimeEffectSystem::Resolve(options_.replayEffects, player->entity,
-      options_.targets, options_.registry, std::nullopt, true);
+      options_.targets, options_.registry, std::nullopt, true, options_.kind == CardClass::Attack);
   auto* effects = std::get_if<std::vector<std::unique_ptr<GameAction>>>(&result);
   if (!effects) return ActionFault{ActionFaultCode::InvalidEffect};
   if (!BeginExecution(context, *player, card_, 0, std::move(options_), std::move(*effects)))
@@ -275,6 +277,7 @@ StepResult PlayCardAction::advance(ActionContext& context, const ResumeInput&) {
   CardCostSystem::Paid(*instance);
   if (options_.kind == CardClass::Attack) {
     if (player->replayAttacks > 0) --player->replayAttacks;
+    player->replayFirstAttack = false;
     if (!options_.xCost && player->freeAttacks > 0) --player->freeAttacks;
   } else if (options_.kind == CardClass::Skill) {
     // 谋划专家只改变此次真正打出的实例，并将已获得的本轮奇巧延长到战斗结束。
@@ -288,11 +291,15 @@ StepResult PlayCardAction::advance(ActionContext& context, const ResumeInput&) {
   player->resolvingCard = card_;
   player->resolvingHandIndex = index;
   player->xValue = options_.xCost ? player->energy : 0;
+  const int beforeEnergy = player->energy;
   player->energy -= cost_;
+  EventRelicRuntime::OnEnergyPaid(context, *player, beforeEnergy, player->energy);
   EnemyCards::ScheduleInfection(context, player_, infection);
+  const bool paidFixed = !automatic && !options_.xCost && cost_ >= 2;
   if (!BeginExecution(context, *player, card_, cost_, std::move(options_), std::move(effects_)))
     return ActionFault{ActionFaultCode::InvalidEffect};
   context.scheduleFollowUp(std::move(finish));
+  if (paidFixed) context.scheduleFollowUp(MakePaidFixedCardTrigger(player->entity));
   // 完成消耗等归堆派生效果后才恢复父牌，子牌触发的抽牌不能覆盖父牌的历史。
   if (restore) context.scheduleFollowUp(std::move(restore));
   if (after_finish_) context.scheduleFollowUp(std::move(after_finish_));

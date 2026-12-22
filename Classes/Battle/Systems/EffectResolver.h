@@ -42,7 +42,7 @@ class EffectResolver {
   static EffectResolution Resolve(
       const std::vector<EffectSpec>& effects, EntityId actor,
       const std::vector<EntityId>& command_targets,
-      bool card_modifier = true);
+      bool card_modifier = true, bool card_attack = false);
 };
 
 }  // namespace cts::battle

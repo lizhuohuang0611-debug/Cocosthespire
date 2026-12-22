@@ -22,6 +22,11 @@ void SpecialCards(Pool cards) {
   temptation.battleOnly = true;
   cards.Add(6, "诱惑", CardKind::Status, Special, std::move(temptation), std::nullopt);
   cards.Pending(7, "铃铛的诅咒", CardKind::Curse, Special, std::nullopt, std::nullopt);
+  // 诅咒钥匙发放的永久诅咒；能从永久牌组删除，不进入奖励池。
+  auto lingering = Self(0, {});
+  lingering.unplayable = true;
+  cards.Add(8, "残留诅咒", CardKind::Curse, Special, std::move(lingering), std::nullopt);
+  cards.entries.back().baseCost = kUnplayable;
 }
 
 // T21 每阶单独登记，不使用普通升级布尔值。手牌、复制及存档均沿用已有定义 ID。

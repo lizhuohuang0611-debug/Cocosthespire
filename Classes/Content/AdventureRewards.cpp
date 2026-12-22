@@ -70,6 +70,7 @@ bool AdventureRun::IssueBossOffer(const EventPlayer& p, SeatAssets& assets, Stag
     const auto id = relic.id;
     if (!HasBossEffect(id) || owns(id) || (id == kBox && !hasBasics) ||
         (id == kStamp && !p.canAddCard) || (id == GeneralBossRelicId(8) && !p.canGainPotion) ||
+        (id == GeneralBossRelicId(3) && (!p.canAddCard || p.deck.size() >= 4096)) ||
         (id == GeneralBossRelicId(2) && owns(GeneralBossRelicId(5))) ||
         (id == GeneralBossRelicId(5) && owns(GeneralBossRelicId(2)))) excluded.push_back(id);
   }

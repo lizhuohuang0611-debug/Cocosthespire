@@ -86,6 +86,7 @@ PreparedPlay Prepare(const BattleState& state, const PlayerState& player,
     if (!layers || *layers < 0 || *layers > 16) return PlayCardResult::InvalidContent;
     options.repeats += *layers;
   }
+  if (form.cardClass == CardClass::Attack && player.replayFirstAttack) ++options.repeats;
   if ((form.cardClass == CardClass::Attack && player.replayAttacks > 0) ||
       (form.cardClass == CardClass::Skill && player.replaySkills > 0)) ++options.repeats;
   if (options.repeats > 0) options.targets = targets;
@@ -113,7 +114,7 @@ PreparedPlay Prepare(const BattleState& state, const PlayerState& player,
   }
   // 首次保留全部效果及声明次序；后续按值重建时不再执行牌面付血。
   auto resolution = RuntimeEffectSystem::Resolve(form.effects, player.entity, targets, registry,
-                                                 std::nullopt, true);
+                                                 std::nullopt, true, form.cardClass == CardClass::Attack);
   auto* effects = std::get_if<std::vector<std::unique_ptr<GameAction>>>(&resolution);
   if (!effects) return PlayCardResult::InvalidContent;
   const bool corrupted = player.corruption && form.cardClass == CardClass::Skill;

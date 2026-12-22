@@ -206,9 +206,9 @@ class CustomRuleAction final : public GameAction {
   CustomRuleAction(CustomEffectSpec spec, EntityId actor,
                    std::vector<EntityId> targets,
                    const ContentRegistry& registry,
-                   std::optional<HookPoint> hook)
+                   std::optional<HookPoint> hook, bool card_attack)
       : spec_(std::move(spec)), actor_(actor), targets_(std::move(targets)),
-        registry_(registry), hook_(hook) {}
+        registry_(registry), hook_(hook), card_attack_(card_attack) {}
 
   /***************************************************************************
     函数名称：advance
@@ -250,7 +250,7 @@ class CustomRuleAction final : public GameAction {
       // effects 仅由 PrimitiveEffectSpec 组成，不可能递归自定义规则。
       // 造牌规格需要可信注册表验证新定义；仍禁止通过此路径开启选择请求。
       auto result = RuntimeEffectSystem::Resolve(effects, actor_, targets_,
-                                                 &registry_, hook_);
+                                                 &registry_, hook_, false, card_attack_);
       auto* actions = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
           &result);
       if (!actions) {
@@ -272,6 +272,7 @@ class CustomRuleAction final : public GameAction {
   std::vector<EntityId> targets_;
   const ContentRegistry& registry_;
   std::optional<HookPoint> hook_;
+  bool card_attack_;
 };
 
 /***************************************************************************
@@ -390,7 +391,7 @@ class CardMutationAction final : public GameAction {
 EffectResolution RuntimeEffectSystem::Resolve(
     const std::vector<EffectSpec>& effects, EntityId actor,
     const std::vector<EntityId>& targets, const ContentRegistry* registry,
-    std::optional<HookPoint> hook, bool allow_choice) {
+    std::optional<HookPoint> hook, bool allow_choice, bool card_attack) {
   std::vector<std::unique_ptr<GameAction>> actions;
   for (std::size_t i = 0; i < effects.size(); ++i) {
     const auto& effect = effects[i];
@@ -434,13 +435,14 @@ EffectResolution RuntimeEffectSystem::Resolve(
       const auto& value = primitive->effect;
       if (std::holds_alternative<RepeatedAttackSpec>(value) || std::holds_alternative<ClearBlockSpec>(value) ||
           std::holds_alternative<TriggerPoisonSpec>(value)) {
-        auto action = MakeAdvancedAttack(actor, targets, *primitive);
+        auto action = MakeAdvancedAttack(actor, targets, *primitive, card_attack);
         if (hook || !action) return ActionFault{ActionFaultCode::InvalidEffect};
         actions.push_back(std::move(action));
         continue;
       }
       if (const auto* pile = std::get_if<PileOperationSpec>(&value)) {
-        if (!registry || hook || !allow_choice || primitive->targets != TargetBinding::Actor)
+        const bool eventFetch = hook == HookPoint::AfterNormalDraw && pile->operation == PileOperation::FetchSkills;
+        if (!registry || (!eventFetch && (hook || !allow_choice)) || primitive->targets != TargetBinding::Actor)
           return ActionFault{ActionFaultCode::InvalidEffect};
         if (pile->operation == PileOperation::Bottom || pile->operation == PileOperation::Nightmare) {
           const auto* prev = i >= 2 ? std::get_if<PrimitiveEffectSpec>(&effects[i - 2]) : nullptr;
@@ -466,7 +468,14 @@ EffectResolution RuntimeEffectSystem::Resolve(
       }
       if (std::holds_alternative<CardTriggerSpec>(value) || std::holds_alternative<ModifyCardsSpec>(value) ||
           std::holds_alternative<ShuffleDiscardSpec>(value) || std::holds_alternative<WeakenXSpec>(value)) {
-        if (hook || !registry || !allow_choice) return ActionFault{ActionFaultCode::InvalidEffect};
+        const auto* trigger = std::get_if<CardTriggerSpec>(&value);
+        const bool eventTrigger = trigger && primitive->targets == TargetBinding::Actor &&
+          ((hook == HookPoint::BattleStarted && trigger->once && trigger->interval == 1 && !trigger->delay &&
+            trigger->amount == 2 && ((trigger->timing == CardTiming::Shuffled && trigger->response == CardResponse::Draw) ||
+              (trigger->timing == CardTiming::PaidFixedCard && trigger->response == CardResponse::Energy))) ||
+           (hook == HookPoint::TurnStarting && trigger->timing == CardTiming::Immediate &&
+            trigger->response == CardResponse::ReplayFirstAttack && trigger->amount == 1));
+        if (!registry || (!eventTrigger && (hook || !allow_choice))) return ActionFault{ActionFaultCode::InvalidEffect};
         auto action = MakeCardRuleAction(actor, targets, *primitive, *registry);
         if (!action) return ActionFault{ActionFaultCode::InvalidEffect};
         actions.push_back(std::move(action));
@@ -514,7 +523,7 @@ EffectResolution RuntimeEffectSystem::Resolve(
       if (hook && !SafeHookPrimitive(*primitive, *hook)) {
         return ActionFault{ActionFaultCode::InvalidEffect};
       }
-      auto resolved = EffectResolver::Resolve({effect}, actor, targets, !hook.has_value());
+      auto resolved = EffectResolver::Resolve({effect}, actor, targets, !hook.has_value(), card_attack);
       auto* batch = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
           &resolved);
       if (!batch) {
@@ -537,7 +546,7 @@ EffectResolution RuntimeEffectSystem::Resolve(
       return ActionFault{ActionFaultCode::InvalidEffect};
     }
     actions.push_back(std::make_unique<CustomRuleAction>(
-        *custom, actor, targets, *registry, hook));
+        *custom, actor, targets, *registry, hook, card_attack));
   }
   return EffectResolution{std::move(actions)};
 }

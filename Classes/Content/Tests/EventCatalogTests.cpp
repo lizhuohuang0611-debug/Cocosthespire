@@ -134,7 +134,7 @@ void CheckPools() {
       Require(EventCandidates(stage, floor, {poor}, seen).empty(), "候选耗尽不得补回已见事件");
       const auto full = EventCandidates(stage, floor, {Player()}, {});
       const auto duo = EventCandidates(stage, floor, {Player(), partner}, {});
-      // 目录目前没有可移除的诅咒，T18 不可出现；前半图再排除 T20、T23。
+      // 测试席位没有可移除的诅咒，T18 不可出现；前半图再排除 T20、T23。
       // 新增遗物摊、收牌人和血契；当前没有可置换遗物。
       Require(full.size() == (floor < 6 ? 31u : 33u) && duo.size() == (floor < 6 ? 25u : 27u),
               "单人或双人条件池数量错误");
