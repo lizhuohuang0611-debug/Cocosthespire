@@ -37,6 +37,11 @@ public:
 
     void SetHovered(bool hovered);
     void SetDragging(bool dragging);
+    void SetTargeting(bool targeting);
+    bool IsTargeting() const
+    {
+        return targeting_;
+    }
     void SetDimmed(bool dimmed);
     bool IsPlayable() const
     {
@@ -66,6 +71,7 @@ private:
     float base_rotation_ = 0.0f;
     bool hovered_ = false;
     bool dragging_ = false;
+    bool targeting_ = false;
     bool dimmed_ = false;
 };
 
