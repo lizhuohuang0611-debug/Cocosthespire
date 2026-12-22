@@ -49,6 +49,7 @@ private:
 
     void BuildTopBar();
     void BuildPlayerArea();
+    void BuildAllyArea();
     void BuildEnemies();
     void BuildHand();
     void BuildBottomBar();
@@ -115,7 +116,10 @@ private:
     cocos2d::Label* discard_label_ = nullptr;
     cocos2d::Label* exhaust_label_ = nullptr;
     cocos2d::Label* turn_label_ = nullptr;
-    cocos2d::Label* ally_label_ = nullptr;
+    cocos2d::Node* ally_body_ = nullptr;
+    HealthBar* ally_hp_ = nullptr;
+    StatusRow* ally_status_ = nullptr;
+    cocos2d::Label* ally_state_label_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
     FlatButton* potion_button_ = nullptr;
     cocos2d::Node* potion_panel_ = nullptr;

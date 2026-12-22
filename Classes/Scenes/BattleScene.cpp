@@ -13,6 +13,7 @@
 #include "Common/GameSession.h"
 #include "Common/OnlineGame.h"
 #include "Common/SceneRouter.h"
+#include "Content/Characters.h"
 #include "Content/Potions/PotionCatalog.h"
 #include "Integration/AdventureBattleView.h"
 #include "Integration/OnlineBattleView.h"
@@ -347,8 +348,10 @@ void BattleScene::BuildPlayerArea()
         player_name = session.character().name;
     }
 
+    // 联机时自己右移、队友放在左侧，给队友的角色、血条和状态留出位置。
+    const float self_x = online_ ? 300.0f : kPlayerX;
     player_body_ = Node::create();
-    player_body_->setPosition(kPlayerX, kPlayerY);
+    player_body_->setPosition(self_x, kPlayerY);
     addChild(player_body_, 10);
 
     auto* body = DrawNode::create();
@@ -365,12 +368,12 @@ void BattleScene::BuildPlayerArea()
     player_body_->addChild(name);
 
     player_hp_ = HealthBar::Create(220.0f, true);
-    player_hp_->setPosition(kPlayerX - 110.0f, 300.0f);
+    player_hp_->setPosition(self_x - 110.0f, 300.0f);
     addChild(player_hp_, 10);
 
     player_status_ = StatusRow::Create();
-    player_status_->SetMaxWidth(430.0f);
-    player_status_->setPosition(kPlayerX - 110.0f, 266.0f);
+    player_status_->SetMaxWidth(online_ ? 220.0f : 430.0f);
+    player_status_->setPosition(self_x - 110.0f, 266.0f);
     addChild(player_status_, 10);
 
     energy_ = EnergyOrb::Create();
@@ -379,11 +382,53 @@ void BattleScene::BuildPlayerArea()
 
     if (online_)
     {
-        ally_label_ = theme::MakeLabel("", 16.0f, Color3B(205, 210, 225));
-        ally_label_->setAnchorPoint(Vec2(0, 0.5f));
-        ally_label_->setPosition(36.0f, 612.0f);
-        addChild(ally_label_, 22);
+        BuildAllyArea();
     }
+}
+
+void BattleScene::BuildAllyArea()
+{
+    const Color3B color(122, 62, 62);
+    std::string character_name = "铁甲战士";
+    if (const auto* info = cts::content::FindCharacterInfo(cts::content::kIroncladCharacter))
+    {
+        character_name = std::string(info->name);
+    }
+
+    ally_body_ = Node::create();
+    ally_body_->setPosition(140.0f, kPlayerY);
+    addChild(ally_body_, 10);
+
+    auto* body = DrawNode::create();
+    body->drawSolidCircle(Vec2(0, -58), 44.0f, 0, 32, Color4F(0, 0, 0, 0.22f));
+    body->drawSolidCircle(Vec2::ZERO, 52.0f, 0, 40, theme::ToColor4F(color));
+    body->drawCircle(Vec2::ZERO, 52.0f, 0, 40, false,
+                     theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.35f)));
+    body->drawSolidCircle(Vec2(-17, 13), 4.5f, 0, 12, Color4F(0.95f, 0.95f, 0.98f, 0.9f));
+    body->drawSolidCircle(Vec2(17, 13), 4.5f, 0, 12, Color4F(0.95f, 0.95f, 0.98f, 0.9f));
+    ally_body_->addChild(body);
+
+    auto* name = theme::MakeLabel("队友 · " + character_name, 17.0f);
+    name->setPosition(0, 70.0f);
+    ally_body_->addChild(name);
+
+    ally_hp_ = HealthBar::Create(160.0f, true);
+    ally_hp_->setPosition(30.0f, 300.0f);
+    addChild(ally_hp_, 10);
+
+    ally_status_ = StatusRow::Create();
+    ally_status_->SetMaxWidth(160.0f);
+    ally_status_->setPosition(30.0f, 266.0f);
+    addChild(ally_status_, 10);
+
+    ally_state_label_ = theme::MakeLabel("行动中", 14.0f, theme::kTextDim);
+    ally_state_label_->setPosition(140.0f, 332.0f);
+    addChild(ally_state_label_, 10);
+
+    ally_body_->setVisible(false);
+    ally_hp_->setVisible(false);
+    ally_status_->setVisible(false);
+    ally_state_label_->setVisible(false);
 }
 
 void BattleScene::BuildEnemies()
@@ -668,29 +713,31 @@ void BattleScene::RefreshBars()
     discard_label_->setString("弃牌堆 " + std::to_string(state.discard_pile_size));
     exhaust_label_->setString("消耗堆 " + std::to_string(state.exhaust_pile_size));
 
-    if (ally_label_ != nullptr)
+    if (ally_body_ != nullptr && ally_hp_ != nullptr && ally_status_ != nullptr &&
+        ally_state_label_ != nullptr)
     {
-        if (state.ally.present)
+        const AllyView& ally = state.ally;
+        ally_body_->setVisible(ally.present);
+        ally_hp_->setVisible(ally.present);
+        ally_status_->setVisible(ally.present);
+        ally_state_label_->setVisible(ally.present);
+        if (ally.present)
         {
-            std::string text = "队友 生命 " + std::to_string(state.ally.hp) + "/" +
-                               std::to_string(state.ally.max_hp);
-            if (state.ally.block > 0)
+            ally_hp_->SetValue(ally.hp, ally.max_hp, true);
+            ally_hp_->SetBlock(ally.block);
+            ally_status_->SetStatuses(ally.statuses);
+            if (!ally.alive)
             {
-                text += "  格挡 " + std::to_string(state.ally.block);
-            }
-            if (!state.ally.alive)
-            {
-                text += "  已倒下";
+                ally_state_label_->setString("已倒下");
+                ally_state_label_->setColor(theme::kHp);
+                ally_body_->setOpacity(120);
             }
             else
             {
-                text += state.ally.ready ? "  已结束回合" : "  行动中";
+                ally_state_label_->setString(ally.ready ? "已结束回合" : "行动中");
+                ally_state_label_->setColor(ally.ready ? theme::kGold : theme::kTextDim);
+                ally_body_->setOpacity(255);
             }
-            ally_label_->setString(text);
-        }
-        else
-        {
-            ally_label_->setString("");
         }
     }
 }
@@ -1580,6 +1627,12 @@ void BattleScene::ShakeAt(const Vec2& position)
         target = player_body_;
         origin = player_body_->getPosition();
     }
+    if (target == nullptr && ally_body_ != nullptr &&
+        ally_body_->getPosition().distance(position) < 1.0f)
+    {
+        target = ally_body_;
+        origin = ally_body_->getPosition();
+    }
     if (target == nullptr)
     {
         return;
@@ -1594,6 +1647,10 @@ Vec2 BattleScene::PositionOf(int entity_id) const
     if (entity_id == 0)
     {
         return player_body_ != nullptr ? player_body_->getPosition() : Vec2(kPlayerX, kPlayerY);
+    }
+    if (entity_id == -1 && ally_body_ != nullptr)
+    {
+        return ally_body_->getPosition();
     }
     for (const auto& widget : enemies_)
     {

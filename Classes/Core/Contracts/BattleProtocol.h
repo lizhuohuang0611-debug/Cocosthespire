@@ -450,6 +450,8 @@ struct BattleSetup {
   std::uint64_t seed;
   std::vector<PlayerSetup> players;
   std::vector<EnemyDefinitionId> encounter;
+  // 联机合作规则：攻击型敌人意图命中所有存活玩家；单机保持原目标策略。
+  bool enemyHitsAllPlayers = false;
 };
 
 /***************************************************************************

@@ -36,7 +36,8 @@ class AdventureRun {
   AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
                std::set<EventId> seen = {}, AdventureBalance balance = {},
                AdventureMode mode = AdventureMode::Campaign,
-               std::optional<EncounterGroup> testEncounter = std::nullopt);
+               std::optional<EncounterGroup> testEncounter = std::nullopt,
+               bool enemyHitsAllPlayers = false);
   explicit AdventureRun(AdventureCheckpoint checkpoint);
   // 战斗中返回入场检查点；战后选牌尚未完成时不允许以旧战斗回滚永久收益。
   std::optional<AdventureCheckpoint> Checkpoint() const;
@@ -118,7 +119,7 @@ class AdventureRun {
     bool finished = false;
     std::set<battle::PlayerId> awaitingCards;
     Session(std::vector<battle::PlayerSetup> players, battle::BattleSystem& core,
-            battle::BattleId battle, RoomType room);
+            battle::BattleId battle, RoomType room, bool enemyHitsAllPlayers = false);
   };
   bool CanLeave() const;
   bool CurrentShop(battle::PlayerId player, int stage, MapNodeId node) const;
@@ -138,6 +139,7 @@ class AdventureRun {
   AdventureBalance balance_;
   AdventureMode mode_ = AdventureMode::Campaign;
   std::optional<EncounterGroup> testEncounter_;
+  bool enemyHitsAllPlayers_ = false;
   std::set<battle::BattleId> usedBattles_;
   std::optional<std::uint64_t> retrySeed_;
   std::optional<AdventureCheckpoint> entrance_;

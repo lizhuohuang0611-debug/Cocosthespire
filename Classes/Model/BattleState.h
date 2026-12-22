@@ -47,6 +47,8 @@ namespace cts::battle
 
   // 房主独立敌人决策流，不使用任何玩家的 shuffleRandom。
   std::mt19937_64 enemyDecisionRandom{};
+  // 联机合作规则开关；由 BattleSetup 传入，仅影响敌人攻击型目标选择。
+  bool enemyHitsAllPlayers = false;
   std::vector<CardDefinitionId> monsterPlayedThisRound;
   std::optional<std::uint64_t> monsterPrivateSeed;
   EnemyDefeatBatchState defeatBatch;
