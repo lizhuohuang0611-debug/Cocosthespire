@@ -1,7 +1,7 @@
 #include "Content/Shop.h"
 
-#include <algorithm>
 #include <array>
+#include <utility>
 
 #include "Content/CardRewards.h"
 
@@ -52,37 +52,7 @@ std::optional<int> RollPrice(int base, DecisionRandom& random) {
   return base - spread + static_cast<int>(offset);
 }
 
-std::vector<PotionId> UsablePotions(CardPool character, Rarity rarity) {
-  auto pool = PotionCandidates(character, rarity);
-  pool.erase(std::remove_if(pool.begin(), pool.end(), [](PotionId id) {
-    const auto* info = FindPotionInfo(id);
-    if (!info) return true;
-    const bool outside = info->outsideBattleHeal > 0 || info->outsideBattleHealPercent > 0;
-    return !outside &&
-        FindPotionBattleDefinition(static_cast<battle::PotionDefinitionId>(id)) == nullptr;
-  }), pool.end());
-  return pool;
-}
-
-std::array<Tier<PotionId>, 3> PotionTiers(CardPool character) {
-  // 试玩配置：不限品质的供给权重、商店基础价；不代表战后掉落率或大锅的品质表。
-  return {{{60, 40, UsablePotions(character, Rarity::Common)},
-           {30, 60, UsablePotions(character, Rarity::Uncommon)},
-           {10, 90, UsablePotions(character, Rarity::Rare)}}};
-}
 }  // namespace
-
-std::optional<PotionId> RollPotion(CardPool character, std::optional<Rarity> rarity,
-                                   DecisionRandom& random) {
-  if (rarity) {
-    auto pool = UsablePotions(character, *rarity);
-    return DrawOne(pool, random);
-  }
-  auto tiers = PotionTiers(character);
-  auto* tier = RollTier(tiers, random);
-  if (!tier) return std::nullopt;
-  return DrawOne(tier->pool, random);
-}
 
 ShopStock GenerateShop(CardPool character, bool multiplayer, int stage, DecisionRandom& random) {
   if (stage < 1 || stage > 4 || (character != CardPool::Ironclad && character != CardPool::Silent &&
@@ -121,13 +91,12 @@ ShopStock GenerateShop(CardPool character, bool multiplayer, int stage, Decision
   auto rare = PlayableRewardCards(CardPool::Colorless, multiplayer, Rarity::Rare, false);
   if (!addCard(uncommon, 110) || !addCard(rare, 180)) return {};
 
-  auto potions = PotionTiers(character);
-  for (int i = 0; i < 3; ++i) {
-    auto* tier = RollTier(potions, random);
-    if (!tier) return {};
-    const auto potion = DrawOne(tier->pool, random);
+  constexpr std::array<std::pair<Rarity, int>, 3> potions{{
+      {Rarity::Common, 50}, {Rarity::Uncommon, 75}, {Rarity::Rare, 100}}};
+  for (const auto& [rarity, basePrice] : potions) {
+    const auto potion = RollPotion(character, rarity, random);
     if (!potion) return {};
-    const auto price = RollPrice(tier->basePrice, random);
+    const auto price = RollPrice(basePrice, random);
     if (!price) return {};
     stock.potions.push_back({*potion, *price});
   }

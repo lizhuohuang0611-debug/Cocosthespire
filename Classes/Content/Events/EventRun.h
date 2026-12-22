@@ -82,6 +82,7 @@ class EventRun {
 
  private:
   friend class AdventureRun;
+  friend class AdventureResources;
   friend struct SaveLoadAccess;
   std::optional<RoomResult> Enter(MapNodeId node, const std::vector<EventPlayer>& players,
                                   std::optional<EncounterGroup> fixedEncounter);

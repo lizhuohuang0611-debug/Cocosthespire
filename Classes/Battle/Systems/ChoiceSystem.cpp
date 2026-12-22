@@ -235,7 +235,7 @@ ChoiceOpenResult ChoiceSession::Open(
     return ChoiceOpenResult::Busy;
   }
   if (!ValidRule(rule) || (allowed_definitions && !IsCardChoiceDomain(rule.domain)) ||
-      (allowed_instances && (rule.domain != TargetDomain::OwnDraw || allowed_definitions))) {
+      (allowed_instances && (!IsCardChoiceDomain(rule.domain) || allowed_definitions))) {
     return ChoiceOpenResult::InvalidRule;
   }
   auto options = Candidates(state, owner, rule, allowed_definitions, allowed_instances);

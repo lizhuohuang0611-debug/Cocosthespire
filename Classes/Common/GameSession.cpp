@@ -210,7 +210,7 @@ std::unique_ptr<GameSession> GameSession::CreateBossTest(const BossTestConfig& c
                 break;
             case CardPool::Ronin:
                 if (!extra(108) || !extra(111) || !extra(206)) return nullptr;
-                // 浪人尚无已发布的战斗药水，不绕过库存或伪造药水定义。
+                potion = PotionId::FocusTincture;
                 break;
             default:
                 return nullptr;
@@ -746,6 +746,13 @@ int GameSession::potion_capacity() const
     }
     const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
     return assets == nullptr ? 0 : static_cast<int>(assets->potions.capacity());
+}
+
+bool GameSession::DiscardPotion(std::size_t slot)
+{
+    if (!run_ || !run_->DiscardPotion(battle::PlayerId{1}, slot)) return false;
+    RefreshCaches();
+    return true;
 }
 
 bool GameSession::UsePotionOutsideBattle(std::size_t slot)

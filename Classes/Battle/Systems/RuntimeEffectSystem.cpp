@@ -5,6 +5,7 @@
   说    明：不引入全局上下文；规则不可直接获得 BattleState 或 ActionContext。
  ***************************************************************************/
 #include "Battle/Systems/RuntimeEffectSystem.h"
+#include "Battle/Systems/PotionSystem.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -206,9 +207,9 @@ class CustomRuleAction final : public GameAction {
   CustomRuleAction(CustomEffectSpec spec, EntityId actor,
                    std::vector<EntityId> targets,
                    const ContentRegistry& registry,
-                   std::optional<HookPoint> hook, bool card_attack)
+                   std::optional<HookPoint> hook, bool card_attack, bool card_modifier)
       : spec_(std::move(spec)), actor_(actor), targets_(std::move(targets)),
-        registry_(registry), hook_(hook), card_attack_(card_attack) {}
+        registry_(registry), hook_(hook), card_attack_(card_attack), card_modifier_(card_modifier) {}
 
   /***************************************************************************
     函数名称：advance
@@ -250,7 +251,7 @@ class CustomRuleAction final : public GameAction {
       // effects 仅由 PrimitiveEffectSpec 组成，不可能递归自定义规则。
       // 造牌规格需要可信注册表验证新定义；仍禁止通过此路径开启选择请求。
       auto result = RuntimeEffectSystem::Resolve(effects, actor_, targets_,
-                                                 &registry_, hook_, false, card_attack_);
+                                                 &registry_, hook_, false, card_attack_, card_modifier_);
       auto* actions = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
           &result);
       if (!actions) {
@@ -272,7 +273,7 @@ class CustomRuleAction final : public GameAction {
   std::vector<EntityId> targets_;
   const ContentRegistry& registry_;
   std::optional<HookPoint> hook_;
-  bool card_attack_;
+  bool card_attack_, card_modifier_;
 };
 
 /***************************************************************************
@@ -379,6 +380,21 @@ class CardMutationAction final : public GameAction {
   const ContentRegistry& registry_;
 };
 
+class GeneratePotionAction final : public GameAction {
+ public:
+  GeneratePotionAction(EntityId actor, bool wine) : actor_(actor), wine_(wine) {}
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    auto& state = context.state();
+    for (auto& player : state.players) if (player.entity == actor_) {
+      if (PotionSystem::Generate(state, player, wine_)) return StepCompleted{};
+      break;
+    }
+    return ActionFault{ActionFaultCode::InvalidEffect};
+  }
+ private:
+  EntityId actor_;
+  bool wine_;
+};
 }  // namespace
 
 /***************************************************************************
@@ -391,7 +407,7 @@ class CardMutationAction final : public GameAction {
 EffectResolution RuntimeEffectSystem::Resolve(
     const std::vector<EffectSpec>& effects, EntityId actor,
     const std::vector<EntityId>& targets, const ContentRegistry* registry,
-    std::optional<HookPoint> hook, bool allow_choice, bool card_attack) {
+    std::optional<HookPoint> hook, bool allow_choice, bool card_attack, bool card_modifier) {
   std::vector<std::unique_ptr<GameAction>> actions;
   for (std::size_t i = 0; i < effects.size(); ++i) {
     const auto& effect = effects[i];
@@ -433,6 +449,12 @@ EffectResolution RuntimeEffectSystem::Resolve(
       }
       // 新增牌效仍须先通过完整规格预检，不允许传统遗物钩子绕过安全白名单。
       const auto& value = primitive->effect;
+      if (const auto* potion = std::get_if<GeneratePotionSpec>(&value)) {
+        if (hook || !registry || primitive->targets != TargetBinding::Actor)
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        actions.push_back(std::make_unique<GeneratePotionAction>(actor, potion->wine));
+        continue;
+      }
       if (std::holds_alternative<RepeatedAttackSpec>(value) || std::holds_alternative<ClearBlockSpec>(value) ||
           std::holds_alternative<TriggerPoisonSpec>(value)) {
         auto action = MakeAdvancedAttack(actor, targets, *primitive, card_attack);
@@ -523,7 +545,7 @@ EffectResolution RuntimeEffectSystem::Resolve(
       if (hook && !SafeHookPrimitive(*primitive, *hook)) {
         return ActionFault{ActionFaultCode::InvalidEffect};
       }
-      auto resolved = EffectResolver::Resolve({effect}, actor, targets, !hook.has_value(), card_attack);
+      auto resolved = EffectResolver::Resolve({effect}, actor, targets, !hook.has_value() && card_modifier, card_attack);
       auto* batch = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
           &resolved);
       if (!batch) {
@@ -546,7 +568,7 @@ EffectResolution RuntimeEffectSystem::Resolve(
       return ActionFault{ActionFaultCode::InvalidEffect};
     }
     actions.push_back(std::make_unique<CustomRuleAction>(
-        *custom, actor, targets, *registry, hook, card_attack));
+        *custom, actor, targets, *registry, hook, card_attack, card_modifier));
   }
   return EffectResolution{std::move(actions)};
 }

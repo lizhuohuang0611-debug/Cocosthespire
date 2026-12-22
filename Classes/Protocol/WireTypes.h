@@ -208,6 +208,8 @@ struct PlayerView
     bool ready = false;
     std::vector<CardView> hand;
     PileCounts piles;
+    std::vector<PotionDefinitionId> potions;
+    std::uint32_t potionCapacity = 0;
 };
 
 struct EnemyView
@@ -269,6 +271,7 @@ struct UsePotionCommand
 {
     PotionDefinitionId potion{};
     std::vector<EntityId> targets;
+    std::optional<std::uint32_t> slot = std::nullopt;  // 仅本地旧调用可省略；v7 帧必须指定零基槽位。
 };
 
 using BattleCommand = std::variant<

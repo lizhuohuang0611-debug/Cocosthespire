@@ -3,7 +3,7 @@
   功    能：验证 B 的 AdventureRun 作为联机房主唯一权威记录。
   调用关系：独立 CTest 目标 cts_adventure_online_tests；真实 TCP 回环、真实内容。
   说    明：覆盖权威开战装配、访客断线后的入口恢复、新场次与原命令失效、
-            真实终局写回和选牌奖励；不创建第二份访客战斗。
+            真实终局写回和选牌奖励，以及 v7 药水同步；不创建第二份访客战斗。
  ***************************************************************************/
 #include <algorithm>
 #include <chrono>
@@ -20,6 +20,7 @@
 #include "Content/AdventureRun.h"
 #include "Content/BattleContent.h"
 #include "Content/CardCatalog.h"
+#include "Content/Potions/PotionCatalog.h"
 #include "Core/Contracts/StatusIds.h"
 #include "Network/AdventureRunHost.h"
 #include "Network/OnlineBattleClient.h"
@@ -78,12 +79,42 @@ bool SameSnapshot(const battle::BattleSnapshot& a, const battle::BattleSnapshot&
          a.stamp.round == b.stamp.round && a.phase == b.phase && a.outcome == b.outcome &&
          a.pendingChoice.has_value() == b.pendingChoice.has_value() &&
          a.players.size() == b.players.size() && a.enemies.size() == b.enemies.size() &&
-         a.lastEvent == b.lastEvent;
+         a.lastEvent == b.lastEvent &&
+         std::equal(a.players.begin(), a.players.end(), b.players.begin(),
+             [](const auto& first, const auto& second) {
+               return first.player == second.player && first.combatant.hp == second.combatant.hp &&
+                      first.potions == second.potions && first.potionCapacity == second.potionCapacity;
+             });
+}
+
+// v6 and v7 joins have the same payload. The v6 frame must be rejected before seating its guest.
+void CheckV6JoinRejected(network::HostSession& host) {
+  std::string error;
+  auto oldGuest = network::TcpSocket::Connect("127.0.0.1", host.Port(), 1000, &error);
+  Require(oldGuest.IsValid(), "Cannot connect v6 test guest");
+  auto bytes = protocol::EncodeMessage(protocol::JoinRoomRequest{kRoom, true, "V6Guest"});
+  bytes[4] = 6;
+  bytes[5] = 0;
+  std::size_t written = 0;
+  while (written < bytes.size()) {
+    Require(oldGuest.WaitWritable(1000), "Cannot send v6 join frame");
+    const int sent = oldGuest.Send(bytes.data() + written, bytes.size() - written, nullptr);
+    Require(sent > 0, "Cannot write v6 join bytes");
+    written += static_cast<std::size_t>(sent);
+  }
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (host.LastError().empty() && std::chrono::steady_clock::now() < deadline) {
+    host.Poll();
+    if (host.LastError().empty()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  Require(host.LastError() == "unsupported protocol version" && !host.GuestJoined() &&
+              host.CurrentRoom().players.size() == 1,
+          "v6 guest was not rejected before joining");
 }
 
 class OnlineRunPair {
  public:
-  explicit OnlineRunPair(content::AdventureRun& run)
+  explicit OnlineRunPair(content::AdventureRun& run, bool checkOldVersion = false)
       : run_(run),
         hostApi_(run, protocol::RunId{1}) {
     std::string error;
@@ -92,6 +123,7 @@ class OnlineRunPair {
     host_ = std::make_unique<network::HostSession>(std::move(listener), kRoom, "Host",
         std::make_unique<network::AdventureRunBattleCore>(run_));
     hostClient_ = std::make_unique<network::HostBattleClient>(*host_);
+    if (checkOldVersion) CheckV6JoinRejected(*host_);
     ConnectGuest("Guest");
   }
 
@@ -292,6 +324,111 @@ void CheckAuthorityRestoreAndStaleCommands() {
   std::cout << "[PASS] AdventureRun host: authoritative setup, disconnect restore and stale command\n";
 }
 
+void CheckPotionsOverTcp() {
+  using content::PotionId;
+  constexpr auto blood = static_cast<battle::PotionDefinitionId>(PotionId::BloodPotion);
+  constexpr auto block = static_cast<battle::PotionDefinitionId>(PotionId::BlockPotion);
+  const auto deck = content::StarterDeck(content::CardPool::Ironclad);
+  content::AncientResult hostStart{content::ancient::C01, deck, 80, 80};
+  content::AncientResult guestStart{content::ancient::C08, deck, 50, 80};
+  hostStart.potionRequest = content::Rarity::Common;
+  guestStart.potionRequest = content::Rarity::Common;
+  guestStart.extraPotionSlots = 1;
+  content::AdventureRun run({{kHost, content::kIroncladCharacter, hostStart},
+                            {kGuest, content::kIroncladCharacter, guestStart}},
+                           MonsterRoute(), 20261220);
+  const auto take = [&](battle::PlayerId player, PotionId potion) {
+    Require(run.OfferPotion(player, potion) && run.ResolvePotion(player, true),
+            "Cannot seed battle potion through official rewards");
+  };
+  take(kHost, PotionId::BloodPotion);
+  take(kGuest, PotionId::BlockPotion);
+  take(kGuest, PotionId::BloodPotion);  // C08 grants one common potion on map entry.
+  Require(run.Enter(0).has_value(), "Cannot enter potion test battle room");
+
+  OnlineRunPair pair(run, true);
+  Require(pair.Start(protocol::BattleId{400}, 777), "Potion test battle failed to start");
+  const auto initial = pair.Snapshot();
+  const auto host = FindPlayer(initial, kHost);
+  const auto guest = FindPlayer(initial, kGuest);
+  Require(host.potions == std::vector{blood} && host.potionCapacity == 3 &&
+              guest.potions == std::vector{block, blood} && guest.potionCapacity == 4 &&
+              guest.combatant.hp == 50,
+          "v7 opening frame did not publish each seat's ordered inventory and capacity");
+
+  const auto sequence = pair.guest_->Session()->NextClientSequence();
+  Require(pair.guest_->submit(initial.stamp, battle::UsePotionCommand{blood, {}}) == battle::CommandId{0} &&
+              pair.guest_->Session()->NextClientSequence() == sequence && pair.guest_->Connected(),
+          "Slotless use potion should not send a command or advance the guest sequence");
+
+  const auto receipts = [&](battle::CommandId id) {
+    std::vector<battle::CommandResult> found;
+    for (const auto& update : pair.guestUpdates_) {
+      for (const auto& result : update.results) {
+        if (result.key.id == id) found.push_back(result);
+      }
+    }
+    return found;
+  };
+  const auto invalid = pair.guest_->submit(initial.stamp, battle::UsePotionCommand{blood, {}, 0});
+  Require(invalid == battle::CommandId{1}, "Slotless use potion consumed a guest command ID");
+  pair.Pump([&] { return !receipts(invalid).empty(); });
+  const auto refusal = receipts(invalid).front();
+  Require(refusal.state == battle::CommandState::Rejected && refusal.error == battle::CommandError::InvalidChoice &&
+              SameSnapshot(pair.Snapshot(), initial),
+          "Mismatched slot mutated the authoritative snapshot");
+
+  const auto wrongTarget = pair.guest_->submit(initial.stamp,
+      battle::UsePotionCommand{blood, {initial.enemies.front().combatant.id}, 1});
+  Require(wrongTarget != battle::CommandId{0}, "Invalid target must reach the authoritative core");
+  pair.Pump([&] { return !receipts(wrongTarget).empty(); });
+  const auto targetRefusal = receipts(wrongTarget).front();
+  Require(targetRefusal.state == battle::CommandState::Rejected &&
+              targetRefusal.error == battle::CommandError::InvalidTarget && pair.host_->BattleRunning() &&
+              SameSnapshot(pair.Snapshot(), initial),
+          "Invalid potion target stopped or mutated the authoritative battle");
+
+  pair.hostUpdates_.clear();
+  pair.guestUpdates_.clear();
+  const auto id = pair.guest_->submit(initial.stamp, battle::UsePotionCommand{blood, {}, 1});
+  Require(id != battle::CommandId{0} && pair.guest_->Resend(network::ToProtocol(id)),
+          "Could not submit and resend the guest's selected potion slot");
+  pair.Pump([&] { return pair.Synced(initial.stamp.battle) && receipts(id).size() == 2; });
+  for (const auto& result : receipts(id)) {
+    Require(result.state == battle::CommandState::Resolved && result.key.player == kGuest &&
+                result.version == initial.stamp.version + 1,
+            "Potion resend did not return the original resolved receipt");
+  }
+  const auto after = pair.Snapshot();
+  const auto remaining = FindPlayer(after, kGuest);
+  Require(after.stamp.version == initial.stamp.version + 1 && remaining.potions == std::vector{block} &&
+              remaining.potionCapacity == guest.potionCapacity && remaining.combatant.hp == 66 &&
+              FindPlayer(after, kHost).potions == host.potions && SameSnapshot(after, run.Snapshot()),
+          "Potion slot and healing were not applied once and published to both seats");
+  Require(run.Resources().Assets(kGuest)->potions.held() ==
+              std::vector{PotionId::BlockPotion, PotionId::BloodPotion},
+          "Unfinished TCP battle wrote through to permanent inventory");
+
+  pair.guest_.reset();
+  pair.Pump([&] { return pair.host_->PendingRestoredBattle() == protocol::BattleId{401}; });
+  pair.ConnectGuest("GuestAfterPotion");
+  pair.Pump([&] { return pair.Synced(battle::BattleId{401}); });
+  const auto fresh = pair.Snapshot();
+  Require(fresh.stamp.version == 1 && FindPlayer(fresh, kGuest).potions == guest.potions &&
+              FindPlayer(fresh, kGuest).potionCapacity == guest.potionCapacity &&
+              FindPlayer(fresh, kGuest).combatant.hp == guest.combatant.hp &&
+              FindPlayer(fresh, kHost).potions == host.potions,
+          "Reopened v7 battle did not restore the full entrance inventory and HP");
+  Require(pair.Submit(kGuest, fresh.stamp, battle::UsePotionCommand{blood, {}, 1}),
+          "Could not use restored potion in the reopened battle");
+  pair.FinishBattle();
+  Require(pair.hostApi_.Finish().has_value() && !pair.hostApi_.Finish() &&
+              run.Resources().Assets(kGuest)->potions.held() == std::vector{PotionId::BlockPotion} &&
+              run.Resources().Assets(kHost)->potions.held() == std::vector{PotionId::BloodPotion},
+          "Finishing the reopened battle did not commit only the user's spent potion");
+  std::cout << "[PASS] AdventureRun host: v6 rejected, v7 potion authority, restore and settlement\n";
+}
+
 void CheckTerminalFinishAndRewards() {
   auto ownedRun = MakeRun();
   auto& run = *ownedRun;
@@ -401,6 +538,11 @@ int main() {
   try { CheckAuthorityRestoreAndStaleCommands(); }
   catch (const std::exception& e) {
     std::cerr << "[FAIL] AdventureRun restore: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckPotionsOverTcp(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] AdventureRun potions: " << e.what() << '\n';
     ok = false;
   }
   try { CheckTerminalFinishAndRewards(); }

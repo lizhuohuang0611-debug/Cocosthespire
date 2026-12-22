@@ -46,7 +46,7 @@ const std::vector<MonsterInfo>& Monsters() {
       {104, "酸囊虫", 15, {5}, Ability::None, {
           {1, "酸液", {Apply(kFrailStatus, 1), Apply(kWeakStatus, 1)}},
           {2, "喷射", {Strike(3)}}, {3, "啃咬", {Strike(5)}}}, {{1, 2, 3}}},
-      {105, "洞穴蝙蝠", 11, {}, Ability::None, {
+      {105, "洞穴蝙蝠", 15, {}, Ability::BatSwarm, {
           {1, "撕咬", {Strike(1), Strike(1), Strike(1)}}, {2, "俯冲", {Strike(5)}},
           {3, "飞离", {Guard(6), Strength(1)}}}, {{1, 2, 3}, {2, 3, 1}, {3, 1, 2}}},
 
@@ -77,7 +77,7 @@ const std::vector<MonsterInfo>& Monsters() {
       // E01～E03。三只食尸鬼分别行动，假死次数属于整组而不是某个定义。
       {121, "盲眼矿兽", 78, {}, Ability::Hearing, {
           {1, "试探", {Strike(9)}}, {2, "蓄势", {Guard(8), Strength(2)}},
-          {3, "猛撞", {Strike(24)}}, {4, "循声扑击", {Strike(14)}}}, {{1, 2, 3}}},
+          {3, "猛撞", {Strike(14)}}, {4, "循声扑击", {Strike(24)}}}, {{1, 2, 3}}},
       {122, "持镐食尸鬼", 28, {}, Ability::FeignDeath, {
           {1, "挥镐", {Strike(9)}}, {2, "连续凿击", {Strike(4), Strike(4)}},
           {3, "磨镐", {Strength(3)}}}, {{1, 2, 3}}},
@@ -88,7 +88,7 @@ const std::vector<MonsterInfo>& Monsters() {
           {1, "扬尘", {Apply(kWeakStatus, 1), Apply(kVulnerableStatus, 1)}},
           {2, "挥灯", {Strike(5), Apply(kWeakStatus, 1)}},
           {3, "泼洒灯油", {Strike(5), Apply(kVulnerableStatus, 1)}}}, {{1, 2, 3}}},
-      {125, "晶背兽", 82, {0, 1}, Ability::Reflection, {
+      {125, "晶背兽", 80, {}, Ability::Reflection, {
           {1, "蓄能", {Strike(10)}, {}, "记录最高单段攻击失血，至多 15"},
           {2, "晶体反冲", {Strike(8)}, {}, "加上本次蓄能锁定的记录"},
           {3, "碎晶", {Strike(6), Strike(6), Strike(6), Strength(2)}}}, {{1, 2, 3}}},
@@ -96,19 +96,19 @@ const std::vector<MonsterInfo>& Monsters() {
       // 地下古城 W05～W08。沉睡、僵直、逃跑均有独立身份，不是零伤害攻击。
       {201, "铁甲河蟹", 65, {12}, Ability::None, {
           {1, "横钳", {Strike(12), Guard(10)}}, {2, "夹击", {Strike(16)}},
-          {3, "连续钳击", {Strike(7), Strike(7), Strike(7)}}}, {{1, 2, 3}}},
+          {3, "连续钳击", {Strike(5), Strike(5), Strike(5), Strength(2)}}}, {{1, 2, 3}}},
       {202, "镜池水妖", 50, {}, Ability::Imitate, {
           {1, "模仿", {Strike(10)}}, {2, "水流冲击", {Strike(16)}},
           {3, "模仿·攻击", {Strike(5), Strike(5)}}, {4, "模仿·技能", {Guard(12)}},
           {5, "模仿·能力", {Strength(3)}}}, {{1, 2}}},
-      {203, "石像鬼", 26, {8, 0, false, true, 8}, Ability::Sleep, {
+      {203, "石像鬼", 50, {8, 0, false, true, 8}, Ability::Sleep, {
           {0, "沉睡", {}, {}, "按金属化层数获得格挡"},
           {1, "苏醒僵直", {PrimitiveEffectSpec{TargetBinding::Actor, RemoveStatusSpec{kDormantStatus}},
                            PrimitiveEffectSpec{TargetBinding::Actor, RemoveStatusSpec{kMetallicizeStatus}}},
            {}, "本次行动不攻击"},
           {2, "爪击", {Strike(8)}}, {3, "撕裂", {Strike(4), Strike(4)}},
           {4, "石化皮肤", {Guard(8), Strength(2)}}}, {{2, 3, 4}}},
-      {204, "守钟人", 32, {}, Ability::Bell, {
+      {204, "守钟人", 40, {}, Ability::Bell, {
           {1, "敲击", {Strike(9)}}, {2, "鸣钟", {}, {First, 0, 2}, "唤醒石像鬼"},
           {3, "铜锤", {Strike(12)}}, {4, "自卫", {Strike(7), Guard(8)}}}, {{2, 3, 4}}},
       {205, "窃金鼠", 22, {}, Ability::Steal, {
@@ -127,10 +127,10 @@ const std::vector<MonsterInfo>& Monsters() {
           {1, "毒液", {Strike(11), Apply(kPoisonStatus, 3)}},
           {2, "吸血撕咬", {Strike(6), Strike(6), Strike(6)}, {}, "每段实际伤害回复 4 生命"},
           {3, "甩尾", {Strike(17), Apply(kWeakStatus, 1)}}}, {{1, 2, 3}}},
-      {213, "镜廊剑士", 46, {}, Ability::Swordsman, {
+      {213, "镜廊剑士", 60, {}, Ability::Swordsman, {
           {1, "横斩", {Strike(12)}}, {2, "二连斩", {Strike(5), Strike(5)}}, {3, "重斩", {Strike(16)}},
           {4, "剑阵", {Guard(8), Strength(1)}, {Others, 8, 1}}}, {{1, 2, 3, 4}}},
-      {214, "镜中倒影", 30, {}, Ability::Mirror, {
+      {214, "镜中倒影", 44, {}, Ability::Mirror, {
           {0, "显形", {Guard(8)}}, {1, "横斩", {Strike(7)}}, {2, "二连斩", {Strike(3), Strike(3)}},
           {3, "重斩", {Strike(10)}}, {4, "剑阵", {Guard(4), Strength(1)}, {Others, 4, 1}}}, {{1}}},
       {215, "古城行刑官", 80, {0, 1}, Ability::None, {
@@ -139,17 +139,19 @@ const std::vector<MonsterInfo>& Monsters() {
 
       // E04～E06。感染不是中毒，医生和试药鼠均不施加毒层。
       {221, "钟楼守卫", 147, {0, 1}, Ability::Pendulum, {
-          {1, "铜锤", {Strike(16)}}, {2, "短鸣", {Strike(12), Guard(10)}},
-          {3, "长鸣", {Strike(9), Strike(9), Strike(9), Strength(2)}}}, {{1, 2, 3}}},
+          {1, "敲钟", {Strike(20), Apply(kWeakStatus, 2)}},
+          {2, "短鸣", {Strike(12), Guard(10), Strength(2)}},
+          {3, "长鸣", {Strike(5), Strike(5), Strike(5), Strength(2)}}}, {{1, 2, 2, 3}}},
       {222, "银镜骑士", 300, {10}, Ability::Shatter, {
           {1, "剑盾齐击", {Strike(15), Guard(8)}}, {2, "银光连斩", {Strike(6), Strike(6), Strike(6)}},
           {3, "纵劈", {Strike(24)}}, {4, "修复镜甲", {Strike(10), Guard(16), Operation(EnemyOperation::ClearWeakVulnerable)}}},
           {{1, 2, 3, 4}}},
-      {223, "瘟疫医生", 84, {0, 1}, Ability::Infection, {
-          {1, "飞针", {Strike(8)}}, {2, "防护", {Guard(12)}}, {3, "手术刀", {Strike(16)}}}, {{1, 2, 3}}},
-      {224, "试药鼠", 27, {}, Ability::None, {
+      {223, "瘟疫医生", 150, {0, 3}, Ability::Infection, {
+          {1, "飞针", {Strike(1), Strike(1), Strike(1), Strength(2)}, {Others, 0, 2}},
+          {2, "防护", {Guard(20)}}, {3, "手术刀", {Strike(12), Guard(10)}}}, {{1, 2, 3}}},
+      {224, "试药鼠", 80, {}, Ability::InfectionMinion, {
           {1, "啃咬", {Strike(5)}}, {2, "疯狂撕咬", {Strike(3), Strike(3)}},
-          {3, "抓伤", {Strike(4), Apply(kWeakStatus, 1)}}}, {{1, 2, 3}, {2, 3, 1}}},
+          {3, "抓伤", {Strike(4), Apply(kWeakStatus, 2)}}}, {{1, 2, 3}, {2, 3, 1}}},
 
       // 王城与神殿 W09～W12。
       {301, "城墙弩炮", 76, {8, 1}, Ability::None, {
@@ -173,7 +175,7 @@ const std::vector<MonsterInfo>& Monsters() {
           {3, "挥砍", {Strike(5)}, {First, 4}}}, {{2, 3, 1}, {1, 2, 3}}},
 
       // S09～S12。
-      {311, "赤拳斗士", 96, {0, 1}, Ability::Fury, {
+      {311, "赤拳斗士", 96, {}, Ability::Fury, {
           {1, "架势", {Strike(16), Guard(10)}}, {2, "反击", {Strike(9), Strike(9)}},
           {3, "重拳", {Strike(24), Apply(kWeakStatus, 1)}}}, {{1, 2, 3}}},
       {312, "神殿裁判官", 90, {12, 1}, Ability::Judgment, {
@@ -185,20 +187,23 @@ const std::vector<MonsterInfo>& Monsters() {
           {3, "激怒", {Guard(10)}, {Second, 0, 3}}, {4, "激怒", {Strength(3), Guard(10)}}}, {{1, 2, 3}}},
       {314, "战狮", 58, {}, Ability::None, {
           {1, "扑击", {Strike(10)}}, {2, "撕咬", {Strike(6), Strike(6)}}, {3, "猛扑", {Strike(14)}}}, {{1, 2, 3}}},
-      {315, "殿前死士", 30, {}, Ability::LifeLink, {
-          {1, "突刺", {Strike(6)}}, {2, "斩击", {Strike(8)}},
-          {3, "连刺", {Strike(4), Strike(4)}}}, {{1, 2, 3}}},
+      {315, "殿前死士", 35, {}, Ability::LifeLink, {
+          {1, "突刺", {Strike(6), Apply(kVulnerableStatus, 1)}},
+          {2, "斩击", {Strike(8), Apply(kFrailStatus, 1)}},
+          {3, "连刺", {Strike(4), Strike(4)}},
+          {4, "死誓", {Apply(kDexterityStatus, -1), Strength(1)}, {Others, 0, 1}}}, {{1, 2, 3, 4}}},
 
       // E07～E09。
-      {321, "竞技场冠军", 120, {0, 1}, Ability::Champion, {
-          {1, "盾拳", {Strike(18), Guard(10)}}, {2, "三连斩", {Strike(8), Strike(8), Strike(8)}},
-          {3, "重劈", {Strike(32)}}, {4, "狂怒连击", {Strike(11), Strike(11), Strength(2)}}}, {{1, 2, 3}}},
+      {321, "竞技场冠军", 120, {}, Ability::Champion, {
+          {1, "盾拳", {Strike(18), Guard(10)}}, {2, "二连斩", {Strike(10), Strike(10)}},
+          {3, "重劈", {Strike(32)}}, {4, "狂怒连击", {Strike(6), Strike(6), Strike(6)}}}, {{1, 2, 3}}},
       {322, "神殿战狮", 54, {0, 1}, Ability::Imbalance, {
           {1, "猛扑", {Strike(14)}}, {2, "蹲守", {Strike(7), Guard(8)}}}, {{1, 2}, {2, 1}}},
-      {323, "戒律祭司", 116, {12, 2}, Ability::Discipline, {
-          {1, "禁武", {Strike(14)}}, {2, "禁术", {Strike(8), Strike(8)}},
-          {3, "裁决", {Strike(28), Strength(2)}}, {4, "禁武", {Strike(22)}},
-          {5, "禁术", {Strike(12), Strike(12)}}}, {{1, 2, 3}}}
+      {323, "戒律祭司", 116, {12}, Ability::Discipline, {
+          {1, "禁武", {Strike(10), Apply(kVulnerableStatus, 3)}},
+          {2, "禁术", {Strike(8), Strike(8), Apply(kFrailStatus, 1)}},
+          {3, "裁决", {Strike(7), Strike(7), Strike(7)}},
+          {4, "立戒", {Strength(4), Guard(15)}}}, {{1, 2, 3, 4}}}
   };
   return monsters;
 }

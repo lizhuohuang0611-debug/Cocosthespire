@@ -98,9 +98,10 @@ void Catalog() {
           !FindBossRelicInfo(item.id) && !FindEventRelic(item.id), "目录缺失、编号重复或跨池冲突");
     if (HasRelicEffect(item.id)) ++playable;
   }
-  // 原 33 件加局外金币与药水两项，不把新增首领和初始遗物算进常规/商店池。
-  Check(ids.size() == 132 && playable == 35 && HasRelicEffect(CommonRelic(28)) &&
-        HasRelicEffect(UncommonRelic(14)) && !FindRelicInfo(kRelicPlaceholder), "遗物目录发布范围不符");
+  // 核对已发布的常规和商店遗物，不包括首领和初始遗物。
+  Check(ids.size() == 132 && playable == 37 && HasRelicEffect(CommonRelic(28)) &&
+        HasRelicEffect(UncommonRelic(14)) && HasRelicEffect(RareRelic(9)) &&
+        HasRelicEffect(ShopRelic(1)) && !FindRelicInfo(kRelicPlaceholder), "遗物目录发布范围不符");
   for (auto hero : {iron, silent, CardPool::Ronin}) {
     const auto deck = StarterDeck(hero);
     const RelicSet owned;

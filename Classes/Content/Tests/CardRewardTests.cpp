@@ -131,10 +131,10 @@ void PlayablePools() {
              314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 325}, {404});
   checkPool(CardPool::Ronin, Rarity::Common, {102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 114, 116});
   checkPool(CardPool::Ronin, Rarity::Uncommon, {201, 202, 205, 206, 207, 212, 213, 215, 216, 217, 221});
-  checkPool(CardPool::Ronin, Rarity::Rare, {301, 302, 303, 304, 305, 306, 309, 311, 312});
+  checkPool(CardPool::Ronin, Rarity::Rare, {301, 302, 303, 304, 305, 306, 307, 309, 311, 312});
   checkPool(CardPool::Colorless, Rarity::Uncommon,
             {1, 4, 5, 6, 10, 18, 20, 23, 24, 27, 28, 41, 43, 46, 48, 49, 52, 53});
-  checkPool(CardPool::Colorless, Rarity::Rare, {12, 33, 35, 56, 61, 62, 65, 66, 68});
+  checkPool(CardPool::Colorless, Rarity::Rare, {12, 33, 35, 55, 56, 61, 62, 65, 66, 68});
   const auto base = PlayableRewardCards(CardPool::Colorless, false, Rarity::Uncommon, false);
   const auto a = base.front().definition, b = base.back().definition;
   const std::vector<DeckEntry> duplicates{{a, false}, {a, true}, {b, false}, {a, false}};

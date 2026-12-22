@@ -226,7 +226,7 @@ private:
         else
         {
             const char* potion = config_.character == cts::content::kIroncladCharacter ? "鲜血药水"
-                : config_.character == cts::content::kSilentCharacter ? "毒药水" : "无可用药水";
+                : config_.character == cts::content::kSilentCharacter ? "毒药水" : "专注酊剂";
             build_hint_->setString(std::string("起始牌全升级 + 3 张已发布职业牌+，最大生命 +60，") + potion + "。");
         }
     }

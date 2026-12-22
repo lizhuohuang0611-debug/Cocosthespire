@@ -82,7 +82,8 @@ void Colorless(Pool cards) {
   cards.Pending(31, "磁力", Power, Rare, 2, 1);
   cards.Pending(33, "残虐天性", Power, Rare, 0, 0);
   cards.Pending(35, "暴力", Skill, Rare, 0, 0);
-  cards.Pending(55, "炼制药水", Skill, Rare, 1, 0);
+  const PrimitiveEffectSpec brew{TargetBinding::Actor, battle::GeneratePotionSpec{false}};
+  cards.Add(55, "炼制药水", Skill, Rare, Exhaust(Self(1, {brew})), Exhaust(Self(0, {brew})));
   cards.Pending(56, "天选", Skill, Rare, 1, 1);
   cards.Pending(58, "流星锤", Attack, Rare, 0, 0);
   cards.Pending(59, "劫难", Power, Rare, 3, 2);

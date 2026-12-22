@@ -54,6 +54,7 @@ Color3B ColorOf(StatusType type)
         case StatusType::kIntangible:
             return Color3B(150, 200, 220);
         case StatusType::kReplay:
+        case StatusType::kRitual:
             return Color3B(210, 170, 90);
         case StatusType::kRegeneration:
             return Color3B(48, 111, 77);
@@ -119,6 +120,8 @@ cts::battle::StatusTypeId CoreStatusId(StatusType type)
             return cts::battle::kReplayStrikeStatus;
         case StatusType::kRegeneration:
             return cts::battle::kRegenerationStatus;
+        case StatusType::kRitual:
+            return cts::battle::kRitualStatus;
         case StatusType::kBarricade:
             return cts::battle::kBarricadeStatus;
         case StatusType::kCrown:
