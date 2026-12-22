@@ -237,7 +237,10 @@ void HandLayout::DrawAim(const Vec2& from, const Vec2& to, bool valid)
         previous = point;
     }
 
-    Vec2 direction = to - previous;
+    // 曲线是二次贝塞尔，终点处切线方向为 to - control。
+    // 之前用 to - previous，而 previous 在循环结束时已经等于 to，
+    // 方向退化成零向量，只能回退到 (0, 1)，所以箭头永远朝上。
+    Vec2 direction = to - control;
     if (direction.length() < 0.001f)
     {
         direction = Vec2(0, 1);

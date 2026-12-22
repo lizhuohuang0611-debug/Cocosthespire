@@ -79,7 +79,7 @@ PreparedPlay Prepare(const BattleState& state, const PlayerState& player,
   options.kind = form.cardClass;
   options.xCost = form.xCost;
   options.registry = registry;
-  options.repeats = instance.replay;
+  options.repeats = instance.replay + player.potionNextCardReplays;
   // 士兵炖汤沿用药水的名称判定，与地狱狂徒的内容标签是两个规则。
   if (definition.displayName.find("打击") != std::string::npos) {
     const auto layers = StatusSystem::Stacks(state, player.entity, kReplayStrikeStatus);

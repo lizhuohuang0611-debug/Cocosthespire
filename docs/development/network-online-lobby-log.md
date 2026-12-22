@@ -11,11 +11,11 @@
   - 断线中止经 `AdventureRun::Cancel` 产生真实 `RoomAborted` stop，永久资源不变；重连后以新 `BattleId` 同 seed 从入口恢复，旧场次命令按 `WrongBattle` 失效。
   - `Finish()`、`OpenCards()`、`ChooseCard()` 透传到 `AdventureRun`，支持真实终局写回与双方各选一次奖励牌。
 
-### 2. 协议回归（当前版本 v7）
+### 2. 协议回归（当前版本 v8）
 - `ProtocolCodecTests` 新增：
   - 含 `EnemyView.phase=2`、`ChoiceView.rule=TargetDomain::OwnDiscard`、`cardOptions`、`EnergyGainedEvent`、`HpHealedEvent`、三种 `DamageKind` 的 `DamageAppliedEvent`、`EnemyPhaseChangedEvent` 的整帧编码→解码→重编码字节一致与逐字段断言。
   - 4 个新增 `TargetDomain` 的编码/解码往返。
-  - 本次将协议版本升到 v7（合并远端卡面感染同步的 v6 变更与联机冒险动作 / 只读状态消息），拒绝与旧客户端混用。
+  - 本次将协议版本升到 v8（合并远端药水槽位 / 卡面感染同步与联机冒险动作 / 只读状态消息），拒绝与旧客户端混用。
 
 ### 3. 联机大厅控制器与界面
 - 新增 `cts::network::OnlineLobby`（不依赖 Cocos）：
@@ -67,7 +67,7 @@
 - 新增 `Classes/Network/OnlineAdventure.h/.cpp`：
   - `OnlineAdventureFlow` 以房主 `AdventureRun` 为唯一权威，管理地图投票、战斗待开、战后选牌、精英/宝箱/首领遗物、火堆、事件投票与事件卡、商店买卖/删牌/离开、阶段推进与最终胜负。
   - 地图投票：双方选择同一可用节点时进入该节点；不同时由房主独立随机流二选一并广播同一结果；所有永久资源、金币、卡组、HP 与地图状态只在房主侧修改。
-  - 新增 `AdventureAction` / `AdventureState` 原始字节负载的编解码，所有视图字段带长度上限校验，并通过 `OnlineLobby` 以协议 v7 广播。
+  - 新增 `AdventureAction` / `AdventureState` 原始字节负载的编解码，所有视图字段带长度上限校验，并通过 `OnlineLobby` 以协议 v8 广播。
 - `OnlineLobby` 接入 `OnlineAdventureFlow`：
   - 新增 `StartAdventure()`、`HostAdventureStarted()`、`GuestAdventureStarted()`、`AdventureView()`、`SubmitAdventureAction()`、`FinishAdventureBattle()`；房主启动后进入地图而不是直接开第一层战斗。
   - 房主轮询时排空访客动作、推进 flow、按 `Revision()` 变化广播只读视图，并在 flow 产生待开战斗时调用 `AdventureRunHost::StartRoomBattle`。

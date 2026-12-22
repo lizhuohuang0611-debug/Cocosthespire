@@ -141,7 +141,7 @@ bool StatusSystem::IsSupported(StatusTypeId type) {
          kIntangibleStatus == type || kReplayStrikeStatus == type ||
          type == kRegenerationStatus || type == kBarricadeStatus || type == kCrownStatus ||
          type == kRageStatus || type == kStaggeredStatus || type == kSleepingStatus ||
-         type == kDormantStatus || type == kMetallicizeStatus || type == kShatterStatus;
+         type == kDormantStatus || type == kMetallicizeStatus || type == kShatterStatus || type == kRitualStatus;
 }
 
 /***************************************************************************

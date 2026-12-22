@@ -17,6 +17,7 @@
 #include <set>
 #include <vector>
 
+#include "Battle/Systems/EnemyReactions.h"
 #include "Common/BattleFacadeAdapter.h"
 #include "Content/Dragon.h"
 #include "Content/Monsters.h"
@@ -211,8 +212,10 @@ void CheckAdventureStartAndBattleSync() {
     const auto* monster = cts::content::MonsterForDefinition(definition);
     if (monster != nullptr)
     {
-      Require(host_snapshot->enemies[i].combatant.maxHp == monster->duo.maxHp &&
-                  guest_snapshot->enemies[i].combatant.maxHp == monster->duo.maxHp,
+      const int expectedHp = cts::battle::EnemyReactions::OpeningHp(
+          monster->duo, setup->seed, i, 2);
+      Require(host_snapshot->enemies[i].combatant.maxHp == expectedHp &&
+                  guest_snapshot->enemies[i].combatant.maxHp == expectedHp,
               "Duo monster HP does not use the 1.8x multiplier");
     }
     const auto& intent = host_snapshot->enemies[i].intent;
@@ -226,14 +229,16 @@ void CheckAdventureStartAndBattleSync() {
             return std::get<cts::battle::PrimitiveEffectSpec>(effect).targets ==
                    cts::battle::TargetBinding::IntentTargets;
           });
-      const std::size_t expected = targetsPlayer ? 1 : 0;
+      const std::size_t expected = targetsPlayer ? host_snapshot->players.size() : 0;
       Require(intent->targets.size() == expected,
               "Duo enemy intent target count invalid");
       if (targetsPlayer)
       {
-        const std::uint64_t first = (i % 2 == 0) ? 1 : 2;
-        Require(static_cast<std::uint64_t>(intent->targets[0]) == first,
-                "Duo single-target intent did not alternate by enemy position");
+        for (const auto target : intent->targets)
+        {
+          const auto id = static_cast<std::uint64_t>(target);
+          Require(id == 1 || id == 2, "Duo enemy intent did not hit all living players");
+        }
       }
     }
   }

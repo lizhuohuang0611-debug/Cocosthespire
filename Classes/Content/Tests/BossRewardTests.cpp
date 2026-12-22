@@ -135,7 +135,7 @@ void CheckPublishedMedusaPool() {
   constexpr auto boss = StageBoss::Medusa;
   for (std::uint32_t pick : {0u, 1u}) {
     BossRewards rewards;
-    Script script{{7, 0}, {5, 0}, {2, pick}};
+    Script script{{7, 0}, {6, 0}, {2, pick}};
     const auto* offer = rewards.Open(boss, StarterDeck(CardPool::Ironclad), script, unavailable);
     const auto id = BossRelicId(boss, static_cast<std::uint8_t>(pick + 1));
     Require(offer && script.Done() && offer->relics[2] == id &&
@@ -152,8 +152,8 @@ void CheckDeckAndStamp() {
   const auto blind = CardId(CardPool::Colorless, 20);
   const auto trip = CardId(CardPool::Colorless, 28);
   const auto noUpgrade = CardId(CardPool::Colorless, 2);  // 发现有设计费用，但未发布升级形态。
-  const auto potion = CardId(CardPool::Colorless, 55);
-  for (auto id : {noUpgrade, potion}) {
+  const auto pendingRare = CardId(CardPool::Colorless, 60);
+  for (auto id : {noUpgrade, pendingRare}) {
     const auto* pending = FindCardInfo(id);
     Require(pending && pending->upgradedCost && !pending->CanPlayForm(true) && !CardRegistry{}.findCard(id),
             "印章反例应有设计但无可执行升级");
@@ -184,7 +184,7 @@ void CheckDeckAndStamp() {
   deck.push_back({colorless, true});
   deck.push_back({blind});
   deck.push_back({trip});
-  deck.push_back({potion});  // 未发布稀有牌不能作为印章目标。
+  deck.push_back({pendingRare});  // 未发布稀有牌不能作为印章目标。
   deck.push_back({rare});  // 刚领取的阶段稀有牌
   Script stamp{{8, 0}, {6, 0}, {3, 2}};
   const auto* offer = rewards.Open(boss, deck, stamp);
@@ -193,7 +193,7 @@ void CheckDeckAndStamp() {
           offer->stampTargets == std::vector<CardDefinitionId>{basic, colorless, blind, trip, rare},
           "星盘、潘多拉魔盒或印章筛选错误");
   Require(!rewards.Choose(boss, id) && !rewards.Choose(boss, id, noUpgrade) &&
-          !rewards.Choose(boss, id, potion), "印章必须指定合法牌");
+          !rewards.Choose(boss, id, pendingRare), "印章必须指定合法牌");
   for (auto target : offer->stampTargets) {
     auto copy = rewards;
     const auto chosen = copy.Choose(boss, id, target);

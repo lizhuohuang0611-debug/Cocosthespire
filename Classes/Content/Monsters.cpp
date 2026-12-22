@@ -88,15 +88,6 @@ unsigned SelectMove(const MonsterInfo& monster, const EnemyDecisionView& view, s
       if (!firstAlive) return previous == 0 || previous == 4 ? 1 : previous;
       return view.round % 3 == 1 ? 3 : ordinary;
     case Ability::Champion: return facts.crossedThreshold ? 4 : current;
-    case Ability::Discipline:
-      if (current == 1 || current == 2) {
-        const auto banned = current == 1 ? CardKind::Attack : CardKind::Skill;
-        for (const auto card : facts.played) {
-          const auto* info = FindCardInfo(card);
-          if (info && info->kind == banned) return current + 3;
-        }
-      }
-      return current;
     case Ability::Enrage: return facts.enraged || previous == 4 || 2LL * self.hp <= self.maxHp ? 4 : current;
     case Ability::Judgment:
       if (current == 2 || current == 4) return enemy::Stacks(self, kArtifactStatus) ? 4 : 2;
@@ -161,7 +152,7 @@ EnemyPlan MonsterInfo::Decide(const EnemyDecisionView& view, DecisionRandom& ran
   if (ability == Ability::Reflection && local == 2) bonus = std::clamp(facts.reflectedLoss, 0, 15);
   if (ability == Ability::Imbalance && view.enemies.size() == 2) {
     const auto& other = view.enemies[1 - slot];
-    if (other.hp > 0 && it->hp - other.hp >= 15) bonus = 8;
+    if (other.hp > 0 && it->hp - other.hp >= 10) bonus = 10;
   }
   bool targetsPlayer = false;
   for (auto& effect : result.effects) {

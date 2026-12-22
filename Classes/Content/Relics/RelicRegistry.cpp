@@ -28,7 +28,7 @@ Support EffectSupport(Id id, Family family) {
   if (id == kBurningBlood || id == Id{4006}) return Support::Adventure;
   if (id == BossRelicId(StageBoss::Taotie, 2) || id == BossRelicId(StageBoss::Mirror, 3) ||
       id == GeneralBossRelicId(12) || id == GeneralBossRelicId(13) ||
-      id == GeneralBossRelicId(14) || id == GeneralBossRelicId(15)) return Support::Adventure;
+      id == GeneralBossRelicId(14) || id == GeneralBossRelicId(15) || id == GeneralBossRelicId(17)) return Support::Adventure;
   return Support::CatalogOnly;
 }
 }  // namespace

@@ -69,6 +69,7 @@ bool HasRelicEffect(RelicDefinitionId id) {
   if (FindBattleRelic(id)) return true;
   // 这些效果由冒险层在拾取、进入房间、消费或胜利时处理，不注册空战斗钩子。
   switch (id) {
+    case RareRelic(9): case ShopRelic(1):
     case CommonRelic(10): case CommonRelic(11): case CommonRelic(12):
     case CommonRelic(16): case CommonRelic(17): case CommonRelic(18):
     case CommonRelic(23): case CommonRelic(28): case CommonRelic(29): case CommonRelic(36):

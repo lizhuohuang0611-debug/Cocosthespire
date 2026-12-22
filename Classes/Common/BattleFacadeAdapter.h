@@ -27,7 +27,7 @@ public:
     PlayResult EndTurn() override;
     PlayResult ChooseCards(const std::vector<int>& card_instance_ids) override;
     PlayResult ChooseTargets(const std::vector<int>& entity_ids) override;
-    PlayResult UsePotion(int potion_id, int target_enemy_id) override;
+    PlayResult UsePotion(std::size_t slot, int potion_id, std::optional<int> target_id) override;
     std::vector<BattleEvent> ConsumeEvents() override;
     std::vector<CardViewData> GetPileCards(PileKind pile) const override;
     bool IsOver() const override;
@@ -41,7 +41,8 @@ private:
     bool IsAllyEntity(battle::EntityId id) const;
     std::string TargetName(battle::EntityId id) const;
     PlayResult Submit(battle::BattleCommand command);
-    void ApplyUpdates(std::vector<battle::BattleUpdate> updates);
+    void ApplyUpdates(std::vector<battle::BattleUpdate> updates,
+                      std::optional<battle::CommandId> immediate_potion = std::nullopt);
     void TrackChoice(const battle::BattleFrame& frame);
     void ConvertSnapshot(const battle::BattleSnapshot& snapshot) const;
     void AppendBlockDiff(const battle::BattleSnapshot& snapshot);
@@ -51,6 +52,8 @@ private:
     battle::PlayerId local_player_;
     mutable BattleViewState view_;
     std::vector<BattleEvent> events_;
+    std::optional<battle::CommandId> pending_potion_use_;
+    std::optional<battle::BattleVersion> pending_potion_version_;
     std::optional<battle::CardPlayedEvent> choice_source_;
     std::optional<battle::ChoiceRequestId> choice_request_;
     std::size_t next_choice_index_ = 0;

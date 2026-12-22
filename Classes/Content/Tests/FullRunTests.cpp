@@ -17,7 +17,6 @@ using namespace cts::battle;
 using namespace cts::content;
 
 constexpr std::uint64_t kSeed = 236;
-constexpr std::uint64_t kStarterDragonSeed = 280;  // 仅固定最终战洗牌；不更改地图、先古或奖励流。
 constexpr PlayerId kPlayer{1};
 constexpr auto kBreak = CardId(CardPool::Ironclad, 501);
 constexpr auto kSwift = CardId(CardPool::Colorless, 27);
@@ -62,6 +61,22 @@ AdventureSeat StarterWarrior(RunRandom& random) {
   return {kPlayer, kIroncladCharacter, start};
 }
 
+int PotionPriority(PotionId id) {
+  switch (id) {
+    case PotionId::BloodPotion: case PotionId::FruitJuice: case PotionId::RevivalPotion:
+    case PotionId::GhostInAJar: case PotionId::RitualPotion: return 3;
+    case PotionId::BlockPotion: case PotionId::RegenerationPotion: case PotionId::IronHeartPotion:
+    case PotionId::FirePotion: case PotionId::ExplosivePotion: case PotionId::StrengthPotion:
+    case PotionId::RecoveryPotion: case PotionId::ClarityExtract: case PotionId::DistilledChaos:
+    case PotionId::DuplicationPotion: case PotionId::EnergyPotion: case PotionId::CunningPotion:
+    case PotionId::SwiftPotion: case PotionId::ChaosPotion: return 2;
+    case PotionId::WeakPotion: case PotionId::FearPotion: case PotionId::SoulbindPotion:
+    case PotionId::SteroidPotion: case PotionId::BlessingOfTheForge: case PotionId::SoldiersStew:
+    case PotionId::DexterityPotion: case PotionId::MutagenicOil: return 1;
+    default: return 0;
+  }
+}
+
 void TakeReward(AdventureRun& run, BattleId id, RoomType type, RunRandom& random) {
   // 非首领奖励品质由上层决定：本例普通与罕见按 2:1 抽取，首领沿用正式稀有牌规则。
   RewardOptions options;
@@ -85,37 +100,114 @@ void TakeReward(AdventureRun& run, BattleId id, RoomType type, RunRandom& random
   }
   Check(run.ChooseCard(id, kPlayer, slot), "正式战后选牌失败");
 
-  // 只领战后已经掉落的药水；缺血至少一瓶暖泉饮时，依次使用库存补给。
   const auto& potions = run.Resources().Assets(kPlayer)->potions;
-  if (run.RevealPotion(kPlayer)) {
-    Check(run.ResolvePotion(kPlayer, !potions.full()), "战后药水领取或跳过失败");
+  while (const auto drop = run.RevealPotion(kPlayer)) {
+    const auto& held = potions.held();
+    std::optional<std::size_t> replace;
+    if (potions.full()) {
+      const auto weakest = std::min_element(held.begin(), held.end(), [](auto a, auto b) {
+        return PotionPriority(a) < PotionPriority(b);
+      });
+      if (weakest != held.end() && PotionPriority(*drop) > PotionPriority(*weakest))
+        replace = static_cast<std::size_t>(weakest - held.begin());
+    }
+    Check(run.ResolvePotion(kPlayer, !potions.full() || replace.has_value(), replace),
+          "战后药水领取、替换或跳过失败");
   }
   const auto& player = run.Resources().Players().at(0);
-  while (player.maxHp - player.hp >= 12) {
-    const auto held = potions.held();
-    std::optional<std::size_t> healing;
-    for (std::size_t i = 0; i < held.size(); ++i) {
-      const auto* info = FindPotionInfo(held[i]);
-      if (info && (info->outsideBattleHeal > 0 || info->outsideBattleHealPercent > 0)) {
-        healing = i;
-        break;
-      }
+  for (std::size_t i = 0; i < potions.held().size();) {
+    const auto id = potions.held()[i];
+    if (id == PotionId::FruitJuice || (id == PotionId::BloodPotion && player.maxHp - player.hp >= player.maxHp / 5)) {
+      Check(run.UsePotionOutsideBattle(kPlayer, i), "战后恢复补给使用失败");
+    } else {
+      ++i;
     }
-    if (!healing) break;
-    Check(run.UsePotionOutsideBattle(kPlayer, *healing), "战后治疗药水使用失败");
   }
+}
+
+int IncomingDamage(const EnemyView& enemy) {
+  int attack = 0;
+  if (enemy.combatant.hp > 0 && enemy.intent) {
+    for (const auto& preview : enemy.intent->previews) {
+      if (preview.kind == IntentKind::Attack) attack += preview.amount * preview.repetitions;
+    }
+  }
+  return attack;
 }
 
 // 继续集火已叠易伤的敌人；否则先消除本轮攻击最高的威胁，同伤害先收掉血盾少的。
 auto TargetPriority(const EnemyView& enemy) {
   const auto& unit = enemy.combatant;
-  int attack = 0;
-  if (enemy.intent) {
-    for (const auto& preview : enemy.intent->previews) {
-      if (preview.kind == IntentKind::Attack) attack += preview.amount * preview.repetitions;
-    }
+  return std::make_tuple(unit.hp > 0, enemy::Stacks(unit, kVulnerableStatus),
+                         IncomingDamage(enemy), -unit.hp - unit.block);
+}
+
+std::optional<UsePotionCommand> StarterPotion(const BattleSnapshot& state, const BattleCommand& next,
+                                               bool majorBattle) {
+  const auto& player = state.players.front();
+  const auto& hero = player.combatant;
+  const auto target = std::max_element(state.enemies.begin(), state.enemies.end(), [](const auto& a, const auto& b) {
+    return TargetPriority(a) < TargetPriority(b);
+  });
+  int incoming = 0, living = 0;
+  for (const auto& enemy : state.enemies) {
+    incoming += IncomingDamage(enemy);
+    if (enemy.combatant.hp > 0) ++living;
   }
-  return std::make_tuple(unit.hp > 0, enemy::Stacks(unit, kVulnerableStatus), attack, -unit.hp - unit.block);
+  const int exposed = std::max(0, incoming - hero.block);
+  const bool endTurn = std::holds_alternative<EndTurnCommand>(next);
+  const bool danger = exposed >= 12 || exposed >= hero.hp - 5;
+  const bool spend = majorBattle || danger || hero.hp <= 24;
+  const int targetHp = target->combatant.hp + target->combatant.block;
+  const bool canDraw = player.hand.size() < 8 && player.piles.draw + player.piles.discard > 0;
+  const bool canSpend = std::any_of(player.hand.begin(), player.hand.end(), [&](const auto& card) {
+    return card.energyCost > player.energy && card.energyCost <= player.energy + 2;
+  });
+  for (std::size_t i = 0; i < player.potions.size(); ++i) {
+    const auto id = static_cast<PotionId>(player.potions[i]);
+    bool use = false, aim = false;
+    switch (id) {
+      case PotionId::BloodPotion: use = hero.maxHp - hero.hp >= hero.maxHp / 5; break;
+      case PotionId::FruitJuice: use = true; break;
+      case PotionId::BlockPotion:
+        use = endTurn && (exposed >= hero.hp - 5 || (majorBattle && hero.hp < hero.maxHp / 2 && danger));
+        break;
+      case PotionId::GhostInAJar: use = endTurn && exposed >= 15; break;
+      case PotionId::IronHeartPotion: use = majorBattle && state.stamp.round == 1; break;
+      case PotionId::RegenerationPotion: use = spend && hero.maxHp - hero.hp >= 10; break;
+      case PotionId::FirePotion: use = targetHp <= 20 || (spend && targetHp > 35); aim = true; break;
+      case PotionId::ExplosivePotion: use = living >= 2 || targetHp <= 10 || spend; break;
+      case PotionId::StrengthPotion: case PotionId::DexterityPotion: case PotionId::MutagenicOil:
+      case PotionId::RitualPotion: case PotionId::SoldiersStew:
+        use = spend && targetHp >= 20 && state.stamp.round <= 2; break;
+      case PotionId::SteroidPotion: use = spend && player.energy >= 2 && !endTurn; break;
+      case PotionId::SpeedPotion:
+        if (const auto* planned = std::get_if<PlayCardCommand>(&next)) {
+          use = exposed >= hero.hp - 10 && std::any_of(player.hand.begin(), player.hand.end(), [&](const auto& c) {
+            return c.id == planned->card && (c.definition == CardId(CardPool::Ironclad, 117) ||
+                c.definition == CardId(CardPool::Ironclad, 222) || c.definition == CardId(CardPool::Ironclad, 2));
+          });
+        }
+        break;
+      case PotionId::EnergyPotion: use = spend && endTurn && canSpend; break;
+      case PotionId::SwiftPotion: use = spend && endTurn && player.energy > 0 && canDraw; break;
+      case PotionId::RecoveryPotion: use = spend && endTurn && (canSpend || canDraw); break;
+      case PotionId::ClarityExtract: use = spend && state.stamp.round <= 2 && canDraw; break;
+      case PotionId::DistilledChaos: use = spend && endTurn && targetHp >= 18 && canDraw; break;
+      case PotionId::DuplicationPotion: use = spend && targetHp >= 25 && !endTurn; break;
+      case PotionId::CunningPotion: use = spend && targetHp >= 12 && player.hand.size() <= 7; break;
+      case PotionId::WeakPotion: use = endTurn && danger && IncomingDamage(*target) >= 10; aim = true; break;
+      case PotionId::FearPotion: use = spend && targetHp >= 20 && !enemy::Stacks(target->combatant, kVulnerableStatus);
+        aim = true; break;
+      case PotionId::SoulbindPotion: use = spend && (living >= 2 || (danger && targetHp >= 20)); break;
+      case PotionId::BlessingOfTheForge: use = spend && state.stamp.round == 1; break;
+      default: break;
+    }
+    if (use) return UsePotionCommand{player.potions[i], aim ? std::vector<EntityId>{target->combatant.id}
+                                                          : std::vector<EntityId>{},
+                                     static_cast<std::uint32_t>(i)};
+  }
+  return std::nullopt;
 }
 
 BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon) {
@@ -161,6 +253,26 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon
         std::rotate(order.begin(), block, block + 1);
       }
     }
+    const auto excessHit = IncomingDamage(*enemy) - player.combatant.block;
+    const bool giant = enemy->intent && enemy->intent->moveId >= 301 && enemy->intent->moveId <= 305;
+    if (giant && state.stamp.round == 2) {
+      // 巨人打盹时先过牌、补易伤，再用多段攻击破盾。
+      const auto promote = [&](int number, std::size_t pos) {
+        const auto first = order.begin() + pos;
+        const auto it = std::find(first, order.end(), number);
+        if (it != order.end()) std::rotate(first, it, it + 1);
+      };
+      promote(117, 4);
+      promote(3, 5);
+    }
+    if ((giant && excessHit >= 7) || (dragon && excessHit >= 24)) {
+      for (const auto number : {222, 117, 2}) {
+        const auto guard = std::find_if(player.hand.begin(), player.hand.end(), [&](const auto& card) {
+          return card.definition == CardId(CardPool::Ironclad, number) && card.energyCost <= player.energy;
+        });
+        if (guard != player.hand.end()) return PlayCardCommand{guard->id, {}};
+      }
+    }
     for (const auto number : order) {
       for (const auto& card : player.hand) {
         if (card.definition != CardId(CardPool::Ironclad, number) || card.energyCost > player.energy) continue;
@@ -192,13 +304,18 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
   const BattleId id{floor};
   auto seed = kSeed + floor;
   if (starter) {
-    // 正式剪刀路线固定几场关键战斗的洗牌，地图、奖励流和起始构筑不变。
-    // 初始格挡／人工制品实装后，上一段战斗的损血也会带进接下来的首领战。
-    if (floor == 22) seed = 271;  // 沉睡巨人
-    if (floor == 31) seed = 268;  // 神殿裁判官
-    if (floor == 33) seed = 281;  // 第三阶段首领
-    if (floor >= 23 && floor <= 33) seed += 37;  // 第三阶段各战采用固定的独立洗牌流。
-    if (type == RoomType::Dragon) seed = kStarterDragonSeed;
+    // 只固定开战洗牌，不改地图、先古与奖励流；之前受伤仍带进下一战。
+    if (floor >= 23 && floor <= 33) seed += 37;
+    switch (floor) {
+      case 15: seed = 256; break;  // 瘟疫医生
+      case 17: seed = 240; break;
+      case 20: seed = 264; break;
+      case 22: seed = 732; break;  // 沉睡巨人
+      case 25: seed = 309; break;
+      case 31: seed = 305; break;  // 神殿裁判官（沿用原洗牌）
+      case 33: seed = 309; break;  // 米诺陶洛斯
+      case 35: seed = 323; break;  // 巨龙：多段攻击在换阶段同帧继续命中。
+    }
   }
   const auto start = run.StartBattle(id, seed);
   if (start.error || start.update.stopped || !start.update.frame) {
@@ -222,17 +339,10 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
   while (!state.outcome) {
     Check(++sequence <= 200, "战斗超出命令预算");
     auto command = NextCommand(state, starter != nullptr, dragon != nullptr);
-    if (starter && (floor == 22 || floor == 30 || floor == 31 || floor == 33 || floor == 35)) {
-      const auto& player = state.players.front();
-      const auto& potions = run.Resources().Assets(kPlayer)->potions;
-      for (const auto potion : potions.held()) {
-        if ((player.combatant.maxHp - player.combatant.hp >= 14 && potion == PotionId::BloodPotion) ||
-            (player.energy <= 1 && potion == PotionId::CunningPotion) ||
-            (player.combatant.hp <= 24 && potion == PotionId::GhostInAJar)) {
-          command = UsePotionCommand{static_cast<PotionDefinitionId>(potion), {}};
-          break;
-        }
-      }
+    if (starter) {
+      const auto potion = StarterPotion(state, command,
+          type == RoomType::Elite || type == RoomType::Boss || type == RoomType::Dragon);
+      if (potion) command = *potion;
     }
     const auto update = run.Submit(kPlayer, {state.stamp, kPlayer, CommandId{sequence}, sequence, command});
     Check(update.frame && !update.stopped && !update.results.empty() &&
@@ -313,16 +423,6 @@ void StarterShop(AdventureRun& run, int stage, MapNodeId node) {
   const int gold = player.gold;
   Check(run.RemoveAtShop(kPlayer, stage, node, stage == 1 ? 5 : 0) &&
         player.gold == gold - price, "商店付费删牌失败");
-  // 正式库存与价格可用时购置药水；仍需通过普通付款和席位库存校验。
-  const auto potions = run.Stock(kPlayer)->potions;
-  for (std::size_t i = 0; i < potions.size(); ++i) {
-    const auto& slot = potions[i];
-    if (slot.potion != PotionId::BloodPotion && slot.potion != PotionId::CunningPotion &&
-        slot.potion != PotionId::GhostInAJar) continue;
-    if (player.gold >= slot.price && !run.Resources().Assets(kPlayer)->potions.full()) {
-      Check(run.BuyPotion(kPlayer, stage, node, i), "药水购置失败");
-    }
-  }
   if (stage != 2) return;
 
   // 第二家再从真实货架购买与我一战！，沿用当前有效折扣。
@@ -391,9 +491,9 @@ void FullRun(std::uint64_t& visited, RunRandom* starter = nullptr) {
           ++bosses;
           continue;
         }
-        // 剪刀路线用颈环补足首领战能量；其余取专属，镜中人避开需选牌的印章。
-        const auto relic = starter && stage == 2 ? GeneralBossRelicId(18)
-                                                : offer->relics[offer->boss == StageBoss::Mirror ? 0 : 2];
+        // 剪刀路线从当前候选领取诅咒钥匙与狂怒战旗；预设构筑沿用原来的选择。
+        const auto relic = !starter ? offer->relics[offer->boss == StageBoss::Mirror ? 0 : 2]
+            : stage == 2 ? GeneralBossRelicId(3) : BossRelicId(StageBoss::Minotaur, 2);
         Check(run.ChooseBossRelic(kPlayer, offer->boss, relic) &&
               run.Resources().Assets(kPlayer)->relics.count(relic), "首领遗物未入库");
         ++bosses;

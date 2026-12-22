@@ -3,6 +3,7 @@
 #define COCOSTHESPIRE_SCENES_BATTLE_SCENE_H_
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "cocos2d.h"
@@ -48,6 +49,7 @@ private:
 
     void BuildTopBar();
     void BuildPlayerArea();
+    void BuildAllyArea();
     void BuildEnemies();
     void BuildHand();
     void BuildBottomBar();
@@ -68,9 +70,11 @@ private:
     void BuildPotionButton();
     void RefreshPotionButton();
     void ShowPotions();
-    void ShowPotionTargets(int slot);
-    void OnPotionClicked(int slot);
-    void UsePotionAtSlot(int slot, int target_id);
+    void ShowPotionTargets(std::size_t slot, int potion_id, const battle::PotionDefinition& definition);
+    void OnPotionClicked(std::size_t slot, int potion_id);
+    void UsePotionAtSlot(std::size_t slot, int potion_id, std::optional<int> target_id);
+    bool CanUseBattlePotion() const;
+    cocos2d::Node* BeginPotionPanel(float width, float height, const std::string& title);
     void ClosePotionPanel();
 
     void OnPlayRequested(int hand_index, int target_id);
@@ -116,10 +120,12 @@ private:
     cocos2d::Label* discard_label_ = nullptr;
     cocos2d::Label* exhaust_label_ = nullptr;
     cocos2d::Label* turn_label_ = nullptr;
-    cocos2d::Label* ally_label_ = nullptr;
+    cocos2d::Label* ally_state_label_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
     FlatButton* potion_button_ = nullptr;
     cocos2d::Node* potion_panel_ = nullptr;
+    std::vector<int> displayed_potions_;
+    bool potion_actions_enabled_ = false;
     RelicBar* relic_bar_ = nullptr;
     BattleLogView* log_view_ = nullptr;
     cocos2d::Node* pause_overlay_ = nullptr;

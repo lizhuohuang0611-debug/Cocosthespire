@@ -713,9 +713,9 @@ void CheckCatalog() {
   Require(total.size() == 6 && total[Ironclad] == 90 && total[Silent] == 91 && total[Ronin] == 64 &&
           total[Colorless] == 58 && total[CardPool::Special] == 8 && total[CardPool::Event] == 6,
           "设计卡池数量错误");
-  // 283 种双形态；金币、状态牌、残留诅咒及六张事件牌各只有一种形态。
-  constexpr int expectedDefinitions = 283 + 5 + 6;
-  constexpr int expectedForms = 283 * 2 + 5 + 6;
+  // 285 种双形态；金币、状态牌、残留诅咒及六张事件牌各只有一种形态。
+  constexpr int expectedDefinitions = 285 + 5 + 6;
+  constexpr int expectedForms = 285 * 2 + 5 + 6;
   const auto checkChoice = [&](CardPool pool, std::uint16_t number, std::string_view name,
                                CardKind kind, int cost) {
     const auto& card = Card(pool, name);
@@ -744,7 +744,7 @@ void CheckCatalog() {
   checkChoice(Colorless, 48, "探寻打击", CardKind::Attack, 1);
   checkChoice(Silent, 220, "手上技法", CardKind::Skill, 1);
   Require(CardCatalog().size() == 311 + 6 && playable[Ironclad] == 89 && playable[Silent] == 84 &&
-          playable[Ronin] == 58 && playable[Colorless] == 50 &&
+          playable[Ronin] == 59 && playable[Colorless] == 51 &&
           playable[CardPool::Special] == 7 && playable[CardPool::Event] == 6 &&
           definitions == expectedDefinitions && forms == expectedForms &&
           definitions == registered && forms == registeredForms,
@@ -769,7 +769,7 @@ void CheckCatalog() {
   Require(rhythm.CanPlayForm(true) && rhythm.playable->base.unplayable && rhythm.playable->upgraded->unplayable &&
           volley.CanPlayForm(true) && volley.playable->base.xCost && volley.playable->upgraded->xCost,
           "节律和连射应发布两种形态，但不能当作固定费用牌");
-  for (auto id : {CardId(Colorless, 2), CardId(Colorless, 55), CardId(CardPool::Special, 7)}) {
+  for (auto id : {CardId(Colorless, 2), CardId(CardPool::Special, 7)}) {
     Require(FindCardInfo(id) && !registry.findCard(id) && !NextCardUpgrade({id, false}),
             "未发布形态不可进入正式注册表或升级");
   }
@@ -1974,7 +1974,7 @@ void CheckBatSweep() {
   for (const bool upgraded : {false, true}) {
     BattleSystem core(BattleContent());
     const DeckEntry sweep{CardId(Ironclad, 103), upgraded};
-    const auto start = core.start({BattleId{71}, 236, {{kA, kIroncladCharacter, 80, 80, {sweep}, {}}}, lineup});
+    const auto start = core.start({BattleId{71}, 236, {{kA, kIroncladCharacter, 80, 80, {sweep, sweep}, {}}}, lineup});
     Require(start.update.frame && !start.update.stopped, "蝙蝠群开场失败");
     const auto& s = start.update.frame->snapshot;
     const CommandEnvelope command{s.stamp, kA, CommandId{1}, 1, PlayCardCommand{s.players.front().hand.at(0).id, {}}};
@@ -1982,12 +1982,23 @@ void CheckBatSweep() {
     Require(update.frame && !update.stopped && !core.submit(kA, command).frame, "群体攻击未结算或被重发");
     const auto& after = update.frame->snapshot;
     std::set<EntityId> targets;
-    for (const auto& enemy : after.enemies) {
-      Require(targets.insert(enemy.combatant.id).second && enemy.combatant.hp == (upgraded ? 0 : 2),
+    const int hit = upgraded ? 13 : 9;
+    bool allFallen = true;
+    for (std::size_t i = 0; i < after.enemies.size(); ++i) {
+      const auto hp = std::max(0, s.enemies[i].combatant.hp - hit);
+      Require(targets.insert(after.enemies[i].combatant.id).second && after.enemies[i].combatant.hp == hp,
               "突破没有逐个命中三只独立蝙蝠");
+      allFallen &= !hp;
     }
     Require(targets.size() == 3 && after.players.front().combatant.hp == 79 &&
-            (upgraded ? after.outcome == BattleOutcome::Victory : !after.outcome), "突破付血或终局错误");
+            (after.outcome == BattleOutcome::Victory) == allFallen, "突破付血或终局错误");
+    if (!allFallen) {
+      const auto next = core.submit(kA, {after.stamp, kA, CommandId{2}, 2,
+          PlayCardCommand{after.players.front().hand.at(0).id, {}}});
+      Require(next.frame && next.frame->snapshot.outcome == BattleOutcome::Victory &&
+              next.frame->snapshot.players.front().combatant.hp == 78,
+              "第二次突破应击败全部剩余蝙蝠");
+    }
   }
 }
 }  // namespace

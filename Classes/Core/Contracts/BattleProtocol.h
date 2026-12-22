@@ -70,6 +70,7 @@ struct ChooseCardsCommand {
 struct UsePotionCommand {
   PotionDefinitionId potion{};
   std::vector<EntityId> targets;
+  std::optional<std::uint32_t> slot;
 };
 
 /***************************************************************************
@@ -116,6 +117,8 @@ struct PlayerView {
   bool ready;
   std::vector<CardView> hand;
   PileCounts piles;
+  std::vector<PotionDefinitionId> potions;
+  std::uint32_t potionCapacity = 0;
 };
 
 /***************************************************************************
@@ -430,6 +433,11 @@ struct PlayerSetup {
   std::vector<DeckEntry> permanentDeck;
   std::vector<RelicDefinitionId> relics;
   std::int32_t gold = 0;  // 房主的开战余额，仅用于权威托管；不下发。
+  std::vector<PotionDefinitionId> potions;
+  std::uint32_t potionCapacity = 0;
+  bool canGainPotion = true;
+  bool sacredBark = false;
+  bool lizardTail = false;
 };
 
 /***************************************************************************
@@ -442,6 +450,8 @@ struct BattleSetup {
   std::uint64_t seed;
   std::vector<PlayerSetup> players;
   std::vector<EnemyDefinitionId> encounter;
+  // 联机合作规则：攻击型敌人意图命中所有存活玩家；单机保持原目标策略。
+  bool enemyHitsAllPlayers = false;
 };
 
 /***************************************************************************

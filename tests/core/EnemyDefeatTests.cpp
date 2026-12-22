@@ -24,6 +24,7 @@ using namespace cts::content;
 
 constexpr EncounterGroup kGhouls{EncounterPool::Elite, 1, 2};
 constexpr EncounterGroup kLinked{EncounterPool::Strong, 3, 4};
+constexpr EncounterGroup kDoctor{EncounterPool::Elite, 2, 3};
 constexpr EncounterGroup kBarrels{EncounterPool::Strong, 1, 4};
 constexpr DeckEntry kHammer{CardId(CardPool::Ironclad, 202)};    // 32
 constexpr DeckEntry kQuick{CardId(CardPool::Colorless, 27)};   // 0 费，7
@@ -166,7 +167,7 @@ void GhoulCancellation() {
 void LinkedRevenge() {
   Fight f(kLinked, {kSweep, kQuick});
   f.E(0).hp = f.E(1).hp = 9;
-  Check(f.Play(1) == PlayCardResult::Resolved && f.E(2).hp == 21 &&
+  Check(f.Play(1) == PlayCardResult::Resolved && f.E(2).hp == 26 &&
         f.Stacks(f.E(2).entity, kStrengthStatus) == 4 && !f.E(0).intent && !f.E(1).intent &&
         f.Play(2, 1) == PlayCardResult::InvalidTarget, "S12 同批两人假死只能给第三人加 4 力量");
   bool finalHit = false;
@@ -188,19 +189,26 @@ void LinkedRevenge() {
         "S12 复活轮不能攻击，下一轮需同步 A3 且不得继承同批错误复仇");
   f.Next();
   Check(f.Hero().hp == 25, "S12 同步 A3 应造成 8+8+16，力量必须逐段生效");
+  for (std::size_t i = 0; i < 3; ++i) Check(f.Move(i) == 3154, "S12 第四轮必须同步 A4");
+  f.Next();
+  Check(f.Hero().hp == 25 && f.Stacks(kHero, kDexterityStatus) == -3 &&
+        f.Stacks(f.E(0).entity, kStrengthStatus) == 3 && f.Stacks(f.E(1).entity, kStrengthStatus) == 3 &&
+        f.Stacks(f.E(2).entity, kStrengthStatus) == 7 && f.Move(0) == 3151,
+        "S12 A4 不攻击，每次执行分别为目标减敏并给存活单位加力");
 }
 
 void LinkedRepeatAndVictory() {
   Fight f(kLinked);
+  f.Add(kHero, kStrengthStatus, 3);
   Check(f.Play(1, 0) == PlayCardResult::Resolved && f.Stacks(f.E(1).entity, kStrengthStatus) == 2,
         "S12 站立者没有获得首次复仇");
   f.Next();
   Check(f.Play(1, 1) == PlayCardResult::Resolved && f.Stacks(f.E(2).entity, kStrengthStatus) == 4,
         "S12 跨回合复仇没有逐人累积");
   f.Next();
-  Check(f.E(0).hp == 15 && !f.E(1).isAlive() && f.Hero().hp == 52, "S12 复活应按各自行动分别计时");
+  Check(f.E(0).hp == 15 && !f.E(1).isAlive() && f.Hero().hp == 42, "S12 复活应按各自行动分别计时");
   f.Next();
-  Check(f.Hero().hp == 28 && f.E(1).hp == 15 && f.Stacks(f.E(1).entity, kStrengthStatus) == 2,
+  Check(f.Hero().hp == 18 && f.E(1).hp == 15 && f.Stacks(f.E(1).entity, kStrengthStatus) == 2,
         "S12 复活丢失既有力量或复活轮错误攻击");
   Check(f.Play(1, 0) == PlayCardResult::Resolved && !f.E(0).defeat.retired &&
         f.Stacks(f.E(1).entity, kStrengthStatus) == 4 && f.Stacks(f.E(2).entity, kStrengthStatus) == 6,
@@ -208,7 +216,7 @@ void LinkedRepeatAndVictory() {
   f.Next();
   f.Hero().block = 40;
   f.Next();
-  Check(f.E(0).hp == 15 && f.Move(0) == 3153, "S12 第二次复活没有重新同步全组进度");
+  Check(f.E(0).hp == 15 && f.Move(0) == 3152, "S12 第二次复活没有重新同步全组进度");
 
   for (bool together : {true, false}) {
     Fight end(kLinked, {kSweep, kHammer});
@@ -232,20 +240,20 @@ void LinkedRepeatAndVictory() {
 void LinkedAlternateBatches() {
   Fight echo(kLinked, {kEcho});
   echo.E(0).hp = echo.E(1).hp = 10;
-  Check(echo.Play(1) == PlayCardResult::Resolved && echo.E(2).hp == 20 &&
+  Check(echo.Play(1) == PlayCardResult::Resolved && echo.E(2).hp == 25 &&
         echo.Stacks(echo.E(2).entity, kStrengthStatus) == 4 && echo.Hero().battleHistory.kills == 0,
         "S12 高级群攻必须延迟复仇，假死不能触发回响");
 
   Fight poison(kLinked, {kPoisonWave});
   poison.E(0).hp = poison.E(1).hp = 9;
-  Check(poison.Play(1) == PlayCardResult::Resolved && poison.E(2).hp == 21 &&
+  Check(poison.Play(1) == PlayCardResult::Resolved && poison.E(2).hp == 26 &&
         poison.Stacks(poison.E(2).entity, kStrengthStatus) == 4,
         "S12 群体立即毒伤同样是单批");
 
   Fight response(kLinked, {kBurnAura, kSweep});
   Check(response.Play(1) == PlayCardResult::Resolved, "未能注册失血群伤响应");
   response.E(0).hp = response.E(1).hp = 6;
-  Check(response.Play(2) == PlayCardResult::Resolved && response.E(2).hp == 15 &&
+  Check(response.Play(2) == PlayCardResult::Resolved && response.E(2).hp == 20 &&
         response.Stacks(response.E(2).entity, kStrengthStatus) == 4 &&
         response.state.defeatBatch.depth == 0, "S12 牌触发衍生群伤也应只结算一次复仇");
 
@@ -257,29 +265,56 @@ void LinkedAlternateBatches() {
 
 void LinkedPoison() {
   Fight f(kLinked);
-  f.Add(f.E(0).entity, kPoisonStatus, 30);
+  f.Add(f.E(0).entity, kPoisonStatus, 35);
   f.Next();
-  Check(!f.E(0).isAlive() && f.Hero().hp == 64, "S12 自身行动起点毒死后应立即让后续死士复仇");
+  Check(!f.E(0).isAlive() && f.Hero().hp == 60, "S12 自身行动起点毒死后应立即让后续死士复仇");
   f.Next();
-  Check(!f.E(0).isAlive() && f.Hero().hp == 44, "S12 不能将中毒致死的本次行动算作下一次空过");
+  Check(!f.E(0).isAlive() && f.Hero().hp == 30, "S12 不能将中毒致死的本次行动算作下一次空过");
   f.Next();
-  Check(f.E(0).hp == 15 && f.Move(0) == 3151 && f.Hero().hp == 20, "S12 毒死后的复活时点错误");
+  Check(f.E(0).hp == 15 && f.Move(0) == 3154 && f.Hero().hp == 6, "S12 毒死后的复活时点错误");
 }
 
 void DuoRevival() {
   for (const auto key : {kGhouls, kLinked}) {
     Fight f(key, {kHammer}, true);
-    f.Add(kHero, kStrengthStatus, 25);
+    f.Add(kHero, kStrengthStatus, 31);
     Check(f.Play(1, 0) == PlayCardResult::Resolved && !f.E(0).isAlive(), "双人首次归零应假死");
     f.Next();
     f.Next();
     const bool ghoul = key.pool == EncounterPool::Elite;
-    Check(f.E(0).hp == (ghoul ? 12 : 15) && f.E(0).maxHp == (ghoul ? 51 : 54),
+    Check(f.E(0).hp == (ghoul ? 12 : 15) && f.E(0).maxHp == (ghoul ? 51 : 63),
           "双人只放大生命上限，不应放大固定复活量");
     if (ghoul) {
       Check(f.Play(1, 2) == PlayCardResult::Resolved && f.E(2).defeat.retired,
             "E02 另一只不能在首只复活后获得自己的假死机会");
     }
+  }
+}
+
+void DoctorMinions() {
+  for (bool duo : {false, true}) {
+    Fight f(kDoctor, {kHammer, kQuick}, duo);
+    const int doctorHp = duo ? 270 : 150;
+    const int ratHp = duo ? 144 : 80;
+    Check(f.E(0).hp == doctorHp && f.E(1).hp == ratHp && f.E(2).hp == ratHp &&
+          f.Stacks(f.E(0).entity, kArtifactStatus) == 3, "E06 医生和试药鼠首帧错误");
+    f.E(1).hp = 7;
+    Check(f.Play(2, 1) == PlayCardResult::Resolved && !f.E(1).isAlive() && !f.E(1).monsterEscaped &&
+          f.E(0).hp == doctorHp && f.E(2).hp == ratHp && f.Hero().battleHistory.kills == 1,
+          "E06 单独击杀试药鼠应算击杀，不触发同伴退场");
+    f.Next();
+    Check(f.Move(0) == 2232 && f.Move(2) == 2243 && f.Stacks(f.E(2).entity, kStrengthStatus) == 2,
+          "E06 剩余爪牙不应改变轮转，医生的加力应正常执行");
+    f.E(0).hp = 10;
+    f.state.events.Discard();
+    Check(f.Play(1, 0) == PlayCardResult::VictoryLocked && f.Hero().battleHistory.kills == 2 &&
+          f.E(2).monsterEscaped && !f.E(2).isAlive() && !f.E(2).intent && !f.E(2).plannedMove,
+          "E06 医生死后爪牙应非击杀退场且立刻锁胜");
+    const auto events = f.Events();
+    const auto deaths = std::count_if(events.begin(), events.end(), [](const auto& event) {
+      return std::holds_alternative<EnemyDiedEvent>(event.data);
+    });
+    Check(deaths == 1, "E06 爪牙退场不能发布额外的死亡事件");
   }
 }
 
@@ -446,11 +481,12 @@ int main() {
     LinkedAlternateBatches();
     LinkedPoison();
     DuoRevival();
+    DoctorMinions();
     TimedBarrels();
     EarlyBarrels();
     BarrelDamageHooks();
     BarrelOutcomes();
-    std::cout << "[PASS] E02 共享假死、S12 生命链接和复仇、S04 定时与连锁爆炸实战\n";
+    std::cout << "[PASS] E02 共享假死、S12 生命链接和复仇、S04 定时与连锁爆炸、E06 爪牙退场实战\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "[FAIL] " << error.what() << '\n';

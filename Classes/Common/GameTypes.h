@@ -69,7 +69,8 @@ enum class StatusType
     kShatter,
     kFeigning,
     kEscaped,
-    kUnknown
+    kUnknown,
+    kRitual
 };
 enum class TurnPhase
 {
@@ -281,6 +282,8 @@ inline const char* ToDisplayName(StatusType type)
             return "假死";
         case StatusType::kEscaped:
             return "逃离";
+        case StatusType::kRitual:
+            return "仪式";
         case StatusType::kUnknown:
             break;
     }

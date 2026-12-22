@@ -22,6 +22,7 @@
 #include "Battle/Systems/BossMechanics.h"
 #include "Battle/Systems/EnemyReactions.h"
 #include "Battle/Systems/EnemyCards.h"
+#include "Battle/Systems/PotionEffectsRuntime.h"
 #include "Battle/Systems/EnemyDefeat.h"
 #include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/CardMutationSystem.h"
@@ -292,7 +293,7 @@ class DiscardHandAction final : public GameAction {
       const auto& form = card->upgraded ? *definition->upgraded
                                         : definition->base;
       if (CardCostSystem::Ethereal(*card, form)) destinations.emplace_back(id, CardZone::Exhaust);
-      else if (player->keepHandRound != state.stamp.round && !CardCostSystem::Retained(*card, form) &&
+      else if (player->potionRetainRounds == 0 && player->keepHandRound != state.stamp.round && !CardCostSystem::Retained(*card, form) &&
                !(form.shivTag && player->firstShivBonus > 0) &&
                !EventRelicRuntime::RetainsForCleanup(*player, id, state.stamp.round))
         destinations.emplace_back(id, CardZone::Discard);
@@ -302,6 +303,7 @@ class DiscardHandAction final : public GameAction {
         return Fault();
       if (destination == CardZone::Exhaust) OnCardExhausted(context, player->entity, id, false);
     }
+    PotionEffectsRuntime::ExpireTurn(*player);
     CardCostSystem::EndRound(state, player_);
     return StepCompleted{};
   }
@@ -377,6 +379,7 @@ class EndPlayerTurnAction final : public GameAction {
     QueueCardTriggers(context, player->entity, CardTiming::TurnEnd);
     QueueExhaustedAtEnd(context, player->entity);
     QueuePlating(context, player->entity);
+    context.scheduleFollowUp(PotionEffectsRuntime::AtTurnEnd(player_));
     BossMechanics::BeforeHandDamage(context, player_);
     context.scheduleFollowUp(std::make_unique<EndHandEffects>(player_, config_));
     EventRelicRuntime::QueueEndTurn(context, player_);
@@ -481,6 +484,7 @@ class FinishStartPlayerTurnAction final : public GameAction {
     QueueCardTriggers(context, player->entity, CardTiming::TurnStart);
     context.scheduleFollowUp(std::make_unique<NormalDrawAction>(player_));
     context.scheduleFollowUp(EnemyCards::AfterNormalDraw(player_));
+    context.scheduleFollowUp(PotionEffectsRuntime::AfterNormalDraw(player_));
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::AfterNormalDraw, player->entity));
     QueueCardTriggers(context, player->entity, CardTiming::AfterDraw);
@@ -1263,7 +1267,7 @@ PlayCardResult TurnManager::TryPlay(
  ***************************************************************************/
 PlayCardResult TurnManager::UsePotion(PlayerId player,
                                       const PotionDefinition& definition,
-                                      const std::vector<EntityId>& targets) {
+                                      const std::vector<EntityId>& targets, std::optional<std::uint32_t> slot) {
   if (executor_.lastFault()) {
     return PlayCardResult::InternalFault;
   }
@@ -1292,7 +1296,7 @@ PlayCardResult TurnManager::UsePotion(PlayerId player,
     return PlayCardResult::InternalFault;
   }
   return AfterPlay(PotionSystem::TryUse(executor_, player, definition, targets,
-                                        config_->registry));
+                                        config_->registry, slot));
 }
 
 /***************************************************************************

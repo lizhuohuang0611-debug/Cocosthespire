@@ -71,6 +71,14 @@ bool GainRelic(EventPlayer& p, SeatAssets& assets, RelicDefinitionId id,
   } else if (id == CommonRelic(10)) {
     if (!InRange(assets.potionSlots, 2)) return false;
     assets.potionSlots += 2;
+  } else if (id == ShopRelic(1)) {
+    if (!p.canGainPotion || !assets.potions.canGainPotion) return false;
+    // 大锅走逐瓶奖励而非直购：开盖时锁定五个品种，满栏仍可替换或放弃。
+    for (int i = 0; i < 5; ++i) {
+      const auto potion = RollPotion(p.character, std::nullopt, random);
+      if (!potion) return false;
+      assets.drops.push_back(*potion);
+    }
   } else if (id == RareRelic(19)) {
     if (!p.canGainGold || !InRange(p.gold, 300)) return false;
     p.gold += 300;
@@ -362,6 +370,12 @@ bool AdventureResources::SettleEvent(EventRun& rooms, const EventTargets& target
   next.RefreshEventRelics(map.stage, floor);
   const auto receipt = trial.Settle(next.players_, targets, tradeIns);
   if (!receipt || !next.Apply(*receipt)) return false;
+  if (std::none_of(next.players_.begin(), next.players_.end(), [](const auto& p) { return p.hp > 0; })) {
+    trial.events_.at(key.second).phase = EventPhase::Defeat;
+    rooms = std::move(trial);
+    *this = std::move(next);
+    return true;
+  }
   for (const auto& change : receipt->changes) {
     if (change.request != EventRequest::CommonRelic && change.request != EventRequest::UncommonRelic) continue;
     const auto source = change.request == EventRequest::CommonRelic ? RelicRoom::CommonEvent
@@ -381,12 +395,21 @@ bool AdventureResources::Apply(const EventResult& result) {
     const auto& change = result.changes[i];
     auto& p = players_[i];
     if (change.player != p.player || !InRange(p.gold, change.goldDelta) ||
-        !InRange(p.hp, change.hpDelta, 1) || !InRange(p.maxHp, change.maxHpDelta, 1)) return false;
+        !InRange(p.maxHp, change.maxHpDelta, 1)) return false;
     p.gold += change.goldDelta;
-    p.hp += change.hpDelta;
+    const auto hp = static_cast<std::int64_t>(p.hp) + change.hpDelta;
+    if (hp > std::numeric_limits<int>::max()) return false;
+    p.hp = static_cast<int>(std::max<std::int64_t>(0, hp));
     p.maxHp += change.maxHpDelta;
     if (p.hp > p.maxHp) return false;
     auto& assets = assets_.at(p.player);
+    if (!p.hp) {
+      p.hp = assets.potions.ReviveOutsideBattle(p.maxHp, assets.relics.count(GeneralBossRelicId(17)) != 0);
+      if (!p.hp && assets.relics.count(RareRelic(9)) && !assets.lizardTailSpent) {
+        assets.lizardTailSpent = true;
+        p.hp = std::max(1, p.maxHp / 2);
+      }
+    }
     if (change.changedDeck) {
       if (!ValidDeck(*change.changedDeck)) return false;
       const auto previous = p.deck.size();
@@ -414,6 +437,12 @@ bool AdventureResources::Apply(const EventResult& result) {
       if (cards.size() != 3 || !ValidDeck(cards)) return false;
       offers_.emplace(OfferKey{p.player, group}, cards);
     }
+  }
+  if (std::any_of(players_.begin(), players_.end(), [](const auto& p) { return p.hp > 0; })) {
+    // 仅有队友存活时以 1 HP 救回倒下的一席；全灭保持零血，不再前进。
+    for (auto& p : players_) if (!p.hp) p.hp = 1;
+  } else if (!players_.empty()) {
+    offers_.clear();
   }
   if (!offers_.empty()) offering_ = result.id;
   return true;

@@ -28,8 +28,10 @@ void ClearIntent(BattleState& state, EnemyState& enemy) {
   state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
 }
 
+enum class Retirement { Death, Disarmed, Escaped };
+
 // 只由无直接伤害来源的退场调用。普通伤害的真死亡事件由 BattleLifecycle 登记。
-void Retire(BattleState& state, EnemyState& enemy, bool disarmed = false) {
+void Retire(BattleState& state, EnemyState& enemy, Retirement reason = Retirement::Death) {
   if (enemy.defeat.retired) return;
   enemy.hp = 0;
   enemy.block = 0;
@@ -37,14 +39,18 @@ void Retire(BattleState& state, EnemyState& enemy, bool disarmed = false) {
   enemy.defeat.fuseRound = 0;
   enemy.defeat.revengePending = false;
   enemy.defeat.retired = true;
-  enemy.defeat.disarmed = disarmed;
-  if (!disarmed) state.events.Record(EnemyDiedEvent{enemy.entity});
+  enemy.defeat.disarmed = reason == Retirement::Disarmed;
+  if (reason == Retirement::Escaped) {
+    enemy.monsterEscaped = true;
+    enemy.statuses.clear();
+  }
+  if (reason == Retirement::Death) state.events.Record(EnemyDiedEvent{enemy.entity});
   ClearIntent(state, enemy);
 }
 
 void DisarmBarrels(BattleState& state) {
   for (auto& barrel : state.enemies) {
-    if (barrel.monster == Monster::Barrel && barrel.isAlive()) Retire(state, barrel, true);
+    if (barrel.monster == Monster::Barrel && barrel.isAlive()) Retire(state, barrel, Retirement::Disarmed);
   }
 }
 
@@ -161,6 +167,17 @@ EnemyDefeat::ZeroResult EnemyDefeat::OnZero(BattleState& state, const DamageRequ
       traits.stunned = false;
       state.defeatBatch.disarmPending = true;
       return Zero::TrueDeath;
+    case Monster::Infection: {
+      // 试药鼠属于阵容中在它前面的最近医生；只让该医生仍存活的爪牙退场。
+      bool owned = false;
+      for (auto& minion : state.enemies) {
+        if (minion.monster == Monster::Infection) owned = &minion == enemy;
+        if (owned && minion.monster == Monster::InfectionMinion && minion.isAlive()) {
+          Retire(state, minion, Retirement::Escaped);
+        }
+      }
+      return Zero::TrueDeath;
+    }
     case Monster::FeignDeath:
       if (!IsTrueKill(state, *enemy)) {
         if (state.stamp.round == kLastRound) return Zero::Fault;

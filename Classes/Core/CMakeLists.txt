@@ -49,6 +49,7 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/PlayCardSystem.cpp
     ../Battle/Systems/PotionSystem.h
     ../Battle/Systems/PotionSystem.cpp
+    ../Battle/Systems/PotionEffectsRuntime.cpp
     ../Battle/Actions/PlayCardAction.h
     ../Battle/Actions/PlayCardAction.cpp
 )

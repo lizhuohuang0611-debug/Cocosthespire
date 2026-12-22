@@ -20,6 +20,7 @@
 #include "Battle/Actions/ActionExecutor.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/BossMechanics.h"
+#include "Battle/Systems/EnemyReactions.h"
 #include "Core/Contracts/StatusIds.h"
 #include "Battle/Systems/ContentAssembly.h"
 #include "Battle/Systems/CardMutationSystem.h"
@@ -83,7 +84,7 @@ bool SameCommand(const BattleCommand& a, const BattleCommand& b) {
   }
   if (const auto* x = std::get_if<UsePotionCommand>(&a)) {
     const auto& y = std::get<UsePotionCommand>(b);
-    return x->potion == y.potion && x->targets == y.targets;
+    return x->potion == y.potion && x->targets == y.targets && x->slot == y.slot;
   }
   return true;
 }
@@ -172,6 +173,8 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
     view.combatant = Combatant(player);
     view.energy = player.energy;
     view.ready = player.ready;
+    view.potions = player.potions;
+    view.potionCapacity = player.potionCapacity;
     for (const auto id : player.piles.hand) {
       view.hand.push_back(HandCard(state, cards, index, id));
     }
@@ -241,7 +244,7 @@ class FinishVictoryAction final : public GameAction {
     for (std::size_t i = 0; i < state.players.size(); ++i) {
       auto& player = state.players[i];
       if (!player.isAlive()) {
-        player.maxHp = baseline_[i].maxHp;
+        player.maxHp = std::max(player.maxHp, baseline_[i].maxHp);
         player.hp = 1;
         player.block = 0;
         player.energy = 0;
@@ -532,6 +535,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
   }
   BattleState initial;
   initial.stamp.battle = setup.battle;
+  initial.enemyHitsAllPlayers = setup.enemyHitsAllPlayers;
   std::vector<SeatContentBinding> seats;
   std::vector<EnemyContentBinding> enemies;
   std::optional<TurnConfig> config;
@@ -550,6 +554,19 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
       player.entity = EntityId{entity_id++};
       player.hp = entry.hp;
       player.maxHp = entry.maxHp;
+      if (entry.potionCapacity > 6 || entry.potions.size() > entry.potionCapacity ||
+          std::any_of(entry.potions.begin(), entry.potions.end(), [&](auto id) {
+            return !content_.canHoldPotion(entry.character, id);
+          })) return {SetupError::InvalidContent, {}};
+      player.potionCharacter = entry.character;
+      player.potions = entry.potions;
+      player.potionCapacity = entry.potionCapacity;
+      player.canGainPotion = entry.canGainPotion;
+      player.sacredBark = entry.sacredBark;
+      player.lizardTail = entry.lizardTail;
+      std::seed_seq potionSeed{static_cast<std::uint32_t>(setup.seed),
+          static_cast<std::uint32_t>(setup.seed >> 32), static_cast<std::uint32_t>(entry.player), 0x504F544Eu};
+      player.potionRandom.seed(potionSeed);
       for (const auto& deck : entry.permanentDeck) {
         const CardInstanceId id{card_id++};
         initial.cardInstances.push_back({id, deck.definition, entry.player, deck.upgraded});
@@ -569,7 +586,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
       }
       EnemyState enemy;
       enemy.entity = EntityId{entity_id++};
-      enemy.maxHp = definition->maxHp;
+      enemy.maxHp = EnemyReactions::OpeningHp(*definition, setup.seed, initial.enemies.size(), setup.players.size());
       enemy.hp = BossMechanics::IsOre(definition->mechanic) ? 0 : enemy.maxHp;
       initial.enemies.push_back(enemy);
       enemies.push_back({enemy.entity, id});
@@ -709,7 +726,7 @@ BattleUpdate BattleSystem::submit(PlayerId authenticatedPlayer,
     } else if (const auto* potion = std::get_if<UsePotionCommand>(&envelope.command)) {
       const auto* definition = content_.findPotion(potion->potion);
       dispatched = definition ? MapPlay(s.turns.UsePotion(authenticatedPlayer, *definition,
-                                                          potion->targets))
+                                                          potion->targets, potion->slot))
                               : Reject(CommandError::InvalidChoice);
     } else if (std::holds_alternative<EndTurnCommand>(envelope.command)) {
       dispatched = MapTurn(s.turns.EndTurn(authenticatedPlayer));
@@ -761,6 +778,12 @@ KillReward BattleSystem::killReward(PlayerId player) const {
   const auto* seat = session_->state.findPlayer(player);
   if (!seat) return {};
   return {seat->earnedMaxHp, seat->nextBattleEnergy, seat->nextBattleDraw};
+}
+
+bool BattleSystem::spentLizardTail(PlayerId player) const {
+  if (!session_ || !session_->published || !session_->published->outcome) return false;
+  const auto* actor = session_->state.findPlayer(player);
+  return actor && actor->lizardTailSpent;
 }
 
 int BattleSystem::escapedGold(BattleId battle, PlayerId player) const {

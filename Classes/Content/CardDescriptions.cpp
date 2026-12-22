@@ -50,6 +50,7 @@ constexpr StatusText kStatuses[] = {
     {kMetallicizeStatus, "金属化", "沉睡行动结束时获得等同层数的格挡，苏醒时移除。", false},
     {kShatterStatus, "破碎", "每层使所受攻击伤害增加50%，本场持续。", false},
     {kFeigningViewStatus, "假死", "当前不能作为目标，满足条件后可以复活。", false},
+    {kRitualStatus, "仪式", "每次自身回合结束时，获得等同层数的力量。", false},
     {kEscapedViewStatus, "逃离", "已离开本场战斗，不计为击杀。", false}};
 
 const StatusText* FindStatus(StatusTypeId id) {
@@ -276,6 +277,8 @@ std::string DescribePrimitive(const CardForm& form, std::size_t& index,
     if (transform) ++index;
     return AutomaticText(*automatic, transform);
   }
+  if (const auto* potion = std::get_if<GeneratePotionSpec>(&effect))
+    return potion->wine ? "将一瓶酒加入你的药水栏（满栏时不生成）" : "获得1瓶随机药水（满栏时不生成）";
   if (const auto* generate = std::get_if<GenerateCardsSpec>(&effect)) {
     return GenerateText(*generate, target);
   }

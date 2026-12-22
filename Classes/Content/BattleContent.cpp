@@ -56,6 +56,25 @@ class Registry final : public CardRegistry {
     return FindPotionBattleDefinition(id);
   }
 
+  bool canHoldPotion(CharacterDefinitionId id, PotionDefinitionId potion) const override {
+    const auto* hero = FindCharacterInfo(id);
+    const auto* info = FindPotionInfo(static_cast<PotionId>(potion));
+    return hero && info && (!info->character || *info->character == hero->pool);
+  }
+
+  std::optional<PotionDefinitionId> rollPotion(CharacterDefinitionId id, DecisionRandom& random) const override {
+    const auto* hero = FindCharacterInfo(id);
+    if (!hero) return std::nullopt;
+    const auto potion = RollPotion(hero->pool, std::nullopt, random);
+    return potion ? std::optional<PotionDefinitionId>{static_cast<PotionDefinitionId>(*potion)} : std::nullopt;
+  }
+
+  std::optional<PotionDefinitionId> potionWine(CharacterDefinitionId id) const override {
+    const auto* hero = FindCharacterInfo(id);
+    if (!hero || hero->pool != CardPool::Ronin) return std::nullopt;
+    return static_cast<PotionDefinitionId>(PotionId::BottleOfWine);
+  }
+
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
     if (const auto* boss = FindBossEnemy(id)) return boss;
     for (const auto* dragon : {DragonDefinition(1), DragonDefinition(2)}) {

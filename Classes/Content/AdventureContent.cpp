@@ -77,7 +77,7 @@ BattleStartResult AdventureContent::StartLineup(BattleId id, std::uint64_t seed,
     if (!hero || !hero->definition) return {SetupError::InvalidContent, {}};
     if (player.hp <= 0) return {SetupError::InvalidStats, {}};
   }
-  auto setup = game_.beginBattle(id, seed, lineup);
+  auto setup = game_.beginBattle(id, seed, lineup, enemyHitsAllPlayers_);
   if (!setup) return {SetupError::InvalidParticipants, {}};
   auto result = core_.start(*setup);
   if (result.error || result.update.stopped || !result.update.frame) {

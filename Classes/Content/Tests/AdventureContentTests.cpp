@@ -88,7 +88,7 @@ void CheckSetup() {
   hero.permanentDeck = {{CardId(CardPool::Ronin, 222), true}, {CardId(CardPool::Special, 5), false}};
   Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "禁打但已发布的形态应可装配");
   const std::vector<DeckEntry> unavailable{{CardDefinitionId{}, false}, {CardId(CardPool::Event, 11), true},
-      {CardId(CardPool::Colorless, 2), false}, {CardId(CardPool::Colorless, 55), true},
+      {CardId(CardPool::Colorless, 2), false},
       {CardId(CardPool::Special, 7), false}, {CardId(CardPool::Special, 5), true},
       {CardId(CardPool::Special, 6), true}};
   for (const auto& card : unavailable) {
@@ -178,8 +178,11 @@ void CheckEncounters() {
         const auto& enemy = s.enemies[i];
         const auto* def = BattleContent().findEnemy(lineup[i]);
         const bool dormant = ores && i > 0;
-        Check(def && enemy.combatant.maxHp == def->maxHp &&
-              enemy.combatant.hp == (dormant ? 0 : def->maxHp) && enemy.intent.has_value() != dormant,
+        Check(def != nullptr, "首轮敌人定义缺失");
+        const int maxHp = enemy.combatant.maxHp;
+        const bool validHp = def->monster != MonsterMechanic::BatSwarm ? maxHp == def->maxHp
+            : duo ? (maxHp == 24 || maxHp == 26 || maxHp == 27) : (maxHp >= 13 && maxHp <= 15);
+        Check(validHp && enemy.combatant.hp == (dormant ? 0 : maxHp) && enemy.intent.has_value() != dormant,
               "首轮意图、待召唤矿石或敌人生命倍率错误");
       }
       if (boss) {

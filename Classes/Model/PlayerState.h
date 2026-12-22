@@ -6,6 +6,7 @@
 #include <optional>
 #include <random>
 #include "Common/Ids.h"
+#include <array>
 #include "Battle/Systems/EventRelicRuntime.h"
 #include "Model/CardPiles.h"
 #include <vector>
@@ -87,6 +88,17 @@ namespace cts::battle
   std::uint64_t executionNumber = 0;  // 本次执行的序号；自动打出子牌返回时恢复父序号。
   int replayAttacks = 0, replaySkills = 0;
   bool replayFirstAttack = false;
+  int potionNextCardReplays = 0;
+  std::array<std::uint32_t, 3> potionDrawAfterNormal{};
+  std::uint32_t potionRetainRounds = 0;
+  CharacterDefinitionId potionCharacter{};
+  std::vector<PotionDefinitionId> potions;
+  std::uint32_t potionCapacity = 0;
+  bool canGainPotion = true;
+  bool sacredBark = false;
+  bool lizardTail = false;
+  bool lizardTailSpent = false;
+  std::mt19937_64 potionRandom{};
   EventRelicState eventRelics;
   int freeAttacks = 0, freeSkills = 0;
   std::vector<DamageReadResult> playDamage;

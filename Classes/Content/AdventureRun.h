@@ -13,7 +13,7 @@ namespace cts::content {
 struct AdventureBalance {
   int normalGoldMin = 15, normalGoldMax = 25;
   int eliteGoldMin = 35, eliteGoldMax = 45;
-  int potionChance = 40;
+  int potionChance = 30;
 };
 
 // 本机房主使用的值快照；不向访客暴露未来牌序或随机状态，也不是 v5 网络包。
@@ -36,11 +36,14 @@ class AdventureRun {
   AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
                std::set<EventId> seen = {}, AdventureBalance balance = {},
                AdventureMode mode = AdventureMode::Campaign,
-               std::optional<EncounterGroup> testEncounter = std::nullopt);
+               std::optional<EncounterGroup> testEncounter = std::nullopt,
+               bool enemyHitsAllPlayers = false);
   explicit AdventureRun(AdventureCheckpoint checkpoint);
   // 战斗中返回入场检查点；战后选牌尚未完成时不允许以旧战斗回滚永久收益。
   std::optional<AdventureCheckpoint> Checkpoint() const;
   bool Won() const { return won_; }
+  /// 当前房间是否停在“尚未完成”的战斗房间，需要读档后重新进入。
+  bool CurrentRoomNeedsResume() const;
   AdventureRun(const AdventureRun&) = delete;
   AdventureRun& operator=(const AdventureRun&) = delete;
 
@@ -72,6 +75,7 @@ class AdventureRun {
   bool BuyPotion(battle::PlayerId player, int stage, MapNodeId node, std::size_t slot,
                  std::optional<std::size_t> replace = std::nullopt);
   bool UsePotionOutsideBattle(battle::PlayerId player, std::size_t slot);
+  bool DiscardPotion(battle::PlayerId player, std::size_t slot);
   std::optional<PotionId> RevealPotion(battle::PlayerId player);
   std::optional<BossRelicOffer> OpenBossRelics(battle::PlayerId player);
   // 印章选一张，星盘选三张，空鸟笼选两张；下标均按选择前永久牌组计算。
@@ -115,7 +119,7 @@ class AdventureRun {
     bool finished = false;
     std::set<battle::PlayerId> awaitingCards;
     Session(std::vector<battle::PlayerSetup> players, battle::BattleSystem& core,
-            battle::BattleId battle, RoomType room);
+            battle::BattleId battle, RoomType room, bool enemyHitsAllPlayers = false);
   };
   bool CanLeave() const;
   bool CurrentShop(battle::PlayerId player, int stage, MapNodeId node) const;
@@ -135,13 +139,12 @@ class AdventureRun {
   AdventureBalance balance_;
   AdventureMode mode_ = AdventureMode::Campaign;
   std::optional<EncounterGroup> testEncounter_;
+  bool enemyHitsAllPlayers_ = false;
   std::set<battle::BattleId> usedBattles_;
   std::optional<std::uint64_t> retrySeed_;
   std::optional<AdventureCheckpoint> entrance_;
   std::optional<battle::BattleSetup> startedSetup_;
-  // 同一药水命令重传时不重复扣库存。
-  std::set<std::tuple<battle::BattleId, battle::PlayerId, battle::CommandId>>
-      consumed_potion_commands_;
+
 };
 
 }  // namespace cts::content
