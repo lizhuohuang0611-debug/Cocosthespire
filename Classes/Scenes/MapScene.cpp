@@ -1721,38 +1721,132 @@ private:
             return;
         }
 
-        const int per_page = 6;
+        const int per_page = upgrade ? 4 : 6;
         const int page_count =
             std::max(1, (static_cast<int>(candidates.size()) + per_page - 1) / per_page);
         page = std::max(0, std::min(page, page_count - 1));
         const int start = page * per_page;
         const int shown =
             std::min(per_page, static_cast<int>(candidates.size()) - start);
-        const float height =
-            150.0f + shown * 62.0f + (page_count > 1 ? 60.0f : 0.0f);
-        BeginModal(upgrade ? "选择一张牌升级" : "选择一张牌删除", height);
-        for (int k = 0; k < shown; ++k)
+        float height = 0.0f;
+        if (upgrade)
         {
-            const int index = candidates[static_cast<std::size_t>(start + k)];
-            const auto& card = session.deck()[static_cast<std::size_t>(index)];
-            const battle::DeckEntry entry{
-                static_cast<battle::CardDefinitionId>(card.definition_id), card.upgraded};
-            const auto next = upgrade ? cts::content::NextCardUpgrade(entry) : std::nullopt;
-            std::string name = ToCardViewData(card).ListLabel();
-            if (next) name += "  →  " + EntryName(*next);
-            AddModalOption(360.0f + height * 0.5f - 96.0f - k * 62.0f, name,
-                           [this, upgrade, index, name]() {
-                               auto& s = GameSession::Get();
-                               const auto action = upgrade ? cts::content::CampAction::Upgrade
-                                                           : cts::content::CampAction::Remove;
-                               if (!s.Camp(action, static_cast<std::size_t>(index)))
-                               {
-                                   Toast::Show(this, "这张牌无法处理");
-                                   return;
-                               }
-                               Toast::Show(this, (upgrade ? "升级：" : "删除：") + name);
-                               FinishNode();
-                           }, false, next ? EntryDescription(*next) : card.description);
+            struct UpgradeRow
+            {
+                int index = 0;
+                std::string name;
+                std::string description;
+                float description_scale = 1.0f;
+                float row_height = 74.0f;
+            };
+            std::vector<UpgradeRow> rows;
+            rows.reserve(static_cast<std::size_t>(shown));
+            for (int k = 0; k < shown; ++k)
+            {
+                const int index = candidates[static_cast<std::size_t>(start + k)];
+                const auto& card = session.deck()[static_cast<std::size_t>(index)];
+                const battle::DeckEntry entry{
+                    static_cast<battle::CardDefinitionId>(card.definition_id), card.upgraded};
+                const auto next = cts::content::NextCardUpgrade(entry);
+                if (!next)
+                {
+                    continue;
+                }
+                std::string name = ToCardViewData(card).ListLabel() + "  →  " + EntryName(*next);
+                const std::string effect = EntryDescription(*next);
+                std::string description = "升级后：" + (effect.empty() ? "暂无说明" : effect);
+                auto* measure = theme::MakeWrappedLabel(description, 13.0f, 448.0f, theme::kGold);
+                float description_height = std::max(16.0f, measure->getContentSize().height);
+                float description_scale = 1.0f;
+                if (description_height > 80.0f)
+                {
+                    description_scale = 80.0f / description_height;
+                    description_height = 80.0f;
+                }
+                UpgradeRow row;
+                row.index = index;
+                row.name = std::move(name);
+                row.description = std::move(description);
+                row.description_scale = description_scale;
+                row.row_height = std::max(74.0f, 42.0f + description_height + 12.0f);
+                rows.push_back(std::move(row));
+            }
+            if (rows.empty())
+            {
+                Toast::Show(this, "没有可升级的牌");
+                return;
+            }
+            float content_height = 0.0f;
+            for (std::size_t i = 0; i < rows.size(); ++i)
+            {
+                content_height += rows[i].row_height;
+                if (i + 1 < rows.size())
+                {
+                    content_height += 8.0f;
+                }
+            }
+            height = 66.0f + content_height + 85.0f + (page_count > 1 ? 60.0f : 0.0f);
+            BeginModal("选择一张牌升级", height);
+            const float top = kDesignHeight * 0.5f + height * 0.5f;
+            float row_top = top - 66.0f;
+            for (const auto& row : rows)
+            {
+                const Rect rect(kDesignWidth * 0.5f - 240.0f, row_top - row.row_height, 480.0f,
+                                row.row_height);
+                auto* background = DrawNode::create();
+                theme::DrawPanel(background, rect, 8.0f, theme::kPanelFillLight,
+                                 theme::ToColor4F(theme::kGold, 0.55f));
+                modal_->addChild(background);
+                auto* name_label = theme::MakeLabel(row.name, 20.0f, theme::kText);
+                if (name_label->getContentSize().width > 456.0f)
+                {
+                    name_label->setScale(456.0f / name_label->getContentSize().width);
+                }
+                name_label->setPosition(rect.getMidX(), row_top - 20.0f);
+                modal_->addChild(name_label);
+                auto* desc_label = theme::MakeWrappedLabel(
+                    row.description, 13.0f, 448.0f, Color3B(180, 225, 180));
+                desc_label->setAnchorPoint(Vec2(0.5f, 1.0f));
+                desc_label->setPosition(rect.getMidX(), row_top - 40.0f);
+                desc_label->setScale(row.description_scale);
+                modal_->addChild(desc_label);
+                modal_options_.push_back(
+                    {rect, [this, index = row.index, name = row.name]() {
+                         auto& s = GameSession::Get();
+                         if (!s.Camp(cts::content::CampAction::Upgrade,
+                                     static_cast<std::size_t>(index)))
+                         {
+                             Toast::Show(this, "这张牌无法处理");
+                             return;
+                         }
+                         Toast::Show(this, "升级：" + name);
+                         FinishNode();
+                     }});
+                row_top -= row.row_height + 8.0f;
+            }
+        }
+        else
+        {
+            height = 150.0f + shown * 62.0f + (page_count > 1 ? 60.0f : 0.0f);
+            BeginModal("选择一张牌删除", height);
+            for (int k = 0; k < shown; ++k)
+            {
+                const int index = candidates[static_cast<std::size_t>(start + k)];
+                const auto& card = session.deck()[static_cast<std::size_t>(index)];
+                const std::string name = ToCardViewData(card).ListLabel();
+                AddModalOption(360.0f + height * 0.5f - 96.0f - k * 62.0f, name,
+                               [this, index, name]() {
+                                   auto& s = GameSession::Get();
+                                   if (!s.Camp(cts::content::CampAction::Remove,
+                                               static_cast<std::size_t>(index)))
+                                   {
+                                       Toast::Show(this, "这张牌无法处理");
+                                       return;
+                                   }
+                                   Toast::Show(this, "删除：" + name);
+                                   FinishNode();
+                               }, false, card.description);
+            }
         }
 
         const float button_y = 360.0f - height * 0.5f + 44.0f;
