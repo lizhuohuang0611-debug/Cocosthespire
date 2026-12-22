@@ -58,6 +58,13 @@ void CheckMove(const MonsterMove& move) {
       Check(player && hit->amount > 0, "攻击目标或伤害错误");
     } else if (const auto* guard = std::get_if<GainBlockSpec>(&spec->effect)) {
       Check(self && guard->amount > 0, "自身格挡目标或数值错误");
+    } else if (const auto* op = std::get_if<EnemyOperationSpec>(&spec->effect)) {
+      Check((player && (op->operation == EnemyOperation::GiveCards || op->operation == EnemyOperation::StealGold)) ||
+            (self && (op->operation == EnemyOperation::Escape || op->operation == EnemyOperation::ClearWeakVulnerable)),
+            "普通怪专用操作的目标错误");
+    } else if (const auto* remove = std::get_if<RemoveStatusSpec>(&spec->effect)) {
+      Check(move.id == 2031 && self && !remove->count &&
+            (remove->status == kDormantStatus || remove->status == kMetallicizeStatus), "苏醒清理状态非法");
     } else {
       const auto* status = std::get_if<ApplyStatusSpec>(&spec->effect);
       Check(status && (player || self) && status->stacks &&
@@ -248,6 +255,105 @@ void ExerciseAllGroups() {
 int Stacks(const CombatantView& actor, StatusTypeId status) {
   for (const auto& item : actor.statuses) if (item.type == status) return item.stacks;
   return 0;
+}
+
+void CheckOpeningEffects() {
+  Fight drill({Weak, 1, 2});
+  drill.Next();
+  Check(drill.Enemy().combatant.block == 30 && Stacks(drill.Enemy().combatant, kBarricadeStatus) == 1,
+        "W02 壁垒应保留开场20盾，再叠蓄力10盾");
+
+  const auto bash = CardId(CardPool::Ironclad, 3);
+  Fight lions({Elite, 3, 2}, {Tester(a, {{bash}}), Tester(b)});
+  lions.Play(0, 0);
+  Check(Stacks(lions.Enemy(0).combatant, kArtifactStatus) == 0 &&
+        Stacks(lions.Enemy(0).combatant, kVulnerableStatus) == 0 &&
+        Stacks(lions.Enemy(1).combatant, kArtifactStatus) == 1,
+        "E08 人工制品应分别记账，只抵消被命中者的减益");
+
+  Fight statue({Weak, 2, 3});
+  statue.Move(0, 2030);
+  statue.Next();
+  Check(statue.Enemy().combatant.block == 8 && Stacks(statue.Enemy().combatant, kMetallicizeStatus) == 8,
+        "W07 沉睡每次只获得8盾");
+  statue.Move(0, 2030);
+  statue.Next();  // 守钟人的鸣钟发生在石像鬼当轮已经行动之后。
+  Check(!Stacks(statue.Enemy().combatant, kDormantStatus) && !Stacks(statue.Enemy().combatant, kMetallicizeStatus) &&
+        Stacks(statue.Enemy().combatant, kStrengthStatus) == 2, "W07 鸣钟立即唤醒并给予石像鬼2力");
+  statue.Move(0, 2031);
+  statue.Next();
+  Check(statue.Enemy().combatant.block == 0 && Stacks(statue.Enemy().combatant, kDormantStatus) == 0 &&
+        Stacks(statue.Enemy().combatant, kMetallicizeStatus) == 0, "W07 苏醒空过后应去除沉睡和金属化，不再给盾");
+  statue.Move(0, 2032, {statue.Player().id});
+  statue.Next();
+  Check(statue.Enemy().combatant.block == 0, "W07 苏醒后行动不应继续获得金属化格挡");
+
+  Fight envoy({Weak, 3, 4}, {Tester(a, {{kHammer}})});
+  envoy.Play(0, 0);
+  Check(envoy.Enemy().combatant.hp == 12, "W12 初始格挡应挡住重锤的前10点伤害");
+  envoy.Next();
+  Check(envoy.Enemy().combatant.hp == 25 && Stacks(envoy.Enemy().combatant, kRegenerationStatus) == 12,
+        "W12 首轮应先增加3层再生，再恢复并减1层");
+  envoy.Next();
+  Check(envoy.Enemy().combatant.hp == 34 && Stacks(envoy.Enemy().combatant, kRegenerationStatus) == 11,
+        "W12 再生应继续按当前层数恢复");
+  envoy.Next();
+  Check(envoy.Enemy().combatant.hp == 34 && Stacks(envoy.Enemy().combatant, kRegenerationStatus) == 10,
+        "W12 再生不能超过最大生命");
+}
+
+void CheckLiveReactions() {
+  const auto play = [](Fight& fight, std::size_t seat, CardDefinitionId id, bool targeted = false) {
+    const auto& hand = fight.state.players.at(seat).hand;
+    const auto found = std::find_if(hand.begin(), hand.end(), [id](const auto& card) { return card.definition == id; });
+    Check(found != hand.end(), "缺少实际出牌测试实例");
+    fight.Submit(seat, PlayCardCommand{found->id,
+        targeted ? std::vector<EntityId>{fight.Enemy().combatant.id} : std::vector<EntityId>{}});
+  };
+  Fight probe({Strong, 1, 1}, {Tester(a, {{kSkill}, {kSkill}})});
+  play(probe, 0, kSkill);
+  play(probe, 0, kSkill);
+  probe.Next();
+  Check(probe.Player().hp == kHp && Stacks(probe.Player(), kVulnerableStatus) == 1, "S01 全挡仍应施加易伤");
+  probe.Move(0, 1113, {probe.Player().id});
+  Fight hit({Strong, 1, 1});
+  hit.Next();
+  hit.Move(0, 1112, {hit.Player().id});
+
+  Fight mimic({Weak, 2, 2}, {Tester(a, {{kAttack}}), Tester(b, {{kSkill}})});
+  play(mimic, 1, kSkill);
+  mimic.Move(0, 2024);
+  play(mimic, 0, kAttack, true);
+  mimic.Move(0, 2024);
+  mimic.Next();
+  Check(mimic.Enemy().combatant.block == 12, "W06 首个实际出牌席位锁定模仿，应真正执行格挡");
+
+  Fight fury({Strong, 3, 1}, {Tester(a, std::vector<DeckEntry>(3, {CardId(CardPool::Ironclad, 113)}))});
+  fury.Next();
+  const auto doubleStrike = CardId(CardPool::Ironclad, 113);
+  for (int i = 0; i < 3; ++i) play(fury, 0, doubleStrike, true);
+  Check(Stacks(fury.Enemy().combatant, kTemporaryStrengthStatus) == 6, "S09 实损逐段触发，最多三次");
+  const int before = fury.Player().hp;
+  fury.Next();
+  Check(fury.Player().hp == before - 30 && !Stacks(fury.Enemy().combatant, kTemporaryStrengthStatus),
+        "S09 反击应按临时力量结算，再清除");
+
+  Fight champion({Elite, 3, 1}, {Tester(a, {{kHammer, true}})});
+  play(champion, 0, kHammer, true);
+  champion.Move(0, 3214, {champion.Player().id});
+  champion.Next();
+  Check(Stacks(champion.Enemy().combatant, kStrengthStatus) == 2, "E07 狂怒连击实际结束后加力");
+  champion.Move(0, 3212, {champion.Player().id});
+
+  Fight priest({Elite, 3, 3}, {Tester(a, {{kAttack}, {kSkill}})});
+  play(priest, 0, kAttack, true);
+  priest.Move(0, 3234, {priest.Player().id});
+  priest.Next();
+  play(priest, 0, kSkill);
+  priest.Move(0, 3235, {priest.Player().id});
+  const int beforeJudgment = priest.Player().hp;
+  priest.Next();
+  Check(priest.Player().hp == beforeJudgment - 19, "E09 禁术违规后应执行12×2，而非原招");
 }
 
 void CheckBats() {
@@ -630,6 +736,7 @@ void CheckCompanions() {
   ghoul.Expect(1222, {4, 4});
 
   Decision statue({Weak, 2, 3});
+  statue.view.enemies[0].statuses = {{kDormantStatus, 1, std::nullopt}, {kMetallicizeStatus, 8, std::nullopt}};
   statue.facts.awakened = false;
   statue.Expect(2030, {}, 8);
   statue.Refresh(2030);
@@ -737,6 +844,8 @@ int main() {
   try {
     CheckCatalog();
     ExerciseAllGroups();
+    CheckOpeningEffects();
+    CheckLiveReactions();
     CheckBats();
     CheckBeetles();
     CheckRetarget();

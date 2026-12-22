@@ -109,7 +109,7 @@ const Group kGroups[] = {
         {"网斗士", {28}, {{"撒网", {4}, 0, {{kFrailStatus, 1}}}}},
         {"重装角斗士", {48, 8}, {{"盾牌撞击", {10}, 8}}}}},
     {"W12", "金冠使者＋仪仗卫兵×2", {
-        {"金冠使者", {34, 10, 0, false, false, 0, 10}, {{"训令", {}, 0, {{kWeakStatus, 1}}}}},
+        {"金冠使者", {34, 10, 0, false, false, 0, 10}, {{"训令", {}, 0, {{kWeakStatus, 1}, {kRegenerationStatus, 3}}}}},
         {"仪仗卫兵", {22}, {{"列盾", {}, 0, {{kWeakStatus, 1}}}}},
         {"仪仗卫兵", {22}, {{"刺击", {7}}}}}},
     {"S09", "赤拳斗士", {{"赤拳斗士", {96, 0, 1}, {{"架势", {16}, 10}}}}},
@@ -219,6 +219,18 @@ void CheckBattle(const Group& group, const MonsterEncounter& encounter, std::siz
     const auto hp = member.initial.MaxHp(seats);
     Check(entities.insert(enemy.combatant.id).second, where + "实体编号重复");
     Check(enemy.combatant.hp == hp && enemy.combatant.maxHp == hp, where + "未按人数满血开战");
+    Check(enemy.combatant.block == member.initial.block, where + "正式首帧初始格挡错误");
+    Statuses expected, actual;
+    if (member.initial.artifact) expected[kArtifactStatus] = member.initial.artifact;
+    if (member.initial.barricade) expected[kBarricadeStatus] = 1;
+    if (member.initial.asleep) expected[kDormantStatus] = 1;
+    if (member.initial.metallicize) expected[kMetallicizeStatus] = member.initial.metallicize;
+    if (member.initial.regeneration) expected[kRegenerationStatus] = member.initial.regeneration;
+    for (const auto& status : enemy.combatant.statuses) {
+      Check(!status.remainingTurns && actual.emplace(status.type, status.stacks).second,
+            where + "开场状态不应重复或有剩余回合字段");
+    }
+    Check(actual == expected, where + "正式首帧状态与设计不符");
     CheckIntent(member, *monster, enemy, opening.players[i % seats].combatant.id, expectedHits, where);
   }
 

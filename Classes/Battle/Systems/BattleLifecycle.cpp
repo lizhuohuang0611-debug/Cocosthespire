@@ -11,6 +11,8 @@
 #include "Model/BattleState.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Battle/Systems/BossMechanics.h"
+#include "Battle/Systems/EnemyReactions.h"
+#include "Battle/Systems/EnemyDefeat.h"
 #include "Battle/Systems/CardTriggers.h"
 #include "Battle/Systems/EnemyPlanning.h"
 
@@ -76,7 +78,7 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
       if (request.source == player.entity) {
         const auto* enemy = state.findEnemy(request.target);
         const bool switching = enemy && enemy->phase == 1 && enemy->secondPhaseHp;
-        const bool killed = result.target_died && !switching;
+        const bool killed = result.target_died && !switching && (!enemy || EnemyDefeat::IsTrueKill(state, *enemy));
         player.lastDamage = DamageReadResult{request.target, request.kind,
             result.block_absorbed, result.hp_lost, result.target_died, killed};
         if (enemy && player.resolvingCard && !player.piles.resolving.empty()) {
@@ -121,7 +123,8 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
       break;
     }
   }
-  if (!BossMechanics::AfterDamage(state, request, result)) {
+  EnemyDefeat::AfterHit(state, request, result);
+  if (!BossMechanics::AfterDamage(state, request, result) || !EnemyReactions::AfterDamage(state, request, result)) {
     return ActionFault{ActionFaultCode::StateInvariant};
   }
   if (!result.target_died) {
@@ -166,16 +169,30 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
 
   for (auto& enemy : state.enemies) {
     if (enemy.entity != request.target) continue;
+    const auto zero = EnemyDefeat::OnZero(state, request);
+    if (zero == EnemyDefeat::ZeroResult::Fault) return ActionFault{ActionFaultCode::StateInvariant};
+    if (zero == EnemyDefeat::ZeroResult::Handled) break;
+    state.enemyGold.Refund(enemy.entity);
     state.events.Record(EnemyDiedEvent{enemy.entity});
     if (enemy.intent) {
       enemy.intent.reset();
       state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
     }
     enemy.plannedMove.reset();
-    if (!BossMechanics::AfterEnemyDeath(state, enemy)) return ActionFault{ActionFaultCode::InvalidEffect};
+    if (!BossMechanics::AfterEnemyDeath(state, enemy) || !EnemyReactions::AfterEnemyDeath(state, enemy))
+      return ActionFault{ActionFaultCode::InvalidEffect};
     break;
   }
 
+  if (EnemyDefeat::DefersOutcome(state)) {
+    EnemyDefeat::DeferOutcome(state, actor_died);
+    return StepCompleted{};
+  }
+  return CheckOutcome(state, actor_died);
+}
+
+StepResult BattleLifecycle::CheckOutcome(BattleState& state, bool actor_died) {
+  if (IsClosed(state)) return StepCancelChain{};
   // 初始化应保证至少一名玩家与一名敌人；空容器不能被当成全灭。
   const auto alive = [](const auto& entity) { return entity.isAlive(); };
   if (!state.players.empty() &&

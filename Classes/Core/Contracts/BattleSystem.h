@@ -70,6 +70,8 @@ class BattleSystem {
    ***************************************************************************/
   BattleSnapshot snapshot() const;
   KillReward killReward(PlayerId player) const;
+  int escapedGold(BattleId battle, PlayerId player) const;
+  void debugAddGold(BattleId battle, PlayerId player, int amount);
   /***************************************************************************
     函数名称：debugWin
     功    能：调试用：直接把当前场次推进到胜利终局。
@@ -101,6 +103,7 @@ class BattleSystem {
   const ContentRegistry& content_;
   std::unique_ptr<Session> session_;
   std::vector<BattleId> used_battles_;
+  std::optional<std::uint64_t> private_monster_salt_;
 };
 
 /***************************************************************************

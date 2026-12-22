@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <unordered_map>
 #include <utility>
 
 #include "Battle/Systems/BattleLifecycle.h"
@@ -151,16 +152,38 @@ std::optional<std::vector<ChoiceOption>> Candidates(
     case TargetDomain::OwnDiscard:
     case TargetDomain::OwnExhaust:
     case TargetDomain::OwnDraw: {
-      auto ids = player->piles.hand;
-      if (rule.domain == TargetDomain::OwnDiscard) ids = player->piles.discard;
-      if (rule.domain == TargetDomain::OwnExhaust) ids = player->piles.exhaust;
+      const auto& piles = player->piles;
+      const auto& source = rule.domain == TargetDomain::OwnDraw ? piles.draw
+          : rule.domain == TargetDomain::OwnDiscard ? piles.discard
+          : rule.domain == TargetDomain::OwnExhaust ? piles.exhaust : piles.hand;
+      auto ids = source;
       if (rule.domain == TargetDomain::OwnDraw) {
-        ids = player->piles.draw;
         // 搜寻不披露实际抽牌顺序；用稳定实例 ID 排列候选。
         std::sort(ids.begin(), ids.end());
       }
+      // Validate large candidate piles in one pass instead of scanning every
+      // instance and zone for each card. Only the requested source is exposed.
+      std::unordered_map<CardInstanceId, const CardInstance*> indexed;
+      if (ids.size() > CardPiles::kMaxHandSize) {
+        indexed.reserve(ids.size());
+        for (const auto id : ids) if (!indexed.emplace(id, nullptr).second) return std::nullopt;
+        for (const auto& card : state.cardInstances) {
+          const auto it = indexed.find(card.id);
+          if (it == indexed.end()) continue;
+          if (it->second || card.owner != owner) return std::nullopt;
+          it->second = &card;
+        }
+        for (const auto& seat : state.players) {
+          const auto& p = seat.piles;
+          for (const auto* zone : {&p.draw, &p.hand, &p.discard, &p.exhaust, &p.resolving}) {
+            if (zone == &source) continue;
+            for (const auto id : *zone) if (indexed.count(id)) return std::nullopt;
+          }
+        }
+      }
       for (const auto id : ids) {
-        const auto* instance = ChoiceSourceCard(state, owner, id, *ChoiceSourceZone(rule.domain));
+        const auto* instance = indexed.empty() ? ChoiceSourceCard(state, owner, id, *ChoiceSourceZone(rule.domain))
+                                               : indexed.at(id);
         if (!instance) return std::nullopt;
         if (allowed_instances && std::find(allowed_instances->begin(), allowed_instances->end(),
                                            id) == allowed_instances->end()) continue;
@@ -366,7 +389,7 @@ ChoiceMoveResult MoveCardBatch(BattleState& state, PlayerId owner,
   if (!player) return ChoiceMoveResult::InternalFault;
   // Draw 的末端为堆顶：按提交顺序放置，最后一张成为新堆顶，不洗牌。
   // 当前 Core 状态是值模型。复制后调用已有受检移动，避免后项失败
-  // 留下半批结果；成功后提交牌区与事件缓冲，不复制其他玩家或随机数状态。
+  // 留下半批结果；成功后提交牌区、实例与事件缓冲，不覆盖其他玩家或随机数状态。
   BattleState staged = state;
   for (const auto& value : seen) {
     if (CardPileSystem::Move(staged, owner,
@@ -383,6 +406,7 @@ ChoiceMoveResult MoveCardBatch(BattleState& state, PlayerId owner,
   swap(player->piles, staged_player->piles);
   swap(player->roundHistory, staged_player->roundHistory);
   swap(player->battleHistory, staged_player->battleHistory);
+  if (source == CardZone::Hand) swap(state.cardInstances, staged.cardInstances);
   // 仅在整批移牌验证成功后提交同一批值事件；原待发事件也随副本保留。
   swap(state.events, staged.events);
   return ChoiceMoveResult::Moved;

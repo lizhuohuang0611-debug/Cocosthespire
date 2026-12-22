@@ -12,6 +12,7 @@
 #include "Battle/Actions/DrawCardsAction.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/CardTriggers.h"
+#include "Battle/Systems/EnemyDefeat.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -36,13 +37,20 @@ DamageAction::DamageAction(std::optional<EntityId> source, EntityId target,
  ***************************************************************************/
 StepResult DamageAction::advance(ActionContext& context,
                                  const ResumeInput&) {
+  const auto step = ResolveHit(context, request_);
+  if (!std::holds_alternative<StepCompleted>(step)) return step;
+  return EnemyDefeat::AfterDamage(context);
+}
+
+// 爆炸由已归零的桶触发，但数值、死亡处理与牌触发器仍走同一条路径。
+StepResult DamageAction::ResolveHit(ActionContext& context, const DamageRequest& request) {
   // 已锁定终局时禁止任何后续普通伤害。
   if (BattleLifecycle::IsClosed(context.state())) {
     return StepCancelChain{};
   }
   // 不直接写 hp -= amount：玩家和敌人都应该遵守同一套伤害规则。
   const DamageResolution resolution =
-      DamageResolver::Resolve(context.state(), request_);
+      DamageResolver::Resolve(context.state(), request);
 
   // 解析器若报告内部故障，就将它原样传回执行器。
   // 执行器负责停止当前链、销毁剩余行为；伤害行为不自行管理队列。
@@ -53,13 +61,13 @@ StepResult DamageAction::advance(ActionContext& context,
   // 只有规则结算成功，才读取实际结果并处理死亡。
   auto& state = context.state();
   const auto& hit = std::get<DamageResult>(resolution);
-  const auto step = BattleLifecycle::AfterDamage(state, request_, hit);
+  const auto step = BattleLifecycle::AfterDamage(state, request, hit);
   if (hit.skipped || !std::holds_alternative<StepCompleted>(step)) return step;
   // 空冠只认角色实际执行的攻击牌单段，不读宣告值，也不受转阶段假击杀影响。
-  if (hit.hp_lost >= 15 && request_.kind == DamageKind::Attack && request_.source &&
-      state.findEnemy(request_.target)) {
+  if (hit.hp_lost >= 15 && request.kind == DamageKind::Attack && request.source &&
+      state.findEnemy(request.target)) {
     for (auto& p : state.players) {
-      if (p.entity == *request_.source && p.isAlive() && p.drawOnFirstHeavyAttack &&
+      if (p.entity == *request.source && p.isAlive() && p.drawOnFirstHeavyAttack &&
           p.resolvingCard && p.resolvingClass == CardClass::Attack) {
         p.drawOnFirstHeavyAttack = false;
         context.scheduleFollowUp(std::make_unique<DrawCardsAction>(p.entity, 2));
@@ -69,21 +77,23 @@ StepResult DamageAction::advance(ActionContext& context,
   }
   for (const auto& p : state.players) {
     if (!p.isAlive()) continue;
-    if (p.entity == request_.target) {
+    if (p.entity == request.target) {
       if (hit.hp_lost) QueueCardTriggers(context, p.entity, CardTiming::LostHp);
-      if (request_.kind == DamageKind::Attack && request_.source && state.findEnemy(*request_.source))
-        QueueCardTriggers(context, p.entity, CardTiming::Attacked, *request_.source);
+      if (request.kind == DamageKind::Attack && request.source && state.findEnemy(*request.source))
+        QueueCardTriggers(context, p.entity, CardTiming::Attacked, *request.source);
     }
-    if (request_.kind != DamageKind::Attack || !request_.source) continue;
-    // 相持按每段攻击判定；涂毒和调制只认实际穿盾。转阶段后仍是同一实体。
-    const auto* enemy = state.findEnemy(request_.target);
+    if (request.kind != DamageKind::Attack || !request.source ||
+        request.source == state.defeatBatch.explosionSource) continue;
+    // 玩家/队友的逐段攻击响应不由炸药桶击中其他敌人触发。
+    // 涂毒和调制只认实际穿盾。转阶段后仍是同一实体。
+    const auto* enemy = state.findEnemy(request.target);
     if (!enemy || !enemy->isAlive()) continue;
-    QueueCardTriggers(context, p.entity, CardTiming::EnemyAttacked, request_.target);
-    if (hit.hp_lost && request_.source == p.entity)
-      QueueCardTriggers(context, p.entity, CardTiming::EnemyHit, request_.target);
-    if (hit.hp_lost && request_.source != p.entity)
-      QueueCardTriggers(context, p.entity, CardTiming::AllyHit, request_.target,
-                        CardClass::Other, {}, *request_.source);
+    QueueCardTriggers(context, p.entity, CardTiming::EnemyAttacked, request.target);
+    if (hit.hp_lost && request.source == p.entity)
+      QueueCardTriggers(context, p.entity, CardTiming::EnemyHit, request.target);
+    if (hit.hp_lost && request.source != p.entity)
+      QueueCardTriggers(context, p.entity, CardTiming::AllyHit, request.target,
+                        CardClass::Other, {}, *request.source);
   }
   return step;
 }

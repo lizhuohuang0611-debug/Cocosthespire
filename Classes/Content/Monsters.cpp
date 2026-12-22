@@ -79,6 +79,10 @@ unsigned SelectMove(const MonsterInfo& monster, const EnemyDecisionView& view, s
     }
     case Ability::Mirror:
       if (!view.previous) return 0;
+      if (facts.leaderDead && facts.leaderLastAttackReady) {
+        if (facts.leaderMove && *facts.leaderMove % 10 == 4) return facts.leaderSwordCopied ? 1 : 4;
+        return facts.leaderLastAttack ? facts.leaderLastAttack % 10 : 1;
+      }
       if (!planning) return previous;
       if (facts.leaderMove) return *facts.leaderMove % 10;
       if (!firstAlive) return previous == 0 || previous == 4 ? 1 : previous;
@@ -111,6 +115,14 @@ MonsterInfo::MonsterInfo(std::uint32_t number, std::string_view displayName, int
       solo{EnemyDefinitionId{1000 + number}, hp, EnemyPolicyId{1000 + number}},
       duo{EnemyDefinitionId{2000 + number}, (hp * 9 + 4) / 5, solo.policy},
       opening(initial), ability(rule), moves(std::move(actions)), rotations(std::move(cycles)) {
+  solo.monster = duo.monster = ability;
+  solo.openingBlock = duo.openingBlock = opening.block;
+  solo.openingArtifact = duo.openingArtifact = opening.artifact;
+  if (opening.barricade) solo.openingStatuses.push_back({kBarricadeStatus, 1});
+  if (opening.asleep) solo.openingStatuses.push_back({kDormantStatus, 1});
+  if (opening.metallicize) solo.openingStatuses.push_back({kMetallicizeStatus, opening.metallicize});
+  if (opening.regeneration) solo.openingStatuses.push_back({kRegenerationStatus, opening.regeneration});
+  duo.openingStatuses = solo.openingStatuses;
   for (auto& move : moves) move.id += code * 10;
 }
 
@@ -120,7 +132,7 @@ const MonsterMove* MonsterInfo::FindMove(std::uint32_t moveId) const {
 }
 
 EnemyPlan MonsterInfo::plan(const EnemyDecisionView& view, DecisionRandom& random) const {
-  return Decide(view, random, {});
+  return Decide(view, random, view.monsterFacts.value_or(MonsterFacts{}));
 }
 
 EnemyPlan MonsterInfo::Decide(const EnemyDecisionView& view, DecisionRandom& random,
@@ -134,12 +146,18 @@ EnemyPlan MonsterInfo::Decide(const EnemyDecisionView& view, DecisionRandom& ran
   const auto local = SelectMove(*this, view, slot, random, facts);
   const auto* move = FindMove(code * 10 + local);
   if (!move) throw std::logic_error("怪物轮换引用未登记的招式");
-  EnemyPlan result{move->id, EnemyTargetPolicy::Fixed, {}, move->effects};
+  EnemyPlan result{move->id, EnemyTargetPolicy::Fixed, {}, move->effects, move->allies};
+  if (ability == Ability::Sleep && local == 0) {
+    // 沉睡招式的末尾只按金属化给一次盾，不另叠加固定格挡。
+    const auto layers = enemy::Stacks(*it, kMetallicizeStatus);
+    if (layers > 0) result.effects.push_back(enemy::Guard(layers));
+  }
   if (ability == Ability::Escort && view.enemies.front().hp == 0) {
     result.effects.insert(result.effects.begin(), enemy::Guard(move->allies.block));
+    result.aid = {};
   }
   int bonus = 0;
-  if (ability == Ability::ShieldBash && local == 2) bonus = it->block;
+  if (ability == Ability::ShieldBash && local == 2) bonus = facts.shieldBeforeClear.value_or(it->block);
   if (ability == Ability::Reflection && local == 2) bonus = std::clamp(facts.reflectedLoss, 0, 15);
   if (ability == Ability::Imbalance && view.enemies.size() == 2) {
     const auto& other = view.enemies[1 - slot];

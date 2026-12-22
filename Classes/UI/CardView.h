@@ -58,6 +58,7 @@ private:
     cocos2d::Label* name_label_ = nullptr;
     cocos2d::Label* cost_label_ = nullptr;
     cocos2d::Label* type_label_ = nullptr;
+    cocos2d::Label* infection_label_ = nullptr;
     cocos2d::ui::RichText* description_text_ = nullptr;
     cocos2d::Label* damage_label_ = nullptr;
 

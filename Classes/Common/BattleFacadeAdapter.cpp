@@ -1,6 +1,7 @@
 #include "Common/BattleFacadeAdapter.h"
 
 #include <algorithm>
+#include <limits>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -10,6 +11,7 @@
 
 #include "Content/CardDescriptions.h"
 #include "Content/Dragon.h"
+#include "Content/Monsters.h"
 #include "Content/StageBoss.h"
 #include "Core/Contracts/StatusIds.h"
 #include "Core/Contracts/ContentTypes.h"
@@ -162,6 +164,16 @@ StatusType FromStatusId(battle::StatusTypeId id)
             return StatusType::kStaggered;
         case static_cast<unsigned>(battle::kSleepingStatus):
             return StatusType::kSleeping;
+        case static_cast<unsigned>(battle::kDormantStatus):
+            return StatusType::kDormant;
+        case static_cast<unsigned>(battle::kMetallicizeStatus):
+            return StatusType::kMetallicize;
+        case static_cast<unsigned>(battle::kShatterStatus):
+            return StatusType::kShatter;
+        case static_cast<unsigned>(battle::kFeigningViewStatus):
+            return StatusType::kFeigning;
+        case static_cast<unsigned>(battle::kEscapedViewStatus):
+            return StatusType::kEscaped;
         default:
             return StatusType::kUnknown;
     }
@@ -242,6 +254,7 @@ CardViewData ProjectCard(const IBattleViewClient& client, const battle::CardView
     data.upgraded = card.upgraded;
     // 包含减费、临时修饰及 X 费实付报价。X 只改变角标文字。
     data.cost = card.energyCost;
+    data.infection = card.infection;
     return data;
 }
 
@@ -325,12 +338,14 @@ int PlayerCardAttackPreview(const battle::BattleSnapshot& snapshot,
             StatusStacks(living.front()->combatant.statuses, battle::kVulnerableStatus) > 0;
         const bool first_rend =
             StatusStacks(living.front()->combatant.statuses, battle::kRendStatus) > 0;
+        const int first_shatter = StatusStacks(living.front()->combatant.statuses, battle::kShatterStatus);
         bool same = true;
         for (const auto* enemy : living)
         {
             if ((StatusStacks(enemy->combatant.statuses, battle::kVulnerableStatus) > 0) !=
                     first_vulnerable ||
-                (StatusStacks(enemy->combatant.statuses, battle::kRendStatus) > 0) != first_rend)
+                (StatusStacks(enemy->combatant.statuses, battle::kRendStatus) > 0) != first_rend ||
+                StatusStacks(enemy->combatant.statuses, battle::kShatterStatus) != first_shatter)
             {
                 same = false;
                 break;
@@ -360,7 +375,16 @@ int PlayerCardAttackPreview(const battle::BattleSnapshot& snapshot,
         numerator *= 3;
         denominator *= 2;
     }
-    return static_cast<int>(numerator / denominator);
+    const int shatter = target_enemy ? StatusStacks(target_enemy->combatant.statuses, battle::kShatterStatus) : 0;
+    if (shatter > 0)
+    {
+        const auto factor = static_cast<std::int64_t>(shatter) + 2;
+        if (numerator > std::numeric_limits<std::int64_t>::max() / factor)
+            return std::numeric_limits<int>::max();
+        numerator *= factor;
+        denominator *= 2;
+    }
+    return static_cast<int>(std::min<std::int64_t>(numerator / denominator, std::numeric_limits<int>::max()));
 }
 
 int PlayerCardBlockPreview(const battle::PlayerView& player, int base)
@@ -390,6 +414,8 @@ std::string DisplayStatus(battle::StatusTypeId id)
 
 std::string SpecialPreview(const battle::EnemyIntent& intent, const battle::IntentPreview& preview)
 {
+    if (intent.moveId >= 1000 && preview.status == battle::kStrengthStatus)
+        return "支援力量 +" + std::to_string(preview.amount);
     if (preview.status) return DisplayStatus(*preview.status);
     switch (intent.moveId)
     {
@@ -399,6 +425,12 @@ std::string SpecialPreview(const battle::EnemyIntent& intent, const battle::Inte
         case 622: return "自身格挡 " + std::to_string(preview.amount);
         case 201:
         case 202: return "加入诱惑×" + std::to_string(preview.amount);
+        case 1121: return "加入手牌灼伤×" + std::to_string(preview.amount);
+        case 1123: return "加入弃牌灼伤×" + std::to_string(preview.amount);
+        case 2051: case 2052: return "偷取至多 " + std::to_string(preview.amount) + " 金币";
+        case 2053: return "逃离";
+        case 1143: case 1231: case 2063: case 2134: case 2144: case 3061: case 3062: case 3063:
+            return "支援格挡 " + std::to_string(preview.amount);
         case static_cast<unsigned>(cts::content::DragonMove::G1):
         case static_cast<unsigned>(cts::content::DragonMove::G3):
             return "加入金币×" + std::to_string(preview.amount);
@@ -417,6 +449,10 @@ IntentView ProjectIntent(const battle::BattleSnapshot& snapshot, const battle::E
     if (const auto* move = cts::content::FindBossMove(intent.moveId))
     {
         view.title = move->name;
+    }
+    else if (const auto* monster = cts::content::FindMonster(intent.moveId / 10))
+    {
+        if (const auto* move = monster->FindMove(intent.moveId)) view.title = move->name;
     }
     const auto target = std::find_if(snapshot.players.begin(), snapshot.players.end(),
         [&](const auto& player) {
@@ -721,6 +757,10 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         view.max_hp = enemy.combatant.maxHp;
         view.block = enemy.combatant.block;
         view.alive = enemy.combatant.hp > 0;
+        for (const auto& status : enemy.combatant.statuses) {
+            if (status.type == battle::kFeigningViewStatus) view.feigning = true;
+            if (status.type == battle::kEscapedViewStatus) view.escaped = true;
+        }
         view.is_boss = client_->EnemyIsBoss(enemy.combatant.id, view.max_hp);
         view.phase = enemy.phase;
         for (const auto& status : enemy.combatant.statuses)

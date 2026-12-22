@@ -76,7 +76,10 @@ class StageEncounters {
   }
 
  private:
+  friend class EventRun;
   friend struct SaveLoadAccess;
+  // 正式进房没有预定组；独立遭遇测试直接记录指定组，不消耗抽组池。
+  std::optional<RoomResult> Enter(MapNodeId id, std::optional<EncounterGroup> fixedEncounter);
   StageMap map_;
   EncounterPools pools_;
   std::vector<std::optional<RoomResult>> rooms_;

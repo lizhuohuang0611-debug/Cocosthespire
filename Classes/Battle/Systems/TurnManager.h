@@ -51,6 +51,8 @@ struct EnemyTurnConfig {
   int openingArtifact = 0;
   std::optional<std::int32_t> secondPhaseHp;
   std::optional<EntityId> bossParent;
+  std::vector<ApplyStatusSpec> openingStatuses{};
+  MonsterMechanic monster = MonsterMechanic::None;
 };
 
 /***************************************************************************

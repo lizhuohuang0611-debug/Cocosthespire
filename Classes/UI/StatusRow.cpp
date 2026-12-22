@@ -65,7 +65,14 @@ Color3B ColorOf(StatusType type)
             return Color3B(147, 59, 49);
         case StatusType::kStaggered:
         case StatusType::kSleeping:
+        case StatusType::kDormant:
             return Color3B(97, 74, 138);
+        case StatusType::kMetallicize:
+            return Color3B(70, 108, 133);
+        case StatusType::kShatter:
+            return Color3B(143, 100, 52);
+        case StatusType::kFeigning: case StatusType::kEscaped:
+            return Color3B(87, 87, 103);
         case StatusType::kUnknown:
             break;
     }
@@ -122,6 +129,16 @@ cts::battle::StatusTypeId CoreStatusId(StatusType type)
             return cts::battle::kStaggeredStatus;
         case StatusType::kSleeping:
             return cts::battle::kSleepingStatus;
+        case StatusType::kDormant:
+            return cts::battle::kDormantStatus;
+        case StatusType::kMetallicize:
+            return cts::battle::kMetallicizeStatus;
+        case StatusType::kShatter:
+            return cts::battle::kShatterStatus;
+        case StatusType::kFeigning:
+            return cts::battle::kFeigningViewStatus;
+        case StatusType::kEscaped:
+            return cts::battle::kEscapedViewStatus;
         case StatusType::kUnknown:
         case StatusType::kThorns:
             break;

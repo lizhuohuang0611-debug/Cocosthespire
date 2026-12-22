@@ -33,6 +33,7 @@ class EnemyPlanning {
   static bool Refresh(BattleState& state, const TurnConfig& config,
                       DecisionReason reason);
   static bool RefreshBoss(BattleState& state, EnemyState& enemy);
+  static bool RefreshMonster(BattleState& state, EnemyState& enemy);
 };
 
 /***************************************************************************

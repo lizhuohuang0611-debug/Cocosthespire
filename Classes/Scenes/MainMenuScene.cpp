@@ -84,10 +84,10 @@ public:
         addChild(online);
         button_y -= 76.0f;
 
-        auto* boss_test = FlatButton::Create("Boss 测试", Size(320, 62),
-                                             []() { SceneRouter::GoToBossTest(); });
-        boss_test->setPosition(kDesignWidth * 0.5f, button_y);
-        addChild(boss_test);
+        auto* monster_test = FlatButton::Create("全怪物测试", Size(320, 62),
+                                                []() { SceneRouter::GoToBossTest(); });
+        monster_test->setPosition(kDesignWidth * 0.5f, button_y);
+        addChild(monster_test);
         button_y -= 76.0f;
 
         auto* quit =

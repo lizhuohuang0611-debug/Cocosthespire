@@ -12,6 +12,8 @@
 #include "Battle/Actions/ActionExecutor.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/BossMechanics.h"
+#include "Battle/Systems/EnemyReactions.h"
+#include "Battle/Systems/EnemyCards.h"
 #include "Battle/Systems/CardCostSystem.h"
 #include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/CardTriggers.h"
@@ -189,7 +191,8 @@ bool BeginExecution(ActionContext& context, PlayerState& player, CardInstanceId 
     if (player.roundHistory.attacksPlayed == 3) player.thirdAttackExecution = player.executionNumber;
   }
   context.events().RecordCardPlayed(context.state(), player.player, card, paid);
-  if (!BossMechanics::RecordCardPlay(context.state(), options.kind)) return false;
+  if (!BossMechanics::RecordCardPlay(context.state(), options.kind) ||
+      !EnemyReactions::RecordCardPlay(context.state(), card)) return false;
   for (auto& effect : effects) context.scheduleFollowUp(std::move(effect));
   if (!player.triggers.empty()) {
     context.scheduleFollowUp(MakePlayedTrigger(player.entity, options.kind, card));
@@ -253,6 +256,7 @@ StepResult PlayCardAction::advance(ActionContext& context, const ResumeInput&) {
   if (automatic && (!options_.registry || !card_detail::FreezeHistory(state, *player, *options_.registry))) {
     return ActionFault{ActionFaultCode::StateInvariant};
   }
+  const auto infection = index ? EnemyCards::CaptureInfection(state, *player, *index) : EnemyCards::HandInfection{};
   if (CardPileSystem::Move(state, player_, card_, source, CardZone::Resolving) !=
       CardMoveResult::Moved) return ActionFault{ActionFaultCode::StateInvariant};
 
@@ -285,6 +289,7 @@ StepResult PlayCardAction::advance(ActionContext& context, const ResumeInput&) {
   player->resolvingHandIndex = index;
   player->xValue = options_.xCost ? player->energy : 0;
   player->energy -= cost_;
+  EnemyCards::ScheduleInfection(context, player_, infection);
   if (!BeginExecution(context, *player, card_, cost_, std::move(options_), std::move(effects_)))
     return ActionFault{ActionFaultCode::InvalidEffect};
   context.scheduleFollowUp(std::move(finish));

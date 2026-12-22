@@ -16,6 +16,7 @@
 
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/CardPileSystem.h"
+#include "Battle/Systems/EnemyCards.h"
 #include "Model/BattleState.h"
 #include "Model/CardPiles.h"
 
@@ -91,6 +92,41 @@ bool ValidPile(const BattleState& state, const PlayerState& player,
     }
   }
   return true;
+}
+
+void Refill(BattleState& state, PlayerState& owner) {
+  auto& draw = owner.piles.draw;
+  auto& discard = owner.piles.discard;
+  // The event counts cards transferred from discard, not the old draw pile or copies.
+  const auto moved = static_cast<std::uint32_t>(discard.size());
+  if (draw.empty()) {
+    draw.swap(discard);
+  } else {
+    draw.insert(draw.end(), discard.begin(), discard.end());
+    discard.clear();
+  }
+  Shuffle(draw, owner.shuffleRandom);
+  state.events.Record(PileReshuffledEvent{owner.player, moved});
+}
+
+ShuffleResult RefillWithShatter(BattleState& state, PlayerState& owner) {
+  // Stage the entire reaction, including RNG and events. Capacity or invalid
+  // state rejects the shuffle outright instead of committing a partial set.
+  BattleState staged = state;
+  auto& player = *staged.findPlayer(owner.player);
+  Refill(staged, player);
+  if (!EnemyCards::CardPileShuffled(staged, player)) return ShuffleResult::Fault;
+  owner.piles.draw.swap(player.piles.draw);
+  owner.piles.discard.clear();
+  owner.shuffleRandom = player.shuffleRandom;
+  owner.effectRandom = player.effectRandom;
+  state.cardInstances.swap(staged.cardInstances);
+  state.nextCardInstanceId = staged.nextCardInstanceId;
+  for (std::size_t i = 0; i < state.enemies.size(); ++i) {
+    state.enemies[i].statuses.swap(staged.enemies[i].statuses);
+  }
+  state.events = std::move(staged.events);
+  return ShuffleResult::Shuffled;
 }
 
 }  // namespace
@@ -184,22 +220,14 @@ ShuffleResult DrawSystem::ShuffleDiscard(BattleState& state, PlayerId player) {
   if (BattleLifecycle::IsClosed(state)) return ShuffleResult::Skipped;
   auto* owner = state.findPlayer(player);
   if (!owner) return ShuffleResult::Fault;
-  auto& draw = owner->piles.draw;
-  auto& discard = owner->piles.discard;
+  const auto& draw = owner->piles.draw;
+  const auto& discard = owner->piles.discard;
   if (!owner->isAlive() || discard.empty()) return ShuffleResult::Skipped;
+  if (EnemyCards::HasShatter(state)) return RefillWithShatter(state, *owner);
   if (!ValidPile(state, *owner, draw) || !ValidPile(state, *owner, discard)) {
     return ShuffleResult::Fault;
   }
-  // 事件只记本次转移张数；混洗时原抽牌堆也参与同一次洗牌。
-  const auto moved = static_cast<std::uint32_t>(discard.size());
-  if (draw.empty()) {
-    draw.swap(discard);
-  } else {
-    draw.insert(draw.end(), discard.begin(), discard.end());
-    discard.clear();
-  }
-  Shuffle(draw, owner->shuffleRandom);
-  state.events.Record(PileReshuffledEvent{player, moved});
+  Refill(state, *owner);
   return ShuffleResult::Shuffled;
 }
 

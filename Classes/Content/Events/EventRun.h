@@ -81,7 +81,10 @@ class EventRun {
                                     const EventRelicTargets& tradeIns = {});
 
  private:
+  friend class AdventureRun;
   friend struct SaveLoadAccess;
+  std::optional<RoomResult> Enter(MapNodeId node, const std::vector<EventPlayer>& players,
+                                  std::optional<EncounterGroup> fixedEncounter);
   static std::optional<EventResult> ResolveEventEffects(const EventRoom& room,
       const std::vector<EventPlayer>& players, const EventTargets& targets,
       const EventRelicTargets& tradeIns, map_detail::Random& random);

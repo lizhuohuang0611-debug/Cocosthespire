@@ -18,6 +18,7 @@
 #include "Battle/Systems/CardMutationSystem.h"
 #include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/DrawSystem.h"
+#include "Battle/Systems/EnemyDefeat.h"
 #include "Battle/Systems/PileOperations.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Core/Contracts/StatusIds.h"
@@ -157,10 +158,18 @@ class Respond final : public GameAction {
           const auto target = targets[card_detail::RandomIndex(p->effectRandom, targets.size())];
           targets.assign(1, target);
         }
-        for (const auto target : targets) {
-          if (spec_.response == Response::PoisonAll)
-            next(std::make_unique<ApplyStatusAction>(owner_, target, kPoisonStatus, n));
-          else next(std::make_unique<DamageAction>(owner_, target, n, DamageKind::NonAttack));
+        if (spec_.response == Response::DamageAll) {
+          std::vector<std::unique_ptr<GameAction>> hits;
+          hits.reserve(targets.size());
+          for (const auto target : targets)
+            hits.push_back(std::make_unique<DamageAction>(owner_, target, n, DamageKind::NonAttack));
+          EnemyDefeat::ScheduleBatch(context, std::move(hits));
+        } else {
+          for (const auto target : targets) {
+            if (spec_.response == Response::PoisonAll)
+              next(std::make_unique<ApplyStatusAction>(owner_, target, kPoisonStatus, n));
+            else next(std::make_unique<DamageAction>(owner_, target, n, DamageKind::NonAttack));
+          }
         }
         break;
       }

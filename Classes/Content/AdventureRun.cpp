@@ -15,9 +15,13 @@ AdventureRun::Session::Session(std::vector<PlayerSetup> players, BattleSystem& c
     : game(BattleContent(), std::move(players)), content(game, core), id(battle), type(room) {}
 
 AdventureRun::AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
-                           std::set<EventId> seen, AdventureBalance balance, AdventureMode mode)
+                           std::set<EventId> seen, AdventureBalance balance, AdventureMode mode,
+                           std::optional<EncounterGroup> testEncounter)
     : seed_(seed), resources_(seats, seed), rooms_(std::move(map), seed, std::move(seen), true),
-      balance_(balance), mode_(mode) {
+      balance_(balance), mode_(mode), testEncounter_(testEncounter) {
+  if (testEncounter_ && mode_ != AdventureMode::BattleTest) {
+    throw std::invalid_argument("正式冒险不能预定遭遇");
+  }
   if (balance.normalGoldMin < 0 || balance.normalGoldMin > balance.normalGoldMax ||
       balance.eliteGoldMin < 0 || balance.eliteGoldMin > balance.eliteGoldMax ||
       balance.normalGoldMax > 1000000 || balance.eliteGoldMax > 1000000 ||
@@ -33,7 +37,7 @@ AdventureRun::AdventureRun(AdventureCheckpoint saved)
       usedBattles_(std::move(saved.usedBattles)), retrySeed_(saved.retrySeed) {}
 
 std::optional<AdventureCheckpoint> AdventureRun::Checkpoint() const {
-  if (mode_ == AdventureMode::BossTest) return std::nullopt;
+  if (mode_ == AdventureMode::BattleTest) return std::nullopt;
   if (session_) return session_->finished ? std::nullopt : entrance_;
   return AdventureCheckpoint{seed_, resources_, rooms_, balance_, usedBattles_, battleCleared_, won_, retrySeed_};
 }
@@ -48,10 +52,12 @@ battle::BattleUpdate AdventureRun::DebugWin(battle::BattleId id) {
 }
 
 bool AdventureRun::DebugAddGold(int amount) {
-  if (amount <= 0 || !resources_.Ready() || resources_.Players().empty()) return false;
+  if (mode_ == AdventureMode::BattleTest || amount <= 0 || !resources_.Ready() ||
+      resources_.Players().empty()) return false;
   auto& player = resources_.players_.front();
-  const int limit = std::numeric_limits<int>::max();
-  player.gold = amount > limit - player.gold ? limit : player.gold + amount;
+  const int added = std::min(amount, std::numeric_limits<int>::max() - player.gold);
+  if (session_ && !session_->finished) core_.debugAddGold(session_->id, player.player, added);
+  player.gold += added;
   return true;
 }
 
@@ -85,8 +91,20 @@ std::optional<RoomResult> AdventureRun::Enter(MapNodeId node) {
   auto resources = resources_;
   const auto& map = rooms_.Rooms().Map();
   if (node >= map.nodes.size()) return std::nullopt;
-  resources.RefreshEventRelics(map.stage, map.nodes[node].floor);
-  const auto room = next.Enter(node, resources.Players());
+  const auto& target = map.nodes[node];
+  if (mode_ == AdventureMode::BattleTest) {
+    if (node != 0 || map.nodes.size() != 1 || target.floor != 1) return std::nullopt;
+    if (testEncounter_) {
+      const auto type = testEncounter_->pool == EncounterPool::Elite ? RoomType::Elite : RoomType::Monster;
+      if (target.type != type || testEncounter_->stage != map.stage || !FindMonsterEncounter(*testEncounter_)) {
+        return std::nullopt;
+      }
+    } else if (target.type != RoomType::Boss && target.type != RoomType::Dragon) {
+      return std::nullopt;
+    }
+  }
+  resources.RefreshEventRelics(map.stage, target.floor);
+  const auto room = next.Enter(node, resources.Players(), testEncounter_);
   if (!room || (room->type == RoomType::Campfire && !resources.ArriveCampfire(next))) {
     return std::nullopt;
   }
@@ -212,7 +230,7 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
   const auto room = *rooms.Visited(*rooms.Current());
   const bool dragon = room.type == RoomType::Dragon && rooms.Map().stage == 4;
   const bool boss = room.type == RoomType::Boss && rooms.Map().boss.has_value();
-  if ((mode_ == AdventureMode::BossTest && !dragon && !boss) ||
+  if ((mode_ == AdventureMode::BattleTest && !dragon && !boss && !room.encounter) ||
       (!dragon && room.type != RoomType::Event && !room.encounter && !boss)) {
     return {SetupError::InvalidEncounter, {}};
   }
@@ -220,7 +238,7 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
   std::vector<PlayerSetup> players;
   for (const auto& p : resources_.Players()) {
     const auto& assets = *resources_.Assets(p.player);
-    PlayerSetup seat{p.player, assets.character, p.hp, p.maxHp, p.deck, {}};
+    PlayerSetup seat{p.player, assets.character, p.hp, p.maxHp, p.deck, {}, p.gold};
     // 遗物所有权不等于战斗触发器；未注册的局外遗物不能塞给 GameState。
     for (const auto relic : assets.acquisitionOrder) {
       if (relic == GeneralBossRelicId(18) && room.type != RoomType::Elite && !boss && !dragon) continue;
@@ -328,7 +346,7 @@ bool AdventureRun::Cancel(BattleId id, BattleUpdate* update) {
 }
 
 std::optional<BattleSettlement> AdventureRun::Finish() {
-  if (mode_ == AdventureMode::BossTest || !session_ || session_->finished) return std::nullopt;
+  if (mode_ == AdventureMode::BattleTest || !session_ || session_->finished) return std::nullopt;
   auto result = session_->content.Finish();
   if (!result) return std::nullopt;
   session_->finished = true;
@@ -343,6 +361,8 @@ std::optional<BattleSettlement> AdventureRun::Finish() {
   for (const auto& seat : players) {
     auto& p = *resources_.Find(seat.player);
     auto& assets = resources_.assets_.at(seat.player);
+    // 逃走的金币才成为永久净损失；已归还或仍在托管的不扣。先扣款，后计算正常战利品。
+    p.gold -= core_.escapedGold(session_->id, p.player);
     // 仅在核心接受终局后替换上一战收益；未斩杀时自然清零，取消或重试不走这里。
     const auto reward = core_.killReward(seat.player);
     assets.nextBattleEnergy = reward.nextEnergy;
