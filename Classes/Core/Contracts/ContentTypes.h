@@ -245,7 +245,7 @@ struct AutoPlaySpec {
 enum class CardTiming {
   Immediate, TurnStart, AfterDraw, TurnEnd, Played, Attacked, Drew, Discarded,
   Exhausted, LostHp, GainedFocus, EnemyHit, Shuffled, GainedBlock, Killed,
-  AppliedDebuff, AppliedVulnerable, EnemyAttacked, AllyHit
+  AppliedDebuff, AppliedVulnerable, EnemyAttacked, AllyHit, PaidFixedCard
 };
 enum class CardResponse {
   Block, Energy, Draw, Strength, Dexterity, Focus, Vulnerable, ClearFocus,
@@ -258,7 +258,7 @@ enum class CardResponse {
   SlySkills, ReturnFirstCard, AutoPlayStrikes, PlayRandomAttack, PlayExhaustedShivs,
   ReturnAttack, DamageSource, AttackDexterity, Cruelty, FirstCardBlock, Bodyguard, Colossus,
   Flank, Corruption, ShivBonus, FirstShivBonus, ExtraPoisonTicks, DiscardOne, CopyThirdAttack,
-  BoundHpLoss, WeakenOnAttack, PoisonAllyTarget
+  BoundHpLoss, WeakenOnAttack, PoisonAllyTarget, ReplayFirstAttack
 };
 struct CardTriggerSpec {
   CardTiming timing = CardTiming::Immediate;
@@ -289,7 +289,7 @@ struct ShuffleDiscardSpec {};
 
 // 候选由静态卡池定义或服务端实际牌堆提供，客户端只能提交会话中的实例 ID。
 enum class PileOperation {
-  Bottom, FetchAttacks, SampleDraw, FetchRare, CopyTop, ReturnAttack, GenerateAttack, Nightmare
+  Bottom, FetchAttacks, SampleDraw, FetchRare, CopyTop, ReturnAttack, GenerateAttack, Nightmare, FetchSkills
 };
 struct PileOperationSpec {
   PileOperation operation;

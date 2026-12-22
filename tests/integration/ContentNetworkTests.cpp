@@ -736,7 +736,7 @@ void CheckPublishedForms() {
     }
   }
   std::cout << "[PUBLIC FORMS] " << tested << " passed / " << failed << " failed\n";
-  Require(tested == 576 && tested == published && tested + rejectedForms == content::CardCatalog().size() * 2 &&
+  Require(tested == 577 && tested == published && tested + rejectedForms == content::CardCatalog().size() * 2 &&
               failed == 0, "Public card form regression: released or rejected form coverage is incomplete");
   std::cout << "[PASS] Released real B forms through public BattleSystem\n";
 }

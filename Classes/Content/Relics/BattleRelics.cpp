@@ -135,8 +135,13 @@ const battle::RelicDefinition* FindBattleRelic(battle::RelicDefinitionId id) {
       On(CommonRelic(21), HookPoint::BattleStarted, Enemies(kVulnerableStatus, 1)),
       On(CommonRelic(27), HookPoint::BattleStarted, Enemies(kWeakStatus, 1)),
       On(kTwistedFunnel, HookPoint::BattleStarted, Enemies(kPoisonStatus, 4)),
-      // 空冠按每场实际攻击伤害触发，由房主在首次单段穿盾 >= 15 时结算。
+      // 这些正式事件遗物的触发点由 EventRelicRuntime 装配，无需声明通用静态效果。
+      {RelicDefinitionId{4001}, {}}, {RelicDefinitionId{4002}, {}},
+      {RelicDefinitionId{4003}, {}}, {RelicDefinitionId{4004}, {}},
+      {RelicDefinitionId{4005}, {}}, {RelicDefinitionId{4007}, {}},
+      // 空冠仍由房主在首次单段穿盾 >= 15 时沿既有路径结算。
       {RelicDefinitionId{4008}, {}, DragonRelicEffect::None, true},
+      {RelicDefinitionId{4009}, {}},
       On(BossRelicId(StageBoss::Medusa, 1), HookPoint::AfterNormalDraw, CustomEffectSpec{kSnakeEye, {}}),
       {BossRelicId(StageBoss::Medusa, 2), {{HookPoint::TurnStarting, 0, {
           PrimitiveEffectSpec{TargetBinding::Actor, GainEnergySpec{1}},
@@ -148,7 +153,8 @@ const battle::RelicDefinition* FindBattleRelic(battle::RelicDefinitionId id) {
           {HookPoint::AfterNormalDraw, 0, {CustomEffectSpec{kBell, {}}}}}},
       On(BossRelicId(StageBoss::Giant, 3), HookPoint::TurnEnding, CustomEffectSpec{kGiantPillow, {}}),
       On(BossRelicId(StageBoss::Angel, 3), HookPoint::TurnStarting, CustomEffectSpec{kWhiteRobe, {}}),
-      BossEnergy(1), BossEnergy(2), BossEnergy(4), BossEnergy(5), BossEnergy(8), BossEnergy(18),
+      // 诅咒钥匙的战斗回能与实际开箱的入组代价分开执行。
+      BossEnergy(1), BossEnergy(2), BossEnergy(3), BossEnergy(4), BossEnergy(5), BossEnergy(8), BossEnergy(18),
       {GeneralBossRelicId(6), {
           {HookPoint::BattleStarted, 0, {Enemies(kStrengthStatus, 1)}},
           {HookPoint::TurnStarting, 0, {PrimitiveEffectSpec{TargetBinding::Actor, GainEnergySpec{1}}}}}},

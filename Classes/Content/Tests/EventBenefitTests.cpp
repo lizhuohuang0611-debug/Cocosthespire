@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdint>
 #include <iostream>
 #include <map>
 #include <set>
@@ -12,14 +13,21 @@
 #include "Content/Monsters.h"
 #include "Content/Relics/RelicCatalog.h"
 #include "Content/Relics/RelicRegistry.h"
+#include "Battle/Systems/DrawSystem.h"
 #include "Core/Contracts/BattleSystem.h"
 #include "Core/Contracts/StatusIds.h"
+#include "Model/PlayerState.h"
 
 namespace {
 using namespace cts::battle;
 using namespace cts::content;
 using Id = EventId;
 constexpr PlayerId kFirst{11}, kSecond{22};
+constexpr std::uint64_t kSeed = 42;
+constexpr auto kStrike = CardId(CardPool::Ironclad, 1);
+constexpr auto kDefend = CardId(CardPool::Ironclad, 2);
+constexpr auto kAutoplay = CardId(CardPool::Ironclad, 116);
+constexpr auto kHeavySkill = CardId(CardPool::Ironclad, 115);
 
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
@@ -32,8 +40,21 @@ RelicDefinitionId Benefit(Id event, std::size_t option, bool dragon = false) {
 }
 
 PlayerSetup Warrior(PlayerId player, std::vector<RelicDefinitionId> relics = {}) {
-  constexpr DeckEntry strike{CardId(CardPool::Ironclad, 1), false};
-  return {player, kIroncladCharacter, 70, 80, std::vector<DeckEntry>(20, strike), std::move(relics)};
+  return {player, kIroncladCharacter, 70, 80, std::vector<DeckEntry>(20, {kStrike}), std::move(relics)};
+}
+
+// 用真实开场洗牌的逆置换布置牌序，不修改开战后的状态。
+PlayerSetup OrderedWarrior(PlayerId player, std::vector<DeckEntry> topFirst,
+                           std::vector<RelicDefinitionId> relics = {}) {
+  PlayerSetup setup{player, kIroncladCharacter, 70, 80, {}, std::move(relics)};
+  PlayerState probe;
+  for (std::size_t i = 0; i < topFirst.size(); ++i) probe.piles.draw.push_back(static_cast<CardInstanceId>(i));
+  DrawSystem::SeedShuffleRandom(probe, kSeed, player == kFirst ? 0 : 1);
+  DrawSystem::ShuffleInitialDeck(probe);
+  setup.permanentDeck.resize(topFirst.size());
+  auto top = probe.piles.draw.rbegin();
+  for (const auto& entry : topFirst) setup.permanentDeck[static_cast<std::size_t>(*top++)] = entry;
+  return setup;
 }
 
 struct Fight {
@@ -44,18 +65,23 @@ struct Fight {
 
   explicit Fight(std::vector<PlayerSetup> players, EnemyLineup enemies = {}) {
     if (enemies.empty()) enemies = BossLineup(StageBoss::Taotie, players.size());
-    const auto start = core.start({BattleId{1}, 42, std::move(players), std::move(enemies)});
+    const auto start = core.start({BattleId{1}, kSeed, std::move(players), std::move(enemies)});
     Check(!start.error && !start.update.stopped && start.update.frame, "事件遗物装配或开战失败");
     state = start.update.frame->snapshot;
     events = start.update.frame->events;
     Check(state.stamp.round == 1 && state.phase == BattlePhase::PlayerAction, "开战未进入首轮行动");
   }
 
-  void Submit(PlayerId player, BattleCommand command) {
+  void Submit(PlayerId player, BattleCommand command, CommandState expected = CommandState::Resolved) {
     const auto seq = ++sequences[player];
     const auto update = core.submit(player, {state.stamp, player, CommandId{seq}, seq, std::move(command)});
-    Check(!update.stopped && update.frame && update.results.size() == 1 &&
-          update.results.front().state == CommandState::Resolved, "战斗命令未正常结算");
+    Check(!update.stopped && update.results.size() == 1 && update.results.front().state == expected,
+          "战斗命令结果与预期不符");
+    if (!update.frame) {
+      Check(expected == CommandState::Rejected, "已结算命令缺少战斗帧");
+      events.clear();
+      return;
+    }
     state = update.frame->snapshot;
     events = update.frame->events;
   }
@@ -80,6 +106,27 @@ struct Fight {
     Check(card != p.hand.end(), "手牌中没有待测试的卡牌");
     Submit(p.player, PlayCardCommand{card->id, targeted ? std::vector{state.enemies.front().combatant.id}
                                                       : std::vector<EntityId>{}});
+  }
+
+  std::vector<int> Payments(PlayerId player, CardDefinitionId definition) const {
+    std::vector<int> result;
+    for (const auto& event : events) {
+      if (const auto* play = std::get_if<CardPlayedEvent>(&event.data);
+          play && play->player == player && play->card.definition == definition)
+        result.push_back(play->card.energyCost);
+    }
+    return result;
+  }
+
+  std::vector<char> DrawTrace(PlayerId player) const {
+    std::vector<char> trace;
+    for (const auto& event : events) {
+      if (const auto* draw = std::get_if<CardDrawnEvent>(&event.data); draw && draw->player == player)
+        trace.push_back('d');
+      if (const auto* shuffle = std::get_if<PileReshuffledEvent>(&event.data);
+          shuffle && shuffle->player == player) trace.push_back('s');
+    }
+    return trace;
   }
 
   std::vector<DamageAppliedEvent> Damage(std::size_t seat, DamageKind kind) const {
@@ -120,13 +167,37 @@ void ScopeAndUnsupported() {
     }
     Check(!EventBenefitRelic(event.id, event.options.size(), true), "越界选项发放了收益");
   }
-  Check(ids.size() == 23 && !FindEventBenefit(CommonRelic(1)) && !FindEventBenefit(RelicDefinitionId{4001}) &&
+  Check(ids.size() == 27 && !FindEventBenefit(CommonRelic(1)) && !FindEventBenefit(RelicDefinitionId{4001}) &&
         !FindEventBenefitRule(ContentRuleId{5001}) && !FindEventBenefitRule(ContentRuleId{}),
         "合成遗物或规则覆盖了既有编号");
   Check(!EventBenefitRelic(Id::T12, 1, true), "胜利后治疗应只在外层结算");
-  Check(!EventBenefitRelic(Id::T11, 1, false) && !EventBenefitRelic(Id::Y07, 1, false) &&
-        !EventBenefitRelic(Id::Z07, 1, false) && !EventBenefitRelic(Id::D06, 1, false),
-        "洗牌、检索、首次实付返能或攻击重放不能伪造");
+}
+
+void PlayableEventChoices() {
+  const std::vector<EventPlayer> party{{kFirst, 70, 80, 99, CardPool::Ironclad, StarterDeck(CardPool::Ironclad)}};
+  for (const auto& [target, stage] : {std::pair{Id::T11, 1}, std::pair{Id::Y07, 1},
+                                      std::pair{Id::Z07, 2}, std::pair{Id::D06, 3}}) {
+    std::set<Id> seen;
+    for (const auto& event : EventCatalog()) if (event.id != target) seen.insert(event.id);
+    StageMap map;
+    map.stage = stage;
+    map.nodes = {{1, 1, RoomType::Shop, {1}}, {1, 2, RoomType::Event, {}}};
+    bool found = false;
+    for (std::uint64_t seed = 0; seed < 32 && !found; ++seed) {
+      EventRun run(map, seed, seen, true);
+      Check(run.Enter(0, party).has_value(), "事件测试路线未开始");
+      const auto room = run.Enter(1, party);
+      if (!room || room->type != RoomType::Event) continue;
+      Check(run.Current() && run.Current()->id == target && run.Choose(kFirst, 1, party),
+            "正式模式未解锁本次新增的下战选项");
+      const auto result = run.Settle(party);
+      Check(result && result->changes.size() == 1 && result->changes.front().option == 1 &&
+            result->changes.front().request == EventRequest::NextBattle && !run.Settle(party),
+            "新选项应且只应结算一次下战收益");
+      found = true;
+    }
+    Check(found, "未进入待测事件");
+  }
 }
 
 void OpeningBlock() {
@@ -169,6 +240,165 @@ void EnergyAndDraw() {
   dragon.Next();
   Check(dragon.state.players[0].energy == 3 && dragon.state.players[0].hand.size() == 5,
         "首轮收益改变了后续轮次的基础资源");
+}
+
+void FirstActualReshuffle() {
+  auto first = Warrior(kFirst, {Benefit(Id::T11, 1)});
+  auto second = Warrior(kSecond);
+  first.permanentDeck.resize(8);
+  second.permanentDeck.resize(8);
+  Fight refill({first, second});
+  Check(refill.DrawTrace(kFirst) == std::vector<char>(5, 'd') && refill.state.players[0].hand.size() == 5,
+        "初始洗牌不应触发 T11");
+  refill.Next();
+  Check(refill.DrawTrace(kFirst) == std::vector<char>({'d','d','d','s','d','d','d','d'}) &&
+        refill.DrawTrace(kSecond) == std::vector<char>({'d','d','d','s','d','d'}) &&
+        refill.state.players[0].hand.size() == 7 && refill.state.players[1].hand.size() == 5,
+        "实际洗回后应只给持有者额外抽两张，继续原正常抽牌请求");
+  refill.Next();
+  const auto next = refill.DrawTrace(kFirst);
+  Check(std::count(next.begin(), next.end(), 's') == 1 && std::count(next.begin(), next.end(), 'd') == 5,
+        "第二次实际洗牌不能再次兑现 T11");
+
+  constexpr auto breath = CardId(CardPool::Colorless, 21);
+  std::vector<DeckEntry> deck{{breath}, {breath}, {kStrike}, {kStrike}, {kDefend}};
+  deck.resize(15, {kStrike});
+  Fight active({OrderedWarrior(kFirst, deck, {Benefit(Id::T11, 1)})});
+  active.Play(0, breath);
+  Check(active.DrawTrace(kFirst) == std::vector<char>{'d'}, "空弃牌堆不能消耗 T11");
+  active.Play(0, kStrike, true);
+  active.Play(0, kStrike, true);
+  active.Play(0, breath);
+  Check(active.DrawTrace(kFirst) == std::vector<char>({'s','d','d','d'}),
+        "主动实际洗回同样应触发 T11 的两张额外抽牌");
+
+  // 灵光一现只退还它自己所抽的 2 费技能和 0 费攻击，洗牌前那张不能被额外抽牌覆盖。
+  constexpr auto flash = CardId(CardPool::Ronin, 306);
+  constexpr auto swift = CardId(CardPool::Colorless, 27);
+  Fight crossed({OrderedWarrior(kFirst, {{flash}, {swift}, {swift}, {swift}, {kStrike}, {kHeavySkill}},
+                                {Benefit(Id::T11, 1)})});
+  for (int i = 0; i < 3; ++i) crossed.Play(0, swift, true);
+  crossed.Play(0, flash);
+  Check(crossed.DrawTrace(kFirst) == std::vector<char>({'d', 's', 'd', 'd', 'd'}) &&
+        crossed.state.players[0].energy == 3, "T11 不得覆盖原抽牌动作在洗牌前已记录的卡面");
+}
+
+void FirstRoundSkillFetch() {
+  std::vector<DeckEntry> deck(20, {kStrike});
+  deck[11] = deck[17] = {kDefend, true};
+  Fight normal({OrderedWarrior(kFirst, deck, {Benefit(Id::Y07, 1)}), Warrior(kSecond)});
+  const auto check_fetch = [](const Fight& fight, CardZone destination, int draws) {
+    const auto trace = fight.DrawTrace(kFirst);
+    const CardMovedEvent* fetched = nullptr;
+    int drawn = 0;
+    for (const auto& event : fight.events) {
+      if (const auto* draw = std::get_if<CardDrawnEvent>(&event.data); draw && draw->player == kFirst) ++drawn;
+      if (const auto* moved = std::get_if<CardMovedEvent>(&event.data);
+          moved && moved->player == kFirst && moved->from == CardZone::Draw && moved->to == destination) {
+        Check(!fetched && drawn == draws, "Y07 必须只在常规补牌结束后检索一次");
+        fetched = moved;
+      }
+    }
+    Check(fetched && fetched->card.definition == kDefend && fetched->card.upgraded &&
+          !fight.state.pendingChoice && trace == std::vector<char>(draws, 'd'),
+          "Y07 应检索原技能实例和形态，不计实抽也不挂起选牌");
+    const auto pile = fight.core.pileCards(kFirst, destination);
+    Check(std::any_of(pile.begin(), pile.end(), [&](const auto& card) { return card.id == fetched->card.id; }),
+          "检索后未移动原技能牌实例");
+  };
+  check_fetch(normal, CardZone::Hand, 5);
+  Check(normal.state.players[0].hand.size() == 6 && normal.state.players[0].piles.draw == 14 &&
+        normal.state.players[1].hand.size() == 5, "Y07 检索数量或席位归属错误");
+  normal.Next();
+  Check(normal.state.players[0].hand.size() == 5, "Y07 次轮不能再次检索");
+
+  // 前十张全是攻击，较早登记的两个补牌后收益可将手牌占满。
+  Fight full({OrderedWarrior(kFirst, deck, {Benefit(Id::T20, 1), Benefit(Id::Z07, 0), Benefit(Id::Y07, 1)})});
+  check_fetch(full, CardZone::Discard, 10);
+  Check(full.state.players[0].hand.size() == 10 && full.state.players[0].piles.discard == 1,
+        "满手的检索牌应进入弃牌堆");
+  Fight noSkill({Warrior(kFirst, {Benefit(Id::Y07, 1)})});
+  Check(noSkill.state.players[0].hand.size() == 5 && noSkill.state.players[0].piles.draw == 15,
+        "抽牌堆无技能时不应取牌");
+}
+
+void RefundFirstPaidFixedCard() {
+  constexpr auto cap = CardId(CardPool::Colorless, 22);
+  constexpr auto whirlwind = CardId(CardPool::Ironclad, 214);
+  constexpr auto blood = CardId(CardPool::Ironclad, 216);
+  std::vector<DeckEntry> deck{{cap}, {kHeavySkill}, {whirlwind}, {kAutoplay}, {blood}};
+  deck.resize(20, {kHeavySkill});
+  Fight fight({OrderedWarrior(kFirst, deck, {Benefit(Id::Z07, 1)}),
+               OrderedWarrior(kSecond, std::vector<DeckEntry>(20, {kHeavySkill}))});
+  const auto& seats = fight.state.players;
+  const auto skill = std::find_if(seats[0].hand.begin(), seats[0].hand.end(), [](const auto& card) {
+    return card.definition == kHeavySkill;
+  });
+  Check(skill != seats[0].hand.end(), "试图拒绝的固定费技能不在起手");
+  fight.Submit(kFirst, PlayCardCommand{skill->id, {fight.state.enemies.front().combatant.id}}, CommandState::Rejected);
+  fight.Play(1, kHeavySkill);
+  Check(fight.state.players[1].energy == 1, "Z07 不应影响其他席位");
+  fight.Play(0, kAutoplay);
+  Check(fight.Payments(kFirst, kHeavySkill) == std::vector{0} && seats[0].energy == 2,
+        "自动打出固定费牌不实付，不得触发返能");
+  fight.Play(0, cap);
+  fight.Play(0, kHeavySkill);
+  Check(fight.Payments(kFirst, kHeavySkill) == std::vector{1} && seats[0].energy == 1,
+        "固定费用减到实付一费时不得返能");
+  fight.Play(0, blood);
+  fight.Play(0, whirlwind);
+  Check(fight.Payments(kFirst, whirlwind) == std::vector{3} && seats[0].energy == 0,
+        "X 牌即使实付三费也不得返能");
+  fight.Next();
+  fight.Play(0, kHeavySkill);
+  Check(fight.Payments(kFirst, kHeavySkill) == std::vector{2} && seats[0].energy == 3,
+        "首次符合条件的固定费用牌结算后应返两能，并能跨轮等待");
+  const auto refund = std::find_if(fight.events.begin(), fight.events.end(), [](const auto& event) {
+    const auto* energy = std::get_if<EnergyGainedEvent>(&event.data);
+    return energy && energy->player == kFirst && energy->amount == 2;
+  });
+  Check(refund != fight.events.end() && std::any_of(fight.events.begin(), refund, [](const auto& event) {
+    const auto* moved = std::get_if<CardMovedEvent>(&event.data);
+    return moved && moved->player == kFirst && moved->card.definition == kHeavySkill &&
+           moved->from == CardZone::Resolving && moved->to == CardZone::Discard;
+  }), "Z07 应在原牌结算完成后再返还能量");
+  fight.Play(0, kHeavySkill);
+  Check(fight.Payments(kFirst, kHeavySkill) == std::vector{2} && seats[0].energy == 1,
+        "首次兑现后，第二张符合条件的牌不应再返能");
+}
+
+void ReplayFirstRoundAttack() {
+  constexpr auto chain = CardId(CardPool::Ironclad, 314);
+  std::vector<DeckEntry> deck{{chain}, {kStrike}, {kStrike}, {kDefend}, {kDefend}};
+  deck.resize(20, {kStrike});
+  Fight fight({OrderedWarrior(kFirst, deck, {Benefit(Id::D06, 1)}), Warrior(kSecond)});
+  const auto& seats = fight.state.players;
+  Check(seats[0].hand[1].definition == kStrike, "试图拒绝的攻击不在起手");
+  fight.Submit(kFirst, PlayCardCommand{seats[0].hand[1].id, {}}, CommandState::Rejected);
+  fight.Play(1, kStrike, true);
+  Check(fight.Payments(kSecond, kStrike) == std::vector{1}, "队友不应获得或消耗 D06");
+  fight.Play(0, chain);
+  Check(fight.Payments(kFirst, chain) == std::vector{1}, "技能不应被 D06 重放");
+  const auto hp = fight.state.enemies.front().combatant.hp;
+  fight.Play(0, kStrike, true);
+  Check(fight.Payments(kFirst, kStrike) == std::vector({1, 0, 0}) && seats[0].energy == 1 &&
+        seats[0].piles.discard == 2 && fight.state.enemies.front().combatant.hp == hp - 18,
+        "首个真实攻击须与连环拳叠加，同一实例重放且只付一次能量和归堆一次");
+  fight.Play(0, kStrike, true);
+  Check(fight.Payments(kFirst, kStrike) == std::vector{1}, "后续攻击不得重复享受 D06");
+
+  deck[0] = {kAutoplay};
+  Fight automatic({OrderedWarrior(kFirst, deck, {Benefit(Id::D06, 1)})});
+  automatic.Play(0, kAutoplay);
+  Check(automatic.Payments(kFirst, kStrike) == std::vector({0, 0}) &&
+        automatic.state.players[0].piles.exhaust == 1, "首个自动攻击也须实际重放，只消耗一次");
+  automatic.Play(0, kStrike, true);
+  Check(automatic.Payments(kFirst, kStrike) == std::vector{1}, "自动首攻已使用 D06 资格");
+
+  Fight expired({Warrior(kFirst, {Benefit(Id::D06, 1)})});
+  expired.Next();
+  expired.Play(0, kStrike, true);
+  Check(expired.Payments(kFirst, kStrike) == std::vector{1}, "首轮未攻击，D06 应在次轮失效");
 }
 
 void OpeningStatuses() {
@@ -398,8 +628,13 @@ void TemporaryOpeningCards() {
 int main() {
   try {
     ScopeAndUnsupported();
+    PlayableEventChoices();
     OpeningBlock();
     EnergyAndDraw();
+    FirstActualReshuffle();
+    FirstRoundSkillFetch();
+    RefundFirstPaidFixedCard();
+    ReplayFirstRoundAttack();
     OpeningStatuses();
     G2ShieldAndArtifact();
     W1FallbackAndSeal();

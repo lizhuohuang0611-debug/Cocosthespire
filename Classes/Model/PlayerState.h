@@ -6,6 +6,7 @@
 #include <optional>
 #include <random>
 #include "Common/Ids.h"
+#include "Battle/Systems/EventRelicRuntime.h"
 #include "Model/CardPiles.h"
 #include <vector>
 
@@ -85,6 +86,8 @@ namespace cts::battle
   int xValue = 0;
   std::uint64_t executionNumber = 0;  // 本次执行的序号；自动打出子牌返回时恢复父序号。
   int replayAttacks = 0, replaySkills = 0;
+  bool replayFirstAttack = false;
+  EventRelicState eventRelics;
   int freeAttacks = 0, freeSkills = 0;
   std::vector<DamageReadResult> playDamage;
   std::vector<ActiveCardTrigger> triggers;

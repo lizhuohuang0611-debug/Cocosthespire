@@ -300,6 +300,24 @@ bool EventRun::ValidOption(const EventRoom& room, std::size_t option,
   const auto* event = FindEvent(id);
   const bool duo = players.size() == 2;
   if (!event || option >= event->options.size()) return false;
+  if (id == Id::T12 && option == 1 && rooms_.Current()) {
+    const auto& map = rooms_.Map();
+    auto next = map.nodes.at(*rooms_.Current()).next;
+    std::vector<bool> visited(map.nodes.size());
+    bool futureBattle = false;
+    while (!next.empty() && !futureBattle) {
+      const auto node = next.back();
+      next.pop_back();
+      if (node >= map.nodes.size() || visited[node]) continue;
+      visited[node] = true;
+      const auto& candidate = map.nodes[node];
+      futureBattle = candidate.type == RoomType::Monster || candidate.type == RoomType::Elite ||
+          candidate.type == RoomType::Boss || candidate.type == RoomType::Dragon ||
+          (candidate.type == RoomType::Event && map.stage < 4);
+      next.insert(next.end(), candidate.next.begin(), candidate.next.end());
+    }
+    if (!futureBattle) return false;
+  }
   if (playableOnly_) {
     if (id >= Id::F01 && id <= Id::F05 && !EventBenefitRelic(id, option, true)) return false;
     if (option == 1 && (id == Id::T11 || id == Id::Y07 || id == Id::Z07 || id == Id::D06) &&
@@ -336,7 +354,9 @@ bool EventRun::ValidOption(const EventRoom& room, std::size_t option,
     if (id == Id::T08 && option == 0 && !p.hasCommonRelic) return false;
     if ((id == Id::T15 && p.hp < 16) || (id == Id::T20 && p.hp < 18) ||
         (id == Id::Y08 && (p.hp < 17 || !p.canGainGold))) return false;
-    if (edit != Edit::None && !(id == Id::T19 && option == 1) &&
+    // “至多两张”允许提交空选择，不要求存在可升级目标。
+    const bool optionalEdit = (id == Id::T19 && option == 1) || (id == Id::Z05 && option == 0);
+    if (edit != Edit::None && !optionalEdit &&
         std::none_of(p.deck.begin(), p.deck.end(), [&](const auto& card) {
           return LegalTarget(edit, p, card, duo);
         })) return false;

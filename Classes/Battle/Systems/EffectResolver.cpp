@@ -32,7 +32,7 @@ namespace cts::battle
    ***************************************************************************/
   EffectResolution EffectResolver::Resolve(
       const std::vector<EffectSpec> &effects, EntityId actor,
-      const std::vector<EntityId> &command_targets, bool card_modifier)
+      const std::vector<EntityId> &command_targets, bool card_modifier, bool card_attack)
   {
     std::vector<std::unique_ptr<GameAction>> actions;
     for (const auto &effect : effects)
@@ -65,7 +65,7 @@ namespace cts::battle
                         binding == TargetBinding::CommandPlayer) && command_targets.size() != 1)) {
           return ActionFault{ActionFaultCode::InvalidEffect};
         }
-        actions.push_back(std::make_unique<GroupEffectAction>(actor, *primitive, command_targets, card_modifier));
+        actions.push_back(std::make_unique<GroupEffectAction>(actor, *primitive, command_targets, card_modifier, card_attack));
         continue;
       }
       if (const auto *damage = std::get_if<DealDamageSpec>(&primitive->effect))
@@ -76,7 +76,7 @@ namespace cts::battle
           return ActionFault{ActionFaultCode::InvalidEffect};
         }
         actions.push_back(std::make_unique<StatusDamageAction>(
-            actor, command_targets.front(), damage->amount));
+            actor, command_targets.front(), damage->amount, DamageKind::Attack, card_attack));
       }
       else if (const auto* direct = std::get_if<DirectDamageSpec>(&primitive->effect)) {
         if (direct->amount < 0 || (primitive->targets != TargetBinding::Actor &&

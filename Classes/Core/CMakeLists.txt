@@ -108,6 +108,7 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/EnemyDefeat.cpp
     ../Battle/Systems/EnemyGold.cpp
     ../Battle/Systems/EnemyCards.cpp
+    ../Battle/Systems/EventRelicRuntime.cpp
     ../Battle/Systems/BossMechanics.h
     ../Battle/Systems/BossMechanics.cpp
 )

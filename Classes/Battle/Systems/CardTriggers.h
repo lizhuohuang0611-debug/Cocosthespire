@@ -12,11 +12,12 @@ struct PlayerState;
 // 生成并验证本场能力、延迟效果和实例修改。旧角色/遗物钩子仍使用原安全白名单。
 std::unique_ptr<GameAction> MakeCardRuleAction(EntityId actor, const std::vector<EntityId>& targets,
     const PrimitiveEffectSpec& effect, const ContentRegistry& registry);
+std::unique_ptr<GameAction> MakePaidFixedCardTrigger(EntityId actor);
 std::unique_ptr<GameAction> MakePlayedTrigger(EntityId actor, CardClass kind, CardInstanceId card);
 void QueueCardTriggers(ActionContext& context, EntityId actor, CardTiming timing,
                        EntityId other = {}, CardClass kind = CardClass::Other, CardInstanceId card = {},
                        EntityId attacker = {});
-void OnCardExhausted(ActionContext& context, EntityId actor, CardInstanceId card);
+void OnCardExhausted(ActionContext& context, EntityId actor, CardInstanceId card, bool active = true);
 void OnSelectionMoved(ActionContext& context, const PlayerState& owner);
 void OnRealDraw(ActionContext& context, PlayerState& owner, CardInstanceId id);
 bool RecordKillReward(PlayerState& owner);

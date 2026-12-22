@@ -61,6 +61,7 @@ StepResult DamageAction::ResolveHit(ActionContext& context, const DamageRequest&
   // 只有规则结算成功，才读取实际结果并处理死亡。
   auto& state = context.state();
   const auto& hit = std::get<DamageResult>(resolution);
+  if (!hit.skipped) EventRelicRuntime::OnDamageResolved(state, request, hit);
   const auto step = BattleLifecycle::AfterDamage(state, request, hit);
   if (hit.skipped || !std::holds_alternative<StepCompleted>(step)) return step;
   // 空冠只认角色实际执行的攻击牌单段，不读宣告值，也不受转阶段假击杀影响。

@@ -20,7 +20,7 @@ bool ValidAdvancedAttack(const PrimitiveEffectSpec& spec);
 // 非法规格或单体目标数量不匹配返回空指针；按执行时状态取值，回响仅按新击杀追加整轮。
 std::unique_ptr<GameAction> MakeAdvancedAttack(
     EntityId actor, const std::vector<EntityId>& targets,
-    const PrimitiveEffectSpec& spec);
+    const PrimitiveEffectSpec& spec, bool card_attack = false);
 
 }  // namespace cts::battle
 #endif  // COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_ADVANCED_ATTACK_H_

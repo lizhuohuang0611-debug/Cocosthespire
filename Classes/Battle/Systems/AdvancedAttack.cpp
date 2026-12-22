@@ -95,13 +95,13 @@ bool ScaleHit(BattleState& state, PlayerState& owner, RepeatedAttackSpec& attack
 
 // 兄弟动作按依赖顺序完成：伤害及派生动作 -> 同目标附加状态 -> 下个目标。
 void ScheduleHit(ActionContext& context, EntityId actor, EntityId target,
-                 const RepeatedAttackSpec* attack) {
+                 const RepeatedAttackSpec* attack, bool card_attack) {
   if (!attack) {
     context.scheduleFollowUp(std::make_unique<PoisonTickAction>(target));
     return;
   }
   context.scheduleFollowUp(std::make_unique<StatusDamageAction>(
-      actor, target, attack->damage));
+      actor, target, attack->damage, DamageKind::Attack, card_attack));
   if (attack->afterHit) {
     // ApplyStatusAction 在实际执行时跳过已死亡目标，不再选择目标。
     const auto& status = *attack->afterHit;
@@ -113,8 +113,8 @@ void ScheduleHit(ActionContext& context, EntityId actor, EntityId target,
 class AdvancedAttackAction final : public GameAction {
  public:
   AdvancedAttackAction(EntityId actor, EntityId command_target,
-                       const PrimitiveEffectSpec& spec)
-      : actor_(actor), command_target_(command_target), spec_(spec) {}
+                       const PrimitiveEffectSpec& spec, bool card_attack)
+      : actor_(actor), command_target_(command_target), spec_(spec), card_attack_(card_attack) {}
 
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -218,7 +218,7 @@ class AdvancedAttackAction final : public GameAction {
     if (target) {
       if (inside_sweep_) sweep_->hit = true;
       if (attack && attack->source == RepeatSource::EchoKills) echo_hit_ = owner->playDamage.size();
-      ScheduleHit(context, actor_, *target, attack);
+      ScheduleHit(context, actor_, *target, attack, card_attack_);
     } else if (start == 0) {
       return StepCompleted{};  // 整段没有合格目标，后续空段也无需调度。
     }
@@ -240,6 +240,7 @@ class AdvancedAttackAction final : public GameAction {
   EntityId actor_;
   EntityId command_target_;
   PrimitiveEffectSpec spec_;
+  bool card_attack_;
   std::optional<std::uint64_t> remaining_;
   std::optional<std::size_t> echo_hit_;
   std::size_t next_enemy_ = 0;
@@ -284,14 +285,14 @@ bool ValidAdvancedAttack(const PrimitiveEffectSpec& spec) {
 
 std::unique_ptr<GameAction> MakeAdvancedAttack(
     EntityId actor, const std::vector<EntityId>& targets,
-    const PrimitiveEffectSpec& spec) {
+    const PrimitiveEffectSpec& spec, bool card_attack) {
   if (!ValidAdvancedAttack(spec)) return nullptr;
   EntityId target{};
   if (spec.targets == TargetBinding::CommandTargets) {
     if (targets.size() != 1 || targets.front() == actor) return nullptr;
     target = targets.front();
   }
-  return std::make_unique<AdvancedAttackAction>(actor, target, spec);
+  return std::make_unique<AdvancedAttackAction>(actor, target, spec, card_attack);
 }
 
 }  // namespace cts::battle
