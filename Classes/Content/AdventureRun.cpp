@@ -11,14 +11,16 @@ namespace cts::content {
 using namespace cts::battle;
 
 AdventureRun::Session::Session(std::vector<PlayerSetup> players, BattleSystem& core,
-    BattleId battle, RoomType room)
-    : game(BattleContent(), std::move(players)), content(game, core), id(battle), type(room) {}
+    BattleId battle, RoomType room, bool enemyHitsAllPlayers)
+    : game(BattleContent(), std::move(players)), content(game, core, enemyHitsAllPlayers),
+      id(battle), type(room) {}
 
 AdventureRun::AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
                            std::set<EventId> seen, AdventureBalance balance, AdventureMode mode,
-                           std::optional<EncounterGroup> testEncounter)
+                           std::optional<EncounterGroup> testEncounter, bool enemyHitsAllPlayers)
     : seed_(seed), resources_(seats, seed), rooms_(std::move(map), seed, std::move(seen), true),
-      balance_(balance), mode_(mode), testEncounter_(testEncounter) {
+      balance_(balance), mode_(mode), testEncounter_(testEncounter),
+      enemyHitsAllPlayers_(enemyHitsAllPlayers) {
   if (testEncounter_ && mode_ != AdventureMode::BattleTest) {
     throw std::invalid_argument("正式冒险不能预定遭遇");
   }
@@ -289,7 +291,7 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
     }
   }
   auto checkpoint = Checkpoint();
-  session_.emplace(std::move(players), core_, id, room.type);
+  session_.emplace(std::move(players), core_, id, room.type, enemyHitsAllPlayers_);
   auto& content = session_->content;
   auto result = dragon ? content.Start(id, seed, DragonEncounter{}, &startedSetup_)
       : room.type == RoomType::Event ? content.StartEvent(rooms_, id, seed, &startedSetup_)

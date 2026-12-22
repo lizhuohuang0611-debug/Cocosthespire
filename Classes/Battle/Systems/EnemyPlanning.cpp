@@ -235,6 +235,13 @@ bool NeedsTargets(const EnemyPlan& plan) {
   返 回 值：固定顺序的实体 ID 列表，可为空。
   说    明：Fixed 有偏好时按其顺序取首个存活者；Specified 取全部合法偏好。
  ***************************************************************************/
+bool PlanHasAttack(const EnemyPlan& plan) {
+  return std::any_of(plan.effects.begin(), plan.effects.end(), [](const auto& effect) {
+    return std::holds_alternative<DealDamageSpec>(
+        std::get<PrimitiveEffectSpec>(effect).effect);
+  });
+}
+
 std::vector<EntityId> ChooseTargets(const BattleState& state, const EnemyPlan& plan,
                                     DecisionRandom& random) {
   if (!NeedsTargets(plan)) return {};
@@ -243,6 +250,13 @@ std::vector<EntityId> ChooseTargets(const BattleState& state, const EnemyPlan& p
     if (p.isAlive()) living.push_back(&p);
   }
   if (living.empty()) return {};
+  // 联机合作：攻击招式不再挑一个玩家，而是命中当前所有存活玩家。
+  if (state.enemyHitsAllPlayers && PlanHasAttack(plan)) {
+    std::vector<EntityId> all;
+    all.reserve(living.size());
+    for (const auto* player : living) all.push_back(player->entity);
+    return all;
+  }
   if (plan.targetPolicy == EnemyTargetPolicy::RandomLiving) {
     return {living[random.uniformIndex(static_cast<std::uint32_t>(living.size()))]->entity};
   }

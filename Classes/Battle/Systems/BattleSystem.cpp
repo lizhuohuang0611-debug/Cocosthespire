@@ -535,6 +535,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
   }
   BattleState initial;
   initial.stamp.battle = setup.battle;
+  initial.enemyHitsAllPlayers = setup.enemyHitsAllPlayers;
   std::vector<SeatContentBinding> seats;
   std::vector<EnemyContentBinding> enemies;
   std::optional<TurnConfig> config;

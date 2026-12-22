@@ -44,7 +44,8 @@ class GameState {
     说    明：调用者随后执行 core.start；开场失败须调用 cancelBattle。
    ***************************************************************************/
   std::optional<BattleSetup> beginBattle(BattleId battle, std::uint64_t seed,
-      const std::vector<EnemyDefinitionId>& encounter);
+      const std::vector<EnemyDefinitionId>& encounter,
+      bool enemyHitsAllPlayers = false);
 
   /***************************************************************************
     函数名称：applyTerminal

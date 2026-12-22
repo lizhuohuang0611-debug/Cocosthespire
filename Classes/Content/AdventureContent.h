@@ -48,7 +48,9 @@ struct AdventureCardOffer {
 // 只缓存本场身份和候选；永久 HP、牌组及已提交席位由 GameState 校验和写回。
 class AdventureContent {
  public:
-  AdventureContent(battle::GameState& game, battle::BattleSystem& core) : game_(game), core_(core) {}
+  AdventureContent(battle::GameState& game, battle::BattleSystem& core,
+                   bool enemyHitsAllPlayers = false)
+      : game_(game), core_(core), enemyHitsAllPlayers_(enemyHitsAllPlayers) {}
   AdventureContent(const AdventureContent&) = delete;
   AdventureContent& operator=(const AdventureContent&) = delete;
 
@@ -100,6 +102,7 @@ class AdventureContent {
   std::optional<battle::BattleId> victory_;
   std::optional<StageBoss> boss_;
   bool finalBattle_ = false;
+  bool enemyHitsAllPlayers_ = false;
   std::map<battle::PlayerId, SeatReward> rewards_;
 };
 

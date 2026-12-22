@@ -60,7 +60,7 @@ GameState::GameState(const ContentRegistry& content, std::vector<PlayerSetup> pl
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
 std::optional<BattleSetup> GameState::beginBattle(BattleId battle, std::uint64_t seed,
-    const std::vector<EnemyDefinitionId>& encounter) {
+    const std::vector<EnemyDefinitionId>& encounter, bool enemyHitsAllPlayers) {
   if (active_ || used_.count(battle) || encounter.empty() || encounter.size() > 64 ||
       std::any_of(players_.begin(), players_.end(), [](const auto& p) { return p.hp <= 0; })) return std::nullopt;
   for (const auto id : encounter) {
@@ -68,6 +68,7 @@ std::optional<BattleSetup> GameState::beginBattle(BattleId battle, std::uint64_t
     if (!enemy || enemy->id != id || enemy->maxHp <= 0) return std::nullopt;
   }
   BattleSetup setup{battle, seed, players_, encounter};
+  setup.enemyHitsAllPlayers = enemyHitsAllPlayers;
   used_.insert(battle);
   active_ = battle;
   reward_battle_.reset();

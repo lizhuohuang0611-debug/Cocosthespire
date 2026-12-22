@@ -3,6 +3,7 @@
 #include <chrono>
 #include <exception>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -120,7 +121,9 @@ bool OnlineLobby::StartAdventureHost(const std::string& roomName, const std::str
             {cts::battle::PlayerId{1}, cts::content::kIroncladCharacter},
             {cts::battle::PlayerId{2}, cts::content::kIroncladCharacter}};
         auto run = std::make_unique<cts::content::AdventureRun>(
-            seats, std::move(*stageMap), seed);
+            seats, std::move(*stageMap), seed, std::set<cts::content::EventId>{},
+            cts::content::AdventureBalance{}, cts::content::AdventureMode::Campaign,
+            std::nullopt, true);
         const auto& nodes = run->Rooms().Rooms().Map().nodes;
         std::optional<cts::content::MapNodeId> entry;
         for (std::size_t i = 0; i < nodes.size(); ++i)
