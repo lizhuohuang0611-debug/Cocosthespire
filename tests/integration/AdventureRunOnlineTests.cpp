@@ -3,7 +3,7 @@
   功    能：验证 B 的 AdventureRun 作为联机房主唯一权威记录。
   调用关系：独立 CTest 目标 cts_adventure_online_tests；真实 TCP 回环、真实内容。
   说    明：覆盖权威开战装配、访客断线后的入口恢复、新场次与原命令失效、
-            真实终局写回和选牌奖励，以及 v7 药水同步；不创建第二份访客战斗。
+            真实终局写回和选牌奖励，以及 v8 药水同步；不创建第二份访客战斗。
  ***************************************************************************/
 #include <algorithm>
 #include <chrono>
@@ -87,7 +87,7 @@ bool SameSnapshot(const battle::BattleSnapshot& a, const battle::BattleSnapshot&
              });
 }
 
-// v6 and v7 joins have the same payload. The v6 frame must be rejected before seating its guest.
+// v6 and v8 joins have the same payload. The v6 frame must be rejected before seating its guest.
 void CheckV6JoinRejected(network::HostSession& host) {
   std::string error;
   auto oldGuest = network::TcpSocket::Connect("127.0.0.1", host.Port(), 1000, &error);
@@ -354,7 +354,7 @@ void CheckPotionsOverTcp() {
   Require(host.potions == std::vector{blood} && host.potionCapacity == 3 &&
               guest.potions == std::vector{block, blood} && guest.potionCapacity == 4 &&
               guest.combatant.hp == 50,
-          "v7 opening frame did not publish each seat's ordered inventory and capacity");
+          "v8 opening frame did not publish each seat's ordered inventory and capacity");
 
   const auto sequence = pair.guest_->Session()->NextClientSequence();
   Require(pair.guest_->submit(initial.stamp, battle::UsePotionCommand{blood, {}}) == battle::CommandId{0} &&
@@ -418,7 +418,7 @@ void CheckPotionsOverTcp() {
               FindPlayer(fresh, kGuest).potionCapacity == guest.potionCapacity &&
               FindPlayer(fresh, kGuest).combatant.hp == guest.combatant.hp &&
               FindPlayer(fresh, kHost).potions == host.potions,
-          "Reopened v7 battle did not restore the full entrance inventory and HP");
+          "Reopened v8 battle did not restore the full entrance inventory and HP");
   Require(pair.Submit(kGuest, fresh.stamp, battle::UsePotionCommand{blood, {}, 1}),
           "Could not use restored potion in the reopened battle");
   pair.FinishBattle();
@@ -426,7 +426,7 @@ void CheckPotionsOverTcp() {
               run.Resources().Assets(kGuest)->potions.held() == std::vector{PotionId::BlockPotion} &&
               run.Resources().Assets(kHost)->potions.held() == std::vector{PotionId::BloodPotion},
           "Finishing the reopened battle did not commit only the user's spent potion");
-  std::cout << "[PASS] AdventureRun host: v6 rejected, v7 potion authority, restore and settlement\n";
+  std::cout << "[PASS] AdventureRun host: v6 rejected, v8 potion authority, restore and settlement\n";
 }
 
 void CheckTerminalFinishAndRewards() {

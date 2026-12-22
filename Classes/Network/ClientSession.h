@@ -40,6 +40,10 @@ public:
     protocol::CommandId Submit(const protocol::BattleViewStamp& observed,
                                const protocol::BattleCommand& command);
 
+    bool SendAdventureAction(std::uint64_t request,
+                             const std::vector<std::uint8_t>& payload);
+    bool TakeAdventureState(std::uint64_t& revision, std::vector<std::uint8_t>& payload);
+
     // 原样重发尚未收到回执的命令；命令不存在或已收到回执时返回 false。
     bool Resend(protocol::CommandId id);
 
@@ -76,6 +80,10 @@ private:
     BattleSyncTracker sync_;
     std::optional<protocol::BattleId> activeBattle_;
     std::optional<protocol::BattleSetup> currentSetup_;
+    std::uint64_t adventureRevision_ = 0;
+    std::vector<std::uint8_t> adventureState_;
+    bool adventureStateReady_ = false;
+    bool adventureStateFresh_ = false;
     std::string lastError_;
 };
 

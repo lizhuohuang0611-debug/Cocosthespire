@@ -11,10 +11,11 @@
   - 断线中止经 `AdventureRun::Cancel` 产生真实 `RoomAborted` stop，永久资源不变；重连后以新 `BattleId` 同 seed 从入口恢复，旧场次命令按 `WrongBattle` 失效。
   - `Finish()`、`OpenCards()`、`ChooseCard()` 透传到 `AdventureRun`，支持真实终局写回与双方各选一次奖励牌。
 
-### 2. 协议 v5 回归
+### 2. 协议回归（当前版本 v8）
 - `ProtocolCodecTests` 新增：
   - 含 `EnemyView.phase=2`、`ChoiceView.rule=TargetDomain::OwnDiscard`、`cardOptions`、`EnergyGainedEvent`、`HpHealedEvent`、三种 `DamageKind` 的 `DamageAppliedEvent`、`EnemyPhaseChangedEvent` 的整帧编码→解码→重编码字节一致与逐字段断言。
   - 4 个新增 `TargetDomain` 的编码/解码往返。
+  - 本次将协议版本升到 v8（合并远端药水槽位 / 卡面感染同步与联机冒险动作 / 只读状态消息），拒绝与旧客户端混用。
 
 ### 3. 联机大厅控制器与界面
 - 新增 `cts::network::OnlineLobby`（不依赖 Cocos）：
@@ -56,9 +57,32 @@
 
 全量本地回归（Win32 / VS 2026 / Debug，`CTS_BUILD_GAME=ON`）：
 - 完整 `CocosTheSpire.exe` 编译通过（0 errors；仅有 Cocos 预编译库 LNK4099 链接警告）。
-- 35 个 CTest 用例全部通过（`cts_core_tests`、`cts_protocol_tests`、`cts_network_tests`、`cts_real_network_tests`、`cts_content_network_tests`、`cts_adventure_client_tests`、`cts_adventure_online_tests`、`cts_full_run_tests`、`cts_online_lobby_tests` 等 EXIT=0）。
+- 60 个 CTest 用例全部通过（`cts_core_tests`、`cts_protocol_tests`、`cts_network_tests`、`cts_real_network_tests`、`cts_content_network_tests`、`cts_adventure_client_tests`、`cts_adventure_online_tests`、`cts_full_run_tests`、`cts_online_lobby_tests` 等 EXIT=0）。
 
 ## 未完成 / 限制
-- 当前只接通联机大厅到第一层第一场怪物战斗；战斗结束后双方直接返回主菜单，尚未接入联机地图移动、奖励选牌、事件、商店、药水同步。
-- 双方固定使用铁甲角色；联机战斗中途断线/重连的界面提示与恢复流程尚未接到 `BattleScene`；访客异步命令被权威端拒绝的错误回执尚未单独提示。
-- 两机 LAN 与双窗口真实 Cocos 游戏进程的点击验收尚未进行（仅本机回环 TCP/UDP 自动测试与编译验证）；联机界面布局、只读选择面板与终局返回的视觉效果未经人工核对。
+- 联机整局地图、战斗、奖励、事件、商店与阶段推进已接通；但双方固定使用铁甲角色，商店药水满栏时尚未提供替换选择界面，地图/战斗断线重连界面与访客动作被拒的细粒度提示仍不完整。
+- 两机 LAN 与双窗口真实 Cocos 游戏进程的点击验收尚未进行（仅本机回环 TCP/UDP 自动测试与编译验证）；联机界面布局、动画和终局/整局场景视觉效果未经人工核对。
+
+### 6. 整局联机冒险状态机与界面（本次新增）
+- 新增 `Classes/Network/OnlineAdventure.h/.cpp`：
+  - `OnlineAdventureFlow` 以房主 `AdventureRun` 为唯一权威，管理地图投票、战斗待开、战后选牌、精英/宝箱/首领遗物、火堆、事件投票与事件卡、商店买卖/删牌/离开、阶段推进与最终胜负。
+  - 地图投票：双方选择同一可用节点时进入该节点；不同时由房主独立随机流二选一并广播同一结果；所有永久资源、金币、卡组、HP 与地图状态只在房主侧修改。
+  - 新增 `AdventureAction` / `AdventureState` 原始字节负载的编解码，所有视图字段带长度上限校验，并通过 `OnlineLobby` 以协议 v8 广播。
+- `OnlineLobby` 接入 `OnlineAdventureFlow`：
+  - 新增 `StartAdventure()`、`HostAdventureStarted()`、`GuestAdventureStarted()`、`AdventureView()`、`SubmitAdventureAction()`、`FinishAdventureBattle()`；房主启动后进入地图而不是直接开第一层战斗。
+  - 房主轮询时排空访客动作、推进 flow、按 `Revision()` 变化广播只读视图，并在 flow 产生待开战斗时调用 `AdventureRunHost::StartRoomBattle`。
+  - `HostSession::StartAdventureBattleLocal` 在双方已在房间时自动准备双方后开战，避免地图战斗因准备状态卡住。
+- 新增 `Classes/Scenes/OnlineMapScene.cpp` 与 `SceneRouter::GoToOnlineMap()`：
+  - 每 0.1 秒轮询大厅；按 `Revision()` 变化重建界面；收到开战状态后跳转联机战斗场景。
+  - 覆盖地图节点投票、奖励选牌/跳过、遗物选择、首领遗物、火堆（休息/升级/删除牌）、事件投票与事件卡、商店买牌/买药水/买遗物/删牌/离开、最终胜负返回主菜单。
+- `OnlineScene` 开始冒险后进入联机地图；访客收到 `GuestAdventureStarted()` 状态后自动进入；`BattleScene` 联机战后由房主调用 `FinishAdventureBattle()` 并返回联机地图（放弃本局仍重置连接返回主菜单）。
+- 双人怪物规则与队友显示此前已完成接入：普通怪物使用 duo HP 倍率，单体/交替意图按站位与回合交替目标；战斗界面显示队友生命、格挡、状态与准备情况。
+
+### 7. 自动化测试与实机测试可行性
+- `cts_online_lobby_tests` 扩展：
+  - 在真实回环 TCP/UDP 的两套 `OnlineLobby` 上验证开始冒险进入地图、同路线投票进入同一节点；校验 `StartedSetup()` 与实际敌人快照的 duo HP 倍率、首轮单体意图目标数量与站位交替。
+  - 自动机器人通过 `BattleFacadeAdapter` 在真实联机战斗中出牌、选目标、结束回合直至胜利；由房主结算并完成双方奖励选牌回到地图，再验证下一层冲突路线随机二选一且两端一致。
+  - 直接把 `OnlineAdventureFlow` 与双人 200 HP 测试构筑的真实 `AdventureRun`/战斗核心联动，连续通过地图、战斗、奖励、事件、事件卡、商店、火堆、宝箱、精英/首领遗物、三个首领阶段推进直到击败最终巨龙，覆盖整局四阶段流程与视图编解码往返。
+- 全量回归（Win32 / VS 2026 / Debug，`CTS_BUILD_GAME=ON`）：完整 `CocosTheSpire.exe` 编译通过，60 个 CTest 全部通过（约 31 秒）。
+- 真实 GUI 进程实机自动化评估：`CocosTheSpire.exe` 可正常启动，但窗口类为 GLFW30、界面为 OpenGL 自绘，UIA 无子控件且最小化窗口无法截图；要自动化双窗口只能依赖桌面像素截图与前台点击，易受焦点/分辨率/动画时序影响，未纳入 CTest。当前“本地自动化实机联机测试”以真实回环协议栈 + 真实战斗核心的 C++ 集成测试形式落地，双机局域网与双窗口人工点击验收仍需单独进行。
+

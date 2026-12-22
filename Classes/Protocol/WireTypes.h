@@ -271,7 +271,7 @@ struct UsePotionCommand
 {
     PotionDefinitionId potion{};
     std::vector<EntityId> targets;
-    std::optional<std::uint32_t> slot = std::nullopt;  // 仅本地旧调用可省略；v7 帧必须指定零基槽位。
+    std::optional<std::uint32_t> slot = std::nullopt;  // 仅本地旧调用可省略；v8 帧必须指定零基槽位。
 };
 
 using BattleCommand = std::variant<
@@ -636,6 +636,18 @@ struct ProtocolErrorMessage
     std::string detail;
 };
 
+struct AdventureActionMessage
+{
+    std::uint64_t request = 0;
+    std::vector<std::uint8_t> payload;
+};
+
+struct AdventureStateMessage
+{
+    std::uint64_t revision = 0;
+    std::vector<std::uint8_t> payload;
+};
+
 using Message = std::variant<
     JoinRoomRequest,
     JoinRoomResponse,
@@ -650,7 +662,9 @@ using Message = std::variant<
     BattleStoppedMessage,
     PingMessage,
     PongMessage,
-    ProtocolErrorMessage>;
+    ProtocolErrorMessage,
+    AdventureActionMessage,
+    AdventureStateMessage>;
 
 } // namespace cts::protocol
 

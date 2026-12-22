@@ -101,7 +101,7 @@ bool AdventureRunHost::StartRoomBattle(HostSession& session, protocol::BattleId 
     protocol::BattleSetup request;
     request.battle = battle;
     request.seed = seed;
-    return session.StartBattleLocal(request, MakeRoomCheckpoint(seed), MakeRestoreFactory(seed));
+    return session.StartAdventureBattleLocal(request, MakeRoomCheckpoint(seed), MakeRestoreFactory(seed));
 }
 
 std::optional<cts::content::BattleSettlement> AdventureRunHost::Finish()

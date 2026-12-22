@@ -81,6 +81,7 @@ private:
     void OnEndTurn();
     void OnlineTick();
     void LeaveOnlineToMainMenu();
+    void LeaveOnlineToMap();
     void LeaveBossTest(BossTestResult result);
     void ResolveEvents();
     void PlayNextEvent(float dt);
@@ -108,6 +109,9 @@ private:
     EnergyOrb* energy_ = nullptr;
     StatusRow* player_status_ = nullptr;
     cocos2d::Node* player_body_ = nullptr;
+    cocos2d::Node* ally_body_ = nullptr;
+    HealthBar* ally_hp_ = nullptr;
+    StatusRow* ally_status_ = nullptr;
 
     std::vector<EnemyWidget> enemies_;
     cocos2d::Node* enemy_layer_ = nullptr;
@@ -116,9 +120,6 @@ private:
     cocos2d::Label* discard_label_ = nullptr;
     cocos2d::Label* exhaust_label_ = nullptr;
     cocos2d::Label* turn_label_ = nullptr;
-    cocos2d::Node* ally_body_ = nullptr;
-    HealthBar* ally_hp_ = nullptr;
-    StatusRow* ally_status_ = nullptr;
     cocos2d::Label* ally_state_label_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
     FlatButton* potion_button_ = nullptr;

@@ -62,6 +62,10 @@ void SceneRouter::GoToOnline()
 {
     Replace(CreateOnlineScene());
 }
+void SceneRouter::GoToOnlineMap()
+{
+    Replace(CreateOnlineMapScene());
+}
 void SceneRouter::GoToOnlineBattle()
 {
     Replace(CreateOnlineBattleScene(), 0.45f);

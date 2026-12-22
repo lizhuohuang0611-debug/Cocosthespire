@@ -86,6 +86,37 @@ protocol::CommandId ClientSession::Submit(const protocol::BattleViewStamp& obser
     return envelope.id;
 }
 
+bool ClientSession::SendAdventureAction(std::uint64_t request,
+                                         const std::vector<std::uint8_t>& payload)
+{
+    if (!connection_.IsOpen())
+    {
+        return false;
+    }
+    protocol::AdventureActionMessage message;
+    message.request = request;
+    message.payload = payload;
+    if (!connection_.Send(protocol::Message{message}))
+    {
+        lastError_ = connection_.LastError();
+        return false;
+    }
+    return true;
+}
+
+bool ClientSession::TakeAdventureState(std::uint64_t& revision,
+                                       std::vector<std::uint8_t>& payload)
+{
+    if (!adventureStateFresh_)
+    {
+        return false;
+    }
+    revision = adventureRevision_;
+    payload = adventureState_;
+    adventureStateFresh_ = false;
+    return true;
+}
+
 bool ClientSession::Resend(protocol::CommandId id)
 {
     const auto found = pending_.find(static_cast<std::uint64_t>(id));
@@ -223,6 +254,13 @@ void ClientSession::HandleMessage(const protocol::Message& message)
             currentSetup_.reset();
             pending_.clear();
             sync_.Reset();
+        }
+        else if constexpr (std::is_same_v<T, protocol::AdventureStateMessage>)
+        {
+            adventureRevision_ = value.revision;
+            adventureState_ = value.payload;
+            adventureStateReady_ = true;
+            adventureStateFresh_ = true;
         }
         else if constexpr (std::is_same_v<T, protocol::PingMessage>)
         {

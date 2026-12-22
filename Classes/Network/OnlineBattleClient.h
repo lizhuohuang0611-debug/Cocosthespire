@@ -67,6 +67,7 @@ public:
     void Poll();
     bool StartJoin();
     bool SendReady(bool ready);
+    bool SendAdventureAction(std::uint64_t request, const std::vector<std::uint8_t>& payload);
     bool Resend(protocol::CommandId id);
     bool Valid() const;
     bool JoinAccepted() const;

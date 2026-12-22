@@ -1621,6 +1621,12 @@ void BattleScene::ShakeAt(const Vec2& position)
             break;
         }
     }
+    if (target == nullptr && ally_body_ != nullptr &&
+        ally_body_->getPosition().distance(position) < 1.0f)
+    {
+        target = ally_body_;
+        origin = ally_body_->getPosition();
+    }
     if (target == nullptr && player_body_ != nullptr &&
         player_body_->getPosition().distance(position) < 1.0f)
     {
@@ -1720,12 +1726,12 @@ void BattleScene::CheckBattleEnd()
     if (online_)
     {
         auto& lobby = OnlineGame::Get().lobby();
-        if (online_host_ && lobby.HostAdventureHost() != nullptr)
+        if (online_host_)
         {
-            lobby.HostAdventureHost()->Finish();
+            lobby.FinishAdventureBattle();
         }
         ShowBanner(victory ? "胜利" : "失败", victory ? theme::kGold : Color3B(200, 90, 86));
-        scheduleOnce([this](float) { LeaveOnlineToMainMenu(); }, 1.8f, "battle_end");
+        scheduleOnce([this](float) { LeaveOnlineToMap(); }, 1.8f, "battle_end");
         return;
     }
     auto& session = *local_session_;
@@ -1859,6 +1865,32 @@ void BattleScene::LeaveOnlineToMainMenu()
     }
     OnlineGame::Get().Reset();
     SceneRouter::GoToMainMenu();
+}
+
+void BattleScene::LeaveOnlineToMap()
+{
+    unschedule("online_battle_poll");
+    unschedule("battle_event");
+    battle_finished_ = true;
+    paused_ = false;
+    if (pause_overlay_ != nullptr)
+    {
+        pause_overlay_->setVisible(false);
+    }
+    if (choice_overlay_ != nullptr)
+    {
+        choice_overlay_->setVisible(false);
+    }
+    if (hand_ != nullptr)
+    {
+        hand_->SetInteractionEnabled(false);
+    }
+    if (end_turn_button_ != nullptr)
+    {
+        end_turn_button_->SetEnabled(false);
+    }
+    OnlineGame::Get().lobby().Poll();
+    SceneRouter::GoToOnlineMap();
 }
 
 Scene* CreateBattleScene()

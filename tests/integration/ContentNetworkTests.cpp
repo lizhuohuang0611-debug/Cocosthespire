@@ -204,7 +204,7 @@ std::size_t CountReceipt(const std::vector<battle::BattleUpdate>& updates,
 
 /***************************************************************************
   函数名称：EncodedFrame / EncodedSnapshot / EncodedReceipt
-  功    能：用生产协议编码核对双端帧、快照以及同席位的重发回执。
+  功    能：用生产 v7 编码核对双端帧、快照以及同席位的重发回执。
   说    明：比较完整公开字段，不替代规则断言。
  **************************************************************************/
 std::vector<std::uint8_t> EncodedFrame(const battle::BattleFrame& frame) {
@@ -836,7 +836,7 @@ class OnlinePair {
     说    明：房间 Ready 与战斗 Ready 是两种状态。
    ***************************************************************************/
   battle::BattleSnapshot Start(battle::EnemyDefinitionId enemy) {
-    Require(protocol::kProtocolVersion == 7, "Review integration coverage for new wire version");
+    Require(protocol::kProtocolVersion == 8, "Review integration coverage for new wire version");
     Pump([&] { return host_->GuestJoined() && guest_->JoinAccepted(); });
     Require(guest_->SendReady(true) && host_client_->SetLocalReady(true), "Lobby ready failed");
     Pump([&] {
@@ -1195,7 +1195,7 @@ void CheckOnlineStarters() {
               guest.combatant.hp == 75 && guest.hand.size() == 6 && guest.hand.front().id == top &&
               pair.CountHostEvents<battle::CardDrawnEvent>() == 11,
           "Wrong draw order, repeated Snake Ring or missing Mind's Eye draw");
-  std::cout << "[PASS] TCP: official Silent/Ronin choices, rejects, replay, resume and next draw\n";
+  std::cout << "[PASS] TCP v8: official Silent/Ronin choices, rejects, replay, resume and next draw\n";
 }
 
 /***************************************************************************
@@ -1229,10 +1229,10 @@ void CheckOnlineHistory() {
               FindPlayer(after, kGuest).energy == 1 && FindPlayer(after, kGuest).piles.discard == 1 &&
               pair.CountHostEvents<battle::DamageAppliedEvent>() == 1,
           "Guest draw history, cost or duplicate command handling incorrect");
-  std::cout << "[PASS] TCP: per-seat draw, HP loss and exhaust histories, guest replay\n";
+  std::cout << "[PASS] TCP v8: per-seat draw, HP loss and exhaust histories, guest replay\n";
 }
 
-// 用正式卡牌验证双端的动态报价、禁打、重放和自动子牌选择；不预设手牌顺序。
+// 用正式卡牌验证 v8 双端的动态报价、禁打、重放和自动子牌选择；不预设手牌顺序。
 void CheckOnlineCardChains() {
   using State = battle::CommandState;
   constexpr auto power = content::CardId(content::CardPool::Ironclad, 230);
@@ -1287,7 +1287,7 @@ void CheckOnlineCardChains() {
               actor.piles.discard == 2 && actor.piles.exhaust == 2 && actor.hand.size() == 1 &&
               end.enemies.front().combatant.hp == hp - 46 && FindPlayer(end, kGuest).hand.size() == 1,
           "Autoplay did not resume from the newly selected top card or leaked guest strength");
-  std::cout << "[PASS] TCP: unplayable, power, X replay, nested autoplay choice and retransmission\n";
+  std::cout << "[PASS] TCP v8: unplayable, power, X replay, nested autoplay choice and retransmission\n";
 }
 
 // 样本里含同定义的不同实例。双方同步同一组候选，访客不能代选，房主重发不再抽样。
@@ -1332,7 +1332,7 @@ void CheckOnlineDrawSample() {
               pair.CountHostEvents<battle::CardMovedEvent>() == 2 && !pair.CountHostEvents<battle::CardDrawnEvent>() &&
               !pair.CountHostEvents<battle::DamageAppliedEvent>(), "TCP Seek resumed with the wrong moves or duplicated effects");
   pair.ReplayHost(resolved);
-  std::cout << "[PASS] TCP: real draw sample, ownership, choice validation and cached retransmission\n";
+  std::cout << "[PASS] TCP v8: real draw sample, ownership, choice validation and cached retransmission\n";
 }
 
 /***************************************************************************
@@ -1412,7 +1412,7 @@ void CheckOnlineDragon() {
               pair.CountHostEvents<battle::EnemyDiedEvent>() == 1 &&
               pair.CountHostEvents<battle::BattleEndedEvent>() == 1,
           "Second dragon life must finish exactly once");
-  std::cout << "[PASS] TCP: official duo dragon 500 + 500, same entity, replay and victory\n";
+  std::cout << "[PASS] TCP v8: official duo dragon 500 + 500, same entity, replay and victory\n";
 }
 
 void CheckOnlineMonsterCards() {
@@ -1496,7 +1496,7 @@ void CheckOnlineMonsterCards() {
     assertDeck(frame, 20, 4);
     Require(pair.CountHostEvents<battle::PileReshuffledEvent>() == 2, "Second real shuffle doubles again");
   }
-  std::cout << "[PASS] TCP: official E05/E06 pile growth, shared status and per-seat infection\n";
+  std::cout << "[PASS] TCP v8: official E05/E06 pile growth, shared status and per-seat infection\n";
 }
 
 }  // namespace

@@ -686,7 +686,7 @@ bool RunProtocolCodecTests()
         }
     }
 
-    // v6: hand/choice/event cards use the same layout; snapshot recovery must
+    // v8: hand/choice/event cards use the same layout; snapshot recovery must
     // carry infection without reconstructing it from previous events.
     {
         const CardView a{CardInstanceId{1000}, CardDefinitionId{1}, false, 1, 2};
@@ -710,7 +710,7 @@ bool RunProtocolCodecTests()
             decoder.Append(bytes.data(), bytes.size());
             FrameHeader header;
             std::vector<std::uint8_t> payload;
-            return decoder.Next(&header, &payload) == FrameStatus::Ok && header.version == 7 &&
+            return decoder.Next(&header, &payload) == FrameStatus::Ok && header.version == kProtocolVersion &&
                    DecodeMessage(header.type, payload.data(), payload.size(), output) == DecodeStatus::Ok &&
                    EncodeMessage(output) == bytes;
         };
@@ -726,7 +726,7 @@ bool RunProtocolCodecTests()
                  recovered.pendingChoice->cardOptions.size() == 1 &&
                  checkCard(recovered.pendingChoice->cardOptions[0], b);
         }
-        passed &= Check(ok, "Codec: v6 snapshot recovers exact infected hand and choice cards");
+        passed &= Check(ok, "Codec: v8 snapshot recovers exact infected hand and choice cards");
 
         BattleFrame frame{snap, {{snap.stamp.battle, snap.stamp.version, snap.lastEvent,
                                   ChoiceRequestedEvent{choice}}}};
@@ -738,13 +738,13 @@ bool RunProtocolCodecTests()
             ok = event && event->choice.cardOptions.size() == 1 &&
                  checkCard(event->choice.cardOptions[0], b);
         }
-        passed &= Check(ok, "Codec: v6 choice event preserves infection");
+        passed &= Check(ok, "Codec: v8 choice event preserves infection");
 
         snap.players[0].hand[0].infection = -1;
         const auto badPayload = EncodePayload(Message{SnapshotResponseMessage{snap}}, nullptr);
         passed &= Check(DecodeMessage(static_cast<std::uint16_t>(MessageType::SnapshotResponse),
                 badPayload.data(), badPayload.size(), output) == DecodeStatus::InvalidPayload,
-                "Codec: v6 negative infection rejected");
+                "Codec: v8 negative infection rejected");
     }
 
     // Recovery carries the complete ordered inventory, not just a count or an event delta.

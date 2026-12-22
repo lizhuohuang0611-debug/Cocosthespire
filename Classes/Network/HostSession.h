@@ -12,6 +12,7 @@
 #define COCOSTHESPIRE_CLASSES_NETWORK_HOST_SESSION_H_
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -39,6 +40,10 @@ public:
     protocol::RoomId Room() const;
     std::uint16_t Port() const;
 
+    void SetAdventureHandler(
+        std::function<void(protocol::PlayerId, const std::vector<std::uint8_t>&)> handler);
+    bool SendAdventureState(std::uint64_t revision, const std::vector<std::uint8_t>& payload);
+
     bool SetLocalReady(bool ready);
 
     protocol::CommandId SubmitLocal(const protocol::BattleViewStamp& observed,
@@ -49,6 +54,10 @@ public:
     bool StartBattleLocal(const protocol::BattleSetup& setup,
                           const protocol::RoomCheckpoint& checkpoint,
                           RestoreBattleFactory restoreFactory);
+    // 冒险房间战斗由房主状态机推进，准备状态由大厅自动补齐。
+    bool StartAdventureBattleLocal(const protocol::BattleSetup& setup,
+                                   const protocol::RoomCheckpoint& checkpoint,
+                                   RestoreBattleFactory restoreFactory);
 
     // 驱动一次非阻塞网络收发。
     void Poll();
@@ -89,6 +98,7 @@ private:
     protocol::ClientSequence nextLocalSequence_ = 1;
     std::map<std::uint64_t, protocol::CommandEnvelope> localEnvelopes_;
     std::vector<protocol::BattleUpdate> localUpdates_;
+    std::function<void(protocol::PlayerId, const std::vector<std::uint8_t>&)> adventureHandler_;
     std::string lastError_;
 };
 

@@ -16,6 +16,7 @@ cocos2d::Scene* CreateBossTestBattleScene(const BossTestConfig& config);
 cocos2d::Scene* CreateRewardScene();
 cocos2d::Scene* CreateResultScene(bool victory);
 cocos2d::Scene* CreateOnlineScene();
+cocos2d::Scene* CreateOnlineMapScene();
 cocos2d::Scene* CreateOnlineBattleScene();
 
 }  // namespace cocosthespire

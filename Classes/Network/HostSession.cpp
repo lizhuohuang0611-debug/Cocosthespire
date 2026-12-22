@@ -30,6 +30,25 @@ std::uint16_t HostSession::Port() const
     return listener_.LocalPort();
 }
 
+void HostSession::SetAdventureHandler(
+    std::function<void(protocol::PlayerId, const std::vector<std::uint8_t>&)> handler)
+{
+    adventureHandler_ = std::move(handler);
+}
+
+bool HostSession::SendAdventureState(std::uint64_t revision,
+                                     const std::vector<std::uint8_t>& payload)
+{
+    if (!guestJoined_ || !guest_.has_value())
+    {
+        return false;
+    }
+    protocol::AdventureStateMessage message;
+    message.revision = revision;
+    message.payload = payload;
+    return guest_->Send(protocol::Message{message});
+}
+
 bool HostSession::SetLocalReady(bool ready)
 {
     if (room_.SetReady(protocol::kHostPlayer, ready) != RoomError::None)
@@ -105,6 +124,27 @@ bool HostSession::StartBattleLocal(const protocol::BattleSetup& setup,
     nextLocalSequence_ = 1;
     localEnvelopes_.clear();
     return LaunchBattle(setup);
+}
+
+bool HostSession::StartAdventureBattleLocal(const protocol::BattleSetup& setup,
+                                             const protocol::RoomCheckpoint& checkpoint,
+                                             RestoreBattleFactory restoreFactory)
+{
+    if (room_.Phase() != protocol::RoomPhase::Lobby || !room_.HasGuest())
+    {
+        return false;
+    }
+    const RoomError hostReady = room_.SetReady(protocol::kHostPlayer, true);
+    if (hostReady != RoomError::None && hostReady != RoomError::AlreadyReady)
+    {
+        return false;
+    }
+    const RoomError guestReady = room_.SetReady(protocol::kGuestPlayer, true);
+    if (guestReady != RoomError::None && guestReady != RoomError::AlreadyReady)
+    {
+        return false;
+    }
+    return StartBattleLocal(setup, checkpoint, std::move(restoreFactory));
 }
 
 bool HostSession::LaunchBattle(const protocol::BattleSetup& setup)
@@ -300,6 +340,21 @@ void HostSession::HandleGuestMessage(const protocol::Message& message)
                 error.code = 404;
                 error.detail = "no matching active battle";
                 SendToGuest(protocol::Message{error});
+            }
+        }
+        else if constexpr (std::is_same_v<T, protocol::AdventureActionMessage>)
+        {
+            if (!guestJoined_)
+            {
+                protocol::ProtocolErrorMessage error;
+                error.code = 401;
+                error.detail = "join room first";
+                SendToGuest(protocol::Message{error});
+                return;
+            }
+            if (adventureHandler_)
+            {
+                adventureHandler_(protocol::kGuestPlayer, value.payload);
             }
         }
         else if constexpr (std::is_same_v<T, protocol::PingMessage>)
