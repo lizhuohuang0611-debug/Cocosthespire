@@ -152,30 +152,28 @@ bool DeleteSaveFile()
     return std::remove(SaveFilePath().c_str()) == 0;
 }
 
-bool GameSession::SaveGame(const std::string& path) const
+bool GameSession::SaveSnapshot(const std::string& path,
+                               const cts::content::AdventureCheckpoint& checkpoint,
+                               bool resume_room, std::uint64_t next_battle_id, int cards_played,
+                               int damage_dealt, const std::string& random_state) const
 {
-    if (run_ == nullptr || active_battle_ || random_ == nullptr)
+    if (run_ == nullptr || random_ == nullptr)
     {
-        return false;
-    }
-    const auto checkpoint = run_->Checkpoint();
-    if (!checkpoint)
-    {
-        // 战斗中或奖励尚未确认时没有稳定的冒险快照，不能写入半场存档。
         return false;
     }
     BinWriter writer;
     writer.Str("CTSSAVE1");
-    writer.U32(1);
+    writer.U32(2);
+    writer.Bool(resume_room);
     writer.U32(character_.definition_id);
     writer.U32(seed_);
     writer.I32(current_node_);
-    writer.U64(next_battle_id_);
-    writer.I32(cards_played_);
-    writer.I32(damage_dealt_);
-    writer.Str(random_->SaveState());
+    writer.U64(next_battle_id);
+    writer.I32(cards_played);
+    writer.I32(damage_dealt);
+    writer.Str(random_state);
     const std::string blob =
-        cts::content::EncodeAdventure(*checkpoint);
+        cts::content::EncodeAdventure(checkpoint);
     writer.U32(static_cast<std::uint32_t>(blob.size()));
     writer.data.append(blob);
 
@@ -205,6 +203,33 @@ bool GameSession::SaveGame(const std::string& path) const
     }
 }
 
+bool GameSession::SaveGame(const std::string& path) const
+{
+    if (run_ == nullptr || active_battle_ || random_ == nullptr)
+    {
+        return false;
+    }
+    const auto checkpoint = run_->Checkpoint();
+    if (!checkpoint)
+    {
+        // 战斗中或奖励尚未确认时没有稳定的冒险快照，不能写入半场存档。
+        return false;
+    }
+    return SaveSnapshot(path, *checkpoint, false, next_battle_id_, cards_played_, damage_dealt_,
+                        random_->SaveState());
+}
+
+bool GameSession::SaveRoomEntry(const std::string& path) const
+{
+    if (run_ == nullptr || random_ == nullptr || !room_entry_)
+    {
+        return false;
+    }
+    return SaveSnapshot(path, room_entry_->checkpoint, true, room_entry_->next_battle_id,
+                        room_entry_->cards_played, room_entry_->damage_dealt,
+                        room_entry_->random_state);
+}
+
 bool GameSession::LoadGame(const std::string& path)
 {
     std::ifstream in(path, std::ios::binary);
@@ -220,10 +245,11 @@ bool GameSession::LoadGame(const std::string& path)
         return false;
     }
     const std::uint32_t version = reader.U32();
-    if (version != 1)
+    if (version != 1 && version != 2)
     {
         return false;
     }
+    const bool resume_room = version >= 2 ? reader.Bool() : false;
     const std::uint32_t character_id = reader.U32();
     const std::uint32_t seed = reader.U32();
     const int current_node = reader.I32();
@@ -269,6 +295,14 @@ bool GameSession::LoadGame(const std::string& path)
         damage_dealt_ = damage_dealt;
         active_battle_.reset();
         finished_battle_.reset();
+        room_entry_.reset();
+        resume_room_ = false;
+        if (resume_room)
+        {
+            room_entry_ = RoomEntrySnapshot{*checkpoint, next_battle_id, cards_played,
+                                            damage_dealt, random_state};
+            resume_room_ = true;
+        }
         RefreshCaches();
         return true;
     }

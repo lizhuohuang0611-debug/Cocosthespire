@@ -320,6 +320,8 @@ void GameSession::Reset()
     finished_battle_.reset();
     cards_played_ = 0;
     damage_dealt_ = 0;
+    room_entry_.reset();
+    resume_room_ = false;
 }
 
 void GameSession::RefreshCaches()
@@ -473,6 +475,17 @@ std::optional<cts::content::RoomResult> GameSession::EnterNode(int id)
     }
     current_node_ = id;
     RefreshCaches();
+    // 记录“刚进入房间、尚未做任何房间内操作”的快照。
+    // 房间中途退出后读档会从这个快照重新进入该房间。
+    if (random_ != nullptr)
+    {
+        const auto checkpoint = run_->Checkpoint();
+        if (checkpoint)
+        {
+            room_entry_ = RoomEntrySnapshot{*checkpoint, next_battle_id_, cards_played_,
+                                            damage_dealt_, random_->SaveState()};
+        }
+    }
     return room;
 }
 
@@ -784,6 +797,7 @@ bool GameSession::AdvanceStage()
     }
     current_node_ = -1;
     finished_battle_.reset();
+    room_entry_.reset();
     RefreshCaches();
     return true;
 }

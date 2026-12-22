@@ -205,10 +205,43 @@ public:
     bool SaveGame(const std::string& path) const;
     bool LoadGame(const std::string& path);
 
+    /// 房间入口自动存档：记录进入房间时的完整快照，用于退出后重新进入该房间。
+    bool SaveRoomEntry(const std::string& path) const;
+    bool HasRoomEntryCheckpoint() const
+    {
+        return room_entry_.has_value();
+    }
+    void ClearRoomEntry()
+    {
+        room_entry_.reset();
+    }
+    /// 读档后是否需要自动重新进入保存时的房间。
+    bool ShouldResumeRoom() const
+    {
+        return resume_room_;
+    }
+    void ClearResumeRoom()
+    {
+        resume_room_ = false;
+    }
+
 private:
     GameSession() = default;
     bool BeginBattleWithSeed(std::uint64_t battle_seed);
     void RefreshCaches();
+    bool SaveSnapshot(const std::string& path,
+                      const cts::content::AdventureCheckpoint& checkpoint, bool resume_room,
+                      std::uint64_t next_battle_id, int cards_played, int damage_dealt,
+                      const std::string& random_state) const;
+
+    struct RoomEntrySnapshot
+    {
+        cts::content::AdventureCheckpoint checkpoint;
+        std::uint64_t next_battle_id = 1;
+        int cards_played = 0;
+        int damage_dealt = 0;
+        std::string random_state;
+    };
 
     CharacterData character_;
     std::unique_ptr<cts::content::AdventureRun> run_;
@@ -224,6 +257,8 @@ private:
     std::optional<cts::battle::BattleId> finished_battle_;
     int cards_played_ = 0;
     int damage_dealt_ = 0;
+    std::optional<RoomEntrySnapshot> room_entry_;
+    bool resume_room_ = false;
 };
 
 } // namespace cocosthespire

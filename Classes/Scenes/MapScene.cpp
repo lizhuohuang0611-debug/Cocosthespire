@@ -192,10 +192,27 @@ public:
 
         BuildMap();
         RefreshHeader();
-        // 战后回到地图或从旧存档恢复时，按正式事件阶段继续，不能重新投票或结算。
-        if (!ResumeEvent())
+        auto& session = GameSession::Get();
+        if (session.ShouldResumeRoom())
         {
-            SaveStableMap();
+            // 读到的房间入口存档：等地图初始化完成后，自动重新进入该房间。
+            session.ClearResumeRoom();
+            const int node_id = session.current_node();
+            scheduleOnce([this, node_id](float) {
+                const MapNode* node = GameSession::Get().map().Find(node_id);
+                if (node != nullptr)
+                {
+                    EnterNode(*node);
+                }
+            }, 0.0f, "resume_room");
+        }
+        else if (!ResumeEvent())
+        {
+            // 战后回到地图或从旧存档恢复时，按正式事件阶段继续，不能重新投票或结算。
+            if (SaveStableMap())
+            {
+                session.ClearRoomEntry();
+            }
         }
         return true;
     }
@@ -314,12 +331,46 @@ private:
         shop_gold_label_ = nullptr;
     }
 
+    void ShowMenuModal()
+    {
+        BeginModal("菜单", 360.0f);
+        AddModalOption(430.0f, "继续游戏", [this]() { CloseModal(); });
+        AddModalOption(360.0f, "保存并退出", [this]() {
+            auto& session = GameSession::Get();
+            if (!SaveStableMap())
+            {
+                Toast::Show(this, "保存失败，无法退出");
+                return;
+            }
+            session.ClearRoomEntry();
+            SceneRouter::GoToMainMenu();
+        }, true);
+        AddModalOption(290.0f, "放弃本局游戏", [this]() {
+            if (!DeleteSaveFile())
+            {
+                Toast::Show(this, "删除存档失败");
+                return;
+            }
+            GameSession::Get().ClearRoomEntry();
+            SceneRouter::GoToMainMenu();
+        });
+    }
+
     void FinishNode()
     {
         CloseModal();
         MusicManager::Get().PlayMap();
         RefreshHeader();
         BuildMap();
+        auto& session = GameSession::Get();
+        if (SaveStableMap())
+        {
+            session.ClearRoomEntry();
+        }
+        else
+        {
+            Toast::Show(this, "自动存档失败，退出后可能重进当前房间");
+        }
     }
 
     void ShowChestModal()
@@ -1343,6 +1394,10 @@ private:
             return;
         }
         const bool saved = SaveStableMap();
+        if (saved)
+        {
+            GameSession::Get().ClearRoomEntry();
+        }
         ShowEventReceipt();
         if (!saved)
         {
@@ -1697,6 +1752,7 @@ private:
         auto* save_button = FlatButton::Create("存档", Size(110, 44), [this]() {
             if (SaveStableMap())
             {
+                GameSession::Get().ClearRoomEntry();
                 Toast::Show(this, "已保存当前进度");
             }
             else
@@ -1708,7 +1764,7 @@ private:
         addChild(save_button, 21);
 
         auto* menu_button =
-            FlatButton::Create("返回菜单", Size(110, 44), []() { SceneRouter::GoToMainMenu(); });
+            FlatButton::Create("菜单", Size(110, 44), [this]() { ShowMenuModal(); });
         menu_button->setPosition(1225.0f, 690.0f);
         addChild(menu_button, 21);
     }
@@ -1916,6 +1972,12 @@ private:
         {
             Toast::Show(this, "当前房间尚未完成，或这条路线无法进入");
             return;
+        }
+
+        // 每次进入房间先写一份房间入口存档；房间内退出后读档会重新进入该房间。
+        if (!session.SaveRoomEntry(SaveFilePath()))
+        {
+            Toast::Show(this, "自动存档失败，退出后可能无法重进当前房间");
         }
 
         switch (room->type)
