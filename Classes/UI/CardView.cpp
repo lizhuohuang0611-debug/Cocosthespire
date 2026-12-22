@@ -308,6 +308,15 @@ void CardView::Redraw()
     theme::FillRoundRect(body_, header, 8.0f, theme::ToColor4F(light, 0.85f));
     body_->drawSolidRect(Vec2(rect.origin.x + 2, 46.0f), Vec2(rect.getMaxX() - 2, 48.0f),
                          theme::ToColor4F(base, 0.9f));
+    if (targeting_)
+    {
+        // 指向性卡牌拖拽瞄准时，卡牌留在手牌原位，只描金边高亮。
+        theme::StrokeRoundRect(body_, rect, 10.0f, theme::ToColor4F(theme::kGold), 3.0f);
+        Rect glow(rect.origin.x - 3.0f, rect.origin.y - 3.0f, rect.size.width + 6.0f,
+                  rect.size.height + 6.0f);
+        theme::StrokeRoundRect(body_, glow, 12.0f,
+                               theme::ToColor4F(Color3B(255, 226, 150), 0.45f), 2.0f);
+    }
 
     const Color3B cost_color = data_.playable ? theme::kGold : Color3B(190, 96, 90);
     cost_badge_->drawSolidCircle(Vec2(-58, 78), 16.0f, 0, 24, theme::ToColor4F(cost_color));
@@ -351,7 +360,7 @@ void CardView::SetBasePosition(const Vec2& position, float rotation, bool animat
 {
     base_position_ = position;
     base_rotation_ = rotation;
-    if (!dragging_)
+    if (!dragging_ && !targeting_)
     {
         ApplyTransform(animated);
     }
@@ -364,7 +373,7 @@ void CardView::SetHovered(bool hovered)
         return;
     }
     hovered_ = hovered;
-    if (!dragging_)
+    if (!dragging_ && !targeting_)
     {
         ApplyTransform(true);
     }
@@ -376,6 +385,10 @@ void CardView::SetHovered(bool hovered)
 
 void CardView::SetDragging(bool dragging)
 {
+    if (dragging_ == dragging)
+    {
+        return;
+    }
     dragging_ = dragging;
     if (dragging)
     {
@@ -391,6 +404,31 @@ void CardView::SetDragging(bool dragging)
     }
 }
 
+void CardView::SetTargeting(bool targeting)
+{
+    if (targeting_ == targeting)
+    {
+        return;
+    }
+    targeting_ = targeting;
+    if (targeting)
+    {
+        hovered_ = false;
+        dragging_ = false;
+        stopAllActions();
+        setPosition(base_position_);
+        setScale(1.0f);
+        setRotation(base_rotation_);
+        setLocalZOrder(900);
+    }
+    else
+    {
+        setLocalZOrder(0);
+        ApplyTransform(true);
+    }
+    Redraw();
+}
+
 void CardView::SetDimmed(bool dimmed)
 {
     if (dimmed_ == dimmed)
@@ -404,6 +442,10 @@ void CardView::SetDimmed(bool dimmed)
 
 void CardView::ApplyTransform(bool animated)
 {
+    if (targeting_)
+    {
+        return;
+    }
     Vec2 target = base_position_;
     float target_scale = 1.0f;
     float target_rotation = base_rotation_;

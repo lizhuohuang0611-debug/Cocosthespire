@@ -102,16 +102,24 @@ void HandLayout::Layout(bool animated)
     }
 }
 
+bool HandLayout::IsPointOverCard(const CardView* card, const Vec2& point) const
+{
+    if (card == nullptr)
+    {
+        return false;
+    }
+    const Vec2 center = card->getPosition();
+    const float scale = card->getScale();
+    const Rect rect(center.x - kCardWidth * 0.5f * scale, center.y - kCardHeight * 0.5f * scale,
+                    kCardWidth * scale, kCardHeight * scale);
+    return rect.containsPoint(point);
+}
+
 int HandLayout::HitTestCard(const Vec2& point) const
 {
     for (int i = static_cast<int>(cards_.size()) - 1; i >= 0; --i)
     {
-        const CardView* card = cards_[i];
-        const Vec2 center = card->getPosition();
-        const float scale = card->getScale();
-        const Rect rect(center.x - kCardWidth * 0.5f * scale, center.y - kCardHeight * 0.5f * scale,
-                        kCardWidth * scale, kCardHeight * scale);
-        if (rect.containsPoint(point))
+        if (IsPointOverCard(cards_[i], point))
         {
             return i;
         }
@@ -195,7 +203,11 @@ void HandLayout::ResetDragState()
 {
     if (dragging_index_ >= 0 && dragging_index_ < static_cast<int>(cards_.size()))
     {
-        cards_[dragging_index_]->SetDragging(false);
+        CardView* card = cards_[dragging_index_];
+        card->SetDragging(false);
+        card->SetTargeting(false);
+        // 拖拽时卡牌被抬到最上层，结束后恢复手牌中的原始层级。
+        card->setLocalZOrder(dragging_index_);
     }
     pressed_index_ = -1;
     dragging_index_ = -1;
@@ -283,18 +295,46 @@ void HandLayout::onEnter()
             }
             dragging_ = true;
             dragging_index_ = pressed_index_;
-            cards_[dragging_index_]->SetDragging(true);
             ClearHover();
+            CardView* dragged = cards_[dragging_index_];
+            if (dragged->data().target == TargetType::kSingleEnemy)
+            {
+                // 指向性卡牌不跟着光标走：本体留在手牌原位高亮，只有箭头跟随光标。
+                if (!IsPointOverCard(dragged, point))
+                {
+                    dragged->SetTargeting(true);
+                }
+            }
+            else
+            {
+                dragged->SetDragging(true);
+            }
         }
         CardView* card = cards_[dragging_index_];
-        card->setPosition(point);
         if (card->data().target == TargetType::kSingleEnemy)
         {
+            if (IsPointOverCard(card, point))
+            {
+                // 光标拖回卡牌本体：立即取消瞄准，松手也不会打出。
+                if (card->IsTargeting())
+                {
+                    card->SetTargeting(false);
+                }
+                ClearAim();
+                return;
+            }
+            if (!card->IsTargeting())
+            {
+                card->SetTargeting(true);
+            }
             const int target = target_hit_test_ ? target_hit_test_(point) : -1;
-            DrawAim(card->getPosition(), point, target >= 0);
+            const Vec2 from =
+                card->getPosition() + Vec2(0.0f, kCardHeight * 0.5f * card->getScale());
+            DrawAim(from, point, target >= 0);
         }
         else
         {
+            card->setPosition(point);
             ClearAim();
             aim_layer_->drawSegment(
                 Vec2(0, kPlayZoneY), Vec2(kDesignWidth, kPlayZoneY), 2.0f,
@@ -314,13 +354,21 @@ void HandLayout::onEnter()
         const TargetType target_type = card->data().target;
         int target_id = -1;
         bool should_play = false;
+        bool cancelled = false;
 
         if (dragging_)
         {
             if (target_type == TargetType::kSingleEnemy)
             {
-                target_id = target_hit_test_ ? target_hit_test_(point) : -1;
-                should_play = target_id >= 0;
+                if (IsPointOverCard(card, point))
+                {
+                    cancelled = true;
+                }
+                else
+                {
+                    target_id = target_hit_test_ ? target_hit_test_(point) : -1;
+                    should_play = target_id >= 0;
+                }
             }
             else
             {
@@ -341,7 +389,7 @@ void HandLayout::onEnter()
                 play_handler_(index, target_id);
             }
         }
-        else if (target_type == TargetType::kSingleEnemy && play_handler_)
+        else if (!cancelled && target_type == TargetType::kSingleEnemy && play_handler_)
         {
             play_handler_(index, -2);
         }
