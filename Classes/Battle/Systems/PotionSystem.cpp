@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <limits>
 #include <utility>
 #include <variant>
 
@@ -15,6 +16,8 @@
 #include "Battle/Actions/ActionExecutor.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/RuntimeEffectSystem.h"
+#include "Battle/Systems/PotionEffectsRuntime.h"
+#include "Core/Contracts/StatusIds.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -51,8 +54,8 @@ PlayCardResult CheckTargets(const BattleState& state, EntityId actor,
                             const std::vector<EntityId>& targets) {
   if (rule.minCount > rule.maxCount) return PlayCardResult::InvalidContent;
   if (rule.domain == TargetDomain::None) {
-    return (rule.minCount == 0 && rule.maxCount == 0 && targets.empty())
-        ? PlayCardResult::Resolved : PlayCardResult::InvalidContent;
+    if (rule.minCount || rule.maxCount) return PlayCardResult::InvalidContent;
+    return targets.empty() ? PlayCardResult::Resolved : PlayCardResult::InvalidTarget;
   }
   if (rule.minCount != 1 || rule.maxCount != 1) return PlayCardResult::InvalidContent;
   if (targets.size() != 1) return PlayCardResult::InvalidTarget;
@@ -80,6 +83,47 @@ PlayCardResult CheckTargets(const BattleState& state, EntityId actor,
   }
 }
 
+class PotionRandom final : public DecisionRandom {
+ public:
+  explicit PotionRandom(std::mt19937_64& engine) : engine_(engine) {}
+  std::uint32_t uniformIndex(std::uint32_t count) override {
+    return count ? std::uniform_int_distribution<std::uint32_t>{0, count - 1}(engine_) : 0;
+  }
+ private:
+  std::mt19937_64& engine_;
+};
+
+// 神圣树皮只放大数值，不复制目标、一次性钩子或复制整个行为链。
+bool Amplify(PotionDefinition& potion) {
+  const auto twice = [](auto& n) {
+    using Number = std::decay_t<decltype(n)>;
+    if (n > std::numeric_limits<Number>::max() / 2 || n < std::numeric_limits<Number>::min() / 2) return false;
+    n *= 2;
+    return true;
+  };
+  for (auto& effect : potion.effects) {
+    if (auto* custom = std::get_if<CustomEffectSpec>(&effect)) {
+      for (auto& n : custom->arguments) if (!twice(n)) return false;
+      continue;
+    }
+    const auto& binding = std::get<PrimitiveEffectSpec>(effect).targets;
+    const auto ok = std::visit([&](auto& rule) -> bool {
+      using T = std::decay_t<decltype(rule)>;
+      if constexpr (std::is_same_v<T, DirectDamageSpec> || std::is_same_v<T, GainBlockSpec> ||
+                    std::is_same_v<T, GainEnergySpec> || std::is_same_v<T, HealSpec>) return twice(rule.amount);
+      else if constexpr (std::is_same_v<T, DrawCardsSpec> || std::is_same_v<T, GenerateCardsSpec> ||
+                         std::is_same_v<T, AutoPlaySpec>) return twice(rule.count);
+      else if constexpr (std::is_same_v<T, ApplyStatusSpec>) {
+        if (binding == TargetBinding::Actor && rule.status == kVulnerableStatus) return true;  // 一瓶酒的代价。
+        return twice(rule.stacks);
+      }
+      return true;
+    }, std::get<PrimitiveEffectSpec>(effect).effect);
+    if (!ok) return false;
+  }
+  return twice(potion.runtimeAmount);
+}
+
 }  // namespace
 
 /***************************************************************************
@@ -92,28 +136,109 @@ PlayCardResult CheckTargets(const BattleState& state, EntityId actor,
 PlayCardResult PotionSystem::TryUse(ActionExecutor& executor, PlayerId player_id,
                                     const PotionDefinition& definition,
                                     const std::vector<EntityId>& targets,
-                                    const ContentRegistry* registry) {
+                                    const ContentRegistry* registry, std::optional<std::uint32_t> slot) {
   if (executor.lastFault()) return PlayCardResult::InternalFault;
   if (!executor.canBegin()) return PlayCardResult::Busy;
   auto& state = executor.state();
   if (BattleLifecycle::IsClosed(state)) return PlayCardResult::BattleClosed;
   if (state.phase != BattlePhase::PlayerAction) return PlayCardResult::WrongPhase;
-  const auto* player = state.findPlayer(player_id);
+  auto* player = state.findPlayer(player_id);
   if (!player) return PlayCardResult::UnknownPlayer;
   if (!player->isAlive()) return PlayCardResult::PlayerDead;
   if (player->ready) return PlayCardResult::AlreadyReady;
 
-  const auto target_result = CheckTargets(state, player->entity, definition.targets, targets);
-  if (target_result != PlayCardResult::Resolved) return target_result;
+  if (!definition.active) return PlayCardResult::ConditionNotMet;
+  if (player->potionCapacity) {
+    if (!slot) {
+      const auto found = std::find(player->potions.begin(), player->potions.end(), definition.id);
+      if (found == player->potions.end()) return PlayCardResult::ConditionNotMet;
+      slot = static_cast<std::uint32_t>(found - player->potions.begin());
+    }
+    if (*slot >= player->potions.size() || player->potions[*slot] != definition.id)
+      return PlayCardResult::ConditionNotMet;
+  } else if (slot) return PlayCardResult::ConditionNotMet;
 
-  auto resolution = RuntimeEffectSystem::Resolve(
-      definition.effects, player->entity, targets, registry, std::nullopt, true);
+  EntityId recipient = player->entity;
+  PlayerId beneficiary = player_id;
+  if (definition.canAid) {
+    if (!targets.empty()) {
+      const auto check = CheckTargets(state, player->entity, {TargetDomain::LivingPlayers, 1, 1}, targets);
+      if (check != PlayCardResult::Resolved) return check;
+      for (const auto& seat : state.players) if (seat.entity == targets.front()) {
+        recipient = seat.entity;
+        beneficiary = seat.player;
+        break;
+      }
+    }
+  } else {
+    const auto check = CheckTargets(state, player->entity, definition.targets, targets);
+    if (check != PlayCardResult::Resolved) return check;
+  }
+
+  auto effective = definition;
+  if (player->sacredBark && !Amplify(effective)) return PlayCardResult::InvalidContent;
+  const auto& resolvedTargets = definition.canAid ? std::vector<EntityId>{} : targets;
+  if (definition.canAid) effective.canAid = false;  // 受益者已被校验并绑定为效果主体。
+  auto resolution = RuntimeEffectSystem::Resolve(effective.effects, recipient, resolvedTargets,
+                                                  registry, std::nullopt, true, false, false);
   auto* effects = std::get_if<std::vector<std::unique_ptr<GameAction>>>(&resolution);
   if (!effects) return PlayCardResult::InvalidContent;
+  std::unique_ptr<GameAction> extra;
+  const auto prepared = PotionEffectsRuntime::Prepare(state, beneficiary, effective, resolvedTargets, registry, extra);
+  if (prepared != PlayCardResult::Resolved) return prepared;
+  if (extra) effects->push_back(std::move(extra));
 
+  // 先预检可兑现的补满结果，再原子消费旧瓶；失败会保留原库存与随机流。
+  if (definition.runtimeEffect == PotionRuntimeEffect::FillSlots) {
+    if (!slot || !player->canGainPotion || !registry) return PlayCardResult::ConditionNotMet;
+    auto next = player->potions;
+    auto engine = player->potionRandom;
+    PotionRandom random(engine);
+    next.erase(next.begin() + *slot);
+    while (next.size() < player->potionCapacity) {
+      const auto id = registry->rollPotion(player->potionCharacter, random);
+      if (!id) return PlayCardResult::InvalidContent;
+      next.push_back(*id);
+    }
+    player->potions = std::move(next);
+    player->potionRandom = engine;
+  } else if (slot) player->potions.erase(player->potions.begin() + *slot);
   executor.begin(std::make_unique<PotionRootAction>(std::move(*effects)));
   executor.potion_ = ActionExecutor::PotionContinuation{player_id};
   return Finish(executor);
+}
+
+bool PotionSystem::Generate(BattleState& state, PlayerState& player, bool wine) {
+  if (!player.isAlive() || !player.canGainPotion || player.potions.size() >= player.potionCapacity) return true;
+  if (!state.content) return false;
+  PotionRandom random(player.potionRandom);
+  const auto id = wine ? state.content->potionWine(player.potionCharacter)
+                       : state.content->rollPotion(player.potionCharacter, random);
+  if (!id || !state.content->canHoldPotion(player.potionCharacter, *id)) return false;
+  player.potions.push_back(*id);
+  return true;
+}
+
+bool PotionSystem::TryRevive(BattleState& state, PlayerState& player) {
+  if (player.hp != 0 || player.maxHp <= 0) return false;
+  int percent = 0;
+  if (state.content) {
+    for (auto it = player.potions.begin(); it != player.potions.end(); ++it) {
+      const auto* definition = state.content->findPotion(*it);
+      if (!definition || definition->revivalPercent <= 0) continue;
+      percent = definition->revivalPercent * (player.sacredBark ? 2 : 1);
+      player.potions.erase(it);
+      break;
+    }
+  }
+  if (!percent && player.lizardTail && !player.lizardTailSpent) {
+    player.lizardTailSpent = true;
+    percent = 50;
+  }
+  if (!percent) return false;
+  player.hp = static_cast<int>(std::max<std::int64_t>(1, static_cast<std::int64_t>(player.maxHp) * percent / 100));
+  state.events.Record(PlayerRevivedEvent{player.player, player.hp, player.maxHp});
+  return true;
 }
 
 /***************************************************************************

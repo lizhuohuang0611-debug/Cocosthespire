@@ -398,7 +398,7 @@ std::optional<EventResult> EventRun::ResolveEventEffects(const EventRoom& room,
       }
     }
     ApplyBranch(room, p, random, change);
-    if (change.hpDelta <= -p.hp || change.goldDelta < -p.gold ||
+    if (change.goldDelta < -p.gold ||
         change.maxHpDelta > std::numeric_limits<int>::max() - p.maxHp ||
         change.goldDelta > std::numeric_limits<int>::max() - p.gold) return std::nullopt;
     result.changes.push_back(std::move(change));

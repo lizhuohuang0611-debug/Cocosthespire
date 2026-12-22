@@ -154,6 +154,8 @@ StatusType FromStatusId(battle::StatusTypeId id)
             return StatusType::kReplay;
         case static_cast<unsigned>(battle::kRegenerationStatus):
             return StatusType::kRegeneration;
+        case static_cast<unsigned>(battle::kRitualStatus):
+            return StatusType::kRitual;
         case static_cast<unsigned>(battle::kBarricadeStatus):
             return StatusType::kBarricade;
         case static_cast<unsigned>(battle::kCrownStatus):
@@ -724,6 +726,15 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
     view_.player.energy = player.energy;
     view_.player.max_energy = 3;
     view_.player.alive = player.combatant.hp > 0;
+    if (player.player == local_player_)
+    {
+        view_.potion_capacity = static_cast<int>(player.potionCapacity);
+        view_.potion_ids.reserve(player.potions.size());
+        for (const auto potion : player.potions)
+        {
+            view_.potion_ids.push_back(static_cast<int>(potion));
+        }
+    }
     for (const auto& status : player.combatant.statuses)
     {
         view_.player.statuses.push_back(StatusStack{FromStatusId(status.type), status.stacks});
@@ -1046,10 +1057,66 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
     (void)snapshot;
 }
 
-void BattleFacadeAdapter::ApplyUpdates(std::vector<battle::BattleUpdate> updates)
+namespace {
+PlayResult PotionFailure(battle::CommandError error)
+{
+    switch (error)
+    {
+        case battle::CommandError::InvalidTarget:
+            return PlayResult::Fail(PlayCardError::kInvalidTarget, "药水目标无效或已倒下");
+        case battle::CommandError::PlayerDead:
+            return PlayResult::Fail(PlayCardError::kConditionNotMet, "倒下时无法使用药水");
+        case battle::CommandError::WrongPhase:
+        case battle::CommandError::AlreadyReady:
+            return PlayResult::Fail(PlayCardError::kNotPlayerTurn, "当前不是可使用药水的行动阶段");
+        case battle::CommandError::WaitingForChoice:
+            return PlayResult::Fail(PlayCardError::kConditionNotMet, "请先完成当前选择");
+        case battle::CommandError::BattleClosed:
+            return PlayResult::Fail(PlayCardError::kBattleOver, "战斗已经结束");
+        case battle::CommandError::WrongRound:
+        case battle::CommandError::FutureVersion:
+        case battle::CommandError::StaleSequence:
+            return PlayResult::Fail(PlayCardError::kConditionNotMet, "战斗状态已更新，请确认后重试");
+        default:
+            return PlayResult::Fail(PlayCardError::kConditionNotMet, "这瓶药水现在无法使用");
+    }
+}
+} // namespace
+
+void BattleFacadeAdapter::ApplyUpdates(std::vector<battle::BattleUpdate> updates,
+                                       std::optional<battle::CommandId> immediate_potion)
 {
     for (auto& update : updates)
     {
+        for (const auto& result : update.results)
+        {
+            if (result.key.player != local_player_ || pending_potion_use_ != result.key.id)
+            {
+                continue;
+            }
+            if (result.state == battle::CommandState::Rejected)
+            {
+                if (immediate_potion != result.key.id)
+                {
+                    events_.push_back({BattleEventType::kPotionRejected, -1, -1, 0,
+                                       PotionFailure(result.error).message});
+                }
+                pending_potion_use_.reset();
+                pending_potion_version_.reset();
+            }
+            else
+            {
+                // 访客的回执与库存帧分包到达；不要在旧库存上复用同一个下标。
+                pending_potion_version_ = result.version;
+            }
+        }
+        if (update.stopped && pending_potion_use_)
+        {
+            events_.push_back({BattleEventType::kPotionRejected, -1, -1, 0,
+                               "战斗已中止，未能确认用药"});
+            pending_potion_use_.reset();
+            pending_potion_version_.reset();
+        }
         if (!update.frame)
         {
             continue;
@@ -1061,6 +1128,15 @@ void BattleFacadeAdapter::ApplyUpdates(std::vector<battle::BattleUpdate> updates
         }
         AppendBlockDiff(update.frame->snapshot);
         ConvertSnapshot(update.frame->snapshot);
+    }
+    if (pending_potion_version_)
+    {
+        const auto latest = client_->latestSnapshot();
+        if (latest && latest->stamp.version >= *pending_potion_version_)
+        {
+            pending_potion_use_.reset();
+            pending_potion_version_.reset();
+        }
     }
 }
 
@@ -1078,14 +1154,26 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
     try
     {
         id = client_->submit(snapshot->stamp, std::move(command));
+        if (potion_command && id != battle::CommandId{})
+        {
+            pending_potion_use_ = id;
+        }
         updates = client_->pollUpdates();
     }
     catch (const std::exception&)
     {
+        if (potion_command)
+        {
+            pending_potion_use_.reset();
+            pending_potion_version_.reset();
+            return PlayResult::Fail(PlayCardError::kConditionNotMet, "未能确认用药，请检查战斗状态");
+        }
         return PlayResult::Fail(PlayCardError::kBattleOver, "战斗已经结束");
     }
 
-    PlayResult result = PlayResult::Ok();
+    PlayResult result = potion_command && id == battle::CommandId{} ?
+        PlayResult::Fail(PlayCardError::kConditionNotMet, "药水请求未发送，请检查联机状态") :
+        PlayResult::Ok();
     for (const auto& update : updates)
     {
         for (const auto& command_result : update.results)
@@ -1093,6 +1181,11 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
             if (command_result.key.player != local_player_ || command_result.key.id != id ||
                 command_result.state != battle::CommandState::Rejected)
             {
+                continue;
+            }
+            if (potion_command)
+            {
+                result = PotionFailure(command_result.error);
                 continue;
             }
             switch (command_result.error)
@@ -1108,7 +1201,6 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
                     break;
                 case battle::CommandError::InvalidChoice:
                     result = PlayResult::Fail(PlayCardError::kConditionNotMet,
-                                              potion_command ? "这瓶药水现在无法使用" :
                                               playing ? "出牌条件不满足" : "选择无效，请重新选择");
                     break;
                 case battle::CommandError::WaitingForChoice:
@@ -1124,7 +1216,7 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
         }
     }
 
-    ApplyUpdates(std::move(updates));
+    ApplyUpdates(std::move(updates), potion_command ? std::optional<battle::CommandId>{id} : std::nullopt);
     return result;
 }
 
@@ -1187,13 +1279,52 @@ PlayResult BattleFacadeAdapter::EndTurn()
     return Submit(battle::EndTurnCommand{});
 }
 
-PlayResult BattleFacadeAdapter::UsePotion(int potion_id, int target_enemy_id)
+PlayResult BattleFacadeAdapter::UsePotion(std::size_t slot, int potion_id, std::optional<int> target_id)
 {
-    battle::UsePotionCommand command;
-    command.potion = battle::PotionDefinitionId{static_cast<std::uint32_t>(potion_id)};
-    if (target_enemy_id >= 0)
+    if (pending_potion_use_)
     {
-        command.targets.push_back(EntityId{static_cast<std::uint64_t>(target_enemy_id)});
+        return PlayResult::Fail(PlayCardError::kConditionNotMet, "上一条用药请求尚未确认");
+    }
+    const auto snapshot = client_->latestSnapshot();
+    if (!snapshot)
+    {
+        return PlayResult::Fail(PlayCardError::kBattleOver, "战斗尚未开始");
+    }
+    const auto* player = LocalPlayer(*snapshot);
+    const auto potion = static_cast<battle::PotionDefinitionId>(potion_id);
+    if (player == nullptr || player->player != local_player_ || slot >= player->potions.size() ||
+        slot > std::numeric_limits<std::uint32_t>::max() || player->potions[slot] != potion)
+    {
+        return PlayResult::Fail(PlayCardError::kConditionNotMet, "药水栏已变更，请重新选择");
+    }
+    battle::UsePotionCommand command{potion, {}, static_cast<std::uint32_t>(slot)};
+    if (target_id == 0)
+    {
+        command.targets.push_back(player->combatant.id);
+    }
+    else if (target_id == -1)
+    {
+        const auto ally = std::find_if(snapshot->players.begin(), snapshot->players.end(),
+            [player](const auto& other) {
+                return other.player != player->player && other.combatant.hp > 0;
+            });
+        if (ally == snapshot->players.end())
+        {
+            return PotionFailure(battle::CommandError::InvalidTarget);
+        }
+        command.targets.push_back(ally->combatant.id);
+    }
+    else if (target_id)
+    {
+        const auto enemy = std::find_if(snapshot->enemies.begin(), snapshot->enemies.end(),
+            [target_id](const auto& candidate) {
+                return static_cast<int>(candidate.combatant.id) == *target_id && candidate.combatant.hp > 0;
+            });
+        if (enemy == snapshot->enemies.end())
+        {
+            return PotionFailure(battle::CommandError::InvalidTarget);
+        }
+        command.targets.push_back(enemy->combatant.id);
     }
     return Submit(std::move(command));
 }

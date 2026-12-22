@@ -2,7 +2,9 @@
 #ifndef COCOSTHESPIRE_FRAMEWORK_I_BATTLE_FACADE_H_
 #define COCOSTHESPIRE_FRAMEWORK_I_BATTLE_FACADE_H_
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -62,11 +64,13 @@ public:
     virtual PlayResult ChooseCards(const std::vector<int>& card_instance_ids) = 0;
     virtual PlayResult ChooseTargets(const std::vector<int>& entity_ids) = 0;
 
-    /// 战斗内使用一瓶已持有的药水。potion_id 为内容层 PotionId 数值。
-    virtual PlayResult UsePotion(int potion_id, int target_enemy_id)
+    /// 指定当前栏位及其药水定义，防止快照更新后误用其他药水。
+    /// target_id 为界面实体（0 自身，-1 队友，正数为敌人），空表示无显式目标。
+    virtual PlayResult UsePotion(std::size_t slot, int potion_id, std::optional<int> target_id)
     {
+        (void)slot;
         (void)potion_id;
-        (void)target_enemy_id;
+        (void)target_id;
         return PlayResult::Fail(PlayCardError::kBattleOver, "当前战斗不支持使用药水");
     }
 

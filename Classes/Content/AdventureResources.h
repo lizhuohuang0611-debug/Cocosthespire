@@ -51,6 +51,7 @@ struct SeatAssets {
   std::map<std::pair<int, MapNodeId>, ShopStock> shops;
   std::vector<PotionId> drops;  // 掉落时已锁定品种，不在领取时重抽。
   bool showingDrop = false;
+  bool lizardTailSpent = false;
   std::uint32_t potionRolls = 0;
   int nextBattleEnergy = 0, nextBattleDraw = 0;  // 上一战的斩杀收益，入场只读，终局替换。
   bool AddRelic(battle::RelicDefinitionId id);

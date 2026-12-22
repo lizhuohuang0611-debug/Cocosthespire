@@ -191,7 +191,7 @@ public:
         BuildMap();
         RefreshHeader();
         // 战后回到地图或从旧存档恢复时，按正式事件阶段继续，不能重新投票或结算。
-        if (!ResumeEvent())
+        if (!ResumeEvent() && !ResumeMapPotion() && !ResumeShopPotion())
         {
             SaveStableMap();
         }
@@ -199,6 +199,8 @@ public:
     }
 
 private:
+    enum class PotionOfferSource { Event, Ancient, Shop };
+
     Node* BeginModal(const std::string& title, float height)
     {
         CloseModal();
@@ -368,6 +370,10 @@ private:
 
     void ShowShopModal()
     {
+        if (ResumeShopPotion())
+        {
+            return;
+        }
         auto& session = GameSession::Get();
         RefreshHeader();
         const float height = 560.0f;
@@ -520,7 +526,7 @@ private:
                                if (GameSession::Get().ChooseRelic(static_cast<std::size_t>(i)))
                                {
                                    RefreshHeader();
-                                   ShowShopRelics();
+                                   if (!ResumeShopPotion()) ShowShopRelics();
                                }
                                else
                                {
@@ -545,12 +551,14 @@ private:
             return;
         }
         const int count = static_cast<int>(stock->potions.size());
-        const float height = 250.0f + count * 84.0f;
+        const float height = 310.0f + count * 84.0f;
         BeginModal("商店 · 药水", height);
         const float top = kDesignHeight * 0.5f + height * 0.5f;
+        const auto held_count = session.held_potions().size();
+        const auto capacity = static_cast<std::size_t>(session.potion_capacity());
         auto* held = theme::MakeLabel(
-            "药水栏 " + std::to_string(session.held_potions().size()) + " / " +
-                std::to_string(session.potion_capacity()),
+            "药水栏 " + std::to_string(held_count) + " / " + std::to_string(capacity) +
+                (held_count >= capacity ? " · 需腾出空栏后购买" : ""),
             14.0f, theme::kTextDim);
         held->setPosition(kDesignWidth * 0.5f, top - 66.0f);
         modal_->addChild(held);
@@ -578,28 +586,26 @@ private:
                                    return;
                                }
                                auto& current = GameSession::Get();
-                               const auto held_now = current.held_potions();
-                               if (held_now.size() < static_cast<std::size_t>(current.potion_capacity()))
+                               if (current.held_potions().size() >=
+                                   static_cast<std::size_t>(current.potion_capacity()))
                                {
-                                   if (current.BuyShopPotion(static_cast<std::size_t>(i)))
-                                   {
-                                       RefreshHeader();
-                                       ShowShopPotions();
-                                   }
-                                   else
-                                   {
-                                       Toast::Show(this, "无法购买这瓶药水");
-                                   }
+                                   Toast::Show(this, "药水栏已满，请先使用或丢弃一瓶再购买");
+                               }
+                               else if (current.BuyShopPotion(static_cast<std::size_t>(i)))
+                               {
+                                   RefreshHeader();
+                                   ShowShopPotions();
                                }
                                else
                                {
-                                   ShowShopPotionReplace(i);
+                                   Toast::Show(this, "无法购买这瓶药水");
                                }
                            },
                            false, desc);
             y -= 84.0f;
         }
-        AddModalOption(y - 10.0f, "返回商店", [this]() { ShowShopModal(); }, true);
+        AddModalOption(y, "管理药水栏", [this]() { ShowPotionModal(true); });
+        AddModalOption(y - 64.0f, "返回商店", [this]() { ShowShopModal(); }, true);
     }
 
     void RefreshPotionButton()
@@ -613,7 +619,7 @@ private:
                                 std::to_string(session.potion_capacity()));
     }
 
-    void ShowPotionModal()
+    void ShowPotionModal(bool in_shop = false)
     {
         auto& session = GameSession::Get();
         const auto held = session.held_potions();
@@ -635,70 +641,77 @@ private:
             const auto id = held[static_cast<std::size_t>(i)];
             const auto* info = cts::content::FindPotionInfo(id);
             const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
-            const bool outside = info != nullptr &&
-                (info->outsideBattleHeal > 0 || info->outsideBattleHealPercent > 0);
             std::string desc = info == nullptr ? std::string() : std::string(info->effect);
-            if (!outside)
+            if (info != nullptr && !info->CanUseOutsideBattle())
             {
-                desc += "（仅战斗内可用）";
+                desc += info->CanUseInBattle() ? "（仅战斗内可用）" : "（不能主动使用）";
             }
-            AddModalOption(y, name,
-                           [this, i, outside]() {
-                               if (!outside)
-                               {
-                                   Toast::Show(this, "这瓶药水只能在战斗内使用");
-                                   return;
-                               }
-                               if (GameSession::Get().UsePotionOutsideBattle(
-                                       static_cast<std::size_t>(i)))
-                               {
-                                   Toast::Show(this, "已使用药水");
-                                   RefreshHeader();
-                                   RefreshPotionButton();
-                                   ShowPotionModal();
-                               }
-                               else
-                               {
-                                   Toast::Show(this, "现在无法使用这瓶药水（满血或已阵亡）");
-                               }
-                           },
-                           false, desc);
+            AddModalOption(y, "第 " + std::to_string(i + 1) + " 栏 · " + name,
+                           [this, i, id, in_shop]() {
+                               ShowPotionActions(static_cast<std::size_t>(i), id, in_shop);
+                           }, false, desc);
             y -= 82.0f;
         }
-        AddModalOption(y - 10.0f, "关闭", [this]() { CloseModal(); }, true);
+        AddModalOption(y - 10.0f, in_shop ? "返回药水商品" : "关闭", [this, in_shop]() {
+            if (in_shop) ShowShopPotions();
+            else CloseModal();
+        }, true);
     }
 
-    void ShowShopPotionReplace(int shop_slot)
+    void ShowPotionActions(std::size_t slot, cts::content::PotionId id, bool in_shop,
+                           bool confirming_discard = false)
+    {
+        const auto* info = cts::content::FindPotionInfo(id);
+        const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
+        const bool outside = info != nullptr && info->CanUseOutsideBattle();
+        BeginModal(confirming_discard ? "确认丢弃 · " + name : name, 340.0f);
+        auto* detail = theme::MakeWrappedLabel(
+            confirming_discard ? "丢弃后不可恢复；不会自动购买或领取其他药水。" :
+                (info == nullptr ? std::string() : std::string(info->effect)),
+            14.0f, 500.0f, theme::kTextDim);
+        detail->setPosition(kDesignWidth * 0.5f, 452.0f);
+        modal_->addChild(detail);
+        if (confirming_discard)
+        {
+            AddModalOption(357.0f, "确认丢弃", [this, slot, id, in_shop]() {
+                CommitPotionAction(slot, id, in_shop, true);
+            }, true);
+            AddModalOption(283.0f, "取消", [this, slot, id, in_shop]() {
+                ShowPotionActions(slot, id, in_shop);
+            });
+            return;
+        }
+        if (outside)
+        {
+            AddModalOption(391.0f, "使用药水", [this, slot, id, in_shop]() {
+                CommitPotionAction(slot, id, in_shop, false);
+            }, true);
+        }
+        AddModalOption(327.0f, "丢弃药水", [this, slot, id, in_shop]() {
+            ShowPotionActions(slot, id, in_shop, true);
+        });
+        AddModalOption(263.0f, "返回药水栏", [this, in_shop]() { ShowPotionModal(in_shop); });
+    }
+
+    void CommitPotionAction(std::size_t slot, cts::content::PotionId id, bool in_shop, bool discard)
     {
         auto& session = GameSession::Get();
         const auto held = session.held_potions();
-        const int count = static_cast<int>(held.size());
-        const float height = 190.0f + (count + 1) * 76.0f;
-        BeginModal("药水栏已满 · 选择要替换的药水", height);
-        const float top = kDesignHeight * 0.5f + height * 0.5f;
-        float y = top - 100.0f;
-        for (int i = 0; i < count; ++i)
+        if (slot >= held.size() || held[slot] != id)
         {
-            const auto* potion = cts::content::FindPotionInfo(held[static_cast<std::size_t>(i)]);
-            const std::string name = potion == nullptr ? "未知药水" : std::string(potion->name);
-            AddModalOption(y, "替换 " + name,
-                           [this, shop_slot, i]() {
-                               if (GameSession::Get().BuyShopPotion(
-                                       static_cast<std::size_t>(shop_slot),
-                                       static_cast<std::size_t>(i)))
-                               {
-                                   RefreshHeader();
-                                   ShowShopPotions();
-                               }
-                               else
-                               {
-                                   Toast::Show(this, "无法购买这瓶药水");
-                               }
-                           },
-                           false, potion == nullptr ? std::string() : std::string(potion->effect));
-            y -= 76.0f;
+            ShowPotionModal(in_shop);
+            Toast::Show(this, "药水栏已变更，请重新选择");
+            return;
         }
-        AddModalOption(y, "取消", [this]() { ShowShopPotions(); }, true);
+        const bool changed = discard ? session.DiscardPotion(slot) : session.UsePotionOutsideBattle(slot);
+        if (!changed)
+        {
+            Toast::Show(this, discard ? "当前无法丢弃该药水" : "现在无法使用这瓶药水");
+            return;
+        }
+        RefreshHeader();
+        ShowPotionModal(in_shop);
+        Toast::Show(this, discard ? "已丢弃药水" : "已使用药水");
     }
 
     void ShowShopRemoval(int page = 0)
@@ -811,6 +824,45 @@ private:
             }
         }
         return std::nullopt;
+    }
+
+    bool ResumeMapPotion()
+    {
+        return ResumePotionOffer(PotionOfferSource::Ancient);
+    }
+
+    bool ResumeShopPotion()
+    {
+        return GameSession::Get().current_node_type() == NodeType::kShop &&
+               ResumePotionOffer(PotionOfferSource::Shop);
+    }
+
+    bool ResumePotionOffer(PotionOfferSource source)
+    {
+        auto* run = GameSession::Get().run();
+        const auto* assets = run == nullptr ? nullptr : run->Resources().Assets(battle::PlayerId{1});
+        if (assets == nullptr || !assets->potions.canGainPotion)
+        {
+            return false;
+        }
+        const bool shop = source == PotionOfferSource::Shop;
+        const bool pending = shop ? !assets->drops.empty() :
+            (assets->startingPotion.has_value() || !assets->mapPotions.empty());
+        if (!pending)
+        {
+            return false;
+        }
+        if (const auto potion = run->RevealPotion(battle::PlayerId{1}))
+        {
+            ShowPotionOffer(*potion, source);
+        }
+        else
+        {
+            BeginModal(shop ? "大锅 · 药水暂时无法揭示" : "先古遗物 · 药水暂时无法揭示", 290.0f);
+            AddModalOption(360.0f, "重试", [this, source]() { ResumePotionOffer(source); }, true);
+            AddModalOption(292.0f, "返回菜单", []() { SceneRouter::GoToMainMenu(); });
+        }
+        return true;
     }
 
     bool HasEventPotionReward() const
@@ -1330,7 +1382,7 @@ private:
             auto* run = session.run();
             if (const auto potion = run->RevealPotion(battle::PlayerId{1}))
             {
-                ShowEventPotionOffer(*potion);
+                ShowPotionOffer(*potion, PotionOfferSource::Event);
             }
             else
             {
@@ -1387,7 +1439,7 @@ private:
         }
     }
 
-    void ShowEventPotionOffer(cts::content::PotionId id, bool replacing = false)
+    void ShowPotionOffer(cts::content::PotionId id, PotionOfferSource source, bool replacing = false)
     {
         auto& session = GameSession::Get();
         const auto* info = cts::content::FindPotionInfo(id);
@@ -1395,7 +1447,9 @@ private:
         const auto held = session.held_potions();
         const bool full = held.size() >= static_cast<std::size_t>(session.potion_capacity());
         const float height = replacing ? 200.0f + held.size() * 68.0f : 360.0f;
-        BeginModal(replacing ? "选择要替换的药水" : "领取药水 · " + name, height);
+        const std::string prefix = source == PotionOfferSource::Shop ? "大锅 · " :
+            source == PotionOfferSource::Ancient ? "先古遗物 · " : "领取药水 · ";
+        BeginModal(replacing ? "选择要替换的药水" : prefix + name, height);
         const float top = kDesignHeight * 0.5f + height * 0.5f;
         const std::string text = replacing ? "即将获得：" + name :
             (info == nullptr ? std::string() : std::string(info->effect));
@@ -1409,12 +1463,12 @@ private:
             {
                 const auto* old = cts::content::FindPotionInfo(held[i]);
                 const std::string old_name = old == nullptr ? "未知药水" : std::string(old->name);
-                AddModalOption(y, "替换「" + old_name + "」",
-                               [this, i]() { ResolveEventPotion(true, i); }, false,
-                               old == nullptr ? std::string() : std::string(old->effect));
+                AddModalOption(y, "替换第 " + std::to_string(i + 1) + " 栏 · " + old_name,
+                               [this, i, source]() { ResolvePotionOffer(source, true, i); },
+                               false, old == nullptr ? std::string() : std::string(old->effect));
                 y -= 68.0f;
             }
-            AddModalOption(y, "返回药水奖励", [this, id]() { ShowEventPotionOffer(id); });
+            AddModalOption(y, "返回药水奖励", [this, id, source]() { ShowPotionOffer(id, source); });
             return;
         }
         const std::string capacity = "药水栏 " + std::to_string(held.size()) + " / " +
@@ -1422,29 +1476,41 @@ private:
         auto* slots = theme::MakeLabel(capacity, 14.0f, theme::kTextDim);
         slots->setPosition(kDesignWidth * 0.5f, y);
         modal_->addChild(slots);
-        AddModalOption(y - 62.0f, full ? "药水栏已满 · 选择替换" : "领取药水", [this, full, id]() {
-            if (full)
-            {
-                ShowEventPotionOffer(id, true);
-            }
-            else
-            {
-                ResolveEventPotion(true);
-            }
-        }, true);
-        AddModalOption(y - 128.0f, "跳过这瓶", [this]() { ResolveEventPotion(false); });
+        if (!full || !held.empty())
+        {
+            AddModalOption(y - 62.0f, full ? "药水栏已满 · 选择替换" : "领取药水",
+                           [this, full, id, source]() {
+                               if (full) ShowPotionOffer(id, source, true);
+                               else ResolvePotionOffer(source, true);
+                           }, true);
+        }
+        AddModalOption(y - 128.0f, "跳过这瓶", [this, source]() { ResolvePotionOffer(source, false); });
     }
 
-    void ResolveEventPotion(bool take, std::optional<std::size_t> replacement = std::nullopt)
+    void ResolvePotionOffer(PotionOfferSource source, bool take,
+                            std::optional<std::size_t> replacement = std::nullopt)
     {
         auto* run = GameSession::Get().run();
-        if (run != nullptr && run->ResolvePotion(battle::PlayerId{1}, take, replacement))
-        {
-            ShowEventRewards();
-        }
-        else
+        if (run == nullptr || !run->ResolvePotion(battle::PlayerId{1}, take, replacement))
         {
             Toast::Show(this, "无法处理该药水奖励");
+            return;
+        }
+        if (source == PotionOfferSource::Event)
+        {
+            ShowEventRewards();
+            return;
+        }
+        if (source == PotionOfferSource::Shop)
+        {
+            ShowShopModal();
+            return;
+        }
+        RefreshHeader();
+        if (!ResumeMapPotion())
+        {
+            CloseModal();
+            SaveStableMap();
         }
     }
 

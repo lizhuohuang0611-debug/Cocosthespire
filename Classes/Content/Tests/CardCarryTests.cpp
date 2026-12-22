@@ -88,15 +88,26 @@ void CheckCarry(bool up, bool roninLast) {
   AncientResult b{ancient::C01, std::vector<DeckEntry>(16, {momentum, up}), 75, 75};
   AdventureRun run({{warrior, kIroncladCharacter, a}, {ronin, kRoninCharacter, b}}, route, RouteSeed());
   Check(run.Enter(0).has_value(), "首战房间不可达");
-  // 双人蝙蝠各 20 生命。第一张狂宴不致死；两人各斩杀一只后取消，再重打。
+  // 双人蝙蝠按站位抽生命；逐段削血后各斩杀一只，再取消重打。
   for (const auto id : {BattleId{1}, BattleId{2}}) {
     Fight fight(run, id);
+    const int hp = fight.state.enemies[1].combatant.hp;
+    const int hit = up ? 12 : 10;
     fight.Hit(0, 1);
-    Check(fight.state.enemies[1].combatant.hp == (up ? 8 : 10), "狂宴伤害错误");
-    fight.Hit(0, 1);
+    Check(fight.state.enemies[1].combatant.hp == hp - hit, "狂宴伤害错误");
+    int attacks = 1;
+    while (fight.state.enemies[1].combatant.hp > 0 && attacks < 3) {
+      fight.Hit(0, 1);
+      ++attacks;
+    }
+    if (fight.state.enemies[2].combatant.hp > (up ? 25 : 20)) {
+      if (attacks == 3) fight.NextRound();
+      fight.Hit(0, 2);
+      if (!up && attacks != 3) ++attacks;
+    }
     fight.Hit(1, 2);
     Check(!fight.state.enemies[1].combatant.hp && !fight.state.enemies[2].combatant.hp &&
-          fight.state.players[0].piles.exhaust == 2 && fight.state.players[1].piles.exhaust == 1 &&
+          fight.state.players[0].piles.exhaust >= 2 && fight.state.players[1].piles.exhaust == 1 &&
           !run.Finish(), "未按实际斩杀消耗，或战斗中提前结算");
     if (id == BattleId{1}) {
       Check(run.Cancel(id) && !run.Finish() && run.Resources().Players()[0].maxHp == 80 &&
@@ -104,8 +115,19 @@ void CheckCarry(bool up, bool roninLast) {
       continue;
     }
     fight.NextRound();
-    if (roninLast) fight.Hit(1, 0);
-    else { fight.Hit(0, 0); fight.Hit(0, 0); }
+    if (roninLast) {
+      if (fight.state.enemies[0].combatant.hp > (up ? 25 : 20) && fight.state.enemies[0].combatant.block == 0)
+        fight.Hit(0, 0);
+      if (fight.state.enemies[0].combatant.hp + fight.state.enemies[0].combatant.block > (up ? 25 : 20))
+        fight.Hit(0, 0);
+      fight.Hit(1, 0);
+    } else {
+      for (int i = 0; i < 3 && !fight.state.outcome; ++i) fight.Hit(0, 0);
+      if (!fight.state.outcome) {
+        fight.NextRound();
+        for (int i = 0; i < 3 && !fight.state.outcome; ++i) fight.Hit(0, 0);
+      }
+    }
     fight.Finish();
   }
   const int growth = up ? 4 : 3;
@@ -116,7 +138,7 @@ void CheckCarry(bool up, bool roninLast) {
         run.Resources().Players()[0].deck.size() == 17 && run.Snapshot().players[0].combatant.maxHp == 80,
         "狂宴次数、选牌后上限、席位或终局快照错误");
   const auto data = EncodeAdventure(run.Checkpoint().value());
-  const auto version = data.size() - 5 * sizeof(std::uint32_t);  // 版本及两席的能量、抽牌。
+  const auto version = data.size() - 6 * sizeof(std::uint32_t) - 2;  // 版本及两席的能量、抽牌。
   const auto legacy = DecodeAdventure(data.substr(0, version));
   auto unknown = data;
   unknown[version] = 2;

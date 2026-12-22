@@ -1029,6 +1029,8 @@ struct SaveLoadAccess
             w.I32(seat.second.nextBattleEnergy);
             w.I32(seat.second.nextBattleDraw);
         }
+        w.U32(0x504F5431u);  // 可选药水扩展 POT1；旧档缺段时蜥蜴尾巴未消费。
+        for (const auto& seat : checkpoint.resources.assets_) w.Bool(seat.second.lizardTailSpent);
         return w.data;
     }
     static std::optional<AdventureCheckpoint> DecodeCheckpoint(const std::string& data)
@@ -1062,10 +1064,11 @@ struct SaveLoadAccess
                     assets.nextBattleDraw > 2 * assets.nextBattleEnergy) return std::nullopt;
             }
         }
-        if (!r.Done())
-        {
-            return std::nullopt;
+        if (!r.Done()) {
+            if (r.U32() != 0x504F5431u) return std::nullopt;
+            for (auto& seat : resources.assets_) seat.second.lizardTailSpent = r.Bool();
         }
+        if (!r.Done()) return std::nullopt;
         return AdventureCheckpoint{seed, std::move(resources), std::move(rooms), balance,
                                    std::move(usedBattles), battleCleared, won, retrySeed};
     }

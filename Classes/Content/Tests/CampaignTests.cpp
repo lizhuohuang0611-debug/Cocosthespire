@@ -87,13 +87,7 @@ void CheckTransactions() {
   Check(!run.Stock(a) && run.Enter(0), "未到商店不应有库存");
   const auto stock = run.Stock(a).value();
   const auto original = run.Resources().Players()[0];
-  const auto potion_slot = std::find_if(stock.potions.begin(), stock.potions.end(),
-      [](const auto& slot) {
-        const auto* info = FindPotionInfo(slot.potion);
-        return info && (info->outsideBattleHeal > 0 || info->outsideBattleHealPercent > 0);
-      });
-  Check(potion_slot != stock.potions.end(), "商店应提供至少一瓶局外可用药水");
-  const auto potion_index = static_cast<std::size_t>(potion_slot - stock.potions.begin());
+  constexpr std::size_t potion_index = 0;
   Check(stock.cards.size() == 6 && stock.potions.size() == 3 && !run.BuyCard(a, 2, 0, 0) &&
         !run.BuyPotion(a, 1, 0, 0, 0) && !run.BuyCard(a, 1, 0, 6) &&
         run.Resources().Players()[0].gold == original.gold, "非法商店操作扣款");
@@ -111,17 +105,74 @@ void CheckTransactions() {
         run.Resources().Players()[1].gold == 249 && run.Resources().Players()[0].deck.size() == 11,
         "售罄、价格或个人库存错误");
   AdventureRun restored(run.Checkpoint().value());
-  const auto* used_info = FindPotionInfo(stock.potions[potion_index].potion);
-  const int heal = used_info->outsideBattleHeal > 0
-                       ? used_info->outsideBattleHeal
-                       : static_cast<int>(static_cast<long long>(original.maxHp) *
-                                          used_info->outsideBattleHealPercent / 100);
-  Check(!restored.BuyCard(a, 1, 0, index) && !restored.UsePotionOutsideBattle(b, 0) &&
-        restored.UsePotionOutsideBattle(a, 0) && !restored.UsePotionOutsideBattle(a, 0) &&
-        restored.Resources().Players()[0].hp ==
-            std::min(original.maxHp, original.hp + heal),
-        "房间检查点重复发货或药水重复核销");
+  Check(!restored.BuyCard(a, 1, 0, index) && !restored.BuyPotion(a, 1, 0, potion_index) &&
+        restored.Resources().Assets(a)->potions.held() == std::vector<PotionId>{stock.potions[potion_index].potion} &&
+        restored.Resources().Assets(b)->potions.held().empty(), "房间检查点重复发货或未保留药水库存");
   Check(restored.Enter(1) && !restored.Stock(a) && !restored.BuyPotion(a, 1, 0, 1), "离店仍可购买");
+}
+
+void CheckFullPotionPurchase() {
+  auto seat = Fixture(a, 510);
+  seat.ancient->potionRequest = Rarity::Common;
+  AdventureRun run({seat}, Map(1, {RoomType::Shop}), 97);
+  Check(run.OfferPotion(a, PotionId::BloodPotion) && run.ResolvePotion(a, true) && run.Enter(0) &&
+        run.BuyPotion(a, 1, 0, 0) && run.BuyPotion(a, 1, 0, 1), "未能填满交易测试的药水栏");
+  const auto original = run.Resources().Assets(a)->potions.held();
+  const auto gold = run.Resources().Players()[0].gold;
+  const auto price = run.Stock(a)->potions[2].price;
+  Check(original.size() == 3 && gold >= price && !run.BuyPotion(a, 1, 0, 2) &&
+        !run.BuyPotion(a, 1, 0, 2, 0) && !run.Stock(a)->potions[2].sold &&
+        run.Resources().Assets(a)->potions.held() == original && run.Resources().Players()[0].gold == gold,
+        "满药水栏不得扣款、覆盖或标售罄");
+  Check(run.UsePotionOutsideBattle(a, 0) && run.Resources().Players()[0].hp == 600 &&
+        run.BuyPotion(a, 1, 0, 2) && run.Stock(a)->potions[2].sold &&
+        run.Resources().Players()[0].gold == gold - price, "腾位后未能成功购买");
+}
+
+void CheckChaosRefillCheckpoint() {
+  auto seat = Fixture(a);
+  seat.ancient->potionRequest = Rarity::Rare;
+  AdventureRun run({seat, Fixture(b)}, Map(1, {RoomType::Shop}), 20);
+  Check(run.OfferPotion(a, PotionId::ChaosPotion) && run.ResolvePotion(a, true),
+        "混沌药水初始发放失败");
+  AdventureRun before(run.Checkpoint().value());
+  Check(!run.UsePotionOutsideBattle(b, 0) && run.UsePotionOutsideBattle(a, 0) && before.UsePotionOutsideBattle(a, 0),
+        "混沌药水应在非战斗场景且独立于队友使用");
+  const auto& bag = run.Resources().Assets(a)->potions;
+  Check(bag.full() && bag.held() == before.Resources().Assets(a)->potions.held() &&
+        run.Resources().Assets(b)->potions.held().empty() && run.Resources().Assets(a)->potionRolls == 1,
+        "混沌补给未按个人随机流稳定入账");
+  AdventureRun after(run.Checkpoint().value());
+  Check(after.Resources().Assets(a)->potions.held() == bag.held() && after.Resources().Assets(a)->potionRolls == 1,
+        "混沌补给结果或随机位置未随存档保存");
+}
+
+void CheckCauldron() {
+  for (unsigned seed = 0; seed < 60; ++seed) {
+    auto seat = Fixture(a, 510);
+    seat.ancient->potionRequest = Rarity::Common;
+    seat.ancient->goldBonus = 500;
+    AdventureRun run({seat}, Map(1, {RoomType::Shop}), seed);
+    Check(run.OfferPotion(a, PotionId::BloodPotion) && run.ResolvePotion(a, true) && run.Enter(0),
+          "大锅测试商店打不开");
+    const auto offer = run.OpenRelics(a);
+    if (!offer || offer->slots.at(2).id != ShopRelic(1)) continue;
+    Check(run.BuyPotion(a, 1, 0, 0) && run.BuyPotion(a, 1, 0, 1) &&
+          run.ChooseRelic(a, 1, 0, 2) && !run.ChooseRelic(a, 1, 0, 2), "大锅满栏仍应可购且只发放一次");
+    const auto rewards = run.Resources().Assets(a)->drops;
+    Check(rewards.size() == 5 && run.Resources().Assets(a)->potions.full(), "大锅没有锁定五瓶待领药水");
+    AdventureRun restored(run.Checkpoint().value());
+    for (std::size_t i = 0; i < rewards.size(); ++i) {
+      Check(restored.RevealPotion(a) == rewards[i] && !restored.ResolvePotion(a, true),
+            "满栏大锅奖励必须等待替换或放弃");
+      Check(i == 0 ? restored.ResolvePotion(a, true, 0) : restored.ResolvePotion(a, false),
+            "大锅逐瓶替换或放弃失败");
+    }
+    Check(!restored.RevealPotion(a) && restored.Resources().Assets(a)->potions.held()[0] == rewards[0],
+          "大锅领奖不应补发或覆盖未选栏位");
+    return;
+  }
+  throw std::runtime_error("缺少大锅货架样本");
 }
 
 void CheckBossGate() {
@@ -317,6 +368,9 @@ void CheckDragonDefeat() {
 int main() {
   try {
     CheckTransactions();
+    CheckFullPotionPurchase();
+    CheckChaosRefillCheckpoint();
+    CheckCauldron();
     CheckBossGate();
     CheckEventRetry();
     CheckMirrorAndPrices();

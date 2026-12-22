@@ -54,8 +54,8 @@ std::uint64_t EventSeed(const StageMap& map) {
   throw std::runtime_error("找不到正文测试种子");
 }
 
-BattleSnapshot Play(AdventureRun& run, bool attack = true) {
-  std::map<PlayerId, ClientSequence> seq;
+BattleSnapshot Play(AdventureRun& run, bool attack = true, ClientSequence firstSeatSequence = 0) {
+  std::map<PlayerId, ClientSequence> seq{{a, firstSeatSequence}};
   for (int step = 0; step < 300; ++step) {
     const auto s = run.Snapshot();
     if (s.outcome) return s;
@@ -164,7 +164,9 @@ void StartEventWithRetry(AdventureRun& run, BattleId canceled, BattleId retry, s
           s.enemies.size() == expected->size(), "事件首帧未记录实际有序阵容");
     for (std::size_t i = 0; i < expected->size(); ++i) {
       const auto* enemy = BattleContent().findEnemy(expected->at(i));
-      Check(enemy && s.enemies[i].combatant.hp == enemy->maxHp, "事件开场配置与首帧敌人不符");
+      const auto& unit = s.enemies[i].combatant;
+      Check(enemy && unit.hp == unit.maxHp && (enemy->monster == MonsterMechanic::BatSwarm
+            ? unit.maxHp >= 13 && unit.maxHp <= 15 : unit.maxHp == enemy->maxHp), "事件开场配置与首帧敌人不符");
     }
     const auto& seat = setup->players.front();
     Check(seat.player == a && seat.character == kIroncladCharacter && seat.hp == before.hp &&
@@ -247,7 +249,7 @@ void CheckShopPurchases() {
   start.gainedRelic = start.shownRelic = RareRelic(19);
   const auto path = Route(1, {RoomType::Shop, RoomType::Shop});
   std::set<RelicDefinitionId> tested;
-  for (unsigned seed = 0; seed < 64 && tested.size() < 3; ++seed) {
+  for (unsigned seed = 0; seed < 64 && tested.size() < 4; ++seed) {
     AdventureRun run({{a, kIroncladCharacter, start}}, path, seed);
     Check(run.Enter(0) && run.Resources().Players()[0].gold == 399, "开局拾取未生效");
     const auto shelf = run.OpenRelics(a).value();
@@ -267,13 +269,15 @@ void CheckShopPurchases() {
             "镜子不应强制升级或替换原牌");
     } else if (item.id == ShopRelic(7)) {
       Check(p.hp == 87 && p.maxHp == 87, "华夫饼未先提高上限再回满");
+    } else if (item.id == ShopRelic(1)) {
+      Check(run.Resources().Assets(a)->drops.size() == 5, "大锅应锁定五瓶药水，且尚未直接覆盖库存");
     } else {
       Check(item.id == ShopRelic(9) && run.RemovalPrice(a) == 38 && run.ChooseRelic(a, 1, 0, 0) &&
             p.gold == 399 - item.price - (shelf.slots[0].price + 1) / 2, "商会会员卡应立即对本店剩余商品生效");
     }
     Check(run.Enter(1) && run.OpenRelics(a)->slots[2].id != item.id, "下家商店重复专属货架");
   }
-  Check(tested.size() == 3, "未覆盖所有已接入商店专属遗物");
+  Check(tested.size() == 4, "未覆盖所有已接入商店专属遗物");
 }
 
 void CheckEliteRelic() {
@@ -539,6 +543,32 @@ void CheckPotionSupply() {
         run.ResolvePotion(a, false) && !run.OfferPotion(a, PotionId::BloodPotion), "跨图库存与新补给未分开");
 }
 
+void CheckPotionPermanentSettlement() {
+  AncientResult start{ancient::C01, std::vector<DeckEntry>(10, {CardId(CardPool::Ironclad, 113), true}), 60, 80};
+  start.potionRequest = Rarity::Rare;
+  AdventureRun run({{a, kIroncladCharacter, start}}, Route(1, {RoomType::Monster}), 7);
+  const auto juice = static_cast<PotionDefinitionId>(PotionId::FruitJuice);
+  Check(run.OfferPotion(a, PotionId::FruitJuice) && run.ResolvePotion(a, true) && run.Enter(0) &&
+        run.StartBattle(first, 13).update.frame, "可玩果汁应可进入正式库存和战斗");
+  const auto drink = [&](BattleId id) {
+    const CommandEnvelope command{run.Snapshot().stamp, a, CommandId{1}, 1, UsePotionCommand{juice, {}, 0}};
+    const auto update = run.Submit(a, command);
+    const auto rerun = run.Submit(a, command);
+    Check(update.frame && update.frame->snapshot.stamp.battle == id &&
+          update.results.front().state == CommandState::Resolved && !rerun.frame &&
+          rerun.results.front().state == CommandState::Resolved && run.Snapshot().players[0].potions.empty() &&
+          run.Snapshot().players[0].combatant.maxHp == 85 && run.Resources().Players()[0].maxHp == 80 &&
+          run.Resources().Assets(a)->potions.held().size() == 1,
+          "果汁要在战斗中加上限并消费权威槽位，重传不重复，局外尚未写回");
+  };
+  drink(first);
+  Check(run.Cancel(first) && run.StartBattle(next, 13).update.frame, "取消后用新场次重试");
+  drink(next);
+  Check(Play(run, true, 1).outcome == BattleOutcome::Victory && run.Finish() && !run.Finish() &&
+        run.Resources().Players()[0].maxHp == 85 && run.Resources().Assets(a)->potions.held().empty(),
+        "实际终局应只提交一次果汁成长和消费");
+}
+
 void CheckSameOpeningHand(const BattleSnapshot& previous, const BattleSnapshot& retried) {
   const auto& before = previous.players[0].hand;
   const auto& after = retried.players[0].hand;
@@ -655,6 +685,7 @@ int main() {
     CheckCardAcquisition();
     CheckMerchant();
     CheckPotionSupply();
+    CheckPotionPermanentSettlement();
     CheckMonsterTestMode();
     CheckBossTestMode();
     CheckLoss();

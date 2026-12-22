@@ -564,6 +564,9 @@ protocol::PlayerView ToProtocol(const cts::battle::PlayerView& value)
         result.hand.push_back(ToProtocol(card));
     }
     result.piles = ToProtocol(value.piles);
+    result.potions = ConvertList<cts::battle::PotionDefinitionId, protocol::PotionDefinitionId>(
+        value.potions, [](cts::battle::PotionDefinitionId id) { return ToProtocol(id); });
+    result.potionCapacity = value.potionCapacity;
     return result;
 }
 
@@ -580,6 +583,9 @@ cts::battle::PlayerView ToBattle(const protocol::PlayerView& value)
         result.hand.push_back(ToBattle(card));
     }
     result.piles = ToBattle(value.piles);
+    result.potions = ConvertList<protocol::PotionDefinitionId, cts::battle::PotionDefinitionId>(
+        value.potions, [](protocol::PotionDefinitionId id) { return ToBattle(id); });
+    result.potionCapacity = value.potionCapacity;
     return result;
 }
 
@@ -722,6 +728,7 @@ protocol::UsePotionCommand ToProtocol(const cts::battle::UsePotionCommand& value
     result.potion = ToProtocol(value.potion);
     result.targets = ConvertList<cts::battle::EntityId, protocol::EntityId>(
         value.targets, [](cts::battle::EntityId id) { return ToProtocol(id); });
+    result.slot = value.slot;
     return result;
 }
 
@@ -731,6 +738,7 @@ cts::battle::UsePotionCommand ToBattle(const protocol::UsePotionCommand& value)
     result.potion = ToBattle(value.potion);
     result.targets = ConvertList<protocol::EntityId, cts::battle::EntityId>(
         value.targets, [](protocol::EntityId id) { return ToBattle(id); });
+    result.slot = value.slot;
     return result;
 }
 

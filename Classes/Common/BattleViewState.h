@@ -88,6 +88,9 @@ struct BattleViewState
     bool battle_over = false;
     bool victory = false;
     PendingChoiceView pending_choice;
+    // 来自权威快照的本席药水栏；未获房主回执前不在客户端扣除。
+    std::vector<int> potion_ids;
+    int potion_capacity = 0;
 };
 
 enum class BattleEventType
@@ -103,7 +106,8 @@ enum class BattleEventType
     kDeath,
     kTurnStart,
     kTurnEnd,
-    kLog
+    kLog,
+    kPotionRejected
 };
 
 struct BattleEvent

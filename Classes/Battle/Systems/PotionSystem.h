@@ -17,6 +17,8 @@
 namespace cts::battle {
 
 class ActionExecutor;
+struct BattleState;
+struct PlayerState;
 
 /***************************************************************************
   类型名称：PotionSystem
@@ -35,7 +37,10 @@ class PotionSystem {
   static PlayCardResult TryUse(ActionExecutor& executor, PlayerId player,
                                const PotionDefinition& definition,
                                const std::vector<EntityId>& targets,
-                               const ContentRegistry* registry);
+                               const ContentRegistry* registry,
+                               std::optional<std::uint32_t> slot = std::nullopt);
+  static bool TryRevive(BattleState& state, PlayerState& player);
+  static bool Generate(BattleState& state, PlayerState& player, bool wine);
 
   /***************************************************************************
     函数名称：Finish

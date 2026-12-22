@@ -140,13 +140,14 @@ struct Fight {
   BattleSnapshot state{};
   ClientSequence next[2]{1, 1};
   std::string label;
+  std::vector<BattleEvent> events;
 
-  Fight(EncounterGroup key, std::vector<PlayerSetup> seats = {Tester(a)}) {
+  Fight(EncounterGroup key, std::vector<PlayerSetup> seats = {Tester(a)}, std::uint64_t seed = 13) {
     const auto* group = FindMonsterEncounter(key);
     const auto ids = ResolveEncounter(key, seats.size());
     Check(group && ids && ids->size() == group->lineup.size(), "阵容解析失败");
     label = std::string(group->tag) + (seats.size() == 1 ? " 单人：" : " 双人：");
-    auto start = core.start({BattleId{1}, 13, seats, *ids});
+    auto start = core.start({BattleId{1}, seed, seats, *ids});
     Check(!start.error && !start.update.stopped && start.update.frame, label + "开战失败");
     state = std::move(start.update.frame->snapshot);
     Check(state.stamp.round == 1 && state.phase == BattlePhase::PlayerAction &&
@@ -171,7 +172,27 @@ struct Fight {
     Check(!update.stopped && update.frame && update.results.size() == 1 &&
           update.results.front().state == CommandState::Resolved,
           label + "第 " + std::to_string(state.stamp.round) + " 轮命令未结算");
+    events = std::move(update.frame->events);
     state = std::move(update.frame->snapshot);
+  }
+
+  std::vector<int> AttackLosses(EntityId target) const {
+    std::vector<int> losses;
+    for (const auto& event : events) {
+      const auto* damage = std::get_if<DamageAppliedEvent>(&event.data);
+      if (damage && damage->target == target && damage->kind == DamageKind::Attack) losses.push_back(damage->hpLost);
+    }
+    return losses;
+  }
+
+  void PlayCard(std::size_t seat, CardDefinitionId definition, std::optional<std::size_t> enemy = {}) {
+    const auto& hand = state.players.at(seat).hand;
+    const auto found = std::find_if(hand.begin(), hand.end(), [=](const auto& card) {
+      return card.definition == definition;
+    });
+    Check(found != hand.end(), label + "缺少实际出牌测试实例");
+    Submit(seat, PlayCardCommand{found->id, enemy ? std::vector<EntityId>{Enemy(*enemy).combatant.id} :
+                                                   std::vector<EntityId>{}});
   }
 
   void Play(std::size_t seat, std::size_t enemy) {
@@ -215,7 +236,8 @@ void ExerciseAllGroups() {
             const auto& def = duo ? m.duo : m.solo;
             const auto& actor = opening[i].combatant;
             Check(ids[i] == def.id && MonsterForDefinition(ids[i]) == &m &&
-                  actor.maxHp == def.maxHp && actor.hp == def.maxHp && entities.insert(actor.id).second,
+                  (m.ability == MonsterAbility::BatSwarm || actor.maxHp == def.maxHp) &&
+                  actor.hp == actor.maxHp && entities.insert(actor.id).second,
                   f.label + "定义、站位、实体或开战生命错误");
             used.insert(m.code);
           }
@@ -337,27 +359,233 @@ void CheckLiveReactions() {
   fury.Next();
   Check(fury.Player().hp == before - 30 && !Stacks(fury.Enemy().combatant, kTemporaryStrengthStatus),
         "S09 反击应按临时力量结算，再清除");
+}
 
-  Fight champion({Elite, 3, 1}, {Tester(a, {{kHammer, true}})});
-  play(champion, 0, kHammer, true);
-  champion.Move(0, 3214, {champion.Player().id});
-  champion.Next();
-  Check(Stacks(champion.Enemy().combatant, kStrengthStatus) == 2, "E07 狂怒连击实际结束后加力");
-  champion.Move(0, 3212, {champion.Player().id});
+void CheckChampion() {
+  constexpr auto quick = CardId(CardPool::Colorless, 27);
+  Fight champion({Elite, 3, 1}, {Tester(a, {{kHammer, true}, {quick}})});
+  const auto target = champion.Player().id;
+  const auto boss = champion.Enemy().combatant.id;
+  for (int step = 1; step <= 3; ++step) {
+    champion.Move(0, 3210 + step, {target});
+    const auto floor = 120 - 30 * step;
+    champion.PlayCard(0, kHammer, 0);
+    Check(champion.AttackLosses(boss) == std::vector{30} && champion.Enemy().combatant.hp == floor &&
+          Stacks(champion.Enemy().combatant, kStrengthStatus) == 2 * step,
+          "E07 伤害事件不应计入过量伤害，抵达血线的同一段应立即加力");
+    champion.Move(0, 3214, {target});
+    champion.PlayCard(0, quick, 0);
+    Check(champion.AttackLosses(boss) == std::vector{0} && champion.Enemy().combatant.hp == floor &&
+          !champion.state.outcome, "E07 狂怒执行前的后续攻击不能穿过锁血");
+    champion.Next();
+    Check(champion.AttackLosses(target) == std::vector(3, 6 + 2 * step) &&
+          Stacks(champion.Enemy().combatant, kStrengthStatus) == 2 * step,
+          "E07 A4 应只攻击三段，不额外加力，并在执行后解锁");
+  }
+  champion.Move(0, 3211, {target});
+  champion.PlayCard(0, kHammer, 0);
+  Check(champion.state.outcome == BattleOutcome::Victory, "E07 最后一条血线解锁后应可击杀");
 
-  Fight priest({Elite, 3, 3}, {Tester(a, {{kAttack}, {kSkill}})});
-  play(priest, 0, kAttack, true);
-  priest.Move(0, 3234, {priest.Player().id});
+  constexpr auto multi = CardId(CardPool::Ironclad, 113);
+  Fight duo({Elite, 3, 1}, {Tester(a, {{kHammer, true}}), Tester(b, {{multi, true}, {quick}})});
+  duo.PlayCard(0, kHammer, 0);
+  Check(duo.Enemy().combatant.maxHp == 216 && duo.Enemy().combatant.hp == 174 &&
+        !Stacks(duo.Enemy().combatant, kStrengthStatus), "E07 双人用实际最大生命计算血线");
+  duo.PlayCard(1, quick, 0);
+  duo.PlayCard(1, multi, 0);
+  Check(duo.AttackLosses(duo.Enemy().combatant.id) == std::vector({5, 0}) &&
+        duo.Enemy().combatant.hp == 162 && Stacks(duo.Enemy().combatant, kStrengthStatus) == 2,
+        "E07 双人共用血线状态，触发段仅计 5 实损，同一张牌的下一段也不能穿过");
+
+  constexpr auto dismantle = CardId(CardPool::Ironclad, 204);
+  Fight exact({Elite, 3, 1}, {Tester(a, {{kBlood, true}, {dismantle, true}})});
+  exact.PlayCard(0, kBlood, 0);
+  Check(exact.Enemy().combatant.hp == 100 && !Stacks(exact.Enemy().combatant, kStrengthStatus),
+        "E07 未到血线不得加力或替换");
+  exact.PlayCard(0, dismantle, 0);
+  exact.Move(0, 3214, {exact.Player().id});
+  Check(exact.AttackLosses(exact.Enemy().combatant.id) == std::vector{10} &&
+        exact.Enemy().combatant.hp == 90 && Stacks(exact.Enemy().combatant, kStrengthStatus) == 2,
+        "E07 恰好打到血线也必须触发锁血");
+}
+
+void CheckDiscipline() {
+  constexpr auto chain = CardId(CardPool::Ironclad, 314);
+  constexpr auto multi = CardId(CardPool::Ironclad, 113);
+  Fight priest({Elite, 3, 3}, {Tester(a, {{chain}, {multi}, {kAttack}, {kSkill}, {kSkill}})});
+  const auto target = priest.Player().id;
+  priest.PlayCard(0, chain);
+  Check(!Stacks(priest.Enemy().combatant, kStrengthStatus), "E09 禁武期间非攻击牌不违规");
+  priest.PlayCard(0, multi, 0);
+  Check(Stacks(priest.Enemy().combatant, kStrengthStatus) == 4, "E09 重放多段攻击应计两次执行，不按攻击段计");
+  priest.PlayCard(0, kAttack, 0);
+  priest.Move(0, 3231, {target});
+  Check(Stacks(priest.Enemy().combatant, kStrengthStatus) == 6, "E09 第三次违规应继续叠力，不换意图");
   priest.Next();
-  play(priest, 0, kSkill);
-  priest.Move(0, 3235, {priest.Player().id});
-  const int beforeJudgment = priest.Player().hp;
+  Check(priest.AttackLosses(target) == std::vector{16} && Stacks(priest.Player(), kVulnerableStatus) == 3,
+        "E09 禁武应按新力量攻击且仍施加三层易伤");
+  priest.PlayCard(0, kSkill);
+  priest.PlayCard(0, kSkill);
+  priest.Move(0, 3232, {target});
+  Check(Stacks(priest.Enemy().combatant, kStrengthStatus) == 10, "E09 禁术每张技能叠力且继承上轮累计");
   priest.Next();
-  Check(priest.Player().hp == beforeJudgment - 19, "E09 禁术违规后应执行12×2，而非原招");
+  Check(priest.AttackLosses(target) == std::vector({17, 27}) && Stacks(priest.Player(), kFrailStatus) == 1,
+        "E09 禁术应保持双段攻击及脆弱");
+  priest.PlayCard(0, kSkill);
+  priest.PlayCard(0, kAttack, 0);
+  priest.Move(0, 3233, {target});
+  Check(Stacks(priest.Enemy().combatant, kStrengthStatus) == 10, "E09 A3 不限牌型");
+  priest.Next();
+  priest.Move(0, 3234);
+  priest.Next();
+  Check(priest.AttackLosses(target).empty() && priest.Enemy().combatant.block == 15 &&
+        Stacks(priest.Enemy().combatant, kStrengthStatus) == 14, "E09 A4 应只加格挡和永久力量");
+  priest.Move(0, 3231, {target});
+
+  constexpr auto autoplay = CardId(CardPool::Ironclad, 233);
+  Fight shared({Elite, 3, 3}, {Tester(a, {{autoplay}, {kAttack}}), Tester(b, {{kAttack}})});
+  shared.PlayCard(0, autoplay);
+  shared.PlayCard(1, kAttack, 0);
+  Check(Stacks(shared.Enemy().combatant, kStrengthStatus) == 2, "E09 第一席能力牌不应违规");
+  shared.Next();
+  Check(Stacks(shared.Enemy().combatant, kStrengthStatus) == 4 &&
+        shared.AttackLosses(shared.Player().id) == std::vector{14},
+        "E09 自动打出与另一席手动打出应各增加 2 力量");
+}
+
+void CheckChangedCycles() {
+  Fight crab({Weak, 2, 1});
+  for (const auto& hits : std::vector<std::vector<int>>{{12}, {16}, {5, 5, 5}, {14}}) {
+    crab.Next();
+    Check(crab.AttackLosses(crab.Player().id) == hits, "W05 连钳应先打 5×3，再永久加力");
+  }
+  Check(Stacks(crab.Enemy().combatant, kStrengthStatus) == 2, "W05 连钳应提高 2 力量");
+
+  Fight hearing({Elite, 1, 1}, {Tester(a, {{kAttack}, {kSkill}, {kSkill}})});
+  const auto listenerTarget = hearing.Player().id;
+  hearing.Next();
+  hearing.PlayCard(0, kSkill);
+  hearing.PlayCard(0, kAttack, 0);
+  hearing.Move(0, 1212);
+  hearing.PlayCard(0, kSkill);
+  hearing.Move(0, 1214, {listenerTarget});
+  hearing.Next();
+  Check(hearing.AttackLosses(listenerTarget) == std::vector{14} && !hearing.Enemy().combatant.block &&
+        !Stacks(hearing.Enemy().combatant, kStrengthStatus), "E01 循声打 24（扣 10 盾），不执行被替换的蓄势");
+  hearing.Move(0, 1213, {listenerTarget});
+  hearing.Next();
+  Check(hearing.AttackLosses(listenerTarget) == std::vector{14}, "E01 常规猛撞基础伤害应为 14");
+
+  constexpr auto multi = CardId(CardPool::Ironclad, 113);
+  Fight crystal({Elite, 1, 3}, {Tester(a, {{kAttack, true}, {multi}, {kHammer}})});
+  crystal.PlayCard(0, multi, 0);
+  crystal.PlayCard(0, kAttack, 0);
+  crystal.Next();
+  crystal.PlayCard(0, kHammer, 0);
+  crystal.Next();
+  Check(crystal.AttackLosses(crystal.Player().id) == std::vector{17},
+        "E03 反冲只读蓄能窗口最高的单段实损 9，不受本轮攻击影响");
+
+  constexpr auto anger = CardId(CardPool::Ironclad, 101);
+  Fight stone({Weak, 2, 3}, {Tester(a, {{anger, true}})});
+  stone.Play(0, 0);
+  stone.Move(0, 2030);
+  Check(stone.Enemy().combatant.hp == 50 && stone.Enemy().combatant.block == 0, "W07 恰好破盾不唤醒");
+  Fight woken({Weak, 2, 3}, {Tester(a, {{kAttack, true}})});
+  woken.Play(0, 0);
+  Check(woken.Enemy().combatant.hp == 49 && !Stacks(woken.Enemy().combatant, kDormantStatus) &&
+        !Stacks(woken.Enemy().combatant, kMetallicizeStatus), "W07 穿盾 1 点立即清沉睡和金属化");
+  woken.Move(0, 2031);
+  woken.Next();
+  woken.Move(0, 2032, {woken.Player().id});
+  woken.Next();
+  woken.Move(0, 2033, {woken.Player().id});
+
+  Fight mirrors({Strong, 2, 3});
+  mirrors.Next();
+  mirrors.Next();
+  mirrors.Move(0, 2133, {mirrors.Player().id});
+  Check(mirrors.Enemy(1).intent->moveId != 2143, "S07 倒影不能抄本轮的重斩预告");
+  mirrors.Next();
+  mirrors.Move(1, 2143, {mirrors.Player().id});
+
+  Fight bell({Elite, 2, 1});
+  const std::vector<std::vector<int>> bellHits{{20}, {12}, {14}, {9, 9, 9}};
+  const unsigned bellMoves[]{2211, 2212, 2212, 2213};
+  const int energy[]{3, 2, 2, 4, 2, 2, 4};
+  for (std::size_t i = 0; i < std::size(energy); ++i) {
+    Check(bell.state.players.front().energy == energy[i], "E04 钟摆能量循环错误");
+    if (i < bellHits.size()) {
+      bell.Move(0, bellMoves[i], {bell.Player().id});
+      bell.Next();
+      Check(bell.AttackLosses(bell.Player().id) == bellHits[i], "E04 伤害与逐轮加力顺序错误");
+      if (i == 0) Check(Stacks(bell.Player(), kWeakStatus) == 2, "E04 敲钟应施加 2 虚弱");
+      if (i == 3) Check(Stacks(bell.Enemy().combatant, kStrengthStatus) == 6, "E04 首循环合计增加 6 力量");
+    } else if (i + 1 < std::size(energy)) {
+      bell.Next();
+    }
+  }
+
+  Fight doctor({Elite, 2, 3});
+  const auto patient = doctor.Player().id;
+  doctor.Next();
+  Check(doctor.AttackLosses(patient) == std::vector({1, 1, 1, 7, 5, 5}),
+        "E06 医生先攻击再为全队加力，试药鼠当轮受益");
+  doctor.Next();
+  Check(doctor.AttackLosses(patient) == std::vector({5, 5, 6}) && doctor.Enemy().combatant.block == 20 &&
+        Stacks(doctor.Player(), kWeakStatus) == 2 && !Stacks(doctor.Player(), kPoisonStatus),
+        "E06 防护与错位抓伤应给 20 盾、2 虚弱且无中毒");
+  doctor.Next();
+  Check(doctor.AttackLosses(patient) == std::vector({14, 6, 7}) && doctor.Enemy().combatant.block == 10,
+        "E06 手术刀应打 12 加先前力量，并获得 10 盾");
+
+  constexpr auto dismantle = CardId(CardPool::Ironclad, 204);
+  for (auto [card, bonus] : {std::pair{kAttack, 0}, std::pair{dismantle, 10}}) {
+    Fight lions({Elite, 3, 2}, {Tester(a, {{card, true}})});
+    lions.Play(0, 1);
+    Check(lions.Enemy(0).intent->previews.front().amount == 14 + bonus &&
+          !Stacks(lions.Enemy(0).combatant, kStrengthStatus), "E08 生命差 9/10 边界与即时预告错误");
+    lions.Next();
+    Check(lions.AttackLosses(lions.Player().id) == std::vector({14 + bonus, 7}),
+          "E08 差值加成只给高血狮子的基础伤害");
+    lions.Play(0, 0);
+    Check(lions.Enemy(0).intent->previews.front().amount == 7, "E08 生命差消失后应实时取消加成");
+  }
 }
 
 void CheckBats() {
-  Fight bats({Weak, 1, 4});
+  constexpr EncounterGroup key{Weak, 1, 4};
+  std::set<int> possible[3];
+  bool seenSame = false, seenDifferent = false;
+  for (std::uint64_t seed = 0; seed < 32; ++seed) {
+    Fight solo(key, {Tester(a)}, seed);
+    Fight duo(key, {Tester(a), Tester(b)}, seed);
+    std::set<int> thisFight;
+    for (std::size_t i = 0; i < 3; ++i) {
+      const int hp = solo.Enemy(i).combatant.maxHp;
+      Check(hp >= 13 && hp <= 15 && solo.Enemy(i).combatant.hp == hp &&
+            duo.Enemy(i).combatant.hp == duo.Enemy(i).combatant.maxHp &&
+            duo.Enemy(i).combatant.maxHp == (9 * hp + 4) / 5, "W04 双人先抽单人生命再换算");
+      possible[i].insert(hp);
+      thisFight.insert(hp);
+    }
+    seenSame |= thisFight.size() < 3;
+    seenDifferent |= thisFight.size() > 1;
+  }
+  Check(seenSame && seenDifferent && possible[0].size() == 3 && possible[1].size() == 3 && possible[2].size() == 3,
+        "W04 每个站位可取三种生命，既可相同也可不同");
+  Fight bats(key);
+  const auto beforeRetry = bats.state.enemies;
+  const auto ended = bats.core.abort(BattleId{1}, BattleStopReason::RoomAborted);
+  Check(ended.stopped == BattleStopReason::RoomAborted, "W04 测试未退出原战斗");
+  const auto retry = bats.core.start({BattleId{2}, 13, {Tester(a)}, ResolveEncounter(key, 1).value()});
+  Check(!retry.error && retry.update.frame && !retry.update.stopped, "W04 未能以同种子重开");
+  bats.state = retry.update.frame->snapshot;
+  for (std::size_t i = 0; i < 3; ++i) {
+    Check(bats.Enemy(i).combatant.hp == beforeRetry[i].combatant.hp &&
+          bats.Enemy(i).intent->moveId == beforeRetry[i].intent->moveId,
+          "W04 同种子重开不应重抽生命或改变错位意图");
+  }
   const unsigned rotation[][3] = {{1051, 1052, 1053}, {1052, 1053, 1051}, {1053, 1051, 1052}};
   const int losses[] = {8, 11, 12};
   for (unsigned round = 0; round < 3; ++round) {
@@ -449,7 +677,7 @@ void CheckRetarget() {
   f.Move(0, 1252, {second});
   f.Play(1, 0);
   f.Move(0, 1252, {first});
-  Check(!f.Player(1).hp && f.Enemy().combatant.maxHp == 148, "E03 目标退场或双人生命锁定错误");
+  Check(!f.Player(1).hp && f.Enemy().combatant.maxHp == 144, "E03 目标退场或双人生命锁定错误");
   f.Next();
   Check(f.Player().hp == kHp - 10 - 8, "E03 退场重选未实际命中存活席位");
   f.Move(0, 1253, {first});
@@ -590,9 +818,9 @@ void CheckFacts() {
   hearing.facts.played = {kAttack, kSkill};
   hearing.Expect(1212, {}, 8, 2);
   hearing.facts.played.push_back(kAttack);
-  hearing.Expect(1214, {14});
+  hearing.Expect(1214, {24});
   hearing.Next(1214);
-  hearing.Expect(1213, {24});
+  hearing.Expect(1213, {14});
 
   Decision crystal({Elite, 1, 3}, 0, 2);
   crystal.facts.reflectedLoss = 0;
@@ -646,39 +874,33 @@ void CheckFacts() {
 
   Decision champion({Elite, 3, 1});
   champion.Refresh(3211);
-  champion.view.enemies[0].hp = 55;
+  champion.view.enemies[0].hp = 90;
   champion.facts.crossedThreshold = true;
-  champion.Expect(3214, {11, 11}, 0, 2);
+  champion.Expect(3214, {6, 6, 6});
   champion.Next(3214);
-  champion.Expect(3212, {8, 8, 8});
+  champion.Expect(3212, {10, 10});
 
   Decision lions({Elite, 3, 2});
-  lions.view.enemies[1].hp = 40;
+  lions.view.enemies[1].hp = 45;
   lions.Expect(3221, {14});
-  lions.view.enemies[1].hp = 39;
+  lions.view.enemies[1].hp = 44;
   lions.view.enemies[1].block = 20;
-  lions.Expect(3221, {22});
+  lions.Expect(3221, {24});
   lions.view.actor = lions.view.enemies[1].id;
   lions.Expect(3222, {7}, 8);
-  lions.view.enemies[0].hp = 24;
-  lions.Expect(3222, {15}, 8);
+  lions.view.enemies[0].hp = 34;
+  lions.Expect(3222, {17}, 8);
   lions.view.enemies[0].hp = 0;
   lions.Expect(3222, {7}, 8);
 
   Decision priest({Elite, 3, 3});
-  priest.Refresh(3231);
-  priest.facts.played = {kSkill, kPower};
-  priest.Expect(3231, {14});
-  priest.facts.played.push_back(kAttack);
-  priest.Expect(3234, {22});
-  priest.Next(3234);
-  priest.facts.played = {kAttack, kPower};
+  priest.Expect(3231, {10});
+  priest.Next(3231);
   priest.Expect(3232, {8, 8});
-  priest.facts.played.push_back(kSkill);
-  priest.Expect(3235, {12, 12});
-  priest.Next(3235);
-  priest.facts.played = {kSkill, kAttack};
-  priest.Expect(3233, {28}, 0, 2);
+  priest.Next(3232);
+  priest.Expect(3233, {7, 7, 7});
+  priest.Next(3233);
+  priest.Expect(3234, {}, 15, 4);
 }
 
 void CheckCompanions() {
@@ -846,6 +1068,9 @@ int main() {
     ExerciseAllGroups();
     CheckOpeningEffects();
     CheckLiveReactions();
+    CheckChampion();
+    CheckDiscipline();
+    CheckChangedCycles();
     CheckBats();
     CheckBeetles();
     CheckRetarget();

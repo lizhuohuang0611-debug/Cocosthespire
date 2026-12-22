@@ -5,6 +5,7 @@
   说    明：胜利保留在 VictorySettlement，直到后续正式复活与结算模块完成。
  ***************************************************************************/
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/PotionSystem.h"
 
 #include <algorithm>
 
@@ -110,6 +111,13 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
     // 明确无本段有效伤害，不能让后续规则误读前一段。
     for (auto& player : state.players) if (player.entity == *request.source) player.lastDamage.reset();
   }
+  bool revived = false;
+  if (result.target_died) {
+    for (auto& player : state.players) if (player.entity == request.target) {
+      revived = PotionSystem::TryRevive(state, player);
+      break;
+    }
+  }
   // 完全格挡、中毒、付血不清除专注；仅实际敌方攻击失血。
   if (result.hp_lost > 0 && request.kind == DamageKind::Attack &&
       request.source && state.findEnemy(*request.source)) {
@@ -127,7 +135,7 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
   if (!BossMechanics::AfterDamage(state, request, result) || !EnemyReactions::AfterDamage(state, request, result)) {
     return ActionFault{ActionFaultCode::StateInvariant};
   }
-  if (!result.target_died) {
+  if (!result.target_died || revived) {
     return StepCompleted{};
   }
 

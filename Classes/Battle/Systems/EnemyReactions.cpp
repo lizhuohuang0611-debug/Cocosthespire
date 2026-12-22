@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <random>
 
 #include "Battle/Systems/DamageResolver.h"
 #include "Battle/Systems/EnemyPlanning.h"
@@ -25,8 +26,33 @@ bool Wake(BattleState& state, EnemyState& enemy) {
 }
 
 bool UsesCards(Rule rule) {
-  return rule == Rule::Hearing || rule == Rule::Imitate || rule == Rule::Discipline;
+  return rule == Rule::Hearing || rule == Rule::Imitate;
 }
+
+int ChampionThreshold(const EnemyState& enemy) {
+  return static_cast<int>((static_cast<long long>(3 - enemy.monsterCrossedHealth) * enemy.maxHp + 3) / 4);
+}
+}
+
+int OpeningHp(const EnemyDefinition& definition, std::uint64_t seed, std::size_t slot,
+              std::size_t playerCount) {
+  if (definition.monster != Rule::BatSwarm) return definition.maxHp;
+  // 用开战种子和站位独立抽取；单/双人用同一个单人值，重试不会推进其他随机流。
+  std::seed_seq opening{static_cast<std::uint32_t>(seed), static_cast<std::uint32_t>(seed >> 32),
+                        std::uint32_t{0x42415448}, static_cast<std::uint32_t>(slot)};
+  std::mt19937_64 random(opening);
+  // 2^64 % 3 == 1；拒绝 0，避免取模偏差和库实现不同导致的分布差异。
+  std::uint64_t roll;
+  do { roll = random(); } while (roll == 0);
+  const int hp = 13 + static_cast<int>(roll % 3);
+  return playerCount == 2 ? (hp * 9 + 4) / 5 : hp;
+}
+
+int LimitHpLoss(const EnemyState& enemy, int hpLoss) {
+  if (enemy.monster != Rule::Champion) return hpLoss;
+  if (enemy.monsterChampionPending) return 0;
+  if (enemy.monsterCrossedHealth >= 3) return hpLoss;
+  return std::min(hpLoss, std::max(0, enemy.hp - ChampionThreshold(enemy)));
 }
 
 void BeginRound(BattleState& state) {
@@ -47,16 +73,30 @@ int BaseEnergy(const BattleState& state, int base) {
 }
 
 bool RecordCardPlay(BattleState& state, CardInstanceId card) {
-  if (std::none_of(state.enemies.begin(), state.enemies.end(), [](const auto& e) {
-        return e.isAlive() && UsesCards(e.monster);
+  const bool tracksCards = std::any_of(state.enemies.begin(), state.enemies.end(), [](const auto& e) {
+    return e.isAlive() && UsesCards(e.monster);
+  });
+  if (!tracksCards && std::none_of(state.enemies.begin(), state.enemies.end(), [](const auto& e) {
+        return e.isAlive() && e.monster == Rule::Discipline;
       })) return true;
   const auto found = std::find_if(state.cardInstances.begin(), state.cardInstances.end(), [card](const auto& entry) {
     return entry.id == card;
   });
   if (found == state.cardInstances.end()) return false;
-  state.monsterPlayedThisRound.push_back(found->definition);
+  const auto* player = state.findPlayer(found->owner);
+  if (!player) return false;
+  if (tracksCards) state.monsterPlayedThisRound.push_back(found->definition);
   for (auto& enemy : state.enemies) {
-    if (enemy.isAlive() && UsesCards(enemy.monster) && !EnemyPlanning::RefreshMonster(state, enemy)) return false;
+    if (!enemy.isAlive()) continue;
+    if (UsesCards(enemy.monster) && !EnemyPlanning::RefreshMonster(state, enemy)) return false;
+    if (enemy.monster != Rule::Discipline || state.stamp.round == 0 ||
+        enemy.monsterActionRound == state.stamp.round) continue;
+    // 轮初抽牌触发的自动出牌可能先于新意图；用本轮禁令，不能误读上一轮意图。
+    const auto window = (state.stamp.round - 1) % 4;
+    const auto kind = player->resolvingClass;
+    // 预告保留同一招式的基础段数，展示层从同帧力量状态计算当前伤害。
+    if (((window == 0 && kind == CardClass::Attack) || (window == 1 && kind == CardClass::Skill)) &&
+        !Add(state, enemy, kStrengthStatus, 2)) return false;
   }
   return true;
 }
@@ -124,16 +164,11 @@ bool AfterDamage(BattleState& state, const DamageRequest& request, const DamageR
       enemy->monsterEnraged = true;
       if (!Add(state, *enemy, kStrengthStatus, 3)) return false;
     }
-    if (enemy->monster == Rule::Champion) {
-      for (unsigned quarter = 1; quarter <= 3; ++quarter) {
-        const auto mask = 1u << quarter;
-        const auto threshold = static_cast<long long>(quarter) * enemy->maxHp;
-        if (!(enemy->monsterCrossedHealth & mask) && 4LL * enemy->hp <= threshold &&
-            4LL * (static_cast<long long>(enemy->hp) + hit.hp_lost) > threshold) {
-          enemy->monsterCrossedHealth |= mask;
-          enemy->monsterChampionPending = true;
-        }
-      }
+    if (enemy->monster == Rule::Champion && !enemy->monsterChampionPending &&
+        enemy->monsterCrossedHealth < 3 && enemy->hp == ChampionThreshold(*enemy)) {
+      ++enemy->monsterCrossedHealth;
+      enemy->monsterChampionPending = true;
+      if (!Add(state, *enemy, kStrengthStatus, 2)) return false;
     }
     if (request.kind == DamageKind::Attack && pending && move == 1 && enemy->monster == Rule::Reflection) {
       enemy->monsterMaxAttackLoss = std::max(enemy->monsterMaxAttackLoss, hit.hp_lost);
@@ -157,7 +192,6 @@ bool BeforeMove(BattleState& state, EnemyState& enemy, const EnemyPlan& plan) {
   const auto move = plan.moveId % 10;
   enemy.monsterActionRound = state.stamp.round;
   if (enemy.monster == Rule::Probe && move == 1) enemy.monsterPreviousHit = false;
-  if (enemy.monster == Rule::Champion && move == 4) enemy.monsterChampionPending = false;
   if (enemy.monster == Rule::Pride && enemy.hp == enemy.maxHp && !Add(state, enemy, kStrengthStatus, 2)) return false;
   if (enemy.monster == Rule::Judgment && move == 4 &&
       StatusSystem::Remove(state, enemy.entity, kArtifactStatus, 1) == StatusResult::Fault) return false;
@@ -171,6 +205,7 @@ bool AfterMove(BattleState& state, EnemyState& enemy, std::uint32_t id) {
   if (enemy.monster == Rule::Mirror && move == 4 && !state.enemies.front().isAlive())
     enemy.monsterLeaderSwordCopied = true;
   if (enemy.monster == Rule::Reflection && move == 1) enemy.monsterReflection = enemy.monsterMaxAttackLoss;
+  if (enemy.monster == Rule::Champion && move == 4) enemy.monsterChampionPending = false;
   if (enemy.monster == Rule::Reflection && move == 2) enemy.monsterReflection = 0;
   if (enemy.monster == Rule::Bell && move == 2 && !state.enemies.empty() &&
       state.enemies.front().monster == Rule::Sleep) {

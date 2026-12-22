@@ -61,6 +61,12 @@ protocol::CommandId ClientSession::Submit(const protocol::BattleViewStamp& obser
     {
         return protocol::CommandId{0};
     }
+    if (const auto* potion = std::get_if<protocol::UsePotionCommand>(&command);
+        potion && !potion->slot.has_value())
+    {
+        lastError_ = "potion slot required";
+        return protocol::CommandId{0};
+    }
     protocol::CommandEnvelope envelope;
     envelope.observed = observed;
     envelope.claimedPlayer = self_;
