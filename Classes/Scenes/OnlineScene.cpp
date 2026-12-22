@@ -1,3 +1,4 @@
+#include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
 #include <cstdint>
@@ -111,6 +112,7 @@ public:
             return false;
         }
         theme::AddBackground(this);
+        MusicManager::Get().PlayMainMenu();
 
         auto* title = theme::MakeLabel("联机合作", 40.0f, theme::kGold);
         title->setPosition(kDesignWidth * 0.5f, 664.0f);
@@ -122,6 +124,7 @@ public:
         });
         back->setPosition(90.0f, 660.0f);
         addChild(back);
+        CreateMusicToggleButton(this, Vec2(kDesignWidth - 132.0f, 660.0f));
 
         auto* panels = DrawNode::create();
         theme::DrawPanel(panels, Rect(50.0f, 150.0f, 560.0f, 450.0f), 14.0f,

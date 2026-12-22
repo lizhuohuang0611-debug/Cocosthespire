@@ -36,6 +36,7 @@ class BattleLifecycle {
     返 回 值：StepCompleted 或 StepCancelChain。
     说    明：先判玩家全灭，再判敌人全灭；施放者烧血死亡时只取消当前链。
    ***************************************************************************/
+  static StepResult CheckOutcome(BattleState& state, bool actor_died = false);
   static StepResult AfterDamage(BattleState& state,
                                 const DamageRequest& request,
                                 const DamageResult& result);

@@ -28,14 +28,15 @@ struct AdventureCheckpoint {
   std::optional<std::uint64_t> retrySeed;
 };
 
-enum class AdventureMode { Campaign, BossTest };
+enum class AdventureMode { Campaign, BattleTest };
 
 // 房主整局入口。房间外持有资源，战斗内只接受核心的命令回执及真实终局。
 class AdventureRun {
  public:
   AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map, std::uint64_t seed,
                std::set<EventId> seen = {}, AdventureBalance balance = {},
-               AdventureMode mode = AdventureMode::Campaign);
+               AdventureMode mode = AdventureMode::Campaign,
+               std::optional<EncounterGroup> testEncounter = std::nullopt);
   explicit AdventureRun(AdventureCheckpoint checkpoint);
   // 战斗中返回入场检查点；战后选牌尚未完成时不允许以旧战斗回滚永久收益。
   std::optional<AdventureCheckpoint> Checkpoint() const;
@@ -82,7 +83,7 @@ class AdventureRun {
   bool RemoveAtShop(battle::PlayerId player, int stage, MapNodeId node, std::size_t deckIndex);
 
   battle::BattleStartResult StartBattle(battle::BattleId id, std::uint64_t seed);
-  // 最近一次成功开战时房主实际装配的入场配置，供网络层下发给访客。
+  // 最近一次成功开战时房主实际装配的入场配置；网络层只将 v5 支持的字段下发给访客。
   const std::optional<battle::BattleSetup>& StartedSetup() const { return startedSetup_; }
   battle::BattleUpdate Submit(battle::PlayerId player, const battle::CommandEnvelope& command);
   battle::BattleSnapshot Snapshot() const { return core_.snapshot(); }
@@ -105,7 +106,7 @@ class AdventureRun {
 
  private:
   // GameState 不提供通用局外编辑接口。每次从本局确认过的永久记录构造，
-  // 只在本场结束、经核心验证后将生命和已领取的卡牌带出。
+  // 只在本场结束、经核心验证后将生命、已逃失窃款和已领取的卡牌带出。
   struct Session {
     battle::GameState game;
     AdventureContent content;
@@ -133,6 +134,7 @@ class AdventureRun {
   bool won_ = false;
   AdventureBalance balance_;
   AdventureMode mode_ = AdventureMode::Campaign;
+  std::optional<EncounterGroup> testEncounter_;
   std::set<battle::BattleId> usedBattles_;
   std::optional<std::uint64_t> retrySeed_;
   std::optional<AdventureCheckpoint> entrance_;

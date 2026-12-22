@@ -9,6 +9,7 @@
 #define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_DRAWSYSTEM_H_
 
 #include <cstdint>
+#include <vector>
 
 #include "Common/Ids.h"
 
@@ -83,11 +84,13 @@ class DrawSystem {
     返 回 值：ShuffleResult。
     说    明：只在仍有抽牌需求的行为链中调用；转移前验证全部来源 ID，避免部分移牌。
    ***************************************************************************/
-  static ShuffleResult Reshuffle(BattleState& state, PlayerId player);
+  static ShuffleResult Reshuffle(BattleState& state, PlayerId player,
+                                 std::vector<CardInstanceId>* moved = nullptr);
 
   // 主动混洗或自动出牌：不要求空抽牌堆，也不受手牌上限限制。
   // 无弃牌时不洗、不推进随机流；调用方仅在 Shuffled 后登记洗牌触发。
-  static ShuffleResult ShuffleDiscard(BattleState& state, PlayerId player);
+  static ShuffleResult ShuffleDiscard(BattleState& state, PlayerId player,
+                                       std::vector<CardInstanceId>* moved = nullptr);
 };
 
 }  // namespace cts::battle

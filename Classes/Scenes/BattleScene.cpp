@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "Audio/MusicManager.h"
 #include "Common/BattleFacadeAdapter.h"
 #include "Common/Constants.h"
 #include "Common/GameSession.h"
@@ -150,12 +151,13 @@ bool BattleScene::init()
         auto& session = *local_session_;
         // 正式单机流程：B 的 AdventureRun 已由地图进入当前房间，这里只启动/包装
         // 同一场战斗客户端，不另建第二份永久状态或假战斗。
-        if (!session.HasActiveBattle())
+        if (!boss_test_session_ && !session.HasActiveBattle())
         {
             session.BeginBattle();
         }
         if (!session.HasActiveBattle() || session.battle_client() == nullptr)
         {
+            if (boss_test_session_) return false;
             auto* error = theme::MakeLabel("战斗启动失败，正在返回地图", 30.0f, theme::kHp);
             error->setPosition(kDesignWidth * 0.5f, kDesignHeight * 0.5f);
             addChild(error);
@@ -166,6 +168,33 @@ bool BattleScene::init()
                                                           session.current_enemy_lineup());
         facade_ = std::make_unique<BattleFacadeAdapter>(std::move(view));
     }
+
+    bool boss_music = false;
+    int stage = 1;
+    if (!online_ && local_session_ != nullptr)
+    {
+        if (boss_test_session_)
+        {
+            // 全怪物测试包含普通/精英与各阶段 Boss：按所选遭遇决定曲池，
+            // 第 3 阶段的普通/精英战同样允许抽到第三阶段专属曲。
+            if (const auto* group =
+                    std::get_if<cts::content::EncounterGroup>(&boss_test_config_.encounter))
+            {
+                stage = group->stage;
+            }
+            else
+            {
+                boss_music = true;
+            }
+        }
+        else
+        {
+            const NodeType type = local_session_->current_node_type();
+            boss_music = type == NodeType::kBoss || type == NodeType::kDragon;
+            stage = local_session_->act() + 1;
+        }
+    }
+    MusicManager::Get().PlayBattle(boss_music, stage);
 
     BuildTopBar();
     BuildPlayerArea();
@@ -195,7 +224,7 @@ bool BattleScene::init()
         else if (code == EventKeyboard::KeyCode::KEY_1)
         {
             // 小键盘 1：调试胜利。GLFW 把数字小键盘映射到普通数字键，因此两者都生效。
-            if (!online_ && !battle_finished_ && !resolving_ &&
+            if (!online_ && !boss_test_session_ && !battle_finished_ && !resolving_ &&
                 GameSession::Get().DebugWinBattle())
             {
                 facade_->Poll();
@@ -205,7 +234,7 @@ bool BattleScene::init()
         else if (code == EventKeyboard::KeyCode::KEY_3)
         {
             // 小键盘 3：调试金币。
-            if (!online_ && GameSession::Get().DebugAddGold(999))
+            if (!online_ && !boss_test_session_ && GameSession::Get().DebugAddGold(999))
             {
                 Toast::Show(this, "金币 +999");
             }
@@ -248,8 +277,11 @@ void BattleScene::BuildTopBar()
                      theme::ToColor4F(Color3B(64, 70, 92)));
     addChild(bar, 20);
 
+    const auto* test_group = std::get_if<cts::content::EncounterGroup>(&boss_test_config_.encounter);
+    const auto* test_info = test_group ? cts::content::FindMonsterEncounter(*test_group) : nullptr;
     const std::string title_text = boss_test_session_ ?
-        std::string("Boss 测试 · ") + (boss_test_config_.practice ? "练习" : "原始") +
+        (test_info ? std::string(test_info->tag) + " 测试 · " : "Boss 测试 · ") +
+            (boss_test_config_.practice ? "练习" : "原始") +
             " · 种子 " + std::to_string(boss_test_config_.seed) :
         online_ ? "联机合作 · 第 1 层 · 战斗" :
         "第 " + std::to_string(local_session_->floor_number()) + " 层 · " +
@@ -394,6 +426,7 @@ void BattleScene::BuildEnemies()
         EnemyWidget widget;
         widget.id = enemy.id;
         widget.alive = enemy.alive;
+        widget.feigning = enemy.feigning;
         widget.radius = enemy.is_boss ? 78.0f : 56.0f;
 
         // 本体居中，预留的矿石槽和两只小天使放在两侧；退场与唤出不挪动其他目标。
@@ -406,7 +439,7 @@ void BattleScene::BuildEnemies()
         auto* root = Node::create();
         root->setCascadeOpacityEnabled(true);
         root->setPosition(widget.center);
-        root->setVisible(widget.alive);
+        root->setVisible(widget.alive || widget.feigning);
         enemy_layer_->addChild(root);
         widget.root = root;
 
@@ -570,6 +603,11 @@ void BattleScene::BuildPauseOverlay()
     });
     abandon->setPosition(panel_rect.getMidX(), panel_rect.origin.y + 52.0f);
     pause_overlay_->addChild(abandon);
+
+    CreateMusicToggleButton(
+        pause_overlay_,
+        Vec2(panel_rect.getMaxX() - 75.0f, panel_rect.getMaxY() - 28.0f),
+        Size(130.0f, 38.0f));
 }
 
 void BattleScene::RefreshBars()
@@ -594,7 +632,7 @@ void BattleScene::RefreshBars()
             widget.intent->setVisible(enemy.has_intent);
             if (enemy.has_intent) widget.intent->SetIntent(enemy.intent);
             widget.statuses->SetStatuses(enemy.statuses);
-            widget.name->setString(enemy.phase > 1 ?
+            widget.name->setString(enemy.feigning ? enemy.name + " · 假死" : enemy.phase > 1 ?
                 enemy.name + " · 阶段 " + std::to_string(enemy.phase) : enemy.name);
             if (appeared)
             {
@@ -603,15 +641,25 @@ void BattleScene::RefreshBars()
                 widget.root->setOpacity(255);
                 widget.root->setScale(1.0f);
                 widget.root->setVisible(true);
-                AddLog(BattleEvent{BattleEventType::kLog, -1, enemy.id, 0, enemy.name + "登场。"});
+                AddLog(BattleEvent{BattleEventType::kLog, -1, enemy.id, 0,
+                    enemy.name + (widget.feigning ? "复活。" : "登场。")});
             }
-            else if (!enemy.alive && widget.alive)
+            else if (enemy.feigning && !widget.feigning)
+            {
+                widget.root->stopAllActions();
+                widget.root->setVisible(true);
+                widget.root->setOpacity(145);
+            }
+            else if (!enemy.alive && !enemy.feigning && (widget.alive || widget.feigning))
             {
                 widget.root->runAction(Sequence::create(
                     Spawn::create(FadeOut::create(0.32f), ScaleTo::create(0.32f, 0.65f), nullptr),
                     Hide::create(), nullptr));
             }
+            if (enemy.escaped && widget.alive)
+                AddLog(BattleEvent{BattleEventType::kLog, -1, enemy.id, 0, enemy.name + "逃离。"});
             widget.alive = enemy.alive;
+            widget.feigning = enemy.feigning;
             break;
         }
     }
@@ -1652,7 +1700,12 @@ void BattleScene::CheckBattleEnd()
     const NodeType room_type = session.current_node_type();
 
     // 把真实终局交回 AdventureRun：奖励、金币、回血和下一场地图都由 B 记录。
-    session.FinishBattle();
+    if (!session.FinishBattle())
+    {
+        ShowBanner("战斗结算失败 · 未覆盖存档", Color3B(200, 90, 86));
+        scheduleOnce([](float) { SceneRouter::GoToMainMenu(); }, 2.0f, "battle_end");
+        return;
+    }
 
     if (victory)
     {
@@ -1661,6 +1714,12 @@ void BattleScene::CheckBattleEnd()
             (room_type == NodeType::kDragon || room_type == NodeType::kBoss))
         {
             scheduleOnce([](float) { SceneRouter::GoToResult(true); }, 1.4f, "battle_end");
+        }
+        else if (room_type == NodeType::kEvent && session.current_event() != nullptr &&
+                 session.current_event()->phase != cts::content::EventPhase::Battle)
+        {
+            // 指定事件战没有普通战利品，正式事件已进入 Reward 或 Rematch。
+            scheduleOnce([](float) { SceneRouter::GoToMap(); }, 1.2f, "battle_end");
         }
         else
         {

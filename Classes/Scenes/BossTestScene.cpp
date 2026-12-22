@@ -3,7 +3,9 @@
 #include <array>
 #include <charconv>
 #include <string>
+#include <vector>
 
+#include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 #include "Common/SceneRouter.h"
 #include "UI/Theme.h"
@@ -23,22 +25,12 @@ public:
         if (!Layer::init()) return false;
         config_ = config;
         theme::AddBackground(this);
+        MusicManager::Get().PlayMainMenu();
 
-        AddLabel("Boss 测试", 42, Vec2(640, 668), theme::kGold);
+        AddLabel("全怪物测试", 42, Vec2(640, 668), theme::kGold);
         AddLabel("独立单机战斗 · 不使用冒险存档，不发放奖励", 18, Vec2(640, 622), theme::kTextDim);
-        AddLabel("选择遭遇", 21, Vec2(640, 570), theme::kText);
-        const auto& bosses = cts::content::StageBosses();
-        for (std::size_t i = 0; i < bosses.size(); ++i)
-        {
-            const auto boss = bosses[i].boss;
-            const std::string text = "阶段 " + std::to_string(bosses[i].stage) + " · " +
-                                     std::string(bosses[i].name);
-            boss_buttons_[i] = AddButton(text, Size(250, 52),
-                Vec2(370.0f + 270.0f * (i % 3), 527.0f - 60.0f * (i / 3)),
-                [this, boss]() { config_.boss = boss; Refresh(); });
-        }
-        boss_buttons_.back() = AddButton("最终阶段 · 巨龙", Size(250, 52), Vec2(640, 407),
-            [this]() { config_.boss.reset(); Refresh(); });
+        CreateMusicToggleButton(this, Vec2(kDesignWidth - 132.0f, 660.0f));
+        BuildEncounterPages(config.encounter);
         hint_ = AddLabel("", 16, Vec2(640, 363), theme::kTextDim);
 
         AddLabel("角色", 20, Vec2(245, 313), theme::kText);
@@ -104,27 +96,122 @@ private:
     }
 
     FlatButton* AddButton(const std::string& text, const Size& size, const Vec2& position,
-                          const std::function<void()>& click)
+                          const std::function<void()>& click, Node* parent = nullptr)
     {
         auto* button = FlatButton::Create(text, size, click);
         button->SetFontSize(19);
         button->setPosition(position);
-        addChild(button);
+        (parent ? parent : this)->addChild(button);
         return button;
+    }
+
+    struct EncounterOption
+    {
+        cts::content::BattleEncounter encounter;
+        FlatButton* button;
+        std::string hint;
+    };
+
+    void AddEncounter(std::size_t page, const cts::content::BattleEncounter& encounter,
+                      const std::string& title, std::string hint, const Size& size, const Vec2& position)
+    {
+        auto& options = options_[page];
+        const auto index = options.size();
+        auto* button = AddButton(title, size, position, [this, page, index]() {
+            selected_[page] = index;
+            Refresh();
+        }, pages_[page]);
+        button->SetFontSize(17);
+        options.push_back({encounter, button, std::move(hint)});
+    }
+
+    void BuildEncounterPages(const cts::content::BattleEncounter& initial)
+    {
+        using namespace cts::content;
+        constexpr std::size_t boss_page = 3;
+        const std::array<const char*, 4> titles{"第 1 阶段", "第 2 阶段", "第 3 阶段", "Boss"};
+        for (std::size_t page = 0; page < pages_.size(); ++page)
+        {
+            tabs_[page] = AddButton(titles[page], Size(214, 40), Vec2(295.0f + 230.0f * page, 575),
+                [this, page]() { page_ = page; Refresh(); });
+            pages_[page] = Node::create();
+            addChild(pages_[page]);
+        }
+        const auto* initial_group = std::get_if<EncounterGroup>(&initial);
+        const auto* initial_monster = initial_group ? FindMonsterEncounter(*initial_group) : nullptr;
+        const auto* initial_boss = std::get_if<StageBoss>(&initial);
+        const std::array<EncounterPool, 3> pools{EncounterPool::Weak, EncounterPool::Strong, EncounterPool::Elite};
+        const std::array<const char*, 3> rows{"弱敌", "强敌", "精英"};
+        for (std::size_t page = 0; page < boss_page; ++page)
+        {
+            for (std::size_t row = 0; row < pools.size(); ++row)
+            {
+                const float y = 522.0f - 54.0f * row;
+                auto* label = theme::MakeLabel(rows[row], 18, theme::kText);
+                label->setPosition(101, y);
+                pages_[page]->addChild(label);
+                std::size_t column = 0;
+                for (const auto& entry : MonsterEncounters())
+                {
+                    if (entry.key.stage != static_cast<int>(page + 1) || entry.key.pool != pools[row]) continue;
+                    if (&entry == initial_monster)
+                    {
+                        page_ = page;
+                        selected_[page] = options_[page].size();
+                    }
+                    std::string hint = "阵容（从左到右）：";
+                    const auto lineup = ResolveEncounter(entry.key, 1);
+                    if (lineup)
+                    {
+                        for (std::size_t i = 0; i < lineup->size(); ++i)
+                        {
+                            if (i != 0) hint += " · ";
+                            if (const auto* info = MonsterForDefinition((*lineup)[i])) hint += info->name;
+                        }
+                    }
+                    AddEncounter(page, entry.key, std::string(entry.tag) + " · " + std::string(entry.name),
+                                 std::move(hint), Size(244, 44), Vec2(274.0f + 252.0f * column++, y));
+                }
+            }
+        }
+        const auto& bosses = StageBosses();
+        for (std::size_t i = 0; i < bosses.size(); ++i)
+        {
+            const auto& entry = bosses[i];
+            if (initial_boss && *initial_boss == entry.boss)
+            {
+                page_ = boss_page;
+                selected_[boss_page] = i;
+            }
+            const std::string title = "B0" + std::to_string(static_cast<unsigned>(entry.boss)) + " · " +
+                                      std::string(entry.name);
+            AddEncounter(boss_page, entry.boss, title, std::string(entry.hint), Size(250, 44),
+                         Vec2(370.0f + 270.0f * (i % 3), 522.0f - 54.0f * (i / 3)));
+        }
+        if (std::holds_alternative<DragonEncounter>(initial))
+        {
+            page_ = boss_page;
+            selected_[boss_page] = options_[boss_page].size();
+        }
+        AddEncounter(boss_page, DragonEncounter{}, "B07 · 贪婪之龙",
+                     "最终巨龙有两条生命；击破第一条后，战斗仍会继续。", Size(250, 44), Vec2(640, 414));
     }
 
     void Refresh()
     {
-        const auto& bosses = cts::content::StageBosses();
-        std::string hint = "最终巨龙有两条生命；击破第一条后，战斗仍会继续。";
-        for (std::size_t i = 0; i < bosses.size(); ++i)
+        for (std::size_t page = 0; page < options_.size(); ++page)
         {
-            const bool selected = config_.boss == bosses[i].boss;
-            boss_buttons_[i]->SetAccent(selected);
-            if (selected) hint = bosses[i].hint;
+            const bool visible = page == page_;
+            tabs_[page]->SetAccent(visible);
+            pages_[page]->setVisible(visible);
+            for (std::size_t i = 0; i < options_[page].size(); ++i)
+            {
+                options_[page][i].button->SetAccent(visible && i == selected_[page]);
+            }
         }
-        boss_buttons_.back()->SetAccent(!config_.boss);
-        hint_->setString(hint);
+        const auto& option = options_[page_][selected_[page_]];
+        config_.encounter = option.encounter;
+        hint_->setString(option.hint);
         const auto& heroes = cts::content::Characters();
         for (std::size_t i = 0; i < heroes.size(); ++i)
         {
@@ -162,7 +249,11 @@ private:
     }
 
     BossTestConfig config_;
-    std::array<FlatButton*, 7> boss_buttons_{};
+    std::array<Node*, 4> pages_{};
+    std::array<FlatButton*, 4> tabs_{};
+    std::array<std::vector<EncounterOption>, 4> options_;
+    std::array<std::size_t, 4> selected_{};
+    std::size_t page_ = 0;
     std::array<FlatButton*, 3> character_buttons_{};
     FlatButton* original_ = nullptr;
     FlatButton* practice_ = nullptr;

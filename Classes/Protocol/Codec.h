@@ -19,7 +19,7 @@
 namespace cts::protocol
 {
 
-inline constexpr std::uint16_t kProtocolVersion = 6;  // 联机冒险整局状态与动作消息。
+inline constexpr std::uint16_t kProtocolVersion = 7;  // 卡面感染同步与联机冒险整局消息；拒绝混用旧客户端。
 inline constexpr std::size_t kFrameHeaderBytes = 12;
 
 enum class MessageType : std::uint16_t

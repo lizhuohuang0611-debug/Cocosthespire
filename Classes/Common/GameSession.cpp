@@ -147,21 +147,30 @@ std::unique_ptr<GameSession> GameSession::CreateBossTest(const BossTestConfig& c
 
     StageMap map;
     map.stage = 4;
-    map.boss = config.boss;
-    if (config.boss)
+    auto room = RoomType::Dragon;
+    std::optional<EncounterGroup> test_encounter;
+    if (const auto* group = std::get_if<EncounterGroup>(&config.encounter))
+    {
+        map.stage = group->stage;
+        room = group->pool == EncounterPool::Elite ? RoomType::Elite : RoomType::Monster;
+        test_encounter = *group;
+    }
+    else if (const auto* boss = std::get_if<StageBoss>(&config.encounter))
     {
         const auto& bosses = StageBosses();
         const auto it = std::find_if(bosses.begin(), bosses.end(), [&](const auto& entry) {
-            return entry.boss == *config.boss;
+            return entry.boss == *boss;
         });
         if (it == bosses.end())
         {
             return nullptr;
         }
+        map.boss = *boss;
         map.stage = it->stage;
+        room = RoomType::Boss;
     }
-    // 正式房型与阶段；入口放在第 1 层，以便 AdventureRun 正常验证进入。
-    map.nodes.push_back({3, 1, config.boss ? RoomType::Boss : RoomType::Dragon, {}});
+    // 独立入口只有一层，仍使用正式房型与阶段。
+    map.nodes.push_back({3, 1, room, {}});
 
     AdventureSeat seat{player, config.character, std::nullopt};
     std::optional<PotionId> potion;
@@ -225,7 +234,7 @@ std::unique_ptr<GameSession> GameSession::CreateBossTest(const BossTestConfig& c
         session->character_ = ToCharacterData(*hero);
         session->run_ = std::make_unique<AdventureRun>(
             std::vector<AdventureSeat>{std::move(seat)}, std::move(map), config.seed,
-            std::set<EventId>{}, AdventureBalance{}, AdventureMode::BossTest);
+            std::set<EventId>{}, AdventureBalance{}, AdventureMode::BattleTest, test_encounter);
         session->battle_client_ = std::make_unique<AdventureBattleClient>(*session->run_, player);
         if (potion && (!session->run_->OfferPotion(player, *potion) ||
                        !session->run_->ResolvePotion(player, true)))

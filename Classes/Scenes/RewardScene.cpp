@@ -1,3 +1,4 @@
+#include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
 #include <algorithm>
@@ -66,6 +67,7 @@ public:
             return false;
         }
         theme::AddBackground(this);
+        MusicManager::Get().PlayMap();
         auto& session = GameSession::Get();
 
         auto* title = theme::MakeLabel("战斗胜利", 46.0f, theme::kGold);
@@ -203,46 +205,7 @@ private:
         const NodeType type = session.current_node_type();
         if (type == NodeType::kEvent)
         {
-            const auto* event = session.current_event();
-            const auto* run = session.run();
-            if (event != nullptr &&
-                (event->phase == cts::content::EventPhase::Rematch ||
-                 event->phase == cts::content::EventPhase::Choosing))
-            {
-                // 擂台加赛或尚未完成的投票回到地图后继续展示事件选项。
-                SceneRouter::GoToMap();
-                return;
-            }
-            if (event != nullptr && run != nullptr && !run->Resources().Players().empty())
-            {
-                const auto& player = run->Resources().Players().front();
-                std::optional<std::size_t> option = event->choice;
-                if (!option)
-                {
-                    const auto vote = event->votes.find(player.player);
-                    if (vote != event->votes.end())
-                    {
-                        option = vote->second;
-                    }
-                }
-                if (option)
-                {
-                    const auto rule = cts::content::EventTargetRuleFor(
-                        event->id, *option, event->victoryRound, player,
-                        run->Resources().Players().size() == 2);
-                    if (rule.deck != cts::content::EventDeckTargetMode::None)
-                    {
-                        event_option_ = *option;
-                        event_targets_.clear();
-                        ShowEventTargetPicker(0);
-                        return;
-                    }
-                }
-            }
-            if (!session.SettleEvent())
-            {
-                Toast::Show(this, "事件还需要选择目标，暂未结算");
-            }
+            // 普通事件战先完成普通选牌，再由地图从正式 Reward 阶段继续处理事件。
             SceneRouter::GoToMap();
             return;
         }
@@ -273,175 +236,6 @@ private:
             return;
         }
         SceneRouter::GoToMap();
-    }
-
-    void SettleEventAndContinue()
-    {
-        auto& session = GameSession::Get();
-        cts::content::EventTargets targets;
-        const auto* run = session.run();
-        if (run != nullptr && !run->Resources().Players().empty())
-        {
-            const auto player = run->Resources().Players().front().player;
-            if (!event_targets_.empty())
-            {
-                targets[player] = event_targets_;
-            }
-        }
-        if (!session.SettleEventWithTargets(targets, {}))
-        {
-            Toast::Show(this, "这个事件选项无法结算");
-            return;
-        }
-        event_targets_.clear();
-        SceneRouter::GoToMap();
-    }
-
-    void ShowEventTargetPicker(int page)
-    {
-        auto& session = GameSession::Get();
-        const auto* event = session.current_event();
-        const auto* run = session.run();
-        if (event == nullptr || run == nullptr || run->Resources().Players().empty())
-        {
-            SceneRouter::GoToMap();
-            return;
-        }
-        const auto& player = run->Resources().Players().front();
-        const bool duo = run->Resources().Players().size() == 2;
-        const auto rule = cts::content::EventTargetRuleFor(
-            event->id, event_option_, event->victoryRound, player, duo);
-        if (rule.deck == cts::content::EventDeckTargetMode::None)
-        {
-            SettleEventAndContinue();
-            return;
-        }
-        const auto legal = cts::content::LegalEventDeckTargets(
-            event->id, event_option_, event->victoryRound, player, duo);
-        event_targets_.erase(
-            std::remove_if(event_targets_.begin(), event_targets_.end(),
-                           [&legal](std::size_t index) {
-                               return std::find(legal.begin(), legal.end(), index) == legal.end();
-                           }),
-            event_targets_.end());
-        const int max_count = std::min<int>(rule.maxCount, static_cast<int>(legal.size()));
-        constexpr int kPageSize = 6;
-        const int pages =
-            std::max(1, (static_cast<int>(legal.size()) + kPageSize - 1) / kPageSize);
-        page = std::max(0, std::min(page, pages - 1));
-        const int count =
-            std::min(kPageSize, static_cast<int>(legal.size()) - page * kPageSize);
-        const float height = 640.0f;
-        const std::string range = rule.minCount == max_count
-                                      ? std::to_string(max_count) + " 张"
-                                      : std::to_string(rule.minCount) + "～" +
-                                            std::to_string(max_count) + " 张";
-        BeginRelicModal("事件：选择 " + range + "牌", height);
-        const float top = kDesignHeight * 0.5f + height * 0.5f;
-        float y = top - 100.0f;
-        for (int i = 0; i < count; ++i)
-        {
-            const std::size_t index =
-                legal[static_cast<std::size_t>(page * kPageSize + i)];
-            const auto& entry = player.deck[index];
-            std::string text = DeckEntryName(entry);
-            if (std::find(event_targets_.begin(), event_targets_.end(), index) !=
-                event_targets_.end())
-            {
-                text += "  [已选]";
-            }
-            auto* button = FlatButton::Create(text, Size(520, 46), [this, index, page]() {
-                const auto it =
-                    std::find(event_targets_.begin(), event_targets_.end(), index);
-                if (it != event_targets_.end())
-                {
-                    event_targets_.erase(it);
-                }
-                else
-                {
-                    auto& current = GameSession::Get();
-                    const auto* ev = current.current_event();
-                    const auto* r = current.run();
-                    if (ev != nullptr && r != nullptr && !r->Resources().Players().empty())
-                    {
-                        const auto& p = r->Resources().Players().front();
-                        const auto current_rule = cts::content::EventTargetRuleFor(
-                            ev->id, event_option_, ev->victoryRound, p,
-                            r->Resources().Players().size() == 2);
-                        if (static_cast<int>(event_targets_.size()) < current_rule.maxCount)
-                        {
-                            event_targets_.push_back(index);
-                        }
-                        else
-                        {
-                            Toast::Show(this, "最多选择 " +
-                                                  std::to_string(current_rule.maxCount) + " 张");
-                        }
-                    }
-                }
-                ShowEventTargetPicker(page);
-            });
-            button->setPosition(kDesignWidth * 0.5f, y);
-            relic_modal_->addChild(button);
-            y -= 62.0f;
-        }
-        auto* count_label = theme::MakeLabel(
-            "已选 " + std::to_string(event_targets_.size()) + " / " +
-                std::to_string(max_count) + " 张",
-            14.0f, theme::kTextDim);
-        count_label->setPosition(kDesignWidth * 0.5f, y - 4.0f);
-        relic_modal_->addChild(count_label);
-        if (rule.minCount == 0)
-        {
-            auto* hint = theme::MakeLabel("可以不选牌，直接确认跳过", 13.0f, theme::kTextDim);
-            hint->setPosition(kDesignWidth * 0.5f, y - 30.0f);
-            relic_modal_->addChild(hint);
-        }
-        if (pages > 1)
-        {
-            auto* prev = FlatButton::Create("上一页", Size(160, 42), [this, page]() {
-                ShowEventTargetPicker(page - 1);
-            });
-            prev->setPosition(kDesignWidth * 0.5f - 110.0f, 190.0f);
-            relic_modal_->addChild(prev);
-            auto* next = FlatButton::Create("下一页", Size(160, 42), [this, page]() {
-                ShowEventTargetPicker(page + 1);
-            });
-            next->setPosition(kDesignWidth * 0.5f + 110.0f, 190.0f);
-            relic_modal_->addChild(next);
-            auto* page_label = theme::MakeLabel(
-                std::to_string(page + 1) + " / " + std::to_string(pages), 14.0f,
-                theme::kTextDim);
-            page_label->setPosition(kDesignWidth * 0.5f, 190.0f);
-            relic_modal_->addChild(page_label);
-        }
-        auto* confirm = FlatButton::Create("确认", Size(220, 48), [this]() {
-            auto& current = GameSession::Get();
-            const auto* ev = current.current_event();
-            const auto* r = current.run();
-            if (ev == nullptr || r == nullptr || r->Resources().Players().empty())
-            {
-                return;
-            }
-            const auto& p = r->Resources().Players().front();
-            const auto current_rule = cts::content::EventTargetRuleFor(
-                ev->id, event_option_, ev->victoryRound, p,
-                r->Resources().Players().size() == 2);
-            if (static_cast<int>(event_targets_.size()) < current_rule.minCount)
-            {
-                Toast::Show(this, "还需要选择 " +
-                                      std::to_string(current_rule.minCount -
-                                                     static_cast<int>(event_targets_.size())) +
-                                      " 张牌");
-                return;
-            }
-            SettleEventAndContinue();
-        });
-        confirm->SetAccent(true);
-        confirm->SetEnabled(static_cast<int>(event_targets_.size()) >= rule.minCount &&
-                            static_cast<int>(event_targets_.size()) <= max_count);
-        confirm->setPosition(kDesignWidth * 0.5f, 120.0f);
-        relic_modal_->addChild(confirm);
     }
 
     void CloseRelicModal()
@@ -746,8 +540,6 @@ private:
     Node* relic_modal_ = nullptr;
     cts::battle::RelicDefinitionId pending_boss_relic_{};
     std::vector<std::size_t> boss_targets_;
-    std::size_t event_option_ = 0;
-    std::vector<std::size_t> event_targets_;
 };
 
 } // namespace

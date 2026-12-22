@@ -132,3 +132,11 @@ foreach(target cts_card_cost_tests cts_advanced_attack_tests cts_auto_play_tests
     target_link_libraries(${target} PRIVATE cts_core)
     add_test(NAME ${target} COMMAND ${target})
 endforeach()
+
+add_executable(cts_monster_card_mechanics_tests MonsterCardMechanicsTests.cpp)
+target_link_libraries(cts_monster_card_mechanics_tests PRIVATE cts_core)
+add_test(NAME cts_monster_card_mechanics_tests COMMAND cts_monster_card_mechanics_tests)
+
+add_executable(cts_enemy_defeat_tests EnemyDefeatTests.cpp)
+target_link_libraries(cts_enemy_defeat_tests PRIVATE cts_core cts_content)
+add_test(NAME cts_enemy_defeat_tests COMMAND cts_enemy_defeat_tests)

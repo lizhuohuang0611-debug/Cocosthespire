@@ -14,6 +14,7 @@
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/DamageAction.h"
 #include "Battle/Actions/GainBlockAction.h"
+#include "Battle/Systems/EventRelicRuntime.h"
 #include "Battle/Actions/ResourceActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/CardTriggers.h"
@@ -118,8 +119,8 @@ StepResult ApplyStatusAction::advance(ActionContext& context,
   说    明：只允许 Attack；保留默认构造参数以兼容现有调用。
  ***************************************************************************/
 StatusDamageAction::StatusDamageAction(EntityId actor, EntityId target,
-                                       std::int32_t base, DamageKind kind)
-    : actor_(actor), target_(target), base_(base), kind_(kind) {}
+                                       std::int32_t base, DamageKind kind, bool card_attack)
+    : actor_(actor), target_(target), base_(base), kind_(kind), card_attack_(card_attack) {}
 
 /***************************************************************************
   函数名称：StatusDamageAction::advance
@@ -151,8 +152,8 @@ StepResult StatusDamageAction::advance(ActionContext& context,
   if (!amount) {
     return Fault();
   }
-  context.scheduleFollowUp(std::make_unique<DamageAction>(actor_, target_,
-                                                         *amount));
+  const auto damage = card_attack_ ? EventRelicRuntime::CardAttackDamage(state, actor_, target_, *amount) : *amount;
+  context.scheduleFollowUp(std::make_unique<DamageAction>(actor_, target_, damage));
   return StepCompleted{};
 }
 

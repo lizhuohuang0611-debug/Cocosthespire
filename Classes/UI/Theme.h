@@ -59,6 +59,10 @@ public:
                               const std::function<void()>& on_click);
 
     void SetText(const std::string& text);
+    void SetOnClick(const std::function<void()>& callback)
+    {
+        on_click_ = callback;
+    }
     void SetEnabled(bool enabled);
     bool IsEnabled() const
     {
@@ -93,6 +97,10 @@ private:
     bool accent_ = false;
     float font_size_ = 22.0f;
 };
+
+/// 创建统一的背景音乐开关按钮，并挂到指定父节点。
+FlatButton* CreateMusicToggleButton(cocos2d::Node* parent, const cocos2d::Vec2& position,
+                                    const cocos2d::Size& size = cocos2d::Size(150.0f, 44.0f));
 
 }  // namespace cocosthespire
 

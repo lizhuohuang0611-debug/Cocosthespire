@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "Battle/Actions/ActionContext.h"
+#include "Battle/Actions/ActionExecutor.h"
 #include "Battle/Actions/ChoiceActions.h"
 #include "Battle/Actions/DamageAction.h"
 #include "Battle/Actions/DrawCardsAction.h"
@@ -18,6 +19,7 @@
 #include "Battle/Systems/CardMutationSystem.h"
 #include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/DrawSystem.h"
+#include "Battle/Systems/EnemyDefeat.h"
 #include "Battle/Systems/PileOperations.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Core/Contracts/StatusIds.h"
@@ -51,8 +53,8 @@ bool Increase(int& value, int amount) {
 }
 
 bool Valid(const CardTriggerSpec& spec, const ContentRegistry& registry) {
-  if (spec.timing < When::Immediate || spec.timing > When::AllyHit ||
-      spec.response < Response::Block || spec.response > Response::PoisonAllyTarget ||
+  if (spec.timing < When::Immediate || spec.timing > When::PaidFixedCard ||
+      spec.response < Response::Block || spec.response > Response::ReplayFirstAttack ||
       spec.filter > CardClass::Power || !spec.interval || (spec.delay && spec.thisTurn) ||
       (spec.amount < 0 && spec.response != Response::AdjustDraw) || spec.growth < 0) return false;
   if (spec.timing == When::Immediate && (spec.delay || spec.interval != 1)) return false;
@@ -69,6 +71,7 @@ bool Valid(const CardTriggerSpec& spec, const ContentRegistry& registry) {
     case Response::WeakenOnAttack: return spec.timing == When::EnemyAttacked && spec.thisTurn;
     case Response::PoisonAllyTarget: return spec.timing == When::AllyHit && spec.thisTurn;
     case Response::Flank: return spec.timing == When::Immediate;
+    case Response::ReplayFirstAttack: return spec.timing == When::Immediate && spec.amount == 1;
     default: break;
   }
   if (spec.response == Response::AdjustDraw && spec.timing != When::TurnStart) return false;
@@ -93,6 +96,43 @@ class RestoreSelection final : public GameAction {
  private:
   PlayerId owner_;
   std::optional<CardSelectionRecord> selection_;
+};
+
+// 洗牌奖励可插入原抽牌动作的两次实抽之间；只恢复原抽牌记录，不回滚实际抽牌。
+class RestoreDraw final : public ActionFinalizer {
+ public:
+  explicit RestoreDraw(PlayerState& player)
+      : owner_(player.player), cards_(std::move(player.lastDrawn)),
+        views_(std::exchange(player.lastDrawnBeforeMutation, std::nullopt)) {}
+
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    if (!Restore(context.state())) return ActionFault{ActionFaultCode::StateInvariant};
+    return StepCompleted{};
+  }
+
+  CancelResult cancel(BattleState& state) override {
+    return Restore(state) ? CancelResult::Unwind : CancelResult::Fault;
+  }
+
+ private:
+  bool Restore(BattleState& state) {
+    auto* player = state.findPlayer(owner_);
+    if (!player) return false;
+    if (player->isAlive()) {
+      // 触发链可能移除能力牌实例；实抽时冻结的卡面仍属于原抽牌记录。
+      cards_.erase(std::remove_if(cards_.begin(), cards_.end(), [&](CardInstanceId id) {
+        return std::none_of(state.cardInstances.begin(), state.cardInstances.end(),
+                            [id](const auto& card) { return card.id == id; });
+      }), cards_.end());
+      player->lastDrawn = std::move(cards_);
+      player->lastDrawnBeforeMutation = std::move(views_);
+    }
+    return true;
+  }
+
+  PlayerId owner_;
+  std::vector<CardInstanceId> cards_;
+  std::optional<std::vector<CardView>> views_;
 };
 
 // 先按登记顺序截取本次应执行的响应，再在各自的行动步骤重验存活与目标。
@@ -120,7 +160,12 @@ class Respond final : public GameAction {
       case Response::BlockOnDefend:
         next(std::make_unique<GainBlockAction>(owner_, n)); break;
       case Response::Energy: next(std::make_unique<GainEnergyAction>(owner_, n)); break;
-      case Response::Draw: next(std::make_unique<DrawCardsAction>(owner_, n)); break;
+      case Response::Draw: {
+        auto restore = spec_.timing == When::Shuffled ? std::make_unique<RestoreDraw>(*p) : nullptr;
+        next(std::make_unique<DrawCardsAction>(owner_, n));
+        if (restore) next(std::move(restore));
+        break;
+      }
       case Response::Heal: next(std::make_unique<HealAction>(owner_, n)); break;
       case Response::LoseHp: next(std::make_unique<DamageAction>(owner_, owner_, n, DamageKind::HpLoss)); break;
       case Response::Strength: gain(kStrengthStatus, n); break;
@@ -157,10 +202,18 @@ class Respond final : public GameAction {
           const auto target = targets[card_detail::RandomIndex(p->effectRandom, targets.size())];
           targets.assign(1, target);
         }
-        for (const auto target : targets) {
-          if (spec_.response == Response::PoisonAll)
-            next(std::make_unique<ApplyStatusAction>(owner_, target, kPoisonStatus, n));
-          else next(std::make_unique<DamageAction>(owner_, target, n, DamageKind::NonAttack));
+        if (spec_.response == Response::DamageAll) {
+          std::vector<std::unique_ptr<GameAction>> hits;
+          hits.reserve(targets.size());
+          for (const auto target : targets)
+            hits.push_back(std::make_unique<DamageAction>(owner_, target, n, DamageKind::NonAttack));
+          EnemyDefeat::ScheduleBatch(context, std::move(hits));
+        } else {
+          for (const auto target : targets) {
+            if (spec_.response == Response::PoisonAll)
+              next(std::make_unique<ApplyStatusAction>(owner_, target, kPoisonStatus, n));
+            else next(std::make_unique<DamageAction>(owner_, target, n, DamageKind::NonAttack));
+          }
         }
         break;
       }
@@ -228,6 +281,7 @@ class Respond final : public GameAction {
       case Response::FreeAttack: if (!Increase(p->freeAttacks, n)) return invalid; break;
       case Response::FreeSkill: if (!Increase(p->freeSkills, n)) return invalid; break;
       case Response::ReplayAttack: if (!Increase(p->replayAttacks, n)) return invalid; break;
+      case Response::ReplayFirstAttack: p->replayFirstAttack = true; break;
       case Response::ReplaySkill: if (!Increase(p->replaySkills, n)) return invalid; break;
       case Response::SlySkills: p->slySkills = true; break;
       case Response::ReturnFirstCard: p->returnFirstCard = true; break;
@@ -285,6 +339,17 @@ class Respond final : public GameAction {
   EntityId other_;
 };
 
+class PaidFixedCard final : public GameAction {
+ public:
+  explicit PaidFixedCard(EntityId actor) : actor_(actor) {}
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    QueueCardTriggers(context, actor_, When::PaidFixedCard);
+    return StepCompleted{};
+  }
+ private:
+  EntityId actor_;
+};
+
 class Played final : public GameAction {
  public:
   Played(EntityId actor, CardClass kind, CardInstanceId card) : actor_(actor), kind_(kind), card_(card) {}
@@ -328,9 +393,13 @@ class CardRuleAction final : public GameAction {
         context.scheduleFollowUp(std::make_unique<ApplyStatusAction>(actor_, target_, kWeakStatus, amount));
       }
     } else if (std::holds_alternative<ShuffleDiscardSpec>(effect_)) {
-      const auto result = DrawSystem::ShuffleDiscard(state, p->player);
+      std::vector<CardInstanceId> moved;
+      const auto result = DrawSystem::ShuffleDiscard(state, p->player, &moved);
       if (result == ShuffleResult::Fault) return fault;
-      if (result == ShuffleResult::Shuffled) QueueCardTriggers(context, actor_, When::Shuffled);
+      if (result == ShuffleResult::Shuffled) {
+        QueueCardTriggers(context, actor_, When::Shuffled);
+        EventRelicRuntime::QueueAfterReshuffle(context, p->player, moved);
+      }
     } else return fault;
     return StepCompleted{};
   }
@@ -364,6 +433,10 @@ std::unique_ptr<GameAction> MakeCardRuleAction(EntityId actor, const std::vector
 
 std::unique_ptr<GameAction> MakePlayedTrigger(EntityId actor, CardClass kind, CardInstanceId card) {
   return std::make_unique<Played>(actor, kind, card);
+}
+
+std::unique_ptr<GameAction> MakePaidFixedCardTrigger(EntityId actor) {
+  return std::make_unique<PaidFixedCard>(actor);
 }
 
 void QueueCardTriggers(ActionContext& context, EntityId actor, CardTiming timing,
@@ -404,7 +477,8 @@ void QueueCardTriggers(ActionContext& context, EntityId actor, CardTiming timing
   }
 }
 
-void OnCardExhausted(ActionContext& context, EntityId actor, CardInstanceId card) {
+void OnCardExhausted(ActionContext& context, EntityId actor, CardInstanceId card, bool active) {
+  if (active) EventRelicRuntime::OnActiveExhaust(context, actor, card);
   const auto* form = Form(context.state(), card);
   if (form && form->energyOnExhaust)
     context.scheduleFollowUp(std::make_unique<GainEnergyAction>(actor, form->energyOnExhaust));
@@ -469,5 +543,6 @@ void ExpireCardTriggers(PlayerState& owner, std::uint32_t round) {
     if (active.spec.timing == When::Played && active.spec.interval > 1) active.occurrences = 0;
   }
   owner.replayAttacks = owner.replaySkills = 0;
+  owner.replayFirstAttack = false;
 }
 }  // namespace cts::battle

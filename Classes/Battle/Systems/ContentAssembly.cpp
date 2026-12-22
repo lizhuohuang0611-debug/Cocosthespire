@@ -13,6 +13,8 @@
 #include "Battle/Systems/HookSystem.h"
 #include "Model/BattleState.h"
 #include "Battle/Systems/RuntimeEffectSystem.h"
+#include "Battle/Systems/StatusSystem.h"
+#include "Core/Contracts/StatusIds.h"
 
 namespace cts::battle {
 namespace {
@@ -143,6 +145,7 @@ std::optional<TurnConfig> ContentAssembly::Build(
         config.seats.back().dragonEffects.push_back(relic->dragonEffect);
       }
       if (relic->drawOnFirstHeavyAttack) config.seats.back().drawOnFirstHeavyAttack = true;
+      EventRelicRuntime::Install(config.seats.back().eventRelics, id);
       for (const auto& hook : relic->hooks) {
         config.hooks.push_back({player.entity, hook, &registry});
       }
@@ -155,9 +158,20 @@ std::optional<TurnConfig> ContentAssembly::Build(
     if (!binding) return std::nullopt;
     const auto* definition = registry.findEnemy(binding->definition);
     if (!definition || definition->id != binding->definition || definition->maxHp <= 0 ||
-        definition->mechanic > BossMechanic::Dragon || definition->openingBlock < 0 ||
+        definition->mechanic > BossMechanic::Dragon || definition->monster > MonsterMechanic::Discipline ||
+        (definition->mechanic != BossMechanic::None && definition->monster != MonsterMechanic::None) ||
+        definition->openingBlock < 0 ||
         definition->openingArtifact < 0 || (definition->secondPhaseHp && *definition->secondPhaseHp <= 0)) {
       return std::nullopt;
+    }
+    std::vector<StatusTypeId> openingTypes;
+    for (const auto& status : definition->openingStatuses) {
+      if (status.stacks <= 0 || status.status == kArtifactStatus ||
+          !StatusSystem::CanApply(status.status, status.stacks) ||
+          std::find(openingTypes.begin(), openingTypes.end(), status.status) != openingTypes.end()) {
+        return std::nullopt;
+      }
+      openingTypes.push_back(status.status);
     }
     const auto* policy = registry.findEnemyPolicy(definition->policy);
     if (!policy && definition->mechanic != BossMechanic::Hematite &&
@@ -179,7 +193,8 @@ std::optional<TurnConfig> ContentAssembly::Build(
     }
     config.enemies.push_back({enemy.entity, 0, policy, definition->mechanic,
                               definition->openingBlock, definition->openingArtifact,
-                              definition->secondPhaseHp, parent});
+                              definition->secondPhaseHp, parent, definition->openingStatuses,
+                              definition->monster});
   }
   std::sort(entities.begin(), entities.end());
   if (std::adjacent_find(entities.begin(), entities.end()) != entities.end()) {

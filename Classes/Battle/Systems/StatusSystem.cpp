@@ -140,7 +140,8 @@ bool StatusSystem::IsSupported(StatusTypeId type) {
          type == kFanStatus || type == kRandomAimStatus ||
          kIntangibleStatus == type || kReplayStrikeStatus == type ||
          type == kRegenerationStatus || type == kBarricadeStatus || type == kCrownStatus ||
-         type == kRageStatus || type == kStaggeredStatus || type == kSleepingStatus;
+         type == kRageStatus || type == kStaggeredStatus || type == kSleepingStatus ||
+         type == kDormantStatus || type == kMetallicizeStatus || type == kShatterStatus;
 }
 
 /***************************************************************************
@@ -390,6 +391,14 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
       return std::nullopt;
     numerator *= vulnerablePercent;
     denominator *= 100;
+  }
+  const auto shatter = Stacks(state, target, kShatterStatus);
+  if (!shatter) return std::nullopt;
+  if (*shatter > 0) {
+    const auto factor = static_cast<std::int64_t>(*shatter) + 2;
+    if (numerator > std::numeric_limits<std::int64_t>::max() / factor) return std::nullopt;
+    numerator *= factor;
+    denominator *= 2;
   }
   const auto damage = numerator / denominator;
   if (damage > std::numeric_limits<std::int32_t>::max()) {

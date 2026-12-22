@@ -20,6 +20,9 @@
 #include "Battle/Actions/DrawCardsAction.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/BossMechanics.h"
+#include "Battle/Systems/EnemyReactions.h"
+#include "Battle/Systems/EnemyCards.h"
+#include "Battle/Systems/EnemyDefeat.h"
 #include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/CardMutationSystem.h"
 #include "Battle/Systems/CardCostSystem.h"
@@ -290,13 +293,14 @@ class DiscardHandAction final : public GameAction {
                                         : definition->base;
       if (CardCostSystem::Ethereal(*card, form)) destinations.emplace_back(id, CardZone::Exhaust);
       else if (player->keepHandRound != state.stamp.round && !CardCostSystem::Retained(*card, form) &&
-               !(form.shivTag && player->firstShivBonus > 0))
+               !(form.shivTag && player->firstShivBonus > 0) &&
+               !EventRelicRuntime::RetainsForCleanup(*player, id, state.stamp.round))
         destinations.emplace_back(id, CardZone::Discard);
     }
     for (const auto& [id, destination] : destinations) {
       if (CardPileSystem::Move(state, player_, id, CardZone::Hand, destination) != CardMoveResult::Moved)
         return Fault();
-      if (destination == CardZone::Exhaust) OnCardExhausted(context, player->entity, id);
+      if (destination == CardZone::Exhaust) OnCardExhausted(context, player->entity, id, false);
     }
     CardCostSystem::EndRound(state, player_);
     return StepCompleted{};
@@ -375,6 +379,7 @@ class EndPlayerTurnAction final : public GameAction {
     QueuePlating(context, player->entity);
     BossMechanics::BeforeHandDamage(context, player_);
     context.scheduleFollowUp(std::make_unique<EndHandEffects>(player_, config_));
+    EventRelicRuntime::QueueEndTurn(context, player_);
     context.scheduleFollowUp(
         std::make_unique<DiscardHandAction>(player_, config_));
     context.scheduleFollowUp(
@@ -469,16 +474,18 @@ class FinishStartPlayerTurnAction final : public GameAction {
     if (!player->isAlive()) {
       return StepCompleted{};
     }
+    EventRelicRuntime::OnTurnStarting(state, *player, config_->cards);
     // 抽牌动作及其所有洗牌续接都结束后，才轮到下一席位。
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::TurnStarting, player->entity));
     QueueCardTriggers(context, player->entity, CardTiming::TurnStart);
     context.scheduleFollowUp(std::make_unique<NormalDrawAction>(player_));
+    context.scheduleFollowUp(EnemyCards::AfterNormalDraw(player_));
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::AfterNormalDraw, player->entity));
     QueueCardTriggers(context, player->entity, CardTiming::AfterDraw);
     // 格挡已在毒伤前由 StartPlayerTurnAction 清除。
-    player->energy = seat->baseEnergy;
+    player->energy = EnemyReactions::BaseEnergy(state, seat->baseEnergy);
     player->normalDrawPending = seat->drawPerTurn;
     return StepCompleted{};
   }
@@ -658,6 +665,7 @@ class PrepareRoundAction final : public GameAction {
     }
     ++state.stamp.round;
     BossMechanics::BeginRound(state);
+    EnemyReactions::BeginRound(state);
     // PhaseChanged 同时携带轮次：首轮 Initialization 的轮次变化也记录。
     state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
     for (auto& player : state.players) {
@@ -707,7 +715,13 @@ class BeginBattleHooksAction final : public GameAction {
     // CTS_P48_SEED：独立于每席位洗牌的敌人决策流。
     context.state().content = config_->registry;
     context.state().enemyDecisionRandom.seed(config_->enemyDecisionSeed ^ 0x454E454D59524E47ULL);
-    if (!BossMechanics::Initialize(context.state(), *config_)) return Fault();
+    if (!BossMechanics::Initialize(context.state(), *config_) ||
+        !EnemyDefeat::Initialize(context.state())) return Fault();
+    for (const auto& seat : config_->seats) {
+      auto* player = context.state().findPlayer(seat.player);
+      if (!player) return Fault();
+      player->eventRelics = seat.eventRelics;
+    }
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::BattleStarted, std::nullopt));
     context.scheduleFollowUp(std::make_unique<PrepareRoundAction>(config_, true));
@@ -765,6 +779,10 @@ class PerformEnemyAttackAction final : public GameAction {
       return Fault();
     }
     // CTS_P48_EXECUTE：正式策略走完整计划；保留 P3 固定攻击原型。
+    if (enemy->defeat.skipAction) {
+      context.scheduleFollowUp(std::make_unique<DecayTimedStatusesAction>(enemy_));
+      return StepCompleted{};
+    }
     if (plan->policy) {
       context.scheduleFollowUp(std::make_unique<ExecuteEnemyPlanAction>(enemy_, config_));
     } else {
@@ -815,11 +833,14 @@ class EnemyAction final : public GameAction {
     if (state.phase != BattlePhase::EnemyAction || !enemy) {
       return Fault();
     }
+    const auto begin = EnemyDefeat::BeginAction(context, enemy_);
+    if (!std::holds_alternative<StepCompleted>(begin)) return begin;
     if (!enemy->isAlive()) {
       return StepCompleted{};
     }
     const auto barricade = StatusSystem::Stacks(state, enemy_, kBarricadeStatus);
     if (!barricade) return Fault();
+    if (enemy->monster == MonsterMechanic::ShieldBash) enemy->monsterShieldBeforeClear = enemy->block;
     if (*barricade == 0) enemy->block = 0;
     context.scheduleFollowUp(std::make_unique<PoisonTickAction>(enemy_));
     // 已召唤的矿石可正常吃毒，但没有主动招式或意图。
@@ -918,9 +939,11 @@ class BeginEnemyPhaseAction final : public GameAction {
     if (state.phase != BattlePhase::EndTurnSettlement) {
       return Fault();
     }
-    context.scheduleFollowUp(std::make_unique<EnemySequenceAction>(config_, 0));
     state.phase = BattlePhase::EnemyAction;
     state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+    const auto begin = EnemyDefeat::BeginPhase(context);
+    if (!std::holds_alternative<StepCompleted>(begin)) return begin;
+    context.scheduleFollowUp(std::make_unique<EnemySequenceAction>(config_, 0));
     return StepCompleted{};
   }
 

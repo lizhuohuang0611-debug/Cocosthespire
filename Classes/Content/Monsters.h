@@ -22,19 +22,10 @@ struct MonsterOpening {
 };
 
 // 不是玩家牌的 TargetBinding。友方支援指向开战站位，绝不能发给预告中的玩家。
-enum class MonsterSupport { None, First, Second, AllOthers };
-struct AllyEffect {
-  MonsterSupport target = MonsterSupport::None;
-  int block = 0;
-  int strength = 0;
-};
-
-enum class MonsterAbility {
-  None, Overload, Probe, Burn, Supply, Demolition, Barrel, Hearing, FeignDeath, Reflection,
-  Imitate, Sleep, Bell, Steal, ProtectThief, ShieldBash, Drain, Swordsman, Mirror,
-  Pendulum, Shatter, Infection, Enrage, Pride, Escort, Fury, Judgment, Train,
-  LifeLink, Champion, Imbalance, Discipline
-};
+using MonsterSupport = battle::EnemySupport;
+using AllyEffect = battle::EnemyAid;
+using MonsterAbility = battle::MonsterMechanic;
+using battle::MonsterFacts;
 
 struct MonsterMove {
   std::uint32_t id;
@@ -43,19 +34,6 @@ struct MonsterMove {
   AllyEffect allies{};
   // 目录明确区分额外机制与可直接执行的基础效果，不能把说明文字当战斗行为。
   std::string_view special{};
-};
-
-// 只读的实际结算事实。缺值表示当前核心未提供，不用玩家剩余 HP 或状态猜测上次伤害。
-struct MonsterFacts {
-  std::optional<bool> previousHit;
-  std::optional<std::uint32_t> leaderMove;
-  std::optional<bool> awakened;
-  std::vector<battle::CardDefinitionId> played;
-  int reflectedLoss = 0;
-  bool crossedThreshold = false;
-  bool enraged = false;
-  bool skipped = false;
-  std::uint32_t firstRound = 1;
 };
 
 struct MonsterInfo final : battle::IEnemyPolicy {

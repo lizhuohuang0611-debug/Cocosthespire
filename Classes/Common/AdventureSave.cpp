@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 
@@ -177,13 +179,30 @@ bool GameSession::SaveGame(const std::string& path) const
     writer.U32(static_cast<std::uint32_t>(blob.size()));
     writer.data.append(blob);
 
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out)
+    try
+    {
+        const auto destination = std::filesystem::u8path(path);
+        std::random_device random;
+        auto temp = destination;
+        temp += ".tmp-" + std::to_string(random()) + "-" + std::to_string(random());
+        std::error_code error;
+        if (std::filesystem::exists(temp, error) || error) return false;
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out.write(writer.data.data(), static_cast<std::streamsize>(writer.data.size()));
+        out.close();
+        if (out) std::filesystem::rename(temp, destination, error);
+        if (!out || error)
+        {
+            std::filesystem::remove(temp, error);
+            return false;
+        }
+        return true;
+    }
+    catch (const std::exception&)
     {
         return false;
     }
-    out.write(writer.data.data(), static_cast<std::streamsize>(writer.data.size()));
-    return out.good();
 }
 
 bool GameSession::LoadGame(const std::string& path)

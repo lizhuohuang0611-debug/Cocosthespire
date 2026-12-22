@@ -43,6 +43,7 @@ private:
         cocos2d::Vec2 center;
         float radius = 56.0f;
         bool alive = true;
+        bool feigning = false;
     };
 
     void BuildTopBar();

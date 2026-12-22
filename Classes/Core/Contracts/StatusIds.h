@@ -41,6 +41,12 @@ inline constexpr StatusTypeId kCrownStatus{23};
 inline constexpr StatusTypeId kRageStatus{24};
 inline constexpr StatusTypeId kStaggeredStatus{25};
 inline constexpr StatusTypeId kSleepingStatus{26};
+inline constexpr StatusTypeId kDormantStatus{27};
+inline constexpr StatusTypeId kMetallicizeStatus{28};
+inline constexpr StatusTypeId kShatterStatus{29};
+// 仅快照展示，不能作为主动施加的状态。
+inline constexpr StatusTypeId kFeigningViewStatus{30};
+inline constexpr StatusTypeId kEscapedViewStatus{31};
 
 }  // namespace cts::battle
 

@@ -93,8 +93,8 @@ namespace cts::battle
     }
 
     // 先查实例表，确认真实存在且唯一，再验证归属。
-    const CardInstance *instance = nullptr;
-    for (const auto &candidate : state.cardInstances)
+    CardInstance *instance = nullptr;
+    for (auto &candidate : state.cardInstances)
     {
       if (candidate.id == card)
       {
@@ -133,6 +133,7 @@ namespace cts::battle
     // 若 push_back 分配失败，来源仍未改变。实例 ID 的删除不抛异常。
     destination->push_back(card);
     source->erase(position);
+    if (from == CardZone::Hand) instance->infection = 0;
     // 普通或胜利收尾离开 Resolving 后，本次选择和位置不得流入下一张牌。
     if (from == CardZone::Resolving && player->resolvingCard == card) {
       player->resolvingHandIndex.reset();

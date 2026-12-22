@@ -57,6 +57,8 @@ struct EnemyView
     bool is_boss = false;
     bool has_intent = false;
     unsigned phase = 1;
+    bool feigning = false;
+    bool escaped = false;
 };
 
 struct PendingChoiceView

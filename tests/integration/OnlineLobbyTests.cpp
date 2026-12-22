@@ -477,7 +477,9 @@ struct FlowStrongSeat {
     const auto kSwift = cts::content::CardId(cts::content::CardPool::Colorless, 27);
     cts::content::AncientResult start{
         cts::content::ancient::A03,
-        {{kBreak, true}, {kBreak, true}, {kBreak, true}, {kBreak, true}, {kSwift, true}},
+        {{kBreak, true}, {kBreak, true}, {kBreak, true}, {kBreak, true},
+         {kBreak, true}, {kBreak, true}, {kBreak, true}, {kBreak, true},
+         {kSwift, true}, {kSwift, true}},
         200, 200};
     return cts::content::AdventureSeat{id, cts::content::kIroncladCharacter, start};
   }
@@ -605,9 +607,35 @@ void DriveAdventureBattleToEnd(cts::content::AdventureRun& run,
     for (std::size_t i = 0; i < state.players.size() && !state.outcome && !state.pendingChoice.has_value(); ++i) {
       const auto player = state.players[i];
       if (player.combatant.hp <= 0 || player.ready) continue;
+      const auto kCoin = cts::content::CardId(cts::content::CardPool::Special, 3);
+      const auto kTemptation = cts::content::CardId(cts::content::CardPool::Special, 6);
       BattleCommand command = EndTurnCommand{};
       for (const auto& card : player.hand) {
         if (card.energyCost > player.energy) continue;
+        if (card.definition == kCoin)
+        {
+          if (player.energy >= 2)
+          {
+            continue;
+          }
+          bool canSpend = false;
+          for (const auto& other : player.hand)
+          {
+            if (other.id != card.id && other.energyCost > player.energy &&
+                other.energyCost <= player.energy + 2)
+            {
+              canSpend = true;
+            }
+          }
+          if (!canSpend)
+          {
+            continue;
+          }
+        }
+        if (card.definition == kTemptation && player.hand.size() > 8)
+        {
+          continue;
+        }
         const auto* info = cts::content::FindCardInfo(card.definition);
         if (info == nullptr || !info->playable) continue;
         const auto& form = card.upgraded && info->playable->upgraded
@@ -725,7 +753,7 @@ void CheckFullOnlineAdventureFlow() {
         if (pv.done) continue;
         network::OnlineAdventureAction action;
         action.type = network::OnlineAdventureActionType::ChooseCard;
-        action.arg = pv.cards.empty() ? -1 : 0;
+        action.arg = -1;
         Require(submit(seat, action), "Flow reward card action failed");
         any = true;
       }
@@ -775,24 +803,7 @@ void CheckFullOnlineAdventureFlow() {
         action.type = network::OnlineAdventureActionType::Camp;
         action.arg = 0;
         action.arg2 = -1;
-        bool done = pv.hp < pv.maxHp && submit(seat, action);
-        if (!done) {
-          action.arg = 1;
-          action.arg2 = -1;
-          for (std::size_t i = 0; i < pv.deckCards.size(); ++i) {
-            if (!pv.deckCards[i].upgraded) {
-              action.arg2 = static_cast<int>(i);
-              break;
-            }
-          }
-          if (action.arg2 >= 0) done = submit(seat, action);
-        }
-        if (!done) {
-          action.arg = 2;
-          action.arg2 = 0;
-          done = submit(seat, action);
-        }
-        Require(done, "Flow camp action failed");
+        Require(submit(seat, action), "Flow camp action failed");
         any = true;
       }
       Require(any, "Campfire phase has no pending seat");

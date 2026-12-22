@@ -17,7 +17,7 @@ using namespace cts::battle;
 using namespace cts::content;
 
 constexpr std::uint64_t kSeed = 236;
-constexpr std::uint64_t kStarterDragonSeed = 274;  // 仅固定最终战洗牌；不更改地图、先古或奖励流。
+constexpr std::uint64_t kStarterDragonSeed = 280;  // 仅固定最终战洗牌；不更改地图、先古或奖励流。
 constexpr PlayerId kPlayer{1};
 constexpr auto kBreak = CardId(CardPool::Ironclad, 501);
 constexpr auto kSwift = CardId(CardPool::Colorless, 27);
@@ -74,7 +74,8 @@ void TakeReward(AdventureRun& run, BattleId id, RoomType type, RunRandom& random
       {BattleId{1}, CardId(iron, 117)}, {BattleId{2}, CardId(iron, 109)}, {BattleId{3}, CardId(iron, 203)},
       {BattleId{6}, CardId(iron, 119)}, {BattleId{11}, CardId(iron, 319)}, {BattleId{12}, CardId(iron, 203)},
       {BattleId{14}, CardId(iron, 223)}, {BattleId{17}, CardId(iron, 215)}, {BattleId{20}, CardId(iron, 223)},
-      {BattleId{22}, CardId(iron, 322)}, {BattleId{31}, CardId(iron, 213)}, {BattleId{33}, CardId(iron, 306)}};
+      {BattleId{22}, CardId(iron, 322)}, {BattleId{25}, CardId(iron, 222)}, {BattleId{26}, CardId(iron, 117)},
+      {BattleId{31}, CardId(iron, 213)}, {BattleId{33}, CardId(iron, 306)}};
   std::optional<std::size_t> slot;
   if (const auto pick = picks.find(id); pick != picks.end()) {
     for (std::size_t i = 0; i < offer.choices.size(); ++i) {
@@ -146,9 +147,9 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon
     });
     // 先回能、挂能力和易伤；与我一战！先加力量，扯碎再打多段伤害。
     // 有易伤时先打欺凌和剑柄打击，否则先用上勾拳或痛击补易伤。
-    constexpr std::array<std::uint16_t, 13> setup{223, 322, 319, 119, 205, 306, 213, 3, 203, 109, 117, 1, 2};
-    constexpr std::array<std::uint16_t, 13> combo{223, 322, 319, 119, 205, 306, 203, 109, 213, 3, 117, 1, 2};
-    constexpr std::array<std::uint16_t, 13> finish{223, 322, 319, 119, 205, 306, 203, 109, 1, 213, 3, 117, 2};
+    constexpr std::array<std::uint16_t, 14> setup{223, 322, 319, 119, 205, 306, 213, 3, 203, 109, 222, 117, 1, 2};
+    constexpr std::array<std::uint16_t, 14> combo{223, 322, 319, 119, 205, 306, 203, 109, 213, 3, 222, 117, 1, 2};
+    constexpr std::array<std::uint16_t, 14> finish{223, 322, 319, 119, 205, 306, 203, 109, 1, 213, 3, 222, 117, 2};
     const auto vulnerable = enemy::Stacks(enemy->combatant, kVulnerableStatus);
     const bool closeToLethal = vulnerable && enemy->combatant.hp + enemy->combatant.block <= 18;
     auto order = closeToLethal ? finish : vulnerable ? combo : setup;
@@ -189,7 +190,16 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon
 
 void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom* starter) {
   const BattleId id{floor};
-  const auto seed = starter && type == RoomType::Dragon ? kStarterDragonSeed : kSeed + floor;
+  auto seed = kSeed + floor;
+  if (starter) {
+    // 正式剪刀路线固定几场关键战斗的洗牌，地图、奖励流和起始构筑不变。
+    // 初始格挡／人工制品实装后，上一段战斗的损血也会带进接下来的首领战。
+    if (floor == 22) seed = 271;  // 沉睡巨人
+    if (floor == 31) seed = 268;  // 神殿裁判官
+    if (floor == 33) seed = 281;  // 第三阶段首领
+    if (floor >= 23 && floor <= 33) seed += 37;  // 第三阶段各战采用固定的独立洗牌流。
+    if (type == RoomType::Dragon) seed = kStarterDragonSeed;
+  }
   const auto start = run.StartBattle(id, seed);
   if (start.error || start.update.stopped || !start.update.frame) {
     throw std::runtime_error("开战失败，原因=" +
@@ -211,8 +221,20 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
   auto state = opening;
   while (!state.outcome) {
     Check(++sequence <= 200, "战斗超出命令预算");
-    const auto update = run.Submit(kPlayer, {state.stamp, kPlayer, CommandId{sequence}, sequence,
-                                            NextCommand(state, starter != nullptr, dragon != nullptr)});
+    auto command = NextCommand(state, starter != nullptr, dragon != nullptr);
+    if (starter && (floor == 22 || floor == 30 || floor == 31 || floor == 33 || floor == 35)) {
+      const auto& player = state.players.front();
+      const auto& potions = run.Resources().Assets(kPlayer)->potions;
+      for (const auto potion : potions.held()) {
+        if ((player.combatant.maxHp - player.combatant.hp >= 14 && potion == PotionId::BloodPotion) ||
+            (player.energy <= 1 && potion == PotionId::CunningPotion) ||
+            (player.combatant.hp <= 24 && potion == PotionId::GhostInAJar)) {
+          command = UsePotionCommand{static_cast<PotionDefinitionId>(potion), {}};
+          break;
+        }
+      }
+    }
+    const auto update = run.Submit(kPlayer, {state.stamp, kPlayer, CommandId{sequence}, sequence, command});
     Check(update.frame && !update.stopped && !update.results.empty() &&
           update.results.front().state == CommandState::Resolved, "战斗命令未正常结算");
     state = update.frame->snapshot;
@@ -291,6 +313,16 @@ void StarterShop(AdventureRun& run, int stage, MapNodeId node) {
   const int gold = player.gold;
   Check(run.RemoveAtShop(kPlayer, stage, node, stage == 1 ? 5 : 0) &&
         player.gold == gold - price, "商店付费删牌失败");
+  // 正式库存与价格可用时购置药水；仍需通过普通付款和席位库存校验。
+  const auto potions = run.Stock(kPlayer)->potions;
+  for (std::size_t i = 0; i < potions.size(); ++i) {
+    const auto& slot = potions[i];
+    if (slot.potion != PotionId::BloodPotion && slot.potion != PotionId::CunningPotion &&
+        slot.potion != PotionId::GhostInAJar) continue;
+    if (player.gold >= slot.price && !run.Resources().Assets(kPlayer)->potions.full()) {
+      Check(run.BuyPotion(kPlayer, stage, node, i), "药水购置失败");
+    }
+  }
   if (stage != 2) return;
 
   // 第二家再从真实货架购买与我一战！，沿用当前有效折扣。

@@ -1,3 +1,4 @@
+#include "Audio/MusicManager.h"
 #include "Common/AdventureSave.h"
 #include "Common/Constants.h"
 #include "Common/GameSession.h"
@@ -33,6 +34,7 @@ public:
             return false;
         }
         theme::AddBackground(this);
+        MusicManager::Get().PlayMainMenu();
 
         auto* title = theme::MakeLabel("COCOS THE SPIRE", 62.0f, theme::kGold);
         title->enableShadow(Color4B(0, 0, 0, 160), Size(3, -3));
@@ -47,6 +49,8 @@ public:
         divider->drawSegment(Vec2(500, 506), Vec2(780, 506), 1.0f,
                              theme::ToColor4F(theme::kGold, 0.35f));
         addChild(divider);
+
+        CreateMusicToggleButton(this, Vec2(kDesignWidth - 132.0f, 660.0f));
 
         const bool has_save = HasSaveFile();
         float button_y = 438.0f;
@@ -84,10 +88,10 @@ public:
         addChild(online);
         button_y -= 76.0f;
 
-        auto* boss_test = FlatButton::Create("Boss 测试", Size(320, 62),
-                                             []() { SceneRouter::GoToBossTest(); });
-        boss_test->setPosition(kDesignWidth * 0.5f, button_y);
-        addChild(boss_test);
+        auto* monster_test = FlatButton::Create("全怪物测试", Size(320, 62),
+                                                []() { SceneRouter::GoToBossTest(); });
+        monster_test->setPosition(kDesignWidth * 0.5f, button_y);
+        addChild(monster_test);
         button_y -= 76.0f;
 
         auto* quit =

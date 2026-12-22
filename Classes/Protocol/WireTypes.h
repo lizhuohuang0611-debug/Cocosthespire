@@ -168,6 +168,7 @@ struct CardView
     CardDefinitionId definition{};
     bool upgraded = false;
     std::int32_t energyCost = 0;
+    std::int32_t infection = 0;
 };
 
 struct TargetRule

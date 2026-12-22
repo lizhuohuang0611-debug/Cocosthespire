@@ -16,8 +16,8 @@ using Move = DragonMove;
 constexpr EnemyPolicyId kPolicy{901};
 constexpr int kSoloHp = 300;
 constexpr int kDuoHp = 500;  // 双人每条生命的独立试玩值，不套用普通怪的倍率。
-constexpr EnemyDefinition kSolo{EnemyDefinitionId{901}, kSoloHp, kPolicy, kSoloHp, BossMechanic::Dragon};
-constexpr EnemyDefinition kDuo{EnemyDefinitionId{902}, kDuoHp, kPolicy, kDuoHp, BossMechanic::Dragon};
+const EnemyDefinition kSolo{EnemyDefinitionId{901}, kSoloHp, kPolicy, kSoloHp, BossMechanic::Dragon};
+const EnemyDefinition kDuo{EnemyDefinitionId{902}, kDuoHp, kPolicy, kDuoHp, BossMechanic::Dragon};
 constexpr auto kCoin = CardId(CardPool::Special, 3);
 constexpr auto kMolten = CardId(CardPool::Special, 4);
 constexpr auto kBurn = CardId(CardPool::Special, 5);

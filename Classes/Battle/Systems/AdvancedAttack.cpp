@@ -5,16 +5,19 @@
  ***************************************************************************/
 #include "Battle/Systems/AdvancedAttack.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <utility>
 #include <variant>
 
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/CardCostSystem.h"
+#include "Battle/Systems/EnemyDefeat.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Core/Contracts/StatusIds.h"
 #include "Model/BattleState.h"
@@ -92,13 +95,13 @@ bool ScaleHit(BattleState& state, PlayerState& owner, RepeatedAttackSpec& attack
 
 // 兄弟动作按依赖顺序完成：伤害及派生动作 -> 同目标附加状态 -> 下个目标。
 void ScheduleHit(ActionContext& context, EntityId actor, EntityId target,
-                 const RepeatedAttackSpec* attack) {
+                 const RepeatedAttackSpec* attack, bool card_attack) {
   if (!attack) {
     context.scheduleFollowUp(std::make_unique<PoisonTickAction>(target));
     return;
   }
   context.scheduleFollowUp(std::make_unique<StatusDamageAction>(
-      actor, target, attack->damage));
+      actor, target, attack->damage, DamageKind::Attack, card_attack));
   if (attack->afterHit) {
     // ApplyStatusAction 在实际执行时跳过已死亡目标，不再选择目标。
     const auto& status = *attack->afterHit;
@@ -110,8 +113,8 @@ void ScheduleHit(ActionContext& context, EntityId actor, EntityId target,
 class AdvancedAttackAction final : public GameAction {
  public:
   AdvancedAttackAction(EntityId actor, EntityId command_target,
-                       const PrimitiveEffectSpec& spec)
-      : actor_(actor), command_target_(command_target), spec_(spec) {}
+                       const PrimitiveEffectSpec& spec, bool card_attack)
+      : actor_(actor), command_target_(command_target), spec_(spec), card_attack_(card_attack) {}
 
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -155,11 +158,34 @@ class AdvancedAttackAction final : public GameAction {
       // 每次真击杀增加一整轮；当前轮仍须沿站位扫完，转阶段不算击杀。
       if (*echo_hit_ < owner->playDamage.size()) {
         const auto& hit = owner->playDamage[*echo_hit_];
-        if (hit.kind == DamageKind::Attack && hit.killed) ++*remaining_;
+        if (hit.kind == DamageKind::Attack && hit.killed) {
+          if (inside_sweep_) ++sweep_->kills;
+          else if (*remaining_ != std::numeric_limits<std::uint64_t>::max()) ++*remaining_;
+        }
       }
       echo_hit_.reset();
     }
+    if (!inside_sweep_ && sweep_) {
+      if (!sweep_->hit) return StepCompleted{};
+      *remaining_ += std::min(sweep_->kills, std::numeric_limits<std::uint64_t>::max() - *remaining_);
+      sweep_.reset();
+    }
     if (*remaining_ == 0) return StepCompleted{};
+
+    // 链接者的复仇按一次站位扫击结算；扫击中的重查、每段触发和回响记录保持不变。
+    if (!inside_sweep_ && next_enemy_ == 0 && spec_.targets == TargetBinding::AllLivingEnemies &&
+        EnemyDefeat::NeedsBatch(state)) {
+      sweep_ = std::make_shared<SweepResult>();
+      --*remaining_;
+      auto sweep = std::make_unique<AdvancedAttackAction>(*this);
+      sweep->inside_sweep_ = true;
+      sweep->remaining_ = 1;
+      std::vector<std::unique_ptr<GameAction>> actions;
+      actions.push_back(std::move(sweep));
+      EnemyDefeat::ScheduleBatch(context, std::move(actions));
+      context.scheduleFollowUp(std::make_unique<AdvancedAttackAction>(*this));
+      return StepCompleted{};
+    }
 
     // 群攻按站位逐个重查；随机段仅收集本段合格敌人，不按攻击次数分配。
     const auto start = next_enemy_;
@@ -190,8 +216,9 @@ class AdvancedAttackAction final : public GameAction {
                                                    candidates.size())];
     }
     if (target) {
+      if (inside_sweep_) sweep_->hit = true;
       if (attack && attack->source == RepeatSource::EchoKills) echo_hit_ = owner->playDamage.size();
-      ScheduleHit(context, actor_, *target, attack);
+      ScheduleHit(context, actor_, *target, attack, card_attack_);
     } else if (start == 0) {
       return StepCompleted{};  // 整段没有合格目标，后续空段也无需调度。
     }
@@ -205,12 +232,20 @@ class AdvancedAttackAction final : public GameAction {
   }
 
  private:
+  struct SweepResult {
+    bool hit = false;
+    std::uint64_t kills = 0;
+  };
+
   EntityId actor_;
   EntityId command_target_;
   PrimitiveEffectSpec spec_;
+  bool card_attack_;
   std::optional<std::uint64_t> remaining_;
   std::optional<std::size_t> echo_hit_;
   std::size_t next_enemy_ = 0;
+  std::shared_ptr<SweepResult> sweep_;
+  bool inside_sweep_ = false;
 };
 
 }  // namespace
@@ -250,14 +285,14 @@ bool ValidAdvancedAttack(const PrimitiveEffectSpec& spec) {
 
 std::unique_ptr<GameAction> MakeAdvancedAttack(
     EntityId actor, const std::vector<EntityId>& targets,
-    const PrimitiveEffectSpec& spec) {
+    const PrimitiveEffectSpec& spec, bool card_attack) {
   if (!ValidAdvancedAttack(spec)) return nullptr;
   EntityId target{};
   if (spec.targets == TargetBinding::CommandTargets) {
     if (targets.size() != 1 || targets.front() == actor) return nullptr;
     target = targets.front();
   }
-  return std::make_unique<AdvancedAttackAction>(actor, target, spec);
+  return std::make_unique<AdvancedAttackAction>(actor, target, spec, card_attack);
 }
 
 }  // namespace cts::battle
