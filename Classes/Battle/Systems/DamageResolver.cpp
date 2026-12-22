@@ -8,6 +8,7 @@
 
 #include "Battle/Systems/StatusSystem.h"
 #include "Core/Contracts/StatusIds.h"
+#include "Battle/Systems/EnemyReactions.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -17,7 +18,7 @@ namespace {
 // hp 和 block 是原对象成员的引用；给它们赋值就会修改真实战斗状态。
 // 这样无需为两个状态结构体引入共同父类，也不需要复制伤害公式。
 DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
-                               const DamageRequest& request, bool intangible) {
+                               const DamageRequest& request, bool intangible, const EnemyState* enemy = nullptr) {
   // 不合法的数据属于核心内部故障，不尝试偷偷修正它。
   if (max_hp <= 0 || hp < 0 || hp > max_hp || block < 0) {
     return ActionFault{ActionFaultCode::StateInvariant};
@@ -42,6 +43,7 @@ DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
   // 实际扣血不能大于当前 HP，否则会出现负数生命值。
   // 先计算全部结果，再统一写回，避免在计算途中改变状态。
   result.hp_lost = std::min(hp, limited);
+  if (enemy) result.hp_lost = EnemyReactions::LimitHpLoss(*enemy, result.hp_lost);
   block -= result.block_absorbed;
   hp -= result.hp_lost;
   // 前面已经排除了死亡目标，因此这里的 0 HP 表示本次新死亡。
@@ -81,7 +83,7 @@ DamageResolution DamageResolver::Resolve(BattleState& state,
   }
   for (auto& enemy : state.enemies) {
     if (enemy.entity == request.target) {
-      return ApplyToTarget(enemy.hp, enemy.maxHp, enemy.block, request, limited);
+      return ApplyToTarget(enemy.hp, enemy.maxHp, enemy.block, request, limited, &enemy);
     }
   }
 

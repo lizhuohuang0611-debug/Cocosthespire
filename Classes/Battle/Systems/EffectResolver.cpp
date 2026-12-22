@@ -54,6 +54,8 @@ namespace cts::battle
           valid = StatusSystem::CanApply(status->status, status->stacks);
         } else if (const auto* damage = std::get_if<DealDamageSpec>(&primitive->effect)) {
           valid = enemy_group && damage->amount >= 0;
+        } else if (const auto* damage = std::get_if<DirectDamageSpec>(&primitive->effect)) {
+          valid = enemy_group && damage->amount >= 0;
         } else if (const auto* block = std::get_if<GainBlockSpec>(&primitive->effect)) {
           valid = player_group && block->amount >= 0;
         } else if (const auto* energy = std::get_if<GainEnergySpec>(&primitive->effect)) {

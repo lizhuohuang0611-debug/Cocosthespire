@@ -47,6 +47,7 @@ inline constexpr StatusTypeId kShatterStatus{29};
 // 仅快照展示，不能作为主动施加的状态。
 inline constexpr StatusTypeId kFeigningViewStatus{30};
 inline constexpr StatusTypeId kEscapedViewStatus{31};
+inline constexpr StatusTypeId kRitualStatus{32};
 
 }  // namespace cts::battle
 

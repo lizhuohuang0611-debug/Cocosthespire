@@ -54,7 +54,7 @@ bool Transform(DeckEntry& entry, bool upgraded, bool duo, DecisionRandom& random
 
 bool HasBossEffect(RelicDefinitionId id) {
   return id == kStamp || id == kStomach || id == kAstrolabe || id == kStar ||
-         id == kCage || id == kBox || BattleContent().findRelic(id);
+         id == kCage || id == kBox || id == GeneralBossRelicId(17) || BattleContent().findRelic(id);
 }
 }  // namespace
 
@@ -164,8 +164,11 @@ void AdventureRun::PayCombatLoot(EventPlayer& p, RoomType type) {
   if (elite && assets.relics.count(ancient::C02)) gold += 50;
   if (assets.relics.count(CommonRelic(28))) gold += 15;
   if (p.canGainGold) p.gold += std::min(gold, std::numeric_limits<int>::max() - p.gold);
+  const int baseChance = balance_.potionChance;
+  const int potionChance = elite && baseChance > 0 && baseChance < 100
+      ? std::min(100, baseChance + 20) : baseChance;
   if (p.canGainPotion && (assets.relics.count(UncommonRelic(14)) ||
-      random.uniformIndex(100) < static_cast<unsigned>(balance_.potionChance))) {
+      random.uniformIndex(100) < static_cast<unsigned>(potionChance))) {
     if (auto potion = RollPotion(p.character, std::nullopt, random)) assets.drops.push_back(*potion);
   }
 }
@@ -237,13 +240,12 @@ bool AdventureRun::BuyPotion(PlayerId player, int stage, MapNodeId node, std::si
   auto& assets = resources_.assets_.at(player);
   auto& p = *resources_.Find(player);
   auto& potions = assets.shops.at({stage, node}).potions;
-  if (!p.canGainPotion || index >= potions.size() || potions[index].sold) return false;
+  if (!p.canGainPotion || replace || assets.potions.full() ||
+      index >= potions.size() || potions[index].sold) return false;
   auto& slot = potions[index];
   const int price = ShopPrice(slot.price, assets.relics.count(ShopRelic(9)) != 0);
   auto next = assets.potions;
-  if (price > p.gold || !next.Offer(slot.potion)) return false;
-  const auto result = next.Take(replace);
-  if (result != PotionResult::Added && result != PotionResult::Replaced) return false;
+  if (price > p.gold || !next.OfferSaved(slot.potion) || next.Take() != PotionResult::Added) return false;
   assets.potions = std::move(next);
   p.gold -= price;
   slot.price = price;
@@ -255,7 +257,16 @@ bool AdventureRun::BuyPotion(PlayerId player, int stage, MapNodeId node, std::si
 bool AdventureRun::UsePotionOutsideBattle(PlayerId player, std::size_t slot) {
   auto* p = resources_.Find(player);
   if (session_ || won_ || !p) return false;
-  return resources_.assets_.at(player).potions.UseOutsideBattle(slot, p->hp, p->maxHp);
+  auto& assets = resources_.assets_.at(player);
+  const auto& bag = assets.potions.held();
+  if (slot >= bag.size()) return false;
+  const bool refills = bag[slot] == PotionId::ChaosPotion;
+  if (refills && !p->canGainPotion) return false;
+  RoomRandom random(seed_, player, rooms_.Rooms().Map().stage, assets.potionRolls, 0x50545200u);
+  const bool bark = assets.relics.count(GeneralBossRelicId(17)) != 0;
+  if (!assets.potions.UseOutsideBattle(slot, p->hp, p->maxHp, refills ? &random : nullptr, bark)) return false;
+  if (refills) ++assets.potionRolls;
+  return true;
 }
 
 std::optional<PotionId> AdventureRun::RevealPotion(PlayerId player) {
@@ -268,7 +279,7 @@ std::optional<PotionId> AdventureRun::RevealPotion(PlayerId player) {
     const auto id = RollPotion(p->character, rarity, random);
     if (!id || !resources_.OfferPotion(player, *id)) return std::nullopt;
     ++assets.potionRolls;
-  } else if (!assets.drops.empty() && assets.potions.Offer(assets.drops.front())) {
+  } else if (!assets.drops.empty() && assets.potions.OfferSaved(assets.drops.front())) {
     assets.showingDrop = true;
   }
   return assets.potions.pending();

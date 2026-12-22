@@ -251,6 +251,8 @@ void Write(BinaryWriter& writer, const PlayerView& value)
     writer.Bool(value.ready);
     WriteVector(writer, value.hand, [&](const CardView& card) { Write(writer, card); });
     Write(writer, value.piles);
+    WriteVector(writer, value.potions, [&](PotionDefinitionId potion) { WriteId(writer, potion); });
+    writer.U32(value.potionCapacity);
 }
 
 PlayerView ReadPlayerView(BinaryReader& reader)
@@ -262,6 +264,9 @@ PlayerView ReadPlayerView(BinaryReader& reader)
     value.ready = reader.Bool();
     value.hand = ReadVector<CardView>(reader, [&]() { return ReadCardView(reader); });
     value.piles = ReadPileCounts(reader);
+    value.potions = ReadVector<PotionDefinitionId>(reader, [&]() { return ReadId<PotionDefinitionId>(reader); });
+    value.potionCapacity = reader.U32();
+    if (value.potions.size() > value.potionCapacity) reader.Fail();
     return value;
 }
 
@@ -403,6 +408,7 @@ void Write(BinaryWriter& writer, const BattleCommand& value)
             writer.U8(6);
             WriteId(writer, command.potion);
             WriteVector(writer, command.targets, [&](EntityId target) { WriteId(writer, target); });
+            writer.U32(*command.slot);  // EncodePayload verifies presence before writing.
         }
     }, value);
 }
@@ -444,6 +450,7 @@ BattleCommand ReadBattleCommand(BinaryReader& reader)
         UsePotionCommand command;
         command.potion = ReadId<PotionDefinitionId>(reader);
         command.targets = ReadVector<EntityId>(reader, [&]() { return ReadId<EntityId>(reader); });
+        command.slot = reader.U32();
         return command;
     }
     reader.Fail();
@@ -1251,6 +1258,14 @@ void ReadProtocolErrorMessage(BinaryReader& reader, ProtocolErrorMessage& value)
 
 std::vector<std::uint8_t> EncodePayload(const Message& message, std::uint16_t* typeOut)
 {
+    if (const auto* envelope = std::get_if<CommandEnvelopeMessage>(&message))
+    {
+        const auto* potion = std::get_if<UsePotionCommand>(&envelope->envelope.command);
+        if (potion && !potion->slot.has_value())
+        {
+            return {};
+        }
+    }
     BinaryWriter writer;
     WritePayload(writer, message);
     if (typeOut != nullptr)
@@ -1264,6 +1279,10 @@ std::vector<std::uint8_t> EncodeMessage(const Message& message)
 {
     std::uint16_t type = 0;
     const std::vector<std::uint8_t> payload = EncodePayload(message, &type);
+    if (type == 0)
+    {
+        return {};
+    }
     BinaryWriter writer;
     writer.Raw(kMagic, 4);
     writer.U16(kProtocolVersion);

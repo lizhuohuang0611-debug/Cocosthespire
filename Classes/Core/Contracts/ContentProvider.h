@@ -129,7 +129,7 @@ enum class MonsterMechanic {
     None, Overload, Probe, Burn, Supply, Demolition, Barrel, Hearing, FeignDeath, Reflection,
     Imitate, Sleep, Bell, Steal, ProtectThief, ShieldBash, Drain, Swordsman, Mirror,
     Pendulum, Shatter, Infection, Enrage, Pride, Escort, Fury, Judgment, Train,
-    LifeLink, Champion, Imbalance, Discipline
+    LifeLink, Champion, Imbalance, Discipline, BatSwarm, InfectionMinion
 };
 enum class EnemySupport { None, First, Second, AllOthers };
 struct EnemyAid {
@@ -371,6 +371,9 @@ public:
     virtual const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId) const = 0;
     virtual const IContentRule* findRule(ContentRuleId) const = 0;
     virtual const PotionDefinition* findPotion(PotionDefinitionId) const { return nullptr; }
+    virtual bool canHoldPotion(CharacterDefinitionId, PotionDefinitionId id) const { return findPotion(id) != nullptr; }
+    virtual std::optional<PotionDefinitionId> rollPotion(CharacterDefinitionId, DecisionRandom&) const { return std::nullopt; }
+    virtual std::optional<PotionDefinitionId> potionWine(CharacterDefinitionId) const { return std::nullopt; }
 };
 
 }  // namespace cts::battle

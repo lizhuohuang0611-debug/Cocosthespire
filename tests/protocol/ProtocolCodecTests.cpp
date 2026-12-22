@@ -36,6 +36,8 @@ BattleSnapshot MakeSnapshot()
     host.hand.push_back(CardView{CardInstanceId{1000}, CardDefinitionId{1}, false, 1});
     host.hand.push_back(CardView{CardInstanceId{1001}, CardDefinitionId{2}, true, 2});
     host.piles = PileCounts{7, 4, 1};
+    host.potions = {PotionDefinitionId{101}, PotionDefinitionId{102}, PotionDefinitionId{101}};
+    host.potionCapacity = 5;
     snapshot.players.push_back(host);
 
     PlayerView guest;
@@ -47,6 +49,7 @@ BattleSnapshot MakeSnapshot()
     guest.energy = 0;
     guest.ready = false;
     guest.piles = PileCounts{5, 0, 0};
+    guest.potionCapacity = 3;
     snapshot.players.push_back(guest);
 
     EnemyView enemy;
@@ -256,11 +259,30 @@ bool RunProtocolCodecTests()
                              ChooseCardsCommand{ChoiceRequestId{6}, {CardInstanceId{1000}}}, CommandId{5}, 5)}},
                          "Codec: CommandEnvelope ChooseCards round-trip");
     passed &= RoundTrips(Message{CommandEnvelopeMessage{MakeEnvelope(
-                             UsePotionCommand{PotionDefinitionId{102}, {}}, CommandId{6}, 6)}},
-                         "Codec: UsePotion with no target round-trip");
-    passed &= RoundTrips(Message{CommandEnvelopeMessage{MakeEnvelope(
-                             UsePotionCommand{PotionDefinitionId{201}, {EntityId{900}}}, CommandId{7}, 7)}},
-                         "Codec: UsePotion with enemy target round-trip");
+                             UsePotionCommand{PotionDefinitionId{102}, {}, 0}, CommandId{6}, 6)}},
+                         "Codec: UsePotion slot zero and no target round-trip");
+    const Message enemyPotion = CommandEnvelopeMessage{MakeEnvelope(
+        UsePotionCommand{PotionDefinitionId{201}, {EntityId{900}}, 2}, CommandId{7}, 7)};
+    {
+        std::uint16_t type = 0;
+        auto payload = EncodePayload(enemyPotion, &type);
+        Message decoded;
+        bool ok = DecodeMessage(type, payload.data(), payload.size(), decoded) == DecodeStatus::Ok;
+        if (ok)
+        {
+            const auto& command = std::get<UsePotionCommand>(std::get<CommandEnvelopeMessage>(decoded).envelope.command);
+            ok = command.potion == PotionDefinitionId{201} && command.slot == 2u &&
+                 command.targets == std::vector<EntityId>{EntityId{900}};
+        }
+        passed &= Check(ok, "Codec: UsePotion preserves enemy target, definition, and exact slot");
+        payload.resize(payload.size() - sizeof(std::uint32_t));
+        passed &= Check(DecodeMessage(type, payload.data(), payload.size(), decoded) == DecodeStatus::InvalidPayload,
+                        "Codec: use potion payload without mandatory slot rejected");
+        const Message oldPotion = CommandEnvelopeMessage{MakeEnvelope(
+            UsePotionCommand{PotionDefinitionId{102}, {}}, CommandId{6}, 6)};
+        passed &= Check(EncodePayload(oldPotion, nullptr).empty() && EncodeMessage(oldPotion).empty(),
+                        "Codec: local slotless command cannot be encoded for the wire");
+    }
 
     CommandResult result;
     result.key = CommandKey{BattleId{7}, kGuestPlayer, CommandId{5}};
@@ -303,6 +325,11 @@ bool RunProtocolCodecTests()
         const BattleEvent& last = out.events.back();
         passed &= Check(status == DecodeStatus::Ok &&
                         out.events.size() == 16 &&
+                        out.snapshot.players.size() == 2 &&
+                        out.snapshot.players[0].potions == snapshot.players[0].potions &&
+                        out.snapshot.players[0].potionCapacity == 5 &&
+                        out.snapshot.players[1].potions.empty() &&
+                        out.snapshot.players[1].potionCapacity == 3 &&
                         out.snapshot.pendingChoice.has_value() &&
                         out.snapshot.pendingChoice->options.size() == 2 &&
                         std::holds_alternative<CardInstanceId>(out.snapshot.pendingChoice->options[1]) &&
@@ -404,14 +431,16 @@ bool RunProtocolCodecTests()
     // 边界：不支持的协议版本。
     {
         std::vector<std::uint8_t> bytes = EncodeMessage(Message{PingMessage{1}});
-        bytes[4] = 5;  // v5 的卡面没有感染字段，必须在帧头拒绝。
+        bytes[4] = 6;  // v6 没有药水库存和槽位，必须在帧头拒绝。
         bytes[5] = 0;
         FrameDecoder decoder;
         decoder.Append(bytes.data(), bytes.size());
         FrameHeader header;
         std::vector<std::uint8_t> payload;
-        passed &= Check(decoder.Next(&header, &payload) == FrameStatus::UnsupportedVersion,
-                        "FrameDecoder: unsupported protocol version rejected");
+        const FrameStatus status = decoder.Next(&header, &payload);
+        passed &= Check(status == FrameStatus::UnsupportedVersion && payload.empty() &&
+                        decoder.Next(&header, &payload) == FrameStatus::UnsupportedVersion,
+                        "FrameDecoder: v6 frame rejected before its payload and stays rejected");
     }
 
     // 边界：未知消息类型。
@@ -681,7 +710,7 @@ bool RunProtocolCodecTests()
             decoder.Append(bytes.data(), bytes.size());
             FrameHeader header;
             std::vector<std::uint8_t> payload;
-            return decoder.Next(&header, &payload) == FrameStatus::Ok && header.version == 6 &&
+            return decoder.Next(&header, &payload) == FrameStatus::Ok && header.version == 7 &&
                    DecodeMessage(header.type, payload.data(), payload.size(), output) == DecodeStatus::Ok &&
                    EncodeMessage(output) == bytes;
         };
@@ -716,6 +745,27 @@ bool RunProtocolCodecTests()
         passed &= Check(DecodeMessage(static_cast<std::uint16_t>(MessageType::SnapshotResponse),
                 badPayload.data(), badPayload.size(), output) == DecodeStatus::InvalidPayload,
                 "Codec: v6 negative infection rejected");
+    }
+
+    // Recovery carries the complete ordered inventory, not just a count or an event delta.
+    {
+        constexpr auto type = static_cast<std::uint16_t>(MessageType::SnapshotResponse);
+        auto snap = MakeSnapshot();
+        auto payload = EncodePayload(Message{SnapshotResponseMessage{snap}}, nullptr);
+        Message output;
+        bool ok = DecodeMessage(type, payload.data(), payload.size(), output) == DecodeStatus::Ok;
+        if (ok)
+        {
+            const auto& recovered = std::get<SnapshotResponseMessage>(output).snapshot.players;
+            ok = recovered.size() == 2 && recovered[0].potions == snap.players[0].potions &&
+                 recovered[0].potionCapacity == 5 && recovered[1].potions.empty() &&
+                 recovered[1].potionCapacity == 3;
+        }
+        passed &= Check(ok, "Codec: snapshot recovers ordered duplicate potions and each seat's capacity");
+        snap.players[0].potionCapacity = 2;
+        payload = EncodePayload(Message{SnapshotResponseMessage{snap}}, nullptr);
+        passed &= Check(DecodeMessage(type, payload.data(), payload.size(), output) == DecodeStatus::InvalidPayload,
+                        "Codec: snapshot potion inventory cannot exceed capacity");
     }
 
     // E05 can grow an entire search candidate list. Both the current choice

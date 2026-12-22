@@ -126,7 +126,8 @@ void Ronin(Pool cards) {
   cards.Add(306, "灵光一现", Skill, Rare,
             Self(2, {Draw(2), Dynamic(Rule::DrawnEnergy)}),
             Self(2, {Draw(3), Dynamic(Rule::DrawnEnergy)}));
-  cards.Pending(307, "佳酿", Skill, Rare, 2, 1);
+  const PrimitiveEffectSpec wine{TargetBinding::Actor, battle::GeneratePotionSpec{true}};
+  cards.Add(307, "佳酿", Skill, Rare, Exhaust(Self(2, {wine})), Exhaust(Self(1, {wine})));
   cards.Pending(308, "心流", Power, Rare, 2, 2);
   cards.Pending(309, "目中无人", Power, Rare, 1, 1);
   cards.Pending(310, "无我形态", Power, Rare, 3, 2);

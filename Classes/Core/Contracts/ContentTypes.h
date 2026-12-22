@@ -286,6 +286,7 @@ struct WeakenXSpec { int extra = 0; };
 struct ClearBlockSpec {};
 struct TriggerPoisonSpec {};
 struct ShuffleDiscardSpec {};
+struct GeneratePotionSpec { bool wine = false; };
 
 // 候选由静态卡池定义或服务端实际牌堆提供，客户端只能提交会话中的实例 ID。
 enum class PileOperation {
@@ -318,7 +319,7 @@ using PrimitiveEffect = std::variant<
     AutomaticCardSelectionSpec, GenerateCardsSpec, CopyCardsSpec,
     TransformSelectedCardsSpec, ModifyCardsSpec, AutoPlaySpec, CardTriggerSpec,
     RepeatedAttackSpec, ClearBlockSpec, TriggerPoisonSpec, ShuffleDiscardSpec, WeakenXSpec,
-    PileOperationSpec, EnemyOperationSpec>;
+    PileOperationSpec, EnemyOperationSpec, GeneratePotionSpec>;
 
 /***************************************************************************
   类型名称：PrimitiveEffectSpec
@@ -410,10 +411,19 @@ struct CardDefinition {
   功    能：静态药水定义：战斗内使用时的目标规则与基础效果。
   说    明：仅已接入战斗内使用的药水登记；局外治疗由内容层单独处理。
  ***************************************************************************/
+enum class PotionRuntimeEffect {
+  None, ReplayNextCard, ExtraDrawNextThreeTurns, SetHandCardCostZero, MultiplyBlock,
+  RetainHand, Ritual, GrowMaxHp, FillSlots
+};
 struct PotionDefinition {
   PotionDefinitionId id{};
   TargetRule targets{};
   std::vector<EffectSpec> effects;
+  PotionRuntimeEffect runtimeEffect = PotionRuntimeEffect::None;
+  int runtimeAmount = 0;
+  bool active = true;
+  int revivalPercent = 0;
+  bool canAid = false;
 };
 
 /***************************************************************************

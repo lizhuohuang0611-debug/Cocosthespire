@@ -9,6 +9,7 @@
 #include <memory>
 #include <utility>
 #include "Battle/Actions/ActionContext.h"
+#include "Battle/Actions/DamageAction.h"
 #include "Battle/Actions/GainBlockAction.h"
 #include "Battle/Actions/ResourceActions.h"
 #include "Battle/Actions/StatusActions.h"
@@ -67,11 +68,14 @@ StepResult GroupEffectAction::advance(ActionContext& context, const ResumeInput&
       break;
     default: return ActionFault{ActionFaultCode::InvalidEffect};
   }
-  if (const auto* damage = std::get_if<DealDamageSpec>(&spec_.effect)) {
+  const auto* attack = std::get_if<DealDamageSpec>(&spec_.effect);
+  const auto* direct = std::get_if<DirectDamageSpec>(&spec_.effect);
+  if (attack || direct) {
     std::vector<std::unique_ptr<GameAction>> hits;
     hits.reserve(chosen.size());
     for (const auto target : chosen) {
-      hits.push_back(std::make_unique<StatusDamageAction>(actor_, target, damage->amount, DamageKind::Attack, card_attack_));
+      if (attack) hits.push_back(std::make_unique<StatusDamageAction>(actor_, target, attack->amount, DamageKind::Attack, card_attack_));
+      else hits.push_back(std::make_unique<DamageAction>(actor_, target, direct->amount, DamageKind::NonAttack));
     }
     EnemyDefeat::ScheduleBatch(context, std::move(hits));
     return StepCompleted{};

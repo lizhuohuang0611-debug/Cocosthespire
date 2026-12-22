@@ -71,6 +71,7 @@ class BattleSystem {
   BattleSnapshot snapshot() const;
   KillReward killReward(PlayerId player) const;
   int escapedGold(BattleId battle, PlayerId player) const;
+  bool spentLizardTail(PlayerId player) const;
   void debugAddGold(BattleId battle, PlayerId player, int amount);
   /***************************************************************************
     函数名称：debugWin

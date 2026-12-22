@@ -163,6 +163,11 @@ bool AdventureRun::Camp(PlayerId player, CampAction action, std::optional<std::s
   return !session_ && resources_.UseCampfire(rooms_, player, action, target);
 }
 
+bool AdventureRun::DiscardPotion(PlayerId player, std::size_t slot) {
+  auto assets = resources_.assets_.find(player);
+  return !session_ && !won_ && assets != resources_.assets_.end() && assets->second.potions.Consume(slot);
+}
+
 bool AdventureRun::OfferPotion(PlayerId player, PotionId id) {
   return !session_ && !won_ && resources_.OfferPotion(player, id);
 }
@@ -239,6 +244,11 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
   for (const auto& p : resources_.Players()) {
     const auto& assets = *resources_.Assets(p.player);
     PlayerSetup seat{p.player, assets.character, p.hp, p.maxHp, p.deck, {}, p.gold};
+    for (const auto potion : assets.potions.held()) seat.potions.push_back(static_cast<PotionDefinitionId>(potion));
+    seat.potionCapacity = static_cast<std::uint32_t>(assets.potions.capacity());
+    seat.canGainPotion = assets.potions.canGainPotion;
+    seat.sacredBark = assets.relics.count(GeneralBossRelicId(17));
+    seat.lizardTail = assets.relics.count(RareRelic(9)) && !assets.lizardTailSpent;
     // 遗物所有权不等于战斗触发器；未注册的局外遗物不能塞给 GameState。
     for (const auto relic : assets.acquisitionOrder) {
       if (relic == GeneralBossRelicId(18) && room.type != RoomType::Elite && !boss && !dragon) continue;
@@ -283,46 +293,7 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
 }
 
 BattleUpdate AdventureRun::Submit(PlayerId player, const CommandEnvelope& command) {
-  const auto* use = std::get_if<UsePotionCommand>(&command.command);
-  if (!use || !session_) return core_.submit(player, command);
-
-  auto asset = resources_.assets_.find(player);
-  if (asset == resources_.assets_.end()) return core_.submit(player, command);
-  auto& inventory = asset->second.potions;
-  const auto wanted = static_cast<std::uint32_t>(use->potion);
-  std::optional<std::size_t> slot;
-  for (std::size_t i = 0; i < inventory.held().size(); ++i) {
-    if (static_cast<std::uint32_t>(inventory.held()[i]) == wanted) {
-      slot = i;
-      break;
-    }
-  }
-  // 未持有或不是战斗内可用的药水：直接拒绝，不能让核心凭空结算效果。
-  if (!slot || FindPotionBattleDefinition(use->potion) == nullptr) {
-    BattleUpdate rejected;
-    CommandResult result{{command.observed.battle, player, command.id},
-                         CommandState::Rejected, CommandError::InvalidChoice, std::nullopt,
-                         0, 0, std::nullopt};
-    rejected.results.push_back(result);
-    return rejected;
-  }
-
-  auto update = core_.submit(player, command);
-  bool accepted = false;
-  for (const auto& result : update.results) {
-    if (result.key.battle == command.observed.battle && result.key.player == player &&
-        result.key.id == command.id &&
-        (result.state == CommandState::Resolved ||
-         result.state == CommandState::WaitingForInput)) {
-      accepted = true;
-      break;
-    }
-  }
-  const auto key = std::make_tuple(command.observed.battle, player, command.id);
-  if (accepted && consumed_potion_commands_.insert(key).second) {
-    inventory.Consume(*slot);
-  }
-  return update;
+  return core_.submit(player, command);
 }
 
 /***************************************************************************
@@ -358,9 +329,14 @@ std::optional<BattleSettlement> AdventureRun::Finish() {
   const bool specified = session_->type == RoomType::Event &&
       rooms_.Rooms().Visited(*rooms_.Rooms().Current())->outcome == QuestionOutcome::SpecifiedBattle;
   const auto players = session_->game.players();
+  const auto final = core_.snapshot();
   for (const auto& seat : players) {
     auto& p = *resources_.Find(seat.player);
     auto& assets = resources_.assets_.at(seat.player);
+    const auto view = std::find_if(final.players.begin(), final.players.end(), [&](const auto& v) { return v.player == seat.player; });
+    if (view == final.players.end() || !assets.potions.ReplaceBattleContents(view->potions))
+      throw std::logic_error("战斗库存和冒险库存不匹配");
+    assets.lizardTailSpent |= core_.spentLizardTail(seat.player);
     // 逃走的金币才成为永久净损失；已归还或仍在托管的不扣。先扣款，后计算正常战利品。
     p.gold -= core_.escapedGold(session_->id, p.player);
     // 仅在核心接受终局后替换上一战收益；未斩杀时自然清零，取消或重试不走这里。

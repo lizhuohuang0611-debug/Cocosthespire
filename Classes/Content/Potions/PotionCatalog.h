@@ -17,26 +17,43 @@ enum class PotionId : std::uint32_t {
   PoisonPotion = 201, CunningPotion = 202, GhostInAJar = 203,
   BottleOfWine = 301, FocusTincture = 302,
   DuplicationPotion = 401, DistilledChaos = 402, IronHeartPotion = 403, RevivalPotion = 404,
-  DewTonic = 405, SpringTonic = 406, SunriseTonic = 407
+  DewTonic = 405, SpringTonic = 406, SunriseTonic = 407,  // 仅兼容早期存档。
+  FirePotion = 408, ExplosivePotion = 409, BlockPotion = 410,
+  EnergyPotion = 411, SwiftPotion = 412, WeakPotion = 413, FearPotion = 414,
+  BlessingOfTheForge = 415, StrengthPotion = 416, DexterityPotion = 417,
+  SteroidPotion = 418, SpeedPotion = 419, RegenerationPotion = 420,
+  ClarityExtract = 421, MutagenicOil = 422, SoulbindPotion = 423,
+  MadnessPotion = 424, SolidificationPotion = 425, RecoveryPotion = 426,
+  StabilitySerum = 427, FruitJuice = 428, ChaosPotion = 429, RitualPotion = 430
 };
 
 struct PotionInfo {
   PotionId id;
   std::string_view name;
   std::optional<CardPool> character;  // 空表示通用。
-  std::optional<Rarity> rarity;       // 空表示品质未定；Special 仅限指定来源生成。
-  std::string_view effect;            // 设计摘要，不代表已能使用。
-  int outsideBattleHeal = 0;          // 正值表示已实现的局外固定治疗。
-  int outsideBattleHealPercent = 0;   // 正值表示按最大生命百分比治疗（鲜血药水）。
+  std::optional<Rarity> rarity;       // Special 仅限指定来源生成。
+  std::string_view effect;
+  int outsideBattleHeal = 0;
+  int outsideBattleHealPercent = 0;
+  int outsideBattleMaxHp = 0;
+  bool outsideBattleRefill = false;
+  bool legacy = false;
+
+  bool CanUseOutsideBattle() const {
+    return outsideBattleHeal > 0 || outsideBattleHealPercent > 0 ||
+           outsideBattleMaxHp > 0 || outsideBattleRefill;
+  }
+  bool CanUseInBattle() const;
 };
 
+// 查找含旧存档品种；正式目录和抽取品质池不包含它们。
 const PotionInfo* FindPotionInfo(PotionId id);
 const std::vector<PotionInfo>& PotionCatalog();
-// 已定常规品质的设计候选，包含尚未实现的角色药水。实机随机供给使用 RollPotion。
 std::vector<PotionId> PotionCandidates(CardPool character, Rarity rarity);
-// 已接入战斗内使用的药水定义；局外治疗或未接入的品种返回空。
+std::optional<PotionId> RollPotion(CardPool character, std::optional<Rarity> rarity,
+                                   battle::DecisionRandom& random);
+// 局外专用的旧品种无战斗定义。
 const battle::PotionDefinition* FindPotionBattleDefinition(battle::PotionDefinitionId id);
-// 药水内容规则（鲜血药水按最大生命百分比治疗）。
 const battle::IContentRule* FindPotionRule(battle::ContentRuleId id);
 
 enum class PotionResult { Added, Replaced, Full, Blocked, Invalid };
@@ -57,11 +74,16 @@ class PotionInventory {
 
   // 战斗外逐瓶展示，满栏仍可展示。仅满栏时可指定替换下标；领取失败保留原选择。
   bool Offer(PotionId id);
+  // 兼容旧存档中已锁定的饮品掉落、商店商品；新奖励不可调用。
+  bool OfferSaved(PotionId id);
   PotionResult Take(std::optional<std::size_t> replace = std::nullopt);
   bool Skip();
 
-  // 只在存活且实际恢复生命时消耗指定槽位；禁得不禁用，不改变待领取品种。
-  bool UseOutsideBattle(std::size_t slot, int& hp, int& maxHp);
+  // 只有局外白名单可用；补满药水须用房主随机流，其他药水不读取它。
+  bool UseOutsideBattle(std::size_t slot, int& hp, int& maxHp,
+                        battle::DecisionRandom* random = nullptr, bool bark = false);
+  int ReviveOutsideBattle(int maxHp, bool bark);
+  bool ReplaceBattleContents(const std::vector<battle::PotionDefinitionId>& contents);
   // 战斗内药水已由核心实际受理后移除指定槽位；失败不改变库存。
   bool Consume(std::size_t slot);
 

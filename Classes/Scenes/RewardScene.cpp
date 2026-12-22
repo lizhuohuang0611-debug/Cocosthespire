@@ -10,6 +10,7 @@
 #include "Common/SceneRouter.h"
 #include "Content/CardCatalog.h"
 #include "Content/Events/EventCatalog.h"
+#include "Content/Potions/PotionCatalog.h"
 #include "Content/Relics/BossRewards.h"
 #include "Content/StageBoss.h"
 #include "Scenes/Scenes.h"
@@ -209,6 +210,25 @@ private:
             SceneRouter::GoToMap();
             return;
         }
+        if (type == NodeType::kBattle || type == NodeType::kElite)
+        {
+            const auto* run = session.run();
+            const auto* assets = run == nullptr ? nullptr : run->Resources().Assets(battle::PlayerId{1});
+            if (assets != nullptr && !assets->drops.empty() && assets->potions.canGainPotion)
+            {
+                if (const auto potion = session.run()->RevealPotion(battle::PlayerId{1}))
+                {
+                    ShowPotionDrop(*potion);
+                }
+                else
+                {
+                    BeginRelicModal("战利品 · 药水暂时无法揭示", 240.0f);
+                    AddPotionButton("重试", kDesignHeight * 0.5f - 25.0f,
+                                    [this]() { AfterCards(); }, true);
+                }
+                return;
+            }
+        }
         if (type == NodeType::kElite)
         {
             const auto offer = session.OpenRelics();
@@ -247,14 +267,8 @@ private:
         Node* old = relic_modal_;
         relic_modal_ = nullptr;
         // 回调里可能正处在旧按钮的触摸事件中，推迟一帧再移除，避免释放正在使用的节点。
-        old->retain();
-        old->runAction(Sequence::create(
-            DelayTime::create(0.0f),
-            CallFunc::create([old]() {
-                old->removeFromParent();
-                old->release();
-            }),
-            nullptr));
+        old->setVisible(false);
+        old->runAction(Sequence::create(DelayTime::create(0.0f), RemoveSelf::create(), nullptr));
     }
 
     void BeginRelicModal(const std::string& title, float height)
@@ -282,6 +296,74 @@ private:
         auto* label = theme::MakeLabel(title, 24.0f);
         label->setPosition(rect.getMidX(), rect.getMaxY() - 40.0f);
         relic_modal_->addChild(label);
+    }
+
+    void AddPotionButton(const std::string& text, float y, std::function<void()> action,
+                         bool accent = false)
+    {
+        auto* button = FlatButton::Create(text, Size(480, 46), std::move(action));
+        button->SetAccent(accent);
+        button->setPosition(kDesignWidth * 0.5f, y);
+        relic_modal_->addChild(button);
+    }
+
+    void ShowPotionDrop(cts::content::PotionId id, bool replacing = false)
+    {
+        const auto& session = GameSession::Get();
+        const auto held = session.held_potions();
+        const int capacity = session.potion_capacity();
+        const bool full = held.size() >= static_cast<std::size_t>(capacity);
+        const auto* info = cts::content::FindPotionInfo(id);
+        const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
+        const float height = replacing ? 180.0f + held.size() * 58.0f : 340.0f;
+        BeginRelicModal("战利品 · " + name, height);
+        const float top = (kDesignHeight + height) * 0.5f;
+        auto* hint = theme::MakeWrappedLabel(
+            replacing ? "选择要替换的一瓶；没有确认前不会丢弃当前药水" :
+                (info == nullptr ? std::string() : std::string(info->effect)),
+            15.0f, 550.0f, theme::kTextDim);
+        hint->setPosition(kDesignWidth * 0.5f, top - 82.0f);
+        relic_modal_->addChild(hint);
+        if (replacing)
+        {
+            float y = top - 133.0f;
+            for (std::size_t slot = 0; slot < held.size(); ++slot)
+            {
+                const auto* old = cts::content::FindPotionInfo(held[slot]);
+                const std::string old_name = old == nullptr ? "未知药水" : std::string(old->name);
+                AddPotionButton("替换第 " + std::to_string(slot + 1) + " 栏 · " + old_name, y,
+                                [this, slot]() { ResolvePotionDrop(true, slot); });
+                y -= 58.0f;
+            }
+            AddPotionButton("返回药水奖励", y, [this, id]() { ShowPotionDrop(id); });
+            return;
+        }
+        auto* slots = theme::MakeLabel("药水栏 " + std::to_string(held.size()) + " / " +
+                                          std::to_string(capacity), 14.0f, theme::kTextDim);
+        slots->setPosition(kDesignWidth * 0.5f, top - 133.0f);
+        relic_modal_->addChild(slots);
+        if (!full || !held.empty())
+        {
+            AddPotionButton(full ? "药水栏已满 · 选择替换" : "领取药水", top - 194.0f,
+                            [this, id, full]() {
+                                if (full) ShowPotionDrop(id, true);
+                                else ResolvePotionDrop(true);
+                            }, true);
+        }
+        AddPotionButton("跳过这瓶", top - 254.0f, [this]() { ResolvePotionDrop(false); });
+    }
+
+    void ResolvePotionDrop(bool take, std::optional<std::size_t> replacement = std::nullopt)
+    {
+        auto* run = GameSession::Get().run();
+        if (run != nullptr && run->ResolvePotion(battle::PlayerId{1}, take, replacement))
+        {
+            AfterCards();
+        }
+        else
+        {
+            Toast::Show(this, "无法处理该药水奖励");
+        }
     }
 
     void ShowEliteRelicModal(const cts::content::RelicOffer& offer)

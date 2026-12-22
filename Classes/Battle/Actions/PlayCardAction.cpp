@@ -288,6 +288,7 @@ StepResult PlayCardAction::advance(ActionContext& context, const ResumeInput&) {
     if (player->replaySkills > 0) --player->replaySkills;
     if (!options_.xCost && player->freeSkills > 0) --player->freeSkills;
   }
+  player->potionNextCardReplays = 0;
   player->resolvingCard = card_;
   player->resolvingHandIndex = index;
   player->xValue = options_.xCost ? player->energy : 0;

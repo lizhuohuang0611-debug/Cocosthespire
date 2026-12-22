@@ -158,7 +158,7 @@ std::optional<TurnConfig> ContentAssembly::Build(
     if (!binding) return std::nullopt;
     const auto* definition = registry.findEnemy(binding->definition);
     if (!definition || definition->id != binding->definition || definition->maxHp <= 0 ||
-        definition->mechanic > BossMechanic::Dragon || definition->monster > MonsterMechanic::Discipline ||
+        definition->mechanic > BossMechanic::Dragon || definition->monster > MonsterMechanic::InfectionMinion ||
         (definition->mechanic != BossMechanic::None && definition->monster != MonsterMechanic::None) ||
         definition->openingBlock < 0 ||
         definition->openingArtifact < 0 || (definition->secondPhaseHp && *definition->secondPhaseHp <= 0)) {

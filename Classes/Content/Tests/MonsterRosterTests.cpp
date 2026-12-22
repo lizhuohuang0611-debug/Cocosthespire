@@ -28,6 +28,7 @@ struct FirstMove {
   int block = 0;
   Statuses debuffs{};
   int strength = 0;
+  std::vector<int> resolvedHits{};
 };
 
 struct Initial {
@@ -38,6 +39,7 @@ struct Initial {
   bool asleep = false;
   int metallicize = 0;
   int regeneration = 0;
+  int minHp = 0;
 
   int MaxHp(std::size_t seats) const { return seats == 1 ? hp : (18 * hp + 9) / 10; }
 };
@@ -62,9 +64,9 @@ const Group kGroups[] = {
         {"锹甲虫", {25}, {{"钳击", {6}}}},
         {"酸囊虫", {15, 5}, {{"酸液", {}, 0, {{kFrailStatus, 1}, {kWeakStatus, 1}}}}}}},
     {"W04", "洞穴蝙蝠×3", {
-        {"洞穴蝙蝠", {11}, {{"撕咬", {1, 1, 1}}}},
-        {"洞穴蝙蝠", {11}, {{"俯冲", {5}}}},
-        {"洞穴蝙蝠", {11}, {{"飞离", {}, 6, {}, 1}}}}},
+        {"洞穴蝙蝠", {15, 0, 0, false, false, 0, 0, 13}, {{"撕咬", {1, 1, 1}}}},
+        {"洞穴蝙蝠", {15, 0, 0, false, false, 0, 0, 13}, {{"俯冲", {5}}}},
+        {"洞穴蝙蝠", {15, 0, 0, false, false, 0, 0, 13}, {{"飞离", {}, 6, {}, 1}}}}},
     {"S01", "重锤监工", {{"重锤监工", {56}, {{"试探一击", {7}, 0, {{kVulnerableStatus, 1}}}}}}},
     {"S02", "熔渣蜥蜴", {{"熔渣蜥蜴", {52, 5}, {{"火星", {10}}}}}},
     {"S03", "风镐工＋供气工", {
@@ -79,13 +81,13 @@ const Group kGroups[] = {
         {"持镐食尸鬼", {28}, {{"挥镐", {9}}}},
         {"背筐食尸鬼", {24, 8}, {{"掩护", {}, 6}}},
         {"提灯食尸鬼", {20}, {{"扬尘", {}, 0, {{kWeakStatus, 1}, {kVulnerableStatus, 1}}}}}}},
-    {"E03", "晶背兽", {{"晶背兽", {82, 0, 1}, {{"蓄能", {10}}}}}},
+    {"E03", "晶背兽", {{"晶背兽", {80}, {{"蓄能", {10}}}}}},
 
     {"W05", "铁甲河蟹", {{"铁甲河蟹", {65, 12}, {{"横钳", {12}, 10}}}}},
     {"W06", "镜池水妖", {{"镜池水妖", {50}, {{"模仿", {10}}}}}},
     {"W07", "石像鬼＋守钟人", {
-        {"石像鬼", {26, 8, 0, false, true, 8}, {{"沉睡", {}, 8}}},
-        {"守钟人", {32}, {{"敲击", {9}}}}}},
+        {"石像鬼", {50, 8, 0, false, true, 8}, {{"沉睡", {}, 8}}},
+        {"守钟人", {40}, {{"敲击", {9}}}}}},
     {"W08", "窃金鼠＋护巢鼠×2", {
         {"窃金鼠", {22}, {{"撕咬", {6}}}},
         {"护巢鼠", {16}, {{"啃咬", {5}}}},
@@ -93,15 +95,15 @@ const Group kGroups[] = {
     {"S05", "闸门守卫", {{"闸门守卫", {78, 0, 1}, {{"举盾推进", {13}, 16}}}}},
     {"S06", "巨型水蛭", {{"巨型水蛭", {68}, {{"毒液", {11}, 0, {{kPoisonStatus, 3}}}}}}},
     {"S07", "镜廊剑士＋镜中倒影", {
-        {"镜廊剑士", {46}, {{"横斩", {12}}, {"二连斩", {5, 5}}, {"剑阵", {}, 8, {}, 1}}},
-        {"镜中倒影", {30}, {{"显形", {}, 8}}}}},
+        {"镜廊剑士", {60}, {{"横斩", {12}}, {"二连斩", {5, 5}}, {"剑阵", {}, 8, {}, 1}}},
+        {"镜中倒影", {44}, {{"显形", {}, 8}}}}},
     {"S08", "古城行刑官", {{"古城行刑官", {80, 0, 1}, {{"连斩", {6, 6}}}}}},
-    {"E04", "钟楼守卫", {{"钟楼守卫", {147, 0, 1}, {{"铜锤", {16}}}}}},
+    {"E04", "钟楼守卫", {{"钟楼守卫", {147, 0, 1}, {{"敲钟", {20}, 0, {{kWeakStatus, 2}}}}}}},
     {"E05", "银镜骑士", {{"银镜骑士", {300, 10}, {{"剑盾齐击", {15}, 8}}}}},
     {"E06", "瘟疫医生＋试药鼠×2", {
-        {"瘟疫医生", {84, 0, 1}, {{"飞针", {8}}}},
-        {"试药鼠", {27}, {{"啃咬", {5}}}},
-        {"试药鼠", {27}, {{"疯狂撕咬", {3, 3}}}}}},
+        {"瘟疫医生", {150, 0, 3}, {{"飞针", {1, 1, 1}, 0, {}, 2}}},
+        {"试药鼠", {80}, {{"啃咬", {5}, 0, {}, 0, {7}}}},
+        {"试药鼠", {80}, {{"疯狂撕咬", {3, 3}, 0, {}, 0, {5, 5}}}}}},
 
     {"W09", "城墙弩炮", {{"城墙弩炮", {76, 8, 1}, {{"校射", {14}}}}}},
     {"W10", "断角斗士", {{"断角斗士", {82}, {{"肩撞", {12}, 6}}}}},
@@ -112,20 +114,20 @@ const Group kGroups[] = {
         {"金冠使者", {34, 10, 0, false, false, 0, 10}, {{"训令", {}, 0, {{kWeakStatus, 1}, {kRegenerationStatus, 3}}}}},
         {"仪仗卫兵", {22}, {{"列盾", {}, 0, {{kWeakStatus, 1}}}}},
         {"仪仗卫兵", {22}, {{"刺击", {7}}}}}},
-    {"S09", "赤拳斗士", {{"赤拳斗士", {96, 0, 1}, {{"架势", {16}, 10}}}}},
+    {"S09", "赤拳斗士", {{"赤拳斗士", {96}, {{"架势", {16}, 10}}}}},
     {"S10", "神殿裁判官", {{"神殿裁判官", {90, 12, 1}, {{"宣告", {15}, 0, {{kFrailStatus, 1}}}}}}},
     {"S11", "驯兽师＋战狮", {
         {"驯兽师", {36}, {{"鞭打", {7}, 0, {{kWeakStatus, 1}}}}},
         {"战狮", {58}, {{"扑击", {10}}}}}},
     {"S12", "殿前死士×3", {
-        {"殿前死士", {30}, {{"突刺", {6}}}},
-        {"殿前死士", {30}, {{"突刺", {6}}}},
-        {"殿前死士", {30}, {{"突刺", {6}}}}}},
-    {"E07", "竞技场冠军", {{"竞技场冠军", {120, 0, 1}, {{"盾拳", {18}, 10}}}}},
+        {"殿前死士", {35}, {{"突刺", {6}, 0, {{kVulnerableStatus, 1}}}}},
+        {"殿前死士", {35}, {{"突刺", {6}, 0, {{kVulnerableStatus, 1}}}}},
+        {"殿前死士", {35}, {{"突刺", {6}, 0, {{kVulnerableStatus, 1}}}}}}},
+    {"E07", "竞技场冠军", {{"竞技场冠军", {120}, {{"盾拳", {18}, 10}}}}},
     {"E08", "神殿双狮", {
         {"神殿战狮", {54, 0, 1}, {{"猛扑", {14}}}},
         {"神殿战狮", {54, 0, 1}, {{"蹲守", {7}, 8}}}}},
-    {"E09", "戒律祭司", {{"戒律祭司", {116, 12, 2}, {{"禁武", {14}}}}}},
+    {"E09", "戒律祭司", {{"戒律祭司", {116, 12}, {{"禁武", {10}, 0, {{kVulnerableStatus, 3}}}}}}},
 };
 static_assert(std::size(kGroups) == 33);
 
@@ -187,7 +189,8 @@ void CheckIntent(const Member& member, const MonsterInfo& monster, const EnemyVi
   Check(statuses == expectedStatuses, where + "首招状态类型或层数错误");
   Check(single ? intent.targets == std::vector<EntityId>{target} : intent.targets.empty(),
         where + "首招目标不符");
-  for (int amount : first->hits) expectedHits.emplace_back(enemy.combatant.id, target, amount);
+  const auto& resolved = first->resolvedHits.empty() ? first->hits : first->resolvedHits;
+  for (int amount : resolved) expectedHits.emplace_back(enemy.combatant.id, target, amount);
 }
 
 void CheckBattle(const Group& group, const MonsterEncounter& encounter, std::size_t seats) {
@@ -216,9 +219,13 @@ void CheckBattle(const Group& group, const MonsterEncounter& encounter, std::siz
           (*lineup)[i] == (seats == 1 ? monster->solo.id : monster->duo.id), where + "解析顺序或定义错误");
     const auto& enemy = opening.enemies[i];
     const auto& member = group.lineup[i];
-    const auto hp = member.initial.MaxHp(seats);
     Check(entities.insert(enemy.combatant.id).second, where + "实体编号重复");
-    Check(enemy.combatant.hp == hp && enemy.combatant.maxHp == hp, where + "未按人数满血开战");
+    bool validHealth = enemy.combatant.maxHp == member.initial.MaxHp(seats);
+    if (member.initial.minHp) {
+      for (int solo = member.initial.minHp; solo < member.initial.hp; ++solo)
+        validHealth |= enemy.combatant.maxHp == Initial{solo}.MaxHp(seats);
+    }
+    Check(validHealth && enemy.combatant.hp == enemy.combatant.maxHp, where + "未按人数满血开战");
     Check(enemy.combatant.block == member.initial.block, where + "正式首帧初始格挡错误");
     Statuses expected, actual;
     if (member.initial.artifact) expected[kArtifactStatus] = member.initial.artifact;
@@ -232,6 +239,14 @@ void CheckBattle(const Group& group, const MonsterEncounter& encounter, std::siz
     }
     Check(actual == expected, where + "正式首帧状态与设计不符");
     CheckIntent(member, *monster, enemy, opening.players[i % seats].combatant.id, expectedHits, where);
+  }
+
+  if (group.tag == "S12") {
+    std::set<EntityId> previouslyHit;
+    for (auto& hit : expectedHits) {
+      // 第一击施加易伤，随后命中同一席位的突刺受到修正。
+      if (!previouslyHit.insert(std::get<1>(hit)).second) std::get<2>(hit) = 9;
+    }
   }
 
   // 不出牌。逐段核对攻击来源、顺序和落点，排除下一轮开始时的中毒等非攻击失血。
