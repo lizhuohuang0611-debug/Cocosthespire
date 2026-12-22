@@ -4,7 +4,6 @@
 #include <cstdlib>
 #include <map>
 #include <string>
-#include <unordered_map>
 
 #include "Common/AdventureSave.h"
 #include "Common/GameSession.h"
@@ -13,6 +12,7 @@
 #include "Content/CardCatalog.h"
 #include "Content/CardDescriptions.h"
 #include "Content/Events/EventCatalog.h"
+#include "Content/Monsters.h"
 #include "Content/Potions/PotionCatalog.h"
 #include "Content/Relics/RelicPool.h"
 #include "Scenes/Scenes.h"
@@ -165,7 +165,7 @@ public:
             else if (code == EventKeyboard::KeyCode::KEY_3)
             {
                 // 小键盘 3：调试金币。
-                if (GameSession::Get().DebugAddGold(999))
+                if (modal_ == nullptr && deck_panel_ == nullptr && GameSession::Get().DebugAddGold(999))
                 {
                     RefreshHeader();
                     Toast::Show(this, "金币 +999");
@@ -190,23 +190,11 @@ public:
 
         BuildMap();
         RefreshHeader();
-        const auto* event = GameSession::Get().current_event();
-        if (event != nullptr && GameSession::Get().current_node_type() == NodeType::kEvent)
+        // 战后回到地图或从旧存档恢复时，按正式事件阶段继续，不能重新投票或结算。
+        if (!ResumeEvent())
         {
-            if (event->phase == cts::content::EventPhase::Rematch ||
-                event->phase == cts::content::EventPhase::Choosing ||
-                event->phase == cts::content::EventPhase::Chosen)
-            {
-                ShowEventModal();
-            }
-            else if (event->phase == cts::content::EventPhase::Done &&
-                     !GameSession::Get().EventCardOffer(0).empty())
-            {
-                ShowNextEventCardOffer(0);
-            }
+            SaveStableMap();
         }
-        // 回到地图即是一个稳定存档点：此时没有进行中的战斗或待确认奖励。
-        GameSession::Get().SaveGame(SaveFilePath());
         return true;
     }
 
@@ -224,12 +212,18 @@ private:
         // “光标在选项上、点击却落到别处”的问题。
         auto* swallow = EventListenerTouchOneByOne::create();
         swallow->setSwallowTouches(true);
-        swallow->onTouchBegan = [](Touch*, Event*) { return true; };
-        swallow->onTouchEnded = [this](Touch* touch, Event*) {
+        swallow->onTouchBegan = [this, active = modal_](Touch*, Event*) {
+            return active == modal_;
+        };
+        swallow->onTouchEnded = [this, active = modal_](Touch* touch, Event*) {
+            if (active != modal_)
+            {
+                return;
+            }
             const Vec2 point = convertTouchToNodeSpace(touch);
             for (const auto& option : modal_options_)
             {
-                if (option.rect.containsPoint(point))
+                if (option.rect.containsPoint(point) && option.callback)
                 {
                     std::function<void()> callback = option.callback;
                     callback();
@@ -261,14 +255,8 @@ private:
         {
             return;
         }
-        node->retain();
-        node->runAction(Sequence::create(
-            DelayTime::create(0.0f),
-            CallFunc::create([node]() {
-                node->removeFromParent();
-                node->release();
-            }),
-            nullptr));
+        node->setVisible(false);
+        node->runAction(RemoveSelf::create());
     }
 
     struct ModalOption
@@ -790,6 +778,157 @@ private:
         AddModalOption(y, "返回商店", [this]() { ShowShopModal(); }, true);
     }
 
+    const cts::content::EventResult* EventReceipt() const
+    {
+        const auto* run = GameSession::Get().run();
+        if (run == nullptr)
+        {
+            return nullptr;
+        }
+        const auto node = run->Rooms().Rooms().Current();
+        return node ? run->Rooms().Receipt(*node) : nullptr;
+    }
+
+    std::optional<std::size_t> NextEventCardGroup() const
+    {
+        const auto* receipt = EventReceipt();
+        if (receipt != nullptr)
+        {
+            for (const auto& change : receipt->changes)
+            {
+                if (change.player != battle::PlayerId{1})
+                {
+                    continue;
+                }
+                for (std::size_t group = 0; group < change.cardOffers.size(); ++group)
+                {
+                    // 回执只提供组号；只有尚未领取或跳过的组才会在 EventOffer 中存在。
+                    if (!GameSession::Get().EventCardOffer(group).empty())
+                    {
+                        return group;
+                    }
+                }
+            }
+        }
+        return std::nullopt;
+    }
+
+    bool HasEventPotionReward() const
+    {
+        auto& session = GameSession::Get();
+        const auto* run = session.run();
+        const auto* event = session.current_event();
+        if (run == nullptr || event == nullptr)
+        {
+            return false;
+        }
+        const auto* assets = run->Resources().Assets(battle::PlayerId{1});
+        if (assets == nullptr)
+        {
+            return false;
+        }
+        if (assets->potions.pending())
+        {
+            return true;
+        }
+        if (!assets->potions.canGainPotion)
+        {
+            return false;
+        }
+        if (std::any_of(assets->pending.begin(), assets->pending.end(),
+                        [](const cts::content::PendingBenefit& reward) {
+                            return reward.request == cts::content::EventRequest::Potion;
+                        }))
+        {
+            return true;
+        }
+        const auto& rooms = run->Rooms().Rooms();
+        const auto node = rooms.Current();
+        const auto room = node ? rooms.Visited(*node) : std::nullopt;
+        return !assets->drops.empty() && room &&
+               room->outcome == cts::content::QuestionOutcome::NormalBattle;
+    }
+
+    bool SaveStableMap() const
+    {
+        auto& session = GameSession::Get();
+        const auto* event = session.current_event();
+        if (event != nullptr && (event->phase != cts::content::EventPhase::Done ||
+                                 NextEventCardGroup() || HasEventPotionReward()))
+        {
+            return false;
+        }
+        return session.SaveGame(SaveFilePath());
+    }
+
+    bool ResumeEvent()
+    {
+        using Phase = cts::content::EventPhase;
+        auto& session = GameSession::Get();
+        const auto* run = session.run();
+        const auto* event = session.current_event();
+        if (event == nullptr || run == nullptr || run->Resources().Players().empty())
+        {
+            return false;
+        }
+        switch (event->phase)
+        {
+            case Phase::Choosing:
+            case Phase::Rematch:
+                ShowEventModal();
+                return true;
+            case Phase::Chosen:
+            case Phase::Reward:
+            {
+                const auto player = run->Resources().Players().front().player;
+                const auto vote = event->votes.find(player);
+                const auto option = event->choice ? event->choice :
+                    (vote == event->votes.end() ? std::nullopt : std::optional<std::size_t>{vote->second});
+                const auto* info = cts::content::FindEvent(event->id);
+                if (!option || info == nullptr || *option >= info->options.size())
+                {
+                    ShowEventRecovery("存档里的事件选项无效。可返回菜单读取上一份稳定存档。");
+                    return true;
+                }
+                if (event->phase == Phase::Chosen &&
+                    info->decision != cts::content::EventDecision::Individual)
+                {
+                    for (std::size_t i = 0; i < info->options.size(); ++i)
+                    {
+                        if (run->Rooms().CanChoose(player, i, run->Resources().Players()))
+                        {
+                            ShowEventModal();
+                            return true;
+                        }
+                    }
+                }
+                event_option_ = *option;
+                event_vote_submitted_ = true;
+                BeginEventResolution();
+                return true;
+            }
+            case Phase::Done:
+                if (NextEventCardGroup() || HasEventPotionReward())
+                {
+                    ShowEventRewards();
+                    return true;
+                }
+                return false;
+            case Phase::Battle:
+            case Phase::Defeat:
+                ShowEventRecovery("当前事件没有可继续的结算。可返回菜单读取上一份存档。");
+                return true;
+        }
+        return false;
+    }
+
+    void ShowEventRecovery(const std::string& message)
+    {
+        BeginModal("无法继续事件", 300.0f);
+        AddEventOption(380.0f, MeasureEventOptionHeight(message), message, {}, false);
+        AddModalOption(281.0f, "返回菜单", []() { SceneRouter::GoToMainMenu(); }, true);
+    }
+
     float MeasureEventOptionHeight(const std::string& text) const
     {
         auto* label = theme::MakeWrappedLabel(text, 15.0f, kEventOptionLabelWidth, theme::kText);
@@ -797,71 +936,112 @@ private:
     }
 
     void AddEventOption(float center_y, float height, const std::string& text,
-                        const std::function<void()>& callback)
+                        const std::function<void()>& callback, bool enabled = true)
     {
         const Rect rect(kDesignWidth * 0.5f - kEventOptionWidth * 0.5f, center_y - height * 0.5f,
                         kEventOptionWidth, height);
         auto* background = DrawNode::create();
+        const auto color = enabled ? theme::kText : theme::kTextDim;
         theme::DrawPanel(background, rect, 8.0f, theme::kPanelFillLight,
-                         theme::ToColor4F(theme::kGold, 0.8f));
+                         theme::ToColor4F(enabled ? theme::kGold : theme::kTextDim, 0.8f));
         modal_->addChild(background);
 
-        auto* label = theme::MakeWrappedLabel(text, 15.0f, kEventOptionLabelWidth, theme::kText);
+        auto* label = theme::MakeWrappedLabel(text, 15.0f, kEventOptionLabelWidth, color);
         label->setAnchorPoint(Vec2(0.5f, 1.0f));
         label->setPosition(rect.getMidX(), rect.getMaxY() - 8.0f);
         modal_->addChild(label);
-        modal_options_.push_back({rect, callback});
+        if (enabled && callback)
+        {
+            modal_options_.push_back({rect, callback});
+        }
     }
 
     void ShowEventModal()
     {
         auto& session = GameSession::Get();
         const auto* event = session.current_event();
-        if (event == nullptr)
+        const auto* run = session.run();
+        const auto* info = event == nullptr ? nullptr : cts::content::FindEvent(event->id);
+        if (info == nullptr || run == nullptr || run->Resources().Players().empty())
         {
-            FinishNode();
+            ShowEventRecovery("无法读取当前事件。可返回菜单读取上一份存档。");
             return;
         }
-        const auto* info = cts::content::FindEvent(event->id);
-        if (info == nullptr)
+        const auto& players = run->Resources().Players();
+        const auto& player = players.front();
+        const bool rematch = event->phase == cts::content::EventPhase::Rematch;
+        const bool personal = info->decision == cts::content::EventDecision::Individual;
+        std::vector<std::string> texts(info->options.begin(), info->options.end());
+        if (rematch)
         {
-            FinishNode();
-            return;
+            const auto* encounter = cts::content::FindEventEncounter(
+                event->id, run->Rooms().Rooms().Map().stage, true);
+            texts = {"收手：领取 45 金币并离开擂台。",
+                     "加赛：放弃奖金；再赢一场可获得 1 件随机罕见常规遗物。"};
+            if (encounter != nullptr)
+            {
+                texts[1] += " 对阵：" + std::string(encounter->name) + "。";
+            }
         }
-        const int count = static_cast<int>(info->options.size());
         std::vector<float> heights;
-        heights.reserve(static_cast<std::size_t>(count));
+        std::vector<bool> available;
         float total = 0.0f;
-        for (int i = 0; i < count; ++i)
+        for (std::size_t i = 0; i < texts.size(); ++i)
         {
-            const float height = MeasureEventOptionHeight(
-                std::string(info->options[static_cast<std::size_t>(i)]));
-            heights.push_back(height);
-            total += height + 10.0f;
+            const bool can_choose = run->Rooms().CanChoose(player.player, i, players);
+            available.push_back(can_choose);
+            if (!can_choose)
+            {
+                texts[i] += " 【当前不可选】";
+            }
+            heights.push_back(MeasureEventOptionHeight(texts[i]));
+            total += heights.back() + 10.0f;
+        }
+        if (std::none_of(available.begin(), available.end(), [](bool enabled) { return enabled; }))
+        {
+            ShowEventRecovery("当前没有可选分支。可返回菜单读取上一份存档。");
+            return;
         }
         const float height = 156.0f + total;
-        BeginModal("事件：" + std::string(info->name), height);
+        BeginModal((personal ? "个人交易：" : "事件：") + std::string(info->name), height);
         const float top = kDesignHeight * 0.5f + height * 0.5f;
-        float y = top - 98.0f;
-        for (int i = 0; i < count; ++i)
+        if (personal || rematch)
         {
-            const float option_height = heights[static_cast<std::size_t>(i)];
-            AddEventOption(y - option_height * 0.5f, option_height,
-                           std::string(info->options[static_cast<std::size_t>(i)]),
-                           [this, i]() { ChooseEventOption(i); });
-            y -= option_height + 10.0f;
+            auto* hint = theme::MakeLabel(
+                personal ? "当前金币 " + std::to_string(player.gold) + "　最大生命 " +
+                               std::to_string(player.maxHp)
+                         : "首场获胜 · 选择收手或继续挑战",
+                15.0f, theme::kTextDim);
+            hint->setPosition(kDesignWidth * 0.5f, top - 66.0f);
+            modal_->addChild(hint);
+        }
+        float y = top - 98.0f;
+        for (std::size_t i = 0; i < texts.size(); ++i)
+        {
+            AddEventOption(y - heights[i] * 0.5f, heights[i], texts[i],
+                           [this, i]() { ChooseEventOption(i); }, available[i]);
+            y -= heights[i] + 10.0f;
         }
     }
 
-    void ChooseEventOption(int option)
+    void ChooseEventOption(std::size_t option)
     {
         auto& session = GameSession::Get();
-        if (!session.Vote(static_cast<std::size_t>(option)))
+        const auto* event = session.current_event();
+        const auto* info = event == nullptr ? nullptr : cts::content::FindEvent(event->id);
+        if (info == nullptr)
+        {
+            return;
+        }
+        const bool personal = info->decision == cts::content::EventDecision::Individual;
+        // 个人交易先在 UI 选定标的，最终确认时才提交；取消选择不会动永久牌组或遗物。
+        if (!personal && !session.Vote(option))
         {
             Toast::Show(this, "这个选项当前不可选择");
             return;
         }
-        event_option_ = static_cast<std::size_t>(option);
+        event_option_ = option;
+        event_vote_submitted_ = !personal;
         event_targets_.clear();
         event_relic_trade_.reset();
         BeginEventResolution();
@@ -874,7 +1054,7 @@ private:
         const auto* run = session.run();
         if (event == nullptr || run == nullptr || run->Resources().Players().empty())
         {
-            SceneRouter::GoToMap();
+            ShowEventRecovery("无法读取当前事件的玩家数据。");
             return;
         }
         const auto& player = run->Resources().Players().front();
@@ -889,6 +1069,18 @@ private:
         if (rule.deck != cts::content::EventDeckTargetMode::None)
         {
             ShowEventTargetPicker(0);
+            return;
+        }
+        const auto* info = cts::content::FindEvent(event->id);
+        if (!event_vote_submitted_ && info != nullptr &&
+            info->decision == cts::content::EventDecision::Individual &&
+            event_option_ + 1 < info->options.size())
+        {
+            const std::string text(info->options[event_option_]);
+            BeginModal("确认交易：" + std::string(info->name), 330.0f);
+            AddEventOption(393.0f, MeasureEventOptionHeight(text), text, {}, false);
+            AddModalOption(319.0f, "确认交易", [this]() { SettleEventAndContinue(); }, true);
+            AddModalOption(251.0f, "返回交易", [this]() { ShowEventModal(); });
             return;
         }
         SettleEventAndContinue();
@@ -912,64 +1104,103 @@ private:
                 trade_ins[player] = *event_relic_trade_;
             }
         }
+        if (!event_vote_submitted_)
+        {
+            if (!session.Vote(event_option_))
+            {
+                ShowEventModal();
+                Toast::Show(this, "交易条件已变化，请重新选择");
+                return;
+            }
+            event_vote_submitted_ = true;
+        }
         if (session.SettleEventWithTargets(targets, trade_ins))
         {
             event_targets_.clear();
             event_relic_trade_.reset();
-            ShowNextEventCardOffer(0);
+            RefreshHeader();
+            ShowEventRewards();
             return;
         }
-        // 普通/指定战斗选项在投票后仍处于 Chosen；Settle 失败时由 B 的
-        // StartEvent 负责校验选项并转入战斗，不在这里自造战斗。
-        if (session.BeginBattle())
+        // 只有投过票、未开战的共同选项 0 才可能是战斗入口。普通/指定战斗由 B 判定；
+        // 目标校验失败、个人交易失败和战后奖励阶段绝不尝试开战。
+        const auto* event = session.current_event();
+        if (event != nullptr && event->phase == cts::content::EventPhase::Chosen &&
+            event->choice == 0 && targets.empty() && trade_ins.empty() &&
+            (event->victoryRound == 0 || event->rematch) && session.BeginBattle())
         {
-            event_targets_.clear();
-            event_relic_trade_.reset();
-            SceneRouter::GoToBattle();
+            ScheduleEventBattle();
             return;
         }
-        Toast::Show(this, "这个选项还需要选择目标，或当前无法结算");
+        if (modal_ == nullptr)
+        {
+            ShowEventRecovery("无法继续已选择的事件。可返回菜单读取上一份存档。");
+        }
+        Toast::Show(this, "当前无法结算或进入这场事件战斗");
     }
 
-    void ShowEventRelicPicker()
+    void ScheduleEventBattle()
     {
-        auto& session = GameSession::Get();
-        const auto* run = session.run();
+        BeginModal("进入事件战斗", 220.0f);
+        scheduleOnce([](float) { SceneRouter::GoToBattle(); }, 0.0f, "event_battle");
+    }
+
+    void AddPickerControl(const std::string& text, float x, float y,
+                          const std::function<void()>& callback, bool enabled = true,
+                          bool accent = false)
+    {
+        auto* button = FlatButton::Create(text, Size(156, 44), callback);
+        button->SetAccent(accent);
+        button->SetEnabled(enabled);
+        button->setPosition(kDesignWidth * 0.5f + x, y);
+        modal_->addChild(button);
+    }
+
+    void ShowEventRelicPicker(int page = 0)
+    {
+        const auto* run = GameSession::Get().run();
         if (run == nullptr || run->Resources().Players().empty())
         {
+            ShowEventRecovery("无法读取可置换的遗物。");
             return;
         }
-        const auto& player = run->Resources().Players().front();
-        std::vector<cts::battle::RelicDefinitionId> relics;
-        for (const auto id : player.tradeableRelics)
-        {
-            if (cts::content::CanTradeInRelic(id))
-            {
-                relics.push_back(id);
-            }
-        }
+        const auto& owned = run->Resources().Players().front().tradeableRelics;
+        const std::vector<battle::RelicDefinitionId> relics(owned.begin(), owned.end());
         if (relics.empty())
         {
+            ShowEventModal();
             Toast::Show(this, "没有可以交换的遗物");
             return;
         }
-        const int count = static_cast<int>(relics.size());
-        const float height = 190.0f + count * 80.0f;
-        BeginModal("事件：选择要交出的遗物", height);
-        const float top = kDesignHeight * 0.5f + height * 0.5f;
-        float y = top - 100.0f;
-        for (int i = 0; i < count; ++i)
+        constexpr int kPageSize = 6;
+        const int pages = (static_cast<int>(relics.size()) + kPageSize - 1) / kPageSize;
+        page = std::clamp(page, 0, pages - 1);
+        const auto end = std::min(relics.size(), static_cast<std::size_t>((page + 1) * kPageSize));
+        BeginModal("旧物置换 · 选择要交出的遗物", 640.0f);
+        float y = 580.0f;
+        for (std::size_t i = static_cast<std::size_t>(page * kPageSize); i < end; ++i)
         {
-            const auto id = relics[static_cast<std::size_t>(i)];
-            const std::string relic_name = RelicName(id);
-            AddModalOption(y, relic_name,
-                           [this, id]() {
+            const auto id = relics[i];
+            const std::string name = RelicName(id);
+            AddModalOption(y, name + (event_relic_trade_ == id ? "  [已选]" : ""),
+                           [this, id, page]() {
                                event_relic_trade_ = id;
-                               SettleEventAndContinue();
-                           },
-                           false, RelicDescription(relic_name));
-            y -= 80.0f;
+                               ShowEventRelicPicker(page);
+                           }, false, RelicDescription(name));
+            y -= 70.0f;
         }
+        if (pages > 1)
+        {
+            AddPickerControl("上一页", -170.0f, 156.0f,
+                             [this, page]() { ShowEventRelicPicker(page - 1); }, page > 0);
+            AddPickerControl("下一页", 170.0f, 156.0f,
+                             [this, page]() { ShowEventRelicPicker(page + 1); }, page + 1 < pages);
+            AddPickerControl(std::to_string(page + 1) + " / " + std::to_string(pages), 0.0f,
+                             156.0f, []() {}, false);
+        }
+        AddPickerControl("返回交易", -110.0f, 92.0f, [this]() { ShowEventModal(); });
+        AddPickerControl("确认置换", 110.0f, 92.0f, [this]() { SettleEventAndContinue(); },
+                         event_relic_trade_.has_value(), true);
     }
 
     void ShowEventTargetPicker(int page)
@@ -1005,168 +1236,302 @@ private:
         page = std::max(0, std::min(page, pages - 1));
         const int count =
             std::min(kPageSize, static_cast<int>(legal.size()) - page * kPageSize);
-        const float height = 640.0f;
+        const bool selling = event->id == cts::content::EventId::T25 && event_option_ == 0;
+        if (max_count < rule.minCount)
+        {
+            if (selling)
+            {
+                ShowEventModal();
+                Toast::Show(this, "没有可以出售的牌");
+            }
+            else
+            {
+                ShowEventRecovery("没有满足要求的事件目标。可返回菜单读取上一份存档。");
+            }
+            return;
+        }
         const std::string range = rule.minCount == max_count
                                       ? std::to_string(max_count) + " 张"
                                       : std::to_string(rule.minCount) + "～" +
                                             std::to_string(max_count) + " 张";
-        BeginModal("事件：选择 " + range + "牌", height);
-        const float top = kDesignHeight * 0.5f + height * 0.5f;
-        float y = top - 100.0f;
+        BeginModal(selling ? "收牌人 · 选择要出售的牌" : "事件：选择 " + range + "牌", 640.0f);
+        float y = 580.0f;
         for (int i = 0; i < count; ++i)
         {
             const std::size_t index =
                 legal[static_cast<std::size_t>(page * kPageSize + i)];
             const auto& entry = player.deck[index];
             std::string text = EntryName(entry);
-            if (std::find(event_targets_.begin(), event_targets_.end(), index) !=
-                event_targets_.end())
+            if (selling)
+            {
+                text += "  +" + std::to_string(cts::content::EventSalePrice(player, entry, duo)) + " 金币";
+            }
+            if (std::find(event_targets_.begin(), event_targets_.end(), index) != event_targets_.end())
             {
                 text += "  [已选]";
             }
-            AddModalOption(y, text,
-                           [this, index, page]() {
-                               const auto it =
-                                   std::find(event_targets_.begin(), event_targets_.end(), index);
-                               if (it != event_targets_.end())
-                               {
-                                   event_targets_.erase(it);
-                               }
-                               else
-                               {
-                                   auto& current = GameSession::Get();
-                                   const auto* ev = current.current_event();
-                                   const auto* r = current.run();
-                                   if (ev != nullptr && r != nullptr &&
-                                       !r->Resources().Players().empty())
-                                   {
-                                       const auto& p = r->Resources().Players().front();
-                                       const auto current_rule =
-                                           cts::content::EventTargetRuleFor(
-                                               ev->id, event_option_, ev->victoryRound, p,
-                                               r->Resources().Players().size() == 2);
-                                       if (static_cast<int>(event_targets_.size()) <
-                                           current_rule.maxCount)
-                                       {
-                                           event_targets_.push_back(index);
-                                       }
-                                       else
-                                       {
-                                           Toast::Show(this, "最多选择 " +
-                                                                 std::to_string(
-                                                                     current_rule.maxCount) +
-                                                                 " 张");
-                                       }
-                                   }
-                               }
-                               ShowEventTargetPicker(page);
-                           },
-                           false, EntryDescription(entry));
-            y -= 62.0f;
+            AddModalOption(y, text, [this, index, page, max_count]() {
+                const auto it = std::find(event_targets_.begin(), event_targets_.end(), index);
+                if (it != event_targets_.end())
+                {
+                    event_targets_.erase(it);
+                }
+                else if (max_count == 1)
+                {
+                    event_targets_ = {index};
+                }
+                else if (static_cast<int>(event_targets_.size()) < max_count)
+                {
+                    event_targets_.push_back(index);
+                }
+                else
+                {
+                    Toast::Show(this, "最多选择 " + std::to_string(max_count) + " 张");
+                    return;
+                }
+                ShowEventTargetPicker(page);
+            }, false, EntryDescription(entry));
+            y -= 70.0f;
         }
+        const int selected = static_cast<int>(event_targets_.size());
         auto* count_label = theme::MakeLabel(
-            "已选 " + std::to_string(event_targets_.size()) + " / " +
-                std::to_string(max_count) + " 张",
+            "已选 " + std::to_string(selected) + " / " + std::to_string(max_count) + " 张" +
+                (pages > 1 ? "　" + std::to_string(page + 1) + " / " + std::to_string(pages) + " 页" : ""),
             14.0f, theme::kTextDim);
-        count_label->setPosition(kDesignWidth * 0.5f, y - 4.0f);
+        count_label->setPosition(kDesignWidth * 0.5f, 155.0f);
         modal_->addChild(count_label);
-
         if (pages > 1)
         {
-            auto* prev = FlatButton::Create("上一页", Size(160, 42), [this, page]() {
-                ShowEventTargetPicker(page - 1);
-            });
-            prev->setPosition(kDesignWidth * 0.5f - 110.0f, 190.0f);
-            modal_->addChild(prev);
-            auto* next = FlatButton::Create("下一页", Size(160, 42), [this, page]() {
-                ShowEventTargetPicker(page + 1);
-            });
-            next->setPosition(kDesignWidth * 0.5f + 110.0f, 190.0f);
-            modal_->addChild(next);
-            auto* page_label = theme::MakeLabel(
-                std::to_string(page + 1) + " / " + std::to_string(pages), 14.0f,
-                theme::kTextDim);
-            page_label->setPosition(kDesignWidth * 0.5f, 190.0f);
-            modal_->addChild(page_label);
+            AddPickerControl("上一页", -185.0f, 155.0f,
+                             [this, page]() { ShowEventTargetPicker(page - 1); }, page > 0);
+            AddPickerControl("下一页", 185.0f, 155.0f,
+                             [this, page]() { ShowEventTargetPicker(page + 1); }, page + 1 < pages);
         }
-
-        auto* confirm = FlatButton::Create("确认", Size(220, 48), [this]() {
-            auto& current = GameSession::Get();
-            const auto* ev = current.current_event();
-            const auto* r = current.run();
-            if (ev == nullptr || r == nullptr || r->Resources().Players().empty())
-            {
-                return;
-            }
-            const auto& p = r->Resources().Players().front();
-            const auto current_rule = cts::content::EventTargetRuleFor(
-                ev->id, event_option_, ev->victoryRound, p,
-                r->Resources().Players().size() == 2);
-            if (static_cast<int>(event_targets_.size()) < current_rule.minCount)
-            {
-                Toast::Show(this, "还需要选择 " +
-                                      std::to_string(current_rule.minCount -
-                                                     static_cast<int>(event_targets_.size())) +
-                                      " 张牌");
-                return;
-            }
-            SettleEventAndContinue();
-        });
-        confirm->SetAccent(true);
-        confirm->SetEnabled(static_cast<int>(event_targets_.size()) >= rule.minCount &&
-                            static_cast<int>(event_targets_.size()) <= max_count);
-        confirm->setPosition(kDesignWidth * 0.5f, 120.0f);
-        modal_->addChild(confirm);
+        if (selling)
+        {
+            AddPickerControl("返回交易", -110.0f, 92.0f, [this]() { ShowEventModal(); });
+        }
+        AddPickerControl(selling ? "确认出售" : (selected == 0 && rule.minCount == 0 ? "跳过额外选牌" : "确认"),
+                         selling ? 110.0f : 0.0f, 92.0f, [this]() { SettleEventAndContinue(); },
+                         selected >= rule.minCount && selected <= max_count, true);
     }
 
-    void ShowNextEventCardOffer(int group)
+    void ShowEventRewards()
     {
         auto& session = GameSession::Get();
-        for (int g = group; g < 4; ++g)
+        RefreshHeader();
+        if (const auto group = NextEventCardGroup())
         {
-            const auto offer = session.EventCardOffer(static_cast<std::size_t>(g));
-            if (!offer.empty())
-            {
-                ShowEventCardOffer(g, offer);
-                return;
-            }
+            ShowEventCardOffer(*group, session.EventCardOffer(*group));
+            return;
         }
-        FinishNode();
-    }
-
-    void ShowEventCardOffer(int group, const std::vector<cts::battle::DeckEntry>& offer)
-    {
-        const int count = static_cast<int>(offer.size());
-        const float height = 180.0f + count * 80.0f;
-        BeginModal("事件选牌（第 " + std::to_string(group + 1) + " 组）", height);
-        const float top = kDesignHeight * 0.5f + height * 0.5f;
-        for (int i = 0; i < count; ++i)
+        if (HasEventPotionReward())
         {
-            const CardData card = GameSession::BuildCardData(offer[static_cast<std::size_t>(i)]);
-            AddModalOption(top - 104.0f - i * 80.0f, ToCardViewData(card).ListLabel(),
-                           [this, group, i]() {
-                               if (GameSession::Get().ChooseEventCard(static_cast<std::size_t>(group),
-                                                                      static_cast<std::size_t>(i)))
-                               {
-                                   ShowNextEventCardOffer(group + 1);
-                               }
-                               else
-                               {
-                                   Toast::Show(this, "选择卡牌失败");
-                               }
-                           },
-                           false, card.description);
-        }
-        AddModalOption(top - 104.0f - count * 80.0f, "跳过这张", [this, group]() {
-            if (GameSession::Get().ChooseEventCard(static_cast<std::size_t>(group), std::nullopt))
+            auto* run = session.run();
+            if (const auto potion = run->RevealPotion(battle::PlayerId{1}))
             {
-                ShowNextEventCardOffer(group + 1);
+                ShowEventPotionOffer(*potion);
             }
             else
             {
-                Toast::Show(this, "跳过卡牌失败");
+                ShowEventRecovery("药水奖励暂时无法揭示，未扣除领取次数，也未覆盖上一份存档。");
             }
-        });
+            return;
+        }
+        const bool saved = SaveStableMap();
+        ShowEventReceipt();
+        if (!saved)
+        {
+            Toast::Show(this, "自动存档失败，请返回地图后手动存档");
+        }
+    }
+
+    void ShowEventCardOffer(std::size_t group, const std::vector<cts::battle::DeckEntry>& offer)
+    {
+        const auto* run = GameSession::Get().run();
+        const bool can_add = run != nullptr && !run->Resources().Players().empty() &&
+                             run->Resources().Players().front().canAddCard;
+        const int count = static_cast<int>(offer.size());
+        const float height = 200.0f + count * 80.0f;
+        BeginModal("事件奖励 · 第 " + std::to_string(group + 1) + " 组选牌", height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+        auto* hint = theme::MakeLabel(can_add ? "本组选择一张加入永久牌组，或跳过"
+                                            : "牌组已满，可以跳过本组",
+                                      14.0f, theme::kTextDim);
+        hint->setPosition(kDesignWidth * 0.5f, top - 66.0f);
+        modal_->addChild(hint);
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& card = offer[static_cast<std::size_t>(i)];
+            AddModalOption(top - 114.0f - i * 80.0f, EntryName(card),
+                           [this, group, i, can_add]() {
+                               if (can_add)
+                               {
+                                   ChooseEventCardReward(group, static_cast<std::size_t>(i));
+                               }
+                           }, false, EntryDescription(card));
+        }
+        AddModalOption(top - 114.0f - count * 80.0f, "跳过本组",
+                       [this, group]() { ChooseEventCardReward(group, std::nullopt); }, true);
+    }
+
+    void ChooseEventCardReward(std::size_t group, std::optional<std::size_t> card)
+    {
+        if (GameSession::Get().ChooseEventCard(group, card))
+        {
+            ShowEventRewards();
+        }
+        else
+        {
+            Toast::Show(this, "无法处理该组选牌奖励");
+        }
+    }
+
+    void ShowEventPotionOffer(cts::content::PotionId id, bool replacing = false)
+    {
+        auto& session = GameSession::Get();
+        const auto* info = cts::content::FindPotionInfo(id);
+        const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
+        const auto held = session.held_potions();
+        const bool full = held.size() >= static_cast<std::size_t>(session.potion_capacity());
+        const float height = replacing ? 200.0f + held.size() * 68.0f : 360.0f;
+        BeginModal(replacing ? "选择要替换的药水" : "领取药水 · " + name, height);
+        const float top = kDesignHeight * 0.5f + height * 0.5f;
+        const std::string text = replacing ? "即将获得：" + name :
+            (info == nullptr ? std::string() : std::string(info->effect));
+        auto* hint = theme::MakeWrappedLabel(text, 14.0f, 510.0f, theme::kTextDim);
+        hint->setPosition(kDesignWidth * 0.5f, top - 70.0f);
+        modal_->addChild(hint);
+        float y = top - 123.0f;
+        if (replacing)
+        {
+            for (std::size_t i = 0; i < held.size(); ++i)
+            {
+                const auto* old = cts::content::FindPotionInfo(held[i]);
+                const std::string old_name = old == nullptr ? "未知药水" : std::string(old->name);
+                AddModalOption(y, "替换「" + old_name + "」",
+                               [this, i]() { ResolveEventPotion(true, i); }, false,
+                               old == nullptr ? std::string() : std::string(old->effect));
+                y -= 68.0f;
+            }
+            AddModalOption(y, "返回药水奖励", [this, id]() { ShowEventPotionOffer(id); });
+            return;
+        }
+        const std::string capacity = "药水栏 " + std::to_string(held.size()) + " / " +
+                                     std::to_string(session.potion_capacity());
+        auto* slots = theme::MakeLabel(capacity, 14.0f, theme::kTextDim);
+        slots->setPosition(kDesignWidth * 0.5f, y);
+        modal_->addChild(slots);
+        AddModalOption(y - 62.0f, full ? "药水栏已满 · 选择替换" : "领取药水", [this, full, id]() {
+            if (full)
+            {
+                ShowEventPotionOffer(id, true);
+            }
+            else
+            {
+                ResolveEventPotion(true);
+            }
+        }, true);
+        AddModalOption(y - 128.0f, "跳过这瓶", [this]() { ResolveEventPotion(false); });
+    }
+
+    void ResolveEventPotion(bool take, std::optional<std::size_t> replacement = std::nullopt)
+    {
+        auto* run = GameSession::Get().run();
+        if (run != nullptr && run->ResolvePotion(battle::PlayerId{1}, take, replacement))
+        {
+            ShowEventRewards();
+        }
+        else
+        {
+            Toast::Show(this, "无法处理该药水奖励");
+        }
+    }
+
+    void ShowEventReceipt()
+    {
+        const auto* receipt = EventReceipt();
+        const auto* run = GameSession::Get().run();
+        if (receipt == nullptr || run == nullptr)
+        {
+            FinishNode();
+            return;
+        }
+        const auto* info = cts::content::FindEvent(receipt->id);
+        std::string text;
+        const auto add_line = [&text](const std::string& line) {
+            if (!text.empty())
+            {
+                text += '\n';
+            }
+            text += line;
+        };
+        for (const auto& change : receipt->changes)
+        {
+            if (change.player != battle::PlayerId{1})
+            {
+                continue;
+            }
+            const auto add_delta = [&add_line](const std::string& name, int delta) {
+                if (delta != 0)
+                {
+                    add_line(name + (delta > 0 ? " +" : " ") + std::to_string(delta));
+                }
+            };
+            add_delta("金币", change.goldDelta);
+            add_delta("生命", change.hpDelta);
+            add_delta("最大生命", change.maxHpDelta);
+            if (change.soldCard)
+            {
+                add_line("已出售所选卡牌");
+            }
+            else if (change.changedDeck)
+            {
+                add_line("永久牌组已更新");
+            }
+            if (change.tradedRelic)
+            {
+                add_line("已交出「" + RelicName(*change.tradedRelic) + "」");
+            }
+            if (change.eventRelic)
+            {
+                add_line("获得遗物「" + RelicName(*change.eventRelic) + "」");
+            }
+            if (change.request == cts::content::EventRequest::CommonRelic ||
+                change.request == cts::content::EventRequest::UncommonRelic)
+            {
+                const auto* assets = run->Resources().Assets(change.player);
+                const auto& rooms = run->Rooms().Rooms();
+                const auto node = rooms.Current();
+                if (assets != nullptr && node)
+                {
+                    const auto offer = assets->relicOffers.find({rooms.Map().stage, *node});
+                    if (offer != assets->relicOffers.end())
+                    {
+                        for (const auto& slot : offer->second.slots)
+                        {
+                            if (slot.taken)
+                            {
+                                add_line("获得遗物「" + RelicName(slot.id) + "」");
+                            }
+                        }
+                    }
+                }
+            }
+            if (change.request == cts::content::EventRequest::NextBattle ||
+                change.request == cts::content::EventRequest::DragonPreparation)
+            {
+                add_line("后续战斗效果已记录");
+            }
+        }
+        if (text.empty())
+        {
+            text = "事件已完成。";
+        }
+        const float body = MeasureEventOptionHeight(text);
+        BeginModal(info == nullptr ? "事件已完成" : std::string(info->name) + " · 结果", 220.0f + body);
+        AddEventOption(380.0f, body, text, {});
+        AddModalOption(313.0f - body * 0.5f, "返回地图", [this]() { FinishNode(); }, true);
     }
 
     void ShowRestModal()
@@ -1326,7 +1691,7 @@ private:
         addChild(deck_button, 21);
 
         auto* save_button = FlatButton::Create("存档", Size(110, 44), [this]() {
-            if (GameSession::Get().SaveGame(SaveFilePath()))
+            if (SaveStableMap())
             {
                 Toast::Show(this, "已保存当前进度");
             }
@@ -1561,7 +1926,8 @@ private:
                 ShowShopModal();
                 break;
             case cts::content::RoomType::Event:
-                ShowEventModal();
+                RefreshHeader();
+                ResumeEvent();
                 break;
             case cts::content::RoomType::Monster:
             case cts::content::RoomType::Elite:
@@ -1729,6 +2095,7 @@ private:
     Node* modal_ = nullptr;
     std::vector<ModalOption> modal_options_;
     std::size_t event_option_ = 0;
+    bool event_vote_submitted_ = false;
     std::vector<std::size_t> event_targets_;
     std::optional<cts::battle::RelicDefinitionId> event_relic_trade_;
     float content_height_ = 554.0f;

@@ -205,7 +205,8 @@ bool DrawSystem::DrawOne(BattleState& state, PlayerId player) {
   返 回 值：实际洗牌、正常跳过或内部故障。
   说    明：所有来源验证通过才交换容器；空抽牌堆与非空弃牌堆是必要前置条件。
  ***************************************************************************/
-ShuffleResult DrawSystem::Reshuffle(BattleState& state, PlayerId player) {
+ShuffleResult DrawSystem::Reshuffle(BattleState& state, PlayerId player,
+                                    std::vector<CardInstanceId>* moved) {
   const auto step = Inspect(state, player, 1);
   if (step == DrawStep::Stop) {
     return ShuffleResult::Skipped;
@@ -213,21 +214,28 @@ ShuffleResult DrawSystem::Reshuffle(BattleState& state, PlayerId player) {
   if (step != DrawStep::Reshuffle) {
     return ShuffleResult::Fault;
   }
-  return ShuffleDiscard(state, player);
+  return ShuffleDiscard(state, player, moved);
 }
 
-ShuffleResult DrawSystem::ShuffleDiscard(BattleState& state, PlayerId player) {
+ShuffleResult DrawSystem::ShuffleDiscard(BattleState& state, PlayerId player,
+                                         std::vector<CardInstanceId>* moved) {
   if (BattleLifecycle::IsClosed(state)) return ShuffleResult::Skipped;
   auto* owner = state.findPlayer(player);
   if (!owner) return ShuffleResult::Fault;
   const auto& draw = owner->piles.draw;
   const auto& discard = owner->piles.discard;
   if (!owner->isAlive() || discard.empty()) return ShuffleResult::Skipped;
-  if (EnemyCards::HasShatter(state)) return RefillWithShatter(state, *owner);
+  auto original = moved ? discard : std::vector<CardInstanceId>{};
+  if (EnemyCards::HasShatter(state)) {
+    const auto result = RefillWithShatter(state, *owner);
+    if (result == ShuffleResult::Shuffled && moved) *moved = std::move(original);
+    return result;
+  }
   if (!ValidPile(state, *owner, draw) || !ValidPile(state, *owner, discard)) {
     return ShuffleResult::Fault;
   }
   Refill(state, *owner);
+  if (moved) *moved = std::move(original);
   return ShuffleResult::Shuffled;
 }
 

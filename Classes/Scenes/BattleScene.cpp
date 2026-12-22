@@ -1617,7 +1617,12 @@ void BattleScene::CheckBattleEnd()
     const NodeType room_type = session.current_node_type();
 
     // 把真实终局交回 AdventureRun：奖励、金币、回血和下一场地图都由 B 记录。
-    session.FinishBattle();
+    if (!session.FinishBattle())
+    {
+        ShowBanner("战斗结算失败 · 未覆盖存档", Color3B(200, 90, 86));
+        scheduleOnce([](float) { SceneRouter::GoToMainMenu(); }, 2.0f, "battle_end");
+        return;
+    }
 
     if (victory)
     {
@@ -1626,6 +1631,12 @@ void BattleScene::CheckBattleEnd()
             (room_type == NodeType::kDragon || room_type == NodeType::kBoss))
         {
             scheduleOnce([](float) { SceneRouter::GoToResult(true); }, 1.4f, "battle_end");
+        }
+        else if (room_type == NodeType::kEvent && session.current_event() != nullptr &&
+                 session.current_event()->phase != cts::content::EventPhase::Battle)
+        {
+            // 指定事件战没有普通战利品，正式事件已进入 Reward 或 Rematch。
+            scheduleOnce([](float) { SceneRouter::GoToMap(); }, 1.2f, "battle_end");
         }
         else
         {

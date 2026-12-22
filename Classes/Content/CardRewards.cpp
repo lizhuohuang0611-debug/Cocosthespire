@@ -34,11 +34,12 @@ std::vector<DeckEntry> PlayableRewardCards(CardPool pool, bool multiplayer,
 
 std::vector<DeckEntry> TransformCandidates(battle::CardDefinitionId original, bool multiplayer) {
   const auto* card = FindCardInfo(original);
-  if (!card || (card->playable && card->playable->base.battleOnly)) return {};
+  const auto bell = CardId(CardPool::Special, 7);
+  if (!card || card->id == bell || (card->playable && card->playable->base.battleOnly)) return {};
   if (card->kind == CardKind::Status || card->kind == CardKind::Curse) {
     std::vector<DeckEntry> candidates;
     for (const auto& other : CardCatalog()) {
-      if (other.kind == card->kind && other.id != original &&
+      if (other.kind == card->kind && other.id != original && other.id != bell &&
           (!other.playable || !other.playable->base.battleOnly)) candidates.push_back({other.id, false});
     }
     return candidates;

@@ -293,13 +293,14 @@ class DiscardHandAction final : public GameAction {
                                         : definition->base;
       if (CardCostSystem::Ethereal(*card, form)) destinations.emplace_back(id, CardZone::Exhaust);
       else if (player->keepHandRound != state.stamp.round && !CardCostSystem::Retained(*card, form) &&
-               !(form.shivTag && player->firstShivBonus > 0))
+               !(form.shivTag && player->firstShivBonus > 0) &&
+               !EventRelicRuntime::RetainsForCleanup(*player, id, state.stamp.round))
         destinations.emplace_back(id, CardZone::Discard);
     }
     for (const auto& [id, destination] : destinations) {
       if (CardPileSystem::Move(state, player_, id, CardZone::Hand, destination) != CardMoveResult::Moved)
         return Fault();
-      if (destination == CardZone::Exhaust) OnCardExhausted(context, player->entity, id);
+      if (destination == CardZone::Exhaust) OnCardExhausted(context, player->entity, id, false);
     }
     CardCostSystem::EndRound(state, player_);
     return StepCompleted{};
@@ -378,6 +379,7 @@ class EndPlayerTurnAction final : public GameAction {
     QueuePlating(context, player->entity);
     BossMechanics::BeforeHandDamage(context, player_);
     context.scheduleFollowUp(std::make_unique<EndHandEffects>(player_, config_));
+    EventRelicRuntime::QueueEndTurn(context, player_);
     context.scheduleFollowUp(
         std::make_unique<DiscardHandAction>(player_, config_));
     context.scheduleFollowUp(
@@ -472,6 +474,7 @@ class FinishStartPlayerTurnAction final : public GameAction {
     if (!player->isAlive()) {
       return StepCompleted{};
     }
+    EventRelicRuntime::OnTurnStarting(state, *player, config_->cards);
     // 抽牌动作及其所有洗牌续接都结束后，才轮到下一席位。
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::TurnStarting, player->entity));
@@ -714,6 +717,11 @@ class BeginBattleHooksAction final : public GameAction {
     context.state().enemyDecisionRandom.seed(config_->enemyDecisionSeed ^ 0x454E454D59524E47ULL);
     if (!BossMechanics::Initialize(context.state(), *config_) ||
         !EnemyDefeat::Initialize(context.state())) return Fault();
+    for (const auto& seat : config_->seats) {
+      auto* player = context.state().findPlayer(seat.player);
+      if (!player) return Fault();
+      player->eventRelics = seat.eventRelics;
+    }
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::BattleStarted, std::nullopt));
     context.scheduleFollowUp(std::make_unique<PrepareRoundAction>(config_, true));

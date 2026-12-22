@@ -690,7 +690,8 @@ void CheckCatalog() {
     Require((card.rarity == Rarity::Special) == special, "特殊牌归属错误");
     CheckForms(card);
     if (card.pool == CardPool::Event || card.id == CardId(CardPool::Special, 3) ||
-        card.id == CardId(CardPool::Special, 4) || card.id == CardId(CardPool::Special, 5) || card.id == kTemptation) {
+        card.id == CardId(CardPool::Special, 4) || card.id == CardId(CardPool::Special, 5) ||
+        card.id == CardId(CardPool::Special, 8) || card.id == kTemptation) {
       Require(card.CanPlayForm(false) && !card.CanPlayForm(true) && !card.upgradedCost,
               "三阶事件卡、金币、状态牌和诱惑不能再叠加普通升级");
     } else {
@@ -710,11 +711,11 @@ void CheckCatalog() {
     forms += card.CanPlayForm(false) + card.CanPlayForm(true);
   }
   Require(total.size() == 6 && total[Ironclad] == 90 && total[Silent] == 91 && total[Ronin] == 64 &&
-          total[Colorless] == 58 && total[CardPool::Special] == 7 && total[CardPool::Event] == 6,
+          total[Colorless] == 58 && total[CardPool::Special] == 8 && total[CardPool::Event] == 6,
           "设计卡池数量错误");
-  // 283 种双形态；金币、熔化金属、灼伤、诱惑及六张事件牌各只有一种形态。
-  constexpr int expectedDefinitions = 283 + 4 + 6;
-  constexpr int expectedForms = 283 * 2 + 4 + 6;
+  // 283 种双形态；金币、状态牌、残留诅咒及六张事件牌各只有一种形态。
+  constexpr int expectedDefinitions = 283 + 5 + 6;
+  constexpr int expectedForms = 283 * 2 + 5 + 6;
   const auto checkChoice = [&](CardPool pool, std::uint16_t number, std::string_view name,
                                CardKind kind, int cost) {
     const auto& card = Card(pool, name);
@@ -742,9 +743,9 @@ void CheckCatalog() {
   checkChoice(Colorless, 23, "预谋", CardKind::Skill, 0);
   checkChoice(Colorless, 48, "探寻打击", CardKind::Attack, 1);
   checkChoice(Silent, 220, "手上技法", CardKind::Skill, 1);
-  Require(CardCatalog().size() == 310 + 6 && playable[Ironclad] == 89 && playable[Silent] == 84 &&
+  Require(CardCatalog().size() == 311 + 6 && playable[Ironclad] == 89 && playable[Silent] == 84 &&
           playable[Ronin] == 58 && playable[Colorless] == 50 &&
-          playable[CardPool::Special] == 6 && playable[CardPool::Event] == 6 &&
+          playable[CardPool::Special] == 7 && playable[CardPool::Event] == 6 &&
           definitions == expectedDefinitions && forms == expectedForms &&
           definitions == registered && forms == registeredForms,
           "发布范围变化或正式注册表与目录不一致");

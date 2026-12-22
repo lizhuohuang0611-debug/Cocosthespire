@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "Battle/Systems/PlayCardSystem.h"
+#include "Battle/Systems/EventRelicRuntime.h"
 #include "Common/Ids.h"
 #include "Core/Contracts/ContentTypes.h"
 #include "Battle/Systems/HookSystem.h"
@@ -33,6 +34,7 @@ struct SeatRoundConfig {
   std::uint32_t drawPerTurn = 5;
   std::vector<DragonRelicEffect> dragonEffects;
   bool drawOnFirstHeavyAttack = false;
+  EventRelicState eventRelics{};
 };
 
 /***************************************************************************

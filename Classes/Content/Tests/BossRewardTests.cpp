@@ -135,7 +135,7 @@ void CheckPublishedMedusaPool() {
   constexpr auto boss = StageBoss::Medusa;
   for (std::uint32_t pick : {0u, 1u}) {
     BossRewards rewards;
-    Script script{{6, 0}, {5, 0}, {2, pick}};
+    Script script{{7, 0}, {5, 0}, {2, pick}};
     const auto* offer = rewards.Open(boss, StarterDeck(CardPool::Ironclad), script, unavailable);
     const auto id = BossRelicId(boss, static_cast<std::uint8_t>(pick + 1));
     Require(offer && script.Done() && offer->relics[2] == id &&

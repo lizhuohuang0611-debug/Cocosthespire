@@ -260,6 +260,13 @@ bool AdventureResources::ChooseRelic(PlayerId player, RoomKey room, std::optiona
   if (!GainRelic(nextPlayer, nextAssets, item.id, copyTarget, random)) return false;
   if (price > 0) nextAssets.spentInShop = true;
   if (copyTarget) OnCardAdded(nextPlayer, nextAssets, nextPlayer.deck.back());
+  // 诅咒钥匙随实际开箱（领取）生效；展示、放弃和重载都不生成诅咒。
+  if (offer.room == RelicRoom::Chest && nextAssets.relics.count(GeneralBossRelicId(3))) {
+    if (!nextPlayer.canAddCard || nextPlayer.deck.size() >= 4096) return false;
+    nextPlayer.deck.push_back({CardId(CardPool::Special, 8), false});
+    OnCardAdded(nextPlayer, nextAssets, nextPlayer.deck.back());
+    nextPlayer.canAddCard = nextPlayer.deck.size() < 4096;
+  }
   auto& next = nextAssets.relicOffers.at(room);
   next.slots[*slot].taken = true;
   next.closed = next.room == RelicRoom::Chest ||

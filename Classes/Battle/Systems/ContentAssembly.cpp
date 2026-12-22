@@ -145,6 +145,7 @@ std::optional<TurnConfig> ContentAssembly::Build(
         config.seats.back().dragonEffects.push_back(relic->dragonEffect);
       }
       if (relic->drawOnFirstHeavyAttack) config.seats.back().drawOnFirstHeavyAttack = true;
+      EventRelicRuntime::Install(config.seats.back().eventRelics, id);
       for (const auto& hook : relic->hooks) {
         config.hooks.push_back({player.entity, hook, &registry});
       }

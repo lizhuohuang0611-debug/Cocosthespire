@@ -120,11 +120,13 @@ class AutoPlayAction final : public GameAction {
 
     if (owner->piles.draw.empty()) {
       if (owner->piles.discard.empty()) return StepCompleted{};
-      if (DrawSystem::ShuffleDiscard(state, owner->player) != ShuffleResult::Shuffled) {
+      std::vector<CardInstanceId> moved;
+      if (DrawSystem::ShuffleDiscard(state, owner->player, &moved) != ShuffleResult::Shuffled) {
         return ActionFault{ActionFaultCode::StateInvariant};
       }
       // 洗牌触发可能取走堆顶甚至打开选择，必须在它们完成后重新读取牌堆。
       if (!owner->triggers.empty()) QueueCardTriggers(context, actor_, CardTiming::Shuffled);
+      EventRelicRuntime::QueueAfterReshuffle(context, owner->player, moved);
     } else {
       const auto result = PlayCardSystem::QueueTopCard(context, owner->player, exhaust_, registry_);
       if (!std::holds_alternative<StepCompleted>(result)) return result;
