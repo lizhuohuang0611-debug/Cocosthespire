@@ -1,3 +1,4 @@
+#include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
 #include <algorithm>
@@ -67,6 +68,7 @@ public:
             return false;
         }
         theme::AddBackground(this);
+        MusicManager::Get().PlayMap();
         auto& session = GameSession::Get();
 
         auto* title = theme::MakeLabel("战斗胜利", 46.0f, theme::kGold);

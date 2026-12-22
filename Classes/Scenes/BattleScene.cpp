@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "Audio/MusicManager.h"
 #include "Common/BattleFacadeAdapter.h"
 #include "Common/Constants.h"
 #include "Common/GameSession.h"
@@ -167,6 +168,33 @@ bool BattleScene::init()
                                                           session.current_enemy_lineup());
         facade_ = std::make_unique<BattleFacadeAdapter>(std::move(view));
     }
+
+    bool boss_music = false;
+    int stage = 1;
+    if (!online_ && local_session_ != nullptr)
+    {
+        if (boss_test_session_)
+        {
+            // 全怪物测试包含普通/精英与各阶段 Boss：按所选遭遇决定曲池，
+            // 第 3 阶段的普通/精英战同样允许抽到第三阶段专属曲。
+            if (const auto* group =
+                    std::get_if<cts::content::EncounterGroup>(&boss_test_config_.encounter))
+            {
+                stage = group->stage;
+            }
+            else
+            {
+                boss_music = true;
+            }
+        }
+        else
+        {
+            const NodeType type = local_session_->current_node_type();
+            boss_music = type == NodeType::kBoss || type == NodeType::kDragon;
+            stage = local_session_->act() + 1;
+        }
+    }
+    MusicManager::Get().PlayBattle(boss_music, stage);
 
     BuildTopBar();
     BuildPlayerArea();
@@ -547,6 +575,11 @@ void BattleScene::BuildPauseOverlay()
     });
     abandon->setPosition(panel_rect.getMidX(), panel_rect.origin.y + 52.0f);
     pause_overlay_->addChild(abandon);
+
+    CreateMusicToggleButton(
+        pause_overlay_,
+        Vec2(panel_rect.getMaxX() - 75.0f, panel_rect.getMaxY() - 28.0f),
+        Size(130.0f, 38.0f));
 }
 
 void BattleScene::RefreshBars()

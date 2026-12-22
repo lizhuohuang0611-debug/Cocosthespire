@@ -56,6 +56,8 @@ add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core
 add_executable(CocosTheSpire WIN32
     Classes/App/AppDelegate.cpp
     Classes/App/AppDelegate.h
+    Classes/Audio/MusicManager.cpp
+    Classes/Audio/MusicManager.h
     Classes/Common/AdventureSave.cpp
     Classes/Common/AdventureSave.h
     Classes/Common/BattleApi.h

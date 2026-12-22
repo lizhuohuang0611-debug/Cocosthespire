@@ -5,6 +5,7 @@
 #include <map>
 #include <string>
 
+#include "Audio/MusicManager.h"
 #include "Common/AdventureSave.h"
 #include "Common/GameSession.h"
 #include "Common/RelicInfo.h"
@@ -111,6 +112,7 @@ public:
             return false;
         }
         theme::AddBackground(this);
+        MusicManager::Get().PlayMap();
         BuildHeader();
         // 地图内容高于屏幕，放进裁剪容器里上下滚动（类似原版地图）。
         auto* stencil = DrawNode::create();
@@ -317,6 +319,7 @@ private:
     void FinishNode()
     {
         CloseModal();
+        MusicManager::Get().PlayMap();
         RefreshHeader();
         BuildMap();
     }
@@ -374,6 +377,7 @@ private:
         {
             return;
         }
+        MusicManager::Get().PlayShop();
         auto& session = GameSession::Get();
         RefreshHeader();
         const float height = 560.0f;
@@ -851,6 +855,10 @@ private:
         if (!pending)
         {
             return false;
+        }
+        if (shop)
+        {
+            MusicManager::Get().PlayShop();
         }
         if (const auto potion = run->RevealPotion(battle::PlayerId{1}))
         {

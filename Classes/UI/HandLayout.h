@@ -48,6 +48,7 @@ private:
     bool Init();
     void Layout(bool animated);
     int HitTestCard(const cocos2d::Vec2& point) const;
+    bool IsPointOverCard(const CardView* card, const cocos2d::Vec2& point) const;
     void UpdateHover(const cocos2d::Vec2& point);
     void DrawAim(const cocos2d::Vec2& from, const cocos2d::Vec2& to, bool valid);
     void ClearAim();

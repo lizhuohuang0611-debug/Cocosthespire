@@ -1,3 +1,4 @@
+#include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
 #include <algorithm>
@@ -213,6 +214,7 @@ public:
             return false;
         }
         theme::AddBackground(this);
+        MusicManager::Get().PlayMainMenu();
 
         auto* title = theme::MakeLabel("选择你的角色", 36.0f);
         title->setPosition(kDesignWidth * 0.5f, 636.0f);
@@ -228,6 +230,7 @@ public:
             FlatButton::Create("← 返回", Size(120, 44), []() { SceneRouter::GoToMainMenu(); });
         back->setPosition(90.0f, 660.0f);
         addChild(back);
+        CreateMusicToggleButton(this, Vec2(kDesignWidth - 132.0f, 660.0f));
 
         const auto& heroes = cts::content::Characters();
         for (size_t i = 0; i < heroes.size(); ++i)
