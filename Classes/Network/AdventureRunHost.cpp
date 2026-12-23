@@ -5,16 +5,31 @@
 namespace cts::network
 {
 
-AdventureRunBattleCore::AdventureRunBattleCore(cts::content::AdventureRun& run)
-    : run_(run)
+AdventureRunBattleCore::AdventureRunBattleCore()
+    : run_(nullptr)
 {
+}
+
+AdventureRunBattleCore::AdventureRunBattleCore(cts::content::AdventureRun& run)
+    : run_(&run)
+{
+}
+
+void AdventureRunBattleCore::SetRun(cts::content::AdventureRun& run)
+{
+    run_ = &run;
 }
 
 protocol::BattleStartResult AdventureRunBattleCore::Start(const protocol::BattleSetup& setup)
 {
-    const cts::battle::BattleStartResult started =
-        run_.StartBattle(ToBattle(setup.battle), setup.seed);
     protocol::BattleStartResult result;
+    if (run_ == nullptr)
+    {
+        result.error = protocol::SetupError::InvalidContent;
+        return result;
+    }
+    const cts::battle::BattleStartResult started =
+        run_->StartBattle(ToBattle(setup.battle), setup.seed);
     if (started.error.has_value())
     {
         result.error = ToProtocol(*started.error);
@@ -27,14 +42,22 @@ protocol::BattleStartResult AdventureRunBattleCore::Start(const protocol::Battle
 protocol::BattleUpdate AdventureRunBattleCore::Submit(protocol::PlayerId authenticated,
                                                       const protocol::CommandEnvelope& envelope)
 {
-    return ToProtocol(run_.Submit(ToBattle(authenticated), ToBattle(envelope)));
+    if (run_ == nullptr)
+    {
+        return protocol::BattleUpdate{};
+    }
+    return ToProtocol(run_->Submit(ToBattle(authenticated), ToBattle(envelope)));
 }
 
 protocol::BattleSnapshot AdventureRunBattleCore::Snapshot() const
 {
+    if (run_ == nullptr)
+    {
+        return protocol::BattleSnapshot{};
+    }
     try
     {
-        return ToProtocol(run_.Snapshot());
+        return ToProtocol(run_->Snapshot());
     }
     catch (...)
     {
@@ -47,7 +70,7 @@ protocol::BattleUpdate AdventureRunBattleCore::Abort(protocol::BattleId battle,
 {
     (void)reason;
     cts::battle::BattleUpdate stopped;
-    if (!run_.Cancel(ToBattle(battle), &stopped))
+    if (run_ == nullptr || !run_->Cancel(ToBattle(battle), &stopped))
     {
         return protocol::BattleUpdate{};
     }
@@ -56,7 +79,11 @@ protocol::BattleUpdate AdventureRunBattleCore::Abort(protocol::BattleId battle,
 
 std::optional<protocol::BattleSetup> AdventureRunBattleCore::StartedSetup() const
 {
-    const auto& setup = run_.StartedSetup();
+    if (run_ == nullptr)
+    {
+        return std::nullopt;
+    }
+    const auto& setup = run_->StartedSetup();
     if (!setup.has_value())
     {
         return std::nullopt;
@@ -102,6 +129,15 @@ bool AdventureRunHost::StartRoomBattle(HostSession& session, protocol::BattleId 
     request.battle = battle;
     request.seed = seed;
     return session.StartAdventureBattleLocal(request, MakeRoomCheckpoint(seed), MakeRestoreFactory(seed));
+}
+
+bool AdventureRunHost::RestartRoomBattle(HostSession& session, protocol::BattleId battle,
+                                         std::uint64_t seed)
+{
+    protocol::BattleSetup request;
+    request.battle = battle;
+    request.seed = seed;
+    return session.RestartBattleLocal(request, MakeRoomCheckpoint(seed), MakeRestoreFactory(seed));
 }
 
 std::optional<cts::content::BattleSettlement> AdventureRunHost::Finish()

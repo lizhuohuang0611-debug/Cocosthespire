@@ -855,6 +855,8 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
     view_.discard_pile_size = static_cast<int>(player.piles.discard);
     view_.exhaust_pile_size = static_cast<int>(player.piles.exhaust);
     view_.phase = player_turn ? TurnPhase::kPlayerTurn : TurnPhase::kEnemyTurn;
+    view_.self_ready = player.ready;
+    view_.battle_id = static_cast<std::uint64_t>(snapshot.stamp.battle);
     view_.turn_number = static_cast<int>(snapshot.stamp.round);
     view_.battle_over = snapshot.outcome.has_value();
     view_.victory = snapshot.outcome && *snapshot.outcome == battle::BattleOutcome::Victory;

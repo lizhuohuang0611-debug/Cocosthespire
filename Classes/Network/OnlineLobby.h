@@ -9,6 +9,7 @@
 #ifndef COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_LOBBY_H_
 #define COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_LOBBY_H_
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -31,6 +32,8 @@ namespace cts::network
 {
 
 class AdventureRunHost;
+class AdventureRunBattleCore;
+struct HostSetupState;
 
 class OnlineLobby
 {
@@ -70,6 +73,8 @@ public:
     OnlineAdventureView AdventureView();
     bool SubmitAdventureAction(OnlineAdventureAction action);
     bool FinishAdventureBattle();
+    bool RestartAdventureBattle();
+    bool DebugWinAdventureBattle();
 
     // ---------- 客机 ----------
     bool StartDiscovery(const std::string& displayName,
@@ -91,6 +96,8 @@ public:
     GuestBattleClient* GuestClient() const;
     bool GuestBattleStarted() const;
     bool GuestAdventureStarted() const;
+    bool GuestDisconnected() const;
+    bool ReconnectGuest();
 
     // ---------- 公共 ----------
     void Poll();
@@ -102,6 +109,11 @@ private:
     void ProcessHostAdventure();
     void BroadcastHostAdventureState();
     bool StartPendingHostBattle();
+    void ApplySetupAction(int seat, const OnlineAdventureAction& action);
+    void TouchSetup();
+    bool TryFinishSetup();
+    OnlineAdventureView BuildSetupView();
+    std::uint64_t CurrentAdventureRevision() const;
 
     std::string hostName_;
     std::string hostRoomName_;
@@ -118,6 +130,13 @@ private:
     std::uint64_t lastBroadcastRevision_ = 0;
     bool hasBroadcastRevision_ = false;
     std::vector<std::vector<std::uint8_t>> pendingGuestActions_;
+    std::unique_ptr<HostSetupState> setup_;
+    bool setupPhase_ = false;
+    std::uint64_t setupRevision_ = 0;
+    AdventureRunBattleCore* adventureCore_ = nullptr;
+    bool lastGuestJoined_ = false;
+    bool routeDrawPending_ = false;
+    std::chrono::steady_clock::time_point routeDrawDeadline_;
 
     std::string guestDisplayName_;
     std::unique_ptr<RoomDiscoveryClient> discoveryClient_;
@@ -126,6 +145,11 @@ private:
     OnlineAdventureView guestView_;
     bool guestViewValid_ = false;
     std::uint64_t nextAdventureRequest_ = 1;
+    std::string lastGuestAddress_;
+    std::uint16_t lastGuestPort_ = 0;
+    protocol::RoomId lastGuestRoom_ = 0;
+    bool guestReadyOnJoin_ = false;
+    bool guestDisconnected_ = false;
 
     std::string lastError_;
 };
