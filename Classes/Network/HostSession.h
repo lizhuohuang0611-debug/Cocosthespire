@@ -58,6 +58,10 @@ public:
     bool StartAdventureBattleLocal(const protocol::BattleSetup& setup,
                                    const protocol::RoomCheckpoint& checkpoint,
                                    RestoreBattleFactory restoreFactory);
+    bool RestartBattleLocal(const protocol::BattleSetup& setup,
+                            const protocol::RoomCheckpoint& checkpoint,
+                            RestoreBattleFactory restoreFactory);
+    void InjectLocalUpdate(const protocol::BattleUpdate& update);
 
     // 驱动一次非阻塞网络收发。
     void Poll();

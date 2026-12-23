@@ -71,6 +71,11 @@ bool IsExpired(DiscoveryTimePoint now, DiscoveryTimePoint since,
     return now - since > ttl;
 }
 
+bool IsLoopbackAddress(const std::string& address)
+{
+    return address.rfind("127.", 0) == 0 || address == "::1" || address == "localhost";
+}
+
 } // namespace
 
 std::string DiscoveredRoom::StableKey() const
@@ -509,12 +514,15 @@ void RoomDiscoveryClient::HandleReply(const protocol::DiscoveryReply& reply,
 
     for (RoomEntry& entry : rooms_)
     {
-        if (entry.room.room == room.room && entry.room.tcpPort == room.tcpPort &&
-            entry.room.hostAddress == room.hostAddress)
+        if (entry.room.room == room.room && entry.room.tcpPort == room.tcpPort)
         {
             if (queryOrder < entry.queryOrder)
             {
                 return;
+            }
+            if (IsLoopbackAddress(room.hostAddress) && !IsLoopbackAddress(entry.room.hostAddress))
+            {
+                room.hostAddress = entry.room.hostAddress;
             }
             entry.room = std::move(room);
             entry.receivedAt = now;

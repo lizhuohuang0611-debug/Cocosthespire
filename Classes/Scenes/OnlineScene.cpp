@@ -127,19 +127,21 @@ public:
         CreateMusicToggleButton(this, Vec2(kDesignWidth - 132.0f, 660.0f));
 
         auto* panels = DrawNode::create();
-        theme::DrawPanel(panels, Rect(50.0f, 150.0f, 560.0f, 450.0f), 14.0f,
+        theme::DrawPanel(panels, Rect(50.0f, 150.0f, 560.0f, 490.0f), 14.0f,
                          theme::kPanelFill, theme::kPanelBorder);
-        theme::DrawPanel(panels, Rect(670.0f, 150.0f, 560.0f, 450.0f), 14.0f,
+        theme::DrawPanel(panels, Rect(670.0f, 150.0f, 560.0f, 490.0f), 14.0f,
+                         theme::kPanelFill, theme::kPanelBorder);
+        theme::DrawPanel(panels, Rect(190.0f, 54.0f, 900.0f, 88.0f), 10.0f,
                          theme::kPanelFill, theme::kPanelBorder);
         addChild(panels, -1);
 
         auto* host_title = theme::MakeLabel("创建房间（房主）", 24.0f, theme::kGold);
-        host_title->setPosition(330.0f, 570.0f);
+        host_title->setPosition(330.0f, 596.0f);
         addChild(host_title);
 
-        host_status_ = theme::MakeWrappedLabel("尚未创建房间", 17.0f, 500.0f,
+        host_status_ = theme::MakeWrappedLabel("尚未创建房间", 16.0f, 500.0f,
                                                Color3B(205, 210, 225));
-        host_status_->setPosition(330.0f, 450.0f);
+        host_status_->setPosition(330.0f, 508.0f);
         addChild(host_status_);
 
         host_create_ = FlatButton::Create("创建房间", Size(240, 52), [this]() {
@@ -155,7 +157,7 @@ public:
             RefreshUi();
         });
         host_create_->SetAccent(true);
-        host_create_->setPosition(330.0f, 350.0f);
+        host_create_->setPosition(330.0f, 394.0f);
         addChild(host_create_);
 
         host_ready_button_ = FlatButton::Create("准备", Size(220, 50), [this]() {
@@ -170,14 +172,14 @@ public:
             }
             RefreshUi();
         });
-        host_ready_button_->setPosition(330.0f, 288.0f);
+        host_ready_button_->setPosition(330.0f, 332.0f);
         addChild(host_ready_button_);
 
         host_start_ = FlatButton::Create("开始冒险", Size(220, 50), [this]() {
             OnStartAdventureClick();
         });
         host_start_->SetAccent(true);
-        host_start_->setPosition(330.0f, 226.0f);
+        host_start_->setPosition(330.0f, 270.0f);
         addChild(host_start_);
 
         host_stop_ = FlatButton::Create("解散房间", Size(220, 46), [this]() {
@@ -185,11 +187,11 @@ public:
             host_ready_ = false;
             RefreshUi();
         });
-        host_stop_->setPosition(330.0f, 166.0f);
+        host_stop_->setPosition(330.0f, 208.0f);
         addChild(host_stop_);
 
         auto* guest_title = theme::MakeLabel("加入房间（访客）", 24.0f, theme::kGold);
-        guest_title->setPosition(950.0f, 570.0f);
+        guest_title->setPosition(950.0f, 596.0f);
         addChild(guest_title);
 
         guest_refresh_ = FlatButton::Create("搜索 / 刷新", Size(200, 46), [this]() {
@@ -205,7 +207,7 @@ public:
             lobby_.RefreshRooms();
             RefreshUi();
         });
-        guest_refresh_->setPosition(800.0f, 522.0f);
+        guest_refresh_->setPosition(800.0f, 540.0f);
         addChild(guest_refresh_);
 
         guest_leave_ = FlatButton::Create("离开房间", Size(180, 46), [this]() {
@@ -213,12 +215,12 @@ public:
             guest_ready_ = false;
             RefreshUi();
         });
-        guest_leave_->setPosition(1080.0f, 522.0f);
+        guest_leave_->setPosition(1080.0f, 540.0f);
         addChild(guest_leave_);
 
         guest_status_ = theme::MakeWrappedLabel("点击搜索房间，或使用下方手动直连", 16.0f, 500.0f,
                                                 Color3B(205, 210, 225));
-        guest_status_->setPosition(950.0f, 462.0f);
+        guest_status_->setPosition(950.0f, 478.0f);
         addChild(guest_status_);
 
         guest_ready_button_ = FlatButton::Create("准备", Size(220, 46), [this]() {
@@ -234,22 +236,22 @@ public:
             RefreshUi();
         });
         guest_ready_button_->SetAccent(true);
-        guest_ready_button_->setPosition(950.0f, 192.0f);
+        guest_ready_button_->setPosition(950.0f, 190.0f);
         addChild(guest_ready_button_);
 
         direct_hint_ = theme::MakeLabel(
-            "手动直连：按 地址/端口/房间号 输入（只支持数字、点和斜杠），回车连接",
-            14.0f, theme::kTextDim);
-        direct_hint_->setPosition(kDesignWidth * 0.5f, 108.0f);
+            "手动直连：输入「房主IP/端口/房间号」，例如 127.0.0.1/26888/100001，按回车连接",
+            15.0f, theme::kText);
+        direct_hint_->setPosition(kDesignWidth * 0.5f, 118.0f);
         addChild(direct_hint_);
 
-        direct_input_ = theme::MakeLabel("输入：", 18.0f, theme::kText);
-        direct_input_->setPosition(kDesignWidth * 0.5f, 78.0f);
+        direct_input_ = theme::MakeLabel("输入：", 18.0f, theme::kGold);
+        direct_input_->setPosition(kDesignWidth * 0.5f, 80.0f);
         addChild(direct_input_);
 
-        auto* footer = theme::MakeLabel("局域网房间会自动出现在列表中；也可手动输入房主地址、TCP 端口和房间号。",
+        auto* footer = theme::MakeLabel("房主信息中的「TCP 端口」「房间号」填在斜杠后；仅支持数字、点和斜杠。",
                                         13.0f, theme::kTextDim);
-        footer->setPosition(kDesignWidth * 0.5f, 34.0f);
+        footer->setPosition(kDesignWidth * 0.5f, 28.0f);
         addChild(footer);
 
         auto* keyboard = EventListenerKeyboard::create();
@@ -393,7 +395,7 @@ private:
         std::string host_text;
         if (!lobby_.Hosting())
         {
-            host_text = "尚未创建房间。\n点击“创建房间”会在局域网发布本房间，并等待一名访客加入。";
+            host_text = "尚未创建房间。\n点击「创建房间」会在局域网发布房间并等待访客加入。";
             host_create_->SetEnabled(true);
             host_ready_button_->SetEnabled(false);
             host_start_->SetEnabled(false);
@@ -408,14 +410,16 @@ private:
                 guest_text = "访客已加入";
             }
             host_text = "房间号：" + std::to_string(lobby_.HostRoomId()) +
-                        "\nTCP 端口：" + std::to_string(lobby_.HostTcpPort()) +
-                        "   UDP 发现端口：" + std::to_string(lobby_.HostDiscoveryPort()) +
-                        "\n" + guest_text +
+                        "    TCP 端口：" + std::to_string(lobby_.HostTcpPort()) +
+                        "\nUDP 发现端口：" + std::to_string(lobby_.HostDiscoveryPort()) +
+                        "    " + guest_text +
                         "\n房主准备：" + (host_ready_ ? "是" : "否");
             if (lobby_.BothReady())
             {
-                host_text += "\n双方已准备，点击“开始冒险”。";
+                host_text += "\n双方已准备，点击「开始冒险」。";
             }
+            host_text += "\n手动直连填：127.0.0.1/" + std::to_string(lobby_.HostTcpPort()) + "/" +
+                         std::to_string(lobby_.HostRoomId());
             host_create_->SetEnabled(false);
             host_ready_button_->SetEnabled(true);
             host_ready_button_->SetText(host_ready_ ? "取消准备" : "准备");
@@ -536,7 +540,7 @@ private:
                 JoinRoomClick(room);
             });
             button->SetFontSize(15.0f);
-            button->setPosition(950.0f, 420.0f - static_cast<float>(i) * 44.0f);
+            button->setPosition(950.0f, 412.0f - static_cast<float>(i) * 42.0f);
             addChild(button);
             room_buttons_.push_back(button);
         }

@@ -37,7 +37,10 @@ enum class OnlineAdventurePhase : std::uint8_t
     Chest,
     Shop,
     Finished,
-    Defeat
+    Defeat,
+    CharacterSelect,
+    AncientSelect,
+    RouteDraw
 };
 
 enum class OnlineAdventureActionType : std::uint8_t
@@ -53,7 +56,11 @@ enum class OnlineAdventureActionType : std::uint8_t
     ShopBuyCard,
     ShopBuyPotion,
     ShopRemoveCard,
-    LeaveRoom
+    LeaveRoom,
+    ChooseCharacter,
+    ConfirmCharacter,
+    ChooseAncient,
+    ConfirmAncient
 };
 
 struct OnlineAdventureAction
@@ -91,6 +98,16 @@ struct OnlineShopPotionView
     bool sold = false;
 };
 
+struct OnlineAncientChoiceView
+{
+    std::uint64_t id = 0;
+    std::string name;
+    std::string effect;
+    int hpCost = 0;
+    int maxHpCost = 0;
+    int starterCount = 0;
+};
+
 struct OnlinePlayerAdventureView
 {
     std::uint64_t player = 0;
@@ -100,6 +117,15 @@ struct OnlinePlayerAdventureView
     int deckSize = 0;
     int vote = -1;
     bool done = false;
+    std::uint32_t character = 0;
+    bool characterConfirmed = false;
+    std::uint64_t ancientId = 0;
+    bool ancientConfirmed = false;
+    int ancientSelection = -1;
+    std::vector<OnlineAncientChoiceView> ancientChoices;
+    std::vector<std::uint64_t> relics;
+    std::vector<std::uint32_t> potions;
+    int potionCapacity = 0;
     std::vector<OnlineCardRef> cards;
     std::vector<OnlineCardRef> deckCards;
     std::vector<OnlineRelicChoiceView> relicChoices;
@@ -137,6 +163,7 @@ struct OnlineAdventureView
     int eventDecision = 0;
     int eventChoice = -1;
     int eventGroup = 0;
+    int drawChosen = -1;
 };
 
 std::vector<std::uint8_t> EncodeOnlineAdventureAction(const OnlineAdventureAction& action);
@@ -153,6 +180,8 @@ public:
 
     void Initialize();
     bool Apply(cts::battle::PlayerId player, const OnlineAdventureAction& action);
+    bool CompleteRouteDraw();
+    protocol::BattleId RestartBattle();
     bool OnBattleFinished(std::optional<cts::content::BattleSettlement> settlement);
     bool OnBattleStartFailed();
 
@@ -202,6 +231,7 @@ private:
     void BeginRewardCards(std::optional<cts::battle::BattleId> battle);
     void BeginBossRelics();
     bool ApplyMapVote(int seat, int node);
+    bool EnterChosenRoute(int chosen);
     bool ApplyChooseCard(int seat, std::optional<std::size_t> selected);
     bool ApplyChooseRelic(int seat, std::optional<std::size_t> slot);
     bool ApplyChooseBossRelic(int seat, int index);
@@ -225,9 +255,11 @@ private:
     int current_ = -1;
     int stage_ = 1;
     std::optional<protocol::BattleId> pendingBattle_;
+    std::map<std::uint64_t, std::uint64_t> battleSeeds_;
     std::optional<cts::battle::BattleId> activeBattle_;
     cts::content::RoomType roomType_ = cts::content::RoomType::Monster;
     int mapVotes_[2] = {-1, -1};
+    int drawChosen_ = -1;
     std::vector<OnlineCardRef> cardOffers_[2];
     bool rewardPending_[2] = {false, false};
     bool rewardDone_[2] = {false, false};

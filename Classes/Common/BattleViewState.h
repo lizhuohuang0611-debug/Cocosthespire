@@ -2,6 +2,7 @@
 #ifndef COCOSTHESPIRE_FRAMEWORK_BATTLE_VIEW_STATE_H_
 #define COCOSTHESPIRE_FRAMEWORK_BATTLE_VIEW_STATE_H_
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -91,6 +92,8 @@ struct BattleViewState
     // 来自权威快照的本席药水栏；未获房主回执前不在客户端扣除。
     std::vector<int> potion_ids;
     int potion_capacity = 0;
+    bool self_ready = false;
+    std::uint64_t battle_id = 0;
 };
 
 enum class BattleEventType
