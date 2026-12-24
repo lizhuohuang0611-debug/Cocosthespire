@@ -355,7 +355,7 @@ void DoctorMinions() {
   for (bool duo : {false, true}) {
     Fight f(kDoctor, {kHammer, kQuick}, duo);
     const int doctorHp = duo ? 270 : 150;
-    const int ratHp = duo ? 144 : 80;
+    const int ratHp = duo ? 42 : 23;
     Check(f.E(0).hp == doctorHp && f.E(1).hp == ratHp && f.E(2).hp == ratHp &&
           f.Stacks(f.E(0).entity, kArtifactStatus) == 3, "E06 医生和试药鼠首帧错误");
     f.E(1).hp = 7;

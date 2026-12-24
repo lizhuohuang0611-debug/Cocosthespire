@@ -107,6 +107,10 @@ bool IsDebuff(StatusTypeId type, std::int32_t stacks) {
                          type == kPetrifyStatus || Timed(type)));
 }
 
+bool NegatedByGiantSleep(StatusTypeId type, std::int32_t stacks) {
+  return IsDebuff(type, stacks) || (stacks > 0 && (type == kShatterStatus || type == kRandomAimStatus));
+}
+
 bool Valid(const std::vector<StatusEffect>& records) {
   for (auto it = records.begin(); it != records.end(); ++it) {
     if (!StatusSystem::CanApply(it->type, it->stacks) || it->stacks == 0 ||
@@ -224,6 +228,12 @@ StatusResult StatusSystem::Apply(BattleState& state,
   if (stacks == 0) {
     return StatusResult::Skipped;
   }
+  const auto* enemy = state.findEnemy(target);
+  if (enemy && enemy->mechanic == BossMechanic::Giant && NegatedByGiantSleep(type, stacks) &&
+      std::any_of(records.begin(), records.end(), [](const auto& entry) {
+        return entry.type == kSleepingStatus;
+      })) return StatusResult::Skipped;
+
   // 一次减益施加只消耗一层人工制品；不施加部分层数。
   const bool debuff = IsDebuff(type, stacks);
   if (debuff) {
@@ -259,6 +269,21 @@ StatusResult StatusSystem::Apply(BattleState& state,
   state.events.Record(StatusChangedEvent{target, type, stacks});
   if (debuffApplied) *debuffApplied = debuff;
   return StatusResult::Changed;
+}
+
+bool StatusSystem::ClearDebuffsForGiantSleep(BattleState& state, EntityId target) {
+  auto found = Find(state, target);
+  if (!found.records || !found.alive || !Valid(*found.records)) return false;
+  auto& records = *found.records;
+  for (auto it = records.begin(); it != records.end();) {
+    if (NegatedByGiantSleep(it->type, it->stacks)) {
+      state.events.Record(StatusChangedEvent{target, it->type, 0});
+      it = records.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  return true;
 }
 
 /***************************************************************************

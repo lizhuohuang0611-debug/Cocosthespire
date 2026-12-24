@@ -11,7 +11,8 @@ void SpecialCards(Pool cards) {
   cards.Add(2, "小刀", Attack, Special, shiv(4), shiv(6));
 
   // 巨龙和模具事件使用同一枚金币。抽后钩子仅授权其基础形态。
-  auto coin = Self(0, {Energy(1)});
+  auto coin = Exhaust(Self(2, {}));
+  coin.energyOnDraw = 1;
   coin.afterDrawGeneration = true;
   cards.Add(3, "金币", Skill, Special, std::move(coin), std::nullopt);
   cards.Pending(4, "熔化金属", CardKind::Status, Special, kUnplayable, std::nullopt);

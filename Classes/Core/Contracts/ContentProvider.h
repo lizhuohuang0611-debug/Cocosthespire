@@ -112,6 +112,7 @@ struct CharacterDefinition {
   功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
   说    明：仅当本地尚未定义该类型时补齐。
  ***************************************************************************/
+// W1Shield is the existing F03 effect identifier; it now protects against phase 2's first attack (W2).
 enum class DragonRelicEffect { None, G2Shield, W1Shield, Seal, EndHandGuard };
 struct RelicDefinition {
     RelicDefinitionId id;

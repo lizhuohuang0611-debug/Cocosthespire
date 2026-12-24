@@ -40,6 +40,7 @@ constexpr CardInstanceId kCard{1};
 constexpr auto kSkill = CardId(Colorless, 24);   // 优秀直觉
 constexpr auto kAttack = CardId(Colorless, 27);  // 迅捷打击
 constexpr auto kShiv = CardId(CardPool::Special, 2);
+constexpr auto kCoin = CardId(CardPool::Special, 3);
 constexpr auto kTemptation = CardId(CardPool::Special, 6);
 constexpr auto kSample = CardId(Colorless, 48);
 constexpr auto kDiscovery = CardId(Colorless, 2);
@@ -566,7 +567,7 @@ void CheckForms(const CardInfo& card) {
                form.innate == innate && form.ethereal == ethereal && (!midnight || *cost == 12) &&
                form.playFromExhaustAtEnd == (card.id == CardId(Ironclad, 207)) &&
                form.playCondition == (finale ? PlayCondition::OwnDrawEmpty : PlayCondition::None) &&
-               (form.unplayable || !form.effects.empty()), "牌型、关键词、费用或效果不符");
+               (form.unplayable || card.id == kCoin || !form.effects.empty()), "牌型、关键词、费用或效果不符");
     const bool enemy = form.playTargets.domain == TargetDomain::LivingEnemies;
     const bool ally = form.playTargets.domain == TargetDomain::OtherLivingPlayers;
     const bool targetsAlly = card.id == CardId(Ironclad, 402) || card.id == CardId(Ironclad, 403) ||
@@ -624,8 +625,9 @@ void CheckForms(const CardInfo& card) {
       checkForbidden(blocked);
     }
     const std::vector<EntityId> invalid{enemy ? kAlly : kEnemy};
+    const auto initialEnergy = game.Actor().energy;
     game.Check(game.turns->TryPlay(kA, kCard, invalid) == PlayCardResult::InvalidTarget &&
-               game.Actor().energy == registry.hero.baseEnergy && ContainsCard(game.Actor().piles.hand),
+               game.Actor().energy == initialEnergy && ContainsCard(game.Actor().piles.hand),
                "非法目标未被无损拒绝");
     if (ally) game.Check(game.turns->TryPlay(kA, kCard, {kActor}) == PlayCardResult::InvalidTarget,
                          "仅队友牌不允许选择本人");
@@ -645,7 +647,6 @@ void CheckForms(const CardInfo& card) {
       if (card.id == CardId(Ironclad, 216) || card.id == CardId(Colorless, 43)) gain = up ? 3 : 2;
       if (card.id == CardId(Ironclad, 223)) gain = up ? 4 : 3;
       if (card.id == CardId(Ironclad, 313)) gain = 2;
-      if (card.id == CardId(CardPool::Special, 3)) gain = 1;
       if (card.id == CardId(Silent, 305) || card.id == CardId(Silent, 227)) gain = up ? 2 : 1;
       if (card.id == CardId(Ronin, 118) || (card.id == CardId(Ronin, 113) && !empty)) gain = 1;
       if (card.id == CardId(Ronin, 312)) gain = up ? 6 : 5;
@@ -983,6 +984,37 @@ void CheckIroncladChoices(bool up) {
                game.Actor().roundHistory.extraDrawn == drawn && game.Actor().roundHistory.cardsDiscarded == 0,
                "消耗后应实抽至上限，其余直接入弃牌堆");
   }
+}
+
+void CheckCoin() {
+  const auto& coin = Card(CardPool::Special, "金币");
+  Require(coin.id == kCoin && coin.baseCost == 2, "金币必须是固定 2 费");
+  Fight drawn(coin, false, {}, {});
+  drawn.Check(drawn.Actor().energy == registry.hero.baseEnergy + 1, "正常实抽金币应回 1 能");
+  drawn.Actor().energy = 1;
+  drawn.Check(drawn.turns->TryPlay(kA, kCard, {}) == PlayCardResult::InsufficientEnergy &&
+              drawn.Actor().energy == 1 && drawn.Actor().piles.hand == Fight::Pile{kCard},
+              "只有 1 能不能打出金币");
+  drawn.Actor().energy = 2;
+  drawn.Play({}, 2, true);  // 实付两能并消耗原实例，不返能也不抽牌。
+  drawn.Check(drawn.Actor().piles.hand.empty() && !drawn.Actor().roundHistory.extraDrawn,
+              "打出金币不应抽牌");
+
+  // 满手打出战略大师后只空出一格：第一枚金币进手，第二枚溢出进弃牌堆。
+  Fight full(Card(Colorless, "战略大师"), false, std::vector<CardDefinitionId>(9, kSkill), {kAttack, kCoin, kCoin});
+  full.state.events.Enable(registry);
+  const auto draw = full.Actor().piles.draw;
+  const auto hand = full.ExpectedHand(1);
+  full.Play({}, 0, true, 1, {draw[1], draw[0]});
+  std::vector<CardInstanceId> actuallyDrawn;
+  for (const auto& event : full.state.events.BuildBatch(full.state.stamp)) {
+    if (const auto* entry = std::get_if<CardDrawnEvent>(&event.data); entry && entry->player == kA) {
+      actuallyDrawn.push_back(entry->card.id);
+    }
+  }
+  full.Check(full.Actor().piles.hand == hand && full.Actor().piles.draw.empty() &&
+             full.Actor().roundHistory.extraDrawn == 1 && actuallyDrawn == Fight::Pile{draw.back()},
+             "仅进手的金币计作实抽并回能，溢出的金币不触发");
 }
 
 void CheckResources(bool up) {
@@ -2116,7 +2148,7 @@ int main() {
     CheckMissingUpgrade();
     CheckMerchantCards();
     CheckTemptation();
-    Fight(Card(CardPool::Special, "金币"), false).Play({}, 0, false, 1);
+    CheckCoin();
     for (bool up : {false, true}) {
       CheckTopChoices(up);
       CheckResources(up);

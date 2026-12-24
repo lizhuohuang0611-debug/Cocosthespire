@@ -120,7 +120,7 @@ namespace cts::battle
   std::uint32_t firstBlockRound = 0, colossusRound = 0;
   std::vector<EntityId> flankedEnemies;
   std::uint64_t thirdAttackExecution = 0;  // 记录执行而非实例，同一张牌可重复结算。
-  bool dragonG2Shield = false, dragonW1Shield = false, dragonSeal = false;
+  bool dragonG2Shield = false, dragonW2Shield = false, dragonSeal = false;
   int dragonEndHandGuards = 0;
   bool drawOnFirstHeavyAttack = false;
   CardClass resolvingClass = CardClass::Other;

@@ -176,7 +176,8 @@ std::optional<UsePotionCommand> StarterPotion(const BattleSnapshot& state, const
   const int targetHp = target->combatant.hp + target->combatant.block;
   const bool canDraw = player.hand.size() < 8 && player.piles.draw + player.piles.discard > 0;
   const bool canSpend = std::any_of(player.hand.begin(), player.hand.end(), [&](const auto& card) {
-    return card.energyCost > player.energy && card.energyCost <= player.energy + 2;
+    // 金币只在抽到时回能；不为打出金币而喝能量药水。
+    return card.definition != kCoin && card.energyCost > player.energy && card.energyCost <= player.energy + 2;
   });
   for (std::size_t i = 0; i < player.potions.size(); ++i) {
     const auto id = static_cast<PotionId>(player.potions[i]);
@@ -238,16 +239,6 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon
   });
   if (temptation != player.hand.end() && player.hand.size() <= 8) return PlayCardCommand{temptation->id, {}};
 
-  if (dragon) {
-    const auto isCoin = [](const auto& card) { return card.definition == kCoin; };
-    const auto coin = std::find_if(player.hand.begin(), player.hand.end(), isCoin);
-    // 每枚金币只回一点能量；仅在手中金币足以凑出下一张牌时使用，避免余能给一阶段加力。
-    const int coins = static_cast<int>(std::count_if(coin, player.hand.end(), isCoin));
-    const bool canSpend = std::any_of(player.hand.begin(), player.hand.end(), [&](const auto& card) {
-      return card.energyCost > player.energy && card.energyCost <= player.energy + coins;
-    });
-    if (coins && canSpend) return PlayCardCommand{coin->id, {}};
-  }
   if (starter) {
     enemy = std::max_element(enemy, state.enemies.end(), [](const auto& a, const auto& b) {
       return TargetPriority(a) < TargetPriority(b);
@@ -286,8 +277,8 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon
     auto order = closeToLethal ? finish : vulnerable ? combo : setup;
     if (dragon && enemy->intent) {
       const auto move = static_cast<DragonMove>(enemy->intent->moveId);
-      if (move == DragonMove::G3 || move == DragonMove::W1 || move == DragonMove::W2) {
-        // 先挡多段攻击或 W1 的重击；耸肩无视也为攻击链补牌。
+      if (move == DragonMove::G3 || move == DragonMove::W2) {
+        // 先挡多段攻击；耸肩无视也为攻击链补牌。W1 不攻击。
         const auto block = std::find(order.begin(), order.end(), 117);
         std::rotate(order.begin(), block, block + 1);
       }
@@ -344,8 +335,8 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
   const BattleId id{floor};
   auto seed = kSeed + floor;
   if (type == RoomType::Dragon) {
-    // 只调整巨龙洗牌；剪刀路线仍以与我一战！的第二击验证同帧后续实伤。
-    seed = starter ? 981 : 277;
+    // 只调整巨龙洗牌；剪刀路线仍须在换阶段的同一帧对同一巨龙造成后续实伤。
+    seed = starter ? 974 : 277;
   } else if (starter) {
     // 只固定开战洗牌，不改地图、先古与奖励流；之前受伤仍带进下一战。
     if (floor >= 23 && floor <= 33) seed += 37;

@@ -181,8 +181,11 @@ void CheckEncounters() {
         const bool dormant = ores && i > 0;
         Check(def != nullptr, "首轮敌人定义缺失");
         const int maxHp = enemy.combatant.maxHp;
-        const bool validHp = def->monster != MonsterMechanic::BatSwarm ? maxHp == def->maxHp
-            : duo ? (maxHp == 24 || maxHp == 26 || maxHp == 27) : (maxHp >= 13 && maxHp <= 15);
+        const bool validHp = def->monster == MonsterMechanic::BatSwarm
+            ? (duo ? (maxHp == 24 || maxHp == 26 || maxHp == 27) : (maxHp >= 13 && maxHp <= 15))
+            : def->monster == MonsterMechanic::InfectionMinion
+                ? (duo ? (maxHp == 38 || maxHp == 40 || maxHp == 42) : (maxHp >= 21 && maxHp <= 23))
+                : maxHp == def->maxHp;
         Check(validHp && enemy.combatant.hp == (dormant ? 0 : maxHp) && enemy.intent.has_value() != dormant,
               "首轮意图、待召唤矿石或敌人生命倍率错误");
       }

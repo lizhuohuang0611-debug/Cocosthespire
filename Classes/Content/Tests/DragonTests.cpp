@@ -128,6 +128,12 @@ struct Fight {
       }
     }
     Check(Enemy().intent->targets == targets, "巨龙招式目标错误");
+    if (move == Move::W1) {
+      const auto& previews = Enemy().intent->previews;
+      Check(std::none_of(previews.begin(), previews.end(), [](const auto& p) {
+        return p.kind == IntentKind::Attack;
+      }), "W1 是硬直动作，不应预告攻击");
+    }
   }
   void Submit(PlayerId player, BattleCommand command, CommandState expected = CommandState::Resolved) {
     const auto seq = ++sequences[player];
@@ -180,7 +186,9 @@ struct Fight {
 void RepeatAndRetarget() {
   auto first = Warrior(kFirst, {CardId(CardPool::Ironclad, 206), false}, 2);
   first.permanentDeck.resize(25, first.permanentDeck.front());
-  Fight f({first, Warrior(kSecond, {CardId(CardPool::Ironclad, 1), false})});
+  auto second = Warrior(kSecond, {CardId(CardPool::Ironclad, 1), false});
+  second.permanentDeck.resize(45, second.permanentDeck.front());  // 不抽回生成的金币，隔离余能测试。
+  Fight f({first, second});
   for (int turn = 1; turn <= 4; ++turn) {
     f.Expect(Move::G1);
     if (turn == 2) {
@@ -192,7 +200,7 @@ void RepeatAndRetarget() {
     f.Next();
     Check(f.Enemy().combatant.block == 30 + greedBlock, "G1 只加一次 30 格挡，新贪婪盾不应被清除");
     for (const auto& p : f.frame.snapshot.players) {
-      const int initial = p.player == kFirst ? 25 : 5;
+      const int initial = p.player == kFirst ? 25 : 45;
       Check(CardsInPiles(p) == static_cast<unsigned>(initial + 3 * turn), "G1 应逐席发三张金币");
     }
   }
@@ -207,8 +215,8 @@ void RepeatAndRetarget() {
   Check(f.frame.snapshot.players[1].combatant.hp == kHp - 15 - 52 && f.Enemy().combatant.block == 2 * survivingHand,
         "重选后 G2 应只打存活席位一次，退场玩家不再贡献剩余能量与手牌");
   f.Next();
-  Check(CardsInPiles(f.frame.snapshot.players[0]) == 0 && CardsInPiles(f.frame.snapshot.players[1]) == 20,
-        "G3 应只给存活席位增加三张金币");
+  Check(CardsInPiles(f.frame.snapshot.players[0]) == 0 && CardsInPiles(f.frame.snapshot.players[1]) == 59,
+        "G3 应只给存活席位增加两张金币");
 }
 
 void TwoLives(bool duo) {
@@ -248,8 +256,22 @@ void TwoLives(bool duo) {
   f.Expect(Move::G4);
   const int afterGreed = kHp - 15 - g2Strength - 3 * (8 + g3Strength);
   for (const auto& p : s.players) {
-    Check(p.combatant.hp == afterGreed && p.piles.discard == 21 && coinsInDiscard(p.player) == 6,
-          "G3 应逐席造成三段受力量修正的伤害，再向弃牌堆发三张金币");
+    int hits = 0, coins = 0;
+    for (const auto& event : f.frame.events) {
+      if (const auto* damage = std::get_if<DamageAppliedEvent>(&event.data);
+          damage && damage->source == entity && damage->target == p.combatant.id) {
+        Check(damage->kind == DamageKind::Attack && damage->blockAbsorbed == 0 &&
+              damage->hpLost == 8 + g3Strength, "G3 每段都应独立结算 8 点基础伤害和力量");
+        ++hits;
+      }
+      if (const auto* card = std::get_if<CardChangedEvent>(&event.data);
+          card && card->player == p.player && card->kind == CardChangeKind::Acquired && card->card.definition == kCoin) {
+        Check(hits == 3 && card->zone == CardZone::Discard, "G3 应在三段攻击后向弃牌堆发金币");
+        ++coins;
+      }
+    }
+    Check(hits == 3 && coins == 2 && p.combatant.hp == afterGreed && coinsInDiscard(p.player) == 5,
+          "G3 每个席位应精确受到三次攻击并获得两枚金币");
   }
   f.Next();
   f.Expect(Move::G2);
@@ -271,27 +293,34 @@ void TwoLives(bool duo) {
         enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == strength, "换阶段重开战斗、溢出扣血或丢失力量");
   Check(f.Count<EnemyPhaseChangedEvent>() == 1 && !f.Count<EnemyDiedEvent>() && !f.Count<BattleEndedEvent>(),
         "第一条生命耗尽只应转阶段，不应击杀或结束战斗");
+  for (const auto& event : f.frame.events) {
+    if (const auto* phase = std::get_if<EnemyPhaseChangedEvent>(&event.data)) {
+      Check(phase->enemy == entity && phase->phase == 2 && phase->hp == hp && phase->maxHp == hp,
+            "转阶段事件必须指向原实体并记录满血的第二条生命");
+    }
+  }
+  if (duo) {
+    f.Submit(kFirst, EndTurnCommand{});
+    f.Expect(Move::W1);
+    Check(s.stamp.round == before.round && !f.Count<DamageAppliedEvent>() && !f.Count<CardChangedEvent>(),
+          "只有一个席位准备时不能提前执行 W1");
+    f.Submit(kFirst, CancelEndTurnCommand{});
+    f.Expect(Move::W1);
+  }
+  for (const auto& p : s.players) {
+    Check(p.combatant.hp == afterGreed && !enemy::Stacks(p.combatant, kWeakStatus) &&
+          !enemy::Stacks(p.combatant, kVulnerableStatus), "只预告 W1 时不得提前伤害或施加减益");
+  }
   f.Next();
   f.Expect(Move::W2);
-  const int afterOpening = afterGreed - 40 - strength;
+  Check(!f.Count<DamageAppliedEvent>() && !f.Count<EnemyPhaseChangedEvent>(), "W1 硬直不得造成伤害或重复转阶段");
   for (const auto& p : s.players) {
-    Check(p.combatant.hp == afterOpening && enemy::Stacks(p.combatant, kWeakStatus) == 99 &&
-          enemy::Stacks(p.combatant, kVulnerableStatus) == 99, "W1 必须先攻击再施加两项减益");
+    Check(p.combatant.hp == afterGreed && enemy::Stacks(p.combatant, kWeakStatus) == 99 &&
+          enemy::Stacks(p.combatant, kVulnerableStatus) == 99, "W1 应保持生命不变并施加虚弱和易伤各 99 层");
   }
-  std::vector<EntityId> hit;
-  for (const auto& event : f.frame.events) {
-    if (const auto* damage = std::get_if<DamageAppliedEvent>(&event.data); damage && damage->source == entity) {
-      hit.push_back(damage->target);
-    }
-    if (const auto* status = std::get_if<StatusChangedEvent>(&event.data); status &&
-        (status->status == kWeakStatus || status->status == kVulnerableStatus) && status->stacks == 99) {
-      Check(static_cast<int>(hit.size()) == seats, "W1 须先打完所有席位，再附加减益");
-    }
-  }
-  Check(hit == f.Enemy().intent->targets, "W1 应按席位顺序各攻击一次");
   f.Next();
   f.Expect(Move::W3);
-  const int afterW2 = afterOpening - 2 * ((15 + strength) * 3 / 2);
+  const int afterW2 = afterGreed - 2 * ((15 + strength) * 3 / 2);
   for (const auto& p : s.players) {
     Check(p.combatant.hp == afterW2 && HandCount(p, kBurn) == 2 && p.hand.size() == 7,
           "W2 应逐段受力量和易伤修正，另塞两张灼伤但不在当轮扣血");
@@ -440,8 +469,24 @@ void PoisonOpening() {
   }
   f.Expect(Move::W2);
   const auto& player = f.frame.snapshot.players[0].combatant;
-  Check(f.Count<EnemyPhaseChangedEvent>() == 1 && !f.Count<EnemyDiedEvent>() &&
-        f.Enemy().phase == 2 && f.Enemy().combatant.hp == 333 && f.Enemy().combatant.block == 0 && player.hp == kHp - 58 - 44 &&
+  const auto entity = f.Enemy().combatant.id;
+  bool transitioned = false;
+  int openingDebuffs = 0;
+  for (const auto& event : f.frame.events) {
+    if (const auto* change = std::get_if<EnemyPhaseChangedEvent>(&event.data)) {
+      transitioned = change->enemy == entity && change->phase == 2 && change->hp == 333;
+    }
+    if (const auto* damage = std::get_if<DamageAppliedEvent>(&event.data)) {
+      Check(damage->target != player.id, "毒伤转阶段当次只执行 W1，不得攻击玩家");
+    }
+    if (const auto* status = std::get_if<StatusChangedEvent>(&event.data);
+        status && status->target == player.id && (status->status == kWeakStatus || status->status == kVulnerableStatus)) {
+      Check(transitioned && status->stacks == 99, "行动前毒伤应先转阶段，再实际结算 W1 减益");
+      ++openingDebuffs;
+    }
+  }
+  Check(transitioned && openingDebuffs == 2 && f.Count<EnemyPhaseChangedEvent>() == 1 && !f.Count<EnemyDiedEvent>() &&
+        f.Enemy().phase == 2 && f.Enemy().combatant.hp == 333 && f.Enemy().combatant.block == 0 && player.hp == kHp - 58 &&
         enemy::Stacks(f.Enemy().combatant, kTemporaryStrengthStatus) == 0 &&
         enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == 4 &&
         enemy::Stacks(player, kWeakStatus) == 99 && enemy::Stacks(player, kVulnerableStatus) == 99,

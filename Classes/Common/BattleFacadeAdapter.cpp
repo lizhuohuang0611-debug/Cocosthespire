@@ -456,6 +456,7 @@ std::string SpecialPreview(const battle::EnemyIntent& intent, const battle::Inte
 {
     if (intent.moveId >= 1000 && preview.status == battle::kStrengthStatus)
         return "支援力量 +" + std::to_string(preview.amount);
+    if (preview.status == battle::kSleepingStatus) return "入睡：清除并免疫减益";
     if (preview.status) return DisplayStatus(*preview.status);
     switch (intent.moveId)
     {
@@ -473,7 +474,7 @@ std::string SpecialPreview(const battle::EnemyIntent& intent, const battle::Inte
             return "支援格挡 " + std::to_string(preview.amount);
         case static_cast<unsigned>(cts::content::DragonMove::G1):
         case static_cast<unsigned>(cts::content::DragonMove::G3):
-            return "加入金币×" + std::to_string(preview.amount);
+            return "金币×" + std::to_string(preview.amount) + "放入弃牌堆";
         case static_cast<unsigned>(cts::content::DragonMove::W1): return "熔化金币";
         case static_cast<unsigned>(cts::content::DragonMove::W2):
             return "加入灼伤×" + std::to_string(preview.amount);
@@ -486,7 +487,11 @@ IntentView ProjectIntent(const battle::BattleSnapshot& snapshot, const battle::E
 {
     const auto& intent = *enemy.intent;
     IntentView view;
-    if (const auto* move = cts::content::FindBossMove(intent.moveId))
+    if (intent.moveId == static_cast<unsigned>(cts::content::DragonMove::W1))
+    {
+        view.title = "僵直";
+    }
+    else if (const auto* move = cts::content::FindBossMove(intent.moveId))
     {
         view.title = move->name;
     }

@@ -151,7 +151,7 @@ const std::vector<MonsterInfo>& Monsters() {
       {223, "瘟疫医生", 150, {0, 3}, Ability::Infection, {
           {1, "飞针", {Strike(1), Strike(1), Strike(1), Strength(2)}, {Others, 0, 2}},
           {2, "防护", {Guard(20)}}, {3, "手术刀", {Strike(12), Guard(10)}}}, {{1, 2, 3}}},
-      {224, "试药鼠", 80, {}, Ability::InfectionMinion, {
+      {224, "试药鼠", 23, {}, Ability::InfectionMinion, {
           {1, "啃咬", {Strike(5)}}, {2, "疯狂撕咬", {Strike(3), Strike(3)}},
           {3, "抓伤", {Strike(4), Apply(kWeakStatus, 2)}}}, {{1, 2, 3}, {2, 3, 1}}},
 

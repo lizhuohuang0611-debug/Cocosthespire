@@ -45,7 +45,7 @@ constexpr StatusText kStatuses[] = {
     {kCrownStatus, "冠冕", "每层使最终审判增加1段。每个玩家回合本体首次实际失去20点生命时破1冠。", false},
     {kRageStatus, "怒气", "以整招为单位累计，最多3层；失控冲撞会清空。", false},
     {kStaggeredStatus, "僵直", "下一招空过。米诺陶洛斯僵直时受到的攻击伤害增加50%，与易伤乘算；沉睡巨人惊醒时不增加承伤。", false},
-    {kSleepingStatus, "打盹", "实际失去生命会提前惊醒。只消耗格挡不会唤醒。", false},
+    {kSleepingStatus, "打盹", "进入打盹时清除减益，打盹期间免疫减益。实际失去生命会提前惊醒，只消耗格挡不会。", false},
     {kDormantStatus, "沉睡", "沉睡时不攻击；执行苏醒僵直时移除沉睡和金属化。", false},
     {kMetallicizeStatus, "金属化", "沉睡行动结束时获得等同层数的格挡，苏醒时移除。", false},
     {kShatterStatus, "破碎", "每层使所受攻击伤害增加50%，本场持续。", false},
@@ -92,7 +92,7 @@ constexpr StatusText kStatuses[] = {
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Hematite)}, "矿石", "配合饕餮的吞食，未吞食前可以被击倒。", false},
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Obsidian)}, "矿石", "配合饕餮的吞食，未吞食前可以被击倒。", false},
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Medusa)}, "蛇吻", "把有保留的诱惑塞入玩家抽牌堆。打出诱惑可以抽牌，但会获得石化。", false},
-    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Giant)}, "惊醒", "打盹时受到实际伤害会提前惊醒。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Giant)}, "惊醒", "入睡清除减益，打盹期间免疫新的减益；实际失去生命会提前惊醒。", false},
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Mirror)}, "观察与模仿", "观察回合记录最后实际打出的牌类型，以决定下一招。", false},
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Minotaur)}, "怒气机制", "怒气满后会失控冲撞，随后进入僵直。", false},
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Angel)}, "冠冕机制", "冠冕影响最终审判；本体达到本轮失血门槛会破一冠。", false},
@@ -531,6 +531,7 @@ std::string DescribeCard(battle::CardDefinitionId id, bool upgraded) {
   if (form->unplayable) text += "不可打出。";
   if (form->deckBound) text += "不可消耗、复制、移除或变化。";
   if (form->playCondition == PlayCondition::OwnDrawEmpty) text += "仅当你的抽牌堆为空时才能打出。";
+  if (form->energyOnDraw) text += "抽到本牌时，获得" + to_string(form->energyOnDraw) + "点能量。";
   for (std::size_t i = 0; i < form->effects.size(); ++i) {
     const auto& effect = form->effects[i];
     std::string part;

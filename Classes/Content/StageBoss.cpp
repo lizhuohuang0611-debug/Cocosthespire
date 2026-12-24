@@ -118,7 +118,7 @@ const std::array<StageBossInfo, 6>& StageBosses() {
       Boss(StageBoss::Medusa, BossMechanic::Medusa, "色欲·美杜莎",
            "【诱惑】保留；打出可立即抽牌，但会获得石化。", 135, 10, 0),
       Boss(StageBoss::Giant, BossMechanic::Giant, "怠惰·沉睡巨人",
-           "打盹时让巨人失血才能唤醒它。只打空格挡不够。", 210, 0, 1),
+           "打盹时免疫减益；只打空格挡不会唤醒，实际失血才会。", 210, 0, 0),
       Boss(StageBoss::Mirror, BossMechanic::Mirror, "嫉妒·镜中人",
            "观察回合最后打出的牌型决定下一招。", 195, 12, 2),
       Boss(StageBoss::Minotaur, BossMechanic::Minotaur, "暴怒·米诺陶洛斯",
@@ -141,7 +141,7 @@ const BossMove* FindBossMove(std::uint32_t moveId) {
       {203, "尾击", BossAim::All, {Strike(20)}},
       {204, "蜕皮", BossAim::Self, {Guard(14), Strength(2), Operation(Op::ClearWeakVulnerable)}},
 
-      {301, "横扫", BossAim::All, {Strike(16), Guard(60), Operation(Op::StartNap, 3)}},
+      {301, "横扫", BossAim::All, {Strike(16), Guard(60), Operation(Op::StartNap)}},
       {302, "打盹", BossAim::Self, {Guard(10), Strength(3), Operation(Op::Nap)}},
       {303, "惊醒", BossAim::Self, {Operation(Op::Wake)}},
       {304, "砸地", BossAim::All, {Strike(28)}},

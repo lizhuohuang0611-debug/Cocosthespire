@@ -54,7 +54,6 @@ constexpr auto kPoison = content::CardId(content::CardPool::Silent, 105);
 constexpr auto kGuestStrike = content::CardId(content::CardPool::Silent, 1);
 constexpr auto kSurvivor = content::CardId(content::CardPool::Silent, 4);
 constexpr auto kPrepare = content::CardId(content::CardPool::Ronin, 4);
-constexpr auto kCoin = content::CardId(content::CardPool::Special, 3);
 constexpr auto kShiv = content::CardId(content::CardPool::Special, 2);
 constexpr auto kExhaustSkill = content::CardId(content::CardPool::Ronin, 210);
 constexpr auto kGaze = content::CardId(content::CardPool::Special, 6);
@@ -479,7 +478,7 @@ void CheckPublishedForms() {
                   "Failed to prepare an actual discard/exhaust/history");
           snap = core.snapshot();
           const auto player = FindPlayer(snap, owner);
-          Require(player.energy == old.energy - instance.energyCost + (id == kCoin ? 1 : 0) &&
+          Require(player.energy == old.energy - instance.energyCost &&
                       player.piles.discard == old.piles.discard + !exhaust &&
                       player.piles.exhaust == old.piles.exhaust + exhaust,
                   "Preparation cost or pile mismatch");
@@ -941,7 +940,7 @@ class OnlinePair {
     说    明：房间 Ready 与战斗 Ready 是两种状态。
    ***************************************************************************/
   battle::BattleSnapshot Start(battle::EnemyDefinitionId enemy) {
-    Require(protocol::kProtocolVersion == 14, "Review integration coverage for new wire version");
+    Require(protocol::kProtocolVersion == 17, "Review integration coverage for new wire version");
     Pump([&] { return host_->GuestJoined() && guest_->JoinAccepted(); });
     Require(guest_->SendReady(true) && host_client_->SetLocalReady(true), "Lobby ready failed");
     Pump([&] {
@@ -1488,18 +1487,32 @@ void CheckOnlineDragon() {
                   phase->hp == 333 && phase->maxHp == 333, "Wrong v5 phase event payload");
     }
   }
-  pair.Send(kHost, battle::EndTurnCommand{});
+  const auto stacks = [](const auto& player, battle::StatusTypeId type) {
+    for (const auto& status : player.combatant.statuses) if (status.type == type) return status.stacks;
+    return 0;
+  };
+  const auto fresh = pair.Send(kHost, battle::EndTurnCommand{});
+  for (const auto player : {kHost, kGuest}) {
+    Require(stacks(FindPlayer(fresh, player), battle::kWeakStatus) == 0 &&
+            stacks(FindPlayer(fresh, player), battle::kVulnerableStatus) == 0,
+            "Defeating phase one or readying a single seat must not apply W1 debuffs yet");
+  }
   const auto next = pair.Send(kGuest, battle::EndTurnCommand{});
   Require(next.stamp.round == 2 && next.enemies.front().intent &&
               next.enemies.front().intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W2) &&
-              FindPlayer(next, kHost).combatant.hp == 50 && FindPlayer(next, kGuest).combatant.hp == 60 &&
-              pair.CountHostEvents<battle::DamageAppliedEvent>() == 2,
-          "W1 did not hit each seat once before advancing to W2");
+              FindPlayer(next, kHost).combatant.hp == 90 && FindPlayer(next, kGuest).combatant.hp == 100 &&
+              pair.CountHostEvents<battle::DamageAppliedEvent>() == 0,
+          "W1 must stagger without attacking, then advance to W2");
+  for (const auto player : {kHost, kGuest}) {
+    Require(stacks(FindPlayer(next, player), battle::kWeakStatus) == 99 &&
+            stacks(FindPlayer(next, player), battle::kVulnerableStatus) == 99,
+            "W1 must apply both debuffs to each living seat");
+  }
   pair.Send(kHost, battle::EndTurnCommand{});
   const auto afterW2 = pair.Send(kGuest, battle::EndTurnCommand{});
   Require(afterW2.stamp.round == 3 && afterW2.enemies.front().intent &&
               afterW2.enemies.front().intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W3) &&
-              FindPlayer(afterW2, kHost).combatant.hp == 6 && FindPlayer(afterW2, kGuest).combatant.hp == 16 &&
+              FindPlayer(afterW2, kHost).combatant.hp == 46 && FindPlayer(afterW2, kGuest).combatant.hp == 56 &&
               pair.CountHostEvents<battle::DamageAppliedEvent>() == 4,
           "W2 did not deliver two hits to each seat before W3");
   for (const auto player : {kHost, kGuest}) {
@@ -1515,7 +1528,33 @@ void CheckOnlineDragon() {
               pair.CountHostEvents<battle::EnemyDiedEvent>() == 1 &&
               pair.CountHostEvents<battle::BattleEndedEvent>() == 1,
           "Second dragon life must finish exactly once");
-  std::cout << "[PASS] TCP v8: official duo dragon 333 + 333, same entity, replay and victory\n";
+  std::cout << "[PASS] TCP v17: duo dragon stagger, same entity, replay and victory\n";
+}
+
+void CheckOnlineDragonCoins() {
+  constexpr auto coin = content::CardId(content::CardPool::Special, 3);
+  auto host = std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kIroncladCharacter));
+  auto guest = std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kIroncladCharacter));
+  host.permanentDeck = guest.permanentDeck = {{kDefend, false}};
+  OnlinePair pair(content::BattleContent(), {host, guest});
+  pair.Start(content::DragonDefinition(2)->id);
+  pair.Send(kHost, battle::EndTurnCommand{});
+  const auto round = pair.Send(kGuest, battle::EndTurnCommand{});
+  for (const auto id : {kHost, kGuest}) {
+    const auto& player = FindPlayer(round, id);
+    Require(player.energy == 6 && std::count_if(player.hand.begin(), player.hand.end(), [&](const auto& card) {
+      return card.definition == coin && card.energyCost == 2;
+    }) == 3, "G1 must create three Coins without granting Energy until each is drawn");
+  }
+  Require(pair.CountHostEvents<battle::EnergyGainedEvent>() == 6,
+          "Each Coin drawn should add exactly one Energy event across both seats");
+  const auto before = FindPlayer(round, kGuest);
+  const auto spent = pair.Play(kGuest, coin, false);
+  const auto& after = FindPlayer(spent, kGuest);
+  Require(after.energy == before.energy - 2 && after.piles.exhaust == before.piles.exhaust + 1 &&
+          after.piles.discard == before.piles.discard && pair.CountHostEvents<battle::EnergyGainedEvent>() == 0,
+          "Playing a Coin must spend 2 Energy and exhaust, not grant or create another Coin");
+  std::cout << "[PASS] TCP v17: Coin draw Energy and paid exhaust" << std::endl;
 }
 
 void CheckOnlineMonsterCards() {
@@ -1679,6 +1718,8 @@ int main() {
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP draw sample: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineDragon(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP dragon: " << e.what() << '\n'; ok = false; }
+  try { CheckOnlineDragonCoins(); }
+  catch (const std::exception& e) { std::cerr << "[FAIL] TCP dragon Coins: " << e.what() << std::endl; ok = false; }
   try { CheckOnlineMonsterCards(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP monster cards: " << e.what() << '\n'; ok = false; }
   try { CheckBarrelIntentWire(); }

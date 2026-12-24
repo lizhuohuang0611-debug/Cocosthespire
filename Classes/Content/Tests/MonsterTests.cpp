@@ -242,7 +242,8 @@ void ExerciseAllGroups() {
             const auto& def = duo ? m.duo : m.solo;
             const auto& actor = opening[i].combatant;
             Check(ids[i] == def.id && MonsterForDefinition(ids[i]) == &m &&
-                  (m.ability == MonsterAbility::BatSwarm || actor.maxHp == def.maxHp) &&
+                  (m.ability == MonsterAbility::BatSwarm || m.ability == MonsterAbility::InfectionMinion ||
+                   actor.maxHp == def.maxHp) &&
                   actor.hp == actor.maxHp && entities.insert(actor.id).second,
                   f.label + "定义、站位、实体或开战生命错误");
             used.insert(m.code);
@@ -725,6 +726,38 @@ void CheckReflectionProjection() {
   Check(f.state.outcome == BattleOutcome::Victory && !mirror.combatant.hp && !mirror.intent &&
         Stacks(mirror.combatant, kEscapedViewStatus) == 1 &&
         !Stacks(mirror.combatant, kMinionViewStatus), "S07 倒影退场后只显示逃离，不应保留爪牙状态或意图");
+}
+
+void CheckRatHealth() {
+  constexpr EncounterGroup key{Elite, 2, 3};
+  std::set<int> possible[2];
+  bool differing = false;
+  for (std::uint64_t seed = 0; seed < 32; ++seed) {
+    Fight solo(key, {Tester(a)}, seed);
+    Fight duo(key, {Tester(a), Tester(b)}, seed);
+    Check(solo.Enemy(0).combatant.maxHp == 150 && duo.Enemy(0).combatant.maxHp == 270,
+          "E06 医生的生命不变");
+    for (std::size_t i = 1; i <= 2; ++i) {
+      const auto& rat = solo.Enemy(i).combatant;
+      const auto& coop = duo.Enemy(i).combatant;
+      Check(rat.hp == rat.maxHp && rat.maxHp >= 21 && rat.maxHp <= 23 &&
+            coop.hp == coop.maxHp && coop.maxHp == (9 * rat.maxHp + 4) / 5,
+            "E06 试药鼠单人生命应为21～23，双人沿用生命倍率");
+      possible[i - 1].insert(rat.maxHp);
+    }
+    differing |= solo.Enemy(1).combatant.maxHp != solo.Enemy(2).combatant.maxHp;
+  }
+  Check(differing && possible[0].size() == 3 && possible[1].size() == 3,
+        "E06 两只试药鼠按站位分别抽取三种生命");
+  constexpr std::uint64_t seed = 13;
+  Fight rats(key, {Tester(a)}, seed);
+  const auto before = rats.state.enemies;
+  rats.core.abort(BattleId{1}, BattleStopReason::RoomAborted);
+  const auto retry = rats.core.start({BattleId{2}, seed, {Tester(a)}, ResolveEncounter(key, 1).value()});
+  Check(retry.update.frame && !retry.error && !retry.update.stopped &&
+        retry.update.frame->snapshot.enemies[1].combatant.maxHp == before[1].combatant.maxHp &&
+        retry.update.frame->snapshot.enemies[2].combatant.maxHp == before[2].combatant.maxHp,
+        "E06 同种子重开不应重抽试药鼠生命");
 }
 
 void CheckBats() {
@@ -1257,6 +1290,7 @@ int main() {
     CheckChangedCycles();
     CheckReflectionProjection();
     CheckBats();
+    CheckRatHealth();
     CheckBeetles();
     CheckRetarget();
     CheckSwordAndMirror();

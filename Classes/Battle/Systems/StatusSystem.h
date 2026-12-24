@@ -31,6 +31,7 @@ enum class StatusResult { Changed, Skipped, Fault };
  ***************************************************************************/
 class StatusSystem {
  public:
+  static bool ClearDebuffsForGiantSleep(BattleState& state, EntityId target);
   /***************************************************************************
     函数名称：IsSupported
     功    能：判断是否支持指定状态类型。

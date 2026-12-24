@@ -320,6 +320,9 @@ EnemyIntent MakeIntent(const EnemyDecisionView& view, BossMechanic mechanic,
           intent.previews.push_back({IntentKind::Block, op->amount, 1, std::nullopt});
           intent.previews.push_back({IntentKind::Special, op->amount, 1, std::nullopt});
           break;
+        case Op::StartNap:
+          intent.previews.push_back({IntentKind::Special, 0, 1, kSleepingStatus});
+          break;
         case Op::Wake: case Op::Recover:
           intent.previews.push_back({IntentKind::Special, 0, 1, kStaggeredStatus});
           break;
@@ -451,7 +454,7 @@ class ExecuteEnemyOperation final : public GameAction {
       }
       case Op::StartNap:
         source->completedNaps = 0;
-        if (!set(kSleepingStatus, 1) || !add(kArtifactStatus, spec_.amount)) return Fault();
+        if (!set(kSleepingStatus, 1) || !StatusSystem::ClearDebuffsForGiantSleep(state, actor_)) return Fault();
         break;
       case Op::Nap: {
         const auto sleeping = StatusSystem::Stacks(state, actor_, kSleepingStatus);

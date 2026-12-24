@@ -166,7 +166,8 @@ void StartEventWithRetry(AdventureRun& run, BattleId canceled, BattleId retry, s
       const auto* enemy = BattleContent().findEnemy(expected->at(i));
       const auto& unit = s.enemies[i].combatant;
       Check(enemy && unit.hp == unit.maxHp && (enemy->monster == MonsterMechanic::BatSwarm
-            ? unit.maxHp >= 13 && unit.maxHp <= 15 : unit.maxHp == enemy->maxHp), "事件开场配置与首帧敌人不符");
+            ? unit.maxHp >= 13 && unit.maxHp <= 15 : enemy->monster == MonsterMechanic::InfectionMinion
+            ? unit.maxHp >= 21 && unit.maxHp <= 23 : unit.maxHp == enemy->maxHp), "事件开场配置与首帧敌人不符");
     }
     const auto& seat = setup->players.front();
     Check(seat.player == a && seat.character == kIroncladCharacter && seat.hp == before.hp &&

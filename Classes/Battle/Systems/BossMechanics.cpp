@@ -108,7 +108,7 @@ bool Initialize(BattleState& state, const TurnConfig& config) {
       switch (effect) {
         case DragonRelicEffect::None: break;
         case DragonRelicEffect::G2Shield: owner->dragonG2Shield = true; break;
-        case DragonRelicEffect::W1Shield: owner->dragonW1Shield = true; break;
+        case DragonRelicEffect::W1Shield: owner->dragonW2Shield = true; break;
         case DragonRelicEffect::Seal: owner->dragonSeal = true; break;
         case DragonRelicEffect::EndHandGuard: owner->dragonEndHandGuards = 3; break;
       }
@@ -225,7 +225,8 @@ void QueueDragonGreedBlock(ActionContext& context, const EnemyState& enemy, int 
 void BeforeMove(ActionContext& context, const EnemyState& enemy) {
   if (enemy.mechanic != BossMechanic::Dragon) return;
   const auto move = enemy.intent->moveId;
-  if (move != 702 && move != 711) return;
+  const bool phaseTwoAttack = move == 712;  // W2; W1 is a stagger and does not attack.
+  if (move != 702 && !phaseTwoAttack) return;  // G2, or W2 if its shield was not used in phase 1.
   for (const auto target : enemy.intent->targets) {
     for (auto& player : context.state().players) {
       if (player.entity != target || !player.isAlive()) continue;
@@ -233,8 +234,8 @@ void BeforeMove(ActionContext& context, const EnemyState& enemy) {
         player.dragonG2Shield = false;
         context.scheduleFollowUp(std::make_unique<GainBlockAction>(target, 18));
       }
-      if (move == 711 && player.dragonW1Shield) {
-        player.dragonW1Shield = false;
+      if (phaseTwoAttack && player.dragonW2Shield) {
+        player.dragonW2Shield = false;
         context.scheduleFollowUp(std::make_unique<GainBlockAction>(target, 20));
       }
       break;

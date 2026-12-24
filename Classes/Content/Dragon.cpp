@@ -43,7 +43,7 @@ Move SelectMove(const EnemyDecisionView& view, const CombatantView& self) {
   return Move::G2;
 }
 
-EnemyPlan AttackAll(std::uint32_t id, const EnemyDecisionView& view, std::vector<EffectSpec> effects) {
+EnemyPlan AffectAll(std::uint32_t id, const EnemyDecisionView& view, std::vector<EffectSpec> effects) {
   EnemyPlan plan{id, EnemyTargetPolicy::Specified, {}, std::move(effects)};
   for (const auto& player : view.players) {
     if (player.hp > 0) plan.preferredTargets.push_back(player.id);
@@ -61,13 +61,13 @@ class DragonPolicy final : public IEnemyPolicy {
     const auto move = SelectMove(view, *self);
     const auto id = static_cast<std::uint32_t>(move);
     switch (move) {
-      case Move::G1: return AttackAll(id, view, {Guard(30), GiveCard(kCoin, 3, CardZone::Discard)});
-      case Move::G2: return AttackAll(id, view, {Strike(15), Apply(kFrailStatus, 1)});
-      case Move::G3: return AttackAll(id, view, {Strike(8), Strike(8), Strike(8), GiveCard(kCoin, 3, CardZone::Discard)});
+      case Move::G1: return AffectAll(id, view, {Guard(30), GiveCard(kCoin, 3, CardZone::Discard)});
+      case Move::G2: return AffectAll(id, view, {Strike(15), Apply(kFrailStatus, 1)});
+      case Move::G3: return AffectAll(id, view, {Strike(8), Strike(8), Strike(8), GiveCard(kCoin, 2, CardZone::Discard)});
       case Move::G4: return {id, EnemyTargetPolicy::Fixed, {}, {Guard(20), Strength(4)}};
       case Move::W1:
-        return AttackAll(id, view, {Strike(40), MeltCoins(), Apply(kWeakStatus, 99), Apply(kVulnerableStatus, 99)});
-      case Move::W2: return AttackAll(id, view, {Strike(15), Strike(15), GiveCard(kBurn, 2, CardZone::Hand)});
+        return AffectAll(id, view, {MeltCoins(), Apply(kWeakStatus, 99), Apply(kVulnerableStatus, 99)});
+      case Move::W2: return AffectAll(id, view, {Strike(15), Strike(15), GiveCard(kBurn, 2, CardZone::Hand)});
       case Move::W3: return {id, EnemyTargetPolicy::Fixed, {}, {Guard(30), Strength(3)}};
     }
     return {};
