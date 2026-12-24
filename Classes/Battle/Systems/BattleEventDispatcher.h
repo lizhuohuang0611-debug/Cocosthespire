@@ -61,6 +61,9 @@ class BattleEventDispatcher {
   void RecordCardPlayed(const BattleState& state, PlayerId owner,
                         CardInstanceId id, int cost);
 
+  // At publication, suppress card changes for instances that became hidden or were removed.
+  void FilterHiddenCardChanges(const BattleState& state);
+
   /***************************************************************************
     函数名称：BuildBatch
     功    能：从当前待发布事件生成完整批次，不修改收集器。

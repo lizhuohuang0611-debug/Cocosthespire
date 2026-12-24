@@ -139,7 +139,9 @@ bool Generate(BattleState& state, PlayerState& player, const PileOperationSpec& 
     if (player.piles.draw.empty()) return true;
     const auto* top = ChoiceSourceCard(state, player.player, player.piles.draw.back(), CardZone::Draw);
     if (!top) return false;
+    if (CardPileSystem::IsDeckBound(state, *top)) return true;
     generate.pool.push_back(Snapshot(*top));
+    generate.inky = top->inky;
   } else {
     for (const auto id : spec.allowed) {
       if (state.players.size() == 1 &&
@@ -147,14 +149,10 @@ bool Generate(BattleState& state, PlayerState& player, const PileOperationSpec& 
       generate.pool.push_back({id, false});
     }
   }
-  // 统一造牌入口负责校验池、分配 ID、登记定义和满手转弃。仅修饰刚生成的这一张。
-  const CardInstanceId id{state.nextCardInstanceId};
-  if (!CardMutationSystem::Generate(state, registry, {player.player}, generate)) return false;
-  auto& created = state.cardInstances.back();
-  if (created.id != id || created.owner != player.player) return false;
-  if (spec.operation == Op::CopyTop) created.exhaustOnPlay = true;
-  else created.costChanges.push_back({CardChange::CostFree, ChangeDuration::Turn});
-  return true;
+  // The instance modifier is part of creation, including its published card view.
+  using Modifier = CardMutationSystem::GeneratedModifier;
+  return CardMutationSystem::Generate(state, registry, {player.player}, generate,
+      spec.operation == Op::CopyTop ? Modifier::ExhaustOnPlay : Modifier::FreeThisTurn);
 }
 
 class PileAction final : public GameAction {
@@ -195,10 +193,12 @@ class PileAction final : public GameAction {
         if (ids.size() != 1) return invalid;
         const auto* selected = ChoiceSourceCard(state, player->player, ids.front(), CardZone::Hand);
         if (!selected) return invalid;
+        if (CardPileSystem::IsDeckBound(state, *selected)) break;
         CardTriggerSpec delayed{CardTiming::TurnStart, CardResponse::Generate, spec_.amount};
         delayed.delay = 1;
         delayed.once = true;
         delayed.generated = Snapshot(*selected);
+        delayed.generatedInky = selected->inky;
         auto action = MakeCardRuleAction(actor_, {}, {TargetBinding::Actor, delayed}, registry_);
         if (!action) return ActionFault{ActionFaultCode::InvalidEffect};
         context.scheduleFollowUp(std::move(action));

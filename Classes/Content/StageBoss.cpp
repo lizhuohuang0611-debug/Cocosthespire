@@ -116,7 +116,7 @@ const std::array<StageBossInfo, 6>& StageBosses() {
       Boss(StageBoss::Taotie, BossMechanic::Taotie, "暴食·饕餮",
            "留下赤铁矿会让它加力，留下黑曜石会让它再生。两块都击碎能让它失血。", 140, 0, 1),
       Boss(StageBoss::Medusa, BossMechanic::Medusa, "色欲·美杜莎",
-           "【诱惑】打出可立即抽牌，但会获得石化；不打则在回合结束时正常弃置。", 135, 10, 2),
+           "【诱惑】保留；打出可立即抽牌，但会获得石化。", 135, 10, 0),
       Boss(StageBoss::Giant, BossMechanic::Giant, "怠惰·沉睡巨人",
            "打盹时让巨人失血才能唤醒它。只打空格挡不够。", 210, 0, 1),
       Boss(StageBoss::Mirror, BossMechanic::Mirror, "嫉妒·镜中人",

@@ -25,8 +25,17 @@ bool Wake(BattleState& state, EnemyState& enemy) {
          StatusSystem::Remove(state, enemy.entity, kMetallicizeStatus, std::nullopt) != StatusResult::Fault;
 }
 
-bool UsesCards(Rule rule) {
-  return rule == Rule::Hearing || rule == Rule::Imitate;
+constexpr unsigned kHearingThreshold = 3;
+
+bool Listening(const BattleState& state, const EnemyState& enemy) {
+  return enemy.isAlive() && enemy.monster == Rule::Hearing &&
+         enemy.monsterActionRound != state.stamp.round &&
+         StatusSystem::Stacks(state, enemy.entity, kHearingStatus).value_or(0) > 0;
+}
+
+bool HeardThirdCard(const BattleState& state) {
+  return std::any_of(state.monsterHearingPlaysThisRound.begin(), state.monsterHearingPlaysThisRound.end(),
+                     [](const auto& seat) { return seat.second >= kHearingThreshold; });
 }
 
 int ChampionThreshold(const EnemyState& enemy) {
@@ -57,6 +66,7 @@ int LimitHpLoss(const EnemyState& enemy, int hpLoss) {
 
 void BeginRound(BattleState& state) {
   state.monsterPlayedThisRound.clear();
+  state.monsterHearingPlaysThisRound.clear();
   for (auto& enemy : state.enemies) {
     enemy.monsterFuryHits = 0;
     enemy.monsterMaxAttackLoss = 0;
@@ -73,22 +83,33 @@ int BaseEnergy(const BattleState& state, int base) {
 }
 
 bool RecordCardPlay(BattleState& state, CardInstanceId card) {
-  const bool tracksCards = std::any_of(state.enemies.begin(), state.enemies.end(), [](const auto& e) {
-    return e.isAlive() && UsesCards(e.monster);
-  });
-  if (!tracksCards && std::none_of(state.enemies.begin(), state.enemies.end(), [](const auto& e) {
-        return e.isAlive() && e.monster == Rule::Discipline;
-      })) return true;
+  const auto hasLiving = [&](Rule rule) {
+    return std::any_of(state.enemies.begin(), state.enemies.end(), [rule](const auto& e) {
+      return e.isAlive() && e.monster == rule;
+    });
+  };
+  const bool imitate = hasLiving(Rule::Imitate);
+  const bool hearing = state.stamp.round != 0 && !HeardThirdCard(state) &&
+      std::any_of(state.enemies.begin(), state.enemies.end(),
+                  [&](const auto& enemy) { return Listening(state, enemy); });
+  if (!imitate && !hearing && !hasLiving(Rule::Discipline)) return true;
   const auto found = std::find_if(state.cardInstances.begin(), state.cardInstances.end(), [card](const auto& entry) {
     return entry.id == card;
   });
   if (found == state.cardInstances.end()) return false;
   const auto* player = state.findPlayer(found->owner);
   if (!player) return false;
-  if (tracksCards) state.monsterPlayedThisRound.push_back(found->definition);
+  if (imitate) state.monsterPlayedThisRound.push_back(found->definition);
+  const bool hearingTriggered = hearing &&
+      ++state.monsterHearingPlaysThisRound[player->player] == kHearingThreshold;
   for (auto& enemy : state.enemies) {
     if (!enemy.isAlive()) continue;
-    if (UsesCards(enemy.monster) && !EnemyPlanning::RefreshMonster(state, enemy)) return false;
+    if (hearingTriggered && Listening(state, enemy)) {
+      // 立即消耗循声；本轮席位计数保留触发，供后续意图刷新与退场换目标使用。
+      if (StatusSystem::Remove(state, enemy.entity, kHearingStatus, std::nullopt) == StatusResult::Fault ||
+          !EnemyPlanning::RefreshMonster(state, enemy)) return false;
+    }
+    if (enemy.monster == Rule::Imitate && !EnemyPlanning::RefreshMonster(state, enemy)) return false;
     if (enemy.monster != Rule::Discipline || state.stamp.round == 0 ||
         enemy.monsterActionRound == state.stamp.round) continue;
     // 轮初抽牌触发的自动出牌可能先于新意图；用本轮禁令，不能误读上一轮意图。
@@ -101,10 +122,20 @@ bool RecordCardPlay(BattleState& state, CardInstanceId card) {
   return true;
 }
 
+const EnemyState* MirrorLeader(const BattleState& state, const EnemyState& mirror) {
+  const EnemyState* leader = nullptr;
+  for (const auto& ally : state.enemies) {
+    if (&ally == &mirror) return leader;
+    if (ally.monster == Rule::Swordsman) leader = &ally;
+  }
+  return nullptr;
+}
+
 MonsterFacts Facts(const BattleState& state, const EnemyState& enemy) {
   MonsterFacts facts;
   facts.previousHit = enemy.monsterPreviousHit;
-  if (UsesCards(enemy.monster)) facts.played = state.monsterPlayedThisRound;
+  if (enemy.monster == Rule::Imitate) facts.played = state.monsterPlayedThisRound;
+  if (enemy.monster == Rule::Hearing) facts.heardThirdCard = HeardThirdCard(state);
   facts.awakened = enemy.monsterAwakened;
   facts.reflectedLoss = enemy.monsterReflection;
   facts.enraged = enemy.monsterEnraged;
@@ -112,15 +143,17 @@ MonsterFacts Facts(const BattleState& state, const EnemyState& enemy) {
   facts.shieldBeforeClear = enemy.monsterShieldBeforeClear;
   facts.firstRound = enemy.defeat.firstRound;
   facts.skipped = enemy.defeat.skipAction;
-  if (enemy.monster == Rule::Mirror && !state.enemies.empty()) {
-    const auto& leader = state.enemies.front();
-    facts.leaderDead = !leader.isAlive();
-    if (leader.lastExecutedMove && (!leader.isAlive() || leader.monsterLastMoveRound + 1 == state.stamp.round)) {
-      facts.leaderMove = leader.lastExecutedMove;
+  if (enemy.monster == Rule::Barrel && enemy.defeat.fuseRound != 0) {
+    const auto fuse = enemy.defeat.fuseRound;
+    if (fuse <= state.stamp.round) facts.barrelCue = MonsterFacts::BarrelCue::Hissing;
+    else if (fuse - state.stamp.round == 1) facts.barrelCue = MonsterFacts::BarrelCue::Warning;
+  }
+  if (enemy.monster == Rule::Mirror) {
+    const auto* leader = MirrorLeader(state, enemy);
+    if (leader && leader->isAlive() && leader->lastExecutedMove &&
+        leader->monsterLastMoveRound + 1 == state.stamp.round) {
+      facts.leaderMove = leader->lastExecutedMove;
     }
-    facts.leaderLastAttackReady = true;
-    facts.leaderLastAttack = leader.monsterLastAttack;
-    facts.leaderSwordCopied = enemy.monsterLeaderSwordCopied;
   }
   return facts;
 }
@@ -201,9 +234,6 @@ bool BeforeMove(BattleState& state, EnemyState& enemy, const EnemyPlan& plan) {
 bool AfterMove(BattleState& state, EnemyState& enemy, std::uint32_t id) {
   const auto move = id % 10;
   enemy.monsterLastMoveRound = state.stamp.round;
-  if (enemy.monster == Rule::Swordsman && move != 4) enemy.monsterLastAttack = id;
-  if (enemy.monster == Rule::Mirror && move == 4 && !state.enemies.front().isAlive())
-    enemy.monsterLeaderSwordCopied = true;
   if (enemy.monster == Rule::Reflection && move == 1) enemy.monsterReflection = enemy.monsterMaxAttackLoss;
   if (enemy.monster == Rule::Champion && move == 4) enemy.monsterChampionPending = false;
   if (enemy.monster == Rule::Reflection && move == 2) enemy.monsterReflection = 0;

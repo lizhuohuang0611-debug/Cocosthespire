@@ -320,7 +320,9 @@ void GameSession::Reset()
     finished_battle_.reset();
     cards_played_ = 0;
     damage_dealt_ = 0;
-    room_entry_.reset();
+    ClearRoomEntry();
+    room_transaction_open_ = false;
+    event_victory_unsaved_ = false;
     resume_room_ = false;
 }
 
@@ -456,7 +458,7 @@ NodeType GameSession::current_node_type() const
 
 std::optional<cts::content::RoomResult> GameSession::EnterNode(int id)
 {
-    if (!run_ || id < 0)
+    if (!run_ || id < 0 || (room_transaction_open_ && id != current_node_))
     {
         return std::nullopt;
     }
@@ -473,17 +475,23 @@ std::optional<cts::content::RoomResult> GameSession::EnterNode(int id)
     {
         return std::nullopt;
     }
+    const bool same_room = current_node_ == id;
     current_node_ = id;
-    RefreshCaches();
-    // 记录“刚进入房间、尚未做任何房间内操作”的快照。
-    // 房间中途退出后读档会从这个快照重新进入该房间。
-    if (random_ != nullptr)
+    if (!same_room)
     {
-        const auto checkpoint = run_->Checkpoint();
-        if (checkpoint)
+        ClearRoomEntry();
+        room_transaction_open_ = room->type == cts::content::RoomType::Shop ||
+                                 room->type == cts::content::RoomType::Event;
+        event_victory_unsaved_ = false;
+    }
+    RefreshCaches();
+    // 仅新入场（包括缺少续房标记的旧战斗存档）捕获快照。重开时不覆盖已存在的检查点。
+    if ((!same_room || (!room_entry_ && CurrentRoomNeedsResume())) && random_ != nullptr)
+    {
+        if (auto checkpoint = run_->Checkpoint())
         {
-            room_entry_ = RoomEntrySnapshot{*checkpoint, next_battle_id_, cards_played_,
-                                            damage_dealt_, random_->SaveState()};
+            room_entry_ = RoomEntrySnapshot{std::move(*checkpoint), id, next_battle_id_,
+                                            cards_played_, damage_dealt_, random_->SaveState()};
         }
     }
     return room;
@@ -561,33 +569,52 @@ bool GameSession::FinishBattle()
     }
     finished_battle_ = active_battle_;
     active_battle_.reset();
+    card_reward_rarity_.reset();
+    if (room_transaction_open_ && current_node_type() == NodeType::kEvent &&
+        settlement->outcome == cts::battle::BattleOutcome::Victory)
+    {
+        // 获胜后不允许战前快照再次写盘；普通事件战可能还有无法写入检查点的战利品选牌。
+        ClearRoomEntry();
+        event_victory_unsaved_ = true;
+    }
     RefreshCaches();
     return true;
 }
 
-std::optional<cts::content::AdventureCardOffer> GameSession::OpenCardRewards()
+std::optional<std::size_t> GameSession::PendingCardRewardGroup() const
 {
-    if (!run_ || !finished_battle_ || !random_)
+    return run_ && finished_battle_ ? run_->PendingCardRewardGroup(battle::PlayerId{1}) : std::nullopt;
+}
+
+std::optional<cts::content::AdventureCardOffer> GameSession::OpenCardRewards(std::size_t group)
+{
+    if (!random_ || PendingCardRewardGroup() != group)
     {
         return std::nullopt;
     }
     cts::content::RewardOptions options;
     const NodeType type = current_node_type();
-    if (type != NodeType::kBoss && type != NodeType::kDragon && type != NodeType::kEvent &&
-        random_->uniformIndex(3) == 0)
+    if (type == NodeType::kBattle || type == NodeType::kElite)
     {
-        options.rarity = cts::content::Rarity::Uncommon;
+        // 重开同一组不再消耗品质随机数；每个独立组首次打开才确定品质。
+        if (!card_reward_rarity_ || card_reward_rarity_->first != group)
+        {
+            const auto rarity = random_->uniformIndex(3) == 0
+                ? cts::content::Rarity::Uncommon : cts::content::Rarity::Common;
+            card_reward_rarity_.emplace(group, rarity);
+        }
+        options.rarity = card_reward_rarity_->second;
     }
-    return run_->OpenCards(*finished_battle_, battle::PlayerId{1}, *random_, options);
+    return run_->OpenCards(*finished_battle_, battle::PlayerId{1}, group, *random_, options);
 }
 
-bool GameSession::ChooseCard(std::optional<std::size_t> selected)
+bool GameSession::ChooseCard(std::optional<std::size_t> selected, std::size_t group)
 {
     if (!run_ || !finished_battle_)
     {
         return false;
     }
-    if (!run_->ChooseCard(*finished_battle_, battle::PlayerId{1}, selected))
+    if (!run_->ChooseCard(*finished_battle_, battle::PlayerId{1}, group, selected))
     {
         return false;
     }
@@ -604,7 +631,8 @@ std::optional<cts::content::RelicOffer> GameSession::OpenRelics()
     return run_->OpenRelics(battle::PlayerId{1});
 }
 
-bool GameSession::ChooseRelic(std::optional<std::size_t> slot)
+bool GameSession::ChooseRelic(std::optional<std::size_t> slot,
+                              std::optional<std::size_t> copy_target)
 {
     if (!run_)
     {
@@ -616,7 +644,7 @@ bool GameSession::ChooseRelic(std::optional<std::size_t> slot)
         return false;
     }
     const int stage = run_->Rooms().Rooms().Map().stage;
-    if (!run_->ChooseRelic(battle::PlayerId{1}, stage, *current, slot))
+    if (!run_->ChooseRelic(battle::PlayerId{1}, stage, *current, slot, copy_target))
     {
         return false;
     }
@@ -804,7 +832,9 @@ bool GameSession::AdvanceStage()
     }
     current_node_ = -1;
     finished_battle_.reset();
-    room_entry_.reset();
+    ClearRoomEntry();
+    room_transaction_open_ = false;
+    event_victory_unsaved_ = false;
     RefreshCaches();
     return true;
 }
@@ -825,7 +855,7 @@ bool GameSession::Camp(cts::content::CampAction action, std::optional<std::size_
 
 bool GameSession::Vote(std::size_t option)
 {
-    if (!run_)
+    if (!run_ || event_victory_unsaved_)
     {
         return false;
     }
@@ -834,7 +864,7 @@ bool GameSession::Vote(std::size_t option)
 
 bool GameSession::SettleEvent()
 {
-    if (!run_)
+    if (!run_ || event_victory_unsaved_)
     {
         return false;
     }
@@ -849,7 +879,7 @@ bool GameSession::SettleEvent()
 bool GameSession::SettleEventWithTargets(const cts::content::EventTargets& targets,
                                          const cts::content::EventRelicTargets& trade_ins)
 {
-    if (!run_)
+    if (!run_ || event_victory_unsaved_)
     {
         return false;
     }
@@ -901,6 +931,61 @@ bool GameSession::ChooseEventCard(std::size_t group, std::optional<std::size_t> 
         return false;
     }
     RefreshCaches();
+    return true;
+}
+
+std::optional<std::size_t> GameSession::NextEventCardGroup() const
+{
+    const auto node = run_ ? run_->Rooms().Rooms().Current() : std::nullopt;
+    const auto* receipt = node ? run_->Rooms().Receipt(*node) : nullptr;
+    if (receipt != nullptr)
+    {
+        for (const auto& change : receipt->changes)
+        {
+            if (change.player != battle::PlayerId{1}) continue;
+            for (std::size_t group = 0; group < change.cardOffers.size(); ++group)
+            {
+                if (!EventCardOffer(group).empty()) return group;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+bool GameSession::HasEventPotionReward() const
+{
+    if (current_event() == nullptr) return false;
+    const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
+    if (assets == nullptr) return false;
+    if (assets->potions.pending()) return true;
+    if (!assets->potions.canGainPotion) return false;
+    if (std::any_of(assets->pending.begin(), assets->pending.end(),
+                    [](const cts::content::PendingBenefit& reward) {
+                        return reward.request == cts::content::EventRequest::Potion;
+                    }))
+    {
+        return true;
+    }
+    const auto& rooms = run_->Rooms().Rooms();
+    const auto node = rooms.Current();
+    const auto room = node ? rooms.Visited(*node) : std::nullopt;
+    return !assets->drops.empty() && room &&
+           room->outcome == cts::content::QuestionOutcome::NormalBattle;
+}
+
+bool GameSession::CanSaveCompletedRoom() const
+{
+    if (const auto* event = current_event())
+    {
+        return event->phase == cts::content::EventPhase::Done &&
+               !NextEventCardGroup() && !HasEventPotionReward();
+    }
+    if (current_node_type() == NodeType::kShop)
+    {
+        const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
+        return assets != nullptr && !assets->potions.pending() &&
+               (!assets->potions.canGainPotion || assets->drops.empty());
+    }
     return true;
 }
 

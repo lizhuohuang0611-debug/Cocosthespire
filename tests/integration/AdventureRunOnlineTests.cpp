@@ -87,19 +87,20 @@ bool SameSnapshot(const battle::BattleSnapshot& a, const battle::BattleSnapshot&
              });
 }
 
-// v6 and v8 joins have the same payload. The v6 frame must be rejected before seating its guest.
-void CheckV6JoinRejected(network::HostSession& host) {
+// The unchanged join payload must still reject a v12 peer before seating it.
+void CheckV12JoinRejected(network::HostSession& host) {
+  static_assert(protocol::kProtocolVersion == 13);
   std::string error;
   auto oldGuest = network::TcpSocket::Connect("127.0.0.1", host.Port(), 1000, &error);
-  Require(oldGuest.IsValid(), "Cannot connect v6 test guest");
-  auto bytes = protocol::EncodeMessage(protocol::JoinRoomRequest{kRoom, true, "V6Guest"});
-  bytes[4] = 6;
+  Require(oldGuest.IsValid(), "Cannot connect v12 test guest");
+  auto bytes = protocol::EncodeMessage(protocol::JoinRoomRequest{kRoom, true, "V12Guest"});
+  bytes[4] = 12;
   bytes[5] = 0;
   std::size_t written = 0;
   while (written < bytes.size()) {
-    Require(oldGuest.WaitWritable(1000), "Cannot send v6 join frame");
+    Require(oldGuest.WaitWritable(1000), "Cannot send v11 join frame");
     const int sent = oldGuest.Send(bytes.data() + written, bytes.size() - written, nullptr);
-    Require(sent > 0, "Cannot write v6 join bytes");
+    Require(sent > 0, "Cannot write v11 join bytes");
     written += static_cast<std::size_t>(sent);
   }
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -109,7 +110,7 @@ void CheckV6JoinRejected(network::HostSession& host) {
   }
   Require(host.LastError() == "unsupported protocol version" && !host.GuestJoined() &&
               host.CurrentRoom().players.size() == 1,
-          "v6 guest was not rejected before joining");
+          "v11 guest was not rejected before joining");
 }
 
 class OnlineRunPair {
@@ -123,7 +124,7 @@ class OnlineRunPair {
     host_ = std::make_unique<network::HostSession>(std::move(listener), kRoom, "Host",
         std::make_unique<network::AdventureRunBattleCore>(run_));
     hostClient_ = std::make_unique<network::HostBattleClient>(*host_);
-    if (checkOldVersion) CheckV6JoinRejected(*host_);
+    if (checkOldVersion) CheckV12JoinRejected(*host_);
     ConnectGuest("Guest");
   }
 
@@ -426,7 +427,7 @@ void CheckPotionsOverTcp() {
               run.Resources().Assets(kGuest)->potions.held() == std::vector{PotionId::BlockPotion} &&
               run.Resources().Assets(kHost)->potions.held() == std::vector{PotionId::BloodPotion},
           "Finishing the reopened battle did not commit only the user's spent potion");
-  std::cout << "[PASS] AdventureRun host: v6 rejected, v8 potion authority, restore and settlement\n";
+  std::cout << "[PASS] AdventureRun host: v11 rejected, potion authority, restore and settlement\n";
 }
 
 void CheckTerminalFinishAndRewards() {
@@ -531,10 +532,83 @@ void CheckThiefAfterReconnect() {
   std::cout << "[PASS] AdventureRun host: W08 escape, disconnect restore and one-time settlement\n";
 }
 
+bool SameMap(const std::optional<protocol::BattleMapView>& map, const protocol::BattleMapView& expected) {
+  return map && protocol::EncodeMessage(protocol::StartBattleMessage{{}, *map}) ==
+                    protocol::EncodeMessage(protocol::StartBattleMessage{{}, expected});
+}
+
+void CheckBattleMapOverTcp() {
+  // Find a seed whose authored Event is revealed as a real monster battle.
+  std::unique_ptr<content::AdventureRun> run;
+  for (std::uint64_t seed = 0; seed < 256 && !run; ++seed) {
+    content::StageMap map;
+    map.stage = 2;
+    map.boss = content::StageBoss::Medusa;
+    map.nodes = {{5, 1, content::RoomType::Shop, {2, 3}},
+                 {2, 1, content::RoomType::Monster, {2}},
+                 {3, 2, content::RoomType::Event, {4}},
+                 {5, 2, content::RoomType::Event, {4}},
+                 {4, 3, content::RoomType::Boss, {}}};
+    auto candidate = std::make_unique<content::AdventureRun>(
+        std::vector<content::AdventureSeat>{
+            {kHost, content::kIroncladCharacter}, {kGuest, content::kIroncladCharacter}},
+        std::move(map), seed);
+    Require(!network::ProjectBattleMap(*candidate), "Map projected without a current room");
+    Require(candidate->Enter(0).has_value(), "Cannot enter branch start");
+    const auto room = candidate->Enter(3);
+    if (room && room->type == content::RoomType::Monster) run = std::move(candidate);
+  }
+  Require(run != nullptr, "Cannot find revealed monster event");
+
+  // Coordinates stay one-based, edges and current are node indices, and only real visits are marked.
+  using protocol::RoomType;
+  const protocol::BattleMapView expected{2, 3, {
+      {1, 5, RoomType::Shop, true, {2, 3}},
+      {1, 2, RoomType::Monster, false, {2}},
+      {2, 3, RoomType::Event, false, {4}},
+      {2, 5, RoomType::Event, true, {4}},  // Revealed as Monster, still drawn as Event.
+      {3, 4, RoomType::Boss, false, {}}}};
+  Require(SameMap(network::ProjectBattleMap(*run), expected), "Wrong authoritative map projection");
+  const network::AdventureRunBattleCore reader(*run);
+  Require(!reader.StartedMap(), "Started map exists before battle");
+
+  OnlineRunPair pair(*run);
+  Require(!pair.guest_->Session()->CurrentBattleMap(), "Guest has map before battle");
+  Require(pair.Start(protocol::BattleId{400}, 4242), "Mapped battle did not start");
+  Require(SameMap(reader.StartedMap(), expected) &&
+              SameMap(pair.guest_->Session()->CurrentBattleMap(), expected),
+          "TCP start did not deliver authoritative map");
+
+  const auto checkpoint = run->Checkpoint();
+  Require(checkpoint.has_value(), "Missing mapped checkpoint");
+  const content::AdventureRun recovered(*checkpoint);
+  Require(SameMap(network::ProjectBattleMap(recovered), expected), "Checkpoint recovery changed map history");
+
+  pair.guest_.reset();
+  pair.Pump([&] { return !pair.host_->BattleRunning() &&
+                         pair.host_->PendingRestoredBattle() == protocol::BattleId{401}; });
+  Require(!reader.StartedMap(), "Canceled battle leaked a started map");
+  pair.ConnectGuest("GuestMapAgain");
+  pair.Pump([&] { return pair.Synced(battle::BattleId{401}); });
+  Require(pair.guest_->Session()->CurrentSetup()->battle == protocol::BattleId{401} &&
+              SameMap(pair.guest_->Session()->CurrentBattleMap(), expected),
+          "Reconnect did not deliver recovered map");
+
+  pair.host_->Close();
+  pair.Pump([&] { return !pair.guest_->Connected(); });
+  Require(!pair.guest_->Session()->CurrentBattleMap(), "Closed connection retained battle map");
+  std::cout << "[PASS] AdventureRun host: battle map TCP delivery, reconnect and recovery\n";
+}
+
 }  // namespace
 
 int main() {
   bool ok = true;
+  try { CheckBattleMapOverTcp(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] AdventureRun battle map: " << e.what() << '\n';
+    ok = false;
+  }
   try { CheckAuthorityRestoreAndStaleCommands(); }
   catch (const std::exception& e) {
     std::cerr << "[FAIL] AdventureRun restore: " << e.what() << '\n';

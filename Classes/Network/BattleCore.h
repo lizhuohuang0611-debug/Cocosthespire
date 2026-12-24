@@ -35,6 +35,12 @@ public:
         return std::nullopt;
     }
 
+    // Optional display-only map for the same battle as StartedSetup(), read after Start succeeds.
+    virtual std::optional<protocol::BattleMapView> StartedMap() const
+    {
+        return std::nullopt;
+    }
+
     // 读取最近发布的权威快照，供在线补足展示使用。
     virtual protocol::BattleSnapshot Snapshot() const = 0;
 

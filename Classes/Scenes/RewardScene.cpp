@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "Common/AdventureSave.h"
 #include "Common/GameSession.h"
 #include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
@@ -14,6 +15,7 @@
 #include "Content/Relics/BossRewards.h"
 #include "Content/StageBoss.h"
 #include "Scenes/Scenes.h"
+#include "UI/CardReceipt.h"
 #include "UI/CardView.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
@@ -69,35 +71,61 @@ public:
         }
         theme::AddBackground(this);
         MusicManager::Get().PlayMap();
-        auto& session = GameSession::Get();
-
         auto* title = theme::MakeLabel("战斗胜利", 46.0f, theme::kGold);
         title->enableShadow(Color4B(0, 0, 0, 170), Size(3, -3));
         title->setPosition(kDesignWidth * 0.5f, 596.0f);
         addChild(title);
 
-        auto* gold_label =
-            theme::MakeLabel("当前金币 " + std::to_string(session.gold()), 20.0f, theme::kTextDim);
-        gold_label->setPosition(kDesignWidth * 0.5f, 552.0f);
-        addChild(gold_label);
+        gold_label_ = theme::MakeLabel("", 20.0f, theme::kTextDim);
+        gold_label_->setPosition(kDesignWidth * 0.5f, 552.0f);
+        addChild(gold_label_);
+        ShowNextCardGroup();
+        return true;
+    }
 
+private:
+    void ShowNextCardGroup()
+    {
+        auto& session = GameSession::Get();
+        gold_label_->setString("当前金币 " + std::to_string(session.gold()));
+        if (cards_panel_ != nullptr)
+        {
+            cards_panel_->removeFromParent();
+            cards_panel_ = nullptr;
+        }
+        cards_.clear();
+        choices_.clear();
+        selected_ = -1;
+        confirm_ = nullptr;
+        skip_ = nullptr;
+        group_ = session.PendingCardRewardGroup();
+        if (!group_)
+        {
+            scheduleOnce([this](float) { AfterCards(); }, 0.0f, "finish_card_rewards");
+            return;
+        }
+
+        cards_panel_ = Node::create();
+        addChild(cards_panel_);
+        const bool bonus = *group_ != 0;
         auto* hint = theme::MakeLabel(
-            session.current_node_type() == NodeType::kBoss
-                ? "阶段首领奖励：选择一张稀有牌加入牌组（可跳过），随后选择首领遗物"
-                : "选择一张牌加入牌组，或跳过本次奖励",
+            bonus ? "狩猎斩杀追加奖励：选择一张牌加入牌组，或跳过这一组"
+                : session.current_node_type() == NodeType::kBoss
+                    ? "阶段首领奖励：选择一张稀有牌加入牌组（可跳过），随后选择首领遗物"
+                    : "选择一张牌加入牌组，或跳过本次奖励",
             16.0f, theme::kTextDim);
         hint->setPosition(kDesignWidth * 0.5f, 512.0f);
-        addChild(hint);
+        cards_panel_->addChild(hint);
 
-        const auto offer = session.OpenCardRewards();
+        const auto offer = session.OpenCardRewards(*group_);
         if (!offer || offer->choices.empty())
         {
             // 候选不足或本次没有可发的牌时，不替玩家做决定：明确提示后由玩家确认跳过。
-            hint->setString("本次奖励没有可选的牌");
+            hint->setString(bonus ? "狩猎斩杀追加奖励：本组没有可选的牌" : "本次奖励没有可选的牌");
             skip_ = FlatButton::Create("确认跳过", Size(240, 58), [this]() { SkipCard(); });
             skip_->SetAccent(true);
             skip_->setPosition(kDesignWidth * 0.5f, 120.0f);
-            addChild(skip_);
+            cards_panel_->addChild(skip_);
         }
         else
         {
@@ -110,22 +138,15 @@ public:
             confirm_->SetAccent(true);
             confirm_->SetEnabled(false);
             confirm_->setPosition(kDesignWidth * 0.5f - 140.0f, 120.0f);
-            addChild(confirm_);
+            cards_panel_->addChild(confirm_);
 
-            auto* skip = FlatButton::Create("跳过奖励", Size(240, 58), [this]() { SkipCard(); });
-            skip->setPosition(kDesignWidth * 0.5f + 140.0f, 120.0f);
-            addChild(skip);
+            skip_ = FlatButton::Create(bonus ? "跳过此组" : "跳过奖励", Size(240, 58),
+                                       [this]() { SkipCard(); });
+            skip_->setPosition(kDesignWidth * 0.5f + 140.0f, 120.0f);
+            cards_panel_->addChild(skip_);
         }
-        return true;
     }
 
-    void onEnter() override
-    {
-        Layer::onEnter();
-        flow_started_ = true;
-    }
-
-private:
     void BuildCards()
     {
         const int count = static_cast<int>(choices_.size());
@@ -137,7 +158,7 @@ private:
                             330.0f);
             card->setPosition(home);
             card->SetBasePosition(home, 0.0f, false);
-            addChild(card, 5);
+            cards_panel_->addChild(card, 5);
             cards_.push_back(card);
 
             auto* listener = EventListenerTouchOneByOne::create();
@@ -159,6 +180,10 @@ private:
 
     void Select(int index)
     {
+        if (!group_)
+        {
+            return;
+        }
         selected_ = index;
         for (size_t i = 0; i < cards_.size(); ++i)
         {
@@ -177,27 +202,56 @@ private:
     void ConfirmCard()
     {
         auto& session = GameSession::Get();
-        if (selected_ < 0 || selected_ >= static_cast<int>(choices_.size()))
+        if (!group_ || selected_ < 0 || selected_ >= static_cast<int>(choices_.size()))
         {
             return;
         }
-        if (!session.ChooseCard(static_cast<std::size_t>(selected_)))
+        const auto deck_size = session.deck().size();
+        if (!session.ChooseCard(static_cast<std::size_t>(selected_), *group_))
         {
             Toast::Show(this, "领取奖励失败");
             return;
         }
-        AfterCards();
+        AdvanceCardGroup(session.deck().size() == deck_size + 1 ? &session.deck().back() : nullptr);
     }
 
     void SkipCard()
     {
-        auto& session = GameSession::Get();
-        if (!session.ChooseCard(std::nullopt))
+        if (!group_)
+        {
+            return;
+        }
+        if (!GameSession::Get().ChooseCard(std::nullopt, *group_))
         {
             Toast::Show(this, "跳过奖励失败");
             return;
         }
-        AfterCards();
+        AdvanceCardGroup();
+    }
+
+    void AdvanceCardGroup(const CardData* committed = nullptr)
+    {
+        // 当前按钮仍处于触摸回调；先锁定本组，再于下一帧替换节点。
+        group_.reset();
+        if (confirm_ != nullptr) confirm_->SetEnabled(false);
+        skip_->SetEnabled(false);
+        auto& session = GameSession::Get();
+        if (session.HasUnsavedEventVictory() && !session.PendingCardRewardGroup())
+        {
+            // 普通事件战到最后一组战利品选牌确认后才有可序列化的胜利快照。
+            if (!session.SaveWonEvent(SaveFilePath()))
+            {
+                Toast::Show(this, "战斗已获胜，但存档失败；继续后可重试保存");
+            }
+        }
+        const auto advance = [this]() {
+            scheduleOnce([this](float) { ShowNextCardGroup(); }, 0.0f, "next_card_reward");
+        };
+        if (committed == nullptr ||
+            ShowCardReceipt(this, *committed, "已加入牌组", advance) == nullptr)
+        {
+            advance();
+        }
     }
 
     void AfterCards()
@@ -206,7 +260,7 @@ private:
         const NodeType type = session.current_node_type();
         if (type == NodeType::kEvent)
         {
-            // 普通事件战先完成普通选牌，再由地图从正式 Reward 阶段继续处理事件。
+            // 普通事件战先完成全部战后选牌，再由地图从正式 Reward 阶段继续处理事件。
             SceneRouter::GoToMap();
             return;
         }
@@ -456,7 +510,9 @@ private:
         {
             return;
         }
-        const auto& deck = run->Resources().Players().front().deck;
+        const auto& player = run->Resources().Players().front();
+        const auto& deck = player.deck;
+        const bool stamp = id == cts::content::BossRelicId(cts::content::StageBoss::Mirror, 3);
         const int need = BossTargetCount(id);
         if (pending_boss_relic_ != id)
         {
@@ -464,11 +520,21 @@ private:
             boss_targets_.clear();
         }
         std::vector<std::size_t> legal;
-        for (std::size_t i = 0; i < deck.size(); ++i)
+        if (stamp)
         {
-            if (BossEditable(deck[i]))
+            const auto offer = session.OpenBossRelics();
+            if (offer && player.canAddCard) legal = offer->ValidStampSlots(deck);
+            if (!boss_targets_.empty() &&
+                !std::binary_search(legal.begin(), legal.end(), boss_targets_.front()))
             {
-                legal.push_back(i);
+                boss_targets_.clear();
+            }
+        }
+        else
+        {
+            for (std::size_t i = 0; i < deck.size(); ++i)
+            {
+                if (BossEditable(deck[i])) legal.push_back(i);
             }
         }
         if (static_cast<int>(legal.size()) < need)
@@ -484,7 +550,8 @@ private:
         const int count =
             std::min(kPageSize, static_cast<int>(legal.size()) - page * kPageSize);
         const float height = 640.0f;
-        BeginRelicModal("选择 " + std::to_string(need) + " 张牌作为目标", height);
+        BeginRelicModal(stamp ? "仿制印章 · 选择要升级并复制的牌" :
+                        "选择 " + std::to_string(need) + " 张牌作为目标", height);
         const float top = kDesignHeight * 0.5f + height * 0.5f;
         float y = top - 100.0f;
         for (int i = 0; i < count; ++i)
@@ -494,6 +561,15 @@ private:
             const bool chosen =
                 std::find(boss_targets_.begin(), boss_targets_.end(), index) != boss_targets_.end();
             std::string text = DeckEntryName(deck[index]);
+            if (stamp)
+            {
+                text = "#" + std::to_string(index + 1) + "  " + text;
+                const auto result = cts::content::BossStampForm(deck[index]);
+                if (result && (result->definition != deck[index].definition || result->upgraded != deck[index].upgraded))
+                {
+                    text += "  →  " + DeckEntryName(*result);
+                }
+            }
             if (chosen)
             {
                 text += "  [已选]";
@@ -615,10 +691,12 @@ private:
 
     std::vector<CardData> choices_;
     std::vector<CardView*> cards_;
+    Label* gold_label_ = nullptr;
+    Node* cards_panel_ = nullptr;
     FlatButton* confirm_ = nullptr;
     FlatButton* skip_ = nullptr;
     int selected_ = -1;
-    bool flow_started_ = false;
+    std::optional<std::size_t> group_;
     Node* relic_modal_ = nullptr;
     cts::battle::RelicDefinitionId pending_boss_relic_{};
     std::vector<std::size_t> boss_targets_;

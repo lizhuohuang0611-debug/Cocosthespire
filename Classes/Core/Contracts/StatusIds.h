@@ -48,6 +48,15 @@ inline constexpr StatusTypeId kShatterStatus{29};
 inline constexpr StatusTypeId kFeigningViewStatus{30};
 inline constexpr StatusTypeId kEscapedViewStatus{31};
 inline constexpr StatusTypeId kRitualStatus{32};
+inline constexpr StatusTypeId kCardIntangibleStatus{33};
+inline constexpr StatusTypeId kMinionViewStatus{34};
+inline constexpr StatusTypeId kHearingStatus{35};
+inline constexpr StatusTypeId kUndyingViewStatus{36};
+inline constexpr StatusTypeId kAttackDexterityViewStatus{37};
+inline constexpr StatusTypeId kDragonGreedViewStatus{38};
+// 仅用于公开快照中的固有能力标签，不是可施加的状态。
+inline constexpr std::uint32_t kMonsterAbilityStatusBase = 1000;
+inline constexpr std::uint32_t kBossAbilityStatusBase = 1100;
 
 }  // namespace cts::battle
 

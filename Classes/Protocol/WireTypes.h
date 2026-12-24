@@ -9,6 +9,7 @@
 #ifndef COCOSTHESPIRE_CLASSES_PROTOCOL_WIRE_TYPES_H_
 #define COCOSTHESPIRE_CLASSES_PROTOCOL_WIRE_TYPES_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -92,7 +93,8 @@ enum class TargetDomain
     OwnDiscard,
     OwnExhaust,
     OwnDraw,
-    OtherLivingPlayers
+    OtherLivingPlayers,
+    GeneratedCards
 };
 
 enum class IntentKind
@@ -169,6 +171,9 @@ struct CardView
     bool upgraded = false;
     std::int32_t energyCost = 0;
     std::int32_t infection = 0;
+    bool inky = false;
+    std::uint8_t addedKeywords = 0;  // 1 Ethereal, 2 Exhaust, 4 Retain, 8 Sly.
+    std::uint8_t replay = 0;         // 0–32 additional plays.
 };
 
 struct TargetRule
@@ -380,6 +385,25 @@ struct EnemyPhaseChangedEvent
     std::uint32_t phase = 2;
     std::int32_t hp = 0, maxHp = 0;
 };
+struct DeckEntry
+{
+    CardDefinitionId definition{};
+    bool upgraded = false;
+};
+
+enum class CardChangeKind : std::uint8_t { Acquired, Transformed };
+
+// v12 event tag 18. Only Hand, Discard, or Exhaust are valid; previous is
+// present exactly for Transformed, and no source instance is included for Acquired.
+struct CardChangedEvent
+{
+    PlayerId player{};
+    CardChangeKind kind = CardChangeKind::Acquired;
+    CardView card;
+    CardZone zone = CardZone::Hand;
+    std::optional<DeckEntry> previous;
+};
+
 using BattleEventData = std::variant<
     CardPlayedEvent,
     CardDrawnEvent,
@@ -397,7 +421,8 @@ using BattleEventData = std::variant<
     BattleEndedEvent,
     EnergyGainedEvent,
     HpHealedEvent,
-    EnemyPhaseChangedEvent>;
+    EnemyPhaseChangedEvent,
+    CardChangedEvent>;
 
 struct BattleEvent
 {
@@ -438,12 +463,6 @@ struct CommandResult
     ClientSequence nextExpectedSequence = 0;
     BattleVersion version = 0;
     std::optional<ChoiceRequestId> pendingChoice;
-};
-
-struct DeckEntry
-{
-    CardDefinitionId definition{};
-    bool upgraded = false;
 };
 
 struct RunPlayerState
@@ -583,9 +602,42 @@ struct ReadyRequest
     bool ready = false;
 };
 
+enum class RoomType : std::uint8_t
+{
+    Monster = 0,
+    Event,
+    Shop,
+    Campfire,
+    Elite,
+    Chest,
+    Boss,
+    Dragon
+};
+
+inline constexpr std::size_t kMaxBattleMapNodes = 64;
+
+// Display-only projection of the current stage: coordinates are one-based,
+// while current and next contain zero-based indices into nodes.
+struct BattleMapNode
+{
+    std::uint8_t floor = 0;
+    std::uint8_t column = 0;
+    RoomType type = RoomType::Monster;
+    bool visited = false;
+    std::vector<std::uint16_t> next;
+};
+
+struct BattleMapView
+{
+    std::uint8_t stage = 0;
+    std::uint16_t current = 0;
+    std::vector<BattleMapNode> nodes;
+};
+
 struct StartBattleMessage
 {
     BattleSetup setup;
+    std::optional<BattleMapView> map = std::nullopt;
 };
 
 struct CommandEnvelopeMessage

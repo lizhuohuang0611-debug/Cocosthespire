@@ -22,6 +22,7 @@
 #include "Battle/Systems/PileOperations.h"
 #include "Battle/Systems/CardCostSystem.h"
 #include "Battle/Systems/CardTriggers.h"
+#include "Battle/Systems/MissingColorless.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
 
@@ -153,8 +154,8 @@ std::optional<EffectReadView> BuildReadView(
                     [id](const auto& card) { return card.id == id; })) {
       return std::nullopt;
     }
-    view.ownHand.push_back({id, instance->definition, instance->upgraded,
-                           CardCostSystem::Quote(*owner, *instance, form, &state)});
+    view.ownHand.push_back(CardCostSystem::Project(*instance, form,
+        CardCostSystem::Quote(*owner, *instance, form, &state)));
   }
   // 各区都读取同一实际报价；抽入或变化前冻结的历史不随费用变动。
   const auto read_pile = [&](const auto& ids, std::vector<CardView>& output) {
@@ -165,7 +166,7 @@ std::optional<EffectReadView> BuildReadView(
       const auto* def = registry.findCard(it->definition);
       if (!def || def->id != it->definition || (it->upgraded && !def->upgraded)) return false;
       const auto& form = it->upgraded ? *def->upgraded : def->base;
-      output.push_back({id, it->definition, it->upgraded, CardCostSystem::Quote(*owner, *it, form, &state)});
+      output.push_back(CardCostSystem::Project(*it, form, CardCostSystem::Quote(*owner, *it, form, &state)));
     }
     return true;
   };
@@ -416,7 +417,7 @@ EffectResolution RuntimeEffectSystem::Resolve(
       // 消费步骤由请求行为的子计划执行，避免跨选择泄露旧结果。
       if (const auto* request = std::get_if<RequestChoiceSpec>(&primitive->effect)) {
         if (!allow_choice || hook || primitive->targets != TargetBinding::Actor ||
-            !IsCardChoiceDomain(request->rule.domain) ||
+            !ChoiceSourceZone(request->rule.domain) ||
             request->rule.minCount > request->rule.maxCount || i + 1 >= effects.size()) {
           return ActionFault{ActionFaultCode::InvalidEffect};
         }
@@ -430,10 +431,13 @@ EffectResolution RuntimeEffectSystem::Resolve(
               ChoiceSourceZone(request->rule.domain) == move->destination))) {
           return ActionFault{ActionFaultCode::InvalidEffect};
         }
+        const auto* later = i + 2 < effects.size() ? std::get_if<PrimitiveEffectSpec>(&effects[i + 2]) : nullptr;
+        const auto* pile = later ? std::get_if<PileOperationSpec>(&later->effect) : nullptr;
+        const bool copying = move->selectOnly && pile && pile->operation == PileOperation::Nightmare;
         actions.push_back(std::make_unique<RequestChoiceAction>(
             actor, request->rule,
             move->selectOnly ? std::nullopt : std::optional<CardZone>(move->destination),
-            request->allowedDefinitions));
+            request->allowedDefinitions, std::nullopt, copying));
         ++i;
         continue;
       }
@@ -449,6 +453,14 @@ EffectResolution RuntimeEffectSystem::Resolve(
       }
       // 新增牌效仍须先通过完整规格预检，不允许传统遗物钩子绕过安全白名单。
       const auto& value = primitive->effect;
+      if (const auto* operation = std::get_if<ColorlessOperationSpec>(&value)) {
+        if (!registry || hook || !allow_choice || primitive->targets != TargetBinding::Actor)
+          return ActionFault{ActionFaultCode::InvalidEffect};
+        auto action = MakeColorlessOperation(actor, targets, *operation, *registry);
+        if (!action) return ActionFault{ActionFaultCode::InvalidEffect};
+        actions.push_back(std::move(action));
+        continue;
+      }
       if (const auto* potion = std::get_if<GeneratePotionSpec>(&value)) {
         if (hook || !registry || primitive->targets != TargetBinding::Actor)
           return ActionFault{ActionFaultCode::InvalidEffect};

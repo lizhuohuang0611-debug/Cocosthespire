@@ -24,6 +24,7 @@ public:
 
     const BattleViewState& GetState() const override;
     PlayResult PlayCard(int hand_index, int target_enemy_id) override;
+    std::optional<int> PreviewAttackDamage(int card_instance_id, int enemy_id) const override;
     PlayResult EndTurn() override;
     PlayResult ChooseCards(const std::vector<int>& card_instance_ids) override;
     PlayResult ChooseTargets(const std::vector<int>& entity_ids) override;

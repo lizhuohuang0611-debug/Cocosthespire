@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <string>
 
+#include "Content/Characters.h"
 #include "Model/CardPiles.h"
 
 namespace cts::content::cards {
@@ -72,6 +73,49 @@ CardForm Build(const CardInfo& card, bool up, const PileOperationSpec& blade) {
 }
 }  // namespace
 
+std::vector<battle::CardGenerationEntry> ColorlessCandidates(battle::ColorlessPool source,
+    battle::CharacterDefinitionId character, bool multiplayer, CardDefinitionId original) {
+  using Kind = battle::ColorlessPool;
+  std::vector<battle::CardGenerationEntry> pool;
+  const auto* hero = FindCharacterInfo(character);
+  const auto* from = source == Kind::Transform ? FindCardInfo(original) : nullptr;
+  if (source == Kind::Transform && (!from || !from->playable || from->playable->base.deckBound ||
+                                  from->playable->base.battleOnly)) return pool;
+  for (const auto& card : CardCatalog()) {
+    // 完整无色池不能用已实装子集代替；运行时会严格校验全部定义。
+    if (source == Kind::AllColorless) {
+      if (card.pool == CardPool::Colorless) pool.push_back({card.id, false});
+      continue;
+    }
+    if (!card.playable || card.playable->base.battleOnly) continue;
+    const auto& form = card.playable->base;
+    const bool characterReward = hero && card.pool == hero->pool && card.IsCharacterReward(multiplayer);
+    bool eligible = false;
+    switch (source) {
+      case Kind::Discovery: eligible = characterReward; break;
+      case Kind::Attacks: eligible = characterReward && card.kind == Attack; break;
+      case Kind::Jackpot:
+        eligible = characterReward && !form.xCost && !form.unplayable && form.energyCost == 0;
+        break;
+      case Kind::Transform:
+        if (card.id == original || form.deckBound) break;
+        if (from->kind == CardKind::Status || from->kind == CardKind::Curse) {
+          eligible = card.kind == from->kind;
+        } else if (from->pool == CardPool::Colorless) {
+          eligible = card.pool == CardPool::Colorless;
+        } else if (from->pool == CardPool::Ironclad || from->pool == CardPool::Silent ||
+                   from->pool == CardPool::Ronin) {
+          // 固定在原牌所属角色内；外来角色牌也不转换成当前玩家所属角色的牌。
+          eligible = card.pool == from->pool && card.IsCharacterReward(multiplayer);
+        }
+        break;
+      case Kind::AllColorless: break;
+    }
+    if (eligible) pool.push_back({card.id, false});
+  }
+  return pool;
+}
+
 void RegisterPileCards(std::vector<CardInfo>& entries) {
   const auto blade = BladePool(entries);
   for (auto& card : entries) {
@@ -104,6 +148,7 @@ void FinalizePileCards(std::vector<CardInfo>& entries) {
 std::string PileCardsChoice(CardDefinitionId id, bool upgraded, std::size_t index) {
   if (index != 0) return {};
   switch (id) {
+    case CardId(CardPool::Colorless, 2): return "从随机展示的3种本角色奖励牌中选1张加入手牌";
     case kPlan: return upgraded ? "选任意张手牌，按选择顺序依次放到抽牌堆底" : "选1张手牌放到抽牌堆底";
     case kSeek: return "从抽牌堆随机展示的" + std::to_string(kSampleSize) + "张牌中选1张加入手牌";
     case kNightmare: return "选1张手牌，下回合开始时将其" + std::to_string(kCopies) + "张复制品加入手牌";
@@ -114,6 +159,25 @@ std::string PileCardsChoice(CardDefinitionId id, bool upgraded, std::size_t inde
 std::string DescribePileCards(CardDefinitionId id, bool upgraded) {
   const std::string overflow = "，手牌满时改放入弃牌堆。";
   switch (id) {
+    case CardId(CardPool::Colorless, 2):
+      return PileCardsChoice(id, upgraded, 0) + "，该牌本回合可免费打出" + overflow +
+             (upgraded ? "" : "本牌消耗。");
+    case CardId(CardPool::Colorless, 7):
+      return std::string(upgraded ? "将2张" : "将1张") + "随机无色牌加入手牌" + overflow + "本牌消耗。";
+    case CardId(CardPool::Colorless, 31):
+      return "每回合开始时，将1张随机无色牌加入手牌" + overflow;
+    case CardId(CardPool::Colorless, 40):
+      return std::string(upgraded ? "造成9点伤害" : "造成7点伤害") +
+             "。再按本次实际消耗的敌方格挡加实际生命损失获得格挡。";
+    case CardId(CardPool::Colorless, 59):
+      return "每当你打出攻击牌，将1张随机的本角色奖励攻击牌加入手牌" + overflow;
+    case CardId(CardPool::Colorless, 60):
+      return std::string(upgraded ? "固有。" : "") +
+             "每回合开始完成补牌后，从可变化的手牌中选1张，在本场战斗中随机变为同类的另一张未升级牌。";
+    case CardId(CardPool::Colorless, 64):
+      return std::string(upgraded ? "造成30点伤害。" : "造成25点伤害。") +
+             "将3张未升级固定费用为0的随机本角色奖励牌" + (upgraded ? "的升级版" : "") +
+             "加入手牌" + overflow;
     case kPlan:
       return PileCardsChoice(id, upgraded, 0) + "。其中可打出的固定费用牌在下次打出前费用为0。";
     case kViolence:

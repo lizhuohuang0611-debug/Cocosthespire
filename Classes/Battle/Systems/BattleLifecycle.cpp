@@ -70,6 +70,17 @@ bool BattleLifecycle::IsClosed(const BattleState& state) {
 StepResult BattleLifecycle::AfterDamage(BattleState& state,
                                         const DamageRequest& request,
                                         const DamageResult& result) {
+  // 若倒影分去正数，剑士此段必存活：分伤的基数已受剑士当前生命限制。
+  // 先记录直接命中，再处理倒影失血及死亡；不重新计算伤害或触发攻击段效果。
+  const auto step = AfterSingleDamage(state, request, result, false);
+  if (!std::holds_alternative<StepCompleted>(step) || !result.shared) return step;
+  const auto& shared = *result.shared;
+  return AfterSingleDamage(state, {request.source, shared.target, shared.hp_lost, DamageKind::HpLoss},
+                           {0, shared.hp_lost, shared.target_died}, true);
+}
+
+StepResult BattleLifecycle::AfterSingleDamage(BattleState& state, const DamageRequest& request,
+                                              const DamageResult& result, bool shared) {
   if (!result.skipped) {
     state.events.Record(DamageAppliedEvent{request.source, request.target,
         request.kind, result.block_absorbed, result.hp_lost});
@@ -80,10 +91,11 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
         const auto* enemy = state.findEnemy(request.target);
         const bool switching = enemy && enemy->phase == 1 && enemy->secondPhaseHp;
         const bool killed = result.target_died && !switching && (!enemy || EnemyDefeat::IsTrueKill(state, *enemy));
-        player.lastDamage = DamageReadResult{request.target, request.kind,
+        const DamageReadResult damage{request.target, request.kind,
             result.block_absorbed, result.hp_lost, result.target_died, killed};
+        if (!shared) player.lastDamage = damage;
         if (enemy && player.resolvingCard && !player.piles.resolving.empty()) {
-          player.playDamage.push_back(*player.lastDamage);
+          player.playDamage.push_back(damage);
           if (killed) {
             ++player.roundHistory.kills;
             ++player.battleHistory.kills;
@@ -123,9 +135,7 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
       request.source && state.findEnemy(*request.source)) {
     for (auto& player : state.players) {
       if (player.entity != request.target) continue;
-      if (player.protectFocusRound && player.protectFocusRound == state.stamp.round) break;
-      if (player.isAlive() && StatusSystem::Remove(state, player.entity,
-              kFocusStatus, std::nullopt) == StatusResult::Fault) {
+      if (!RoninCardRuntime::ApplyEnemyAttackFocusLoss(state, player, request)) {
         return ActionFault{ActionFaultCode::StateInvariant};
       }
       break;
@@ -143,9 +153,6 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
   for (auto& enemy : state.enemies) {
     if (enemy.entity != request.target || enemy.phase != 1 || !enemy.secondPhaseHp) continue;
     if (*enemy.secondPhaseHp <= 0 || enemy.hp != 0) return ActionFault{ActionFaultCode::StateInvariant};
-    for (auto& player : state.players) {
-      if (request.source == player.entity && player.lastDamage) player.lastDamage->killed = false;
-    }
     enemy.phase = 2;
     enemy.hp = enemy.maxHp = *enemy.secondPhaseHp;
     enemy.block = 0;
@@ -214,6 +221,7 @@ StepResult BattleLifecycle::CheckOutcome(BattleState& state, bool actor_died) {
   if (!state.players.empty() && !state.enemies.empty() &&
       std::any_of(state.players.begin(), state.players.end(), alive) &&
       std::none_of(state.enemies.begin(), state.enemies.end(), alive)) {
+    EnemyDefeat::RetirePendingGhouls(state);
     state.phase = BattlePhase::VictorySettlement;
     state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
     return StepCancelChain{};

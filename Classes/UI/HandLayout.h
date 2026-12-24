@@ -3,6 +3,7 @@
 #define COCOSTHESPIRE_UI_HAND_LAYOUT_H_
 
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "cocos2d.h"
@@ -17,6 +18,7 @@ public:
     /// (手牌下标, 目标敌人 id；-1 表示无目标，-2 表示需要目标但未选中)
     using PlayHandler = std::function<void(int, int)>;
     using TargetHitTest = std::function<int(const cocos2d::Vec2&)>;
+    using AttackPreview = std::function<std::optional<int>(int, int)>;
 
     static HandLayout* Create();
 
@@ -28,6 +30,10 @@ public:
     void SetTargetHitTest(const TargetHitTest& test)
     {
         target_hit_test_ = test;
+    }
+    void SetAttackPreview(const AttackPreview& preview)
+    {
+        attack_preview_ = preview;
     }
     void SetInteractionEnabled(bool enabled);
     void SetPlayerTurn(bool player_turn);
@@ -53,6 +59,7 @@ private:
     void DrawAim(const cocos2d::Vec2& from, const cocos2d::Vec2& to, bool valid);
     void ClearAim();
     void ResetDragState();
+    void UpdateAttackPreview(CardView* card, int enemy_id);
 
     std::vector<CardView*> cards_;
     cocos2d::DrawNode* aim_layer_ = nullptr;
@@ -61,6 +68,8 @@ private:
 
     PlayHandler play_handler_;
     TargetHitTest target_hit_test_;
+    AttackPreview attack_preview_;
+    int preview_enemy_id_ = -1;
 
     int pressed_index_ = -1;
     int hovered_index_ = -1;

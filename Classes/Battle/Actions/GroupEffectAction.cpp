@@ -74,7 +74,8 @@ StepResult GroupEffectAction::advance(ActionContext& context, const ResumeInput&
     std::vector<std::unique_ptr<GameAction>> hits;
     hits.reserve(chosen.size());
     for (const auto target : chosen) {
-      if (attack) hits.push_back(std::make_unique<StatusDamageAction>(actor_, target, attack->amount, DamageKind::Attack, card_attack_));
+      if (attack) hits.push_back(std::make_unique<StatusDamageAction>(actor_, target, attack->amount,
+          DamageKind::Attack, card_attack_, attack->focusMultiplier));
       else hits.push_back(std::make_unique<DamageAction>(actor_, target, direct->amount, DamageKind::NonAttack));
     }
     EnemyDefeat::ScheduleBatch(context, std::move(hits));

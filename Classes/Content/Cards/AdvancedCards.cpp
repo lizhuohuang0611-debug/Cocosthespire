@@ -79,9 +79,9 @@ Forms BuildForms(bool up) {
            "加入手牌，手牌满时改放入弃牌堆。";
   };
   {
-    const int block = up ? 11 : 8, rend = 2;
+    const int block = up ? 7 : 5, rend = up ? 3 : 2;
     add(R(117), Self(0, {Block(block), ThisTurn(Timing::Attacked, Response::RendSource, rend)}),
-        BlockText(block) + "本回合每当你受到攻击，给予攻击者" + to_string(rend) + "层撕裂。");
+        BlockText(block) + "本回合，每次敌方行动首次攻击你时，给予攻击者" + to_string(rend) + "层撕裂（完全格挡也触发）。");
   }
   {
     const int energy = 1;
@@ -271,7 +271,7 @@ Forms BuildForms(bool up) {
       "每次你的牌堆洗牌后，从抽牌堆选1张牌加入手牌。");
   const auto returningAttack = [&](CardDefinitionId id, int damage) {
     add(id, Enemy(0, {Hit(damage), Once(Timing::TurnStart, Response::ReturnCard, 1, 1)}),
-        DamageText(damage) + "下回合开始时，若本牌未被消耗，将其返回手牌。");
+        DamageText(damage) + "下回合开始时，若本牌未被消耗，将其返回手牌；手牌满时进入弃牌堆。");
   };
   returningAttack(C(51), up ? 14 : 11);
   {
@@ -296,14 +296,16 @@ Forms BuildForms(bool up) {
 
   // 巨龙的状态牌没有升级形态，伤害由回合结束的手牌检查逐张结算。
   if (!up) {
-    const auto status = [&](std::uint16_t number, int damage) {
+    const auto status = [&](std::uint16_t number, int damage, int vulnerable = 0) {
       auto form = Self(0, {});
       form.unplayable = true;
       form.endTurnDamage = damage;
-      add(CardId(CardPool::Special, number), std::move(form),
-          "回合结束时，若本牌仍在手牌中，你受到" + to_string(damage) + "点可被格挡的伤害。");
+      form.endTurnVulnerable = vulnerable;
+      auto description = "回合结束时，若本牌仍在手牌中，你受到" + to_string(damage) + "点可被格挡的伤害";
+      if (vulnerable) description += "，并获得" + to_string(vulnerable) + "层易伤";
+      add(CardId(CardPool::Special, number), std::move(form), description + "。");
     };
-    status(4, 5);
+    status(4, 2, 1);
     status(5, 2);
   }
   return forms;

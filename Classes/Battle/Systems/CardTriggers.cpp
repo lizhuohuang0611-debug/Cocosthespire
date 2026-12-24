@@ -1,4 +1,5 @@
 #include "Battle/Systems/CardTriggers.h"
+#include "Battle/Systems/MissingColorless.h"
 
 #include <algorithm>
 #include <limits>
@@ -53,11 +54,13 @@ bool Increase(int& value, int amount) {
 }
 
 bool Valid(const CardTriggerSpec& spec, const ContentRegistry& registry) {
-  if (spec.timing < When::Immediate || spec.timing > When::PaidFixedCard ||
-      spec.response < Response::Block || spec.response > Response::ReplayFirstAttack ||
+  if (spec.timing < When::Immediate || spec.timing > When::AllyAttackSegment ||
+      spec.response < Response::Block || spec.response > Response::ExtraCardReward ||
       spec.filter > CardClass::Power || !spec.interval || (spec.delay && spec.thisTurn) ||
-      (spec.amount < 0 && spec.response != Response::AdjustDraw) || spec.growth < 0) return false;
+      (spec.amount < 0 && spec.response != Response::AdjustDraw &&
+       !(spec.timing == When::TurnStart && spec.response == Response::Dexterity && spec.amount == -1)) || spec.growth < 0) return false;
   if (spec.timing == When::Immediate && (spec.delay || spec.interval != 1)) return false;
+  if (spec.response == Response::ExtraCardReward) return spec.timing == When::Killed && spec.amount == 1;
   if (spec.timing == When::Killed) return spec.response == Response::GrowMaxHp || spec.response == Response::NextBattle;
   if (spec.response == Response::GrowMaxHp || spec.response == Response::NextBattle) return false;
   switch (spec.response) {
@@ -72,6 +75,12 @@ bool Valid(const CardTriggerSpec& spec, const ContentRegistry& registry) {
     case Response::PoisonAllyTarget: return spec.timing == When::AllyHit && spec.thisTurn;
     case Response::Flank: return spec.timing == When::Immediate;
     case Response::ReplayFirstAttack: return spec.timing == When::Immediate && spec.amount == 1;
+    case Response::WeakTargetAttackBonus: return spec.timing == When::Immediate && spec.amount == 50;
+    case Response::CardIntangible: return spec.timing == When::Immediate && (spec.amount == 2 || spec.amount == 3);
+    case Response::RoninFeint: case Response::RoninFlow: case Response::RoninDelay:
+      return RoninCardRuntime::ValidTrigger(spec, registry);
+    case Response::Magnetism: case Response::Calamity: case Response::Entropy:
+      return ValidColorlessTrigger(spec);
     default: break;
   }
   if (spec.response == Response::AdjustDraw && spec.timing != When::TurnStart) return false;
@@ -235,23 +244,24 @@ class Respond final : public GameAction {
       }
       case Response::Generate:
         if (!state.content || !CardMutationSystem::Generate(state, *state.content, {p->player},
-            {{spec_.generated}, static_cast<std::uint32_t>(n), CardZone::Hand})) return invalid;
+            {{spec_.generated}, static_cast<std::uint32_t>(n), CardZone::Hand, false, spec_.generatedInky})) return invalid;
         break;
       case Response::ReturnCard:
       case Response::RandomDiscardReturn: {
         auto& pile = p->piles;
-        if (pile.hand.size() >= CardPiles::kMaxHandSize) break;
+        const bool full = pile.hand.size() >= CardPiles::kMaxHandSize;
         auto from = CardZone::Discard;
         auto id = source_;
         if (spec_.response == Response::RandomDiscardReturn) {
-          if (pile.discard.empty()) break;
+          if (full || pile.discard.empty()) break;
           id = pile.discard[card_detail::RandomIndex(p->effectRandom, pile.discard.size())];
         } else if (std::find(pile.discard.begin(), pile.discard.end(), id) == pile.discard.end()) {
           // 原牌可能已被置顶或洗回；不取回已消耗的牌，也不占用常规抽牌次数。
           if (std::find(pile.draw.begin(), pile.draw.end(), id) == pile.draw.end()) break;
           from = CardZone::Draw;
         }
-        if (CardPileSystem::Move(state, p->player, id, from, CardZone::Hand, false) != CardMoveResult::Moved)
+        const auto to = full ? CardZone::Discard : CardZone::Hand;
+        if (from != to && CardPileSystem::Move(state, p->player, id, from, to, false) != CardMoveResult::Moved)
           return invalid;
         break;
       }
@@ -312,7 +322,7 @@ class Respond final : public GameAction {
         const auto* enemy = state.findEnemy(other_);
         if (!enemy || !enemy->isAlive()) break;
         if (spec_.response == Response::WeakenOnAttack)
-          next(std::make_unique<ApplyStatusAction>(owner_, other_, kStrengthStatus, -n));
+          next(std::make_unique<ApplyStatusAction>(owner_, other_, kTemporaryStrengthStatus, -n));
         else if (spec_.response == Response::PoisonAllyTarget)
           next(std::make_unique<ApplyStatusAction>(owner_, other_, kPoisonStatus, n));
         else
@@ -328,7 +338,16 @@ class Respond final : public GameAction {
         if (!state.content || !CardMutationSystem::Copy(state, *state.content, p->player,
             {CardCopySource::Resolving, 1, CardZone::Hand})) return invalid;
         break;
-      case Response::GrowMaxHp: case Response::NextBattle: return invalid;  // 击杀在终局锁定之前记账。
+      case Response::WeakTargetAttackBonus:
+        if (!Increase(p->weakTargetAttackBonus, n)) return invalid;
+        break;
+      case Response::CardIntangible: gain(kCardIntangibleStatus, n); break;
+      case Response::RoninFeint: case Response::RoninFlow: case Response::RoninDelay:
+        if (!RoninCardRuntime::Install(*p, spec_)) return invalid;
+        break;
+      case Response::Magnetism: case Response::Calamity: case Response::Entropy:
+        return RunColorlessTrigger(context, *p, spec_);
+      case Response::GrowMaxHp: case Response::NextBattle: case Response::ExtraCardReward: return invalid;  // 击杀在终局锁定之前记账。
     }
     return StepCompleted{};
   }
@@ -461,6 +480,14 @@ void QueueCardTriggers(ActionContext& context, EntityId actor, CardTiming timing
       if (!form || !form->defendTag) { ++it; continue; }
     }
     if (timing == When::LostHp && state.phase == BattlePhase::EnemyAction) { ++it; continue; }
+    if (timing == When::Attacked && rule.response == Response::RendSource) {
+      // Fully blocked segments still count; only this installed response is limited per move.
+      if (state.actingEnemy != other || it->lastEnemyAction == state.enemyActionSequence) {
+        ++it;
+        continue;
+      }
+      it->lastEnemyAction = state.enemyActionSequence;
+    }
     ++it->occurrences;
     if (it->occurrences % rule.interval != 0) { ++it; continue; }
     CardTriggerSpec effect = rule;
@@ -505,10 +532,12 @@ void OnRealDraw(ActionContext& context, PlayerState& owner, CardInstanceId id) {
                                  [id](const auto& c) { return c.id == id; });
     const int cost = form->xCost || form->unplayable ? 0 : CardCostSystem::Quote(owner, *it, *form, &state);
     if (!owner.lastDrawnBeforeMutation) owner.lastDrawnBeforeMutation.emplace();
-    owner.lastDrawnBeforeMutation->push_back({id, it->definition, it->upgraded, cost});
+    owner.lastDrawnBeforeMutation->push_back(CardCostSystem::Project(*it, *form, cost));
     if (form->energyOnDraw) context.scheduleFollowUp(std::make_unique<GainEnergyAction>(owner.entity, form->energyOnDraw));
   }
   QueueCardTriggers(context, owner.entity, When::Drew, {}, form ? form->cardClass : CardClass::Other, id);
+  if (state.phase == BattlePhase::PlayerAction)
+    QueueCardTriggers(context, owner.entity, When::PlayerDrew);
   if (form && form->strikeTag && owner.autoPlayStrikes) QueueDrawnStrike(context, owner.entity, id);
 }
 
@@ -521,6 +550,9 @@ bool RecordKillReward(PlayerState& owner) {
       if (!Increase(owner.earnedMaxHp, rule.amount)) return false;
     } else if (rule.response == Response::NextBattle) {
       if (!Increase(owner.nextBattleDraw, rule.amount) || !Increase(owner.nextBattleEnergy, 1)) return false;
+    }
+    else if (rule.response == Response::ExtraCardReward) {
+      if (!Increase(owner.extraCardGroups, rule.amount)) return false;
     }
     it = owner.triggers.erase(it);
   }

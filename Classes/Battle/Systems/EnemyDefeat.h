@@ -23,7 +23,7 @@ struct EnemyDefeatState {
   std::uint32_t fuseRound = 0;
   std::uint32_t wakeRound = 0;
   std::uint32_t firstRound = 1;
-  bool feignUsed = false;
+  std::uint8_t undyingRemaining = 0;
   bool revengePending = false;
   bool stunned = false;
   bool skipAction = false;
@@ -51,6 +51,9 @@ class EnemyDefeat {
   // 生命周期在扣血后、登记击杀前查询；Boss 转阶段仍由核心单独判断。
   static bool IsTrueKill(const BattleState& state, const EnemyState& enemy);
   static bool IsFeigning(const EnemyState& enemy);
+  static int UndyingRemaining(const EnemyState& enemy);
+  // 胜利锁定时终止尚未到期的假死；不追补击杀归属。
+  static void RetirePendingGhouls(BattleState& state);
   static ZeroResult OnZero(BattleState& state, const DamageRequest& request);
   static void AfterHit(BattleState& state, const DamageRequest& request, const DamageResult& result);
   static bool DefersOutcome(const BattleState& state);

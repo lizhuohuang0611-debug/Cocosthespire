@@ -26,7 +26,7 @@ namespace cts::battle {
  ***************************************************************************/
 enum class TargetDomain {
   None, Self, LivingPlayers, LivingEnemies, OwnHand,
-  OwnDiscard, OwnExhaust, OwnDraw, OtherLivingPlayers
+  OwnDiscard, OwnExhaust, OwnDraw, OtherLivingPlayers, GeneratedCards
 };
 /***************************************************************************
   函数名称：IsCardChoiceDomain / ChoiceSourceZone
@@ -37,7 +37,8 @@ enum class TargetDomain {
  ***************************************************************************/
 inline bool IsCardChoiceDomain(TargetDomain domain) {
   return domain == TargetDomain::OwnHand || domain == TargetDomain::OwnDiscard ||
-         domain == TargetDomain::OwnExhaust || domain == TargetDomain::OwnDraw;
+         domain == TargetDomain::OwnExhaust || domain == TargetDomain::OwnDraw ||
+         domain == TargetDomain::GeneratedCards;
 }
 inline std::optional<CardZone> ChoiceSourceZone(TargetDomain domain) {
   switch (domain) {
@@ -77,6 +78,7 @@ enum class TargetBinding {
  ***************************************************************************/
 struct DealDamageSpec {
   std::int32_t amount = 0;
+  int focusMultiplier = 1;
 };
 
 /***************************************************************************
@@ -104,6 +106,7 @@ struct GainBlockSpec {
  ***************************************************************************/
 struct DrawCardsSpec {
   std::uint32_t count = 0;
+  bool untilHandFull = false;  // Stop at capacity instead of processing overflow.
 };
 
 /***************************************************************************
@@ -200,6 +203,7 @@ struct GenerateCardsSpec {
   std::uint32_t count = 1;
   CardZone destination = CardZone::Hand;
   bool randomPosition = false;
+  bool inky = false;
 };
 
 /***************************************************************************
@@ -245,7 +249,7 @@ struct AutoPlaySpec {
 enum class CardTiming {
   Immediate, TurnStart, AfterDraw, TurnEnd, Played, Attacked, Drew, Discarded,
   Exhausted, LostHp, GainedFocus, EnemyHit, Shuffled, GainedBlock, Killed,
-  AppliedDebuff, AppliedVulnerable, EnemyAttacked, AllyHit, PaidFixedCard
+  AppliedDebuff, AppliedVulnerable, EnemyAttacked, AllyHit, PaidFixedCard, PlayerDrew, AllyAttackSegment
 };
 enum class CardResponse {
   Block, Energy, Draw, Strength, Dexterity, Focus, Vulnerable, ClearFocus,
@@ -258,7 +262,9 @@ enum class CardResponse {
   SlySkills, ReturnFirstCard, AutoPlayStrikes, PlayRandomAttack, PlayExhaustedShivs,
   ReturnAttack, DamageSource, AttackDexterity, Cruelty, FirstCardBlock, Bodyguard, Colossus,
   Flank, Corruption, ShivBonus, FirstShivBonus, ExtraPoisonTicks, DiscardOne, CopyThirdAttack,
-  BoundHpLoss, WeakenOnAttack, PoisonAllyTarget, ReplayFirstAttack
+  BoundHpLoss, WeakenOnAttack, PoisonAllyTarget, ReplayFirstAttack,
+  WeakTargetAttackBonus, CardIntangible, RoninFeint, RoninFlow, RoninDelay,
+  Magnetism, Calamity, Entropy, ExtraCardReward
 };
 struct CardTriggerSpec {
   CardTiming timing = CardTiming::Immediate;
@@ -271,10 +277,11 @@ struct CardTriggerSpec {
   bool thisTurn = false;
   CardGenerationEntry generated{};
   int growth = 0;
+  bool generatedInky = false;
 };
 
 // 逐段重读存活目标。攻击次数在该动作开始时冻结，避免把多段合并为一次伤害。
-enum class RepeatSource { Fixed, X, Focus, AttacksBefore, TimesHurt, Selected, Growing, EchoKills, Shiv };
+enum class RepeatSource { Fixed, X, Focus, AttacksBefore, TimesHurt, Selected, Growing, EchoKills, Shiv, ConsumeAttack };
 struct RepeatedAttackSpec {
   RepeatSource source = RepeatSource::Fixed;
   int damage = 0;
@@ -312,6 +319,13 @@ struct EnemyOperationSpec {
   bool randomPosition = false;
 };
 
+enum class ColorlessOperation { Discover, RandomColorless, DamageBlock, Jackpot };
+struct ColorlessOperationSpec {
+  ColorlessOperation operation;
+  int amount = 0;
+  bool upgraded = false;
+};
+
 using PrimitiveEffect = std::variant<
     DealDamageSpec, PayHpSpec, GainBlockSpec, DrawCardsSpec,
     ApplyStatusSpec, RequestChoiceSpec, MoveChosenCardsSpec,
@@ -319,7 +333,7 @@ using PrimitiveEffect = std::variant<
     AutomaticCardSelectionSpec, GenerateCardsSpec, CopyCardsSpec,
     TransformSelectedCardsSpec, ModifyCardsSpec, AutoPlaySpec, CardTriggerSpec,
     RepeatedAttackSpec, ClearBlockSpec, TriggerPoisonSpec, ShuffleDiscardSpec, WeakenXSpec,
-    PileOperationSpec, EnemyOperationSpec, GeneratePotionSpec>;
+    PileOperationSpec, EnemyOperationSpec, GeneratePotionSpec, ColorlessOperationSpec>;
 
 /***************************************************************************
   类型名称：PrimitiveEffectSpec
@@ -392,6 +406,8 @@ struct CardForm {
   bool afterDrawGeneration = false;  // 允许可信抽后钩子生成单张该基础形态。
   bool battleStartGeneration = false;  // 允许可信开战钩子生成单张该确切形态。
   bool battleOnly = false;  // 不进入永久牌组，不参与变化。
+  bool deckBound = false;  // 不得消耗、复制、移除或变化。
+  int endTurnVulnerable = 0;  // 留在手中时施加；覆盖紧接着的敌方阶段。
 };
 
 /***************************************************************************

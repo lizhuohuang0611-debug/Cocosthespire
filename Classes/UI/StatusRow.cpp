@@ -51,9 +51,11 @@ Color3B ColorOf(StatusType type)
             return Color3B(83, 138, 186);
         case StatusType::kPetrify:
             return Color3B(130, 125, 147);
+        case StatusType::kCardIntangible:
         case StatusType::kIntangible:
             return Color3B(150, 200, 220);
         case StatusType::kReplay:
+        case StatusType::kHearing:
         case StatusType::kRitual:
             return Color3B(210, 170, 90);
         case StatusType::kRegeneration:
@@ -72,8 +74,11 @@ Color3B ColorOf(StatusType type)
             return Color3B(70, 108, 133);
         case StatusType::kShatter:
             return Color3B(143, 100, 52);
-        case StatusType::kFeigning: case StatusType::kEscaped:
+        case StatusType::kUndying: return Color3B(96, 76, 156);
+        case StatusType::kFeigning: case StatusType::kEscaped: case StatusType::kMinion:
             return Color3B(87, 87, 103);
+        case StatusType::kAttackDexterity: return Color3B(56, 125, 111);
+        case StatusType::kEnemyAbility: return Color3B(110, 80, 132);
         case StatusType::kUnknown:
             break;
     }
@@ -116,6 +121,8 @@ cts::battle::StatusTypeId CoreStatusId(StatusType type)
             return cts::battle::kRandomAimStatus;
         case StatusType::kIntangible:
             return cts::battle::kIntangibleStatus;
+        case StatusType::kCardIntangible:
+            return cts::battle::kCardIntangibleStatus;
         case StatusType::kReplay:
             return cts::battle::kReplayStrikeStatus;
         case StatusType::kRegeneration:
@@ -142,6 +149,15 @@ cts::battle::StatusTypeId CoreStatusId(StatusType type)
             return cts::battle::kFeigningViewStatus;
         case StatusType::kEscaped:
             return cts::battle::kEscapedViewStatus;
+        case StatusType::kMinion:
+            return cts::battle::kMinionViewStatus;
+        case StatusType::kHearing:
+            return cts::battle::kHearingStatus;
+        case StatusType::kUndying:
+            return cts::battle::kUndyingViewStatus;
+        case StatusType::kAttackDexterity:
+            return cts::battle::kAttackDexterityViewStatus;
+        case StatusType::kEnemyAbility:
         case StatusType::kUnknown:
         case StatusType::kThorns:
             break;
@@ -149,14 +165,23 @@ cts::battle::StatusTypeId CoreStatusId(StatusType type)
     return cts::battle::StatusTypeId{0};
 }
 
-std::string StatusDescription(StatusType type)
+std::string StatusTitle(const StatusStack& status)
+{
+    if (status.type == StatusType::kEnemyAbility)
+        return cts::content::StatusName(cts::battle::StatusTypeId{status.ability_id});
+    return ToDisplayName(status.type);
+}
+
+std::string StatusDescription(const StatusStack& status)
 {
     // 荆棘目前由受击反击实现，没有独立的 Core 状态号，单独补说明。
-    if (type == StatusType::kThorns)
+    if (status.type == StatusType::kThorns)
     {
         return "每次受到攻击时，对攻击者造成等同于荆棘层数的伤害。";
     }
-    const std::string text = cts::content::DescribeStatus(CoreStatusId(type));
+    const auto id = status.type == StatusType::kEnemyAbility ? cts::battle::StatusTypeId{status.ability_id}
+                                                            : CoreStatusId(status.type);
+    const std::string text = cts::content::DescribeStatus(id);
     return text.empty() || text == "未知状态" ? "暂无说明" : text;
 }
 
@@ -168,7 +193,7 @@ bool SameStatuses(const std::vector<StatusStack>& a, const std::vector<StatusSta
     }
     for (std::size_t i = 0; i < a.size(); ++i)
     {
-        if (a[i].type != b[i].type || a[i].amount != b[i].amount)
+        if (a[i].type != b[i].type || a[i].amount != b[i].amount || a[i].ability_id != b[i].ability_id)
         {
             return false;
         }
@@ -238,8 +263,11 @@ void StatusRow::Rebuild()
             continue;
         }
 
-        auto* label = theme::MakeLabel(
-            std::string(ToDisplayName(status.type)) + " " + std::to_string(status.amount), 13.0f);
+        std::string text = StatusTitle(status);
+        if (status.type == StatusType::kAttackDexterity) text += "（" + std::to_string(status.amount) + "）";
+        else if (status.type != StatusType::kMinion && status.type != StatusType::kHearing &&
+                 status.type != StatusType::kEnemyAbility) text += " " + std::to_string(status.amount);
+        auto* label = theme::MakeLabel(text, 13.0f);
         const float width = std::max(52.0f, label->getContentSize().width + 14.0f);
         if (max_width_ > 0.0f && cursor_x > 0.0f && cursor_x + width > max_width_)
         {
@@ -324,9 +352,12 @@ void StatusRow::ShowTooltip(int index)
     }
 
     const auto& status = visible_statuses_[static_cast<std::size_t>(index)];
-    const std::string text = std::string(ToDisplayName(status.type)) + "（" +
-                             std::to_string(status.amount) + " 层）\n" +
-                             StatusDescription(status.type);
+    std::string text = StatusTitle(status);
+    if (status.type != StatusType::kEnemyAbility && status.type != StatusType::kMinion &&
+        status.type != StatusType::kHearing)
+        text += "（" + std::to_string(status.amount) + (status.type == StatusType::kAttackDexterity ? "）" : " 层）");
+    text.push_back('\n');
+    text += StatusDescription(status);
 
     tooltip_ = Node::create();
     tooltip_->setLocalZOrder(5000);

@@ -4,6 +4,38 @@ namespace cts::content::cards {
 using battle::kPoisonStatus;
 using battle::kWeakStatus;
 
+namespace {
+using battle::CardResponse;
+using battle::CardTiming;
+
+PrimitiveEffectSpec Trigger(CardTiming timing, CardResponse response, int amount) {
+  return {TargetBinding::Actor, battle::CardTriggerSpec{timing, response, amount}};
+}
+
+CardForm UpMySleeve(std::uint32_t shivs) {
+  return Self(2, {Shivs(shivs), PrimitiveEffectSpec{TargetBinding::Actor,
+      battle::ModifyCardsSpec{battle::CardSet::Resolving, battle::CardChange::CostReduce,
+                              battle::ChangeDuration::Battle, 1}}});
+}
+
+CardForm BladeOfInk(std::uint32_t count) {
+  auto shivs = Shivs(count);
+  std::get<battle::GenerateCardsSpec>(shivs.effect).inky = true;
+  return Self(1, {std::move(shivs)});
+}
+
+CardForm Sneaky(int block) {
+  auto form = Self(2, {Trigger(CardTiming::AllyAttackSegment, CardResponse::Block, block)});
+  form.sly = true;
+  return form;
+}
+
+CardForm WraithForm(int stacks) {
+  return Self(3, {Trigger(CardTiming::Immediate, CardResponse::CardIntangible, stacks),
+                  Trigger(CardTiming::TurnStart, CardResponse::Dexterity, -1)});
+}
+}  // namespace
+
 void Silent(Pool cards) {
   cards.Add(1, "打击", Attack, Basic, Enemy(1, {Hit(6)}), Enemy(1, {Hit(9)}));
   cards.Add(2, "防御", Skill, Basic, Self(1, {Block(5)}), Self(1, {Block(8)}));
@@ -113,14 +145,15 @@ void Silent(Pool cards) {
   cards.Pending(225, "本能反应", Skill, Uncommon, 3, 3);
   cards.Pending(226, "侧步", Skill, Uncommon, 0, 0);
   cards.Pending(227, "战术大师", Skill, Uncommon, 3, 3);
-  cards.Pending(228, "袖里乾坤", Skill, Uncommon, 2, 2);
+  cards.Add(228, "袖里乾坤", Skill, Uncommon, UpMySleeve(3), UpMySleeve(4));
   cards.Pending(229, "触媒", Power, Uncommon, 1, 1);
   cards.Pending(230, "精准", Power, Uncommon, 1, 1);
   cards.Pending(231, "灵动步法", Power, Uncommon, 1, 1);
   cards.Pending(232, "无尽刀刃", Power, Uncommon, 1, 1);
   cards.Pending(233, "毒雾", Power, Uncommon, 1, 1);
   cards.Pending(234, "幻影之刃", Power, Uncommon, 1, 1);
-  cards.Pending(235, "速行者", Power, Uncommon, 2, 2);
+  const auto speedster = Self(2, {Trigger(CardTiming::PlayerDrew, CardResponse::DamageAll, 2)});
+  cards.Add(235, "速行者", Power, Uncommon, speedster, Innate(speedster));
 
   cards.Add(301, "刺杀", Attack, Rare,
             Innate(Exhaust(Enemy(0, {Hit(10), Give(battle::kVulnerableStatus, 1)}))),
@@ -134,10 +167,13 @@ void Silent(Pool cards) {
   cards.Add(303, "谋杀", Attack, Rare,
             Enemy(3, {Dynamic(Rule::BattleDrawDamage)}),
             Enemy(2, {Dynamic(Rule::BattleDrawDamage)}));
-  cards.Pending(304, "狩猎", Attack, Rare, 1, 1);
+  const PrimitiveEffectSpec huntReward{TargetBinding::Actor,
+      battle::CardTriggerSpec{battle::CardTiming::Killed, battle::CardResponse::ExtraCardReward, 1}};
+  cards.Add(304, "狩猎", Attack, Rare,
+            Exhaust(Enemy(1, {huntReward, Hit(10)})), Exhaust(Enemy(1, {huntReward, Hit(15)})));
   cards.Add(305, "肾上腺素", Skill, Rare,
             Exhaust(Self(0, {Energy(1), Draw(2)})), Exhaust(Self(0, {Energy(2), Draw(2)})));
-  cards.Pending(306, "墨之刃", Skill, Rare, 1, 1);
+  cards.Add(306, "墨之刃", Skill, Rare, BladeOfInk(2), BladeOfInk(3));
   cards.Pending(307, "子弹时间", Skill, Rare, 3, 2);
   cards.Pending(308, "爆发", Skill, Rare, 1, 1);
   cards.Pending(309, "腐蚀波", Skill, Rare, 1, 1);
@@ -157,7 +193,8 @@ void Silent(Pool cards) {
   cards.Pending(321, "谋划专家", Power, Rare, 2, 1);
   cards.Pending(322, "群蛇形态", Power, Rare, 3, 3);
   cards.Pending(323, "必备工具", Power, Rare, 1, 0);
-  cards.Pending(324, "跟踪", Power, Rare, 2, 1);
+  const auto tracking = Trigger(CardTiming::Immediate, CardResponse::WeakTargetAttackBonus, 50);
+  cards.Add(324, "跟踪", Power, Rare, Self(2, {tracking}), Self(1, {tracking}));
   cards.Pending(325, "计划妥当", Power, Rare, 2, 1);
 
   const auto symphony = Shivs(2, false, TargetBinding::AllLivingPlayers);
@@ -170,11 +207,11 @@ void Silent(Pool cards) {
   };
   cards.Multiplayer(403, "消影", Skill, Uncommon, fade(6), fade(9));
   cards.Pending(404, "夹击", Skill, Rare, 2, 1, true);
-  cards.Pending(405, "鬼祟", Power, Rare, 2, 2, true);
+  cards.Multiplayer(405, "鬼祟", Power, Rare, Sneaky(1), Sneaky(2));
   cards.Add(501, "压制", Attack, Ancient,
             Innate(Enemy(0, {Hit(11), Give(kWeakStatus, 3)})),
             Innate(Enemy(0, {Hit(17), Give(kWeakStatus, 5)})));
-  cards.Pending(502, "幽魂形态", Power, Ancient, 3, 3);
+  cards.Add(502, "幽魂形态", Power, Ancient, WraithForm(2), WraithForm(3));
 }
 
 }  // namespace cts::content::cards

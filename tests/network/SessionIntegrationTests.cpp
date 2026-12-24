@@ -2129,6 +2129,39 @@ void TestScriptedHostGapFill()
     Check(!client.HasPendingUpdates(), "syncwire: stale frame produces no update");
 }
 
+void TestScriptedBattleMapLifetime()
+{
+    ScriptServer server;
+    TestClient client(server.Port());
+    client.Start();
+    auto poll = [&]() { server.Poll(); client.Poll(); };
+    Check(PumpUntil(poll, [&]() { return server.Count<JoinRoomRequest>() == 1; }), "battlemap: client connected");
+
+    const BattleMapView map{1, 0, {{1, 1, RoomType::Monster, true, {}}}};
+    Check(!client.CurrentBattleMap(), "battlemap: none before battle start");
+    server.Send(Message{StartBattleMessage{MakeSetup(kBattle), map}});
+    Check(PumpUntil(poll, [&]() { return client.CurrentBattleMap().has_value(); }) &&
+          client.CurrentSetup()->battle == kBattle && client.CurrentBattleMap()->stage == 1,
+          "battlemap: stored with its battle setup");
+
+    // A new start never inherits the previous battle's optional map.
+    server.Send(Message{StartBattleMessage{MakeSetup(kRestoredBattle)}});
+    Check(PumpUntil(poll, [&]() { return client.ActiveBattle() == kRestoredBattle; }) && !client.CurrentBattleMap(),
+          "battlemap: start without map clears previous map");
+
+    server.Send(Message{StartBattleMessage{MakeSetup(kBattle), map}});
+    Check(PumpUntil(poll, [&]() { return client.CurrentBattleMap().has_value(); }), "battlemap: stored again");
+    server.Send(Message{BattleStoppedMessage{kBattle, BattleStopReason::RoomAborted}});
+    Check(PumpUntil(poll, [&]() { return !client.ActiveBattle(); }) && !client.CurrentSetup() &&
+          !client.CurrentBattleMap(), "battlemap: stop clears setup and map");
+
+    server.Send(Message{StartBattleMessage{MakeSetup(kRestoredBattle), map}});
+    Check(PumpUntil(poll, [&]() { return client.CurrentBattleMap().has_value(); }), "battlemap: stored after restart");
+    server.connection->Close();
+    Check(PumpUntil([&]() { client.Poll(); }, [&]() { return !client.Connected(); }) && !client.CurrentBattleMap(),
+          "battlemap: closed connection clears map");
+}
+
 } // namespace
 
 bool RunSessionIntegrationTests()
@@ -2146,6 +2179,7 @@ bool RunSessionIntegrationTests()
     TestDisconnectDuringChoiceAndRestore();
     TestStartFailureKeepsLobby();
     TestScriptedHostGapFill();
+    TestScriptedBattleMapLifetime();
     return FinishSuite("SessionIntegration");
 }
 

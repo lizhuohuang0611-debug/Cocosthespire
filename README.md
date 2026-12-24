@@ -29,7 +29,15 @@ cmake --build build/win32-vs2026 `
     --config Debug `
     --parallel 8
 
-.\build\win32-vs2026\bin\CocosTheSpire\Debug\CocosTheSpire.exe
+.\build\win32-vs2026\bin\CocosTheSpire\Debug\CocosTheSpire-v0.1.4.exe
+```
+
+Win32 可执行文件名的版本后缀与主菜单页脚均由根目录 `CMakeLists.txt` 的项目版本生成；构建目标仍为 `CocosTheSpire`。
+
+发新版时只改 `project(CocosTheSpire VERSION x.y.z ...)`，再打带同一版本号的发布包（生成在构建目录下，同名包已存在时不覆盖）：
+
+```powershell
+cmake --build build/win32-vs2026 --config Release --target CocosTheSpireRelease
 ```
 
 本机已有 Cocos2d-x 源码时，可以覆盖引擎路径：
@@ -39,6 +47,20 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A Win32 `
       -DCOCOS2DX_ROOT_PATH="D:/Programming Paradigms/cocos2d-x-4.0"
 ```
 
+## 单机存档
+
+官方 Win32 可执行文件（包括旧版 `CocosTheSpire.exe` 和 `CocosTheSpire-v<主版本>.<次版本>.<修订号>.exe`）共用 `%LOCALAPPDATA%\CocosTheSpire\cts_save.dat`。更换版本不需要迁移存档；开发者使用其他可执行文件名时仍使用各自独立的存档目录，不会被合并。
+
+运行本机冒烟测试时，请设置一个全新的绝对目录，避免读写玩家存档：
+
+```powershell
+$env:CTS_SAVE_DIR = Join-Path $env:TEMP ("CocosTheSpire-smoke-" + [guid]::NewGuid())
+Start-Process .\build\win32-vs2026\bin\CocosTheSpire\Debug\CocosTheSpire-v0.1.4.exe -Wait
+Remove-Item Env:CTS_SAVE_DIR
+```
+
+测试存档位于该目录的 `cts_save.dat`；如需测试读档，可先把测试存档复制到该目录。相对路径不会回退到玩家存档。
+
 ## 操作
 
 - 鼠标：选择角色、地图节点、卡牌、目标、按钮和遗物。
@@ -46,15 +68,16 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A Win32 `
 - `Tab`：打开/关闭战斗日志。
 - `Esc`：暂停。
 - `F11`：切换全屏。
+- 主菜单右上角「新手教程」：自动演示走地图、出牌、格挡与结束回合、领取奖励。可翻页或重播，按 `Esc` 返回，不影响存档。
 
 ## 联机大厅与整局双人冒险当前范围
 
 主菜单“联机合作”已接入联机大厅场景（`Classes/Scenes/OnlineScene.cpp`），底层由 `Classes/Network/OnlineLobby.*` 与 `Classes/Network/OnlineAdventure.*` 驱动：
 
 - 已完成：房主创建/解散房间、局域网 UDP 房间发现与列表刷新、点击加入、双方准备/取消准备、加入拒绝与断线中文提示、键盘输入 `地址/端口/房间号` 手动直连；房主侧以 `AdventureRun` 为唯一权威记录。
-- 已完成（本次新增）：双方准备后房主点击“开始冒险”进入联机地图（`Classes/Scenes/OnlineMapScene.cpp`）。双方在地图上投票选择同一层路线：投同一节点即进入该节点；若选择不同，由房主随机二选一并同步给双方。整局流程支持普通/精英/首领/最终巨龙战斗、战后双方各选一次奖励牌、精英/宝箱/首领遗物、火堆（休息/升级/删除）、事件与事件选牌、商店（买牌/药水/遗物/删牌/离开）、阶段推进与最终胜负结算；战斗结束后返回联机地图继续下一层，通关或失败后返回主菜单。
+- 已完成（本次新增）：双方准备后房主点击“开始冒险”进入联机地图（`Classes/Scenes/OnlineMapScene.cpp`）。双方在地图上投票选择同一层路线：投同一节点即进入该节点；若选择不同，由房主随机二选一并同步给双方。整局流程支持普通/精英/首领/最终巨龙战斗、战后双方各自领取或跳过奖励牌（含狩猎额外奖励组）、精英/宝箱/首领遗物、火堆（休息/升级/删除）、事件与事件选牌、商店（买牌/药水/遗物/删牌/离开）、阶段推进与最终胜负结算；战斗结束后返回联机地图继续下一层，通关或失败后返回主菜单。
 - 已完成（本次新增）：双人普通怪物 HP 使用文档约定倍率 `(hp * 9 + 4) / 5`（`duo.maxHp`）；单体/交替类意图按敌人站位与回合奇偶交替选择一名玩家，不再用单人全体意图的数值同时命中两人；群体意图仍按双人规则作用于两名存活玩家；Boss 与巨龙沿用各自阶段规则。战斗界面队友信息条展示生命、格挡、状态与是否已结束回合，双方均可在联机战斗中使用本地手牌和待选效果。
-- 已完成（本次新增）：协议 v8 合并药水槽位、卡面感染同步与联机冒险整局消息：在原有战斗同步、卡牌感染与药水槽位字段之外增加 `AdventureAction` / `AdventureState` 原始字节负载消息；房主在 `OnlineLobby` 中排空访客动作、推进权威状态机并广播只读视图，访客只提交动作并渲染房主视图。
+- 已完成（本次新增）：协议 v13 统一整局联机冒险、战斗地图和双人遗物置换：在原有战斗同步、卡牌感染与药水槽位字段之外增加 `AdventureAction` / `AdventureState` 原始字节负载消息；房主在 `OnlineLobby` 中排空访客动作、推进权威状态机并广播只读视图，访客只提交动作并渲染房主视图。
 - 尚未实现：双方固定使用铁甲角色；联机战斗/地图中途断线重连的界面提示与恢复流程尚未完全接入场景；商店购买药水在药水栏已满时尚未提供替换目标选择界面；联机界面的动画与布局尚未经人工截图逐项核对。
 - 自动化验证：Win32 / VS 2026 / Debug 下完整编译通过，60 个 CTest 全部通过。`cts_online_lobby_tests` 使用本机回环真实 TCP/UDP 驱动两套 `OnlineLobby`，覆盖发现/直连/准备、同路线投票、路线冲突随机但两端一致、真实双人战斗自动打到胜利、奖励选牌返回地图、双人怪物 HP 倍率与单体意图交替；另驱动真实 `AdventureRun` 与战斗核心完成四阶段整局流程（地图、事件、商店、火堆、宝箱、遗物、Boss 遗物、阶段推进、巨龙胜利）。真实游戏窗口为 GLFW/OpenGL 自绘界面，无可访问性树，双窗口像素点击实机自动化未纳入 CTest，仍需人工双窗口或两机局域网验收。
 - 详细记录见 [联机大厅接入与房主冒险权威记录](docs/development/network-online-lobby-log.md)。

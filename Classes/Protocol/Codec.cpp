@@ -163,17 +163,28 @@ void Write(BinaryWriter& writer, const CardView& value)
     writer.Bool(value.upgraded);
     writer.I32(value.energyCost);
     writer.I32(value.infection);
+    writer.Bool(value.inky);
+    writer.U8(value.addedKeywords);
+    writer.U8(value.replay);
 }
 
 CardView ReadCardView(BinaryReader& reader)
 {
+    constexpr std::uint8_t kAddedKeywordMask = 0x0F;
+    constexpr std::uint8_t kMaxReplay = 32;
     CardView value;
     value.id = ReadId<CardInstanceId>(reader);
     value.definition = ReadId<CardDefinitionId>(reader);
     value.upgraded = reader.Bool();
     value.energyCost = reader.I32();
     value.infection = reader.I32();
-    if (value.infection < 0) reader.Fail();
+    value.inky = reader.Bool();
+    value.addedKeywords = reader.U8();
+    value.replay = reader.U8();
+    if (value.infection < 0 || (value.addedKeywords & ~kAddedKeywordMask) != 0 || value.replay > kMaxReplay)
+    {
+        reader.Fail();
+    }
     return value;
 }
 
@@ -187,7 +198,7 @@ void Write(BinaryWriter& writer, const TargetRule& value)
 TargetRule ReadTargetRule(BinaryReader& reader)
 {
     TargetRule value;
-    value.domain = ReadEnum(reader, TargetDomain::OtherLivingPlayers);
+    value.domain = ReadEnum(reader, TargetDomain::GeneratedCards);
     value.minCount = reader.U8();
     value.maxCount = reader.U8();
     return value;
@@ -787,6 +798,46 @@ EnemyPhaseChangedEvent ReadEnemyPhaseChangedEvent(BinaryReader& reader)
     if (value.phase != 2 || value.hp <= 0 || value.hp != value.maxHp) reader.Fail();
     return value;
 }
+void Write(BinaryWriter& writer, const DeckEntry& value);
+DeckEntry ReadDeckEntry(BinaryReader& reader);
+
+bool IsValidCardChangedEvent(const CardChangedEvent& value)
+{
+    if (value.zone != CardZone::Hand && value.zone != CardZone::Discard &&
+        value.zone != CardZone::Exhaust)
+    {
+        return false;
+    }
+    if (value.kind == CardChangeKind::Acquired)
+    {
+        return !value.previous;
+    }
+    return value.kind == CardChangeKind::Transformed && value.previous &&
+        (value.previous->definition != value.card.definition ||
+         value.previous->upgraded != value.card.upgraded);
+}
+
+void Write(BinaryWriter& writer, const CardChangedEvent& value)
+{
+    WriteId(writer, value.player);
+    WriteEnum(writer, value.kind);
+    Write(writer, value.card);
+    WriteEnum(writer, value.zone);
+    WriteOptional(writer, value.previous, [&](const DeckEntry& entry) { Write(writer, entry); });
+}
+
+CardChangedEvent ReadCardChangedEvent(BinaryReader& reader)
+{
+    CardChangedEvent value;
+    value.player = ReadId<PlayerId>(reader);
+    value.kind = ReadEnum(reader, CardChangeKind::Transformed);
+    value.card = ReadCardView(reader);
+    value.zone = ReadEnum(reader, CardZone::Exhaust);
+    value.previous = ReadOptional<DeckEntry>(reader, [&]() { return ReadDeckEntry(reader); });
+    if (!IsValidCardChangedEvent(value)) reader.Fail();
+    return value;
+}
+
 void Write(BinaryWriter& writer, const BattleEvent& value)
 {
     WriteId(writer, value.battle);
@@ -863,6 +914,10 @@ void Write(BinaryWriter& writer, const BattleEvent& value)
         {
             writer.U8(17);
         }
+        else if constexpr (std::is_same_v<T, CardChangedEvent>)
+        {
+            writer.U8(18);
+        }
         Write(writer, event);
     }, value.data);
 }
@@ -926,6 +981,9 @@ BattleEvent ReadBattleEvent(BinaryReader& reader)
         break;
     case 17:
         value.data = ReadEnemyPhaseChangedEvent(reader);
+        break;
+    case 18:
+        value.data = ReadCardChangedEvent(reader);
         break;
     default:
         reader.Fail();
@@ -1050,6 +1108,65 @@ BattleSetup ReadBattleSetup(BinaryReader& reader)
     return value;
 }
 
+void Write(BinaryWriter& writer, const BattleMapView& map)
+{
+    writer.U8(map.stage);
+    writer.U16(map.current);
+    writer.U16(static_cast<std::uint16_t>(map.nodes.size()));
+    for (const BattleMapNode& node : map.nodes)
+    {
+        writer.U8(node.floor);
+        writer.U8(node.column);
+        WriteEnum(writer, node.type);
+        writer.Bool(node.visited);
+        writer.U16(static_cast<std::uint16_t>(node.next.size()));
+        for (const std::uint16_t target : node.next)
+        {
+            writer.U16(target);
+        }
+    }
+}
+
+BattleMapView ReadBattleMapView(BinaryReader& reader)
+{
+    BattleMapView map;
+    map.stage = reader.U8();
+    map.current = reader.U16();
+    const std::uint16_t count = reader.U16();
+    constexpr std::size_t kMinNodeBytes = 6;
+    if (!reader.Ok() || count > kMaxBattleMapNodes || map.current >= count ||
+        count > reader.Remaining() / kMinNodeBytes)
+    {
+        reader.Fail();
+        return {};
+    }
+    map.nodes.reserve(count);
+    for (std::uint16_t i = 0; i < count; ++i)
+    {
+        BattleMapNode& node = map.nodes.emplace_back();
+        node.floor = reader.U8();
+        node.column = reader.U8();
+        node.type = ReadEnum(reader, RoomType::Dragon);
+        node.visited = reader.Bool();
+        const std::uint16_t nextCount = reader.U16();
+        if (!reader.Ok() || nextCount >= count || nextCount > reader.Remaining() / sizeof(std::uint16_t))
+        {
+            reader.Fail();
+            return {};
+        }
+        node.next.reserve(nextCount);
+        for (std::uint16_t j = 0; j < nextCount; ++j)
+        {
+            node.next.push_back(reader.U16());
+        }
+    }
+    if (!IsValidBattleMap(map))
+    {
+        reader.Fail();
+    }
+    return map;
+}
+
 void Write(BinaryWriter& writer, const RoomPlayer& value)
 {
     WriteId(writer, value.player);
@@ -1120,6 +1237,7 @@ void WritePayload(BinaryWriter& writer, const Message& message)
         else if constexpr (std::is_same_v<T, StartBattleMessage>)
         {
             Write(writer, value.setup);
+            WriteOptional(writer, value.map, [&](const BattleMapView& map) { Write(writer, map); });
         }
         else if constexpr (std::is_same_v<T, CommandEnvelopeMessage>)
         {
@@ -1216,6 +1334,7 @@ void ReadReadyRequest(BinaryReader& reader, ReadyRequest& value)
 void ReadStartBattleMessage(BinaryReader& reader, StartBattleMessage& value)
 {
     value.setup = ReadBattleSetup(reader);
+    value.map = ReadOptional<BattleMapView>(reader, [&]() { return ReadBattleMapView(reader); });
 }
 
 void ReadCommandEnvelopeMessage(BinaryReader& reader, CommandEnvelopeMessage& value)
@@ -1280,14 +1399,55 @@ void ReadAdventureStateMessage(BinaryReader& reader, AdventureStateMessage& valu
 
 } // namespace
 
+bool IsValidBattleMap(const BattleMapView& map)
+{
+    const std::size_t count = map.nodes.size();
+    if (map.stage == 0 || count > kMaxBattleMapNodes || map.current >= count ||
+        !map.nodes[map.current].visited)
+    {
+        return false;
+    }
+    for (const BattleMapNode& node : map.nodes)
+    {
+        if (node.floor == 0 || node.column == 0 || node.type > RoomType::Dragon ||
+            node.next.size() >= count)
+        {
+            return false;
+        }
+        bool seen[kMaxBattleMapNodes]{};
+        for (const std::uint16_t target : node.next)
+        {
+            if (target >= count || seen[target] || map.nodes[target].floor != node.floor + 1)
+            {
+                return false;
+            }
+            seen[target] = true;
+        }
+    }
+    return true;
+}
+
 std::vector<std::uint8_t> EncodePayload(const Message& message, std::uint16_t* typeOut)
 {
+    if (const auto* start = std::get_if<StartBattleMessage>(&message);
+        start && start->map && !IsValidBattleMap(*start->map))
+    {
+        return {};
+    }
     if (const auto* envelope = std::get_if<CommandEnvelopeMessage>(&message))
     {
         const auto* potion = std::get_if<UsePotionCommand>(&envelope->envelope.command);
         if (potion && !potion->slot.has_value())
         {
             return {};
+        }
+    }
+    if (const auto* frame = std::get_if<BattleFrameMessage>(&message))
+    {
+        for (const auto& event : frame->frame.events)
+        {
+            const auto* changed = std::get_if<CardChangedEvent>(&event.data);
+            if (changed && !IsValidCardChangedEvent(*changed)) return {};
         }
     }
     BinaryWriter writer;

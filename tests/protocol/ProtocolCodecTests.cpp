@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -242,7 +243,64 @@ bool RunProtocolCodecTests()
                          "Codec: JoinRoomResponse round-trip");
     passed &= RoundTrips(Message{RoomStateUpdate{room}}, "Codec: RoomStateUpdate round-trip");
     passed &= RoundTrips(Message{ReadyRequest{true}}, "Codec: ReadyRequest round-trip");
-    passed &= RoundTrips(Message{StartBattleMessage{setup}}, "Codec: StartBattleMessage round-trip");
+    passed &= RoundTrips(Message{StartBattleMessage{setup}}, "Codec: StartBattleMessage without map round-trip");
+    {
+        const BattleMapView map{2, 1, {
+            {1, 2, RoomType::Monster, true, {1, 2}},
+            {2, 1, RoomType::Event, true, {}},
+            {2, 3, RoomType::Elite, false, {}}}};
+        passed &= RoundTrips(Message{StartBattleMessage{setup, map}}, "Codec: v10 branching battle map round-trip");
+        const auto withoutMap = EncodePayload(StartBattleMessage{setup}, nullptr);
+        const auto withMap = EncodePayload(StartBattleMessage{setup, map}, nullptr);
+        const std::size_t mapOffset = withoutMap.size() - 1;
+        const std::vector<std::uint8_t> expectedMapBytes{
+            1, 2, 1, 0, 3, 0,          // present, stage, current, node count
+            1, 2, 0, 1, 2, 0, 1, 0, 2, 0,  // floor, column, type, visited, next count, edges
+            2, 1, 1, 1, 0, 0,
+            2, 3, 4, 0, 0, 0};
+        passed &= Check(withoutMap.back() == 0 && withMap.size() == mapOffset + expectedMapBytes.size() &&
+                            std::equal(withoutMap.begin(), withoutMap.end() - 1, withMap.begin()) &&
+                            std::equal(expectedMapBytes.begin(), expectedMapBytes.end(), withMap.begin() + mapOffset),
+                        "Codec: battle map suffix contains display fields only; setup bytes unchanged");
+
+        auto rejects = [](const std::vector<std::uint8_t>& bytes) {
+            Message decoded = PingMessage{45};
+            return DecodeMessage(static_cast<std::uint16_t>(MessageType::StartBattle), bytes.data(), bytes.size(),
+                                 decoded) == DecodeStatus::InvalidPayload && std::holds_alternative<PingMessage>(decoded);
+        };
+        auto corrupt = [&](std::size_t offset, std::uint8_t byte) {
+            auto bad = withMap;
+            bad[mapOffset + offset] = byte;
+            return rejects(bad);
+        };
+        passed &= Check(corrupt(0, 2), "Codec: map presence must be boolean");
+        passed &= Check(corrupt(2, 3), "Codec: map current must refer to an existing node");
+        passed &= Check(corrupt(4, 65) && corrupt(4, 0), "Codec: present map must contain one to 64 nodes");
+        passed &= Check(corrupt(8, 8), "Codec: unknown map room type rejected");
+        passed &= Check(corrupt(9, 2) && corrupt(19, 0), "Codec: visit marker must be boolean and current visited");
+        passed &= Check(corrupt(10, 65), "Codec: excessive edge count rejected before allocation");
+        passed &= Check(corrupt(12, 3) && corrupt(12, 0) && corrupt(14, 1),
+                        "Codec: out-of-range, self, and duplicate edges rejected");
+        auto truncated = withMap;
+        truncated.pop_back();
+        auto v9Payload = withoutMap;
+        v9Payload.pop_back();
+        passed &= Check(rejects(truncated) && rejects(v9Payload), "Codec: truncated map and missing presence flag rejected");
+
+        BattleMapView largest{1, 0, {}};
+        largest.nodes.resize(kMaxBattleMapNodes, {2, 1, RoomType::Dragon, false, {}});
+        largest.nodes[0] = {1, 1, RoomType::Campfire, true, {63}};
+        passed &= RoundTrips(Message{StartBattleMessage{setup, largest}}, "Codec: 64 nodes and last edge index round-trip");
+        largest.nodes.push_back({3, 1, RoomType::Boss, false, {}});
+        passed &= Check(EncodeMessage(StartBattleMessage{setup, largest}).empty(),
+                        "Codec: encoder rejects more than 64 nodes");
+        auto bad = map;
+        bad.nodes[0].next = {63};
+        passed &= Check(EncodeMessage(StartBattleMessage{setup, bad}).empty(), "Codec: encoder rejects invalid edge");
+        bad.current = 3;
+        bad.nodes[0].next = {1};
+        passed &= Check(EncodeMessage(StartBattleMessage{setup, bad}).empty(), "Codec: encoder rejects invalid current");
+    }
 
     passed &= RoundTrips(Message{CommandEnvelopeMessage{MakeEnvelope(
                              PlayCardCommand{CardInstanceId{1000}, {EntityId{900}, EntityId{901}}},
@@ -428,19 +486,71 @@ bool RunProtocolCodecTests()
                         "FrameDecoder: bad magic is rejected and sticky");
     }
 
+    // v12 tag 18: both forms round-trip and invalid visibility/payload shapes are rejected.
+    {
+        BattleFrameMessage frame;
+        const CardView card{CardInstanceId{81}, CardDefinitionId{4}, true, 3, 2, true, 0x0B, 3};
+        frame.frame.events.push_back({BattleId{7}, 1, 1, CardChangedEvent{
+            kGuestPlayer, CardChangeKind::Acquired, card, CardZone::Discard, std::nullopt}});
+        passed &= RoundTrips(Message{frame}, "v12 acquired card");
+        auto& changed = std::get<CardChangedEvent>(frame.frame.events.back().data);
+        changed.kind = CardChangeKind::Transformed;
+        changed.zone = CardZone::Exhaust;
+        changed.previous = DeckEntry{CardDefinitionId{4}, false};
+        passed &= RoundTrips(Message{frame}, "v12 same-definition form change");
+
+        constexpr auto type = static_cast<std::uint16_t>(MessageType::BattleFrame);
+        const auto payload = EncodePayload(Message{frame}, nullptr);
+        // The event is last: from the end, tag(1), owner(8), kind(1),
+        // CardView(24), zone(1), previous marker(1), previous form(5).
+        constexpr std::size_t tagFromEnd = 41, kindFromEnd = 32, zoneFromEnd = 7;
+        Message decoded;
+        const auto decodedOk = DecodeMessage(type, payload.data(), payload.size(), decoded) == DecodeStatus::Ok;
+        passed &= Check(decodedOk && payload.size() >= tagFromEnd && payload[payload.size() - tagFromEnd] == 18,
+                        "CardChanged uses tag 18");
+        if (decodedOk && payload.size() >= tagFromEnd)
+        {
+            const auto& event = std::get<CardChangedEvent>(std::get<BattleFrameMessage>(decoded).frame.events.front().data);
+            passed &= Check(event.player == kGuestPlayer && event.kind == CardChangeKind::Transformed &&
+                event.zone == CardZone::Exhaust && event.previous && event.previous->definition == card.definition &&
+                !event.previous->upgraded && event.card.id == card.id && event.card.definition == card.definition &&
+                event.card.upgraded && event.card.energyCost == 3 && event.card.infection == 2 && event.card.inky &&
+                event.card.addedKeywords == 0x0B && event.card.replay == 3,
+                "CardChanged preserves all value fields");
+            const auto rejects = [&](std::size_t fromEnd, std::uint8_t value, std::size_t trim = 0) {
+                auto bad = payload;
+                bad[bad.size() - fromEnd] = value;
+                bad.resize(bad.size() - trim);
+                return DecodeMessage(type, bad.data(), bad.size(), decoded) == DecodeStatus::InvalidPayload;
+            };
+            passed &= Check(rejects(zoneFromEnd, static_cast<std::uint8_t>(CardZone::Draw)) &&
+                rejects(zoneFromEnd, static_cast<std::uint8_t>(CardZone::Resolving)) &&
+                rejects(kindFromEnd, 99) && rejects(kindFromEnd, static_cast<std::uint8_t>(CardChangeKind::Acquired)) &&
+                rejects(6, 0, 5) && rejects(1, 1) && rejects(1, 2),
+                "CardChanged decoder rejects hidden zones, unknown kinds, and inconsistent previous forms");
+        }
+        changed.zone = CardZone::Draw;
+        passed &= Check(EncodeMessage(Message{frame}).empty(), "CardChanged encoder cannot serialize a hidden draw card");
+        changed.zone = CardZone::Hand;
+        changed.previous.reset();
+        passed &= Check(EncodeMessage(Message{frame}).empty(), "CardChanged encoder requires previous for transform");
+    }
+
     // 边界：不支持的协议版本。
+    static_assert(kProtocolVersion == 13);
+    for (const std::uint8_t oldVersion : {9, 10, 11, 12})
     {
         std::vector<std::uint8_t> bytes = EncodeMessage(Message{PingMessage{1}});
-        bytes[4] = 6;  // v6 没有药水库存和槽位，必须在帧头拒绝。
+        bytes[4] = oldVersion;
         bytes[5] = 0;
         FrameDecoder decoder;
-        decoder.Append(bytes.data(), bytes.size());
+        decoder.Append(bytes.data(), kFrameHeaderBytes);
         FrameHeader header;
         std::vector<std::uint8_t> payload;
         const FrameStatus status = decoder.Next(&header, &payload);
         passed &= Check(status == FrameStatus::UnsupportedVersion && payload.empty() &&
                         decoder.Next(&header, &payload) == FrameStatus::UnsupportedVersion,
-                        "FrameDecoder: v6 frame rejected before its payload and stays rejected");
+                        "FrameDecoder: old frame rejected before its payload and stays rejected");
     }
 
     // 边界：未知消息类型。
@@ -686,11 +796,12 @@ bool RunProtocolCodecTests()
         }
     }
 
-    // v8: hand/choice/event cards use the same layout; snapshot recovery must
-    // carry infection without reconstructing it from previous events.
+    // v9: every CardView route carries the instance modifiers alongside infection and Ink.
     {
         const CardView a{CardInstanceId{1000}, CardDefinitionId{1}, false, 1, 2};
-        const CardView b{CardInstanceId{1001}, CardDefinitionId{1}, true, 0, 4};
+        const CardView b{CardInstanceId{1001}, CardDefinitionId{1}, true, 0, 4, true, 0x0F, 32};
+        const CardView drawn{CardInstanceId{1002}, CardDefinitionId{2}, false, 2, 0, false, 0x02, 1};
+        const CardView moved{CardInstanceId{1003}, CardDefinitionId{3}, true, 1, 3, true, 0x04, 7};
         BattleSnapshot snap = MakeSnapshot();
         snap.players[0].hand = {a, b};
         ChoiceView choice;
@@ -702,9 +813,18 @@ bool RunProtocolCodecTests()
         const auto checkCard = [](const CardView& card, const CardView& expected) {
             return card.id == expected.id && card.definition == expected.definition &&
                    card.upgraded == expected.upgraded && card.energyCost == expected.energyCost &&
-                   card.infection == expected.infection;
+                   card.infection == expected.infection && card.inky == expected.inky &&
+                   card.addedKeywords == expected.addedKeywords && card.replay == expected.replay;
         };
-        auto verify = [&](const Message& input, Message& output) {
+        const auto checkSnapshot = [&](const BattleSnapshot& recovered) {
+            return recovered.players.size() == snap.players.size() &&
+                   recovered.players[0].hand.size() == 2 &&
+                   checkCard(recovered.players[0].hand[0], a) &&
+                   checkCard(recovered.players[0].hand[1], b) && recovered.pendingChoice &&
+                   recovered.pendingChoice->cardOptions.size() == 1 &&
+                   checkCard(recovered.pendingChoice->cardOptions[0], b);
+        };
+        const auto verify = [](const Message& input, Message& output) {
             const auto bytes = EncodeMessage(input);
             FrameDecoder decoder;
             decoder.Append(bytes.data(), bytes.size());
@@ -715,36 +835,64 @@ bool RunProtocolCodecTests()
                    EncodeMessage(output) == bytes;
         };
         Message output;
-        bool ok = verify(Message{SnapshotResponseMessage{snap}}, output);
-        if (ok)
-        {
-            const auto& recovered = std::get<SnapshotResponseMessage>(output).snapshot;
-            ok = recovered.players.size() == snap.players.size() &&
-                 recovered.players[0].hand.size() == 2 &&
-                 checkCard(recovered.players[0].hand[0], a) &&
-                 checkCard(recovered.players[0].hand[1], b) && recovered.pendingChoice &&
-                 recovered.pendingChoice->cardOptions.size() == 1 &&
-                 checkCard(recovered.pendingChoice->cardOptions[0], b);
-        }
-        passed &= Check(ok, "Codec: v8 snapshot recovers exact infected hand and choice cards");
+        passed &= Check(verify(Message{SnapshotResponseMessage{snap}}, output) &&
+                        checkSnapshot(std::get<SnapshotResponseMessage>(output).snapshot),
+                        "Codec: v9 snapshot recovery preserves hand and choice cards");
 
-        BattleFrame frame{snap, {{snap.stamp.battle, snap.stamp.version, snap.lastEvent,
-                                  ChoiceRequestedEvent{choice}}}};
-        ok = verify(Message{BattleFrameMessage{frame}}, output);
+        const auto battle = snap.stamp.battle;
+        const auto version = snap.stamp.version;
+        const BattleFrame frame{snap, {
+            {battle, version, 39, CardPlayedEvent{kHostPlayer, b}},
+            {battle, version, 40, CardDrawnEvent{kHostPlayer, drawn}},
+            {battle, version, 41, CardMovedEvent{kHostPlayer, moved, CardZone::Hand, CardZone::Discard}},
+            {battle, version, 42, ChoiceRequestedEvent{choice}}}};
+        bool ok = verify(Message{BattleFrameMessage{frame}}, output);
         if (ok)
         {
             const auto& restored = std::get<BattleFrameMessage>(output).frame;
-            const auto* event = std::get_if<ChoiceRequestedEvent>(&restored.events[0].data);
-            ok = event && event->choice.cardOptions.size() == 1 &&
-                 checkCard(event->choice.cardOptions[0], b);
+            ok = checkSnapshot(restored.snapshot) && restored.events.size() == 4;
+            if (ok)
+            {
+                const auto* played = std::get_if<CardPlayedEvent>(&restored.events[0].data);
+                const auto* draw = std::get_if<CardDrawnEvent>(&restored.events[1].data);
+                const auto* move = std::get_if<CardMovedEvent>(&restored.events[2].data);
+                const auto* requested = std::get_if<ChoiceRequestedEvent>(&restored.events[3].data);
+                ok = played && checkCard(played->card, b) && draw && checkCard(draw->card, drawn) &&
+                     move && checkCard(move->card, moved) && move->from == CardZone::Hand &&
+                     move->to == CardZone::Discard && requested && requested->choice.cardOptions.size() == 1 &&
+                     checkCard(requested->choice.cardOptions[0], b);
+            }
         }
-        passed &= Check(ok, "Codec: v8 choice event preserves infection");
+        passed &= Check(ok, "Codec: v9 battle frame preserves snapshot and played, drawn, moved, and choice cards");
 
         snap.players[0].hand[0].infection = -1;
         const auto badPayload = EncodePayload(Message{SnapshotResponseMessage{snap}}, nullptr);
         passed &= Check(DecodeMessage(static_cast<std::uint16_t>(MessageType::SnapshotResponse),
                 badPayload.data(), badPayload.size(), output) == DecodeStatus::InvalidPayload,
-                "Codec: v8 negative infection rejected");
+                "Codec: v9 still rejects negative infection");
+
+        // A lone CardPlayed event ends in the CardView, so its final bytes are the Ink flag,
+        // keyword mask, and replay count. Corrupt raw bytes to exercise the reader directly.
+        constexpr auto frameType = static_cast<std::uint16_t>(MessageType::BattleFrame);
+        auto payload = EncodePayload(Message{BattleFrameMessage{{{}, {frame.events[0]}}}}, nullptr);
+        const auto size = payload.size();
+        const bool hasCardTail = size >= 3 && payload[size - 3] == 1 &&
+                                 payload[size - 2] == 0x0F && payload[size - 1] == 32;
+        passed &= Check(hasCardTail, "Codec: v9 appends keyword mask and replay bytes after Ink");
+        if (hasCardTail)
+        {
+            passed &= Check(DecodeMessage(frameType, payload.data(), size - 2, output) ==
+                            DecodeStatus::InvalidPayload, "Codec: v8 CardView payload cannot be read as v9");
+            passed &= Check(DecodeMessage(frameType, payload.data(), size - 1, output) ==
+                            DecodeStatus::InvalidPayload, "Codec: missing replay byte rejected");
+            payload[size - 2] = 0x1F;
+            passed &= Check(DecodeMessage(frameType, payload.data(), size, output) ==
+                            DecodeStatus::InvalidPayload, "Codec: unknown high keyword bit rejected");
+            payload[size - 2] = 0x0F;
+            payload[size - 1] = 33;
+            passed &= Check(DecodeMessage(frameType, payload.data(), size, output) ==
+                            DecodeStatus::InvalidPayload, "Codec: replay count above 32 rejected");
+        }
     }
 
     // Recovery carries the complete ordered inventory, not just a count or an event delta.

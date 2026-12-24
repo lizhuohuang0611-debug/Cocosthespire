@@ -3,6 +3,8 @@
 #include <type_traits>
 #include <utility>
 
+#include "Protocol/Codec.h"
+
 namespace cts::network
 {
 
@@ -177,7 +179,13 @@ bool HostSession::LaunchBattle(const protocol::BattleSetup& setup)
     {
         protocol::StartBattleMessage start;
         start.setup = effective;
-        SendToGuest(protocol::Message{start});
+        start.map = core_->StartedMap();
+        // A core may omit its display projection. Do not lose the setup if it returns malformed data.
+        if (start.map && !protocol::IsValidBattleMap(*start.map))
+        {
+            start.map.reset();
+        }
+        SendToGuest(protocol::Message{std::move(start)});
     }
     BroadcastRoomState();
     Dispatch(result.update);

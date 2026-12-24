@@ -43,6 +43,8 @@ bool ValidRule(const TargetRule& rule) {
     return false;
   }
   switch (rule.domain) {
+    case TargetDomain::GeneratedCards:
+      return rule.minCount == 1 && rule.maxCount == 1;
     case TargetDomain::None:
       return rule.maxCount == 0;
     case TargetDomain::Self:
@@ -97,7 +99,8 @@ namespace {
 std::optional<std::vector<ChoiceOption>> Candidates(
     const BattleState& state, PlayerId owner, const TargetRule& rule,
     const std::optional<std::vector<CardDefinitionId>>& allowed_definitions = std::nullopt,
-    const std::optional<std::vector<CardInstanceId>>& allowed_instances = std::nullopt) {
+    const std::optional<std::vector<CardInstanceId>>& allowed_instances = std::nullopt,
+    bool exclude_deck_bound = false) {
   const PlayerState* player = nullptr;
   std::vector<EntityId> entities;
   std::vector<PlayerId> seats;
@@ -124,6 +127,7 @@ std::optional<std::vector<ChoiceOption>> Candidates(
     return options;
   }
   switch (rule.domain) {
+    case TargetDomain::GeneratedCards:
     case TargetDomain::None:
       break;
     case TargetDomain::Self:
@@ -185,6 +189,7 @@ std::optional<std::vector<ChoiceOption>> Candidates(
         const auto* instance = indexed.empty() ? ChoiceSourceCard(state, owner, id, *ChoiceSourceZone(rule.domain))
                                                : indexed.at(id);
         if (!instance) return std::nullopt;
+        if (exclude_deck_bound && CardPileSystem::IsDeckBound(state, *instance)) continue;
         if (allowed_instances && std::find(allowed_instances->begin(), allowed_instances->end(),
                                            id) == allowed_instances->end()) continue;
         if (allowed_definitions && std::find(allowed_definitions->begin(), allowed_definitions->end(),
@@ -224,7 +229,8 @@ ChoiceReply Reject(ChoiceReplyResult result) {
 ChoiceOpenResult ChoiceSession::Open(
     const BattleState& state, PlayerId owner, const TargetRule& rule,
     const std::optional<std::vector<CardDefinitionId>>& allowed_definitions,
-    const std::optional<std::vector<CardInstanceId>>& allowed_instances) {
+    const std::optional<std::vector<CardInstanceId>>& allowed_instances,
+    const std::vector<CardView>& generated_options, bool exclude_deck_bound) {
   if (aborted_ || BattleLifecycle::IsClosed(state)) {
     return ChoiceOpenResult::Closed;
   }
@@ -234,15 +240,29 @@ ChoiceOpenResult ChoiceSession::Open(
   if (pending_) {
     return ChoiceOpenResult::Busy;
   }
-  if (!ValidRule(rule) || (allowed_definitions && !IsCardChoiceDomain(rule.domain)) ||
-      (allowed_instances && (!IsCardChoiceDomain(rule.domain) || allowed_definitions))) {
+  const bool generated = rule.domain == TargetDomain::GeneratedCards;
+  const bool pile_choice = ChoiceSourceZone(rule.domain).has_value();
+  if (!ValidRule(rule) || generated != !generated_options.empty() ||
+      ((allowed_definitions || allowed_instances || exclude_deck_bound) && !pile_choice) ||
+      (allowed_definitions && allowed_instances) || generated_options.size() > 3) {
     return ChoiceOpenResult::InvalidRule;
   }
-  auto options = Candidates(state, owner, rule, allowed_definitions, allowed_instances);
+  auto options = Candidates(state, owner, rule, allowed_definitions, allowed_instances, exclude_deck_bound);
   if (!options) {
     return ChoiceOpenResult::InternalFault;
   }
   const auto* player = state.findPlayer(owner);
+  if (generated) {
+    // 候选编号仅在该请求中有效，不能指向实际牌区实例。
+    for (std::size_t i = 0; i < generated_options.size(); ++i) {
+      const auto& card = generated_options[i];
+      if (card.id != CardInstanceId{0x70000000u + i} ||
+          !state.content || !state.content->findCard(card.definition) || card.upgraded) {
+        return ChoiceOpenResult::InvalidRule;
+      }
+      options->emplace_back(card.id);
+    }
+  }
   // 实例清单必须正好是一组不同的本堆实牌，不能默默剔除错误 ID 后继续。
   if (player && player->isAlive() && allowed_instances && options->size() != allowed_instances->size()) {
     return ChoiceOpenResult::InvalidRule;
@@ -258,7 +278,8 @@ ChoiceOpenResult ChoiceSession::Open(
   }
   const auto next = last_request_ + 1;
   pending_.emplace(PendingChoice{battle_, ChoiceRequestId{next}, owner,
-                                 rule, std::move(*options), allowed_definitions, allowed_instances});
+                                 rule, std::move(*options), allowed_definitions, allowed_instances,
+                                 generated_options, exclude_deck_bound});
   last_request_ = next;
   return ChoiceOpenResult::Opened;
 }
@@ -302,13 +323,16 @@ ChoiceReply ChoiceSession::Submit(const BattleState& state, BattleId battle,
     }
     seen.push_back(value);
   }
-  const auto live = Candidates(state, owner, rule, pending_->allowedDefinitions,
-                               pending_->allowedInstances);
+  const auto live = rule.domain == TargetDomain::GeneratedCards
+      ? std::optional<std::vector<ChoiceOption>>{pending_->options}
+      : Candidates(state, owner, rule, pending_->allowedDefinitions, pending_->allowedInstances,
+                   pending_->excludeDeckBound);
   if (!live) {
     return Reject(ChoiceReplyResult::InternalFault);
   }
   // 等待期间应无普通状态变更；若发生意外变化，不默默重发不同候选。
-  if (!state.findPlayer(owner)->isAlive() || *live != pending_->options) {
+  const auto* seat = state.findPlayer(owner);
+  if (!seat || !seat->isAlive() || *live != pending_->options) {
     return Reject(ChoiceReplyResult::StaleOptions);
   }
   ChoiceReply reply{ChoiceReplyResult::Accepted,
@@ -344,7 +368,7 @@ ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
   }
   if (selection.battle != state.stamp.battle ||
       selection.request == ChoiceRequestId{} ||
-      !IsCardChoiceDomain(selection.rule.domain) ||
+      !ChoiceSourceZone(selection.rule.domain) ||
       !ValidRule(selection.rule) ||
       selection.values.size() < selection.rule.minCount ||
       selection.values.size() > selection.rule.maxCount ||
@@ -450,7 +474,8 @@ ChoiceMoveResult ApplyAutomaticCardSelection(
   auto* player = state.findPlayer(owner);
   if (!player || !player->isAlive()) return ChoiceMoveResult::InvalidSelection;
   auto options = Candidates(state, owner, TargetRule{spec.domain, 0, 0},
-                            spec.allowedDefinitions);
+                            spec.allowedDefinitions, std::nullopt,
+                            spec.destination == CardZone::Exhaust);
   if (!options) return ChoiceMoveResult::InternalFault;
   if (spec.destination == CardZone::Hand) {
     if (player->piles.hand.size() > CardPiles::kMaxHandSize) {

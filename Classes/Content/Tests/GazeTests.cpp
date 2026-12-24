@@ -38,9 +38,9 @@ void CheckGenerationGate() {
         !NextCardUpgrade({kTemptation}) && TransformCandidates(kTemptation, false).empty() &&
         TransformCandidates(kTemptation, true).empty(), "诱惑不是永久奖励、升级或变化目标");
   Check(def && !def->upgraded && def->base.cardClass == CardClass::Other && !def->base.unplayable &&
-        !def->base.retain && !def->base.ethereal && def->base.exhaustOnPlay &&
+        def->base.retain && !def->base.ethereal && def->base.exhaustOnPlay &&
         def->base.energyCost == 0 && def->base.battleOnly && def->base.afterDrawGeneration,
-        "诱惑应是零费、可打出、消耗且仅限战斗的状态牌，无保留或虚无");
+        "诱惑应是零费、可打出、保留、消耗且仅限战斗的状态牌，无虚无");
 
   const auto allowed = [](PrimitiveEffect effect, HookPoint point,
                           TargetBinding target = TargetBinding::Actor) {
@@ -148,15 +148,15 @@ void CheckRounds() {
     const auto& owner = f.Seat(1);
     const auto discard = f.core.pileCards(kB, CardZone::Discard);
     Check(f.Drawn(1) == 5 && !Stacks(owner) && !owner.piles.exhaust &&
-          Temptations(owner.hand) == (round == 4 ? 1 : 0) && !HasCard(owner.hand, first) &&
-          Temptations(discard) == 1 && HasCard(discard, first),
-          "未打的诱惑应原实例弃置、不石化、不扣正常补牌，第 4 轮再发一张");
+          Temptations(owner.hand) == (round == 4 ? 2 : 1) && HasCard(owner.hand, first) &&
+          !Temptations(discard),
+          "未打的诱惑应原实例保留、不石化、不扣正常补牌，第 4 轮再发一张");
   }
   const auto fourth = f.Seat(1).hand.back();
   Check(fourth.definition == kTemptation && fourth.id != first && !fourth.upgraded, "第 4 轮诱惑实例错误");
   f.Send(1, PlayCardCommand{fourth.id, {}});
   Check(f.Drawn(1) == 3 && f.Seat(1).energy == 11 && Stacks(f.Seat(1)) == 1 &&
-        f.Seat(1).piles.exhaust == 1 && f.Seat(1).hand.size() == 8, "诱惑未零费实抽三张并消耗");
+        f.Seat(1).piles.exhaust == 1 && f.Seat(1).hand.size() == 9, "诱惑未零费实抽三张并消耗");
   int drawn = 0;
   bool petrified = false, exhausted = false;
   for (const auto& event : f.frame.events) {
@@ -178,8 +178,8 @@ void CheckRounds() {
   for (int round : {5, 6, 7}) {
     f.Next();
     Check(f.Drawn(1) == 4 && Stacks(f.Seat(1)) == 1 && f.Seat(1).piles.exhaust == 1 &&
-          f.Seat(1).hand.size() == (round == 7 ? 5 : 4) &&
-          Temptations(f.Seat(1).hand) == (round == 7 ? 1 : 0) &&
+          f.Seat(1).hand.size() == (round == 7 ? 6 : 5) &&
+          Temptations(f.Seat(1).hand) == (round == 7 ? 2 : 1) && HasCard(f.Seat(1).hand, first) &&
           !Stacks(f.Seat()) && f.Drawn() == 5 && !Temptations(f.Seat().hand),
           "一层石化只扣本人一张正常牌，第 7 轮再发一张诱惑");
   }
@@ -193,7 +193,7 @@ void CheckRounds() {
         "已有石化不可减少诱惑的额外抽牌，第二次应叠层并消耗原实例");
   for (int round : {8, 9, 10}) {
     f.Next();
-    Check(Stacks(f.Seat(1)) == 2 && f.Drawn(1) == 3 && Temptations(f.Seat(1).hand) == (round == 10 ? 1 : 0) &&
+    Check(Stacks(f.Seat(1)) == 2 && f.Drawn(1) == 3 && Temptations(f.Seat(1).hand) == (round == 10 ? 2 : 1) &&
           !Stacks(f.Seat()) && f.Drawn() == 5 && !Temptations(f.Seat().hand), "石化衰减、串席或第 10 轮发牌错误");
   }
   Check(f.core.abort(BattleId{1}, BattleStopReason::RoomAborted).stopped == BattleStopReason::RoomAborted,
@@ -218,15 +218,9 @@ void CheckLimits() {
   Fight recycle({empty});
   const auto original = recycle.Seat().hand.front().id;
   recycle.Next();
-  const auto discarded = std::any_of(recycle.frame.events.begin(), recycle.frame.events.end(),
-      [original](const auto& event) {
-        const auto* move = std::get_if<CardMovedEvent>(&event.data);
-        return move && move->player == kA && move->card.id == original &&
-               move->from == CardZone::Hand && move->to == CardZone::Discard;
-      });
-  Check(discarded && recycle.Drawn() == 1 && recycle.Seat().hand.size() == 1 &&
-        HasCard(recycle.Seat().hand, original) && !recycle.Seat().piles.exhaust && !Stacks(recycle.Seat()),
-        "未打的诱惑应先弃置，再从空堆洗回并实抽同一实例，而非保留或重发");
+  Check(!recycle.Drawn() && recycle.Seat().hand.size() == 1 && HasCard(recycle.Seat().hand, original) &&
+        !recycle.Seat().piles.discard && !recycle.Seat().piles.exhaust && !Stacks(recycle.Seat()),
+        "即使抽牌堆和弃牌堆都为空，未打的诱惑也必须原实例保留且不算抽牌");
 
   Fight shield({Hero(kA, {kEye, EventBenefitRelic(EventId::Z06, 1, false).value()})});
   Check(Stacks(shield.Seat(), kArtifactStatus) == 1, "未获得人工制品");
@@ -255,7 +249,7 @@ void CheckLimits() {
 }
 
 void CheckRelicOrder() {
-  // 让第 4 轮从 4 张保留牌开始，正常抽至 9 张，验证最后一张空位归属。
+  // 让第 4 轮从 4 张保留牌（含首轮诱惑）开始，正常抽至 9 张，验证最后一格归属。
   constexpr auto filler = CardId(CardPool::Colorless, 46);  // 心神不宁
   for (bool eyeFirst : {true, false}) {
     auto player = Hero(kA, {kEye, kBell}, filler);
@@ -266,22 +260,23 @@ void CheckRelicOrder() {
     const auto first = f.Seat().hand.back().id;
     f.Next();
     f.Next();
-    Check(f.Seat().hand.size() == 10 && !Temptations(f.Seat().hand) &&
-          HasCard(f.core.pileCards(kA, CardZone::Discard), first), "满手应全由保留填充牌组成");
+    Check(f.Seat().hand.size() == 10 && Temptations(f.Seat().hand) == 1 &&
+          HasCard(f.Seat().hand, first), "满手应由九张保留填充牌与首轮诱惑组成");
     for (int i = 0; i < 6; ++i) {
-      const auto& card = f.Seat().hand.front();
-      Check(card.definition == filler, "缺少用于腾空手牌的心神不宁");
-      f.Send(0, PlayCardCommand{card.id, {}});
+      const auto& hand = f.Seat().hand;
+      const auto card = std::find_if(hand.begin(), hand.end(), [=](const auto& c) { return c.definition == filler; });
+      Check(card != hand.end(), "缺少用于腾空手牌的心神不宁");
+      f.Send(0, PlayCardCommand{card->id, {}});
     }
-    Check(f.Seat().hand.size() == 4 && !Temptations(f.Seat().hand) && !Stacks(f.Seat()),
-          "第 4 轮前只应保留四张心神不宁，且没有石化");
+    Check(f.Seat().hand.size() == 4 && Temptations(f.Seat().hand) == 1 && !Stacks(f.Seat()),
+          "第 4 轮前应保留三张心神不宁和首轮诱惑，且没有石化");
     f.Next();
     const auto discard = f.core.pileCards(kA, CardZone::Discard);
     Check(f.Seat().hand.size() == 10 && f.Drawn() == (eyeFirst ? 5 : 6) &&
-          Temptations(f.Seat().hand) == (eyeFirst ? 1 : 0) &&
-          Temptations(discard) == (eyeFirst ? 1 : 2) && HasCard(discard, first),
+          Temptations(f.Seat().hand) == (eyeFirst ? 2 : 1) && HasCard(f.Seat().hand, first) &&
+          Temptations(discard) == (eyeFirst ? 0 : 1),
           eyeFirst ? "蛇瞳先结算应占最后一格，钟舌不能额外实抽"
-                   : "钟舌先结算应实抽一张，新生成的诱惑应与首轮实例同在弃牌堆");
+                   : "钟舌先结算应实抽一张，新诱惑溢出到弃牌堆，首轮实例仍留手");
     if (!eyeFirst) continue;
     const auto fresh = f.Seat().hand.back();
     Check(fresh.definition == kTemptation && fresh.id != first && !fresh.upgraded, "末位须为新生成的基础诱惑");

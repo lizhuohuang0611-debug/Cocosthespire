@@ -2,6 +2,7 @@
 #ifndef COCOSTHESPIRE_FRAMEWORK_BATTLE_VIEW_STATE_H_
 #define COCOSTHESPIRE_FRAMEWORK_BATTLE_VIEW_STATE_H_
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -107,7 +108,8 @@ enum class BattleEventType
     kTurnStart,
     kTurnEnd,
     kLog,
-    kPotionRejected
+    kPotionRejected,
+    kCardChanged
 };
 
 struct BattleEvent
@@ -117,6 +119,8 @@ struct BattleEvent
     int target_id = -1;
     int value = 0;
     std::string text;
+    std::optional<CardViewData> card{};
+    std::optional<CardViewData> previous_card{};
 };
 
 }  // namespace cocosthespire

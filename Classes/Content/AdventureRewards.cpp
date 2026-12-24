@@ -1,6 +1,7 @@
 #include "Content/AdventureRun.h"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 
 #include "Content/CardRewards.h"
@@ -25,6 +26,8 @@ class RoomRandom final : public DecisionRandom {
 
 constexpr auto kStamp = BossRelicId(StageBoss::Mirror, 3);
 constexpr auto kStomach = BossRelicId(StageBoss::Taotie, 2);
+constexpr auto kCallingBell = GeneralBossRelicId(11);
+constexpr auto kBellCurse = CardId(CardPool::Special, 7);
 constexpr auto kAstrolabe = GeneralBossRelicId(12);
 constexpr auto kStar = GeneralBossRelicId(13);
 constexpr auto kCage = GeneralBossRelicId(14);
@@ -53,14 +56,51 @@ bool Transform(DeckEntry& entry, bool upgraded, bool duo, DecisionRandom& random
 }
 
 bool HasBossEffect(RelicDefinitionId id) {
-  return id == kStamp || id == kStomach || id == kAstrolabe || id == kStar ||
+  return id == kStamp || id == kStomach || id == kCallingBell || id == kAstrolabe || id == kStar ||
          id == kCage || id == kBox || id == GeneralBossRelicId(17) || BattleContent().findRelic(id);
 }
 }  // namespace
 
+bool AdventureRun::ApplyCallingBell(EventPlayer& p, SeatAssets& assets) const {
+  if (!p.canAddCard || p.deck.size() >= 4096) return false;
+  p.deck.push_back({kBellCurse, false});
+  AdventureResources::OnCardAdded(p, assets, p.deck.back());
+  p.canAddCard = p.deck.size() < 4096;
+
+  const auto& rooms = rooms_.Rooms();
+  const auto& map = rooms.Map();
+  const auto node = *rooms.Current();
+  // 结算首领后只看后续地图；最终图仍可进火堆或商店，但已没有精英。
+  const RelicContext context{p.character, p.deck, assets.relics, map.stage,
+      map.stage < 3, map.stage < 4, map.stage < 4, p.canGainGold, p.canGainPotion, assets.spentInShop};
+  constexpr Rarity tiers[]{Rarity::Common, Rarity::Uncommon, Rarity::Rare};
+  for (unsigned i = 0; i < std::size(tiers); ++i) {
+    // 重新取本人合法池，上一档领取后立即排除同机制的另一件。各档随机流互不影响。
+    auto candidates = assets.pool.Candidates(context, RelicSource::Regular);
+    const bool keepUncommonFish = tiers[i] == Rarity::Common &&
+        std::any_of(candidates.begin(), candidates.end(), [](const auto& r) { return r.id == UncommonRelic(26); }) &&
+        std::none_of(candidates.begin(), candidates.end(), [](const auto& r) {
+          return r.rarity == Rarity::Uncommon && r.id != UncommonRelic(26);
+        });
+    // 两条鱼互斥；罕见档只剩这条时，不能先抽走会使罕见档空缺的普通鱼。
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [tier = tiers[i], keepUncommonFish](const auto& r) {
+      return r.rarity != tier || (keepUncommonFish && r.id == CommonRelic(29));
+    }), candidates.end());
+    if (candidates.empty()) return false;
+    RoomRandom draw(seed_, p.player, map.stage, node, 0x42454C00u + i * 0x100u);
+    const auto id = candidates[draw.uniformIndex(static_cast<unsigned>(candidates.size()))].id;
+    RoomRandom pickup(seed_ ^ static_cast<std::uint32_t>(id), p.player, map.stage, node, 0x42455000u);
+    if (!AdventureResources::GainRegularRelic(p, assets, id, pickup)) return false;
+  }
+  return true;
+}
+
 bool AdventureRun::IssueBossOffer(const EventPlayer& p, SeatAssets& assets, StageBoss boss) const {
   const auto& map = rooms_.Rooms().Map();
-  if (assets.bosses.Issued(boss)) return true;
+  RoomRandom random(seed_, p.player, map.stage, *rooms_.Rooms().Current(), 0x424F5300u);
+  if (assets.bosses.Issued(boss)) {
+    return assets.bosses.Open(boss, p.deck, random) != nullptr;
+  }
   std::vector<RelicDefinitionId> excluded;
   const auto owns = [&](RelicDefinitionId id) { return assets.relics.count(id) != 0; };
   const bool hasBasics = std::any_of(p.deck.begin(), p.deck.end(), [&](const auto& entry) {
@@ -72,9 +112,15 @@ bool AdventureRun::IssueBossOffer(const EventPlayer& p, SeatAssets& assets, Stag
         (id == kStamp && !p.canAddCard) || (id == GeneralBossRelicId(8) && !p.canGainPotion) ||
         (id == GeneralBossRelicId(3) && (!p.canAddCard || p.deck.size() >= 4096)) ||
         (id == GeneralBossRelicId(2) && owns(GeneralBossRelicId(5))) ||
-        (id == GeneralBossRelicId(5) && owns(GeneralBossRelicId(2)))) excluded.push_back(id);
+        (id == GeneralBossRelicId(5) && owns(GeneralBossRelicId(2)))) {
+      excluded.push_back(id);
+    } else if (id == kCallingBell) {
+      // 不展示无法完整兑现的铃铛；探测不登记已见、不修改实际牌组或资源。
+      auto preview = p;
+      auto previewAssets = assets;
+      if (!previewAssets.AddRelic(id) || !ApplyCallingBell(preview, previewAssets)) excluded.push_back(id);
+    }
   }
-  RoomRandom random(seed_, p.player, map.stage, *rooms_.Rooms().Current(), 0x424F5300u);
   return assets.bosses.Open(boss, p.deck, random, excluded) != nullptr;
 }
 
@@ -111,19 +157,20 @@ bool AdventureRun::ChooseBossRelic(PlayerId player, StageBoss boss, RelicDefinit
   const std::size_t count = id == kAstrolabe ? 3 : id == kCage ? 2 : id == kStamp ? 1 : 0;
   if (targets.size() != count || std::set<std::size_t>(targets.begin(), targets.end()).size() != count) return false;
   for (const auto index : targets) {
-    if (index >= current->deck.size() || !IsEditable(current->deck[index])) return false;
+    if (index >= current->deck.size() || (id != kStamp && !IsEditable(current->deck[index]))) return false;
   }
   // 先在个人副本上校验候选及目标；任一步失败都不锁死首次选择。
   auto p = *current;
   auto assets = *resources_.Assets(player);
-  const auto stamp = id == kStamp ? std::optional<CardDefinitionId>{p.deck[targets[0]].definition} : std::nullopt;
-  const auto choice = assets.bosses.Choose(boss, id, stamp);
+  const auto stamp = id == kStamp ? std::optional<std::size_t>{targets[0]} : std::nullopt;
+  const auto choice = assets.bosses.Choose(boss, id, p.deck, stamp);
   if (!choice || !assets.AddRelic(id)) return false;
   const auto& rooms = rooms_.Rooms();
   RoomRandom random(seed_, player, rooms.Map().stage, *rooms.Current(), 0x434F5000u);
   const bool duo = resources_.Players().size() == 2;
   if (choice->upgradedCopy) {
     if (!p.canAddCard || p.deck.size() >= 4096) return false;
+    p.deck[*stamp] = *choice->upgradedCopy;
     p.deck.push_back(*choice->upgradedCopy);
     AdventureResources::OnCardAdded(p, assets, p.deck.back());
   } else if (id == kCage) {
@@ -135,6 +182,8 @@ bool AdventureRun::ChooseBossRelic(PlayerId player, StageBoss boss, RelicDefinit
     for (auto& entry : p.deck) {
       if (BasicStrikeOrDefend(entry, p.character) && !Transform(entry, false, duo, random)) return false;
     }
+  } else if (id == kCallingBell) {
+    if (!ApplyCallingBell(p, assets)) return false;
   } else if (id == GeneralBossRelicId(4)) {
     p.canGainGold = false;
   } else if (id == GeneralBossRelicId(8)) {

@@ -46,16 +46,28 @@ struct BossCardOffer {
   std::optional<std::size_t> selected;  // 已结算但未选择即为跳过。
 };
 
+struct BossStampTarget {
+  std::size_t index;
+  battle::DeckEntry original;
+};
+
 struct BossRelicOffer {
   StageBoss boss;
   std::array<battle::RelicDefinitionId, 3> relics;  // 有代价、无代价、本场专属
-  std::vector<battle::CardDefinitionId> stampTargets;
+  std::vector<battle::CardDefinitionId> stampTargets;  // 存档中的已发定义白名单
   std::optional<battle::RelicDefinitionId> selected;
+  // 当前会话的原始下标及形态。读档后从首领奖励锁定的永久牌组重建。
+  std::optional<std::vector<BossStampTarget>> stampSlots;
+
+  std::vector<std::size_t> ValidStampSlots(const std::vector<battle::DeckEntry>& deck) const;
 };
+
+// 原牌和新增副本共享的最终形态；非法或无法升级的牌返回空。
+std::optional<battle::DeckEntry> BossStampForm(battle::DeckEntry entry);
 
 struct BossRelicChoice {
   battle::RelicDefinitionId relic;
-  std::optional<battle::DeckEntry> upgradedCopy;  // 仅仿制印章；由上层追加到永久牌组
+  std::optional<battle::DeckEntry> upgradedCopy;  // 印章将此形态写回原牌，并另加一张
 };
 
 // 每局每位玩家各持一份记录并传入自己的奖励随机流。不改写牌组、生命或金币。
@@ -77,9 +89,10 @@ class BossRewards {
                              const std::vector<battle::RelicDefinitionId>& unavailable = {});
   bool HasSeen(battle::RelicDefinitionId id) const;
   const BossRelicOffer* Issued(StageBoss boss) const;
-  // 仅首次合法确认返回结果。印章必须同时指定一张合法原牌，同名副本结果相同。
+  // 仅首次合法确认返回结果。印章必须指定已发布的永久牌组下标及当前牌组。
   std::optional<BossRelicChoice> Choose(StageBoss boss, battle::RelicDefinitionId relic,
-      std::optional<battle::CardDefinitionId> stampTarget = std::nullopt);
+      const std::vector<battle::DeckEntry>& deck = {},
+      std::optional<std::size_t> stampTarget = std::nullopt);
 
  private:
   std::optional<std::size_t> StageIndex(StageBoss boss) const;

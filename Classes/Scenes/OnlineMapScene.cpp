@@ -1,19 +1,25 @@
 #include "Common/Constants.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "Common/GameSession.h"
 #include "Common/OnlineGame.h"
 #include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
 #include "Content/CardCatalog.h"
 #include "Content/Potions/PotionCatalog.h"
+#include "Content/Relics/BossRewards.h"
 #include "Network/OnlineLobby.h"
 #include "Scenes/Scenes.h"
+#include "UI/CardReceipt.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
 
@@ -21,6 +27,9 @@ USING_NS_CC;
 
 namespace cocosthespire {
 namespace {
+
+constexpr auto kBossStampId = static_cast<std::uint64_t>(
+    cts::content::BossRelicId(cts::content::StageBoss::Mirror, 3));
 
 const char* RoomGlyph(cts::content::RoomType type)
 {
@@ -131,6 +140,54 @@ public:
     }
 
 private:
+    using ActionType = cts::network::OnlineAdventureActionType;
+    using Phase = cts::network::OnlineAdventurePhase;
+    using CardRef = cts::network::OnlineCardRef;
+    using Clock = std::chrono::steady_clock;
+
+    struct PendingCardAction
+    {
+        Phase phase;
+        std::uint64_t revision;
+        int stage;
+        int node;
+        std::uint64_t player;
+        int index;
+        int group;
+        std::size_t deckSize;
+        CardRef offer;
+        Clock::time_point deadline;
+    };
+
+    struct CardReceipt
+    {
+        CardRef card;
+        std::optional<CardRef> previous;
+        const char* title;
+    };
+
+    static bool SameCard(const CardRef& a, const CardRef& b)
+    {
+        return a.definition == b.definition && a.upgraded == b.upgraded;
+    }
+
+    static battle::DeckEntry Entry(const CardRef& card)
+    {
+        return {battle::CardDefinitionId{card.definition}, card.upgraded};
+    }
+
+    static bool MatchesOffer(const CardRef& offer, const CardRef& committed)
+    {
+        if (SameCard(offer, committed))
+        {
+            return true;
+        }
+        // Relics can upgrade the acquisition (including an event card's tier ID).
+        const auto upgraded = cts::content::NextCardUpgrade(Entry(offer));
+        return upgraded && static_cast<std::uint32_t>(upgraded->definition) == committed.definition &&
+               upgraded->upgraded == committed.upgraded;
+    }
+
     void Tick()
     {
         auto& lobby = OnlineGame::Get().lobby();
@@ -154,13 +211,25 @@ private:
         {
             if (!disconnected_)
             {
-                disconnected_ = true;
-                Rebuild(lobby.AdventureView());
+                pendingCard_.reset();
+                cardReceipts_.clear();
+                if (activeReceipt_ != nullptr)
+                {
+                    activeReceipt_->removeFromParent();
+                    activeReceipt_ = nullptr;
+                }
+                Rebuild(lobby.AdventureView(), true);
             }
             return;
         }
         const cts::network::OnlineAdventureView view = lobby.AdventureView();
-        if (!built_ || dirty_ || view.revision != shownRevision_ || view.phase != shownPhase_)
+        const auto localSeat = static_cast<std::size_t>(host ? 0 : 1);
+        if (localSeat < view.players.size())
+        {
+            ReadCardConfirmations(view, view.players[localSeat]);
+            ShowNextCardReceipt();
+        }
+        if (!built_ || dirty_ || disconnected_ || view.revision != shownRevision_ || view.phase != shownPhase_)
         {
             dirty_ = false;
             if (view.revision != shownRevision_)
@@ -168,7 +237,89 @@ private:
                 campMode_ = -1;
                 shopRemoveMode_ = false;
             }
+            if (!view.eventTrade || view.current != shownTradeNode_)
+            {
+                eventTradePage_ = 0;
+            }
+            shownTradeNode_ = view.eventTrade ? view.current : -1;
+            if (view.phase != cts::network::OnlineAdventurePhase::RewardBossRelic ||
+                view.stage != shownBossStage_ || view.current != shownBossNode_)
+            {
+                bossStampChoice_ = -1;
+                bossStampPage_ = 0;
+            }
+            shownBossStage_ = view.stage;
+            shownBossNode_ = view.current;
             Rebuild(view);
+        }
+    }
+
+    void ReadCardConfirmations(const cts::network::OnlineAdventureView& view,
+                               const cts::network::OnlinePlayerAdventureView& me)
+    {
+        const bool newEventNotice = view.eventCardNoticeId > lastEventCardNotice_;
+        if (pendingCard_)
+        {
+            const auto& pending = *pendingCard_;
+            const bool sameRoom = view.stage == pending.stage && view.current == pending.node;
+            const bool advancedAfterReward = pending.phase == Phase::RewardCards &&
+                view.phase == Phase::Map && view.stage == pending.stage + 1 && view.current < 0;
+            if (me.player != pending.player || (!sameRoom && !advancedAfterReward))
+            {
+                pendingCard_.reset();
+            }
+            else if (view.revision > pending.revision)
+            {
+                const bool samePhase = view.phase == pending.phase;
+                const bool shop = pending.phase == Phase::Shop;
+                const auto slot = static_cast<std::size_t>(pending.index);
+                const bool sold = shop && samePhase && slot < me.shopCards.size() &&
+                                  me.shopCards[slot].sold && SameCard(me.shopCards[slot].card, pending.offer);
+                const bool rewardDone = !shop && (!samePhase || me.done ||
+                    (pending.phase == Phase::RewardCards ? me.rewardCardGroup : view.eventGroup) != pending.group);
+                // The guest has no dedicated action ACK. Only a newer committed deck and
+                // the corresponding finished reward group / sold slot can confirm this click.
+                const auto extra = newEventNotice ? static_cast<std::size_t>(std::count_if(
+                    me.eventCardNotices.begin(), me.eventCardNotices.end(),
+                    [](const auto& notice) { return !notice.previous; })) : 0;
+                // The last battle choice can also settle an event in this same published view.
+                // Event additions are appended later and get their own authoritative receipts.
+                if (pending.index >= 0 && (sold || rewardDone) &&
+                    me.deckCards.size() == pending.deckSize + 1 + extra &&
+                    MatchesOffer(pending.offer, me.deckCards[pending.deckSize]))
+                {
+                    const char* title = shop ? "购买成功 · 已加入牌组" : pending.phase == Phase::EventCards
+                        ? "事件奖励 · 已加入牌组" : "已加入牌组";
+                    cardReceipts_.push_back({me.deckCards[pending.deckSize], std::nullopt, title});
+                }
+                if (sold || rewardDone || !samePhase || me.deckCards.size() != pending.deckSize)
+                {
+                    pendingCard_.reset();
+                }
+            }
+        }
+
+        if (newEventNotice)
+        {
+            lastEventCardNotice_ = view.eventCardNoticeId;
+            for (const auto& notice : me.eventCardNotices)
+            {
+                cardReceipts_.push_back({notice.card, notice.previous, notice.previous
+                    ? "事件所得 · 卡牌已转换" : "事件所得 · 已加入牌组"});
+            }
+        }
+    }
+
+    void ShowNextCardReceipt()
+    {
+        while (activeReceipt_ == nullptr && !cardReceipts_.empty())
+        {
+            const auto receipt = cardReceipts_.front();
+            cardReceipts_.pop_front();
+            const auto before = receipt.previous ? std::optional<CardData>{
+                GameSession::BuildCardData(Entry(*receipt.previous))} : std::nullopt;
+            activeReceipt_ = ShowCardReceipt(this, GameSession::BuildCardData(Entry(receipt.card)),
+                receipt.title, [this]() { activeReceipt_ = nullptr; }, before ? &*before : nullptr);
         }
     }
 
@@ -185,8 +336,44 @@ private:
 
     void Submit(cts::network::OnlineAdventureAction action)
     {
+        if (activeReceipt_ != nullptr || !cardReceipts_.empty() ||
+            (pendingCard_ && Clock::now() < pendingCard_->deadline))
+        {
+            return;
+        }
         auto& lobby = OnlineGame::Get().lobby();
-        if (!lobby.SubmitAdventureAction(action) && !lobby.LastError().empty())
+        std::optional<PendingCardAction> pending;
+        if (action.type == ActionType::ChooseCard || action.type == ActionType::EventCard ||
+            action.type == ActionType::ShopBuyCard)
+        {
+            const auto view = lobby.AdventureView();
+            const std::size_t seat = lobby.Hosting() ? 0 : 1;
+            const bool shop = action.type == ActionType::ShopBuyCard;
+            const auto phase = shop ? Phase::Shop : action.type == ActionType::ChooseCard
+                ? Phase::RewardCards : Phase::EventCards;
+            if (view.revision != shownRevision_ || view.phase != phase || seat >= view.players.size())
+            {
+                return;
+            }
+            const auto& me = view.players[seat];
+            const int group = phase == Phase::RewardCards ? me.rewardCardGroup : view.eventGroup;
+            const auto index = static_cast<std::size_t>(action.arg);
+            if (me.done || (phase == Phase::RewardCards && group != action.arg2) ||
+                (shop && (index >= me.shopCards.size() || me.shopCards[index].sold)) ||
+                (!shop && action.arg >= 0 && index >= me.cards.size()))
+            {
+                return;
+            }
+            // Track skips to suppress a double click, but never attach a card to them.
+            const auto offer = shop ? me.shopCards[index].card : action.arg >= 0 ? me.cards[index] : CardRef{};
+            pending = PendingCardAction{phase, view.revision, view.stage, view.current, me.player,
+                action.arg, group, me.deckCards.size(), offer, Clock::now() + std::chrono::seconds(2)};
+        }
+        if (lobby.SubmitAdventureAction(action))
+        {
+            pendingCard_ = pending;
+        }
+        else if (!lobby.LastError().empty())
         {
             Toast::Show(this, lobby.LastError());
         }
@@ -201,11 +388,12 @@ private:
         Submit(action);
     }
 
-    void SubmitChooseCard(int index)
+    void SubmitChooseCard(int index, int group)
     {
         cts::network::OnlineAdventureAction action;
         action.type = cts::network::OnlineAdventureActionType::ChooseCard;
         action.arg = index;
+        action.arg2 = group;
         Submit(action);
     }
 
@@ -217,11 +405,26 @@ private:
         Submit(action);
     }
 
-    void SubmitBossRelic(int index)
+    void SubmitBossRelic(int index, int stampTarget = -1)
     {
+        if (stampTarget >= 0)
+        {
+            auto& lobby = OnlineGame::Get().lobby();
+            const auto view = lobby.AdventureView();
+            const std::size_t seat = lobby.Hosting() ? 0 : 1;
+            if (view.revision != shownRevision_ ||
+                view.phase != cts::network::OnlineAdventurePhase::RewardBossRelic ||
+                seat >= view.players.size()) return;
+            const auto& me = view.players[seat];
+            const auto slot = static_cast<std::size_t>(index);
+            if (me.done || slot >= me.relicChoices.size() || me.relicChoices[slot].id != kBossStampId ||
+                !std::binary_search(me.bossStampTargets.begin(), me.bossStampTargets.end(),
+                                    static_cast<std::size_t>(stampTarget))) return;
+        }
         cts::network::OnlineAdventureAction action;
         action.type = cts::network::OnlineAdventureActionType::ChooseBossRelic;
         action.arg = index;
+        action.arg2 = stampTarget;
         Submit(action);
     }
 
@@ -234,11 +437,12 @@ private:
         Submit(action);
     }
 
-    void SubmitEventVote(int option)
+    void SubmitEventVote(int option, int target = -1)
     {
         cts::network::OnlineAdventureAction action;
         action.type = cts::network::OnlineAdventureActionType::EventVote;
         action.arg = option;
+        action.arg2 = target;
         Submit(action);
     }
 
@@ -270,7 +474,12 @@ private:
                           const std::function<void()>& callback, bool enabled = true,
                           bool accent = false, float font = 18.0f)
     {
-        auto* button = FlatButton::Create(text, size, callback);
+        auto* button = FlatButton::Create(text, size, [this, callback]() {
+            if (activeReceipt_ == nullptr && cardReceipts_.empty())
+            {
+                callback();
+            }
+        });
         button->SetEnabled(enabled);
         button->SetAccent(accent);
         button->SetFontSize(font);
@@ -300,10 +509,10 @@ private:
         AddLabel(title, 24.0f, Vec2(rect.getMidX(), rect.getMaxY() - 34.0f));
     }
 
-    void Rebuild(const cts::network::OnlineAdventureView& view)
+    void Rebuild(const cts::network::OnlineAdventureView& view, bool disconnected = false)
     {
         built_ = true;
-        disconnected_ = false;
+        disconnected_ = disconnected;
         shownRevision_ = view.revision;
         shownPhase_ = view.phase;
         content_->removeAllChildren();
@@ -534,12 +743,11 @@ private:
 
     void BuildRewardCards(const cts::network::OnlineAdventureView& view, int localSeat)
     {
-        BeginPanel("战斗奖励 · 选择一张牌", 900.0f, 470.0f);
-        if (localSeat >= static_cast<int>(view.players.size()))
-        {
-            return;
-        }
+        if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size())) return;
         const auto& me = view.players[static_cast<std::size_t>(localSeat)];
+        const int group = me.rewardCardGroup;
+        BeginPanel(group > 0 && !me.done ? "狩猎奖励 · 选择一张牌" : "战斗奖励 · 选择一张牌",
+                   900.0f, 470.0f);
         if (me.done)
         {
             AddLabel(WaitText(view, localSeat), 20.0f, Vec2(640.0f, 380.0f), theme::kTextDim);
@@ -551,10 +759,10 @@ private:
             AddButton(CardName(me.cards[static_cast<std::size_t>(i)]), Size(200, 150),
                       Vec2(640.0f + (static_cast<float>(i) - static_cast<float>(count - 1) * 0.5f) * 230.0f,
                            380.0f),
-                      [this, i]() { SubmitChooseCard(i); }, true, i == 0, 20.0f);
+                      [this, i, group]() { SubmitChooseCard(i, group); }, true, i == 0, 20.0f);
         }
         AddButton("跳过", Size(180, 46), Vec2(640.0f, 250.0f),
-                  [this]() { SubmitChooseCard(-1); });
+                  [this, group]() { SubmitChooseCard(-1, group); });
         if (view.players.size() >= 2)
         {
             const auto& mate = view.players[static_cast<std::size_t>(1 - localSeat)];
@@ -609,14 +817,59 @@ private:
         }
     }
 
+    void BuildBossStamp(const cts::network::OnlinePlayerAdventureView& me)
+    {
+        BeginPanel("仿制印章 · 选择要升级并复制的牌", 820.0f, 540.0f);
+        constexpr std::size_t pageSize = 6;
+        const auto& targets = me.bossStampTargets;
+        const auto pages = (targets.size() + pageSize - 1) / pageSize;
+        bossStampPage_ = std::min(bossStampPage_, pages - 1);
+        const auto start = bossStampPage_ * pageSize;
+        for (auto i = start; i < std::min(start + pageSize, targets.size()); ++i)
+        {
+            const auto index = targets[i];
+            const auto& card = me.deckCards[index];
+            auto text = "#" + std::to_string(index + 1) + "  " + CardName(card);
+            const auto result = cts::content::BossStampForm({cts::battle::CardDefinitionId{card.definition}, card.upgraded});
+            if (result && (static_cast<std::uint32_t>(result->definition) != card.definition || result->upgraded != card.upgraded))
+            {
+                text += "  →  " + CardName({static_cast<std::uint32_t>(result->definition), result->upgraded});
+            }
+            AddButton(text, Size(500, 44), Vec2(640.0f, 522.0f - static_cast<float>(i - start) * 51.0f),
+                [this, choice = bossStampChoice_, index]() { SubmitBossRelic(choice, static_cast<int>(index)); });
+        }
+        if (pages > 1)
+        {
+            AddButton("上一页", Size(145, 40), Vec2(500.0f, 204.0f), [this]() {
+                if (bossStampPage_ > 0) --bossStampPage_;
+                dirty_ = true;
+            }, bossStampPage_ > 0);
+            AddLabel(std::to_string(bossStampPage_ + 1) + " / " + std::to_string(pages), 15.0f,
+                Vec2(640.0f, 204.0f), theme::kTextDim);
+            AddButton("下一页", Size(145, 40), Vec2(780.0f, 204.0f), [this]() {
+                ++bossStampPage_;
+                dirty_ = true;
+            }, bossStampPage_ + 1 < pages);
+        }
+        AddButton("返回", Size(150, 42), Vec2(640.0f, 143.0f), [this]() {
+            bossStampChoice_ = -1;
+            dirty_ = true;
+        });
+    }
+
     void BuildBossRelic(const cts::network::OnlineAdventureView& view, int localSeat)
     {
-        BeginPanel("首领遗物 · 选择一件", 820.0f, 440.0f);
-        if (localSeat >= static_cast<int>(view.players.size()))
+        if (localSeat >= static_cast<int>(view.players.size())) return;
+        const auto& me = view.players[static_cast<std::size_t>(localSeat)];
+        if (!me.done && bossStampChoice_ >= 0 && !me.bossStampTargets.empty() &&
+            static_cast<std::size_t>(bossStampChoice_) < me.relicChoices.size() &&
+            me.relicChoices[static_cast<std::size_t>(bossStampChoice_)].id == kBossStampId)
         {
+            BuildBossStamp(me);
             return;
         }
-        const auto& me = view.players[static_cast<std::size_t>(localSeat)];
+        bossStampChoice_ = -1;
+        BeginPanel("首领遗物 · 选择一件", 820.0f, 440.0f);
         if (me.done)
         {
             AddLabel(WaitText(view, localSeat), 20.0f, Vec2(640.0f, 380.0f), theme::kTextDim);
@@ -625,11 +878,16 @@ private:
         const int count = static_cast<int>(me.relicChoices.size());
         for (int i = 0; i < count; ++i)
         {
-            const int index = i;
-            AddButton(RelicLabel(me.relicChoices[static_cast<std::size_t>(i)].id),
-                      Size(400, 56),
+            const auto id = me.relicChoices[static_cast<std::size_t>(i)].id;
+            const bool stamp = id == kBossStampId;
+            AddButton(RelicLabel(id), Size(400, 56),
                       Vec2(640.0f, 430.0f - static_cast<float>(i) * 72.0f),
-                      [this, index]() { SubmitBossRelic(index); }, true, i == 0, 18.0f);
+                      [this, i, stamp]() {
+                          if (!stamp) { SubmitBossRelic(i); return; }
+                          bossStampChoice_ = i;
+                          bossStampPage_ = 0;
+                          dirty_ = true;
+                      }, !stamp || !me.bossStampTargets.empty(), i == 0, 18.0f);
         }
         if (view.players.size() >= 2)
         {
@@ -693,8 +951,78 @@ private:
         }
     }
 
+    void BuildEventTrade(const cts::network::OnlineAdventureView& view, int localSeat)
+    {
+        BeginPanel(view.eventName.empty() ? "旧物置换" : view.eventName, 900.0f, 520.0f);
+        if (localSeat >= static_cast<int>(view.players.size()))
+        {
+            return;
+        }
+        const auto& me = view.players[static_cast<std::size_t>(localSeat)];
+        if (me.done)
+        {
+            AddLabel(me.vote == 1 ? "你已确认离开，不交出遗物。" : "你已确认置换，尚未交出遗物。",
+                     20.0f, Vec2(640.0f, 410.0f));
+            AddLabel(WaitText(view, localSeat), 20.0f, Vec2(640.0f, 360.0f), theme::kTextDim);
+            return;
+        }
+        if (!view.eventOptions.empty())
+        {
+            AddLabel(view.eventOptions.front(), 17.0f, Vec2(640.0f, 531.0f), theme::kText, 740.0f);
+        }
+        const auto& candidates = me.eventTradeCandidates;
+        if (candidates.empty())
+        {
+            AddLabel("你目前无法置换，可以直接离开。", 20.0f, Vec2(640.0f, 400.0f), theme::kTextDim);
+        }
+        else
+        {
+            constexpr std::size_t perPage = 8;
+            const std::size_t lastPage = (candidates.size() - 1) / perPage;
+            eventTradePage_ = std::min(eventTradePage_, lastPage);
+            const std::size_t first = eventTradePage_ * perPage;
+            const std::size_t count = std::min(perPage, candidates.size() - first);
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                const auto id = candidates[first + i];
+                const float x = i % 2 == 0 ? 425.0f : 855.0f;
+                const float y = 476.0f - static_cast<float>(i / 2) * 53.0f;
+                AddButton("交出「" + RelicLabel(static_cast<std::uint32_t>(id)) + "」",
+                          Size(365, 44), Vec2(x, y),
+                          [this, id]() { SubmitEventVote(0, static_cast<int>(id)); });
+            }
+            if (lastPage > 0)
+            {
+                const auto page = eventTradePage_;
+                AddButton("上一页", Size(110, 36), Vec2(505.0f, 260.0f), [this, page]() {
+                    eventTradePage_ = page > 0 ? page - 1 : 0;
+                    dirty_ = true;
+                }, page > 0, false, 15.0f);
+                AddLabel(std::to_string(page + 1) + " / " + std::to_string(lastPage + 1),
+                         15.0f, Vec2(640.0f, 260.0f), theme::kTextDim);
+                AddButton("下一页", Size(110, 36), Vec2(775.0f, 260.0f), [this, page, lastPage]() {
+                    eventTradePage_ = std::min(page + 1, lastPage);
+                    dirty_ = true;
+                }, page < lastPage, false, 15.0f);
+            }
+        }
+        AddButton("离开，不置换", Size(220, 46), Vec2(640.0f, 205.0f),
+                  [this]() { SubmitEventVote(1); });
+        const auto other = static_cast<std::size_t>(1 - localSeat);
+        if (other < view.players.size())
+        {
+            AddLabel(view.players[other].done ? "队友已确认，等你选择后结算。" : "双方各自选择，确认后一起结算。",
+                     16.0f, Vec2(640.0f, 150.0f), theme::kTextDim);
+        }
+    }
+
     void BuildEvent(const cts::network::OnlineAdventureView& view, int localSeat)
     {
+        if (view.eventTrade)
+        {
+            BuildEventTrade(view, localSeat);
+            return;
+        }
         BeginPanel(view.eventName.empty() ? "事件" : view.eventName, 900.0f, 520.0f);
         const int count = static_cast<int>(view.eventOptions.size());
         const float top = 500.0f;
@@ -809,7 +1137,7 @@ private:
         {
             const auto& slot = me.relicChoices[static_cast<std::size_t>(i)];
             const int index = i;
-            AddButton(RelicLabel(slot.id) + "  " + std::to_string(slot.price) + " 金",
+            AddButton(RelicLabel(slot.id) + (slot.taken ? "（已售）" : "  " + std::to_string(slot.price) + " 金"),
                       Size(300, 42), Vec2(310.0f, leftY),
                       [this, index]() { SubmitShopRelic(index); }, !slot.taken, false, 15.0f);
             leftY -= 50.0f;
@@ -878,6 +1206,10 @@ private:
     }
 
     Node* content_ = nullptr;
+    Node* activeReceipt_ = nullptr;
+    std::optional<PendingCardAction> pendingCard_;
+    std::deque<CardReceipt> cardReceipts_;
+    std::uint64_t lastEventCardNotice_ = 0;
     bool built_ = false;
     bool dirty_ = false;
     bool leaving_ = false;
@@ -885,7 +1217,13 @@ private:
     std::uint64_t shownRevision_ = 0;
     cts::network::OnlineAdventurePhase shownPhase_ = cts::network::OnlineAdventurePhase::Map;
     int campMode_ = -1;
+    int shownBossStage_ = -1;
+    int shownBossNode_ = -1;
+    int bossStampChoice_ = -1;
+    std::size_t bossStampPage_ = 0;
     bool shopRemoveMode_ = false;
+    int shownTradeNode_ = -1;
+    std::size_t eventTradePage_ = 0;
 };
 
 }  // namespace

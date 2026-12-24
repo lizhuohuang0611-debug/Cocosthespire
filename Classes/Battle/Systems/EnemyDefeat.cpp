@@ -9,6 +9,7 @@
 #include "Battle/Actions/ActionExecutor.h"
 #include "Battle/Actions/DamageAction.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/EnemyReactions.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
 
@@ -60,6 +61,12 @@ bool HasStanding(const BattleState& state, Monster monster) {
   });
 }
 
+bool HasOtherStanding(const BattleState& state, const EnemyState& fallen) {
+  return std::any_of(state.enemies.begin(), state.enemies.end(), [&](const auto& enemy) {
+    return enemy.entity != fallen.entity && enemy.isAlive();
+  });
+}
+
 bool SettleRevenge(BattleState& state) {
   for (auto& fallen : state.enemies) {
     if (fallen.monster != Monster::LifeLink || !fallen.defeat.revengePending) continue;
@@ -80,14 +87,21 @@ StepResult SettleBatch(BattleState& state) {
 }
 
 StepResult Revive(BattleState& state, EnemyState& enemy) {
+  if (enemy.isAlive() || enemy.defeat.retired) return Fault();
   const bool linked = enemy.monster == Monster::LifeLink;
-  const int hp = linked ? 15 : 12;
-  if (enemy.isAlive() || enemy.defeat.retired || enemy.maxHp < hp ||
-      (!linked && state.stamp.round == kLastRound)) return Fault();
-  enemy.hp = hp;
+  if (linked) {
+    if (enemy.maxHp < 15) return Fault();
+    enemy.hp = 15;
+  } else {
+    constexpr int kUndyingHpGain = 4;
+    if (state.stamp.round == kLastRound || enemy.maxHp <= 0 ||
+        enemy.maxHp > std::numeric_limits<int>::max() - kUndyingHpGain) return Fault();
+    enemy.maxHp += kUndyingHpGain;
+    enemy.hp = enemy.maxHp;
+    enemy.defeat.firstRound = state.stamp.round + 1;
+  }
   enemy.block = 0;
   enemy.defeat.wakeRound = 0;
-  if (!linked) enemy.defeat.firstRound = state.stamp.round + 1;
   // 状态接口只处理存活实体；先恢复生命，再清除假死前的临时状态。
   // 死士的永久力量在假死时不参与任何其他机制，可直接保留原登记。
   for (std::size_t i = enemy.statuses.size(); i > 0; --i) {
@@ -129,6 +143,7 @@ class FinishBatch final : public ActionFinalizer {
 bool EnemyDefeat::Initialize(BattleState& state) {
   std::vector<EnemyState*> barrels;
   for (auto& enemy : state.enemies) {
+    if (enemy.monster == Monster::FeignDeath) enemy.defeat.undyingRemaining = 2;
     if (enemy.monster == Monster::Barrel) barrels.push_back(&enemy);
   }
   if (barrels.size() == 2) {
@@ -142,14 +157,23 @@ bool EnemyDefeat::Initialize(BattleState& state) {
 
 bool EnemyDefeat::IsTrueKill(const BattleState& state, const EnemyState& enemy) {
   if (enemy.monster == Monster::LifeLink) return false;
-  return enemy.monster != Monster::FeignDeath || enemy.defeat.feignUsed ||
-         !HasStanding(state, Monster::FeignDeath);
+  return UndyingRemaining(enemy) == 0 || !HasOtherStanding(state, enemy);
 }
 
 bool EnemyDefeat::IsFeigning(const EnemyState& enemy) {
   return !enemy.isAlive() && !enemy.defeat.retired &&
          (enemy.monster == Monster::LifeLink ||
           (enemy.monster == Monster::FeignDeath && enemy.defeat.wakeRound != 0));
+}
+
+int EnemyDefeat::UndyingRemaining(const EnemyState& enemy) {
+  return enemy.monster == Monster::FeignDeath && !enemy.defeat.retired ? enemy.defeat.undyingRemaining : 0;
+}
+
+void EnemyDefeat::RetirePendingGhouls(BattleState& state) {
+  for (auto& enemy : state.enemies) {
+    if (enemy.monster == Monster::FeignDeath && IsFeigning(enemy)) Retire(state, enemy);
+  }
 }
 
 EnemyDefeat::ZeroResult EnemyDefeat::OnZero(BattleState& state, const DamageRequest& request) {
@@ -167,6 +191,16 @@ EnemyDefeat::ZeroResult EnemyDefeat::OnZero(BattleState& state, const DamageRequ
       traits.stunned = false;
       state.defeatBatch.disarmPending = true;
       return Zero::TrueDeath;
+    case Monster::Swordsman: {
+      // 倒影属于阵容中在它前面的最近剑士。只让仍存活的倒影退场，不作击杀结算。
+      for (auto& minion : state.enemies) {
+        if (minion.monster == Monster::Mirror && minion.isAlive() &&
+            EnemyReactions::MirrorLeader(state, minion) == enemy) {
+          Retire(state, minion, Retirement::Escaped);
+        }
+      }
+      return Zero::TrueDeath;
+    }
     case Monster::Infection: {
       // 试药鼠属于阵容中在它前面的最近医生；只让该医生仍存活的爪牙退场。
       bool owned = false;
@@ -178,22 +212,20 @@ EnemyDefeat::ZeroResult EnemyDefeat::OnZero(BattleState& state, const DamageRequ
       }
       return Zero::TrueDeath;
     }
-    case Monster::FeignDeath:
-      if (!IsTrueKill(state, *enemy)) {
+    case Monster::FeignDeath: {
+      const bool hasOtherStanding = HasOtherStanding(state, *enemy);
+      if (UndyingRemaining(*enemy) > 0 && hasOtherStanding) {
         if (state.stamp.round == kLastRound) return Zero::Fault;
-        for (auto& ally : state.enemies) {
-          if (ally.monster == Monster::FeignDeath) ally.defeat.feignUsed = true;
-        }
+        --traits.undyingRemaining;
         traits.wakeRound = state.stamp.round + 1;
         enemy->block = 0;
         ClearIntent(state, *enemy);
         return Zero::Handled;
       }
-      for (auto& ally : state.enemies) {
-        if (ally.monster == Monster::FeignDeath && ally.defeat.wakeRound != 0) Retire(state, ally);
-      }
+      if (!hasOtherStanding) RetirePendingGhouls(state);
       traits.retired = true;
       return Zero::TrueDeath;
+    }
     case Monster::LifeLink:
       if (!HasStanding(state, Monster::LifeLink)) {
         for (auto& ally : state.enemies) {
@@ -242,6 +274,10 @@ StepResult EnemyDefeat::ResolveExplosion(ActionContext& context) {
     for (const auto& player : state.players) if (player.isAlive()) targets.push_back(player.entity);
     for (const auto& enemy : state.enemies) if (enemy.isAlive()) targets.push_back(enemy.entity);
     for (const auto target : targets) {
+      // 前一段可能杀死或遣散后续目标（例如剑士的倒影）。
+      const auto alive = StatusSystem::IsAlive(state, target);
+      if (!alive) return Fault();
+      if (!*alive) continue;
       // 只有此机制可从已死的桶出手；AttackAmount 仍使用目标的易伤和减伤规则。
       const auto amount = StatusSystem::AttackAmount(state, source, target, 8);
       if (!amount) return Fault();
@@ -249,7 +285,11 @@ StepResult EnemyDefeat::ResolveExplosion(ActionContext& context) {
       if (!std::holds_alternative<StepCompleted>(hit)) return hit;
     }
     for (const auto target : targets) {
-      if (StatusSystem::Apply(state, source, target, kVulnerableStatus, 2) == StatusResult::Fault) return Fault();
+      const auto alive = StatusSystem::IsAlive(state, target);
+      if (!alive) return Fault();
+      if (*alive && StatusSystem::Apply(state, source, target, kVulnerableStatus, 2) == StatusResult::Fault) {
+        return Fault();
+      }
     }
   }
   batch.pendingExplosions.clear();
@@ -293,13 +333,15 @@ void EnemyDefeat::ScheduleBatch(ActionContext& context, std::vector<std::unique_
 StepResult EnemyDefeat::BeginPhase(ActionContext& context) {
   auto& state = context.state();
   if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
-  // 玩家可阻止食尸鬼复活，直到这一阶段开始，之后不受不同站位毒伤的干扰。
+  // 先统一结算本阶段到期的假死，不按敌方站位或后续伤害的顺序复活。
   for (auto& enemy : state.enemies) {
     const auto wake = enemy.defeat.wakeRound;
     if (enemy.monster == Monster::FeignDeath && IsFeigning(enemy) && wake <= state.stamp.round) {
       const auto result = Revive(state, enemy);
       if (!std::holds_alternative<StepCompleted>(result)) return result;
     }
+  }
+  for (auto& enemy : state.enemies) {
     if (enemy.monster == Monster::Barrel && enemy.isAlive() && enemy.defeat.fuseRound != 0 &&
         enemy.defeat.fuseRound <= state.stamp.round) {
       Retire(state, enemy);

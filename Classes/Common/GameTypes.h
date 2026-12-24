@@ -57,6 +57,7 @@ enum class StatusType
     kFan,
     kRandomAim,
     kIntangible,
+    kCardIntangible,
     kReplay,
     kRegeneration,
     kBarricade,
@@ -70,7 +71,12 @@ enum class StatusType
     kFeigning,
     kEscaped,
     kUnknown,
-    kRitual
+    kRitual,
+    kMinion,
+    kHearing,
+    kUndying,
+    kAttackDexterity,
+    kEnemyAbility
 };
 enum class TurnPhase
 {
@@ -127,6 +133,8 @@ struct CardData
     int value = 0;
     int value2 = 0;
     int damage = 0; // 攻击牌基础伤害
+    int focus_multiplier = 1;
+    bool leftmost_damage = false;
     int block = 0;  // 技能牌基础格挡
     bool upgraded = false;
     bool exhaust = false;
@@ -161,10 +169,26 @@ struct CardViewData
     bool unplayable = false;
     std::string blocked_reason;
     std::int32_t infection = 0;
+    bool inky = false;
+    int focus_multiplier = 1;
+    bool leftmost_damage = false;
+    bool added_ethereal = false;
+    bool added_exhaust = false;
+    bool added_retain = false;
+    bool added_sly = false;
+    int replay = 0;
 
-    std::string InfectionLabel() const
+    std::vector<std::string> InstanceTags() const
     {
-        return infection > 0 ? "感染×" + std::to_string(infection) : "";
+        std::vector<std::string> tags;
+        if (replay > 0) tags.push_back("重放×" + std::to_string(replay));
+        if (added_ethereal) tags.emplace_back("虚无");
+        if (added_exhaust) tags.emplace_back("消耗");
+        if (added_retain) tags.emplace_back("保留");
+        if (added_sly) tags.emplace_back("奇巧");
+        if (infection > 0) tags.push_back("感染×" + std::to_string(infection));
+        if (inky) tags.emplace_back("墨影");
+        return tags;
     }
 
     std::string CostLabel() const
@@ -175,9 +199,9 @@ struct CardViewData
 
     std::string ListLabel() const
     {
-        const auto infection_label = InfectionLabel();
-        return name + (upgraded ? "+" : "") + "  ·  " + CostLabel() + (unplayable ? "" : "费") +
-               (infection_label.empty() ? "" : "  ·  " + infection_label);
+        std::string label = name + (upgraded ? "+" : "") + "  ·  " + CostLabel() + (unplayable ? "" : "费");
+        for (const auto& tag : InstanceTags()) label += "  ·  " + tag;
+        return label;
     }
 };
 
@@ -193,6 +217,8 @@ inline CardViewData ToCardViewData(const CardData& card)
     data.faction = card.faction;
     data.upgraded = card.upgraded;
     data.base_damage = card.damage;
+    data.focus_multiplier = card.focus_multiplier;
+    data.leftmost_damage = card.leftmost_damage;
     data.damage = card.damage;
     data.base_block = card.block;
     data.block = card.block;
@@ -206,6 +232,7 @@ struct StatusStack
 {
     StatusType type = StatusType::kStrength;
     int amount = 0;
+    std::uint32_t ability_id = 0;
 };
 
 struct CharacterData
@@ -258,6 +285,8 @@ inline const char* ToDisplayName(StatusType type)
             return "目中无人";
         case StatusType::kIntangible:
             return "无实体";
+        case StatusType::kCardIntangible:
+            return "幽魂";
         case StatusType::kReplay:
             return "重放";
         case StatusType::kRegeneration:
@@ -284,6 +313,16 @@ inline const char* ToDisplayName(StatusType type)
             return "逃离";
         case StatusType::kRitual:
             return "仪式";
+        case StatusType::kMinion:
+            return "爪牙";
+        case StatusType::kHearing:
+            return "循声";
+        case StatusType::kUndying:
+            return "不死";
+        case StatusType::kAttackDexterity:
+            return "调节气息";
+        case StatusType::kEnemyAbility:
+            return "固有能力";
         case StatusType::kUnknown:
             break;
     }

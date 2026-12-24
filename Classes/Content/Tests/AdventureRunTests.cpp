@@ -247,6 +247,10 @@ void CheckShopPurchases() {
   // 古钱币提供 300 金币；没有这个拾取效果就不够在同店购买两件商品。
   AncientResult start{ancient::A02, StarterDeck(CardPool::Ironclad), 38, 80};
   start.gainedRelic = start.shownRelic = RareRelic(19);
+  const auto bellIndex = start.deck.size();
+  start.deck.push_back({CardId(CardPool::Special, 7), false});
+  const auto copyIndex = start.deck.size();
+  start.deck.push_back({CardId(CardPool::Ironclad, 3), true});
   const auto path = Route(1, {RoomType::Shop, RoomType::Shop});
   std::set<RelicDefinitionId> tested;
   for (unsigned seed = 0; seed < 64 && tested.size() < 4; ++seed) {
@@ -259,14 +263,25 @@ void CheckShopPurchases() {
     Check(item.price >= 158 && item.price <= 192 && !item.taken && !run.ChooseRelic(a, 1, 0, 2, 20) &&
           run.Resources().Players()[0].gold == 399, "非法购买未原子拒绝");
     const bool mirror = item.id == ShopRelic(4);
-    Check(run.ChooseRelic(a, 1, 0, 2, mirror ? std::optional<std::size_t>{0} : std::nullopt) &&
-          !run.ChooseRelic(a, 1, 0, 2) && run.Resources().Players()[0].gold == 399 - item.price &&
+    Check(!run.RemoveAtShop(a, 1, 0, bellIndex) &&
+          (!mirror || !run.ChooseRelic(a, 1, 0, 2, bellIndex)), "商店不可删除或复制铃铛的诅咒");
+    const auto target = mirror ? std::optional<std::size_t>{copyIndex} : std::nullopt;
+    if (mirror) {
+      Check(!run.ChooseRelic(a, 1, 0, 2) && run.Resources().Players().front().gold == 399 &&
+            run.Resources().Players().front().deck.size() == start.deck.size() &&
+            !run.Resources().Assets(a)->relics.count(item.id) && !run.OpenRelics(a)->slots[2].taken,
+            "镜子未选复制目标时不得扣钱、发牌或售出");
+    }
+    Check(run.ChooseRelic(a, 1, 0, 2, target) && !run.ChooseRelic(a, 1, 0, 2, target) &&
+          run.Resources().Players()[0].gold == 399 - item.price &&
           run.OpenRelics(a)->slots[2].taken && run.OpenRelics(a)->slots[0].price == shelf.slots[0].price,
           "购买应只扣款一次且不刷新原价");
     const auto& p = run.Resources().Players().front();
     if (mirror) {
-      Check(p.deck.size() == 11 && p.deck.back().definition == p.deck[0].definition && !p.deck.back().upgraded,
-            "镜子不应强制升级或替换原牌");
+      Check(p.deck.size() == start.deck.size() + 1 && p.deck[copyIndex].definition == start.deck[copyIndex].definition &&
+            p.deck[copyIndex].upgraded && p.deck.back().definition == p.deck[copyIndex].definition &&
+            p.deck.back().upgraded && run.Resources().Assets(a)->relics.count(item.id),
+            "镜子应按原牌组下标复制升级牌，且不替换原牌");
     } else if (item.id == ShopRelic(7)) {
       Check(p.hp == 87 && p.maxHp == 87, "华夫饼未先提高上限再回满");
     } else if (item.id == ShopRelic(1)) {
@@ -281,7 +296,8 @@ void CheckShopPurchases() {
 }
 
 void CheckEliteRelic() {
-  AncientResult start{ancient::A02, StarterDeck(CardPool::Ironclad), 80, 80};
+  // 奖励顺序测试仍走正式精英战；使用合法的攻击构筑验证胜利后的流程。
+  AncientResult start{ancient::A02, std::vector<DeckEntry>(10, {CardId(CardPool::Ironclad, 113), true}), 80, 80};
   start.gainedRelic = start.shownRelic = CommonRelic(1);
   AdventureRun run({{a, kIroncladCharacter, start}}, Route(1, {RoomType::Elite, RoomType::Shop}), 12);
   Check(run.Enter(0) && !run.OpenRelics(a) && !run.ChooseRelic(a, 1, 0, 0), "精英战开始前不能领取");
@@ -289,8 +305,9 @@ void CheckEliteRelic() {
   Check(opening.update.frame && opening.update.frame->snapshot.players[0].combatant.block == 10 &&
         !run.OpenRelics(a), "A02 的锚没有通过战斗注册表生效");
   FirstPick rng;
-  Check(Play(run).outcome == BattleOutcome::Victory && run.Finish() && !run.OpenRelics(a) &&
-        run.OpenCards(first, a, rng) && run.ChooseCard(first, a, std::nullopt), "精英战胜利或奖励顺序错误");
+  Check(Play(run).outcome == BattleOutcome::Victory, "正式精英战没有获胜");
+  Check(run.Finish() && !run.OpenRelics(a) && run.OpenCards(first, a, rng) &&
+        run.ChooseCard(first, a, std::nullopt), "精英战奖励顺序错误");
   const auto offer = run.OpenRelics(a).value();
   Check(offer.slots.size() == 1 && offer.slots[0].id != CommonRelic(1) &&
         run.ChooseRelic(a, 1, 0, 0) && !run.ChooseRelic(a, 1, 0, 0) &&
@@ -384,9 +401,12 @@ void CheckDeferredHealing() {
 
 void CheckCurseEvent() {
   const auto curse = CardId(CardPool::Special, 8);
+  const auto bellCurse = CardId(CardPool::Special, 7);
   const auto key = GeneralBossRelicId(3);
   const auto second = Route(2, {RoomType::Chest, RoomType::Event});
   AncientResult start{ancient::C01, std::vector<DeckEntry>(12, {CardId(CardPool::Ironclad, 113), true}), 200, 200};
+  const auto bellIndex = start.deck.size();
+  start.deck.push_back({bellCurse, false});
   Check(BattleContent().findRelic(key) != nullptr, "诅咒钥匙缺少正式战斗定义");
   for (std::uint64_t seed = 0; seed < 512; ++seed) {
     StageEncounters revealed(second, seed);
@@ -413,11 +433,143 @@ void CheckCurseEvent() {
           "拥有可删诅咒时消字墨应进入正式候选");
     const auto& deck = run.Resources().Players().front().deck;
     const auto it = std::find_if(deck.begin(), deck.end(), [curse](const auto& c) { return c.definition == curse; });
-    Check(it != deck.end() && run.SettleEvent({{a, {static_cast<std::size_t>(it - deck.begin())}}}) &&
-          !run.SettleEvent() && countCurse(run) == 0, "消字墨应删除实得诅咒且不重复结算");
+    Check(it != deck.end() && !run.SettleEvent({{a, {bellIndex}}}) &&
+          run.SettleEvent({{a, {static_cast<std::size_t>(it - deck.begin())}}}) && !run.SettleEvent() &&
+          run.Resources().Players()[0].deck[bellIndex].definition == bellCurse && countCurse(run) == 0,
+          "消字墨应删除实得的残留诅咒，但拒绝铃铛诅咒且不重复结算");
     return;
   }
   throw std::runtime_error("未找到可领取诅咒钥匙的固定种子");
+}
+
+void CheckCallingBell() {
+  constexpr auto bell = GeneralBossRelicId(11);
+  constexpr auto curse = CardId(CardPool::Special, 7);
+  constexpr auto lingering = CardId(CardPool::Special, 8);
+  AncientResult start{ancient::A02, StarterDeck(CardPool::Ironclad), 80, 80};
+  start.shownRelic = CommonRelic(28);
+  start.gainedRelic = CommonRelic(28);
+  const auto bossRoom = Route(1, {RoomType::Boss});
+  for (std::uint64_t seed = 0; seed < 128; ++seed) {
+    AdventureRun run({{a, kIroncladCharacter, start}, hunter}, bossRoom, seed);
+    Check(run.Enter(0) && run.StartBattle(first, 42).update.frame && run.DebugWin(first).frame && run.Finish(),
+          "召唤铃铛测试首领战未结算");
+    FirstPick rng;
+    for (const auto player : {a, b}) {
+      Check(run.OpenCards(first, player, rng) && run.ChooseCard(first, player, std::nullopt),
+            "应能跳过首领选牌");
+    }
+    const auto unopened = run.Checkpoint().value();
+    const auto offer = run.OpenBossRelics(a);
+    Check(offer.has_value(), "必须有首领遗物三栏");
+    if (offer->relics[0] != bell) continue;
+    const auto before = run.Checkpoint().value();
+    const auto& p = before.resources.Players()[0];
+    const auto& assets = *before.resources.Assets(a);
+    const auto& peer = *before.resources.Assets(b);
+    Check(run.OpenBossRelics(a)->relics == offer->relics && !assets.relics.count(bell) &&
+          p.deck.size() == start.deck.size() && !run.ChooseBossRelic(a, StageBoss::Taotie, bell, {0}),
+          "展示和非法选择不应授予铃铛、诅咒或额外遗物");
+
+    // 只编辑测试用的检查点副本，构造已见池耗尽等无法稳定跑出的边界。
+    const auto emptyTier = [](AdventureCheckpoint& cp, Rarity rarity) {
+      auto& owned = *const_cast<SeatAssets*>(cp.resources.Assets(a));
+      for (const auto& relic : RelicCatalog()) {
+        if (relic.source == RelicSource::Regular && relic.rarity == rarity) owned.pool.MarkShown(relic.id);
+      }
+    };
+    for (const auto rarity : {Rarity::Common, Rarity::Uncommon, Rarity::Rare}) {
+      auto exhausted = unopened;
+      emptyTier(exhausted, rarity);
+      AdventureRun noOffer(std::move(exhausted));
+      Check(noOffer.OpenBossRelics(a).value().relics[0] != bell,
+            "任一固定品质无合法候选时不得展示铃铛");
+    }
+    auto emptyRare = before;
+    emptyTier(emptyRare, Rarity::Rare);
+    const auto discardCheckpoint = EncodeAdventure(emptyRare);
+    AdventureRun fail(std::move(emptyRare));
+    Check(!fail.ChooseBossRelic(a, StageBoss::Taotie, bell) &&
+          EncodeAdventure(fail.Checkpoint().value()) == discardCheckpoint,
+          "稀有池在提交时不足，应回滚诅咒和前两档拾取、不消耗首领选择");
+    auto fixed = before;
+    auto& fixedAssets = *const_cast<SeatAssets*>(fixed.resources.Assets(a));
+    for (const auto& relic : RelicCatalog()) {
+      if (relic.source == RelicSource::Regular && relic.id != CommonRelic(29) &&
+          relic.id != UncommonRelic(14) && relic.id != UncommonRelic(26) &&
+          relic.id != RareRelic(19)) fixedAssets.pool.MarkShown(relic.id);
+    }
+    for (const bool goldRestricted : {true, false}) {
+      auto restricted = fixed;
+      auto& seat = const_cast<EventPlayer&>(restricted.resources.Players()[0]);
+      if (goldRestricted) seat.canGainGold = false;
+      else seat.canGainPotion = false;
+      AdventureRun noGrant(std::move(restricted));
+      Check(!noGrant.ChooseBossRelic(a, StageBoss::Taotie, bell), "仍须遵守正常金币和药水遗物限制");
+    }
+    AdventureRun ordered(std::move(fixed));
+    Check(ordered.ChooseBossRelic(a, StageBoss::Taotie, bell) &&
+          ordered.Resources().Players()[0].gold == p.gold + 300 &&
+          ordered.Resources().Assets(a)->relics.count(CommonRelic(29)),
+          "先入组的诅咒不应触发同批稍后拿到的陶瓷鱼，古钱币仍应兑现拾取金币");
+    auto mutual = before;
+    auto& almostFull = const_cast<EventPlayer&>(mutual.resources.Players()[0]);
+    almostFull.deck.resize(4095, {CardId(CardPool::Ironclad, 1), false});
+    auto& mutualAssets = *const_cast<SeatAssets*>(mutual.resources.Assets(a));
+    for (const auto& relic : RelicCatalog()) {
+      if (relic.source == RelicSource::Regular && relic.id != CommonRelic(2) &&
+          relic.id != CommonRelic(29) && relic.id != UncommonRelic(26) &&
+          relic.id != RareRelic(19)) mutualAssets.pool.MarkShown(relic.id);
+    }
+    AdventureRun paired(std::move(mutual));
+    Check(paired.ChooseBossRelic(a, StageBoss::Taotie, bell) &&
+          paired.Resources().Players()[0].deck.size() == 4096 && !paired.Resources().Players()[0].canAddCard &&
+          paired.Resources().Assets(a)->relics.count(CommonRelic(2)) &&
+          paired.Resources().Assets(a)->relics.count(UncommonRelic(26)) &&
+          !paired.Resources().Assets(a)->relics.count(CommonRelic(29)),
+          "罕见仅剩招财异鱼时，应选择不与之冲突的普通遗物");
+    auto blocked = unopened;
+    auto& full = const_cast<EventPlayer&>(blocked.resources.Players()[0]);
+    full.deck.resize(4096, {CardId(CardPool::Ironclad, 1), false});
+    full.canAddCard = false;
+    AdventureRun noRoom(std::move(blocked));
+    Check(noRoom.OpenBossRelics(a).value().relics[0] != bell, "永久牌组满栏时不得展示铃铛");
+
+    auto restored = DecodeAdventure(EncodeAdventure(before));
+    Check(restored.has_value(), "可领取铃铛的快照应能重载");
+    AdventureRun replay(std::move(*restored));
+    Check(run.ChooseBossRelic(a, StageBoss::Taotie, bell) &&
+          replay.ChooseBossRelic(a, StageBoss::Taotie, bell) &&
+          !run.ChooseBossRelic(a, StageBoss::Taotie, bell), "铃铛只能领取一次");
+    const auto& after = run.Resources().Players()[0];
+    const auto& gained = *run.Resources().Assets(a);
+    Check(after.deck.size() == p.deck.size() + 1 && after.deck.back().definition == curse &&
+          !after.deck.back().upgraded && gained.placeholders == assets.placeholders &&
+          gained.acquisitionOrder.size() == assets.acquisitionOrder.size() + 4 &&
+          gained.acquisitionOrder[assets.acquisitionOrder.size()] == bell &&
+          run.Resources().Assets(b)->acquisitionOrder == peer.acquisitionOrder &&
+          run.Resources().Players()[1].deck.size() == before.resources.Players()[1].deck.size(),
+          "被选席才应收到铃铛、诅咒和三件非占位遗物");
+    auto legal = assets.pool;
+    auto held = assets.relics;
+    held.insert(bell);
+    std::size_t index = assets.acquisitionOrder.size() + 1;
+    for (const auto rarity : {Rarity::Common, Rarity::Uncommon, Rarity::Rare}) {
+      const auto id = gained.acquisitionOrder[index++];
+      const auto candidates = legal.Candidates({p.character, after.deck, held}, RelicSource::Regular);
+      Check(gained.pool.Seen(id) && gained.relics.count(id) && std::any_of(candidates.begin(), candidates.end(),
+            [id, rarity](const auto& r) { return r.id == id && r.rarity == rarity; }),
+            "各档应独立取本人已实现、合法、未见未持有的常规遗物");
+      legal.MarkShown(id);
+      held.insert(id);
+    }
+    Check(EncodeAdventure(run.Checkpoint().value()) == EncodeAdventure(replay.Checkpoint().value()),
+          "重载待领铃铛必须按同一席位、房间、品质重现实际发放");
+    Check(!EligibleEvent(EventId::T18, 2, 5, {after}) && !CanRemoveEventCard({curse}) &&
+          CanRemoveEventCard({lingering}), "消字墨不得把铃铛诅咒当成可删除目标");
+    return;
+  }
+  throw std::runtime_error("未找到可领取召唤铃铛的种子");
 }
 
 void CheckPersonalTrades() {
@@ -679,6 +831,7 @@ int main() {
     CheckArenaRelic();
     CheckEventRelicFights();
     CheckCurseEvent();
+    CheckCallingBell();
     CheckDeferredHealing();
     CheckPersonalTrades();
     CheckShopRemovalAndSavings();

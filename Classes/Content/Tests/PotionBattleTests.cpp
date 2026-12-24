@@ -473,7 +473,16 @@ void BasicAndRolePotions() {
   const auto exploded = damage.Use(Id::ExplosivePotion);
   checkUse(exploded);
   Check(CountEvents<DamageAppliedEvent>(exploded) == 2 && damage.Enemy().combatant.hp == hp[0].combatant.hp - 10 &&
-        damage.core.snapshot().enemies[1].combatant.hp == hp[1].combatant.hp - 5, "爆炸药水逐敌结算且可被开场盾吸收");
+        damage.core.snapshot().enemies[1].combatant.hp == hp[1].combatant.hp - 10, "爆炸药水逐敌结算；酸囊虫不再有开场盾");
+  Battle shielded;
+  shielded.Start({}, 80, 80, {Id::ExplosivePotion}, false, false, kIroncladCharacter,
+                 {EncounterPool::Weak, 3, 3});
+  const auto beforeShield = shielded.core.snapshot().enemies.at(1).combatant;
+  const auto blockedBlast = shielded.Use(Id::ExplosivePotion);
+  checkUse(blockedBlast);
+  const auto afterShield = shielded.core.snapshot().enemies.at(1).combatant;
+  Check(beforeShield.block == 8 && afterShield.block == 0 && afterShield.hp == beforeShield.hp - 2 &&
+        CountEvents<DamageAppliedEvent>(blockedBlast) == 2, "爆炸药水仍可被重装角斗士的开场盾吸收");
   for (auto p : {Id::WeakPotion, Id::FearPotion})
     checkUse(damage.Submit(UsePotionCommand{PotionRef(p), {damage.Enemy().combatant.id}, 1}));
   checkUse(damage.Use(Id::SoulbindPotion, 1));

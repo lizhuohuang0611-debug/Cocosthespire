@@ -110,7 +110,7 @@ class StatusSystem {
    ***************************************************************************/
   static std::optional<std::int32_t> AttackAmount(
       const BattleState& state, EntityId actor, EntityId target,
-      std::int32_t base);
+      std::int32_t base, int focus_multiplier = 1);
 };
 
 }  // namespace cts::battle

@@ -31,6 +31,7 @@ class DamageAction final : public GameAction {
     返 回 值：无（构造函数）。
     说    明：不立即扣血，默认类别为普通攻击。
    ***************************************************************************/
+  explicit DamageAction(DamageRequest request) : request_(request) {}
   DamageAction(std::optional<EntityId> source, EntityId target, int amount,
                DamageKind kind = DamageKind::Attack);
 

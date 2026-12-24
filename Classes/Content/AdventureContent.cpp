@@ -9,9 +9,19 @@
 namespace cts::content {
 using namespace cts::battle;
 
+std::optional<std::size_t> AdventureContent::PendingCardRewardGroup(PlayerId player) const {
+  const auto seat = rewards_.find(player);
+  if (seat == rewards_.end()) return std::nullopt;
+  const auto& groups = seat->second.groups;
+  for (std::size_t group = 0; group < groups.size(); ++group) {
+    if (!groups[group].offer || !groups[group].offer->resolved) return group;
+  }
+  return std::nullopt;
+}
+
 bool AdventureContent::RewardsComplete() const {
-  return std::all_of(rewards_.begin(), rewards_.end(), [](const auto& entry) {
-    return entry.second.offer && entry.second.offer->resolved;
+  return std::none_of(rewards_.begin(), rewards_.end(), [this](const auto& entry) {
+    return PendingCardRewardGroup(entry.first).has_value();
   });
 }
 
@@ -146,18 +156,26 @@ bool AdventureContent::Cancel(BattleId id, BattleUpdate* update) {
 std::optional<BattleSettlement> AdventureContent::Finish() {
   if (!active_) return std::nullopt;
   const auto snapshot = core_.snapshot();
-  if (snapshot.stamp.battle != *active_ || !snapshot.outcome || !game_.applyTerminal(snapshot)) {
-    return std::nullopt;
+  if (snapshot.stamp.battle != *active_ || !snapshot.outcome) return std::nullopt;
+  std::map<PlayerId, std::size_t> counts;
+  std::map<PlayerId, SeatReward> rewards;
+  if (snapshot.outcome == BattleOutcome::Victory && !finalBattle_ && (!event_ || !event_->specified)) {
+    for (const auto& seat : game_.players()) {
+      const auto extra = core_.killReward(seat.player).extraCardGroups;
+      const auto count = 1 + static_cast<std::size_t>(extra);
+      counts.emplace(seat.player, count);
+      rewards.emplace(seat.player, SeatReward{FindCharacterInfo(seat.character)->pool,
+                                             std::vector<RewardGroup>(count)});
+    }
   }
+  if (!game_.applyTerminal(snapshot, counts)) return std::nullopt;
   active_.reset();
+  rewards_.swap(rewards);
   BattleSettlement result{*snapshot.outcome, {}};
   if (result.outcome == BattleOutcome::Victory) {
     victory_ = snapshot.stamp.battle;
     for (const auto& seat : game_.players()) {
       const auto& hero = *FindCharacterInfo(seat.character);
-      if (!finalBattle_ && (!event_ || !event_->specified)) {
-        rewards_.emplace(seat.player, SeatReward{hero.pool, std::nullopt});
-      }
       if (hero.starterRelic == kBurningBlood) {
         result.burningBloodHealing.emplace(seat.player, BurningBloodHealing(seat.hp, seat.maxHp));
       }
@@ -168,12 +186,17 @@ std::optional<BattleSettlement> AdventureContent::Finish() {
 
 const AdventureCardOffer* AdventureContent::OpenCards(BattleId id, PlayerId player,
     DecisionRandom& random, RewardOptions options) {
+  return OpenCards(id, player, 0, random, options);
+}
+
+const AdventureCardOffer* AdventureContent::OpenCards(BattleId id, PlayerId player, std::size_t group,
+    DecisionRandom& random, RewardOptions options) {
   const auto it = rewards_.find(player);
-  if (victory_ != id || it == rewards_.end()) return nullptr;
-  auto& seat = it->second;
-  if (seat.offer) {
-    if (seat.offer->HasShortfall() && options.mode == RewardMode::RequireFull) return nullptr;
-    return &*seat.offer;
+  if (victory_ != id || it == rewards_.end() || group >= it->second.groups.size()) return nullptr;
+  auto& reward = it->second.groups[group];
+  if (reward.offer) {
+    if (reward.offer->HasShortfall() && options.mode == RewardMode::RequireFull) return nullptr;
+    return &*reward.offer;
   }
 
   AdventureCardOffer offer;
@@ -190,9 +213,9 @@ const AdventureCardOffer* AdventureContent::OpenCards(BattleId id, PlayerId play
   if (options.questionCard) ++offer.required;
   if (options.rarity != Rarity::Common && options.rarity != Rarity::Uncommon &&
       options.rarity != Rarity::Rare) return nullptr;
-  auto pool = PlayableRewardCards(seat.pool, rewards_.size() == 2, options.rarity, options.upgraded);
+  auto pool = PlayableRewardCards(it->second.pool, rewards_.size() == 2, options.rarity, options.upgraded);
   if (pool.size() < offer.required && options.mode != RewardMode::AllowShortfallForTesting) {
-    seat.shortfall = true;
+    reward.shortfall = true;
     return nullptr;
   }
   // 联调可少发但不跨品质补牌；零候选仍保留可显式跳过的奖励记录。
@@ -202,24 +225,29 @@ const AdventureCardOffer* AdventureContent::OpenCards(BattleId id, PlayerId play
     if (!cards) return nullptr;
     offer.choices = std::move(*cards);
   }
-  seat.offer = std::move(offer);
-  return &*seat.offer;
+  reward.offer = std::move(offer);
+  return &*reward.offer;
 }
 
 bool AdventureContent::ChooseCard(BattleId id, PlayerId player, std::optional<std::size_t> index) {
+  return ChooseCard(id, player, 0, index);
+}
+
+bool AdventureContent::ChooseCard(BattleId id, PlayerId player, std::size_t group,
+                                  std::optional<std::size_t> index) {
   const auto it = rewards_.find(player);
-  if (victory_ != id || it == rewards_.end()) return false;
-  auto& seat = it->second;
-  if (!seat.offer) {
+  if (victory_ != id || it == rewards_.end() || group >= it->second.groups.size()) return false;
+  auto& reward = it->second.groups[group];
+  if (!reward.offer) {
     // 只有已检查过的不足额奖励可主动跳过，禁止在未展示前直接领取或跳过。
-    if (!seat.shortfall || index || !game_.chooseCardReward(id, player, {}, std::nullopt)) return false;
-    seat.offer.emplace().resolved = true;
+    if (!reward.shortfall || index || !game_.chooseCardReward(id, player, group, {}, std::nullopt)) return false;
+    reward.offer.emplace().resolved = true;
     return true;
   }
-  auto& offer = *seat.offer;
+  auto& offer = *reward.offer;
   if (offer.resolved || (index && *index >= offer.choices.size())) return false;
   // 只有核心接受这次永久写回后，才可以锁定本地选项。失败不重新抽牌。
-  if (!game_.chooseCardReward(id, player, offer.choices, index)) return false;
+  if (!game_.chooseCardReward(id, player, group, offer.choices, index)) return false;
   offer.selected = index;
   offer.resolved = true;
   return true;

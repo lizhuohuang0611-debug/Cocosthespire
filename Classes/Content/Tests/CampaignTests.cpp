@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "Content/AdventureRun.h"
+#include "Content/AdventureSave.h"
 #include "Content/Dragon.h"
 #include "Content/Events/EventBenefits.h"
 #include "Core/Contracts/StatusIds.h"
@@ -240,7 +241,15 @@ void CheckEventRetry() {
 }
 
 void CheckMirrorAndPrices() {
-  AdventureRun run({Fixture(a)}, Map(1, {RoomType::Boss}), 293);
+  auto seat = Fixture(a);
+  const auto strike = CardId(CardPool::Ironclad, 1);
+  const auto waveBase = CardId(CardPool::Event, 11);
+  const auto waveNext = CardId(CardPool::Event, 12);
+  const auto waveMax = CardId(CardPool::Event, 13);
+  seat.ancient->deck[1].upgraded = false;  // 同定义的相邻槽位，只有被选中的实例升级。
+  seat.ancient->deck.push_back({waveBase});
+  seat.ancient->deck.push_back({waveMax});
+  AdventureRun run({seat}, Map(1, {RoomType::Boss}), 293);
   Check(run.Enter(0) && run.StartBattle(first, 42).update.frame, "印章测试开战失败");
   Win(run);
   Skip(run, first, a);
@@ -256,14 +265,41 @@ void CheckMirrorAndPrices() {
   const auto offer = run.OpenBossRelics(a).value();
   const auto stamp = BossRelicId(StageBoss::Mirror, 3);
   const auto index = run.Resources().Players()[0].deck.size() - 1;
-  Check(offer.relics[2] == stamp && !run.ChooseBossRelic(a, StageBoss::Mirror, stamp) &&
-        !run.ChooseBossRelic(a, StageBoss::Mirror, stamp, {index + 1}) &&
-        !run.OpenBossRelics(a)->selected && run.ChooseBossRelic(a, StageBoss::Mirror, stamp, {index}),
-        "印章非法目标锁死奖励或未允许新领的稀有牌");
-  const auto& deck = run.Resources().Players()[0].deck;
-  Check(deck.size() == index + 2 && !deck[index].upgraded && deck.back().upgraded &&
-        deck.back().definition == deck[index].definition && deck.back().definition == reward->choices[0].definition,
-        "印章改变原牌或未生成独立的升级副本");
+  const auto before = run.Resources().Players()[0].deck;
+  const auto slots = offer.ValidStampSlots(before);
+  const auto checkpoint = run.Checkpoint().value();
+  Check(offer.relics[2] == stamp && std::binary_search(slots.begin(), slots.end(), index) &&
+        !run.ChooseBossRelic(a, StageBoss::Taotie, stamp, {index}) &&
+        !run.ChooseBossRelic(a, StageBoss::Mirror, stamp) &&
+        !run.ChooseBossRelic(a, StageBoss::Mirror, stamp, {index, index}) &&
+        !run.ChooseBossRelic(a, StageBoss::Mirror, stamp, {index + 1}) && !run.OpenBossRelics(a)->selected &&
+        !run.Resources().Assets(a)->relics.count(stamp) &&
+        run.Resources().Players()[0].deck.size() == before.size() && !run.Resources().Players()[0].deck[index].upgraded,
+        "过期或非法目标不得改牌、发放遗物或锁死奖励");
+  const auto checkCopy = [&](AdventureRun& branch, std::size_t slot, DeckEntry expected) {
+    Check(branch.ChooseBossRelic(a, StageBoss::Mirror, stamp, {slot}) &&
+          !branch.ChooseBossRelic(a, StageBoss::Mirror, stamp, {slot}) &&
+          branch.Resources().Assets(a)->relics.count(stamp) == 1, "印章应只生效一次");
+    const auto& deck = branch.Resources().Players()[0].deck;
+    Check(deck.size() == before.size() + 1 && deck.back().definition == expected.definition &&
+          deck.back().upgraded == expected.upgraded, "印章没有增加一张真实形态的永久副本");
+    for (std::size_t i = 0; i < before.size(); ++i) {
+      const auto card = i == slot ? expected : before[i];
+      Check(deck[i].definition == card.definition && deck[i].upgraded == card.upgraded,
+            "只允许升级选中的下标，其他同名牌必须保持不变");
+    }
+  };
+  checkCopy(run, index, {reward->choices[0].definition, true});
+  const auto decoded = DecodeAdventure(EncodeAdventure(checkpoint));
+  Check(decoded.has_value(), "印章待领取记录不能解码");
+  for (const auto& [slot, expected] : std::vector<std::pair<std::size_t, DeckEntry>>{
+      {0, {strike, true}}, {1, {strike, true}}, {10, {waveNext}}, {11, {waveMax}}}) {
+    AdventureRun branch(*decoded);
+    const auto reissued = branch.OpenBossRelics(a);
+    Check(reissued && reissued->ValidStampSlots(branch.Resources().Players()[0].deck) == slots,
+          "恢复锁定的首领奖励时必须还原每个合法下标");
+    checkCopy(branch, slot, expected);
+  }
 
   // 对照同一货架的锁定原价和会员折扣，避免对特价牌连续四舍五入。
   const auto shop = Map(1, {RoomType::Shop});

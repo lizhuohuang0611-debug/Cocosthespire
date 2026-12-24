@@ -35,7 +35,8 @@ bool Eligible(const RelicInfo& item, const RelicContext& c) {
       return c.canGainGold;
     case CommonRelic(36): return c.canGainGold && !c.spentInShop && c.stage < 4;
     case CommonRelic(10): case UncommonRelic(14): case ShopRelic(1): return c.canGainPotion;
-    case ShopRelic(4): return !c.deck.empty() && c.deck.size() < 4096;
+    case ShopRelic(4):
+      return c.deck.size() < 4096 && std::any_of(c.deck.begin(), c.deck.end(), CanCopyRelicDeckCard);
     case ShopRelic(11): return c.deck.size() < 4096;
     default: return true;
   }
@@ -80,6 +81,13 @@ bool HasRelicEffect(RelicDefinitionId id) {
     case ShopRelic(4): case ShopRelic(7): case ShopRelic(9): return true;
     default: return false;
   }
+}
+
+bool CanCopyRelicDeckCard(const battle::DeckEntry& entry) {
+  const auto* card = FindCardInfo(entry.definition);
+  if (!card || !card->CanPlayForm(entry.upgraded)) return false;
+  const auto& def = *card->playable;
+  return !def.base.deckBound && (!entry.upgraded || !def.upgraded->deckBound);
 }
 
 bool CanTradeInRelic(RelicDefinitionId id) {

@@ -85,11 +85,12 @@ void CheckSetup() {
         std::get<PlayerSetupIssue>(PreparePlayer(hero)) == PlayerSetupIssue::CardUnavailable,
         "可打出的战斗专属诱惑不能装入正式永久牌组");
   // 发布不等于可主动打出；T21 只能换定义升阶，不能使用升级布尔值。
-  hero.permanentDeck = {{CardId(CardPool::Ronin, 222), true}, {CardId(CardPool::Special, 5), false}};
+  hero.permanentDeck = {{CardId(CardPool::Ronin, 222), true}, {CardId(CardPool::Special, 5), false},
+                        {CardId(CardPool::Special, 7), false}};
   Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "禁打但已发布的形态应可装配");
   const std::vector<DeckEntry> unavailable{{CardDefinitionId{}, false}, {CardId(CardPool::Event, 11), true},
-      {CardId(CardPool::Colorless, 2), false},
-      {CardId(CardPool::Special, 7), false}, {CardId(CardPool::Special, 5), true},
+      {CardId(CardPool::Colorless, 19), false},
+      {CardId(CardPool::Special, 7), true}, {CardId(CardPool::Special, 5), true},
       {CardId(CardPool::Special, 6), true}};
   for (const auto& card : unavailable) {
     hero.permanentDeck = {card};

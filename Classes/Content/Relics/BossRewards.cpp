@@ -23,10 +23,55 @@ bool Contains(const Range& range, Id id) {
   return std::find(range.begin(), range.end(), id) != range.end();
 }
 
+constexpr std::size_t kDeckLimit = 4096;
+
+bool IsStampFormAllowed(battle::DeckEntry entry) {
+  const auto* card = FindCardInfo(entry.definition);
+  if (!card || !card->CanPlayForm(entry.upgraded) || card->pool == CardPool::Special ||
+      card->kind == CardKind::Status || card->kind == CardKind::Curse ||
+      (card->rarity == Rarity::Special && card->pool != CardPool::Event)) return false;
+  const auto locked = [](const auto& form) { return form.battleOnly || form.deckBound; };
+  return !locked(card->playable->base) && (!entry.upgraded || !locked(*card->playable->upgraded));
+}
+
+std::vector<BossStampTarget> CollectStampSlots(const std::vector<battle::DeckEntry>& deck) {
+  std::vector<BossStampTarget> slots;
+  if (deck.size() >= kDeckLimit) return slots;
+  for (std::size_t i = 0; i < deck.size(); ++i) {
+    if (BossStampForm(deck[i])) slots.push_back({i, deck[i]});
+  }
+  return slots;
+}
+
+// 存档沿用定义白名单，只从首领奖励期间锁定的牌组恢复已发下标。
+std::vector<BossStampTarget> RestoreStampSlots(const BossRelicOffer& offer,
+    const std::vector<battle::DeckEntry>& deck) {
+  auto slots = CollectStampSlots(deck);
+  slots.erase(std::remove_if(slots.begin(), slots.end(), [&](const auto& slot) {
+    return !Contains(offer.stampTargets, slot.original.definition);
+  }), slots.end());
+  return slots;
+}
+
+std::optional<battle::DeckEntry> IssuedStampForm(const BossRelicOffer& offer,
+    const std::vector<battle::DeckEntry>& deck, std::size_t index) {
+  if (offer.selected || !offer.stampSlots || deck.size() >= kDeckLimit || index >= deck.size()) {
+    return std::nullopt;
+  }
+  const auto slot = std::lower_bound(offer.stampSlots->begin(), offer.stampSlots->end(), index,
+      [](const auto& target, std::size_t value) { return target.index < value; });
+  const auto entry = deck[index];
+  if (slot == offer.stampSlots->end() || slot->index != index ||
+      slot->original.definition != entry.definition || slot->original.upgraded != entry.upgraded) {
+    return std::nullopt;
+  }
+  return BossStampForm(entry);
+}
+
 struct DeckTargets {
   std::size_t editable = 0;
   bool hasStrikeOrDefend = false;
-  std::vector<battle::CardDefinitionId> stamp;
+  std::vector<BossStampTarget> stamp;
 };
 
 DeckTargets InspectDeck(const std::vector<battle::DeckEntry>& deck) {
@@ -42,11 +87,8 @@ DeckTargets InspectDeck(const std::vector<battle::DeckEntry>& deck) {
         (card->id == CardId(card->pool, 1) || card->id == CardId(card->pool, 2))) {
       result.hasStrikeOrDefend = true;
     }
-    // 印章发的是实际升级形态，不能只按设计中的 upgradedCost 判断。
-    if (deck.size() < 4096 && card->CanPlayForm(true) && !Contains(result.stamp, card->id)) {
-      result.stamp.push_back(card->id);
-    }
   }
+  result.stamp = CollectStampSlots(deck);
   return result;
 }
 
@@ -64,6 +106,25 @@ bool Eligible(RelicDefinitionId id, std::uint8_t stage, const DeckTargets& deck)
   }
 }
 }  // namespace
+
+std::optional<battle::DeckEntry> BossStampForm(battle::DeckEntry entry) {
+  if (!IsStampFormAllowed(entry)) return std::nullopt;
+  // T21 的满阶仍用独立定义及普通形态，而不是虚构一个升级布尔形态。
+  if (entry.upgraded || entry.definition == CardId(CardPool::Event, 13) ||
+      entry.definition == CardId(CardPool::Event, 23)) return entry;
+  const auto next = NextCardUpgrade(entry);
+  return next && IsStampFormAllowed(*next) ? next : std::nullopt;
+}
+
+std::vector<std::size_t> BossRelicOffer::ValidStampSlots(
+    const std::vector<battle::DeckEntry>& deck) const {
+  std::vector<std::size_t> result;
+  if (selected || !stampSlots || deck.size() >= kDeckLimit) return result;
+  for (const auto& slot : *stampSlots) {
+    if (IssuedStampForm(*this, deck, slot.index)) result.push_back(slot.index);
+  }
+  return result;
+}
 
 const std::array<BossRelicInfo, 36>& BossRelicCatalog() {
   static constexpr std::array<BossRelicInfo, 36> catalog = {
@@ -177,7 +238,12 @@ const BossRelicOffer* BossRewards::Open(StageBoss boss, const std::vector<battle
   if (!index) return nullptr;
   if (cards_[*index] && !cards_[*index]->resolved) return nullptr;
   auto& record = history_[*index];
-  if (record) return &*record;
+  if (record) {
+    if (!record->stampSlots && !record->selected && Contains(record->relics, kStamp)) {
+      record->stampSlots = RestoreStampSlots(*record, deck);
+    }
+    return &*record;
+  }
 
   auto targets = InspectDeck(deck);
   std::array<std::vector<RelicDefinitionId>, 3> pools;
@@ -191,19 +257,26 @@ const BossRelicOffer* BossRewards::Open(StageBoss boss, const std::vector<battle
   for (const auto& pool : pools) {
     if (pool.empty()) return nullptr;
   }
-  BossRelicOffer offer{boss, {}, {}, std::nullopt};
+  BossRelicOffer offer{boss, {}, {}, std::nullopt, std::nullopt};
   for (std::size_t i = 0; i < pools.size(); ++i) {
     const auto pick = random.uniformIndex(static_cast<std::uint32_t>(pools[i].size()));
     if (pick >= pools[i].size()) return nullptr;
     offer.relics[i] = pools[i][pick];
   }
-  if (offer.relics[2] == kStamp) offer.stampTargets = std::move(targets.stamp);
+  if (offer.relics[2] == kStamp) {
+    for (const auto& slot : targets.stamp) {
+      if (!Contains(offer.stampTargets, slot.original.definition)) {
+        offer.stampTargets.push_back(slot.original.definition);
+      }
+    }
+    offer.stampSlots = std::move(targets.stamp);
+  }
   record = std::move(offer);
   return &*record;
 }
 
 std::optional<BossRelicChoice> BossRewards::Choose(StageBoss boss, RelicDefinitionId relic,
-    std::optional<battle::CardDefinitionId> stampTarget) {
+    const std::vector<battle::DeckEntry>& deck, std::optional<std::size_t> stampTarget) {
   const auto index = StageIndex(boss);
   if (!index) return std::nullopt;
   auto& record = history_[*index];
@@ -211,8 +284,8 @@ std::optional<BossRelicChoice> BossRewards::Choose(StageBoss boss, RelicDefiniti
   if ((relic == kStamp) != stampTarget.has_value()) return std::nullopt;
   BossRelicChoice choice{relic, std::nullopt};
   if (stampTarget) {
-    if (!Contains(record->stampTargets, *stampTarget)) return std::nullopt;
-    choice.upgradedCopy = battle::DeckEntry{*stampTarget, true};
+    choice.upgradedCopy = IssuedStampForm(*record, deck, *stampTarget);
+    if (!choice.upgradedCopy) return std::nullopt;
   }
   record->selected = relic;
   return choice;

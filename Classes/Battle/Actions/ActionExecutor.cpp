@@ -185,11 +185,12 @@ ExecutorState ActionExecutor::runUntilBlocked() {
         }
         if (!choices_) choices_.emplace(state_.stamp.battle);
         const auto opened = choices_->Open(state_, wait->owner, wait->rule,
-                                           wait->allowedDefinitions, wait->allowedInstances);
+                                           wait->allowedDefinitions, wait->allowedInstances,
+                                           wait->generatedOptions, wait->excludeDeckBound);
         if (opened == ChoiceOpenResult::Opened) {
           const auto pending = choices_->pending();
           state_.events.RecordChoiceRequested(state_, ChoiceView{pending->request,
-              pending->owner, pending->rule, pending->options});
+              pending->owner, pending->rule, pending->options, pending->generatedOptions});
           running_ = false;
           return ExecutorState::WaitingForChoice;
         }

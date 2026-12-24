@@ -195,7 +195,7 @@ void CatalogAndOpening() {
   constexpr std::array solo{140, 135, 210, 195, 285, 270};
   constexpr std::array duo{252, 243, 378, 351, 513, 486};
   constexpr std::array openingBlock{0, 10, 0, 12, 0, 0};
-  constexpr std::array artifact{1, 2, 1, 2, 2, 3};
+  constexpr std::array artifact{1, 0, 1, 2, 2, 3};
   std::set<EnemyDefinitionId> ids;
   const auto& registry = BattleContent();
   for (const auto& boss : StageBosses()) {
@@ -311,9 +311,9 @@ void Medusa() {
   const auto* card = BattleContent().findCard(kTemptation);
   const auto* info = FindCardInfo(kTemptation);
   Check(info && info->name == "诱惑" && info->kind == CardKind::Status && card && !card->upgraded &&
-        card->base.cardClass == CardClass::Other && !card->base.unplayable && !card->base.retain &&
+        card->base.cardClass == CardClass::Other && !card->base.unplayable && card->base.retain &&
         !card->base.ethereal && card->base.exhaustOnPlay && card->base.energyCost == 0 && card->base.battleOnly,
-        "美杜莎与蛇瞳应共用零费可打出、非保留的诱惑状态牌");
+        "美杜莎与蛇瞳应共用零费可打出、自带保留的诱惑状态牌");
   const auto prepared = PreparePlayer(Hero(kA, {{kTemptation}}));
   const auto* issue = std::get_if<PlayerSetupIssue>(&prepared);
   Check(issue && *issue == PlayerSetupIssue::CardUnavailable, "诱惑不能进入角色永久牌组");
@@ -338,12 +338,11 @@ void Medusa() {
       }
       f.Next();
       f.Move(203);
-      const auto discarded = f.Events<CardMovedEvent>([&](const auto& e) {
-        return e.from == CardZone::Hand && e.to == CardZone::Discard &&
-               std::find(temptations.begin(), temptations.end(), e.card.id) != temptations.end();
+      const auto retained = std::count_if(f.Player().hand.begin(), f.Player().hand.end(), [&](const auto& card) {
+        return std::find(temptations.begin(), temptations.end(), card.id) != temptations.end();
       });
-      Check(discarded == (played ? 1 : 2) && f.Drawn() == (played ? 4 : 5) && f.Hp() == 382,
-            "未打的诱惑必须正常弃置；凝视单段 8，石化只扣正常抽牌");
+      Check(retained == (played ? 1 : 2) && f.Drawn() == (played ? 4 : 5) && f.Hp() == 382,
+            "未打的诱惑必须原实例保留；凝视单段 8，石化只扣正常抽牌");
     }
     Check(covered, "固定种子未覆盖同轮获得两张诱惑");
   }
@@ -355,8 +354,9 @@ void Medusa() {
           "双人蛇吻必须为两席分别塞两张再进行各自正常抽牌");
   }
   Fight cleanse(StageBoss::Medusa, {Hero(kA, {{kWeaken}, {kWeaken}})}, kThresholds);
-  cleanse.Play(kWeaken, {cleanse.Id()});  // 两种减益恰好耗尽两层开场人工制品。
   cleanse.Play(kWeaken, {cleanse.Id()});
+  Check(!cleanse.Status(kArtifactStatus) && cleanse.Status(kWeakStatus) == 5 &&
+        cleanse.Status(kVulnerableStatus) == 5, "美杜莎没有开场人工制品，应直接受到两种减益");
   cleanse.Potion(PotionId::PoisonPotion, {cleanse.Id()});
   for (int i = 0; i < 3; ++i) cleanse.Next();
   cleanse.Move(204);

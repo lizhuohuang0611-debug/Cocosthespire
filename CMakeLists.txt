@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 4.2)
-project(CocosTheSpire LANGUAGES C CXX)
+project(CocosTheSpire VERSION 0.1.4 LANGUAGES C CXX)
+set(CTS_VERSION_LABEL "v${CocosTheSpire_VERSION}")
 
 # Core and test configuration
 option(CTS_BUILD_GAME
@@ -53,6 +54,8 @@ set(BUILD_LUA_LIBS OFF)
 include(CocosBuildSet)
 add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core")
 
+configure_file(Classes/App/ProjectVersion.h.in generated/App/ProjectVersion.h @ONLY)
+
 add_executable(CocosTheSpire WIN32
     Classes/App/AppDelegate.cpp
     Classes/App/AppDelegate.h
@@ -103,8 +106,13 @@ add_executable(CocosTheSpire WIN32
     Classes/Scenes/ResultScene.cpp
     Classes/Scenes/RewardScene.cpp
     Classes/Scenes/Scenes.h
+    Classes/Scenes/TutorialDemos.h
+    Classes/Scenes/TutorialCombatDemo.cpp
+    Classes/Scenes/TutorialRouteDemo.cpp
     Classes/UI/BattleLogView.cpp
     Classes/UI/BattleLogView.h
+    Classes/UI/BattleMapPreview.cpp
+    Classes/UI/BattleMapPreview.h
     Classes/UI/CardView.cpp
     Classes/UI/CardView.h
     Classes/UI/EnergyOrb.cpp
@@ -125,7 +133,7 @@ add_executable(CocosTheSpire WIN32
     Classes/UI/Toast.h
     proj.win32/main.cpp
 )
-target_include_directories(CocosTheSpire PRIVATE Classes)
+target_include_directories(CocosTheSpire PRIVATE Classes "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(CocosTheSpire
     cocos2d
     cts_core
@@ -134,6 +142,7 @@ target_link_libraries(CocosTheSpire
     cts_protocol
 )
 set_target_properties(CocosTheSpire PROPERTIES
+    OUTPUT_NAME "${PROJECT_NAME}-${CTS_VERSION_LABEL}"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/CocosTheSpire"
     VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:CocosTheSpire>"
 )
@@ -146,3 +155,15 @@ add_custom_target(CocosTheSpireResources
     VERBATIM
 )
 add_dependencies(CocosTheSpire CocosTheSpireResources)
+
+# 发布包名与 EXE、封面共用同一个版本号；不参与默认构建。
+add_custom_target(CocosTheSpireRelease
+    COMMAND "${CMAKE_COMMAND}"
+    "-DGAME_DIR=$<TARGET_FILE_DIR:CocosTheSpire>"
+    "-DGAME_EXE=$<TARGET_FILE_NAME:CocosTheSpire>"
+    "-DPACKAGE_NAME=${PROJECT_NAME}-${CTS_VERSION_LABEL}"
+    "-DOUTPUT_DIR=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/package-release.cmake"
+    VERBATIM
+)
+add_dependencies(CocosTheSpireRelease CocosTheSpire)

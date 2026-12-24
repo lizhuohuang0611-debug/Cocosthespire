@@ -142,6 +142,8 @@ protocol::HpHealedEvent ToProtocol(const cts::battle::HpHealedEvent& value);
 cts::battle::HpHealedEvent ToBattle(const protocol::HpHealedEvent& value);
 protocol::EnemyPhaseChangedEvent ToProtocol(const cts::battle::EnemyPhaseChangedEvent& value);
 cts::battle::EnemyPhaseChangedEvent ToBattle(const protocol::EnemyPhaseChangedEvent& value);
+protocol::CardChangedEvent ToProtocol(const cts::battle::CardChangedEvent& value);
+cts::battle::CardChangedEvent ToBattle(const protocol::CardChangedEvent& value);
 protocol::BattleEventData ToProtocol(const cts::battle::BattleEventData& value);
 cts::battle::BattleEventData ToBattle(const protocol::BattleEventData& value);
 protocol::BattleEvent ToProtocol(const cts::battle::BattleEvent& value);

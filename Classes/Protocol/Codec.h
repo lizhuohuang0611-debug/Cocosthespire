@@ -19,7 +19,7 @@
 namespace cts::protocol
 {
 
-inline constexpr std::uint16_t kProtocolVersion = 8;  // 药水槽位、卡实例感染与联机冒险整局消息；拒绝混用旧客户端。
+inline constexpr std::uint16_t kProtocolVersion = 13;  // 联机仿制印章同步本席可选牌组下标。
 inline constexpr std::size_t kFrameHeaderBytes = 12;
 
 enum class MessageType : std::uint16_t
@@ -66,10 +66,13 @@ enum class DecodeStatus
     InvalidPayload
 };
 
-// 将消息编码为完整帧（含 12 字节帧头）；缺少必填用药槽位时返回空数组。
+// Validate the bounded stage projection before publishing or encoding it.
+bool IsValidBattleMap(const BattleMapView& map);
+
+// 将消息编码为完整帧（含 12 字节帧头）；缺少必填用药槽位、地图或变牌事件无效时返回空数组。
 std::vector<std::uint8_t> EncodeMessage(const Message& message);
 
-// 只编码负载，并可选输出消息类型编号；缺少必填用药槽位时返回空数组。
+// 只编码负载，并可选输出消息类型编号；无效数据同样返回空数组。
 std::vector<std::uint8_t> EncodePayload(const Message& message, std::uint16_t* typeOut);
 
 // 将给定类型的负载解码为消息；负载末尾存在多余字节也视为无效。

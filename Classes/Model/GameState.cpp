@@ -72,6 +72,7 @@ std::optional<BattleSetup> GameState::beginBattle(BattleId battle, std::uint64_t
   used_.insert(battle);
   active_ = battle;
   reward_battle_.reset();
+  card_reward_groups_.clear();
   rewarded_.clear();
   return setup;
 }
@@ -84,6 +85,15 @@ std::optional<BattleSetup> GameState::beginBattle(BattleId battle, std::uint64_t
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
 bool GameState::applyTerminal(const BattleSnapshot& snapshot) {
+  std::map<PlayerId, std::size_t> groups;
+  if (snapshot.outcome == BattleOutcome::Victory) {
+    for (const auto& player : players_) groups.emplace(player.player, 1);
+  }
+  return applyTerminal(snapshot, groups);
+}
+
+bool GameState::applyTerminal(const BattleSnapshot& snapshot,
+                              const std::map<PlayerId, std::size_t>& cardRewardGroups) {
   if (!active_ || *active_ != snapshot.stamp.battle || snapshot.stamp.version == 0 ||
       snapshot.pendingChoice || !snapshot.outcome || snapshot.players.size() != players_.size()) return false;
   const bool victory = *snapshot.outcome == BattleOutcome::Victory;
@@ -91,6 +101,13 @@ bool GameState::applyTerminal(const BattleSnapshot& snapshot) {
       (!victory && (*snapshot.outcome != BattleOutcome::Defeat || snapshot.phase != BattlePhase::Defeat)) ||
       snapshot.enemies.empty() || (victory && std::any_of(snapshot.enemies.begin(), snapshot.enemies.end(),
           [](const auto& enemy) { return enemy.combatant.hp != 0; }))) return false;
+  if (!victory && !cardRewardGroups.empty()) return false;
+  std::size_t authorizedSeats = 0;
+  for (const auto& p : players_) {
+    const auto it = cardRewardGroups.find(p.player);
+    if (it != cardRewardGroups.end() && it->second != 0) ++authorizedSeats;
+  }
+  if (authorizedSeats != cardRewardGroups.size()) return false;
   auto staged = players_;
   for (std::size_t i = 0; i < staged.size(); ++i) {
     const auto& view = snapshot.players[i];
@@ -99,8 +116,9 @@ bool GameState::applyTerminal(const BattleSnapshot& snapshot) {
     staged[i].hp = view.combatant.hp;
     staged[i].maxHp = view.combatant.maxHp;
   }
+  card_reward_groups_ = cardRewardGroups;
   players_.swap(staged);
-  reward_battle_ = victory ? active_ : std::nullopt;
+  reward_battle_ = card_reward_groups_.empty() ? std::nullopt : active_;
   active_.reset();
   return true;
 }
@@ -127,14 +145,23 @@ bool GameState::cancelBattle(BattleId battle) {
  ***************************************************************************/
 bool GameState::chooseCardReward(BattleId battle, PlayerId player,
     const std::vector<DeckEntry>& offers, std::optional<std::size_t> selected) {
-  if (active_ || !reward_battle_ || *reward_battle_ != battle || rewarded_.count(player)) return false;
+  return chooseCardReward(battle, player, 0, offers, selected);
+}
+
+bool GameState::chooseCardReward(BattleId battle, PlayerId player, std::size_t group,
+    const std::vector<DeckEntry>& offers, std::optional<std::size_t> selected) {
+  if (active_ || reward_battle_ != battle) return false;
+  const auto authorized = card_reward_groups_.find(player);
+  if (authorized == card_reward_groups_.end() || group >= authorized->second) return false;
+  auto& resolved = rewarded_[player];
+  if (resolved.count(group)) return false;
   auto found = std::find_if(players_.begin(), players_.end(),
       [player](const auto& entry) { return entry.player == player; });
   if (found == players_.end() || (selected && (*selected >= offers.size() ||
       !ValidCard(content_, offers[*selected]) || found->permanentDeck.size() >= 4096))) return false;
   auto deck = found->permanentDeck;
   if (selected) deck.push_back(offers[*selected]);
-  rewarded_.insert(player);
+  resolved.insert(group);
   found->permanentDeck.swap(deck);
   return true;
 }

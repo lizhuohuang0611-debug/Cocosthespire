@@ -60,6 +60,8 @@ struct OnlineAdventureAction
 {
     OnlineAdventureActionType type = OnlineAdventureActionType::MapVote;
     int arg = -1;
+    // ChooseBossRelic: B04-3 takes an owner deck index; other boss relics use -1.
+    // T27 EventVote: arg 0 takes a relic definition ID; arg 1 leaves with -1.
     int arg2 = -1;
     std::uint64_t requestId = 0;
 };
@@ -91,6 +93,12 @@ struct OnlineShopPotionView
     bool sold = false;
 };
 
+struct OnlineEventCardNotice
+{
+    OnlineCardRef card;
+    std::optional<OnlineCardRef> previous;
+};
+
 struct OnlinePlayerAdventureView
 {
     std::uint64_t player = 0;
@@ -106,6 +114,10 @@ struct OnlinePlayerAdventureView
     std::vector<OnlineShopCardView> shopCards;
     std::vector<OnlineShopPotionView> shopPotions;
     int removalPrice = 0;
+    std::vector<cts::battle::RelicDefinitionId> eventTradeCandidates;
+    int rewardCardGroup = 0;
+    std::vector<OnlineEventCardNotice> eventCardNotices;
+    std::vector<std::size_t> bossStampTargets;
 };
 
 struct OnlineMapNodeView
@@ -137,6 +149,8 @@ struct OnlineAdventureView
     int eventDecision = 0;
     int eventChoice = -1;
     int eventGroup = 0;
+    bool eventTrade = false;
+    std::uint64_t eventCardNoticeId = 0;
 };
 
 std::vector<std::uint8_t> EncodeOnlineAdventureAction(const OnlineAdventureAction& action);
@@ -201,12 +215,15 @@ private:
     void AdvanceToNextStage();
     void BeginRewardCards(std::optional<cts::battle::BattleId> battle);
     void BeginBossRelics();
+    void OpenNextBattleCardGroup(int seat);
     bool ApplyMapVote(int seat, int node);
-    bool ApplyChooseCard(int seat, std::optional<std::size_t> selected);
+    bool ApplyChooseCard(int seat, int group, std::optional<std::size_t> selected);
     bool ApplyChooseRelic(int seat, std::optional<std::size_t> slot);
-    bool ApplyChooseBossRelic(int seat, int index);
+    bool ApplyChooseBossRelic(int seat, int index, int stampTarget);
     bool ApplyCamp(int seat, cts::content::CampAction action, std::optional<std::size_t> target);
-    bool ApplyEventVote(int seat, int option);
+    bool ApplyEventVote(int seat, int option, int target);
+    bool ApplyEventTrade(int seat, int option, int target);
+    std::vector<cts::battle::RelicDefinitionId> EventTradeCandidates(int seat) const;
     bool ApplyEventCard(int seat, std::optional<std::size_t> selected);
     bool ApplyShopBuyCard(int seat, int slot);
     bool ApplyShopBuyPotion(int seat, int slot, std::optional<std::size_t> replace);
@@ -229,6 +246,7 @@ private:
     cts::content::RoomType roomType_ = cts::content::RoomType::Monster;
     int mapVotes_[2] = {-1, -1};
     std::vector<OnlineCardRef> cardOffers_[2];
+    int rewardCardGroup_[2] = {0, 0};
     bool rewardPending_[2] = {false, false};
     bool rewardDone_[2] = {false, false};
     std::vector<OnlineRelicChoiceView> relicChoices_[2];
@@ -243,6 +261,10 @@ private:
     std::vector<OnlineShopPotionView> shopPotions_[2];
     int removalPrice_[2] = {0, 0};
     std::optional<cts::content::EventId> eventId_;
+    // Unset = not confirmed; -1 = leave; positive = exact relic definition ID.
+    std::optional<int> eventTradeSelections_[2];
+    std::uint64_t eventCardNoticeId_ = 0;
+    std::vector<OnlineEventCardNotice> eventCardNotices_[2];
     std::size_t eventGroup_ = 0;
     std::vector<OnlineCardRef> eventCards_[2];
     bool eventHasOffer_[2] = {false, false};

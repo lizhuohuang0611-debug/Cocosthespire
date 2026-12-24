@@ -18,6 +18,7 @@
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/CardCostSystem.h"
 #include "Battle/Systems/EnemyDefeat.h"
+#include "Battle/Systems/HeroAttackRuntime.h"
 #include "Battle/Systems/StatusSystem.h"
 #include "Core/Contracts/StatusIds.h"
 #include "Model/BattleState.h"
@@ -57,6 +58,8 @@ std::optional<std::uint64_t> RepeatCount(const BattleState& state,
     case RepeatSource::Shiv:
     case RepeatSource::EchoKills:
       return 1;  // 暴走的 extra 是下次增伤；回响的后续次数取决于实际击杀。
+    case RepeatSource::ConsumeAttack:
+      return std::nullopt;  // 工厂将此规则交给单独的攻击行为。
   }
   // 极端历史计数不能回绕成零。真正的执行上限仍由原 ActionExecutor 决定。
   const auto extra = static_cast<std::uint64_t>(attack.extra);
@@ -82,6 +85,8 @@ bool ScaleHit(BattleState& state, PlayerState& owner, RepeatedAttackSpec& attack
     return false;
   }
   if (attack.source == RepeatSource::Shiv) {
+    const auto* instance = ResolvingAttackInstance(state, owner);
+    if (instance && instance->inky) attack.afterHit = ApplyStatusSpec{kWeakStatus, 1};
     const bool first = owner.shivPlayedRound != state.stamp.round;
     const auto damage = static_cast<std::int64_t>(attack.damage) + owner.shivBonus +
                         (first ? owner.firstShivBonus : 0);
@@ -272,6 +277,8 @@ bool ValidAdvancedAttack(const PrimitiveEffectSpec& spec) {
     case RepeatSource::Shiv:
       if (!single || attack->extra) return false;
       break;
+    case RepeatSource::ConsumeAttack:
+      return single && attack->extra == 2 && !attack->afterHit && !attack->requiredStatus;
     case RepeatSource::EchoKills:
       if (!all || attack->extra) return false;
       break;
@@ -292,6 +299,9 @@ std::unique_ptr<GameAction> MakeAdvancedAttack(
     if (targets.size() != 1 || targets.front() == actor) return nullptr;
     target = targets.front();
   }
+  const auto* attack = std::get_if<RepeatedAttackSpec>(&spec.effect);
+  if (attack && attack->source == RepeatSource::ConsumeAttack)
+    return MakeConsumeAttack(actor, target, attack->damage);
   return std::make_unique<AdvancedAttackAction>(actor, target, spec, card_attack);
 }
 

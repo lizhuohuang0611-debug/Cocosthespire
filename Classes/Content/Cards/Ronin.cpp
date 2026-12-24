@@ -8,6 +8,29 @@ using battle::kTemporaryStrengthStatus;
 using battle::kVulnerableStatus;
 using battle::kWeakStatus;
 
+namespace {
+using battle::CardResponse;
+using battle::CardTiming;
+using battle::CardTriggerSpec;
+
+PrimitiveEffectSpec FocusHit(int amount, int multiplier) {
+  return {TargetBinding::CommandTargets, battle::DealDamageSpec{amount, multiplier}};
+}
+
+PrimitiveEffectSpec NextRoundEnergy(int amount) {
+  return {TargetBinding::Actor,
+          CardTriggerSpec{CardTiming::TurnStart, CardResponse::Energy, amount,
+                          battle::CardClass::Other, 1, 1, true}};
+}
+
+PrimitiveEffectSpec RoninPower(CardResponse response, int amount, bool upgraded = false) {
+  CardTriggerSpec spec{CardTiming::Immediate, response, amount};
+  if (response == CardResponse::RoninFeint)
+    spec.generated = {CardId(CardPool::Ronin, 601), upgraded};
+  return {TargetBinding::Actor, spec};
+}
+}  // namespace
+
 void Ronin(Pool cards) {
   cards.Add(1, "打击", Attack, Basic, Enemy(1, {Hit(6)}), Enemy(1, {Hit(9)}));
   cards.Add(2, "防御", Skill, Basic, Self(1, {Block(5)}), Self(1, {Block(8)}));
@@ -17,7 +40,8 @@ void Ronin(Pool cards) {
             Self(1, {Block(7), ChooseHand(), TopChosen()}),
             Self(1, {Block(10), ChooseHand(), TopChosen()}));
 
-  cards.Pending(101, "袈裟斩", Attack, Common, 2, 2);
+  cards.Add(101, "袈裟斩", Attack, Common,
+            Enemy(2, {FocusHit(9, 3)}), Enemy(2, {FocusHit(10, 4)}));
   cards.Add(102, "斗笠切击", Attack, Common,
             Self(1, {HitAll(4), GiveAll(kWeakStatus, 1)}),
             Self(1, {HitAll(6), GiveAll(kWeakStatus, 2)}));
@@ -54,7 +78,9 @@ void Ronin(Pool cards) {
   cards.Add(114, "讥讽", Skill, Common,
             Enemy(1, {Give(kWeakStatus, 2), Draw(1)}),
             Enemy(1, {Give(kWeakStatus, 3), Draw(1)}));
-  cards.Pending(115, "调节步伐", Skill, Common, 0, 0);
+  cards.Add(115, "调节步伐", Skill, Common,
+            Self(0, {ChooseHand(), TopChosen(), NextRoundEnergy(1)}),
+            Self(0, {ChooseHand(), TopChosen(), NextRoundEnergy(2)}));
   cards.Add(116, "钝感", Skill, Common,
             Self(2, {Dynamic(Rule::FocusPenalty, {16})}),
             Self(2, {Dynamic(Rule::FocusPenalty, {19})}));
@@ -102,7 +128,8 @@ void Ronin(Pool cards) {
             Self(2, {Dynamic(Rule::SpendFocus, {3, 7})}),
             Self(2, {Dynamic(Rule::SpendFocus, {3, 9})}));
   cards.Add(218, "预演", Skill, Uncommon,
-            Innate(Enemy(0, {Give(kWeakStatus, 2)})), Innate(Enemy(0, {Give(kWeakStatus, 3)})));
+            Innate(Exhaust(Enemy(0, {Give(kWeakStatus, 2)}))),
+            Innate(Exhaust(Enemy(0, {Give(kWeakStatus, 3)}))));
   cards.Pending(219, "头脑风暴", Skill, Uncommon, 1, 0);
   cards.Pending(220, "随机应变", Skill, Uncommon, 0, 0);
   cards.Add(221, "畅饮", Skill, Uncommon,
@@ -113,7 +140,9 @@ void Ronin(Pool cards) {
   cards.Pending(224, "聚神", Power, Uncommon, 1, 1);
   cards.Pending(225, "似曾相识", Power, Uncommon, 2, 1);
   cards.Pending(226, "化神为盾", Power, Uncommon, 1, 1);
-  cards.Pending(227, "真假难辨", Power, Uncommon, 1, 1);
+  cards.Add(227, "真假难辨", Power, Uncommon,
+            Self(1, {RoninPower(CardResponse::RoninFeint, 1)}),
+            Self(1, {RoninPower(CardResponse::RoninFeint, 1, true)}));
 
   cards.Pending(301, "势如破竹", Attack, Rare, 2, 2);
   cards.Pending(302, "一闪", Attack, Rare, 2, 2);
@@ -128,9 +157,13 @@ void Ronin(Pool cards) {
             Self(2, {Draw(3), Dynamic(Rule::DrawnEnergy)}));
   const PrimitiveEffectSpec wine{TargetBinding::Actor, battle::GeneratePotionSpec{true}};
   cards.Add(307, "佳酿", Skill, Rare, Exhaust(Self(2, {wine})), Exhaust(Self(1, {wine})));
-  cards.Pending(308, "心流", Power, Rare, 2, 2);
+  cards.Add(308, "心流", Power, Rare,
+            Self(2, {RoninPower(CardResponse::RoninFlow, 4)}),
+            Self(2, {RoninPower(CardResponse::RoninFlow, 3)}));
   cards.Pending(309, "目中无人", Power, Rare, 1, 1);
-  cards.Pending(310, "无我形态", Power, Rare, 3, 2);
+  cards.Add(310, "无我形态", Power, Rare,
+            Self(3, {RoninPower(CardResponse::RoninDelay, 1)}),
+            Self(2, {RoninPower(CardResponse::RoninDelay, 1)}));
   cards.Pending(311, "渐入佳境", Power, Rare, 2, 1);
   cards.Pending(312, "一醉方休", Power, Rare, 2, 2);
   cards.Pending(601, "佯攻", Skill, Special, 1, 1);

@@ -3,6 +3,7 @@
 #define COCOSTHESPIRE_UI_CARD_VIEW_H_
 
 #include <functional>
+#include <optional>
 
 #include "cocos2d.h"
 #include "Common/GameTypes.h"
@@ -24,6 +25,7 @@ public:
     static CardView* Create(const CardViewData& data);
 
     void SetData(const CardViewData& data);
+    void SetAttackPreview(std::optional<int> damage);
     const CardViewData& data() const
     {
         return data_;
@@ -58,12 +60,14 @@ private:
     void ApplyTransform(bool animated);
 
     CardViewData data_;
+    std::optional<int> attack_preview_;
     cocos2d::DrawNode* body_ = nullptr;
     cocos2d::DrawNode* cost_badge_ = nullptr;
     cocos2d::Label* name_label_ = nullptr;
     cocos2d::Label* cost_label_ = nullptr;
     cocos2d::Label* type_label_ = nullptr;
-    cocos2d::Label* infection_label_ = nullptr;
+    cocos2d::Label* instance_label_ = nullptr;
+    cocos2d::Label* instance_extra_label_ = nullptr;
     cocos2d::ui::RichText* description_text_ = nullptr;
     cocos2d::Label* damage_label_ = nullptr;
 

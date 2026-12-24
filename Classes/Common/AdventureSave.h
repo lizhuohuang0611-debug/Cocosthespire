@@ -5,7 +5,7 @@
 
 namespace cocosthespire {
 
-/// 单机存档路径（位于 Cocos 可写目录）。
+/// 单机存档的 UTF-8 路径；存档目录不可用时返回空字符串。
 std::string SaveFilePath();
 /// 是否存在可读取的存档文件。
 bool HasSaveFile();

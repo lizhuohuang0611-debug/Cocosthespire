@@ -1,7 +1,7 @@
 /***************************************************************************
   文件名称：DrawSystem.cpp
   功    能：实现普通抽牌判断、堆顶移动及确定性洗牌。
-  调用关系：DrawCardsAction 调用 Inspect/DrawOne；ReshuffleAction 调用 Reshuffle。
+  调用关系：DrawCardsAction 检查并移动堆顶牌；ReshuffleAction 调用 Reshuffle。
   说    明：每个玩家拥有自己的随机引擎；使用 Fisher–Yates 和拒绝采样避免取模偏差。
  ***************************************************************************/
 
@@ -153,12 +153,12 @@ void DrawSystem::SeedShuffleRandom(PlayerState& player,
 /***************************************************************************
   函数名称：DrawSystem::Inspect
   功    能：查看本次抽牌的下一步。
-  输入参数：state：战斗；player：玩家；remaining：剩余请求。
+  输入参数：state：战斗；player：玩家；remaining：剩余请求；allow_overflow：可溢出的额外抽牌。
   返 回 值：下一步决策。
   说    明：零请求和终局最先退出；未知玩家或非法超限手牌为内部故障。
  ***************************************************************************/
 DrawStep DrawSystem::Inspect(const BattleState& state, PlayerId player,
-                             std::uint32_t remaining) {
+                             std::uint32_t remaining, bool allow_overflow) {
   if (remaining == 0 || BattleLifecycle::IsClosed(state)) {
     return DrawStep::Stop;
   }
@@ -174,7 +174,9 @@ DrawStep DrawSystem::Inspect(const BattleState& state, PlayerId player,
     return DrawStep::Fault;
   }
   if (piles.hand.size() == CardPiles::kMaxHandSize) {
-    return DrawStep::Stop;
+    // Overflow can spend existing top cards, but never refills the draw pile.
+    return allow_overflow && state.phase == BattlePhase::PlayerAction && !piles.draw.empty()
+        ? DrawStep::DiscardOverflow : DrawStep::Stop;
   }
   if (!piles.draw.empty()) {
     return DrawStep::DrawOne;
@@ -196,6 +198,15 @@ bool DrawSystem::DrawOne(BattleState& state, PlayerId player) {
   const auto id = state.findPlayer(player)->piles.draw.back();
   return CardPileSystem::Move(state, player, id, CardZone::Draw,
                               CardZone::Hand) == CardMoveResult::Moved;
+}
+
+bool DrawSystem::DiscardOverflow(BattleState& state, PlayerId player) {
+  if (Inspect(state, player, 1, true) != DrawStep::DiscardOverflow) {
+    return false;
+  }
+  const auto id = state.findPlayer(player)->piles.draw.back();
+  return CardPileSystem::Move(state, player, id, CardZone::Draw,
+                              CardZone::Discard) == CardMoveResult::Moved;
 }
 
 /***************************************************************************

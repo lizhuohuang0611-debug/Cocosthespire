@@ -226,6 +226,7 @@ protocol::TargetDomain ToProtocol(cts::battle::TargetDomain value)
     case cts::battle::TargetDomain::OwnDiscard: return protocol::TargetDomain::OwnDiscard;
     case cts::battle::TargetDomain::OwnExhaust: return protocol::TargetDomain::OwnExhaust;
     case cts::battle::TargetDomain::OwnDraw: return protocol::TargetDomain::OwnDraw;
+    case cts::battle::TargetDomain::GeneratedCards: return protocol::TargetDomain::GeneratedCards;
     case cts::battle::TargetDomain::OtherLivingPlayers: return protocol::TargetDomain::OtherLivingPlayers;
     }
     return protocol::TargetDomain::None;
@@ -243,6 +244,7 @@ cts::battle::TargetDomain ToBattle(protocol::TargetDomain value)
     case protocol::TargetDomain::OwnDiscard: return cts::battle::TargetDomain::OwnDiscard;
     case protocol::TargetDomain::OwnExhaust: return cts::battle::TargetDomain::OwnExhaust;
     case protocol::TargetDomain::OwnDraw: return cts::battle::TargetDomain::OwnDraw;
+    case protocol::TargetDomain::GeneratedCards: return cts::battle::TargetDomain::GeneratedCards;
     case protocol::TargetDomain::OtherLivingPlayers: return cts::battle::TargetDomain::OtherLivingPlayers;
     }
     return cts::battle::TargetDomain::None;
@@ -417,6 +419,9 @@ protocol::CardView ToProtocol(const cts::battle::CardView& value)
     result.upgraded = value.upgraded;
     result.energyCost = value.energyCost;
     result.infection = value.infection;
+    result.inky = value.inky;
+    result.addedKeywords = value.addedKeywords;
+    result.replay = value.replay;
     return result;
 }
 
@@ -428,6 +433,9 @@ cts::battle::CardView ToBattle(const protocol::CardView& value)
     result.upgraded = value.upgraded;
     result.energyCost = value.energyCost;
     result.infection = value.infection;
+    result.inky = value.inky;
+    result.addedKeywords = value.addedKeywords;
+    result.replay = value.replay;
     return result;
 }
 
@@ -1145,6 +1153,20 @@ cts::battle::EnemyPhaseChangedEvent ToBattle(const protocol::EnemyPhaseChangedEv
 {
     return {ToBattle(value.enemy), value.phase, value.hp, value.maxHp};
 }
+protocol::CardChangedEvent ToProtocol(const cts::battle::CardChangedEvent& value)
+{
+    return {ToProtocol(value.player), static_cast<protocol::CardChangeKind>(value.kind),
+            ToProtocol(value.card), ToProtocol(value.zone),
+            value.previous ? std::optional{ToProtocol(*value.previous)} : std::nullopt};
+}
+
+cts::battle::CardChangedEvent ToBattle(const protocol::CardChangedEvent& value)
+{
+    return {ToBattle(value.player), static_cast<cts::battle::CardChangeKind>(value.kind),
+            ToBattle(value.card), ToBattle(value.zone),
+            value.previous ? std::optional{ToBattle(*value.previous)} : std::nullopt};
+}
+
 protocol::BattleEventData ToProtocol(const cts::battle::BattleEventData& value)
 {
     return std::visit([](const auto& event) -> protocol::BattleEventData
@@ -1207,7 +1229,8 @@ protocol::BattleEventData ToProtocol(const cts::battle::BattleEventData& value)
             static_assert(std::is_same_v<T, cts::battle::BattleEndedEvent> ||
                           std::is_same_v<T, cts::battle::EnergyGainedEvent> ||
                           std::is_same_v<T, cts::battle::HpHealedEvent> ||
-                          std::is_same_v<T, cts::battle::EnemyPhaseChangedEvent>, "unhandled event");
+                          std::is_same_v<T, cts::battle::EnemyPhaseChangedEvent> ||
+                          std::is_same_v<T, cts::battle::CardChangedEvent>, "unhandled event");
             return ToProtocol(event);
         }
     }, value);
@@ -1275,7 +1298,8 @@ cts::battle::BattleEventData ToBattle(const protocol::BattleEventData& value)
             static_assert(std::is_same_v<T, protocol::BattleEndedEvent> ||
                           std::is_same_v<T, protocol::EnergyGainedEvent> ||
                           std::is_same_v<T, protocol::HpHealedEvent> ||
-                          std::is_same_v<T, protocol::EnemyPhaseChangedEvent>, "unhandled event");
+                          std::is_same_v<T, protocol::EnemyPhaseChangedEvent> ||
+                          std::is_same_v<T, protocol::CardChangedEvent>, "unhandled event");
             return ToBattle(event);
         }
     }, value);

@@ -46,15 +46,25 @@ void CheckTargets(bool up) {
   squeeze.Play(I(2));
   Check(squeeze.Damage(1) == amount, "紧勒不应跨轮触发");
 
-  Fight stand({{R(213), up}, {R(105)}, {I(1)}, {I(2)}}, {}, 10, 2);
+  const PrimitiveEffectSpec enemyAttack{TargetBinding::IntentTargets, DealDamageSpec{20}};
+  Fight stand({{R(213), up}, {R(105)}, {I(1)}, {I(2)}}, Deck(4, {I(1)}), 10, 2, {enemyAttack});
   stand.Play(R(213), 1);
   Check(Stacks(stand.Hero(), kVulnerableStatus) == 1 && Stacks(stand.Enemy(1), kWeakStatus) == 1,
         "相持初始状态归属错误");
   stand.Play(I(1), 0);
   stand.Play(R(105), 1, true);
   stand.Choose(stand.Card(I(2)).id);
-  Check(Stacks(stand.Enemy(1), kStrengthStatus) == (up ? -10 : -8) && !Stacks(stand.Enemy(), kStrengthStatus),
-        "相持应对指定敌人逐段减力");
+  Check(Stacks(stand.Enemy(1), kTemporaryStrengthStatus) == (up ? -10 : -8) &&
+        Stacks(stand.Enemy(1), kStrengthStatus) == 0 && Stacks(stand.Enemy(), kTemporaryStrengthStatus) == 0,
+        "相持只对指定敌人逐段扣临时力量，不改永久力量");
+  stand.Next();
+  const int firstRoundHp = 100 - 20 - (20 - (up ? 10 : 8)) * 3 / 4;
+  Check(stand.Hero().hp == firstRoundHp && Stacks(stand.Enemy(1), kTemporaryStrengthStatus) == 0,
+        "相持应削弱当轮敌方攻击，并在目标行动结束后清除");
+  stand.Play(I(1), 1);
+  Check(Stacks(stand.Enemy(1), kTemporaryStrengthStatus) == 0, "相持不应在下一轮继续触发");
+  stand.Next();
+  Check(stand.Hero().hp == firstRoundHp - 40, "下一轮敌方攻击不应受旧的临时减力影响");
 
   Fight random({{R(309), up}, {I(1)}}, Deck(4, {I(2)}), 3, 2);
   random.Play(R(309));

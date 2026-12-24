@@ -14,6 +14,7 @@
 namespace cts::battle {
 
 struct BattleState;
+struct CardInstance;
 
 /***************************************************************************
   类型名称：CardMoveResult
@@ -22,7 +23,7 @@ struct BattleState;
  ***************************************************************************/
 enum class CardMoveResult {
   Moved, UnknownPlayer, UnknownCard, WrongOwner, InvalidZone,
-  NotInSource, DuplicateMembership, HandFull
+  NotInSource, DuplicateMembership, HandFull, CannotExhaust
 };
 
 /***************************************************************************
@@ -32,6 +33,7 @@ enum class CardMoveResult {
  ***************************************************************************/
 class CardPileSystem {
  public:
+  static bool IsDeckBound(const BattleState& state, const CardInstance& card);
   /***************************************************************************
     函数名称：CardPileSystem::Move
     功    能：把指定玩家的一张牌由源区移至目标区。

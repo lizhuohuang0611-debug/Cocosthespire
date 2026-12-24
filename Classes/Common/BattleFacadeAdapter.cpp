@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Content/CardDescriptions.h"
+#include "Content/Cards/Definitions.h"
 #include "Content/Dragon.h"
 #include "Content/Monsters.h"
 #include "Content/StageBoss.h"
@@ -59,7 +60,7 @@ CardRarity ToCardRarity(cts::content::Rarity rarity)
     return CardRarity::kCommon;
 }
 
-int DamageOf(const CardForm& form)
+battle::DealDamageSpec DamageOf(const CardForm& form)
 {
     for (const auto& spec : form.effects)
     {
@@ -67,11 +68,11 @@ int DamageOf(const CardForm& form)
         {
             if (const auto* damage = std::get_if<battle::DealDamageSpec>(&primitive->effect))
             {
-                return damage->amount;
+                return *damage;
             }
         }
     }
-    return 0;
+    return {};
 }
 
 int BlockOf(const CardForm& form)
@@ -150,6 +151,8 @@ StatusType FromStatusId(battle::StatusTypeId id)
             return StatusType::kPetrify;
         case static_cast<unsigned>(battle::kIntangibleStatus):
             return StatusType::kIntangible;
+        case static_cast<unsigned>(battle::kCardIntangibleStatus):
+            return StatusType::kCardIntangible;
         case static_cast<unsigned>(battle::kReplayStrikeStatus):
             return StatusType::kReplay;
         case static_cast<unsigned>(battle::kRegenerationStatus):
@@ -176,8 +179,25 @@ StatusType FromStatusId(battle::StatusTypeId id)
             return StatusType::kFeigning;
         case static_cast<unsigned>(battle::kEscapedViewStatus):
             return StatusType::kEscaped;
-        default:
+        case static_cast<unsigned>(battle::kMinionViewStatus):
+            return StatusType::kMinion;
+        case static_cast<unsigned>(battle::kHearingStatus):
+            return StatusType::kHearing;
+        case static_cast<unsigned>(battle::kUndyingViewStatus):
+            return StatusType::kUndying;
+        case static_cast<unsigned>(battle::kAttackDexterityViewStatus):
+            return StatusType::kAttackDexterity;
+        case static_cast<unsigned>(battle::kDragonGreedViewStatus):
+            return StatusType::kEnemyAbility;
+        default: {
+            const auto value = static_cast<std::uint32_t>(id);
+            if ((value > battle::kMonsterAbilityStatusBase && value <= battle::kMonsterAbilityStatusBase +
+                 static_cast<std::uint32_t>(battle::MonsterMechanic::InfectionMinion)) ||
+                (value > battle::kBossAbilityStatusBase && value <= battle::kBossAbilityStatusBase +
+                 static_cast<std::uint32_t>(battle::BossMechanic::Dragon)))
+                return StatusType::kEnemyAbility;
             return StatusType::kUnknown;
+        }
     }
 }
 
@@ -257,6 +277,13 @@ CardViewData ProjectCard(const IBattleViewClient& client, const battle::CardView
     // 包含减费、临时修饰及 X 费实付报价。X 只改变角标文字。
     data.cost = card.energyCost;
     data.infection = card.infection;
+    data.inky = card.inky;
+    data.added_ethereal = (card.addedKeywords & battle::kAddedEthereal) != 0;
+    data.added_exhaust = (card.addedKeywords & battle::kAddedExhaust) != 0;
+    data.added_retain = (card.addedKeywords & battle::kAddedRetain) != 0;
+    data.added_sly = (card.addedKeywords & battle::kAddedSly) != 0;
+    data.replay = card.replay;
+    if (card.inky) data.description += "墨影：攻击命中后给予1层虚弱。";
     return data;
 }
 
@@ -307,7 +334,8 @@ int AttackPreviewAmount(const battle::BattleSnapshot& snapshot,
 }
 
 int PlayerCardAttackPreview(const battle::BattleSnapshot& snapshot,
-                            const battle::PlayerView& player, int base, TargetType target)
+                            const battle::PlayerView& player, int base, TargetType target,
+                            int focus_multiplier, const battle::EnemyView* aimed_enemy = nullptr)
 {
     if (base <= 0)
     {
@@ -319,9 +347,9 @@ int PlayerCardAttackPreview(const battle::BattleSnapshot& snapshot,
     const int weak = StatusStacks(player.combatant.statuses, battle::kWeakStatus);
     const int focus = StatusStacks(player.combatant.statuses, battle::kFocusStatus);
 
-    // 目标易伤/撕裂只在目标明确时展示：单体牌且场上仅一名存活敌人，或群体牌且
+    // 有瞄准目标时按该敌人预览；未瞄准则仅在单体牌且只有一名活敌，或群体牌且
     // 所有存活敌人的易伤/撕裂状态一致。多目标状态不一致时不猜测某个目标。
-    const battle::EnemyView* target_enemy = nullptr;
+    const battle::EnemyView* target_enemy = aimed_enemy;
     std::vector<const battle::EnemyView*> living;
     for (const auto& enemy : snapshot.enemies)
     {
@@ -330,11 +358,11 @@ int PlayerCardAttackPreview(const battle::BattleSnapshot& snapshot,
             living.push_back(&enemy);
         }
     }
-    if (target == TargetType::kSingleEnemy && living.size() == 1)
+    if (!target_enemy && target == TargetType::kSingleEnemy && living.size() == 1)
     {
         target_enemy = living.front();
     }
-    else if (target == TargetType::kAllEnemies && !living.empty())
+    else if (!target_enemy && target == TargetType::kAllEnemies && !living.empty())
     {
         const bool first_vulnerable =
             StatusStacks(living.front()->combatant.statuses, battle::kVulnerableStatus) > 0;
@@ -365,7 +393,7 @@ int PlayerCardAttackPreview(const battle::BattleSnapshot& snapshot,
 
     std::int64_t numerator = std::max<std::int64_t>(
         0, static_cast<std::int64_t>(base) + strength + temporary +
-               (rend > 0 ? 2 : 1) * static_cast<std::int64_t>(focus));
+               (rend > 0 ? 2 : 1) * static_cast<std::int64_t>(focus) * focus_multiplier);
     std::int64_t denominator = 1;
     if (weak > 0)
     {
@@ -389,18 +417,27 @@ int PlayerCardAttackPreview(const battle::BattleSnapshot& snapshot,
     return static_cast<int>(std::min<std::int64_t>(numerator / denominator, std::numeric_limits<int>::max()));
 }
 
-int PlayerCardBlockPreview(const battle::PlayerView& player, int base)
+int PositionedBaseDamage(const battle::PlayerView& player, const battle::CardView& card,
+                         const CardViewData& data)
+{
+    return data.leftmost_damage && !player.hand.empty() && player.hand.front().id == card.id
+        ? data.base_damage * 3 : data.base_damage;
+}
+
+int PlayerCardBlockPreview(const battle::PlayerView& player, int base, CardType type)
 {
     if (base <= 0)
     {
         return base;
     }
     const int dexterity = StatusStacks(player.combatant.statuses, battle::kDexterityStatus);
+    const int breathing = type == CardType::kAttack ? 0 :
+        StatusStacks(player.combatant.statuses, battle::kAttackDexterityViewStatus);
     const int temporary =
         StatusStacks(player.combatant.statuses, battle::kTemporaryDexterityStatus);
     const int frail = StatusStacks(player.combatant.statuses, battle::kFrailStatus);
     std::int64_t block = std::max<std::int64_t>(
-        0, static_cast<std::int64_t>(base) + dexterity + temporary);
+        0, static_cast<std::int64_t>(base) + dexterity + temporary + breathing);
     if (frail > 0)
     {
         block = block * 3 / 4;
@@ -411,7 +448,8 @@ int PlayerCardBlockPreview(const battle::PlayerView& player, int base)
 std::string DisplayStatus(battle::StatusTypeId id)
 {
     const auto type = FromStatusId(id);
-    return type == StatusType::kUnknown ? cts::content::StatusName(id) : ToDisplayName(type);
+    return type == StatusType::kUnknown || type == StatusType::kEnemyAbility
+        ? cts::content::StatusName(id) : ToDisplayName(type);
 }
 
 std::string SpecialPreview(const battle::EnemyIntent& intent, const battle::IntentPreview& preview)
@@ -520,6 +558,20 @@ IntentView ProjectIntent(const battle::BattleSnapshot& snapshot, const battle::E
                 break;
         }
     }
+    if (snapshot.phase == battle::BattlePhase::PlayerAction &&
+        StatusStacks(enemy.combatant.statuses, battle::kDragonGreedViewStatus) > 0)
+    {
+        std::int64_t energy = 0;
+        std::size_t hand = 0;
+        for (const auto& seat : snapshot.players)
+        {
+            if (seat.combatant.hp <= 0) continue;
+            energy += std::max(0, seat.energy);
+            hand += seat.hand.size();
+        }
+        view.follow_up = "回合结束：力量 +" + std::to_string(2 * energy) +
+                         " · 格挡 +" + std::to_string(2 * hand);
+    }
     if (view.text.empty() && view.title.empty()) view.text = "特殊行动";
     return view;
 }
@@ -561,7 +613,20 @@ CardData ToCardData(const cts::content::CardInfo& info, bool upgraded)
     data.x_cost = form.xCost;
     data.unplayable = form.unplayable;
     data.requires_empty_draw = form.playCondition == battle::PlayCondition::OwnDrawEmpty;
-    data.damage = DamageOf(form);
+    const auto damage = DamageOf(form);
+    data.damage = damage.amount;
+    data.focus_multiplier = damage.focusMultiplier;
+    for (const auto& effect : form.effects)
+    {
+        const auto* custom = std::get_if<battle::CustomEffectSpec>(&effect);
+        if (custom && custom->rule == static_cast<battle::ContentRuleId>(cts::content::cards::Rule::LeftmostDamage) &&
+            custom->arguments.size() == 1)
+        {
+            data.damage = custom->arguments.front();
+            data.leftmost_damage = true;
+            break;
+        }
+    }
     data.block = BlockOf(form);
     data.target = TargetOf(form);
     data.exhaust = form.exhaustOnPlay;
@@ -576,7 +641,13 @@ BattleFacadeAdapter::BattleFacadeAdapter(std::unique_ptr<IBattleViewClient> clie
     // 第一次出牌时才被 pollUpdates 取回并重播“敌方回合→你的回合”横幅。
     for (const auto& update : client_->pollUpdates())
     {
-        if (update.frame) TrackChoice(*update.frame);
+        if (!update.frame) continue;
+        TrackChoice(*update.frame);
+        for (const auto& event : update.frame->events)
+        {
+            if (std::holds_alternative<battle::CardChangedEvent>(event.data))
+                AppendEvent(event, update.frame->snapshot);
+        }
     }
     if (const auto snapshot = client_->latestSnapshot())
     {
@@ -776,7 +847,9 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         view.phase = enemy.phase;
         for (const auto& status : enemy.combatant.statuses)
         {
-            view.statuses.push_back(StatusStack{FromStatusId(status.type), status.stacks});
+            const auto type = FromStatusId(status.type);
+            view.statuses.push_back({type, status.stacks,
+                type == StatusType::kEnemyAbility ? static_cast<std::uint32_t>(status.type) : 0u});
         }
         view.has_intent = view.alive && enemy.intent.has_value();
         if (view.has_intent)
@@ -792,9 +865,10 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
     {
         auto data = ProjectCard(*client_, card, &player);
         data.playable = data.playable && player_turn && player.energy >= card.energyCost;
-        data.damage = PlayerCardAttackPreview(snapshot, player, data.base_damage, data.target);
+        data.damage = PlayerCardAttackPreview(snapshot, player, PositionedBaseDamage(player, card, data),
+                                              data.target, data.focus_multiplier);
         data.damage_modified = data.damage != data.base_damage;
-        data.block = PlayerCardBlockPreview(player, data.base_block);
+        data.block = PlayerCardBlockPreview(player, data.base_block, data.type);
         data.block_modified = data.block != data.base_block;
         view_.hand.push_back(std::move(data));
     }
@@ -959,6 +1033,25 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
         events_.push_back(BattleEvent{BattleEventType::kLog, 0, -1, 0,
                                       std::string(local ? "你" : "队友") + "打出【" +
                                           CardLabel(*client_, played->card) + "】。"});
+        return;
+    }
+    if (const auto* changed_card = std::get_if<battle::CardChangedEvent>(&event.data))
+    {
+        if (changed_card->player != local_player_) return;
+        BattleEvent notice{BattleEventType::kCardChanged};
+        notice.card = ProjectCard(*client_, changed_card->card);
+        const bool transformed = changed_card->kind == battle::CardChangeKind::Transformed;
+        if (transformed && changed_card->previous)
+        {
+            const auto& previous = *changed_card->previous;
+            if (const auto* info = cts::content::FindCardInfo(previous.definition))
+                notice.previous_card = ToCardViewData(ToCardData(*info, previous.upgraded));
+        }
+        const auto label = CardLabel(*client_, changed_card->card);
+        notice.text = notice.previous_card ? "【" + notice.previous_card->name +
+            (notice.previous_card->upgraded ? "+】变为【" : "】变为【") + label + "】。"
+            : std::string(transformed ? "变化为【" : "获得【") + label + "】。";
+        events_.push_back(std::move(notice));
         return;
     }
     if (const auto* drawn = std::get_if<battle::CardDrawnEvent>(&event.data))
@@ -1277,6 +1370,31 @@ PlayResult BattleFacadeAdapter::PlayCard(int hand_index, int target_enemy_id)
 PlayResult BattleFacadeAdapter::EndTurn()
 {
     return Submit(battle::EndTurnCommand{});
+}
+
+std::optional<int> BattleFacadeAdapter::PreviewAttackDamage(int card_instance_id, int enemy_id) const
+{
+    if (card_instance_id <= 0 || enemy_id <= 0)
+        return std::nullopt;
+    const auto snapshot = client_->latestSnapshot();
+    if (!snapshot)
+        return std::nullopt;
+    const auto* player = LocalPlayer(*snapshot);
+    if (!player || player->player != local_player_)
+        return std::nullopt;
+    const auto card = std::find_if(player->hand.begin(), player->hand.end(), [card_instance_id](const auto& c) {
+        return c.id == battle::CardInstanceId{static_cast<std::uint64_t>(card_instance_id)};
+    });
+    const auto enemy = std::find_if(snapshot->enemies.begin(), snapshot->enemies.end(), [enemy_id](const auto& e) {
+        return e.combatant.id == battle::EntityId{static_cast<std::uint64_t>(enemy_id)} && e.combatant.hp > 0;
+    });
+    if (card == player->hand.end() || enemy == snapshot->enemies.end())
+        return std::nullopt;
+    const auto data = ProjectCard(*client_, *card, player);
+    if (data.type != CardType::kAttack || data.target != TargetType::kSingleEnemy || data.base_damage <= 0)
+        return std::nullopt;
+    return PlayerCardAttackPreview(*snapshot, *player, PositionedBaseDamage(*player, *card, data),
+                                   data.target, data.focus_multiplier, &*enemy);
 }
 
 PlayResult BattleFacadeAdapter::UsePotion(std::size_t slot, int potion_id, std::optional<int> target_id)

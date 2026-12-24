@@ -199,24 +199,27 @@ void BeginRound(BattleState& state) {
   }
 }
 
-bool ExtraDraw(BattleState& state) {
-  if (!state.stamp.round || (!IsPlayerTurn(state.phase) && state.phase != BattlePhase::NextRound)) return true;
-  for (auto& enemy : state.enemies) {
-    if (IsGreed(enemy) && !AddSelfStatus(state, enemy, kTemporaryStrengthStatus, 1)) return false;
+std::optional<int> SettleDragonGreed(BattleState& state) {
+  if (std::none_of(state.enemies.begin(), state.enemies.end(), IsGreed)) return 0;
+  std::int64_t strength = 0;
+  int block = 0;
+  for (const auto& player : state.players) {
+    if (!player.isAlive()) continue;
+    if (player.energy < 0) return std::nullopt;
+    strength += 2 * static_cast<std::int64_t>(player.energy);
+    block += 2 * static_cast<int>(player.piles.hand.size());
   }
-  return true;
+  if (strength > std::numeric_limits<int>::max()) return std::nullopt;
+  for (auto& enemy : state.enemies) {
+    if (strength && IsGreed(enemy) && !AddSelfStatus(state, enemy, kStrengthStatus, static_cast<int>(strength)))
+      return std::nullopt;
+  }
+  return block;
 }
 
-bool SettleEnergy(BattleState& state) {
-  for (auto& enemy : state.enemies) {
-    if (!IsGreed(enemy)) continue;
-    for (const auto& player : state.players) {
-      if (!player.isAlive()) continue;
-      if (player.energy < 0 || player.energy > std::numeric_limits<int>::max() / 2 ||
-          !AddSelfStatus(state, enemy, kStrengthStatus, 2 * player.energy)) return false;
-    }
-  }
-  return true;
+void QueueDragonGreedBlock(ActionContext& context, const EnemyState& enemy, int block) {
+  if (block > 0 && IsGreed(enemy))
+    context.scheduleFollowUp(std::make_unique<GainBlockAction>(enemy.entity, block));
 }
 
 void BeforeMove(ActionContext& context, const EnemyState& enemy) {

@@ -148,7 +148,11 @@ void Ironclad(Pool cards) {
             Self(0, {Dynamic(Rule::ExhaustThreshold, {3, 18})}),
             Self(0, {Dynamic(Rule::ExhaustThreshold, {3, 24})}));
   cards.Pending(306, "扯碎", Attack, Rare, 2, 2);
-  cards.Pending(307, "痛殴", Attack, Rare, 1, 1);
+  const auto thrash = [](int damage) {
+    return Enemy(1, {PrimitiveEffectSpec{TargetBinding::CommandTargets,
+        battle::RepeatedAttackSpec{battle::RepeatSource::ConsumeAttack, damage, 2, {}, {}}}});
+  };
+  cards.Add(307, "痛殴", Attack, Rare, thrash(4), thrash(6));
   cards.Add(308, "烙印", Skill, Rare,
             Self(0, {LoseHp(1), ChooseHand(), ExhaustChosen(), Gain(kStrengthStatus, 1)}),
             Self(0, {LoseHp(1), ChooseHand(), ExhaustChosen(), Gain(kStrengthStatus, 2)}));

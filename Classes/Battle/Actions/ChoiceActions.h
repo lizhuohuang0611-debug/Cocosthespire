@@ -27,7 +27,8 @@ class RequestChoiceAction final : public GameAction {
   RequestChoiceAction(EntityId actor, TargetRule rule,
                       std::optional<CardZone> destination,
                       std::optional<std::vector<CardDefinitionId>> allowed_definitions = std::nullopt,
-                      std::optional<std::vector<CardInstanceId>> allowed_instances = std::nullopt);
+                      std::optional<std::vector<CardInstanceId>> allowed_instances = std::nullopt,
+                      bool exclude_deck_bound = false);
   /***************************************************************************
   函数名称：advance
   功    能：建立等待或消费可信恢复输入。
@@ -42,6 +43,7 @@ class RequestChoiceAction final : public GameAction {
   std::optional<CardZone> destination_;
   std::optional<std::vector<CardDefinitionId>> allowed_definitions_;
   std::optional<std::vector<CardInstanceId>> allowed_instances_;
+  bool exclude_deck_bound_;
   bool requested_ = false;
   PlayerId owner_{};
 };
