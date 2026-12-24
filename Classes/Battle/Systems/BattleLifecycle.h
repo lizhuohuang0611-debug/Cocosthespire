@@ -40,6 +40,10 @@ class BattleLifecycle {
   static StepResult AfterDamage(BattleState& state,
                                 const DamageRequest& request,
                                 const DamageResult& result);
+
+ private:
+  static StepResult AfterSingleDamage(BattleState& state, const DamageRequest& request,
+                                      const DamageResult& result, bool shared);
 };
 
 }  // namespace cts::battle

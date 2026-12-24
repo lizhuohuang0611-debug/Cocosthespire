@@ -119,8 +119,10 @@ StepResult ApplyStatusAction::advance(ActionContext& context,
   说    明：只允许 Attack；保留默认构造参数以兼容现有调用。
  ***************************************************************************/
 StatusDamageAction::StatusDamageAction(EntityId actor, EntityId target,
-                                       std::int32_t base, DamageKind kind, bool card_attack)
-    : actor_(actor), target_(target), base_(base), kind_(kind), card_attack_(card_attack) {}
+                                       std::int32_t base, DamageKind kind, bool card_attack,
+                                       int focus_multiplier)
+    : actor_(actor), target_(target), base_(base), kind_(kind), card_attack_(card_attack),
+      focus_multiplier_(focus_multiplier) {}
 
 /***************************************************************************
   函数名称：StatusDamageAction::advance
@@ -148,7 +150,7 @@ StepResult StatusDamageAction::advance(ActionContext& context,
     for (auto& player : state.players) if (player.entity == actor_) player.lastDamage.reset();
     return StepCompleted{};
   }
-  const auto amount = StatusSystem::AttackAmount(state, actor_, target_, base_);
+  const auto amount = StatusSystem::AttackAmount(state, actor_, target_, base_, focus_multiplier_);
   if (!amount) {
     return Fault();
   }

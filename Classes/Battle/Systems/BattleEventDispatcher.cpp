@@ -38,8 +38,7 @@ CardView ReadCard(const BattleState& state, const ContentRegistry& content,
   const auto* player = state.findPlayer(owner);
   if (!player) throw std::logic_error("Event card owner missing");
   const auto& form = card->upgraded ? *definition->upgraded : definition->base;
-  return {card->id, card->definition, card->upgraded,
-          CardCostSystem::Quote(*player, *card, form, &state), card->infection};
+  return CardCostSystem::Project(*card, form, CardCostSystem::Quote(*player, *card, form, &state));
 }
 
 CardView ReadCard(const BattleState& state, const ContentRegistry& content,
@@ -100,6 +99,10 @@ void BattleEventDispatcher::RecordCardMove(const BattleState& state,
  ***************************************************************************/
 void BattleEventDispatcher::RecordChoiceRequested(const BattleState& state, ChoiceView choice) {
   if (!content_) return;
+  if (choice.rule.domain == TargetDomain::GeneratedCards) {
+    Record(ChoiceRequestedEvent{std::move(choice)});
+    return;
+  }
   // The rule can offer an entire enlarged draw pile. Index only card options;
   // iteration still follows the public, sorted candidate IDs, not the deck.
   std::unordered_map<CardInstanceId, const CardInstance*> indexed;
@@ -129,6 +132,26 @@ void BattleEventDispatcher::RecordCardPlayed(const BattleState& state,
   auto card = ReadCard(state, *content_, owner, id);
   card.energyCost = cost;
   Record(CardPlayedEvent{owner, card});
+}
+
+void BattleEventDispatcher::FilterHiddenCardChanges(const BattleState& state) {
+  if (std::none_of(pending_.begin(), pending_.end(), [](const auto& event) {
+        return std::holds_alternative<CardChangedEvent>(event);
+      })) return;
+
+  // Index visible instances once; enemy replacement effects can change a whole pile.
+  std::unordered_map<CardInstanceId, PlayerId> visible;
+  for (const auto& player : state.players) {
+    for (const auto* pile : {&player.piles.hand, &player.piles.discard, &player.piles.exhaust}) {
+      for (const auto id : *pile) visible.emplace(id, player.player);
+    }
+  }
+  pending_.erase(std::remove_if(pending_.begin(), pending_.end(), [&](const auto& event) {
+    const auto* changed = std::get_if<CardChangedEvent>(&event);
+    if (!changed) return false;
+    const auto it = visible.find(changed->card.id);
+    return it == visible.end() || it->second != changed->player;
+  }), pending_.end());
 }
 
 /***************************************************************************

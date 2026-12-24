@@ -195,7 +195,7 @@ void CatalogAndOpening() {
   constexpr std::array solo{140, 135, 210, 195, 285, 270};
   constexpr std::array duo{252, 243, 378, 351, 513, 486};
   constexpr std::array openingBlock{0, 10, 0, 12, 0, 0};
-  constexpr std::array artifact{1, 2, 1, 2, 2, 3};
+  constexpr std::array artifact{1, 0, 0, 2, 2, 3};
   std::set<EnemyDefinitionId> ids;
   const auto& registry = BattleContent();
   for (const auto& boss : StageBosses()) {
@@ -311,9 +311,9 @@ void Medusa() {
   const auto* card = BattleContent().findCard(kTemptation);
   const auto* info = FindCardInfo(kTemptation);
   Check(info && info->name == "诱惑" && info->kind == CardKind::Status && card && !card->upgraded &&
-        card->base.cardClass == CardClass::Other && !card->base.unplayable && !card->base.retain &&
+        card->base.cardClass == CardClass::Other && !card->base.unplayable && card->base.retain &&
         !card->base.ethereal && card->base.exhaustOnPlay && card->base.energyCost == 0 && card->base.battleOnly,
-        "美杜莎与蛇瞳应共用零费可打出、非保留的诱惑状态牌");
+        "美杜莎与蛇瞳应共用零费可打出、自带保留的诱惑状态牌");
   const auto prepared = PreparePlayer(Hero(kA, {{kTemptation}}));
   const auto* issue = std::get_if<PlayerSetupIssue>(&prepared);
   Check(issue && *issue == PlayerSetupIssue::CardUnavailable, "诱惑不能进入角色永久牌组");
@@ -338,12 +338,11 @@ void Medusa() {
       }
       f.Next();
       f.Move(203);
-      const auto discarded = f.Events<CardMovedEvent>([&](const auto& e) {
-        return e.from == CardZone::Hand && e.to == CardZone::Discard &&
-               std::find(temptations.begin(), temptations.end(), e.card.id) != temptations.end();
+      const auto retained = std::count_if(f.Player().hand.begin(), f.Player().hand.end(), [&](const auto& card) {
+        return std::find(temptations.begin(), temptations.end(), card.id) != temptations.end();
       });
-      Check(discarded == (played ? 1 : 2) && f.Drawn() == (played ? 4 : 5) && f.Hp() == 382,
-            "未打的诱惑必须正常弃置；凝视单段 8，石化只扣正常抽牌");
+      Check(retained == (played ? 1 : 2) && f.Drawn() == (played ? 4 : 5) && f.Hp() == 382,
+            "未打的诱惑必须原实例保留；凝视单段 8，石化只扣正常抽牌");
     }
     Check(covered, "固定种子未覆盖同轮获得两张诱惑");
   }
@@ -355,8 +354,9 @@ void Medusa() {
           "双人蛇吻必须为两席分别塞两张再进行各自正常抽牌");
   }
   Fight cleanse(StageBoss::Medusa, {Hero(kA, {{kWeaken}, {kWeaken}})}, kThresholds);
-  cleanse.Play(kWeaken, {cleanse.Id()});  // 两种减益恰好耗尽两层开场人工制品。
   cleanse.Play(kWeaken, {cleanse.Id()});
+  Check(!cleanse.Status(kArtifactStatus) && cleanse.Status(kWeakStatus) == 5 &&
+        cleanse.Status(kVulnerableStatus) == 5, "美杜莎没有开场人工制品，应直接受到两种减益");
   cleanse.Potion(PotionId::PoisonPotion, {cleanse.Id()});
   for (int i = 0; i < 3; ++i) cleanse.Next();
   cleanse.Move(204);
@@ -375,8 +375,8 @@ void Giant() {
     Check(f.Status(kBarricadeStatus) == 1, "巨人缺少永久壁垒");
     f.Next();
     f.Move(302);
-    Check(f.Shield() == 60 && f.Status(kArtifactStatus) == 4 && f.Hp() == 384,
-          "横扫立刻提供 60 格挡和新一轮 3 人工制品");
+    Check(f.Shield() == 60 && f.Status(kSleepingStatus) == 1 && f.Status(kArtifactStatus) == 0 && f.Hp() == 384,
+          "横扫立刻提供 60 格挡并进入不加人工制品的打盹");
     f.Play(Hit(60), {f.Id()});
     f.Move(302);
     Check(f.Shield() == 0 && f.EnemyHp() == 210, "只破盾不叫醒");
@@ -390,7 +390,7 @@ void Giant() {
       for (int n = 1; n <= 3; ++n) {
         f.Next();
         f.Move(n < 3 ? 302 : 303);
-        Check(f.Shield() == 10 * n && f.Status(kStrengthStatus) == 3 * n && f.Status(kArtifactStatus) == 4,
+        Check(f.Shield() == 10 * n && f.Status(kStrengthStatus) == 3 * n && f.Status(kArtifactStatus) == 0,
               "仅按实际打盹次数成长，壁垒保留格挡、不重复发人工制品");
       }
       f.Next();
@@ -404,22 +404,38 @@ void Giant() {
     f.Move(301);
     f.Next();
     f.Move(302);
-    Check(f.Status(kArtifactStatus) == 7, "新一轮横扫应重置打盹次数并再加三人工制品");
+    Check(f.Status(kArtifactStatus) == 0 && f.Status(kSleepingStatus) == 1, "新一轮横扫应重置打盹次数和免疫，不加人工制品");
   }
   Fight untouched(StageBoss::Giant);
   for (int round = 0; round < 4; ++round) untouched.Next();
   untouched.Move(303);
   Check(untouched.Shield() == 90 && untouched.Status(kStrengthStatus) == 9 &&
-        untouched.Status(kArtifactStatus) == 4, "不干预时应实际执行三次打盹并保留全部格挡");
+        untouched.Status(kArtifactStatus) == 0, "不干预时应实际执行三次打盹并保留全部格挡");
 
-  Fight poison(StageBoss::Giant);
-  poison.Next();
-  for (int i = 0; i < 5; ++i) poison.Potion(PotionId::PoisonPotion, {poison.Id()});
-  poison.Move(302);
-  poison.Next();
-  poison.Move(304);
-  Check(poison.EnemyHp() == 204 && poison.Shield() == 60 && !poison.Status(kStrengthStatus),
-        "行动起点毒伤应绕盾叫醒并令当次惊醒，不追加打盹");
+  Fight immune(StageBoss::Giant, {Hero(kA, {{kWeaken}, {Hit(60)}, {Hit(1)}})}, kThresholds);
+  Check(immune.Previews(IntentKind::Special, 0, kSleepingStatus), "横扫应预告进入打盹");
+  immune.Play(kWeaken, {immune.Id()});
+  Check(immune.Status(kWeakStatus) == 5 && immune.Status(kVulnerableStatus) == 5,
+        "清醒时没有开场人工制品，应正常受到减益");
+  immune.Potion(PotionId::PoisonPotion, {immune.Id()});
+  Check(immune.Status(kPoisonStatus) > 0, "清醒时应可中毒");
+  immune.Next();
+  immune.Move(302);
+  Check(!immune.Status(kWeakStatus) && !immune.Status(kVulnerableStatus) && !immune.Status(kPoisonStatus),
+        "横扫后进入打盹应清除已有减益和剩余中毒");
+  const auto hp = immune.EnemyHp();
+  for (int i = 0; i < 5; ++i) immune.Potion(PotionId::PoisonPotion, {immune.Id()});
+  immune.Play(kWeaken, {immune.Id()});
+  Check(!immune.Status(kPoisonStatus) && !immune.Status(kWeakStatus) && !immune.Status(kVulnerableStatus) &&
+        !immune.Status(kArtifactStatus), "多次施加减益也不能穿透打盹免疫");
+  immune.Play(Hit(60), {immune.Id()});
+  immune.Move(302);
+  Check(immune.EnemyHp() == hp && !immune.Shield(), "只打空格挡仍然不能唤醒巨人");
+  immune.Play(Hit(1), {immune.Id()});
+  immune.Move(303);
+  immune.Potion(PotionId::PoisonPotion, {immune.Id()});
+  Check(immune.EnemyHp() == hp - 1 && !immune.Status(kSleepingStatus) && immune.Status(kPoisonStatus) > 0,
+        "实际失血立即唤醒并结束免疫");
 }
 
 void Mirror() {

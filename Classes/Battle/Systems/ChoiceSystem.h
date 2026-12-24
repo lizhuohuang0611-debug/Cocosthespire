@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "Common/Ids.h"
-#include "Core/Contracts/ContentTypes.h"
+#include "Core/Contracts/ContentProvider.h"
 
 namespace cts::battle {
 struct BattleState;
@@ -41,6 +41,8 @@ struct PendingChoice {
   std::optional<std::vector<CardDefinitionId>> allowedDefinitions;
   // 房主抽样出的确切实例；不能让同定义的其余副本也成为候选。
   std::optional<std::vector<CardInstanceId>> allowedInstances{};
+  std::vector<CardView> generatedOptions{};
+  bool excludeDeckBound = false;
 };
 
 /***************************************************************************
@@ -116,7 +118,9 @@ class ChoiceSession {
                         const std::optional<std::vector<CardDefinitionId>>&
                             allowed_definitions = std::nullopt,
                         const std::optional<std::vector<CardInstanceId>>&
-                            allowed_instances = std::nullopt);
+                            allowed_instances = std::nullopt,
+                        const std::vector<CardView>& generated_options = {},
+                        bool exclude_deck_bound = false);
 
   /***************************************************************************
     函数名称：Submit

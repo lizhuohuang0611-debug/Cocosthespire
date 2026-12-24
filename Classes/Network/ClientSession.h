@@ -58,6 +58,8 @@ public:
     protocol::PlayerId Self() const;
     std::optional<protocol::BattleId> ActiveBattle() const;
     const std::optional<protocol::BattleSetup>& CurrentSetup() const;
+    // Read-only map supplied with CurrentSetup() for that battle, never inferred from snapshots.
+    const std::optional<protocol::BattleMapView>& CurrentBattleMap() const;
     const BattleSyncTracker& Sync() const;
     protocol::ClientSequence NextClientSequence() const;
     const std::string& LastError() const;
@@ -80,6 +82,7 @@ private:
     BattleSyncTracker sync_;
     std::optional<protocol::BattleId> activeBattle_;
     std::optional<protocol::BattleSetup> currentSetup_;
+    std::optional<protocol::BattleMapView> currentBattleMap_;
     std::uint64_t adventureRevision_ = 0;
     std::vector<std::uint8_t> adventureState_;
     bool adventureStateReady_ = false;

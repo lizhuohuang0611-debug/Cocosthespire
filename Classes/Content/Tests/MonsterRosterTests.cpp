@@ -29,6 +29,7 @@ struct FirstMove {
   Statuses debuffs{};
   int strength = 0;
   std::vector<int> resolvedHits{};
+  Statuses selfStatuses{};
 };
 
 struct Initial {
@@ -40,8 +41,9 @@ struct Initial {
   int metallicize = 0;
   int regeneration = 0;
   int minHp = 0;
+  int duoHp = 0;
 
-  int MaxHp(std::size_t seats) const { return seats == 1 ? hp : (18 * hp + 9) / 10; }
+  int MaxHp(std::size_t seats) const { return seats == 1 ? hp : (duoHp ? duoHp : (18 * hp + 9) / 10); }
 };
 
 struct Member {
@@ -62,7 +64,7 @@ const Group kGroups[] = {
     {"W02", "废弃凿岩机", {{"废弃凿岩机", {15, 20, 1, true}, {{"蓄力", {}, 10, {}, 3}}}}},
     {"W03", "锹甲虫＋酸囊虫", {
         {"锹甲虫", {25}, {{"钳击", {6}}}},
-        {"酸囊虫", {15, 5}, {{"酸液", {}, 0, {{kFrailStatus, 1}, {kWeakStatus, 1}}}}}}},
+        {"酸囊虫", {15}, {{"酸液", {}, 0, {{kFrailStatus, 1}}}}}}},
     {"W04", "洞穴蝙蝠×3", {
         {"洞穴蝙蝠", {15, 0, 0, false, false, 0, 0, 13}, {{"撕咬", {1, 1, 1}}}},
         {"洞穴蝙蝠", {15, 0, 0, false, false, 0, 0, 13}, {{"俯冲", {5}}}},
@@ -74,13 +76,13 @@ const Group kGroups[] = {
         {"供气工", {22}, {{"增压", {}, 10}}}}},
     {"S04", "爆破工＋炸药桶×2", {
         {"爆破工", {40}, {{"投掷碎石", {7}}}},
-        {"炸药桶", {12}, {{"倒计时"}}},
-        {"炸药桶", {12}, {{"倒计时"}}}}},
-    {"E01", "盲眼矿兽", {{"盲眼矿兽", {78}, {{"试探", {9}}}}}},
+        {"炸药桶", {12}, {{"?"}}},
+        {"炸药桶", {12}, {{"?"}}}}},
+    {"E01", "盲眼矿兽", {{"盲眼矿兽", {78}, {{"试探", {}, 0, {}, 0, {}, {{kHearingStatus, 1}}}}}}},
     {"E02", "矿工食尸鬼×3", {
-        {"持镐食尸鬼", {28}, {{"挥镐", {9}}}},
-        {"背筐食尸鬼", {24, 8}, {{"掩护", {}, 6}}},
-        {"提灯食尸鬼", {20}, {{"扬尘", {}, 0, {{kWeakStatus, 1}, {kVulnerableStatus, 1}}}}}}},
+        {"持镐食尸鬼", {13}, {{"挥镐", {9}}}},
+        {"背筐食尸鬼", {15, 8}, {{"掩护", {}, 6}}},
+        {"提灯食尸鬼", {9}, {{"扬尘", {}, 0, {{kWeakStatus, 1}, {kVulnerableStatus, 1}}}}}}},
     {"E03", "晶背兽", {{"晶背兽", {80}, {{"蓄能", {10}}}}}},
 
     {"W05", "铁甲河蟹", {{"铁甲河蟹", {65, 12}, {{"横钳", {12}, 10}}}}},
@@ -95,15 +97,15 @@ const Group kGroups[] = {
     {"S05", "闸门守卫", {{"闸门守卫", {78, 0, 1}, {{"举盾推进", {13}, 16}}}}},
     {"S06", "巨型水蛭", {{"巨型水蛭", {68}, {{"毒液", {11}, 0, {{kPoisonStatus, 3}}}}}}},
     {"S07", "镜廊剑士＋镜中倒影", {
-        {"镜廊剑士", {60}, {{"横斩", {12}}, {"二连斩", {5, 5}}, {"剑阵", {}, 8, {}, 1}}},
-        {"镜中倒影", {44}, {{"显形", {}, 8}}}}},
+        {"镜廊剑士", {90, 0, 0, false, false, 0, 0, 0, 162}, {{"横斩", {12}}, {"二连斩", {5, 5}}, {"剑阵", {}, 8, {}, 1}}},
+        {"镜中倒影", {66, 0, 0, false, false, 0, 0, 0, 120}, {{"显形", {}, 8}}}}},
     {"S08", "古城行刑官", {{"古城行刑官", {80, 0, 1}, {{"连斩", {6, 6}}}}}},
     {"E04", "钟楼守卫", {{"钟楼守卫", {147, 0, 1}, {{"敲钟", {20}, 0, {{kWeakStatus, 2}}}}}}},
     {"E05", "银镜骑士", {{"银镜骑士", {300, 10}, {{"剑盾齐击", {15}, 8}}}}},
     {"E06", "瘟疫医生＋试药鼠×2", {
         {"瘟疫医生", {150, 0, 3}, {{"飞针", {1, 1, 1}, 0, {}, 2}}},
-        {"试药鼠", {80}, {{"啃咬", {5}, 0, {}, 0, {7}}}},
-        {"试药鼠", {80}, {{"疯狂撕咬", {3, 3}, 0, {}, 0, {5, 5}}}}}},
+        {"试药鼠", {23, 0, 0, false, false, 0, 0, 21}, {{"啃咬", {5}, 0, {}, 0, {7}}}},
+        {"试药鼠", {23, 0, 0, false, false, 0, 0, 21}, {{"疯狂撕咬", {3, 3}, 0, {}, 0, {5, 5}}}}}},
 
     {"W09", "城墙弩炮", {{"城墙弩炮", {76, 8, 1}, {{"校射", {14}}}}}},
     {"W10", "断角斗士", {{"断角斗士", {82}, {{"肩撞", {12}, 6}}}}},
@@ -181,10 +183,11 @@ void CheckIntent(const Member& member, const MonsterInfo& monster, const EnemyVi
   }
   Check(hits == first->hits, where + "首招基础伤害或段数错误");
   const bool single = !first->hits.empty() || !first->debuffs.empty();
-  // 倒计时和护巢鼠的掩护没有对玩家或自身的基础效果，不约束特殊效果的接入形式。
-  if (!single && !first->block && !first->strength) return;
+  // 炸药桶首轮意图和护巢鼠的掩护没有对玩家或自身的基础效果，不约束特殊效果的接入形式。
+  if (!single && !first->block && !first->strength && first->selfStatuses.empty()) return;
   Check(block == first->block, where + "首招自身格挡错误");
   auto expectedStatuses = first->debuffs;
+  expectedStatuses.insert(first->selfStatuses.begin(), first->selfStatuses.end());
   if (first->strength) expectedStatuses[kStrengthStatus] = first->strength;
   Check(statuses == expectedStatuses, where + "首招状态类型或层数错误");
   Check(single ? intent.targets == std::vector<EntityId>{target} : intent.targets.empty(),
@@ -233,6 +236,13 @@ void CheckBattle(const Group& group, const MonsterEncounter& encounter, std::siz
     if (member.initial.asleep) expected[kDormantStatus] = 1;
     if (member.initial.metallicize) expected[kMetallicizeStatus] = member.initial.metallicize;
     if (member.initial.regeneration) expected[kRegenerationStatus] = member.initial.regeneration;
+    if (group.tag == "E02") expected[kUndyingViewStatus] = 2;
+    const auto memberMonster = monster->solo.monster;
+    if ((group.tag == "S07" && i == 1) || memberMonster == MonsterMechanic::InfectionMinion)
+      expected[kMinionViewStatus] = 1;
+    if (memberMonster != MonsterMechanic::None && memberMonster != MonsterMechanic::InfectionMinion &&
+        memberMonster != MonsterMechanic::BatSwarm)
+      expected[StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(memberMonster)}] = 1;
     for (const auto& status : enemy.combatant.statuses) {
       Check(!status.remainingTurns && actual.emplace(status.type, status.stacks).second,
             where + "开场状态不应重复或有剩余回合字段");
@@ -267,6 +277,14 @@ void CheckBattle(const Group& group, const MonsterEncounter& encounter, std::siz
   Check(next.stamp.round == 2 && next.phase == BattlePhase::PlayerAction && !next.outcome,
         label + "首轮未正常执行完毕");
   Check(actualHits == expectedHits, label + "首轮实际攻击顺序、来源、目标或逐段伤害错误");
+  if (group.tag == "E01") {
+    const auto& statuses = next.enemies.front().combatant.statuses;
+    const auto hearing = std::find_if(statuses.begin(), statuses.end(), [](const auto& status) {
+      return status.type == kHearingStatus;
+    });
+    Check(hearing != statuses.end() && hearing->stacks == 1 && !hearing->remainingTurns,
+          label + "首轮试探后应获得永久循声");
+  }
 }
 
 void CheckRoster() {

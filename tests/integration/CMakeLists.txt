@@ -54,3 +54,21 @@ else()
 endif()
 add_test(NAME cts_online_lobby_tests COMMAND cts_online_lobby_tests)
 set_tests_properties(cts_online_lobby_tests PROPERTIES TIMEOUT 60)
+
+if(CTS_BUILD_GAME AND WIN32 AND MSVC)
+    add_executable(cts_solo_room_save_tests
+        SoloRoomSaveTests.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/AdventureSave.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/BattleFacadeAdapter.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/GameSession.cpp
+    )
+    target_include_directories(cts_solo_room_save_tests PRIVATE ${CMAKE_SOURCE_DIR}/Classes)
+    target_link_libraries(cts_solo_room_save_tests PRIVATE cts_content cocos2d)
+    target_compile_features(cts_solo_room_save_tests PRIVATE cxx_std_17)
+    target_compile_options(cts_solo_room_save_tests PRIVATE /utf-8)
+    add_dependencies(cts_solo_room_save_tests CocosTheSpire)
+    add_test(NAME cts_solo_room_save_tests
+             COMMAND cts_solo_room_save_tests "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(cts_solo_room_save_tests PROPERTIES TIMEOUT 60
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:CocosTheSpire>")
+endif()

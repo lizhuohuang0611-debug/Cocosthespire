@@ -47,23 +47,55 @@ const CardForm& Form(const CardDefinition& def, bool upgraded) {
   函数名称：RegisterDefinition
   功    能：验证完整卡牌形态并在本场登记可信定义副本。
   输入参数：state、registry、entry。
-  返 回 值：成功为 true。
+  返 回 值：本场定义副本，失败为 nullptr。
   说    明：不递归预执行效果；新定义只有真实造牌/变牌时才加入。
  ***************************************************************************/
-bool RegisterDefinition(BattleState& state, const ContentRegistry& registry,
-                        const CardGenerationEntry& entry) {
+const CardDefinition* RegisterDefinition(BattleState& state, const ContentRegistry& registry,
+                                         const CardGenerationEntry& entry) {
   const auto* def = Definition(registry, entry);
-  if (!def) return false;
+  if (!def) return nullptr;
   const auto it = std::find_if(state.generatedCardDefinitions.begin(),
       state.generatedCardDefinitions.end(), [&](const auto& card) {
         return card.id == entry.definition;
       });
   if (it != state.generatedCardDefinitions.end()) {
-    return !entry.upgraded || it->upgraded.has_value();
+    return !entry.upgraded || it->upgraded ? &*it : nullptr;
   }
-  if (!ContentAssembly::ValidateCardDefinition(*def, registry)) return false;
+  if (!ContentAssembly::ValidateCardDefinition(*def, registry)) return nullptr;
   state.generatedCardDefinitions.push_back(*def);
-  return true;
+  return &state.generatedCardDefinitions.back();
+}
+
+void RecordCardChange(BattleState& staged, const PlayerState& player,
+                      const CardInstance& card, const CardForm& form, CardZone zone,
+                      std::optional<DeckEntry> previous = std::nullopt) {
+  if (zone != CardZone::Hand && zone != CardZone::Discard && zone != CardZone::Exhaust) return;
+  if (previous && previous->definition == card.definition && previous->upgraded == card.upgraded) return;
+  const auto kind = previous ? CardChangeKind::Transformed : CardChangeKind::Acquired;
+  const auto view = CardCostSystem::Project(card, form, CardCostSystem::Quote(player, card, form, &staged));
+  staged.events.Record(CardChangedEvent{player.player, kind, view, zone, previous});
+}
+
+CardZone PublicZone(const CardPiles& piles, CardInstanceId id) {
+  const auto contains = [id](const auto& zone) {
+    return std::find(zone.begin(), zone.end(), id) != zone.end();
+  };
+  if (contains(piles.hand)) return CardZone::Hand;
+  if (contains(piles.discard)) return CardZone::Discard;
+  if (contains(piles.exhaust)) return CardZone::Exhaust;
+  // The caller has already validated membership and excluded Resolving.
+  return CardZone::Draw;
+}
+
+void ReplaceInstance(BattleState& staged, const PlayerState& player, CardInstance& card,
+                     const CardDefinition& replacement, bool upgraded) {
+  const DeckEntry previous{card.definition, card.upgraded};
+  // Preserve infection and instance identity, not other modifiers of the old form.
+  const auto infection = card.infection;
+  card = CardInstance{card.id, replacement.id, card.owner, upgraded};
+  card.infection = infection;
+  RecordCardChange(staged, player, card, Form(replacement, upgraded),
+                   PublicZone(player.piles, card.id), previous);
 }
 
 /***************************************************************************
@@ -104,7 +136,7 @@ bool ReadCards(const BattleState& state, const ContentRegistry& registry,
     const auto& form = Form(*def, card->upgraded);
     // 实抽费用求和只计固定费用；选择卡面则与普通报价一致。
     const int cost = drawn && form.xCost ? 0 : CardCostSystem::Quote(player, *card, form, &state);
-    output.push_back({id, card->definition, card->upgraded, cost, card->infection});
+    output.push_back(CardCostSystem::Project(*card, form, cost));
   }
   return true;
 }
@@ -116,8 +148,9 @@ bool ReadCards(const BattleState& state, const ContentRegistry& registry,
   返 回 值：成功为 true。
   说    明：满手分流至弃牌堆；不经过普通 Draw 或 Move，不增加抽弃消耗统计。
  ***************************************************************************/
-bool AddInstance(BattleState& state, PlayerState& player,
-                 const CardGenerationEntry& entry, CardZone zone, bool randomPosition = false) {
+bool AddInstance(BattleState& state, PlayerState& player, const CardDefinition& definition,
+                 bool upgraded, CardZone zone, bool randomPosition, bool inky,
+                 CardMutationSystem::GeneratedModifier modifier = CardMutationSystem::GeneratedModifier::None) {
   if (state.cardInstances.size() >= CardMutationSystem::kMaxInstances ||
       state.nextCardInstanceId == 0 ||
       state.nextCardInstanceId == std::numeric_limits<std::uint64_t>::max() ||
@@ -125,22 +158,28 @@ bool AddInstance(BattleState& state, PlayerState& player,
   const CardInstanceId id{state.nextCardInstanceId};
   if (std::any_of(state.cardInstances.begin(), state.cardInstances.end(),
                   [id](const auto& card) { return card.id == id; })) return false;
-  auto* destination = &player.piles.discard;
-  if (zone == CardZone::Draw) destination = &player.piles.draw;
-  if (zone == CardZone::Hand &&
-      player.piles.hand.size() < CardPiles::kMaxHandSize) {
-    destination = &player.piles.hand;
+  if (zone == CardZone::Hand && player.piles.hand.size() == CardPiles::kMaxHandSize) {
+    zone = CardZone::Discard;
   }
-  state.cardInstances.push_back({id, entry.definition, player.player,
-                                 entry.upgraded});
+  auto& destination = zone == CardZone::Draw ? player.piles.draw :
+      zone == CardZone::Hand ? player.piles.hand : player.piles.discard;
+  auto& card = state.cardInstances.emplace_back(CardInstance{id, definition.id, player.player, upgraded});
+  card.inky = inky;
+  using Modifier = CardMutationSystem::GeneratedModifier;
+  if (modifier == Modifier::FreeThisTurn) {
+    card.costChanges.push_back({CardChange::CostFree, ChangeDuration::Turn});
+  } else if (modifier == Modifier::ExhaustOnPlay) {
+    card.exhaustOnPlay = true;
+  }
   if (randomPosition) {
     // size()+1 个插槽含堆顶与堆底；已有牌的相对顺序不变。
-    const auto position = card_detail::RandomIndex(player.effectRandom, destination->size() + 1);
-    destination->insert(destination->begin() + position, id);
+    const auto position = card_detail::RandomIndex(player.effectRandom, destination.size() + 1);
+    destination.insert(destination.begin() + position, id);
   } else {
-    destination->push_back(id);
+    destination.push_back(id);
   }
   ++state.nextCardInstanceId;
+  RecordCardChange(state, player, card, Form(definition, upgraded), zone);
   return true;
 }
 
@@ -185,10 +224,11 @@ namespace {
   功    能：将已经完整通过验证的副本变化提交到真实状态。
   输入参数：state、staged。
   返 回 值：无。
-  说    明：保留玩家容器及其他状态的地址；本批不改变事件、HP 或计数。
+  说    明：保留玩家容器地址；事件与实例、牌区同批提交，不改变 HP 或计数。
  ***************************************************************************/
 void Commit(BattleState& state, BattleState& staged) {
   using std::swap;
+  swap(state.events, staged.events);
   swap(state.cardInstances, staged.cardInstances);
   swap(state.generatedCardDefinitions, staged.generatedCardDefinitions);
   state.nextCardInstanceId = staged.nextCardInstanceId;
@@ -243,7 +283,8 @@ bool ValidGeneration(const GenerateCardsSpec& spec,
       spec.pool.empty() || spec.pool.size() > 4096) return false;
   std::set<std::pair<CardDefinitionId, bool>> seen;
   for (const auto& entry : spec.pool) {
-    if (!Definition(registry, entry) ||
+    const auto* def = Definition(registry, entry);
+    if (!def || def->base.deckBound || Form(*def, entry.upgraded).deckBound ||
         !seen.emplace(entry.definition, entry.upgraded).second) return false;
   }
   return true;
@@ -270,7 +311,8 @@ bool ValidCopy(const CopyCardsSpec& spec) {
 bool ValidTransform(const TransformSelectedCardsSpec& spec,
                     const ContentRegistry& registry) {
   const auto* def = Definition(registry, spec.replacement);
-  return def && !Form(*def, spec.replacement.upgraded).battleOnly;
+  return def && !Form(*def, spec.replacement.upgraded).battleOnly &&
+         !def->base.deckBound && !Form(*def, spec.replacement.upgraded).deckBound;
 }
 
 /***************************************************************************
@@ -283,7 +325,8 @@ bool ValidTransform(const TransformSelectedCardsSpec& spec,
 bool CardMutationSystem::Generate(BattleState& state,
                                   const ContentRegistry& registry,
                                   const std::vector<PlayerId>& owners,
-                                  const GenerateCardsSpec& spec) {
+                                  const GenerateCardsSpec& spec,
+                                  GeneratedModifier modifier) {
   if (BattleLifecycle::IsClosed(state) || !ValidGeneration(spec, registry) ||
       owners.size() > 2 ||
       static_cast<std::size_t>(spec.count) * owners.size() > kMaxBatch) return false;
@@ -306,8 +349,9 @@ bool CardMutationSystem::Generate(BattleState& state,
     for (std::uint32_t i = 0; i < spec.count; ++i) {
       const auto& entry = spec.pool[card_detail::RandomIndex(player->effectRandom,
                                                             spec.pool.size())];
-      if (!RegisterDefinition(staged, registry, entry) ||
-          !AddInstance(staged, *player, entry, spec.destination, spec.randomPosition)) return false;
+      const auto* def = RegisterDefinition(staged, registry, entry);
+      if (!def || !AddInstance(staged, *player, *def, entry.upgraded, spec.destination,
+                               spec.randomPosition, spec.inky, modifier)) return false;
     }
   }
   Commit(state, staged);
@@ -337,19 +381,20 @@ bool CardMutationSystem::Copy(BattleState& state, const ContentRegistry& registr
   }
   if (ids.empty() || spec.count == 0) return true;
   if (ids.size() > kMaxBatch / spec.count) return false;
-  std::vector<CardGenerationEntry> entries;
-  for (const auto id : ids) {
-    const auto* card = FindOwned(state, owner, id);
-    if (!card) return false;
-    // 复制保留本场形态，不把本轮升级固化到新 ID；其余修饰由新实例默认初始化。
-    entries.push_back({card->definition, card->upgraded && !card->upgradeTurn});
-  }
   BattleState staged = state;
   auto* dest = staged.findPlayer(owner);
-  for (const auto& entry : entries) {
-    if (!RegisterDefinition(staged, registry, entry)) return false;
+  for (const auto id : ids) {
+    const auto* card = FindOwned(state, owner, id);
+    const auto* def = card ? Definition(registry, {card->definition, card->upgraded}) : nullptr;
+    if (!def) return false;
+    if (def->base.deckBound || Form(*def, card->upgraded).deckBound) continue;
+    // 墨迹随副本保留；本轮升级、费用、重放等临时修饰不固化到新 ID。
+    const CardGenerationEntry entry{card->definition, card->upgraded && !card->upgradeTurn};
+    const auto* registered = RegisterDefinition(staged, registry, entry);
+    if (!registered) return false;
     for (std::uint32_t i = 0; i < spec.count; ++i) {
-      if (!AddInstance(staged, *dest, entry, spec.destination)) return false;
+      if (!AddInstance(staged, *dest, *registered, entry.upgraded, spec.destination,
+                       false, card->inky)) return false;
     }
   }
   Commit(state, staged);
@@ -373,24 +418,23 @@ bool CardMutationSystem::Transform(BattleState& state,
   if (!player->lastSelection || player->lastSelection->cards.empty()) return true;
   const auto& ids = player->lastSelection->cards;
   if (ids.size() > kMaxBatch) return false;
+  std::vector<CardInstanceId> changeable;
   for (const auto id : ids) {
     const auto* instance = FindOwned(state, owner, id);
     const auto* def = instance ? Definition(registry, {instance->definition, instance->upgraded}) : nullptr;
     if (!def || Form(*def, instance->upgraded).battleOnly ||
         std::find(player->piles.resolving.begin(), player->piles.resolving.end(),
                   id) != player->piles.resolving.end()) return false;
+    if (!def->base.deckBound && !Form(*def, instance->upgraded).deckBound) changeable.push_back(id);
   }
+  if (changeable.empty()) return true;
   BattleState staged = state;
   auto* target = staged.findPlayer(owner);
-  if (!RegisterDefinition(staged, registry, spec.replacement)) return false;
-  if (!card_detail::FreezeHistory(staged, *target, registry)) return false;
+  const auto* replacement = RegisterDefinition(staged, registry, spec.replacement);
+  if (!replacement || !card_detail::FreezeHistory(staged, *target, registry)) return false;
   for (auto& card : staged.cardInstances) {
-    if (std::find(ids.begin(), ids.end(), card.id) != ids.end()) {
-      // 感染随原手牌实例保留；替换形态不继承原定义的其他实例修饰。
-      const auto infection = card.infection;
-      card = CardInstance{card.id, spec.replacement.definition, card.owner,
-                          spec.replacement.upgraded};
-      card.infection = infection;
+    if (std::find(changeable.begin(), changeable.end(), card.id) != changeable.end()) {
+      ReplaceInstance(staged, *target, card, *replacement, spec.replacement.upgraded);
     }
   }
   Commit(state, staged);
@@ -399,8 +443,10 @@ bool CardMutationSystem::Transform(BattleState& state,
 bool CardMutationSystem::ReplaceInPiles(BattleState& state, const ContentRegistry& registry,
                                        PlayerId owner, CardDefinitionId from, CardDefinitionId to,
                                        std::uint32_t removeFirst) {
-  if (BattleLifecycle::IsClosed(state) || from == to || !Definition(registry, {from, false}) ||
-      !Definition(registry, {to, false}) || removeFirst > kMaxBatch) return false;
+  const auto* source = Definition(registry, {from, false});
+  const auto* replacement = Definition(registry, {to, false});
+  if (BattleLifecycle::IsClosed(state) || from == to || !source || source->base.deckBound ||
+      !replacement || replacement->base.deckBound || removeFirst > kMaxBatch) return false;
   const auto* player = state.findPlayer(owner);
   if (!player || !player->isAlive()) return false;
   const auto& piles = player->piles;
@@ -412,6 +458,7 @@ bool CardMutationSystem::ReplaceInPiles(BattleState& state, const ContentRegistr
       const auto* card = FindOwned(state, owner, id);
       if (!card) return false;
       if (card->definition != from) continue;
+      if (card->upgraded && (!source->upgraded || source->upgraded->deckBound)) return false;
       if (!matches.insert(id).second) return false;
       if (removed.size() < removeFirst) removed.insert(id);
     }
@@ -422,8 +469,9 @@ bool CardMutationSystem::ReplaceInPiles(BattleState& state, const ContentRegistr
   }
   BattleState staged = state;
   auto* seat = staged.findPlayer(owner);
-  if ((removed.size() < matches.size() && !RegisterDefinition(staged, registry, {to, false})) ||
-      !card_detail::FreezeHistory(staged, *seat, registry)) return false;
+  const auto* registered = removed.size() < matches.size()
+      ? RegisterDefinition(staged, registry, {to, false}) : replacement;
+  if (!registered || !card_detail::FreezeHistory(staged, *seat, registry)) return false;
   const auto strip = [&](auto& pile) {
     pile.erase(std::remove_if(pile.begin(), pile.end(), [&](auto id) { return removed.count(id) > 0; }), pile.end());
   };
@@ -434,11 +482,7 @@ bool CardMutationSystem::ReplaceInPiles(BattleState& state, const ContentRegistr
   cards.erase(std::remove_if(cards.begin(), cards.end(), [&](const auto& card) { return removed.count(card.id) > 0; }),
               cards.end());
   for (auto& card : cards) {
-    if (matches.count(card.id)) {
-      const auto infection = card.infection;
-      card = CardInstance{card.id, to, owner, false};
-      card.infection = infection;
-    }
+    if (matches.count(card.id)) ReplaceInstance(staged, *seat, card, *registered, false);
   }
   Commit(state, staged);
   return true;

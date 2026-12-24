@@ -62,14 +62,21 @@ private:
     void RefreshAll();
     void RefreshBars();
     void RefreshHand();
+    void RefreshCombatInput();
     void RefreshChoicePanel();
     void RebuildChoicePanel();
     void ChangeChoicePage(int delta);
     void ToggleChoice(int index);
     void ConfirmChoice();
+    void ShowBattleMap();
+    void ShowPermanentDeck();
     void ShowPile(PileKind kind);
+    bool CanInspectBattle() const;
+    void BeginInspection(const std::string& title, float height);
+    void ShowCardInspection(const std::string& title, std::vector<CardViewData> cards);
     void RefreshPilePage();
-    void ClosePile();
+    void CloseInspection();
+    void CloseInspectionIfInterrupted();
 
     void BuildPotionButton();
     void RefreshPotionButton();
@@ -91,6 +98,7 @@ private:
     void PlayNextEvent(float dt);
     void FinishResolution();
     float ApplyEvent(const BattleEvent& event);
+    float ShowCardChanges(const BattleEvent& first);
     void AddLog(const BattleEvent& event);
 
     void ShowFloating(const cocos2d::Vec2& position, const std::string& text,
@@ -138,12 +146,12 @@ private:
     int choice_page_ = 0;
     std::vector<int> choice_selection_;
 
-    cocos2d::Node* pile_panel_ = nullptr;
+    cocos2d::Node* inspection_panel_ = nullptr;
     cocos2d::Node* pile_cards_ = nullptr;
     cocos2d::Label* pile_page_label_ = nullptr;
     FlatButton* pile_prev_ = nullptr;
     FlatButton* pile_next_ = nullptr;
-    PileKind pile_kind_ = PileKind::kDraw;
+    std::vector<CardViewData> inspection_cards_;
     int pile_page_ = 0;
     int pile_page_count_ = 1;
 

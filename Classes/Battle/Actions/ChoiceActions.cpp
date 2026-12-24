@@ -76,10 +76,11 @@ class MoveChosenCardsAction final : public GameAction {
 RequestChoiceAction::RequestChoiceAction(
     EntityId actor, TargetRule rule, std::optional<CardZone> destination,
     std::optional<std::vector<CardDefinitionId>> allowed_definitions,
-    std::optional<std::vector<CardInstanceId>> allowed_instances)
+    std::optional<std::vector<CardInstanceId>> allowed_instances, bool exclude_deck_bound)
     : actor_(actor), rule_(rule), destination_(destination),
       allowed_definitions_(std::move(allowed_definitions)),
-      allowed_instances_(std::move(allowed_instances)) {}
+      allowed_instances_(std::move(allowed_instances)),
+      exclude_deck_bound_(exclude_deck_bound || destination == CardZone::Exhaust) {}
 
 /***************************************************************************
   函数名称：RequestChoiceAction::advance
@@ -118,7 +119,7 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
     }
     requested_ = true;
     return WaitForChoice{owner_, rule_, std::move(allowed_definitions_),
-                         std::move(allowed_instances_)};
+                         std::move(allowed_instances_), {}, exclude_deck_bound_};
   }
   if (std::holds_alternative<ChoiceSkipped>(input)) return StepCompleted{};
   const auto* selection = std::get_if<ChoiceSelection>(&input);

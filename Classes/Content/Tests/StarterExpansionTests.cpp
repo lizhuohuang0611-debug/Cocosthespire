@@ -146,9 +146,13 @@ void Opening(bool up) {
             "刺杀和压制的后置状态错误");
   }
   Fight preview(CardId(R, 218), up);
+  preview.Me().energy = 0;
   preview.Play({enemy});
   Require(StatusSystem::Stacks(preview.state, enemy, kWeakStatus) == (up ? 3 : 2) &&
           StatusSystem::Stacks(preview.state, other, kWeakStatus) == 0, "预演必须只影响指定目标");
+  Require(preview.Me().energy == 0 && preview.Piles().hand.empty() &&
+          preview.Piles().discard.empty() && preview.Piles().exhaust == Pile{source} &&
+          preview.Me().roundHistory.cardsExhausted == 1, "预演须为零费且打出后消耗");
   Fight sweep(CardId(C, 3), up);
   sweep.Play();
   Require(sweep.Damage() == (up ? 15 : 11) && sweep.Damage(1) == sweep.Damage() &&

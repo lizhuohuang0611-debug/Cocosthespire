@@ -9,6 +9,7 @@
 #include <variant>
 
 #include "Battle/Actions/ActionTypes.h"
+#include "Battle/Systems/RoninCardRuntime.h"
 #include "Common/Ids.h"
 #include "Core/Contracts/BattleTypes.h"
 
@@ -23,6 +24,13 @@ struct DamageRequest {
   EntityId target{};               // 目标可以是玩家，也可以是敌人。
   int amount = 0;                  // 请求的原始伤害，必须非负。
   DamageKind kind = DamageKind::Attack;
+  std::optional<EnemyAttackFocusLoss> deferredFocusLoss{};
+};
+
+struct SharedHpLoss {
+  EntityId target;
+  int hp_lost;
+  bool target_died;
 };
 
 // 描述实际发生的变化，而不是请求的伤害值。
@@ -32,6 +40,7 @@ struct DamageResult {
   int hp_lost = 0;
   bool target_died = false;  // 仅当本次结算使存活目标变为死亡时为真。
   bool skipped = false;     // 目标已死亡，正常跳过本次伤害。
+  std::optional<SharedHpLoss> shared{};  // 倒影已实际扣除的生命，不另算一次攻击。
 };
 
 // 成功时返回实际结算结果；内部数据或效果错误时返回故障。

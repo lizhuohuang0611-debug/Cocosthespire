@@ -107,6 +107,10 @@ bool IsDebuff(StatusTypeId type, std::int32_t stacks) {
                          type == kPetrifyStatus || Timed(type)));
 }
 
+bool NegatedByGiantSleep(StatusTypeId type, std::int32_t stacks) {
+  return IsDebuff(type, stacks) || (stacks > 0 && (type == kShatterStatus || type == kRandomAimStatus));
+}
+
 bool Valid(const std::vector<StatusEffect>& records) {
   for (auto it = records.begin(); it != records.end(); ++it) {
     if (!StatusSystem::CanApply(it->type, it->stacks) || it->stacks == 0 ||
@@ -138,7 +142,7 @@ bool StatusSystem::IsSupported(StatusTypeId type) {
          type == kTemporaryDexterityStatus || type == kFocusStatus || type == kRendStatus ||
          type == kPlatingStatus || type == kPetrifyStatus ||
          type == kFanStatus || type == kRandomAimStatus ||
-         kIntangibleStatus == type || kReplayStrikeStatus == type ||
+         kHearingStatus == type || kIntangibleStatus == type || kCardIntangibleStatus == type || kReplayStrikeStatus == type ||
          type == kRegenerationStatus || type == kBarricadeStatus || type == kCrownStatus ||
          type == kRageStatus || type == kStaggeredStatus || type == kSleepingStatus ||
          type == kDormantStatus || type == kMetallicizeStatus || type == kShatterStatus || type == kRitualStatus;
@@ -224,6 +228,12 @@ StatusResult StatusSystem::Apply(BattleState& state,
   if (stacks == 0) {
     return StatusResult::Skipped;
   }
+  const auto* enemy = state.findEnemy(target);
+  if (enemy && enemy->mechanic == BossMechanic::Giant && NegatedByGiantSleep(type, stacks) &&
+      std::any_of(records.begin(), records.end(), [](const auto& entry) {
+        return entry.type == kSleepingStatus;
+      })) return StatusResult::Skipped;
+
   // 一次减益施加只消耗一层人工制品；不施加部分层数。
   const bool debuff = IsDebuff(type, stacks);
   if (debuff) {
@@ -259,6 +269,21 @@ StatusResult StatusSystem::Apply(BattleState& state,
   state.events.Record(StatusChangedEvent{target, type, stacks});
   if (debuffApplied) *debuffApplied = debuff;
   return StatusResult::Changed;
+}
+
+bool StatusSystem::ClearDebuffsForGiantSleep(BattleState& state, EntityId target) {
+  auto found = Find(state, target);
+  if (!found.records || !found.alive || !Valid(*found.records)) return false;
+  auto& records = *found.records;
+  for (auto it = records.begin(); it != records.end();) {
+    if (NegatedByGiantSleep(it->type, it->stacks)) {
+      state.events.Record(StatusChangedEvent{target, it->type, 0});
+      it = records.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  return true;
 }
 
 /***************************************************************************
@@ -318,19 +343,19 @@ StatusResult StatusSystem::Remove(BattleState& state, EntityId target,
  ***************************************************************************/
 std::optional<std::int32_t> StatusSystem::AttackAmount(
     const BattleState& state, EntityId actor, EntityId target,
-    std::int32_t base) {
+    std::int32_t base, int focus_multiplier) {
   const auto strength = Stacks(state, actor, kStrengthStatus);
   const auto weak = Stacks(state, actor, kWeakStatus);
   const auto vulnerable = Stacks(state, target, kVulnerableStatus);
   const auto temporary = Stacks(state, actor, kTemporaryStrengthStatus);
   const auto focus = Stacks(state, actor, kFocusStatus);
   const auto rend = Stacks(state, target, kRendStatus);
-  if (base < 0 || !strength || !weak || !vulnerable || !temporary || !focus || !rend) {
+  if (base < 0 || focus_multiplier < 1 || focus_multiplier > 4 || !strength || !weak || !vulnerable || !temporary || !focus || !rend) {
     return std::nullopt;
   }
   std::int64_t numerator = std::max<std::int64_t>(0,
       static_cast<std::int64_t>(base) + *strength + *temporary +
-      static_cast<std::int64_t>(*focus) * (*rend > 0 ? 2 : 1));
+      static_cast<std::int64_t>(*focus) * focus_multiplier * (*rend > 0 ? 2 : 1));
   std::int64_t denominator = 1;
   const auto round = state.stamp.round;
   const PlayerState* attacker = nullptr;
@@ -350,6 +375,16 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
   if (attacker && !defender) {
     if (attacker->crueltyPercent < 0) return std::nullopt;
     vulnerablePercent += attacker->crueltyPercent;
+    if (attacker->weakTargetAttackBonus > 0) {
+      const auto target_weak = Stacks(state, target, kWeakStatus);
+      if (!target_weak) return std::nullopt;
+      if (*target_weak > 0) {
+        const auto multiplier = 100LL + attacker->weakTargetAttackBonus;
+        if (numerator > std::numeric_limits<std::int64_t>::max() / multiplier) return std::nullopt;
+        numerator *= multiplier;
+        denominator *= 100;
+      }
+    }
     for (const auto& ally : state.players) {
       if (!ally.isAlive() || ally.entity == actor) continue;
       const auto& marked = ally.flankedEnemies;

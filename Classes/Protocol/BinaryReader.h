@@ -18,7 +18,10 @@ namespace cts::protocol
 
 inline constexpr std::size_t kMaxStringBytes = 256;
 inline constexpr std::size_t kMaxCollectionElements = 65536;
-inline constexpr std::uint32_t kMaxPayloadBytes = 1024u * 1024u;
+// V9 can carry 16,384 candidates in both the pending choice and its request event.
+// At 33 bytes per candidate (9-byte option + 24-byte CardView), the lists alone
+// use 1,081,344 bytes. Leave room for the snapshot and event overhead.
+inline constexpr std::uint32_t kMaxPayloadBytes = 1088u * 1024u;
 
 class BinaryReader
 {

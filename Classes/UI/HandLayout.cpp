@@ -47,13 +47,13 @@ bool HandLayout::Init()
 
 void HandLayout::SetCards(const std::vector<CardViewData>& cards)
 {
+    ResetDragState();
     for (auto* card : cards_)
     {
         card->removeFromParent();
     }
     cards_.clear();
     hovered_index_ = -1;
-    ResetDragState();
 
     for (const auto& data : cards)
     {
@@ -171,6 +171,7 @@ void HandLayout::SetInteractionEnabled(bool enabled)
 void HandLayout::SetPlayerTurn(bool player_turn)
 {
     player_turn_ = player_turn;
+    if (!player_turn) ResetDragState();
     for (auto* card : cards_)
     {
         card->SetDimmed(!player_turn);
@@ -184,9 +185,8 @@ void HandLayout::RemoveCardAnimated(int index, const Vec2& discard_position)
         return;
     }
     CardView* card = cards_[index];
-    cards_.erase(cards_.begin() + index);
     ResetDragState();
-    ClearAim();
+    cards_.erase(cards_.begin() + index);
     card->PlayToDiscard(discard_position, nullptr);
     Layout(true);
 }
@@ -206,12 +206,24 @@ void HandLayout::ResetDragState()
         CardView* card = cards_[dragging_index_];
         card->SetDragging(false);
         card->SetTargeting(false);
+        card->SetAttackPreview(std::nullopt);
         // 拖拽时卡牌被抬到最上层，结束后恢复手牌中的原始层级。
         card->setLocalZOrder(dragging_index_);
     }
     pressed_index_ = -1;
     dragging_index_ = -1;
     dragging_ = false;
+    preview_enemy_id_ = -1;
+    ClearAim();
+}
+
+void HandLayout::UpdateAttackPreview(CardView* card, int enemy_id)
+{
+    if (preview_enemy_id_ == enemy_id)
+        return;
+    preview_enemy_id_ = enemy_id;
+    card->SetAttackPreview(enemy_id >= 0 && attack_preview_ && card->data().type == CardType::kAttack
+        ? attack_preview_(card->data().instance_id, enemy_id) : std::nullopt);
 }
 
 void HandLayout::DrawAim(const Vec2& from, const Vec2& to, bool valid)
@@ -323,6 +335,7 @@ void HandLayout::onEnter()
                 {
                     card->SetTargeting(false);
                 }
+                UpdateAttackPreview(card, -1);
                 ClearAim();
                 return;
             }
@@ -331,6 +344,7 @@ void HandLayout::onEnter()
                 card->SetTargeting(true);
             }
             const int target = target_hit_test_ ? target_hit_test_(point) : -1;
+            UpdateAttackPreview(card, target);
             const Vec2 from =
                 card->getPosition() + Vec2(0.0f, kCardHeight * 0.5f * card->getScale());
             DrawAim(from, point, target >= 0);
@@ -348,7 +362,6 @@ void HandLayout::onEnter()
         if (pressed_index_ < 0 || pressed_index_ >= static_cast<int>(cards_.size()))
         {
             ResetDragState();
-            ClearAim();
             return;
         }
         const int index = pressed_index_;
@@ -384,7 +397,6 @@ void HandLayout::onEnter()
         }
 
         ResetDragState();
-        ClearAim();
         if (should_play)
         {
             if (play_handler_)
@@ -399,7 +411,6 @@ void HandLayout::onEnter()
     };
     touch_listener_->onTouchCancelled = [this](Touch*, Event*) {
         ResetDragState();
-        ClearAim();
     };
     dispatcher->addEventListenerWithSceneGraphPriority(touch_listener_, this);
 
@@ -417,6 +428,7 @@ void HandLayout::onEnter()
 
 void HandLayout::onExit()
 {
+    ResetDragState();
     auto* dispatcher = Director::getInstance()->getEventDispatcher();
     if (touch_listener_ != nullptr)
     {

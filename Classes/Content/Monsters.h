@@ -49,7 +49,7 @@ struct MonsterInfo final : battle::IEnemyPolicy {
 
   MonsterInfo(std::uint32_t code, std::string_view name, int hp, MonsterOpening opening,
               MonsterAbility ability, std::vector<MonsterMove> moves,
-              std::vector<std::vector<unsigned>> rotations);
+              std::vector<std::vector<unsigned>> rotations, std::optional<int> duoHp = std::nullopt);
   const MonsterMove* FindMove(std::uint32_t moveId) const;
   battle::EnemyPlan Decide(const battle::EnemyDecisionView& view, battle::DecisionRandom& random,
                            const MonsterFacts& facts) const;

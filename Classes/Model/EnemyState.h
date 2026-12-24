@@ -20,7 +20,7 @@ namespace cts::battle
         int maxHp = 0;
         int block = 0;
 
-        // 判断敌人是否仍然存活，能够继续参与战斗。
+        // 假死者同样是零生命，不参与常规行动、选目标或存活计数。
         bool isAlive() const noexcept { return hp > 0; }
 
   // 本实体的状态记录；由 StatusSystem 统一维护。
@@ -49,7 +49,6 @@ namespace cts::battle
   const IEnemyPolicy* monsterPolicy = nullptr;
   std::uint32_t monsterActionRound = 0;
   std::uint32_t monsterLastMoveRound = 0;
-  std::uint32_t monsterLastAttack = 0;
   std::optional<bool> monsterPreviousHit;
   std::optional<int> monsterShieldBeforeClear;
   int monsterFuryHits = 0;
@@ -59,7 +58,6 @@ namespace cts::battle
   bool monsterChampionPending = false;
   bool monsterEnraged = false;
   bool monsterAwakened = false;
-  bool monsterLeaderSwordCopied = false;
   bool monsterEscaped = false;
   EnemyDefeatState defeat;
 };

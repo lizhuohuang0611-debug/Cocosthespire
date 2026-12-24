@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Common/BossTestConfig.h"
@@ -125,10 +126,12 @@ public:
         finished_battle_.reset();
     }
 
-    std::optional<cts::content::AdventureCardOffer> OpenCardRewards();
-    bool ChooseCard(std::optional<std::size_t> selected);
+    std::optional<std::size_t> PendingCardRewardGroup() const;
+    std::optional<cts::content::AdventureCardOffer> OpenCardRewards(std::size_t group = 0);
+    bool ChooseCard(std::optional<std::size_t> selected, std::size_t group = 0);
     std::optional<cts::content::RelicOffer> OpenRelics();
-    bool ChooseRelic(std::optional<std::size_t> slot);
+    bool ChooseRelic(std::optional<std::size_t> slot,
+                     std::optional<std::size_t> copy_target = std::nullopt);
     std::optional<cts::content::BossRelicOffer> OpenBossRelics();
     bool ChooseBossRelic(cts::battle::RelicDefinitionId id,
                          const std::vector<std::size_t>& targets = {});
@@ -202,12 +205,20 @@ public:
         return seed_;
     }
 
-    /// 存档/读档：只在地图等非战斗、无待选奖励的安全状态使用。
+    /// 地图安全存档；未退出的商店/事件不能通过此入口存档。
     bool SaveGame(const std::string& path) const;
     bool LoadGame(const std::string& path);
 
-    /// 房间入口自动存档：记录进入房间时的完整快照，用于退出后重新进入该房间。
-    bool SaveRoomEntry(const std::string& path) const;
+    /// 固定的房间入口检查点；已写入的商店/事件不会再覆盖它。
+    bool SaveRoomEntry(const std::string& path);
+    bool HasOpenRoomTransaction() const { return room_transaction_open_; }
+    /// 在“返回地图”确认后写入完成状态。失败时仍保留房间及原存档。
+    bool SaveCompletedRoom(const std::string& path);
+    /// 赢得事件战以后、进一步事件奖励以前，替换旧的房间入口快照。
+    bool HasUnsavedEventVictory() const { return event_victory_unsaved_; }
+    bool SaveWonEvent(const std::string& path);
+    std::optional<std::size_t> NextEventCardGroup() const;
+    bool HasEventPotionReward() const;
     bool HasRoomEntryCheckpoint() const
     {
         return room_entry_.has_value();
@@ -215,6 +226,8 @@ public:
     void ClearRoomEntry()
     {
         room_entry_.reset();
+        rollback_save_path_.clear();
+        room_entry_write_attempted_ = false;
     }
     /// 读档后是否需要自动重新进入保存时的房间。
     bool ShouldResumeRoom() const
@@ -235,6 +248,8 @@ private:
     GameSession() = default;
     bool BeginBattleWithSeed(std::uint64_t battle_seed);
     void RefreshCaches();
+    bool CanSaveCompletedRoom() const;
+    bool WriteLiveCheckpoint(const std::string& path, bool resume_room) const;
     bool SaveSnapshot(const std::string& path,
                       const cts::content::AdventureCheckpoint& checkpoint, bool resume_room,
                       std::uint64_t next_battle_id, int cards_played, int damage_dealt,
@@ -243,6 +258,7 @@ private:
     struct RoomEntrySnapshot
     {
         cts::content::AdventureCheckpoint checkpoint;
+        int node = -1;
         std::uint64_t next_battle_id = 1;
         int cards_played = 0;
         int damage_dealt = 0;
@@ -261,9 +277,14 @@ private:
     std::uint64_t next_battle_id_ = 1;
     std::optional<cts::battle::BattleId> active_battle_;
     std::optional<cts::battle::BattleId> finished_battle_;
+    std::optional<std::pair<std::size_t, cts::content::Rarity>> card_reward_rarity_;
     int cards_played_ = 0;
     int damage_dealt_ = 0;
     std::optional<RoomEntrySnapshot> room_entry_;
+    std::string rollback_save_path_;
+    bool room_entry_write_attempted_ = false;
+    bool room_transaction_open_ = false;
+    bool event_victory_unsaved_ = false;
     bool resume_room_ = false;
 };
 

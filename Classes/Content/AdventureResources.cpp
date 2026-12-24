@@ -52,6 +52,7 @@ bool GainRelic(EventPlayer& p, SeatAssets& assets, RelicDefinitionId id,
   if (copyTarget) {
     if (*copyTarget >= p.deck.size() || p.deck.size() >= kDeckLimit) return false;
     const auto card = p.deck[*copyTarget];
+    if (!CanCopyRelicDeckCard(card)) return false;
     p.deck.push_back(card);
     p.canAddCard = p.deck.size() < kDeckLimit;
   } else if (id == CommonRelic(16) || id == CommonRelic(17)) {
@@ -109,6 +110,13 @@ bool IsCampfire(const EventRun& rooms) {
   return node && rooms.Rooms().Map().nodes[*node].type == RoomType::Campfire;
 }
 }  // namespace
+
+bool AdventureResources::GainRegularRelic(EventPlayer& player, SeatAssets& assets,
+                                           RelicDefinitionId id, DecisionRandom& random) {
+  const auto* info = FindRelicInfo(id);
+  return info && info->source == RelicSource::Regular && !assets.pool.Seen(id) &&
+         GainRelic(player, assets, id, std::nullopt, random);
+}
 
 bool SeatAssets::AddRelic(RelicDefinitionId id) {
   if (!relics.insert(id).second) return false;

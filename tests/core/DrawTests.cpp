@@ -19,6 +19,7 @@
 #include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/DrawSystem.h"
 #include "Battle/Systems/EffectResolver.h"
+#include "EventTestRegistry.h"
 #include "Model/BattleState.h"
 #include "TestSupport.h"
 
@@ -105,9 +106,10 @@ void AddCards(BattleState& state, PlayerId owner,
   返 回 值：正常空闲且无故障时 true。
   说    明：实际通过执行器推进所有续接步骤，不调用私有辅助函数模拟结果。
  ***************************************************************************/
-bool RunDraw(BattleState& state, EntityId actor, std::uint32_t count) {
+bool RunDraw(BattleState& state, EntityId actor, std::uint32_t count,
+             bool normal_draw = false) {
   ActionExecutor executor(state);
-  executor.begin(std::make_unique<DrawCardsAction>(actor, count));
+  executor.begin(std::make_unique<DrawCardsAction>(actor, count, normal_draw));
   return executor.runUntilBlocked() == ExecutorState::Idle &&
          !executor.lastFault();
 }
@@ -189,13 +191,13 @@ class FinishProbe final : public GameAction {
     功    能：检查前一个抽牌效果的全部后续动作已经完成，再移牌。
     输入参数：context：权威状态；恢复输入未使用。
     返 回 值：完成或故障。
-    说    明：手牌应为 10，抽牌堆余 3，正在结算的牌仍独立存在。
+    说    明：手牌应为 10，抽牌堆余 2，一张溢出已入弃牌堆，结算牌仍独立存在。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
     const auto& p = state.findPlayer(kA)->piles;
-    observed_ = p.hand.size() == 10 && p.draw.size() == 3 &&
-                p.discard.empty() &&
+    observed_ = p.hand.size() == 10 && p.draw.size() == 2 &&
+                p.discard.size() == 1 &&
                 p.resolving == std::vector<CardInstanceId>{CardInstanceId{99}};
     if (CardPileSystem::Move(state, kA, CardInstanceId{99},
                             CardZone::Resolving, CardZone::Discard) !=
@@ -285,7 +287,61 @@ bool runDrawTests() {
     passed = check(RunDraw(state, kActorA, 100) &&
                        SamePiles(full.piles, state.players[0].piles) &&
                        full.shuffleRandom == state.players[0].shuffleRandom,
-                   "Draw: full hand does not shuffle or consume RNG") && passed;
+                   "Draw: full hand with empty draw pile does not reshuffle") && passed;
+  }
+  {
+    const event_fixture::Registry registry;
+    auto state = MakeBattle();
+    state.events.Enable(registry);
+    AddCards(state, kA, &CardPiles::hand, 10, 10);
+    AddCards(state, kA, &CardPiles::draw, 1, 3);
+    AddCards(state, kA, &CardPiles::discard, 4, 1);
+    const auto full = state.players[0];
+    const bool ok = RunDraw(state, kActorA, 2);
+    const auto& player = state.players[0];
+    const auto events = state.events.BuildBatch(state.stamp);
+    const auto* first = events.size() == 2 ? std::get_if<battle::CardMovedEvent>(&events[0].data) : nullptr;
+    const auto* second = events.size() == 2 ? std::get_if<battle::CardMovedEvent>(&events[1].data) : nullptr;
+    const auto isOverflow = [](const battle::CardMovedEvent* event, CardInstanceId id) {
+      return event && event->player == kA && event->card.id == id &&
+             event->from == CardZone::Draw && event->to == CardZone::Discard;
+    };
+    passed = check(ok && player.piles.hand == full.piles.hand &&
+                       player.piles.draw == std::vector<CardInstanceId>{CardInstanceId{1}} &&
+                       player.piles.discard == std::vector<CardInstanceId>{CardInstanceId{4}, CardInstanceId{3}, CardInstanceId{2}} &&
+                       isOverflow(first, CardInstanceId{3}) && isOverflow(second, CardInstanceId{2}) &&
+                       player.lastDrawn.empty() && player.roundHistory.extraDrawn == 0 &&
+                       player.battleHistory.extraDrawn == 0 && player.roundHistory.cardsDiscarded == 0 &&
+                       player.battleHistory.cardsDiscarded == 0 && player.shuffleRandom == full.shuffleRandom &&
+                       player.effectRandom == full.effectRandom && Conserved(state),
+                   "Draw: full-hand extra request moves only requested top cards, with one event each and no counters or RNG") && passed;
+  }
+  {
+    const event_fixture::Registry registry;
+    auto state = MakeBattle();
+    state.events.Enable(registry);
+    AddCards(state, kA, &CardPiles::hand, 10, 10);
+    AddCards(state, kA, &CardPiles::draw, 1, 2);
+    AddCards(state, kA, &CardPiles::discard, 3, 2);
+    const auto full = state.players[0];
+    const auto unchanged = [&] {
+      return SamePiles(full.piles, state.players[0].piles) &&
+             full.shuffleRandom == state.players[0].shuffleRandom &&
+             state.events.BuildBatch(state.stamp).empty();
+    };
+    passed = check(RunDraw(state, kActorA, 2, true) && unchanged(),
+                   "Draw: a normal request cannot overflow even in PlayerAction") && passed;
+    for (auto phase : {BattlePhase::Initialization, BattlePhase::NextRound,
+                       BattlePhase::EndTurnSettlement, BattlePhase::EnemyAction,
+                       BattlePhase::VictorySettlement}) {
+      state.phase = phase;
+      passed = check(RunDraw(state, kActorA, 2) && unchanged(),
+                     "Draw: full-hand extra request does not move cards outside PlayerAction") && passed;
+    }
+    state.phase = BattlePhase::PlayerAction;
+    state.stamp.round = state.players[0].noDrawRound = 2;
+    passed = check(RunDraw(state, kActorA, 2) && unchanged(),
+                   "Draw: no-draw round also blocks overflow") && passed;
   }
   {
     auto state = MakeBattle();
@@ -355,8 +411,12 @@ bool runDrawTests() {
       executor.begin(std::make_unique<DrawChainProbe>(std::move(*actions), observed));
       const bool ok = executor.runUntilBlocked() == ExecutorState::Idle;
       passed = check(ok && observed &&
-                         state.players[0].piles.discard ==
-                             std::vector<CardInstanceId>{CardInstanceId{99}} &&
+                         state.players[0].piles.discard.size() == 2 &&
+                         state.players[0].piles.discard.back() == CardInstanceId{99} &&
+                         state.players[0].lastDrawn.size() == 2 &&
+                         state.players[0].roundHistory.extraDrawn == 2 &&
+                         state.players[0].battleHistory.extraDrawn == 2 &&
+                         state.players[0].roundHistory.cardsDiscarded == 0 &&
                          Conserved(state),
                      "Draw: nested chain ends before ordinary finish") && passed;
     } else {
@@ -435,10 +495,17 @@ bool runDrawTests() {
   {
     auto state = MakeBattle();
     AddCards(state, kA, &CardPiles::discard, 1, 20);
+    const event_fixture::Registry registry;
+    state.events.Enable(registry);
     passed = check(RunDraw(state, kActorA, std::numeric_limits<std::uint32_t>::max()) &&
                        state.players[0].piles.hand.size() == 10 &&
-                       state.players[0].piles.draw.size() == 10,
-                   "Draw: huge count still bounded by hand capacity") && passed;
+                       state.players[0].piles.draw.empty() &&
+                       state.players[0].piles.discard.size() == 10 && Conserved(state),
+                   "Draw: huge request stops at empty draw pile once the hand is full") && passed;
+    const auto events = state.events.BuildBatch(state.stamp);
+    passed = check(std::count_if(events.begin(), events.end(), [](const auto& event) {
+                     return std::holds_alternative<battle::PileReshuffledEvent>(event.data);
+                   }) == 1, "Draw: only the initial refill for real draws occurs") && passed;
     const std::vector<EffectSpec> bad = {
         PrimitiveEffectSpec{TargetBinding::CommandTargets, DrawCardsSpec{2}}};
     passed = check(std::holds_alternative<ActionFault>(

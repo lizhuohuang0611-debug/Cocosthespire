@@ -147,8 +147,7 @@ CardView HandCard(const BattleState& state, const std::vector<CardDefinition>& c
   const auto& form = instance->upgraded ? *definition->upgraded : definition->base;
   const auto* owner = state.findPlayer(instance->owner);
   if (!owner) throw std::logic_error("Snapshot missing card owner");
-  return {id, instance->definition, instance->upgraded,
-          CardCostSystem::Quote(*owner, *instance, form, &state), instance->infection};
+  return CardCostSystem::Project(*instance, form, CardCostSystem::Quote(*owner, *instance, form, &state));
 }
 
 /***************************************************************************
@@ -171,6 +170,8 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
     PlayerView view{};
     view.player = player.player;
     view.combatant = Combatant(player);
+    if (player.attackDexterity != 0)
+      view.combatant.statuses.push_back({kAttackDexterityViewStatus, player.attackDexterity, std::nullopt});
     view.energy = player.energy;
     view.ready = player.ready;
     view.potions = player.potions;
@@ -187,14 +188,36 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
     auto combatant = Combatant(enemy);
     if (EnemyDefeat::IsFeigning(enemy)) combatant.statuses.push_back({kFeigningViewStatus, 1, std::nullopt});
     if (enemy.monsterEscaped) combatant.statuses.push_back({kEscapedViewStatus, 1, std::nullopt});
+    if (enemy.isAlive() && (enemy.monster == MonsterMechanic::Mirror ||
+                            enemy.monster == MonsterMechanic::InfectionMinion))
+      combatant.statuses.push_back({kMinionViewStatus, 1, std::nullopt});
+    if (const auto remaining = EnemyDefeat::UndyingRemaining(enemy); remaining > 0)
+      combatant.statuses.push_back({kUndyingViewStatus, remaining, std::nullopt});
+    if (enemy.isAlive()) {
+      if (enemy.monster != MonsterMechanic::None && enemy.monster != MonsterMechanic::InfectionMinion &&
+          enemy.monster != MonsterMechanic::BatSwarm) {
+        combatant.statuses.push_back({StatusTypeId{kMonsterAbilityStatusBase +
+            static_cast<std::uint32_t>(enemy.monster)}, 1, std::nullopt});
+      }
+      if (enemy.mechanic == BossMechanic::Dragon && enemy.phase == 1) {
+        combatant.statuses.push_back({kDragonGreedViewStatus, 1, std::nullopt});
+      } else if (enemy.mechanic != BossMechanic::None) {
+        combatant.statuses.push_back({StatusTypeId{kBossAbilityStatusBase +
+            static_cast<std::uint32_t>(enemy.mechanic)}, 1, std::nullopt});
+      }
+    }
     result.enemies.push_back({std::move(combatant), enemy.isAlive() ? enemy.intent : std::nullopt, enemy.phase});
   }
   if (pending) {
     result.pendingChoice = ChoiceView{pending->request, pending->owner,
                                       pending->rule, pending->options};
-    for (const auto& option : pending->options) {
-      if (const auto* id = std::get_if<CardInstanceId>(&option)) {
-        result.pendingChoice->cardOptions.push_back(HandCard(state, cards, index, *id));
+    if (pending->rule.domain == TargetDomain::GeneratedCards) {
+      result.pendingChoice->cardOptions = pending->generatedOptions;
+    } else {
+      for (const auto& option : pending->options) {
+        if (const auto* id = std::get_if<CardInstanceId>(&option)) {
+          result.pendingChoice->cardOptions.push_back(HandCard(state, cards, index, *id));
+        }
       }
     }
   }
@@ -420,6 +443,7 @@ struct BattleSystem::Session {
     }
     auto next = MakeSnapshot(state, cards, executor.pendingChoice());
     ++next.stamp.version;
+    state.events.FilterHiddenCardChanges(state);
     auto events = state.events.BuildBatch(next.stamp);
     if (!events.empty()) next.lastEvent = events.back().sequence;
     // 所有可分配内存的复制均在提交公开版本之前完成。
@@ -777,7 +801,7 @@ KillReward BattleSystem::killReward(PlayerId player) const {
   if (!session_ || !session_->published || session_->published->outcome != BattleOutcome::Victory) return {};
   const auto* seat = session_->state.findPlayer(player);
   if (!seat) return {};
-  return {seat->earnedMaxHp, seat->nextBattleEnergy, seat->nextBattleDraw};
+  return {seat->earnedMaxHp, seat->nextBattleEnergy, seat->nextBattleDraw, seat->extraCardGroups};
 }
 
 bool BattleSystem::spentLizardTail(PlayerId player) const {
@@ -845,13 +869,8 @@ std::vector<CardView> BattleSystem::pileCards(PlayerId player, CardZone zone) co
     const auto* definition = FindBattleCard(session_->state, session_->cards, found->definition);
     if (!definition || (found->upgraded && !definition->upgraded)) continue;
     const auto& form = found->upgraded ? *definition->upgraded : definition->base;
-    CardView view;
-    view.id = found->id;
-    view.definition = found->definition;
-    view.upgraded = found->upgraded;
-    view.infection = found->infection;
-    view.energyCost = CardCostSystem::Quote(*seat, *found, form, &session_->state);
-    result.push_back(view);
+    result.push_back(CardCostSystem::Project(*found, form,
+        CardCostSystem::Quote(*seat, *found, form, &session_->state)));
   }
   // 界面只展示牌堆内容，不暴露真实抽牌顺序；按定义排序。
   std::sort(result.begin(), result.end(), [](const CardView& a, const CardView& b) {

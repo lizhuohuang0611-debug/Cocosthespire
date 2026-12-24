@@ -75,6 +75,13 @@ void CheckCatalog() {
           Check(!prompt.empty() && text.find(prompt) != std::string::npos, label);
           ++choices;
         }
+        const auto* op = std::get_if<ColorlessOperationSpec>(&p->effect);
+        if (op && op->operation == ColorlessOperation::Discover) {
+          const TargetRule rule{TargetDomain::GeneratedCards, 1, 1};
+          const auto prompt = DescribeCardChoice(card.id, up, groups++, &rule);
+          Check(!prompt.empty() && text.find(prompt) != std::string::npos, label);
+          ++choices;
+        }
         if (const auto* request = std::get_if<RequestChoiceSpec>(&p->effect)) {
           const auto prompt = DescribeCardChoice(card.id, up, groups);
           Check(!prompt.empty() && text.find(prompt) != std::string::npos &&
@@ -87,7 +94,7 @@ void CheckCatalog() {
       if (hasRule) ++dynamic;
     }
   }
-  Check(forms > 0 && dynamic > 0 && choices > 0, "缺少实装形态或规则样例");
+  Check(forms == 622 && dynamic > 0 && choices > 0, "缺少实装形态或规则样例");
   std::cout << "[PASS] " << forms << " forms, " << dynamic << " dynamic forms, "
             << choices << " choice steps\n";
 }
@@ -194,8 +201,12 @@ void CheckCards() {
 void CheckCardOperations() {
   constexpr auto i = CardPool::Ironclad, s = CardPool::Silent, r = CardPool::Ronin;
   constexpr auto c = CardPool::Colorless;
-  Expect(c, 2, false, "此牌尚未开放");
-  Expect(c, 2, true, "此牌尚未开放");
+  const auto discover = CardId(c, 2);
+  Check(DescribeCard(discover, false).find("本牌消耗。") != std::string::npos &&
+        DescribeCard(discover, true).find("本牌消耗。") == std::string::npos,
+        "发现只在普通版消耗");
+  Expect(CardPool::Special, 7, true, "此牌没有升级形态");
+  Expect(r, 115, true, "选1张手牌放到抽牌堆顶。下回合开始时，获得2点能量。");
   Expect(c, 1, false, "目标本回合失去9点力量。本牌消耗。");
   Expect(c, 1, true, "目标本回合失去15点力量。本牌消耗。");
   Expect(c, 3, false, "固有。对所有敌人造成11点伤害。本牌消耗。");
@@ -225,7 +236,8 @@ void CheckCardOperations() {
   Expect(r, 119, false, "选至多2张手牌弃置。本次每弃置1张牌，获得5点格挡。");
   Expect(r, 120, true, "获得6点格挡。将本牌的1张复制品放入弃牌堆。");
   Expect(r, 203, true, "造成8点伤害。若打出前本牌在手牌最左侧，基础伤害变为3倍。");
-  Expect(r, 218, false, "固有。给予目标2层虚弱。");
+  Expect(r, 218, false, "固有。给予目标2层虚弱。本牌消耗。");
+  Expect(r, 218, true, "固有。给予目标3层虚弱。本牌消耗。");
 
   Check(DescribeCardChoice(CardId(i, 120), false).empty() &&
         DescribeCardChoice(CardId(i, 120), true) == "选1张手牌消耗" &&

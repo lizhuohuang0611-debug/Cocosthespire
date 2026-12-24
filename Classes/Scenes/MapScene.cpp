@@ -17,6 +17,7 @@
 #include "Content/Potions/PotionCatalog.h"
 #include "Content/Relics/RelicPool.h"
 #include "Scenes/Scenes.h"
+#include "UI/CardReceipt.h"
 #include "UI/CardView.h"
 #include "UI/HealthBar.h"
 #include "UI/RelicBar.h"
@@ -127,12 +128,16 @@ public:
         auto* drag = EventListenerTouchOneByOne::create();
         drag->setSwallowTouches(false);
         drag->onTouchBegan = [this](Touch* touch, Event*) {
+            if (card_receipt_open_)
+            {
+                return false;
+            }
             scroll_dragging_ = true;
             last_touch_y_ = touch->getLocation().y;
             return true;
         };
         drag->onTouchMoved = [this](Touch* touch, Event*) {
-            if (!scroll_dragging_)
+            if (!scroll_dragging_ || card_receipt_open_)
             {
                 return;
             }
@@ -147,7 +152,7 @@ public:
         auto* wheel = EventListenerMouse::create();
         wheel->onMouseScroll = [this](Event* event) {
             auto* mouse = dynamic_cast<EventMouse*>(event);
-            if (mouse != nullptr && deck_panel_ == nullptr && modal_ == nullptr)
+            if (mouse != nullptr && deck_panel_ == nullptr && modal_ == nullptr && !card_receipt_open_)
             {
                 SetScroll(scroll_ + mouse->getScrollY() * 40.0f);
             }
@@ -159,7 +164,7 @@ public:
             if (code == EventKeyboard::KeyCode::KEY_2)
             {
                 // 小键盘 2：调试进入下一层。GLFW 把数字小键盘映射到普通数字键。
-                if (modal_ == nullptr && deck_panel_ == nullptr)
+                if (modal_ == nullptr && deck_panel_ == nullptr && !card_receipt_open_)
                 {
                     DebugNextFloor();
                 }
@@ -167,7 +172,8 @@ public:
             else if (code == EventKeyboard::KeyCode::KEY_3)
             {
                 // 小键盘 3：调试金币。
-                if (modal_ == nullptr && deck_panel_ == nullptr && GameSession::Get().DebugAddGold(999))
+                if (modal_ == nullptr && deck_panel_ == nullptr && !card_receipt_open_ &&
+                    GameSession::Get().DebugAddGold(999))
                 {
                     RefreshHeader();
                     Toast::Show(this, "金币 +999");
@@ -190,6 +196,12 @@ public:
         seed_label_->setPosition(170.0f, 38.0f);
         addChild(seed_label_, 21);
 
+        room_exit_button_ = FlatButton::Create("返回主菜单（不保存）", Size(220, 44),
+                                             [this]() { ConfirmRoomExit(); });
+        room_exit_button_->setPosition(kDesignWidth - 138.0f, 662.0f);
+        room_exit_button_->setVisible(false);
+        addChild(room_exit_button_, 105); // Also reachable above nested pickers and card receipts.
+
         BuildMap();
         RefreshHeader();
         auto& session = GameSession::Get();
@@ -197,10 +209,9 @@ public:
         {
             // 读到的存档停在未完成的房间：等地图进入运行状态后自动重新进入。
             // 同时兼容旧存档/标志丢失：战斗房间未完成时也强制回到该房间。
-            session.ClearResumeRoom();
             pending_room_resume_ = session.current_node();
         }
-        else if (!ResumeEvent() && !ResumeMapPotion() && !ResumeShopPotion())
+        else if (!ResumeEvent() && !ResumeShopPotion() && !ResumeMapPotion())
         {
             // 战后回到地图或从旧存档恢复时，按正式事件阶段继续，不能重新投票或结算。
             if (SaveStableMap())
@@ -232,9 +243,68 @@ public:
 private:
     enum class PotionOfferSource { Event, Ancient, Shop };
 
+    void PresentCard(const CardData& card, const char* title, const CardData* previous = nullptr)
+    {
+        card_receipt_open_ = ShowCardReceipt(this, card, title, [this]() {
+            card_receipt_open_ = false;
+        }, previous) != nullptr;
+    }
+
+    void ConfirmRoomExit()
+    {
+        auto& session = GameSession::Get();
+        if (!session.HasOpenRoomTransaction() || session.HasActiveBattle() || room_exit_dialog_)
+        {
+            return;
+        }
+
+        // Leave the current picker/receipt untouched so cancelling keeps its exact selection.
+        room_exit_dialog_ = Node::create();
+        auto* veil = DrawNode::create();
+        veil->drawSolidRect(Vec2::ZERO, Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.7f));
+        room_exit_dialog_->addChild(veil);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [this, active = room_exit_dialog_](Touch*, Event*) {
+            return active == room_exit_dialog_;
+        };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+        const float cx = kDesignWidth * 0.5f;
+        auto* panel = DrawNode::create();
+        theme::DrawPanel(panel, Rect(cx - 310.0f, 235.0f, 620.0f, 250.0f), 12.0f,
+                         theme::kPanelFill, theme::kPanelBorder);
+        room_exit_dialog_->addChild(panel);
+        auto* title = theme::MakeLabel("返回主菜单（不保存）", 24.0f, theme::kGold);
+        title->setPosition(cx, 441.0f);
+        room_exit_dialog_->addChild(title);
+        auto* warning = theme::MakeWrappedLabel(
+            "上次检查点之后的购买、选择和奖励将丢失。继续游戏时将从上次检查点恢复。",
+            18.0f, 500.0f, theme::kText);
+        warning->setPosition(cx, 364.0f);
+        room_exit_dialog_->addChild(warning);
+
+        auto* cancel = FlatButton::Create("取消", Size(182, 46), [this]() {
+            DeferRemove(room_exit_dialog_);
+            room_exit_dialog_ = nullptr;
+        });
+        cancel->SetAccent(true);
+        cancel->setPosition(cx - 126.0f, 286.0f);
+        room_exit_dialog_->addChild(cancel);
+        auto* exit = FlatButton::Create("确认不保存并退出", Size(215, 46), []() {
+            GameSession::Get().Reset();
+            SceneRouter::GoToMainMenu();
+        });
+        exit->setPosition(cx + 126.0f, 286.0f);
+        room_exit_dialog_->addChild(exit);
+        addChild(room_exit_dialog_, 110);
+    }
+
     Node* BeginModal(const std::string& title, float height)
     {
         CloseModal();
+        auto& session = GameSession::Get();
+        room_exit_button_->setVisible(session.HasOpenRoomTransaction() && !session.HasActiveBattle());
         modal_options_.clear();
         modal_ = Node::create();
         modal_->setLocalZOrder(60);
@@ -249,7 +319,7 @@ private:
             return active == modal_;
         };
         swallow->onTouchEnded = [this, active = modal_](Touch* touch, Event*) {
-            if (active != modal_)
+            if (active != modal_ || card_receipt_open_)
             {
                 return;
             }
@@ -343,6 +413,7 @@ private:
             modal_ = nullptr;
         }
         shop_gold_label_ = nullptr;
+        room_exit_button_->setVisible(false);
     }
 
     void ShowMenuModal()
@@ -372,18 +443,21 @@ private:
 
     void FinishNode()
     {
+        auto& session = GameSession::Get();
+        const bool transactional = session.HasOpenRoomTransaction();
+        if (transactional && !session.SaveCompletedRoom(SaveFilePath()))
+        {
+            Toast::Show(this, "保存失败，未覆盖原存档；请重试返回地图");
+            return;
+        }
         CloseModal();
         MusicManager::Get().PlayMap();
         RefreshHeader();
         BuildMap();
-        auto& session = GameSession::Get();
-        if (SaveStableMap())
+        if (!transactional)
         {
-            session.ClearRoomEntry();
-        }
-        else
-        {
-            Toast::Show(this, "自动存档失败，退出后可能重进当前房间");
+            if (SaveStableMap()) session.ClearRoomEntry();
+            else Toast::Show(this, "自动存档失败，退出后可能重进当前房间");
         }
     }
 
@@ -499,7 +573,7 @@ private:
                              : std::string("删牌服务  已使用"),
                        [this]() { ShowShopRemoval(); }, false, "从永久牌组中移除一张牌");
         y -= 80.0f;
-        AddModalOption(y, "离开商店", [this]() { FinishNode(); }, true);
+        AddModalOption(y, "返回地图", [this]() { FinishNode(); }, true);
     }
 
     void ShowShopCards()
@@ -537,10 +611,16 @@ private:
                                    Toast::Show(this, "这件商品已经售出");
                                    return;
                                }
-                               if (GameSession::Get().BuyShopCard(i))
+                               auto& session = GameSession::Get();
+                               const auto deck_size = session.deck().size();
+                               if (session.BuyShopCard(i))
                                {
                                    RefreshHeader();
                                    ShowShopCards();
+                                   if (session.deck().size() == deck_size + 1)
+                                   {
+                                       PresentCard(session.deck().back(), "购买成功 · 已加入牌组");
+                                   }
                                }
                                else
                                {
@@ -583,27 +663,112 @@ private:
                 name += "   " + std::to_string(slot.Price(session.ShopMember())) + " 金币";
             }
             const bool taken = slot.taken;
+            const bool mirror = slot.id == cts::content::ShopRelic(4);
             AddModalOption(y, name,
-                           [this, i, taken]() {
+                           [this, i, taken, mirror]() {
                                if (taken)
                                {
                                    Toast::Show(this, "这件遗物已经售出");
                                    return;
                                }
-                               if (GameSession::Get().ChooseRelic(static_cast<std::size_t>(i)))
+                               const auto index = static_cast<std::size_t>(i);
+                               if (mirror)
                                {
-                                   RefreshHeader();
-                                   if (!ResumeShopPotion()) ShowShopRelics();
+                                   ShowShopMirrorPicker(index);
+                                   return;
                                }
-                               else
-                               {
-                                   Toast::Show(this, "金币不足或无法购买");
-                               }
+                               BuyShopRelic(index);
                            },
                            false, RelicDescription(relic_name));
             y -= 84.0f;
         }
         AddModalOption(y - 10.0f, "返回商店", [this]() { ShowShopModal(); }, true);
+    }
+
+    void BuyShopRelic(std::size_t slot, std::optional<std::size_t> copy_target = std::nullopt)
+    {
+        if (!GameSession::Get().ChooseRelic(slot, copy_target))
+        {
+            Toast::Show(this, "金币不足或无法购买");
+            return;
+        }
+        RefreshHeader();
+        if (!ResumeShopPotion()) ShowShopRelics();
+    }
+
+    void ShowShopMirrorPicker(std::size_t slot, int page = 0,
+                              std::optional<std::size_t> selected = std::nullopt)
+    {
+        auto& session = GameSession::Get();
+        const auto offer = session.OpenRelics();
+        const auto* run = session.run();
+        if (!offer || offer->closed || slot >= offer->slots.size() || offer->slots[slot].taken ||
+            offer->slots[slot].id != cts::content::ShopRelic(4) || run == nullptr ||
+            run->Resources().Players().empty())
+        {
+            ShowShopRelics();
+            return;
+        }
+
+        const int price = offer->slots[slot].Price(session.ShopMember());
+        if (session.gold() < price)
+        {
+            Toast::Show(this, "金币不足");
+            return;
+        }
+        const auto& player = run->Resources().Players().front();
+        std::vector<std::size_t> legal;
+        if (player.canAddCard)
+        {
+            for (std::size_t i = 0; i < player.deck.size(); ++i)
+            {
+                if (cts::content::CanCopyRelicDeckCard(player.deck[i])) legal.push_back(i);
+            }
+        }
+        if (legal.empty())
+        {
+            Toast::Show(this, "没有可复制的牌或牌组已满");
+            return;
+        }
+        if (selected && std::find(legal.begin(), legal.end(), *selected) == legal.end())
+        {
+            selected.reset();
+        }
+
+        constexpr int kPageSize = 6;
+        const int pages = (static_cast<int>(legal.size()) + kPageSize - 1) / kPageSize;
+        page = std::clamp(page, 0, pages - 1);
+        const int end = std::min((page + 1) * kPageSize, static_cast<int>(legal.size()));
+        BeginModal("多利之镜 · 选择要复制的牌  " + std::to_string(price) + " 金币", 640.0f);
+        float y = 580.0f;
+        for (int i = page * kPageSize; i < end; ++i)
+        {
+            const auto index = legal[static_cast<std::size_t>(i)];
+            const auto& entry = player.deck[index];
+            AddModalOption(y, EntryName(entry) + (index == selected ? "  [已选]" : ""),
+                           [this, slot, index, page]() { ShowShopMirrorPicker(slot, page, index); },
+                           false, EntryDescription(entry));
+            y -= 70.0f;
+        }
+        const std::string summary = (selected ? "已选：" + EntryName(player.deck[*selected])
+                                              : "请选择一张牌") +
+                                    "  ·  " + std::to_string(page + 1) + " / " + std::to_string(pages);
+        auto* selection_label = theme::MakeLabel(summary, 14.0f, theme::kTextDim);
+        selection_label->setPosition(kDesignWidth * 0.5f, 155.0f);
+        modal_->addChild(selection_label);
+        if (pages > 1)
+        {
+            AddPickerControl("上一页", -185.0f, 155.0f,
+                             [this, slot, page, selected]() { ShowShopMirrorPicker(slot, page - 1, selected); },
+                             page > 0);
+            AddPickerControl("下一页", 185.0f, 155.0f,
+                             [this, slot, page, selected]() { ShowShopMirrorPicker(slot, page + 1, selected); },
+                             page + 1 < pages);
+        }
+        AddPickerControl("取消", -110.0f, 92.0f, [this]() { ShowShopRelics(); });
+        AddPickerControl("确认购买", 110.0f, 92.0f,
+                         [this, slot, selected]() { if (selected) BuyShopRelic(slot, selected); },
+                         selected.has_value(), true);
     }
 
     void ShowShopPotions()
@@ -869,30 +1034,6 @@ private:
         return node ? run->Rooms().Receipt(*node) : nullptr;
     }
 
-    std::optional<std::size_t> NextEventCardGroup() const
-    {
-        const auto* receipt = EventReceipt();
-        if (receipt != nullptr)
-        {
-            for (const auto& change : receipt->changes)
-            {
-                if (change.player != battle::PlayerId{1})
-                {
-                    continue;
-                }
-                for (std::size_t group = 0; group < change.cardOffers.size(); ++group)
-                {
-                    // 回执只提供组号；只有尚未领取或跳过的组才会在 EventOffer 中存在。
-                    if (!GameSession::Get().EventCardOffer(group).empty())
-                    {
-                        return group;
-                    }
-                }
-            }
-        }
-        return std::nullopt;
-    }
-
     bool ResumeMapPotion()
     {
         return ResumePotionOffer(PotionOfferSource::Ancient);
@@ -913,7 +1054,7 @@ private:
             return false;
         }
         const bool shop = source == PotionOfferSource::Shop;
-        const bool pending = shop ? !assets->drops.empty() :
+        const bool pending = shop ? (assets->potions.pending().has_value() || !assets->drops.empty()) :
             (assets->startingPotion.has_value() || !assets->mapPotions.empty());
         if (!pending)
         {
@@ -931,57 +1072,14 @@ private:
         {
             BeginModal(shop ? "大锅 · 药水暂时无法揭示" : "先古遗物 · 药水暂时无法揭示", 290.0f);
             AddModalOption(360.0f, "重试", [this, source]() { ResumePotionOffer(source); }, true);
-            AddModalOption(292.0f, "返回菜单", []() { SceneRouter::GoToMainMenu(); });
+            if (!shop) AddModalOption(292.0f, "返回菜单", []() { SceneRouter::GoToMainMenu(); });
         }
         return true;
     }
 
-    bool HasEventPotionReward() const
-    {
-        auto& session = GameSession::Get();
-        const auto* run = session.run();
-        const auto* event = session.current_event();
-        if (run == nullptr || event == nullptr)
-        {
-            return false;
-        }
-        const auto* assets = run->Resources().Assets(battle::PlayerId{1});
-        if (assets == nullptr)
-        {
-            return false;
-        }
-        if (assets->potions.pending())
-        {
-            return true;
-        }
-        if (!assets->potions.canGainPotion)
-        {
-            return false;
-        }
-        if (std::any_of(assets->pending.begin(), assets->pending.end(),
-                        [](const cts::content::PendingBenefit& reward) {
-                            return reward.request == cts::content::EventRequest::Potion;
-                        }))
-        {
-            return true;
-        }
-        const auto& rooms = run->Rooms().Rooms();
-        const auto node = rooms.Current();
-        const auto room = node ? rooms.Visited(*node) : std::nullopt;
-        return !assets->drops.empty() && room &&
-               room->outcome == cts::content::QuestionOutcome::NormalBattle;
-    }
-
     bool SaveStableMap() const
     {
-        auto& session = GameSession::Get();
-        const auto* event = session.current_event();
-        if (event != nullptr && (event->phase != cts::content::EventPhase::Done ||
-                                 NextEventCardGroup() || HasEventPotionReward()))
-        {
-            return false;
-        }
-        return session.SaveGame(SaveFilePath());
+        return GameSession::Get().SaveGame(SaveFilePath());
     }
 
     bool ResumeEvent()
@@ -993,6 +1091,14 @@ private:
         if (event == nullptr || run == nullptr || run->Resources().Players().empty())
         {
             return false;
+        }
+        if (session.HasUnsavedEventVictory() && !session.SaveWonEvent(SaveFilePath()))
+        {
+            BeginModal("战斗已获胜 · 存档失败", 300.0f);
+            const std::string message = "上一份存档未覆盖。请先重试保存，再继续事件。";
+            AddEventOption(378.0f, MeasureEventOptionHeight(message), message, {}, false);
+            AddModalOption(294.0f, "重试保存", [this]() { ResumeEvent(); }, true);
+            return true;
         }
         switch (event->phase)
         {
@@ -1031,7 +1137,7 @@ private:
                 return true;
             }
             case Phase::Done:
-                if (NextEventCardGroup() || HasEventPotionReward())
+                if (session.HasOpenRoomTransaction())
                 {
                     ShowEventRewards();
                     return true;
@@ -1049,7 +1155,7 @@ private:
     {
         BeginModal("无法继续事件", 300.0f);
         AddEventOption(380.0f, MeasureEventOptionHeight(message), message, {}, false);
-        AddModalOption(281.0f, "返回菜单", []() { SceneRouter::GoToMainMenu(); }, true);
+        AddModalOption(281.0f, "返回主菜单（不保存）", [this]() { ConfirmRoomExit(); }, true);
     }
 
     float MeasureEventOptionHeight(const std::string& text) const
@@ -1237,12 +1343,35 @@ private:
             }
             event_vote_submitted_ = true;
         }
+        const auto deck_size = session.deck().size();
+        const auto target = event_targets_.size() == 1 && event_targets_.front() < deck_size
+                                ? std::optional<std::size_t>{event_targets_.front()} : std::nullopt;
+        const auto previous = target ? std::optional<CardData>{session.deck()[*target]} : std::nullopt;
         if (session.SettleEventWithTargets(targets, trade_ins))
         {
             event_targets_.clear();
             event_relic_trade_.reset();
             RefreshHeader();
             ShowEventRewards();
+            if (session.deck().size() == deck_size + 1)
+            {
+                PresentCard(session.deck().back(), "事件所得 · 已加入牌组");
+            }
+            else if (target && session.deck().size() == deck_size)
+            {
+                // A tier upgrade can also change a card's definition, so check the branch.
+                using EventId = cts::content::EventId;
+                const auto* result = EventReceipt();
+                const bool transformed = result != nullptr &&
+                    (((result->id == EventId::T02 || result->id == EventId::Z05) && event_option_ == 1) ||
+                     ((result->id == EventId::T10 || result->id == EventId::D08) && event_option_ == 0));
+                const auto& committed = session.deck()[*target];
+                if (transformed && (committed.definition_id != previous->definition_id ||
+                                    committed.upgraded != previous->upgraded))
+                {
+                    PresentCard(committed, "事件所得 · 卡牌已转换", &*previous);
+                }
+            }
             return;
         }
         // 只有投过票、未开战的共同选项 0 才可能是战斗入口。普通/指定战斗由 B 判定；
@@ -1443,12 +1572,12 @@ private:
     {
         auto& session = GameSession::Get();
         RefreshHeader();
-        if (const auto group = NextEventCardGroup())
+        if (const auto group = session.NextEventCardGroup())
         {
             ShowEventCardOffer(*group, session.EventCardOffer(*group));
             return;
         }
-        if (HasEventPotionReward())
+        if (session.HasEventPotionReward())
         {
             auto* run = session.run();
             if (const auto potion = run->RevealPotion(battle::PlayerId{1}))
@@ -1461,16 +1590,7 @@ private:
             }
             return;
         }
-        const bool saved = SaveStableMap();
-        if (saved)
-        {
-            GameSession::Get().ClearRoomEntry();
-        }
-        ShowEventReceipt();
-        if (!saved)
-        {
-            Toast::Show(this, "自动存档失败，请返回地图后手动存档");
-        }
+        ShowEventReceipt(); // The receipt is still rollbackable until “返回地图”.
     }
 
     void ShowEventCardOffer(std::size_t group, const std::vector<cts::battle::DeckEntry>& offer)
@@ -1504,9 +1624,15 @@ private:
 
     void ChooseEventCardReward(std::size_t group, std::optional<std::size_t> card)
     {
-        if (GameSession::Get().ChooseEventCard(group, card))
+        auto& session = GameSession::Get();
+        const auto deck_size = session.deck().size();
+        if (session.ChooseEventCard(group, card))
         {
             ShowEventRewards();
+            if (card && session.deck().size() == deck_size + 1)
+            {
+                PresentCard(session.deck().back(), "事件奖励 · 已加入牌组");
+            }
         }
         else
         {
@@ -1595,7 +1721,8 @@ private:
         const auto* run = GameSession::Get().run();
         if (receipt == nullptr || run == nullptr)
         {
-            FinishNode();
+            BeginModal("事件已完成", 240.0f);
+            AddModalOption(321.0f, "返回地图", [this]() { FinishNode(); }, true);
             return;
         }
         const auto* info = cts::content::FindEvent(receipt->id);
@@ -1922,22 +2049,8 @@ private:
 
         auto* deck_button =
             FlatButton::Create("查看牌组", Size(110, 44), [this]() { ToggleDeck(); });
-        deck_button->setPosition(1000.0f, 690.0f);
+        deck_button->setPosition(1110.0f, 690.0f);
         addChild(deck_button, 21);
-
-        auto* save_button = FlatButton::Create("存档", Size(110, 44), [this]() {
-            if (SaveStableMap())
-            {
-                GameSession::Get().ClearRoomEntry();
-                Toast::Show(this, "已保存当前进度");
-            }
-            else
-            {
-                Toast::Show(this, "当前无法存档");
-            }
-        });
-        save_button->setPosition(1115.0f, 690.0f);
-        addChild(save_button, 21);
 
         auto* menu_button =
             FlatButton::Create("菜单", Size(110, 44), [this]() { ShowMenuModal(); });
@@ -2143,15 +2256,17 @@ private:
     void EnterNode(const MapNode& node)
     {
         auto& session = GameSession::Get();
+        const bool reopening = session.ShouldResumeRoom() && node.id == session.current_node();
         const auto room = session.EnterNode(node.id);
         if (!room)
         {
             Toast::Show(this, "当前房间尚未完成，或这条路线无法进入");
             return;
         }
+        session.ClearResumeRoom();
 
-        // 每次进入房间先写一份房间入口存档；房间内退出后读档会重新进入该房间。
-        if (!session.SaveRoomEntry(SaveFilePath()))
+        // Newly entered rooms persist their pre-action state. Continue already has that snapshot.
+        if (!reopening && !session.SaveRoomEntry(SaveFilePath()))
         {
             Toast::Show(this, "自动存档失败，退出后可能无法重进当前房间");
         }
@@ -2335,7 +2450,10 @@ private:
     RelicBar* relic_bar_ = nullptr;
     Label* shop_gold_label_ = nullptr;
     FlatButton* potion_button_ = nullptr;
+    FlatButton* room_exit_button_ = nullptr;
+    Node* room_exit_dialog_ = nullptr;
     Node* modal_ = nullptr;
+    bool card_receipt_open_ = false;
     std::vector<ModalOption> modal_options_;
     std::size_t event_option_ = 0;
     bool event_vote_submitted_ = false;

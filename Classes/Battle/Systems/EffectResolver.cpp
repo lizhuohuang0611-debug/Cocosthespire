@@ -53,7 +53,8 @@ namespace cts::battle
         if (const auto* status = std::get_if<ApplyStatusSpec>(&primitive->effect)) {
           valid = StatusSystem::CanApply(status->status, status->stacks);
         } else if (const auto* damage = std::get_if<DealDamageSpec>(&primitive->effect)) {
-          valid = enemy_group && damage->amount >= 0;
+          valid = enemy_group && damage->amount >= 0 &&
+                  damage->focusMultiplier >= 1 && damage->focusMultiplier <= 4;
         } else if (const auto* damage = std::get_if<DirectDamageSpec>(&primitive->effect)) {
           valid = enemy_group && damage->amount >= 0;
         } else if (const auto* block = std::get_if<GainBlockSpec>(&primitive->effect)) {
@@ -73,12 +74,14 @@ namespace cts::battle
       if (const auto *damage = std::get_if<DealDamageSpec>(&primitive->effect))
       {
         if (primitive->targets != TargetBinding::CommandTargets ||
-            command_targets.size() != 1 || damage->amount < 0)
+            command_targets.size() != 1 || damage->amount < 0 ||
+            damage->focusMultiplier < 1 || damage->focusMultiplier > 4)
         {
           return ActionFault{ActionFaultCode::InvalidEffect};
         }
         actions.push_back(std::make_unique<StatusDamageAction>(
-            actor, command_targets.front(), damage->amount, DamageKind::Attack, card_attack));
+            actor, command_targets.front(), damage->amount, DamageKind::Attack, card_attack,
+            damage->focusMultiplier));
       }
       else if (const auto* direct = std::get_if<DirectDamageSpec>(&primitive->effect)) {
         if (direct->amount < 0 || (primitive->targets != TargetBinding::Actor &&
@@ -105,8 +108,9 @@ namespace cts::battle
         {
           return ActionFault{ActionFaultCode::InvalidEffect};
         }
-        // 只保存施放者及张数。执行时才读取实时牌堆和随机状态。
-        actions.push_back(std::make_unique<DrawCardsAction>(actor, draw->count));
+        // 执行时才读取实时牌堆和随机状态。
+        actions.push_back(std::make_unique<DrawCardsAction>(
+            actor, draw->count, false, false, draw->untilHandFull));
       } else if (const auto* status =
                    std::get_if<ApplyStatusSpec>(&primitive->effect)) {
       // CTS_P4_RESOLVER：在扣费前检查状态类型、层数和目标绑定。

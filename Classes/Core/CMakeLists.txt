@@ -163,6 +163,9 @@ target_sources(cts_core PRIVATE
     ../Battle/Systems/CardMutationSystem.cpp
     ../Battle/Systems/CardCostSystem.h ../Battle/Systems/CardCostSystem.cpp
     ../Battle/Systems/CardTriggers.h ../Battle/Systems/CardTriggers.cpp
+    ../Battle/Systems/HeroAttackRuntime.h ../Battle/Systems/HeroAttackRuntime.cpp
+    ../Battle/Systems/RoninCardRuntime.h ../Battle/Systems/RoninCardRuntime.cpp
+    ../Battle/Systems/MissingColorless.h ../Battle/Systems/MissingColorless.cpp
     ../Battle/Systems/AdvancedAttack.h ../Battle/Systems/AdvancedAttack.cpp
     ../Battle/Systems/AutoPlaySystem.h ../Battle/Systems/AutoPlaySystem.cpp
     ../Battle/Systems/PileOperations.h ../Battle/Systems/PileOperations.cpp

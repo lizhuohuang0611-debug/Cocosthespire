@@ -16,6 +16,7 @@ ClientSession::ClientSession(FramedConnection connection, protocol::RoomId roomI
 
 void ClientSession::Start()
 {
+    currentBattleMap_.reset();
     protocol::JoinRoomRequest request;
     request.room = roomId_;
     request.hasRoom = true;
@@ -50,6 +51,7 @@ ConnectionPollStatus ClientSession::Poll()
     if (status != ConnectionPollStatus::Ok)
     {
         lastError_ = connection_.LastError();
+        currentBattleMap_.reset();
     }
     return status;
 }
@@ -152,6 +154,7 @@ void ClientSession::HandleMessage(const protocol::Message& message)
         {
             activeBattle_ = value.setup.battle;
             currentSetup_ = value.setup;
+            currentBattleMap_ = value.map;
             sync_.Reset();
             pending_.clear();
             nextSequence_ = 1;
@@ -252,6 +255,7 @@ void ClientSession::HandleMessage(const protocol::Message& message)
             updates_.push_back(update);
             activeBattle_.reset();
             currentSetup_.reset();
+            currentBattleMap_.reset();
             pending_.clear();
             sync_.Reset();
         }
@@ -278,6 +282,11 @@ void ClientSession::HandleMessage(const protocol::Message& message)
 void ClientSession::HandleRoomState(const protocol::RoomState& state)
 {
     room_ = state;
+    // A finished battle returns to Lobby but keeps its setup and map for the result view.
+    if (state.phase == protocol::RoomPhase::Closed)
+    {
+        currentBattleMap_.reset();
+    }
 }
 
 std::optional<protocol::BattleSnapshot> ClientSession::LatestSnapshot() const
@@ -330,6 +339,11 @@ std::optional<protocol::BattleId> ClientSession::ActiveBattle() const
 const std::optional<protocol::BattleSetup>& ClientSession::CurrentSetup() const
 {
     return currentSetup_;
+}
+
+const std::optional<protocol::BattleMapView>& ClientSession::CurrentBattleMap() const
+{
+    return currentBattleMap_;
 }
 
 const BattleSyncTracker& ClientSession::Sync() const

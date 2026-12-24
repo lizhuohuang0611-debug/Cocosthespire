@@ -146,7 +146,8 @@ void CheckCatalog() {
   // 先调用扩展接口，说明不依赖已经完成的目录构建。
   const auto warrior = CardId(CardPool::Ironclad, 114);
   Check(!cards::DescribeAdvanced(R(204), true).empty() && !cards::AdvancedChoice(warrior, false, 0).empty() &&
-        cards::AdvancedChoice(warrior, false, 1).empty() && cards::DescribeAdvanced(C(2), false).empty() &&
+        cards::AdvancedChoice(warrior, false, 1).empty() && !cards::DescribeAdvanced(C(2), false).empty() &&
+        !cards::AdvancedChoice(C(2), false, 0).empty() &&
         cards::DescribeAdvanced(R(1), true).empty() && cards::AdvancedChoice(C(50), false, 0).empty(),
         "扩展说明或战猎选牌分派错误");
   for (const auto id : {R(117), R(118), R(204), R(208), R(209), R(210), R(211), R(214), R(219),
@@ -184,11 +185,13 @@ void CheckFocus(bool up) {
   guard.Play(R(3));
   guard.Play(R(211));
   guard.Play(R(117));
+  Check(guard.Hero().block == (up ? 7 : 5), "斗笠格挡应获得 5/7 点格挡");
   guard.Next();
-  Check(guard.Hero().hp == (up ? 98 : 95) && guard.Focus() == 2 &&
-        Stacks(guard.Enemy(), kRendStatus) == 1, "斗笠格挡和不动心须覆盖本轮敌人攻击");
+  Check(guard.Hero().hp == (up ? 94 : 92) && guard.Focus() == 2 &&
+        Stacks(guard.Enemy(), kRendStatus) == (up ? 2 : 1), "斗笠格挡和不动心须覆盖本轮敌人攻击");
   guard.Next();
-  Check(guard.Focus() == 0 && Stacks(guard.Enemy(), kRendStatus) == 0, "敌人攻击响应不应延续到下轮");
+  Check(guard.Focus() == 0 && Stacks(guard.Enemy(), kRendStatus) == (up ? 1 : 0),
+        "敌人攻击响应不应延续到下轮，但已有撕裂按正常规则衰减");
 
   Fight stance({{R(226), up}, {R(3)}, {R(210), up}}, {{R(3)}, {C(24)}, {C(24)}});
   stance.Play(R(226));
@@ -267,6 +270,10 @@ void CheckRoninHand(bool up) {
 
   Fight forget({{R(223), up}, {C(24)}}, Deck(6, {C(27)}));
   forget.Play(R(223));
+  Check(!forget.Player().hand.empty() &&
+        std::all_of(forget.Player().hand.begin(), forget.Player().hand.end(), [](const auto& card) {
+          return card.addedKeywords == kAddedEthereal && card.replay == 0;
+        }), "遗忘赋予的虚无应投影到实际手牌");
   forget.Next();
   Check(forget.Player().piles.exhaust == (up ? 4u : 3u), "遗忘应让原手牌和新抽入的牌都获得虚无");
 
@@ -334,7 +341,13 @@ void CheckAutomaticPlay(bool up) {
 
   Fight replay({{C(63), up}, {C(4)}}, {{C(54), up}}, 4, 2);
   replay.Play(C(63));
+  const auto expected_replays = up ? 3 : 2;
+  const auto draw_pile = replay.core.pileCards(kPlayer, CardZone::Draw);
+  Check(draw_pile.size() == 1 && draw_pile.front().replay == expected_replays &&
+        replay.Hand(C(4)).replay == 0, "未掘宝石只标记被选中的牌堆实例");
   replay.Play(C(4));
+  Check(replay.Hand(C(54)).replay == expected_replays && replay.Events<CardDrawnEvent>() == 1,
+        "抽入手牌后应显示原实例的重放次数");
   replay.Play(C(54));
   const int plays = up ? 4 : 3;
   Check(replay.Player().energy == 0 && replay.Events<CardPlayedEvent>() == plays &&
@@ -423,6 +436,24 @@ void CheckTiming(bool up) {
   top.Next();
   Check(top.Hand(C(51)).id == returned && top.Player().hand.size() == 3 &&
         top.Events<CardDrawnEvent>() == 2, "已置顶的无休手斧应返手而非消耗正常抽牌次数");
+
+  for (const auto id : {C(51), C(58)}) {
+    const auto dance = CardId(CardPool::Silent, 112);
+    Deck first{{id, up}, {headbutt}, {C(38)}, {dance, true}};
+    first.resize(10, {C(27)});
+    Fight full(first, Deck(10, {C(27)}));
+    const auto original = full.Hand(id).id;
+    full.Play(id, 0);
+    full.Play(headbutt, 0, CommandState::WaitingForInput);
+    full.Choose(TargetDomain::OwnDiscard, original);
+    full.Play(C(38));
+    full.Play(dance);
+    Check(full.Player().hand.size() == 10 && full.In(CardZone::Draw, original), "满手返还测试前置条件错误");
+    full.Next();
+    Check(full.Player().hand.size() == 10 && full.In(CardZone::Discard, original) &&
+          !full.In(CardZone::Draw, original) && full.Events<CardDrawnEvent>() == 0,
+          "满手应将置顶原实例转弃，而非抽牌或留在抽牌堆");
+  }
 }
 
 void CheckCostsAndBlock(bool up) {
@@ -485,12 +516,24 @@ void CheckStatusCards(bool up) {
     Check(block ? burn.Hero().block == (up ? 16 : 13) : burn.Damage() == (up ? 16 : 12),
           "均衡或箭雨的即时效果错误");
     burn.Next();
-    Check(burn.Hero().hp == (block ? 100 : 93) && burn.Hand(kMetal).id == metal && burn.Hand(kBurn).id == fire &&
-          burn.Events<DamageAppliedEvent>() == 2, "保留手牌不能跳过两张状态牌的独立可格挡伤害");
+    Check(burn.Hero().hp == (block ? 100 : 96) && burn.Hand(kMetal).id == metal && burn.Hand(kBurn).id == fire &&
+          Stacks(burn.Hero(), kVulnerableStatus) == 1 && burn.Events<DamageAppliedEvent>() == 2,
+          "保留不跳过逐张可格挡伤害，熔化金属的易伤须覆盖敌方行动");
     burn.Next();
-    Check(burn.Hero().hp == (block ? 93 : 86) && burn.In(CardZone::Discard, metal) &&
-          burn.In(CardZone::Discard, fire), "状态牌不能自动消耗，均衡和箭雨只保留本轮手牌");
+    Check(burn.Hero().hp == (block ? 96 : 92) && burn.In(CardZone::Discard, metal) &&
+          burn.In(CardZone::Discard, fire) && Stacks(burn.Hero(), kVulnerableStatus) == 1,
+          "状态牌不自动消耗；只有本轮新施加的易伤层数不参与衰减");
   }
+  Fight melt({{kMetal}, {kMetal}}, Deck(6, {C(24)}), 10, 1, 8);
+  melt.Next();
+  Check(melt.Hero().hp == 84 && Stacks(melt.Hero(), kVulnerableStatus) == 2,
+        "两张熔化金属各造成 2 点伤害并各加一层易伤，当轮敌方 8 点攻击增至 12");
+  melt.Next();
+  Check(melt.Hero().hp == 72 && Stacks(melt.Hero(), kVulnerableStatus) == 1,
+        "没有留手的熔化金属就不再结算末伤或新增易伤");
+  melt.Next();
+  Check(melt.Hero().hp == 64 && !Stacks(melt.Hero(), kVulnerableStatus),
+        "旧易伤按常规衰减，不能无限延续");
 }
 }  // namespace
 

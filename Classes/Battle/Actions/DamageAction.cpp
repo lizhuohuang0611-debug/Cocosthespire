@@ -6,6 +6,7 @@
  ***************************************************************************/
 #include "Battle/Actions/DamageAction.h"
 
+#include <algorithm>
 #include <variant>
 
 #include "Battle/Actions/ActionContext.h"
@@ -80,7 +81,8 @@ StepResult DamageAction::ResolveHit(ActionContext& context, const DamageRequest&
     if (!p.isAlive()) continue;
     if (p.entity == request.target) {
       if (hit.hp_lost) QueueCardTriggers(context, p.entity, CardTiming::LostHp);
-      if (request.kind == DamageKind::Attack && request.source && state.findEnemy(*request.source))
+      if (!request.deferredFocusLoss && request.kind == DamageKind::Attack && request.source &&
+          state.findEnemy(*request.source))
         QueueCardTriggers(context, p.entity, CardTiming::Attacked, *request.source);
     }
     if (request.kind != DamageKind::Attack || !request.source ||
@@ -88,6 +90,12 @@ StepResult DamageAction::ResolveHit(ActionContext& context, const DamageRequest&
     // 玩家/队友的逐段攻击响应不由炸药桶击中其他敌人触发。
     // 涂毒和调制只认实际穿盾。转阶段后仍是同一实体。
     const auto* enemy = state.findEnemy(request.target);
+    if (enemy && request.source != p.entity &&
+        std::any_of(state.players.begin(), state.players.end(), [&](const auto& ally) {
+          return ally.isAlive() && ally.entity == *request.source;
+        }))
+      QueueCardTriggers(context, p.entity, CardTiming::AllyAttackSegment, request.target,
+                        CardClass::Other, {}, *request.source);
     if (!enemy || !enemy->isAlive()) continue;
     QueueCardTriggers(context, p.entity, CardTiming::EnemyAttacked, request.target);
     if (hit.hp_lost && request.source == p.entity)

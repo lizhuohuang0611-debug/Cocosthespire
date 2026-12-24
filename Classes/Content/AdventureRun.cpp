@@ -384,7 +384,7 @@ std::optional<BattleSettlement> AdventureRun::Finish() {
         resources_.OpenRelics(rooms_, p.player, RelicRoom::Elite);
       }
     }
-    session_->awaitingCards.insert(p.player);
+    if (session_->content.PendingCardRewardGroup(p.player)) session_->awaitingCards.insert(p.player);
   }
   if (session_->awaitingCards.empty()) CompleteBattle();
   return result;
@@ -400,41 +400,58 @@ void AdventureRun::CompleteBattle() {
   startedSetup_.reset();
 }
 
+std::optional<std::size_t> AdventureRun::PendingCardRewardGroup(PlayerId player) const {
+  if (!session_ || !session_->awaitingCards.count(player)) return std::nullopt;
+  return session_->content.PendingCardRewardGroup(player);
+}
+
 std::optional<AdventureCardOffer> AdventureRun::OpenCards(BattleId id, PlayerId player,
     DecisionRandom& random, RewardOptions options) {
-  if (!session_ || !session_->awaitingCards.count(player)) return std::nullopt;
+  return OpenCards(id, player, 0, random, options);
+}
+
+std::optional<AdventureCardOffer> AdventureRun::OpenCards(BattleId id, PlayerId player,
+    std::size_t group, DecisionRandom& random, RewardOptions options) {
+  if (!session_ || session_->id != id || PendingCardRewardGroup(player) != group) return std::nullopt;
   const auto& assets = resources_.assets_.at(player);
   options.bossHistory = &assets.bosses;
   options.questionCard = assets.relics.count(UncommonRelic(12)) != 0;
   options.brokenCrown = assets.relics.count(GeneralBossRelicId(1)) != 0;
-  if (session_->type != RoomType::Boss && assets.upgradeNextReward) options.upgraded = true;
-  const auto* offer = session_->content.OpenCards(id, player, random, options);
+  if (group == 0 && session_->type != RoomType::Boss && assets.upgradeNextReward) options.upgraded = true;
+  const auto* offer = session_->content.OpenCards(id, player, group, random, options);
   return offer ? std::optional<AdventureCardOffer>{*offer} : std::nullopt;
 }
 
 bool AdventureRun::ChooseCard(BattleId id, PlayerId player, std::optional<std::size_t> selected) {
-  if (!session_ || !session_->awaitingCards.count(player)) return false;
+  return ChooseCard(id, player, 0, selected);
+}
+
+bool AdventureRun::ChooseCard(BattleId id, PlayerId player, std::size_t group,
+                              std::optional<std::size_t> selected) {
+  if (!session_ || session_->id != id || PendingCardRewardGroup(player) != group) return false;
+  auto& p = *resources_.Find(player);
+  auto& assets = resources_.assets_.at(player);
   // 镜中人目前唯一可兑现的专属遗物是印章。不能在选牌时耗尽最后一个复制名额。
   if (selected && session_->type == RoomType::Boss && rooms_.Rooms().Map().boss == StageBoss::Mirror &&
-      resources_.Find(player)->deck.size() >= 4095) return false;
-  if (!session_->content.ChooseCard(id, player, selected)) return false;
-  // 仅导出本席位已确认的牌组；不能用战斗结束值覆盖斩杀增加的上限或局外恢复。
-  for (auto& seat : session_->game.players()) {
-    if (seat.player != player) continue;
-    auto& p = *resources_.Find(player);
-    auto& assets = resources_.assets_.at(player);
-    p.deck = std::move(seat.permanentDeck);
-    if (selected) AdventureResources::OnCardAdded(p, assets, p.deck.back());
-    if (session_->type != RoomType::Boss) {
-      if (assets.relics.count(ancient::C06)) assets.upgradeNextReward = !selected;
-      if (!selected && assets.relics.count(BossRelicId(StageBoss::Taotie, 2))) {
-        p.maxHp += std::min(3, std::numeric_limits<int>::max() - p.maxHp);
-      }
+      p.deck.size() >= 4095) return false;
+  if (!session_->content.ChooseCard(id, player, group, selected)) return false;
+  if (selected) {
+    for (const auto& seat : session_->game.players()) {
+      if (seat.player != player) continue;
+      // 仅带出本次新牌；不能覆盖前组已被遗物升级的副本或局外恢复。
+      p.deck.push_back(seat.permanentDeck.back());
+      AdventureResources::OnCardAdded(p, assets, p.deck.back());
+      break;
     }
-    p.canAddCard = p.deck.size() < 4096;
-    break;
   }
-  session_->awaitingCards.erase(player);
+  if (group == 0 && session_->type != RoomType::Boss) {
+    if (assets.relics.count(ancient::C06)) assets.upgradeNextReward = !selected;
+    if (!selected && assets.relics.count(BossRelicId(StageBoss::Taotie, 2))) {
+      p.maxHp += std::min(3, std::numeric_limits<int>::max() - p.maxHp);
+    }
+  }
+  p.canAddCard = p.deck.size() < 4096;
+  if (!PendingCardRewardGroup(player)) session_->awaitingCards.erase(player);
   if (session_->awaitingCards.empty()) CompleteBattle();
   return true;
 }

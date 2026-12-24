@@ -2,6 +2,7 @@
 #define COCOSTHESPIRE_CLASSES_MODEL_BATTLE_STATE_H_
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <random>
 #include <vector>
@@ -49,7 +50,8 @@ namespace cts::battle
   std::mt19937_64 enemyDecisionRandom{};
   // 联机合作规则开关；由 BattleSetup 传入，仅影响敌人攻击型目标选择。
   bool enemyHitsAllPlayers = false;
-  std::vector<CardDefinitionId> monsterPlayedThisRound;
+  std::vector<CardDefinitionId> monsterPlayedThisRound;  // 模仿：全队出牌顺序。
+  std::map<PlayerId, unsigned> monsterHearingPlaysThisRound;
   std::optional<std::uint64_t> monsterPrivateSeed;
   EnemyDefeatBatchState defeatBatch;
   EnemyGold enemyGold;
@@ -59,6 +61,9 @@ namespace cts::battle
   std::vector<CardDefinition> generatedCardDefinitions;
   // 借用已装配的只读注册表，供触发、报价和自动打出校验。只在本场有效。
   const ContentRegistry* content = nullptr;
+  // One token for the actual move and all of its attack segments, not for the intent or round.
+  std::optional<EntityId> actingEnemy;
+  std::uint64_t enemyActionSequence = 0;
 };
 
 } // namespace cts::battle

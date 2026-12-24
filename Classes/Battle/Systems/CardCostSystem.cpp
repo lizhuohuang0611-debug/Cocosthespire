@@ -4,6 +4,8 @@
  ***************************************************************************/
 #include "Battle/Systems/CardCostSystem.h"
 
+#include "Battle/Systems/CardPileSystem.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -16,8 +18,6 @@
 
 namespace cts::battle {
 namespace {
-constexpr int kMaxReplay = 32;
-
 // 已消耗的牌可能被取回，阵亡席位的牌区也会清空；只按实际消耗历史计数。
 std::uint64_t TeamExhausted(const BattleState& state) {
   std::uint64_t total = 0;
@@ -90,7 +90,7 @@ bool Collect(BattleState& state, const PlayerState& player, const ModifyCardsSpe
   for (const auto id : ids) {
     const auto& entry = entries.at(id);
     auto* card = entry.card;
-    if (!card || !entry.located || card->replay < 0 || card->replay > kMaxReplay) return false;
+    if (!card || !entry.located || card->replay < 0 || card->replay > kMaxCardReplay) return false;
     const auto* def = registry.findCard(card->definition);
     if (!def || def->id != card->definition || (card->upgraded && !def->upgraded)) return false;
     const auto& form = card->upgraded ? *def->upgraded : def->base;
@@ -138,7 +138,7 @@ bool Apply(CardInstance& card, const ModifyCardsSpec& spec, const EffectHistory&
       Grant(card.exhaustOnPlay, card.exhaustOnPlayTurn, spec.duration);
       break;
     case CardChange::Replay:
-      if (card.replay > kMaxReplay - spec.amount) return false;
+      if (card.replay > kMaxCardReplay - spec.amount) return false;
       card.replay += spec.amount;
       break;
     case CardChange::CostFree:
@@ -204,6 +204,16 @@ int CardCostSystem::Quote(const PlayerState& player, const CardInstance& card,
   return static_cast<int>(cost - std::min(cost, total - applied));
 }
 
+CardView CardCostSystem::Project(const CardInstance& card, const CardForm& form, int cost) {
+  std::uint8_t keywords = 0;
+  if (Ethereal(card, form) && !form.ethereal) keywords |= kAddedEthereal;
+  if (!form.deckBound && card.exhaustOnPlay && !form.exhaustOnPlay) keywords |= kAddedExhaust;
+  if (Retained(card, form) && !form.retain) keywords |= kAddedRetain;
+  if ((card.sly || card.slyTurn) && !form.sly) keywords |= kAddedSly;
+  return {card.id, card.definition, card.upgraded, cost, card.infection, card.inky, keywords,
+          static_cast<std::uint8_t>(card.replay)};
+}
+
 void CardCostSystem::Paid(CardInstance& card) { Expire(card, ChangeDuration::NextPlay); }
 
 bool CardCostSystem::Retained(const CardInstance& card, const CardForm& form) {
@@ -211,7 +221,7 @@ bool CardCostSystem::Retained(const CardInstance& card, const CardForm& form) {
 }
 
 bool CardCostSystem::Ethereal(const CardInstance& card, const CardForm& form) {
-  return card.ethereal || form.ethereal;
+  return !form.deckBound && (card.ethereal || form.ethereal);
 }
 
 void CardCostSystem::EndRound(BattleState& state, PlayerId owner) {
@@ -257,7 +267,7 @@ bool CardCostSystem::Valid(const ModifyCardsSpec& spec) {
     case CardChange::CostFree:
       return (ordinary || spec.duration == ChangeDuration::NextPlay) && spec.amount == 0;
     case CardChange::Replay:
-      return spec.duration == ChangeDuration::Battle && spec.amount > 0 && spec.amount <= kMaxReplay;
+      return spec.duration == ChangeDuration::Battle && spec.amount > 0 && spec.amount <= kMaxCardReplay;
   }
   return false;
 }
@@ -288,6 +298,8 @@ bool CardCostSystem::Modify(BattleState& state, EntityId actor,
   const auto team_exhausted = spec.change == CardChange::CostCap ? TeamExhausted(state) : 0;
   for (const auto* card : targets) {
     staged.push_back(*card);
+    if ((spec.change == CardChange::Ethereal || spec.change == CardChange::ExhaustOnPlay) &&
+        CardPileSystem::IsDeckBound(state, *card)) continue;
     if (!Apply(staged.back(), spec, player->roundHistory, team_exhausted)) return false;
   }
   if (!card_detail::FreezeHistory(state, *player, registry)) return false;

@@ -178,6 +178,7 @@ bool ValidPlan(const BattleState& state, const EnemyState& enemy, const EnemyPla
     case EnemyTargetPolicy::RandomLiving:
     case EnemyTargetPolicy::LowestHp:
     case EnemyTargetPolicy::Specified:
+    case EnemyTargetPolicy::AllLiving:
       break;
     default:
       return false;
@@ -233,7 +234,7 @@ bool NeedsTargets(const EnemyPlan& plan) {
   功    能：按目标策略选择当前存活席位。
   输入参数：state、已验证 plan、random。
   返 回 值：固定顺序的实体 ID 列表，可为空。
-  说    明：Fixed 有偏好时按其顺序取首个存活者；Specified 取全部合法偏好。
+  说    明：Fixed 取首个合法目标；Specified 取全部合法偏好；AllLiving 取所有存活席位。
  ***************************************************************************/
 bool PlanHasAttack(const EnemyPlan& plan) {
   return std::any_of(plan.effects.begin(), plan.effects.end(), [](const auto& effect) {
@@ -250,8 +251,9 @@ std::vector<EntityId> ChooseTargets(const BattleState& state, const EnemyPlan& p
     if (p.isAlive()) living.push_back(&p);
   }
   if (living.empty()) return {};
-  // 联机合作：攻击招式不再挑一个玩家，而是命中当前所有存活玩家。
-  if (state.enemyHitsAllPlayers && PlanHasAttack(plan)) {
+  // 招式可自行指定全体目标；联机合作开关仍按原规则影响攻击招式。
+  if (plan.targetPolicy == EnemyTargetPolicy::AllLiving ||
+      (state.enemyHitsAllPlayers && PlanHasAttack(plan))) {
     std::vector<EntityId> all;
     all.reserve(living.size());
     for (const auto* player : living) all.push_back(player->entity);
@@ -318,6 +320,9 @@ EnemyIntent MakeIntent(const EnemyDecisionView& view, BossMechanic mechanic,
           intent.previews.push_back({IntentKind::Block, op->amount, 1, std::nullopt});
           intent.previews.push_back({IntentKind::Special, op->amount, 1, std::nullopt});
           break;
+        case Op::StartNap:
+          intent.previews.push_back({IntentKind::Special, 0, 1, kSleepingStatus});
+          break;
         case Op::Wake: case Op::Recover:
           intent.previews.push_back({IntentKind::Special, 0, 1, kStaggeredStatus});
           break;
@@ -375,7 +380,9 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
     auto plan = policy.plan(view, random);
     if (!ValidPlan(state, enemy, plan)) return false;
     std::vector<EntityId> targets;
-    if (force && enemy.monster != MonsterMechanic::None && enemy.intent && NeedsTargets(plan) &&
+    // 明确要求全体的招式（如循声扑击）不能继承被替换意图的单体目标。
+    if (force && plan.targetPolicy != EnemyTargetPolicy::AllLiving &&
+        enemy.monster != MonsterMechanic::None && enemy.intent && NeedsTargets(plan) &&
         !enemy.intent->targets.empty() && std::all_of(enemy.intent->targets.begin(), enemy.intent->targets.end(),
           [&](auto id) { return std::any_of(view.players.begin(), view.players.end(), [&](const auto& p) {
             return p.id == id && p.hp > 0;
@@ -447,7 +454,7 @@ class ExecuteEnemyOperation final : public GameAction {
       }
       case Op::StartNap:
         source->completedNaps = 0;
-        if (!set(kSleepingStatus, 1) || !add(kArtifactStatus, spec_.amount)) return Fault();
+        if (!set(kSleepingStatus, 1) || !StatusSystem::ClearDebuffsForGiantSleep(state, actor_)) return Fault();
         break;
       case Op::Nap: {
         const auto sleeping = StatusSystem::Stacks(state, actor_, kSleepingStatus);

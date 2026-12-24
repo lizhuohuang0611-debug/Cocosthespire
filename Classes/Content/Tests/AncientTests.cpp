@@ -108,17 +108,22 @@ void CheckPreview() {
           cards[2].definition == CardId(Colorless, 3), "无色牌应从完整 58 张中不放回抽取");
   Require(!book.Confirm({A03, {}, {std::nullopt}}, 80, 80, random) &&
           !book.Confirm({A03, {}, {3}}, 80, 80, random), "A03 必须且只能拿展示的一张");
-  const auto result = book.Confirm({A03, {}, {1}}, 80, 80, random).value();
-  Require(!CardRegistry{}.findCard(cards[1].definition) && !result.HasPlayableDeck() &&
-          SameCard(cards[1], result.deck.back()) && !result.deck.back().upgraded && random.bounds.size() == 6,
-          "未发布的发现不能被替换或宣称可战斗，确认时不得重抽");
-  // 相同的首项抽取脚本，独立确认另外两种选择。
-  for (const std::size_t pick : {0u, 2u}) {
-    const auto playable = Offer(A03).Confirm({A03, {}, {pick}}, 80, 80, random).value();
+  // 用相同的抽取脚本独立确认三种选择；全都应原样发放且无需重抽。
+  for (std::size_t pick = 0; pick < cards.size(); ++pick) {
+    auto repeat = Offer(A03);
+    const auto playable = repeat.Confirm({A03, {}, {pick}}, 80, 80, random).value();
     Require(CardRegistry{}.findCard(cards[pick].definition) && playable.HasPlayableDeck() &&
             SameCard(cards[pick], playable.deck.back()) && !playable.deck.back().upgraded && random.bounds.size() == 6,
-            "同一展示中的黑暗镣铐和闪亮登场应可直接入战，确认时不得重抽");
+            "包括发现的三张展示牌都应直接入战，确认时不得重抽");
   }
+  auto invalidDeck = book.Confirm({A03, {}, {1}}, 80, 80, random).value();
+  const auto curse = CardId(CardPool::Special, 7);
+  invalidDeck.deck.back() = {curse, false};
+  Require(invalidDeck.HasPlayableDeck(), "铃铛的诅咒基础形态应能入战");
+  invalidDeck.deck.back().upgraded = true;
+  Require(!invalidDeck.HasPlayableDeck(), "非法诅咒升级不得通过牌组形态检查");
+  invalidDeck.deck.back() = {CardId(Colorless, 69), false};
+  Require(!invalidDeck.HasPlayableDeck(), "未知编号不得通过牌组形态检查");
 
   for (bool multi : {false, true}) {
     std::vector<CardDefinitionId> rare;

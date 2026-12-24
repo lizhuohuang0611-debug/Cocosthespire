@@ -165,9 +165,12 @@ bool CardView::Init(const CardViewData& data)
     type_label_->setPosition(0, -90);
     addChild(type_label_, 2);
 
-    infection_label_ = theme::MakeLabel("", 12.0f, Color3B(226, 255, 162));
-    infection_label_->setPosition(10, 54);
-    addChild(infection_label_, 3);
+    instance_label_ = theme::MakeLabel("", 12.0f, Color3B(226, 255, 162));
+    instance_label_->setPosition(0, 54);
+    addChild(instance_label_, 3);
+    instance_extra_label_ = theme::MakeLabel("", 12.0f, Color3B(226, 255, 162));
+    instance_extra_label_->setPosition(0, 41);
+    addChild(instance_extra_label_, 3);
 
     // 力量、虚弱、敏捷、脆弱等修正后的伤害/格挡数字显示在卡面说明中。
     damage_label_ = theme::MakeLabel("", 14.0f, theme::kPoison);
@@ -183,10 +186,21 @@ bool CardView::Init(const CardViewData& data)
 void CardView::SetData(const CardViewData& data)
 {
     data_ = data;
+    attack_preview_.reset();
     cost_label_->setString(data.CostLabel());
     type_label_->setString(TypeAndRarity(data));
     BuildDescriptionText();
     Redraw();
+}
+
+void CardView::SetAttackPreview(std::optional<int> damage)
+{
+    const int previous = attack_preview_.value_or(data_.damage);
+    attack_preview_ = damage;
+    if (previous != attack_preview_.value_or(data_.damage))
+    {
+        BuildDescriptionText();
+    }
 }
 
 void CardView::BuildDescriptionText()
@@ -200,7 +214,7 @@ void CardView::BuildDescriptionText()
     const Color3B base_color = data_.playable ? Color3B(222, 226, 238)
                                                : Color3B(160, 164, 178);
     std::vector<NumberReplacement> replacements;
-    CollectNumberReplacement(data_.description, data_.base_damage, data_.damage, "点伤害",
+    CollectNumberReplacement(data_.description, data_.base_damage, attack_preview_.value_or(data_.damage), "点伤害",
                              replacements);
     CollectNumberReplacement(data_.description, data_.base_block, data_.block, "点格挡",
                              replacements);
@@ -229,7 +243,8 @@ void CardView::BuildDescriptionText()
     description_text_->setWrapMode(ui::RichText::WrapMode::WRAP_PER_CHAR);
     description_text_->setHorizontalAlignment(ui::RichText::HorizontalAlignment::CENTER);
     description_text_->setAnchorPoint(Vec2(0.5f, 1.0f));
-    description_text_->setPosition(Vec2(0.0f, 40.0f));
+    const float badge_offset = data_.InstanceTags().size() > 3 ? 12.0f : 0.0f;
+    description_text_->setPosition(Vec2(0.0f, 40.0f - badge_offset));
 
     const auto add_span = [this](const std::string& text, const Color3B& color) {
         if (text.empty())
@@ -257,7 +272,7 @@ void CardView::BuildDescriptionText()
 
     description_text_->formatText();
     const bool show_reason = !data_.blocked_reason.empty() && !data_.unplayable;
-    const float available = show_reason ? 100.0f : 118.0f;
+    const float available = (show_reason ? 100.0f : 118.0f) - badge_offset;
     const auto size = description_text_->getContentSize();
     float scale = 1.0f;
     if (size.width > 122.0f)
@@ -338,13 +353,24 @@ void CardView::Redraw()
     FitLabel(name_label_, 98.0f, 30.0f);
     FitLabel(cost_label_, 26.0f, 22.0f);
 
-    const auto infection = data_.InfectionLabel();
-    infection_label_->setVisible(!infection.empty());
-    if (!infection.empty())
-    {
-        infection_label_->setString(infection);
-        FitLabel(infection_label_, 117.0f, 14.0f);
-    }
+    const auto tags = data_.InstanceTags();
+    const auto split = tags.size() > 3 ? (tags.size() + 1) / 2 : tags.size();
+    const auto set_tags = [&](Label* label, std::size_t start, std::size_t end) {
+        std::string text;
+        for (auto i = start; i < end; ++i)
+        {
+            if (!text.empty()) text += " · ";
+            text += tags[i];
+        }
+        label->setVisible(!text.empty());
+        if (!text.empty())
+        {
+            label->setString(text);
+            FitLabel(label, 122.0f, 13.0f);
+        }
+    };
+    set_tags(instance_label_, 0, split);
+    set_tags(instance_extra_label_, split, tags.size());
 
     const bool show_reason = !data_.blocked_reason.empty() && !data_.unplayable;
     damage_label_->setVisible(show_reason);

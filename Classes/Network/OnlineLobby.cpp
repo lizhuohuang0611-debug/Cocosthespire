@@ -821,6 +821,9 @@ bool OnlineLobby::RestartAdventureBattle()
 
 bool OnlineLobby::DebugWinAdventureBattle()
 {
+#ifdef NDEBUG
+    return false;
+#else
     if (!host_ || !hostRun_ || !host_->ActiveBattle().has_value())
     {
         return false;
@@ -837,6 +840,7 @@ bool OnlineLobby::DebugWinAdventureBattle()
         hostClient_->Poll();
     }
     return true;
+#endif
 }
 
 bool OnlineLobby::HostBattleStarted() const

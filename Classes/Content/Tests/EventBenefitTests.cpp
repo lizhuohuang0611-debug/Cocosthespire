@@ -75,8 +75,11 @@ struct Fight {
   void Submit(PlayerId player, BattleCommand command, CommandState expected = CommandState::Resolved) {
     const auto seq = ++sequences[player];
     const auto update = core.submit(player, {state.stamp, player, CommandId{seq}, seq, std::move(command)});
-    Check(!update.stopped && update.results.size() == 1 && update.results.front().state == expected,
-          "战斗命令结果与预期不符");
+    if (update.stopped || update.results.empty() || update.results.front().state != expected) {
+      throw std::runtime_error("战斗命令结果与预期不符：轮 " + std::to_string(state.stamp.round) +
+          "，序号 " + std::to_string(seq) + "，回执 " +
+          std::to_string(update.results.empty() ? -1 : static_cast<int>(update.results.front().error)));
+    }
     if (!update.frame) {
       Check(expected == CommandState::Rejected, "已结算命令缺少战斗帧");
       events.clear();
@@ -462,6 +465,34 @@ void CheckDragonHit(const Fight& fight, std::size_t seat, int base, int block) {
         hits.front().hpLost == raw - block, "巨龙单段攻击未按指定席位的格挡实际结算");
 }
 
+void CheckDragonW1(Fight& fight) {
+  fight.Expect(DragonMove::W1);
+  std::vector<int> hp;
+  for (const auto& p : fight.state.players) hp.push_back(p.combatant.hp);
+  fight.Next();
+  fight.Expect(DragonMove::W2);
+  for (std::size_t i = 0; i < hp.size(); ++i) {
+    const auto& p = fight.state.players[i].combatant;
+    Check(fight.Damage(i, DamageKind::Attack).empty() && p.hp == hp[i] && p.block == 0 &&
+          Stacks(p, kWeakStatus) == 99 && Stacks(p, kVulnerableStatus) == 99,
+          "W1 应只施加减益和转化金币，无攻击或护盾");
+  }
+}
+
+void CheckDragonW2(const Fight& fight, std::size_t seat, int block) {
+  const auto hits = fight.Damage(seat, DamageKind::Attack);
+  const auto& boss = fight.state.enemies.front().combatant;
+  const int raw = (15 + Stacks(boss, kStrengthStatus)) * 3 / 2;
+  Check(hits.size() == 2, "W2 应对该席位攻击两次");
+  for (const auto& hit : hits) {
+    const int absorbed = std::min(block, raw);
+    Check(hit.source == boss.id && hit.blockAbsorbed == absorbed && hit.hpLost == raw - absorbed,
+          "W2 没有按预期格挡或结算易伤");
+    block -= absorbed;
+  }
+  Check(block == 0, "W2 未检验全部预期格挡");
+}
+
 void G2ShieldAndArtifact() {
   Fight fight({DragonSeat(kFirst, {Benefit(Id::F01, 1, true), Benefit(Id::F04, 0, true)}),
                DragonSeat(kSecond, {Benefit(Id::F03, 0, true)})}, {DragonDefinition(2)->id});
@@ -472,8 +503,7 @@ void G2ShieldAndArtifact() {
   fight.Expect(DragonMove::G1);
   fight.Next();
   fight.Expect(DragonMove::G2);
-  AttackGreed(fight, 0);
-  AttackGreed(fight, 1);
+  AttackGreed(fight, 0);  // 保留一阶段，记录 G2 的实际格挡并测试后续 W2。
   fight.Next();
   CheckDragonHit(fight, 0, 15, 18);
   CheckDragonHit(fight, 1, 15, 0);
@@ -491,10 +521,16 @@ void G2ShieldAndArtifact() {
   CheckDragonHit(fight, 0, 15, 0);
   CheckDragonHit(fight, 1, 15, 0);
   AttackGreed(fight, 0);
-  fight.Expect(DragonMove::W1);
+  CheckDragonW1(fight);
   fight.Next();
-  CheckDragonHit(fight, 0, 40, 0);
-  CheckDragonHit(fight, 1, 40, 20);
+  fight.Expect(DragonMove::W3);
+  CheckDragonW2(fight, 0, 0);  // F01 已用于 G2。
+  CheckDragonW2(fight, 1, 20);
+  fight.Next();
+  fight.Expect(DragonMove::W2);
+  fight.Next();
+  CheckDragonW2(fight, 0, 0);
+  CheckDragonW2(fight, 1, 0);  // F03 仅保护首个 W2。
 }
 
 std::vector<CardView> PileCopies(const Fight& fight, PlayerId player, CardDefinitionId definition) {
@@ -507,14 +543,18 @@ std::vector<CardView> PileCopies(const Fight& fight, PlayerId player, CardDefini
   return cards;
 }
 
-void W1FallbackAndSeal() {
-  // 同时装备同一事件的两个收益只是为了布置对照牌与开场能量，不走冒险投票。
+void W2FallbackAndW1Seal() {
+  // 同时装备同一事件的两个收益只为构造对照；用净化+真正消耗金币。
   Fight fight({DragonSeat(kFirst, {Benefit(Id::F01, 0, true), Benefit(Id::F01, 1, true)}),
-               DragonSeat(kSecond, {Benefit(Id::F02, 0, true), Benefit(Id::F02, 1, true)})}, {DragonDefinition(2)->id});
-  fight.Play(1, kCoin);
-  const auto consumed = fight.core.pileCards(kSecond, CardZone::Exhaust);
-  Check(consumed.size() == 1 && consumed.front().definition == kCoin, "缺少已消耗金币对照");
-  AttackGreed(fight, 0, 5);
+               DragonSeat(kSecond, {Benefit(Id::F02, 0, true), Benefit(Id::F02, 1, true), Benefit(Id::F05, 0, true)})},
+              {DragonDefinition(2)->id});
+  const auto coin = fight.state.players[1].hand.back();
+  const auto purify = fight.state.players[1].hand.front();
+  Check(coin.definition == kCoin && purify.definition == CardId(CardPool::Colorless, 10), "夹具缺少金币或净化");
+  fight.Submit(kSecond, PlayCardCommand{purify.id, {}}, CommandState::WaitingForInput);
+  Check(fight.state.pendingChoice.has_value(), "净化未请求选牌");
+  fight.Submit(kSecond, ChooseCardsCommand{fight.state.pendingChoice->request, {coin.id}});
+  AttackGreed(fight, 0, 4);
   AttackGreed(fight, 1);
   fight.Next();
   fight.Expect(DragonMove::G2);
@@ -525,10 +565,7 @@ void W1FallbackAndSeal() {
   const auto sealed = PileCopies(fight, kSecond, kCoin);
   Check(untouched.size() == 3 && sealed.size() == 3 && PileCopies(fight, kSecond, kMetal).empty(),
         "W1 执行前两席应各保留 G1 实际发放的三枚金币");
-  fight.Next();
-  fight.Expect(DragonMove::W2);
-  CheckDragonHit(fight, 0, 40, 18);
-  CheckDragonHit(fight, 1, 40, 0);
+  CheckDragonW1(fight);
   const auto metal = PileCopies(fight, kFirst, kMetal);
   const auto remaining = PileCopies(fight, kSecond, kMetal);
   const auto exhausted = fight.core.pileCards(kSecond, CardZone::Exhaust);
@@ -536,8 +573,14 @@ void W1FallbackAndSeal() {
         std::equal(metal.begin(), metal.end(), untouched.begin(), [](const auto& a, const auto& b) {
           return a.id == b.id;
         }) && PileCopies(fight, kFirst, kCoin).empty() && PileCopies(fight, kSecond, kCoin).empty() &&
-        exhausted.size() == 1 && exhausted.front().id == consumed.front().id && exhausted.front().definition == kCoin,
+        exhausted.size() == 2 && std::any_of(exhausted.begin(), exhausted.end(), [&](const auto& c) {
+          return c.id == coin.id && c.definition == kCoin;
+        }),
         "封住浇口只移出持有者前两枚金币而不触发消耗，其余原位转化，已消耗金币不变");
+  fight.Next();
+  fight.Expect(DragonMove::W3);
+  CheckDragonW2(fight, 0, 18);  // G2 被换阶段跳过，F01 留到首个 W2。
+  CheckDragonW2(fight, 1, 0);
 }
 
 void EndHandGuard() {
@@ -546,7 +589,7 @@ void EndHandGuard() {
   const auto endHand = [&](int expectedBlock) {
     std::vector<int> damage;
     for (const auto& card : fight.state.players[1].hand) {
-      if (card.definition == kMetal) damage.push_back(5);
+      if (card.definition == kMetal) damage.push_back(2);
       if (card.definition == kBurn) damage.push_back(2);
     }
     Check(damage.size() >= 2, "夹具未留下足够状态牌验证逐张扣盾");
@@ -574,11 +617,11 @@ void HollowCrown() {
   Fight fight({DragonSeat(kFirst, {RelicDefinitionId{4008}}), DragonSeat(kSecond)},
               {DragonDefinition(2)->id});
   fight.Play(0, kBreak, true);
-  Check(Stacks(fight.state.enemies.front().combatant, kTemporaryStrengthStatus) == 2 &&
+  Check(!Stacks(fight.state.enemies.front().combatant, kTemporaryStrengthStatus) &&
         fight.state.players[0].hand.size() == 6 && fight.state.players[1].hand.size() == 5,
-        "空冠真实额外抽两张且仅给持有者，贪婪应获得两点临时力量");
+        "空冠仅给持有者真实额外抽两张，不再增加贪婪的临时力量");
   fight.Play(0, kBreak, true);
-  Check(Stacks(fight.state.enemies.front().combatant, kTemporaryStrengthStatus) == 2 &&
+  Check(!Stacks(fight.state.enemies.front().combatant, kTemporaryStrengthStatus) &&
         fight.state.players[0].hand.size() == 5, "空冠只能触发一次");
 }
 
@@ -593,7 +636,7 @@ void TemporaryOpeningCards() {
     Check(hand.size() == 6 && fight.state.players[1].hand.size() == 5, "临时牌只能加入持有者的手牌一次");
     const auto& granted = test.event == Id::F02 ? hand.back() : hand.front();
     Check(granted.definition == test.card.definition && granted.upgraded == test.card.upgraded &&
-          granted.energyCost == 0 && fight.state.players[0].piles.draw == 60 &&
+          granted.energyCost == (test.event == Id::F02 ? 2 : 0) && fight.state.players[0].piles.draw == 60 &&
           !Stacks(fight.state.enemies.front().combatant, kTemporaryStrengthStatus),
           "应只生成一张正确形态的临时牌，F05 在正常抽牌前、F02 在正常抽牌后入手");
     int drawn = 0;
@@ -605,15 +648,20 @@ void TemporaryOpeningCards() {
     }
     Check(drawn == 5, "生成牌不改变首轮正常抽牌");
     if (test.event == Id::F02) {
+      const auto id = granted.id;
+      Check(fight.state.players[0].energy == 3, "事件直接加入手牌的金币不算实抽，不得回能");
       fight.Play(0, kCoin);
-      Check(fight.state.players[0].energy == 5 && fight.state.players[0].piles.exhaust == 1,
-            "首轮金币应能实际打出、回两点能量并消耗");
+      const auto exhaust = fight.core.pileCards(kFirst, CardZone::Exhaust);
+      Check(fight.Payments(kFirst, kCoin) == std::vector{2} && fight.state.players[0].energy == 1 &&
+            fight.DrawTrace(kFirst).empty() && PileCopies(fight, kFirst, kCoin).empty() &&
+            exhaust.size() == 1 && exhaust.front().id == id && exhaust.front().definition == kCoin,
+            "首轮金币应支付两能并消耗原实例，打出时不回能或抽牌");
     } else if (!test.card.upgraded) {
       fight.Play(0, test.card.definition);
       Check(fight.state.players[0].energy == 3 && fight.state.players[0].hand.size() == 8 &&
             fight.state.players[0].piles.exhaust == 1 &&
-            Stacks(fight.state.enemies.front().combatant, kTemporaryStrengthStatus) == 3,
-            "临时战略大师应实际零费抽三张、消耗，并给贪婪增加三点临时力量");
+            !Stacks(fight.state.enemies.front().combatant, kTemporaryStrengthStatus),
+            "临时战略大师应实际零费抽三张并消耗，不再为贪婪增加临时力量");
     }
     fight.Next();
     Check(fight.state.players[0].hand.size() == (test.card.upgraded ? 6u : 5u) &&
@@ -622,6 +670,15 @@ void TemporaryOpeningCards() {
               (test.card.upgraded ? 1 : 0),
           "临时牌次轮不得重发；未打出的净化+应按自身保留规则留手");
   }
+
+  Fight full({DragonSeat(kFirst, {Benefit(Id::T20, 1), Benefit(Id::Z07, 0), Benefit(Id::F02, 0, true)}),
+              DragonSeat(kSecond)}, {DragonDefinition(2)->id});
+  const auto& owner = full.state.players[0];
+  const auto overflow = full.core.pileCards(kFirst, CardZone::Discard);
+  Check(owner.hand.size() == 10 && owner.energy == 3 && owner.piles.draw == 55 &&
+        full.DrawTrace(kFirst) == std::vector<char>(10, 'd') &&
+        overflow.size() == 1 && overflow.front().definition == kCoin && overflow.front().energyCost == 2,
+        "满手时事件生成的金币进入弃牌堆，不得作为实抽或回能");
 }
 }  // namespace
 
@@ -637,7 +694,7 @@ int main() {
     ReplayFirstRoundAttack();
     OpeningStatuses();
     G2ShieldAndArtifact();
-    W1FallbackAndSeal();
+    W2FallbackAndW1Seal();
     EndHandGuard();
     HollowCrown();
     TemporaryOpeningCards();

@@ -5,6 +5,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <variant>
 
@@ -22,6 +23,7 @@ constexpr auto kBreak = CardId(CardPool::Ironclad, 501);
 constexpr auto kSwift = CardId(CardPool::Colorless, 27);
 constexpr auto kCoin = CardId(CardPool::Special, 3);
 constexpr auto kTemptation = CardId(CardPool::Special, 6);
+constexpr std::array kStageBosses{StageBoss::Medusa, StageBoss::Giant, StageBoss::Minotaur};
 
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
@@ -56,8 +58,17 @@ AdventureSeat StarterWarrior(RunRandom& random) {
   const auto& hero = FindCharacterInfo(kIroncladCharacter)->definition.value();
   // 剪刀按原始牌组下标删两张防御，生命上限代价由 Confirm 扣除。
   auto start = offer.Confirm({ancient::B03, {5, 6}}, hero.baseMaxHp, hero.baseMaxHp, random);
-  Check(start && start->deck.size() + 2 == hero.starterDeck.size() &&
-        start->hp == start->maxHp && start->maxHp == hero.baseMaxHp - 15, "正式先古剪刀开局失败");
+  auto expectedDeck = hero.starterDeck;
+  const auto defend = CardId(CardPool::Ironclad, 2);
+  Check(expectedDeck.size() > 6 && expectedDeck[5].definition == defend &&
+        expectedDeck[6].definition == defend, "剪刀目标不是初始牌组的两张防御");
+  expectedDeck.erase(expectedDeck.begin() + 5, expectedDeck.begin() + 7);
+  Check(start && start->id == ancient::B03 &&
+        std::equal(start->deck.begin(), start->deck.end(), expectedDeck.begin(), expectedDeck.end(),
+                   [](const auto& a, const auto& b) {
+                     return a.definition == b.definition && a.upgraded == b.upgraded;
+                   }) && start->hp == start->maxHp && start->maxHp == hero.baseMaxHp - 15,
+        "正式先古剪刀开局失败");
   return {kPlayer, kIroncladCharacter, start};
 }
 
@@ -82,21 +93,25 @@ void TakeReward(AdventureRun& run, BattleId id, RoomType type, RunRandom& random
   RewardOptions options;
   if (type != RoomType::Boss && random.uniformIndex(3) == 0) options.rarity = Rarity::Uncommon;
   const auto offer = run.OpenCards(id, kPlayer, random, options).value();
-  // 仅在指定楼层领取展示的目标牌，其余跳过。前期靠过牌、易伤和欺凌，
-  // 后期由地狱狂徒自动打出剑柄打击，绯红披风的失血累积扯碎的攻击段数。
+  // 仅在指定楼层领取展示的目标牌，其余跳过。前期靠过牌、易伤和欺凌；
+  // 第 30 层走新增火堆而非战斗，后续领取重锤与恶魔之焰。
   static constexpr auto iron = CardPool::Ironclad;
   static const std::map<BattleId, CardDefinitionId> picks{
       {BattleId{1}, CardId(iron, 117)}, {BattleId{2}, CardId(iron, 109)}, {BattleId{3}, CardId(iron, 203)},
-      {BattleId{6}, CardId(iron, 119)}, {BattleId{11}, CardId(iron, 319)}, {BattleId{12}, CardId(iron, 203)},
+      {BattleId{6}, CardId(iron, 119)}, {BattleId{11}, CardId(iron, 302)}, {BattleId{12}, CardId(iron, 203)},
       {BattleId{14}, CardId(iron, 223)}, {BattleId{17}, CardId(iron, 215)}, {BattleId{20}, CardId(iron, 223)},
-      {BattleId{22}, CardId(iron, 322)}, {BattleId{25}, CardId(iron, 222)}, {BattleId{26}, CardId(iron, 117)},
-      {BattleId{31}, CardId(iron, 213)}, {BattleId{33}, CardId(iron, 306)}};
+      {BattleId{22}, CardId(iron, 321)}, {BattleId{25}, CardId(iron, 222)}, {BattleId{26}, CardId(iron, 117)},
+      {BattleId{31}, CardId(iron, 202)}, {BattleId{33}, CardId(iron, 303)}};
   std::optional<std::size_t> slot;
   if (const auto pick = picks.find(id); pick != picks.end()) {
     for (std::size_t i = 0; i < offer.choices.size(); ++i) {
       if (offer.choices[i].definition == pick->second) slot = i;
     }
-    Check(slot.has_value(), "固定路线目标牌不在正式奖励中");
+    if (!slot) {
+      std::string choices;
+      for (const auto& card : offer.choices) choices += " " + std::string(FindCardInfo(card.definition)->name);
+      throw std::runtime_error("固定路线目标牌不在正式奖励中；候选：" + choices);
+    }
   }
   Check(run.ChooseCard(id, kPlayer, slot), "正式战后选牌失败");
 
@@ -161,7 +176,8 @@ std::optional<UsePotionCommand> StarterPotion(const BattleSnapshot& state, const
   const int targetHp = target->combatant.hp + target->combatant.block;
   const bool canDraw = player.hand.size() < 8 && player.piles.draw + player.piles.discard > 0;
   const bool canSpend = std::any_of(player.hand.begin(), player.hand.end(), [&](const auto& card) {
-    return card.energyCost > player.energy && card.energyCost <= player.energy + 2;
+    // 金币只在抽到时回能；不为打出金币而喝能量药水。
+    return card.definition != kCoin && card.energyCost > player.energy && card.energyCost <= player.energy + 2;
   });
   for (std::size_t i = 0; i < player.potions.size(); ++i) {
     const auto id = static_cast<PotionId>(player.potions[i]);
@@ -223,32 +239,46 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon
   });
   if (temptation != player.hand.end() && player.hand.size() <= 8) return PlayCardCommand{temptation->id, {}};
 
-  if (dragon && player.energy < 2) {
-    // 金币只有打出后用于出牌才有益：余能会给一阶段巨龙加力；转阶段时仍可先消费。
-    const auto coin = std::find_if(player.hand.begin(), player.hand.end(), [](const auto& card) {
-      return card.definition == kCoin;
-    });
-    const bool canSpend = std::any_of(player.hand.begin(), player.hand.end(), [&](const auto& card) {
-      return card.energyCost > player.energy && card.energyCost <= player.energy + 2;
-    });
-    if (coin != player.hand.end() && canSpend) return PlayCardCommand{coin->id, {}};
-  }
   if (starter) {
     enemy = std::max_element(enemy, state.enemies.end(), [](const auto& a, const auto& b) {
       return TargetPriority(a) < TargetPriority(b);
     });
-    // 先回能、挂能力和易伤；与我一战！先加力量，扯碎再打多段伤害。
-    // 有易伤时先打欺凌和剑柄打击，否则先用上勾拳或痛击补易伤。
-    constexpr std::array<std::uint16_t, 14> setup{223, 322, 319, 119, 205, 306, 213, 3, 203, 109, 222, 117, 1, 2};
-    constexpr std::array<std::uint16_t, 14> combo{223, 322, 319, 119, 205, 306, 203, 109, 213, 3, 222, 117, 1, 2};
-    constexpr std::array<std::uint16_t, 14> finish{223, 322, 319, 119, 205, 306, 203, 109, 1, 213, 3, 222, 117, 2};
+    // 狂宴能斩杀时先兑现生命上限；否则按普通攻击使用。
+    const auto feast = std::find_if(player.hand.begin(), player.hand.end(), [&](const auto& card) {
+      return card.definition == CardId(CardPool::Ironclad, 302) && card.energyCost <= player.energy;
+    });
+    if (feast != player.hand.end()) {
+      int damage = (feast->upgraded ? 12 : 10) + enemy::Stacks(player.combatant, kStrengthStatus);
+      if (enemy::Stacks(player.combatant, kWeakStatus)) damage = damage * 3 / 4;
+      for (const auto& target : state.enemies) {
+        const auto& unit = target.combatant;
+        const int hit = enemy::Stacks(unit, kVulnerableStatus) ? damage * 3 / 2 : damage;
+        if (unit.hp > 0 && unit.hp + unit.block <= hit) return PlayCardCommand{feast->id, {unit.id}};
+      }
+    }
+    // 恶魔之焰消耗整手牌，只用于收尾，或以多段伤害越过巨龙换阶段。
+    for (const auto& card : player.hand) {
+      if (card.definition != CardId(CardPool::Ironclad, 303) || card.energyCost > player.energy ||
+          player.hand.size() < 4) continue;
+      int damage = (card.upgraded ? 10 : 7) + enemy::Stacks(player.combatant, kStrengthStatus);
+      if (enemy::Stacks(player.combatant, kWeakStatus)) damage = damage * 3 / 4;
+      if (enemy::Stacks(enemy->combatant, kVulnerableStatus)) damage = damage * 3 / 2;
+      const bool firstPhase = dragon && enemy->phase == 1;
+      if (damage * static_cast<int>(player.hand.size() - (firstPhase ? 3 : 1)) >=
+          enemy->combatant.hp + enemy->combatant.block)
+        return PlayCardCommand{card.id, {enemy->combatant.id}};
+    }
+    // 先回能、挂能力，再用与我一战！叠力量；有易伤时优先打欺凌和剑柄打击。
+    constexpr std::array<std::uint16_t, 13> setup{223, 321, 119, 205, 3, 202, 203, 109, 222, 117, 302, 1, 2};
+    constexpr std::array<std::uint16_t, 13> combo{223, 321, 119, 205, 202, 203, 109, 3, 222, 117, 302, 1, 2};
+    constexpr std::array<std::uint16_t, 13> finish{223, 321, 119, 205, 203, 109, 1, 3, 202, 222, 302, 117, 2};
     const auto vulnerable = enemy::Stacks(enemy->combatant, kVulnerableStatus);
     const bool closeToLethal = vulnerable && enemy->combatant.hp + enemy->combatant.block <= 18;
     auto order = closeToLethal ? finish : vulnerable ? combo : setup;
     if (dragon && enemy->intent) {
       const auto move = static_cast<DragonMove>(enemy->intent->moveId);
-      if (move == DragonMove::G3 || move == DragonMove::W1 || move == DragonMove::W2) {
-        // 先挡多段攻击或 W1 的重击；耸肩无视也为攻击链补牌。
+      if (move == DragonMove::G3 || move == DragonMove::W2) {
+        // 先挡多段攻击；耸肩无视也为攻击链补牌。W1 不攻击。
         const auto block = std::find(order.begin(), order.end(), 117);
         std::rotate(order.begin(), block, block + 1);
       }
@@ -262,8 +292,8 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon
         const auto it = std::find(first, order.end(), number);
         if (it != order.end()) std::rotate(first, it, it + 1);
       };
-      promote(117, 4);
-      promote(3, 5);
+      promote(117, 1);
+      promote(3, 2);
     }
     if ((giant && excessHit >= 7) || (dragon && excessHit >= 24)) {
       for (const auto number : {222, 117, 2}) {
@@ -300,21 +330,24 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon
   return EndTurnCommand{};
 }
 
-void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom* starter) {
+void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom* starter,
+               std::optional<StageBoss> boss) {
   const BattleId id{floor};
   auto seed = kSeed + floor;
-  if (starter) {
+  if (type == RoomType::Dragon) {
+    // 只调整巨龙洗牌；剪刀路线仍须在换阶段的同一帧对同一巨龙造成后续实伤。
+    seed = starter ? 974 : 277;
+  } else if (starter) {
     // 只固定开战洗牌，不改地图、先古与奖励流；之前受伤仍带进下一战。
     if (floor >= 23 && floor <= 33) seed += 37;
     switch (floor) {
       case 15: seed = 256; break;  // 瘟疫医生
       case 17: seed = 240; break;
       case 20: seed = 264; break;
-      case 22: seed = 732; break;  // 沉睡巨人
+      case 22: seed = 733; break;  // 沉睡巨人
       case 25: seed = 309; break;
       case 31: seed = 305; break;  // 神殿裁判官（沿用原洗牌）
-      case 33: seed = 309; break;  // 米诺陶洛斯
-      case 35: seed = 323; break;  // 巨龙：多段攻击在换阶段同帧继续命中。
+      case 33: seed = 274; break;  // 米诺陶洛斯
     }
   }
   const auto start = run.StartBattle(id, seed);
@@ -324,11 +357,16 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
         std::to_string(start.update.stopped ? static_cast<int>(*start.update.stopped) : -1));
   }
   const auto& opening = start.update.frame->snapshot;
+  const auto& setup = run.StartedSetup();
+  Check(setup && setup->seed == seed, "战斗未沿用固定洗牌种子");
+  if (type == RoomType::Boss) {
+    Check(boss && setup->encounter == BossLineup(*boss, 1), "未进入固定路线的真实阶段首领");
+  }
   const auto* dragon = type == RoomType::Dragon ? DragonDefinition(1) : nullptr;
   if (type == RoomType::Dragon) {
     const auto& enemy = opening.enemies.at(0);
-    Check(dragon && dragon->secondPhaseHp && opening.enemies.size() == 1 && enemy.phase == 1 &&
-          enemy.combatant.hp == dragon->maxHp && enemy.intent &&
+    Check(dragon && setup->encounter == EnemyLineup{dragon->id} && dragon->secondPhaseHp &&
+          opening.enemies.size() == 1 && enemy.phase == 1 && enemy.combatant.hp == dragon->maxHp && enemy.intent &&
           enemy.intent->moveId == static_cast<unsigned>(DragonMove::G1), "未进入真实巨龙第一阶段");
   }
 
@@ -403,17 +441,17 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
 }
 
 void StarterCamp(AdventureRun& run, std::uint64_t floor) {
-  if (floor == 21 || floor == 32) {
-    Check(run.Camp(kPlayer, CampAction::Rest), "阶段首领前休息失败");
+  if (floor == 21 || floor == 30 || floor == 32) {
+    Check(run.Camp(kPlayer, CampAction::Rest), "火堆休息失败");
     return;
   }
   const auto& deck = run.Resources().Players().at(0).deck;
-  const auto target = CardId(CardPool::Ironclad, floor == 34 ? 119 : floor == 4 ? 2 : 1);
+  const auto target = CardId(CardPool::Ironclad, floor == 34 ? 321 : floor == 4 ? 2 : 1);
   const auto it = std::find_if(deck.begin(), deck.end(), [target](const auto& card) {
     return card.definition == target && !card.upgraded;
   });
   Check(it != deck.end() && run.Camp(kPlayer, floor == 34 ? CampAction::Upgrade : CampAction::Remove,
-                                    static_cast<std::size_t>(it - deck.begin())), "火堆删牌或升级战栗失败");
+                                    static_cast<std::size_t>(it - deck.begin())), "火堆删牌或升级恶魔形态失败");
 }
 
 void StarterShop(AdventureRun& run, int stage, MapNodeId node) {
@@ -447,10 +485,12 @@ void FullRun(std::uint64_t& visited, RunRandom* starter = nullptr) {
     // 此种子的三张常规图依次走第 1、3、1 条生成主路，均无问号；最终图走编号 1 的火堆入口。
     const auto path = stage == 4 ? MapPath{1, 3} : map.mainPaths.at(stage == 2 ? 2 : 0);
     Check(map.stage == stage && path.size() == (stage == 4 ? 2u : 11u), "地图阶段或层数错误");
+    Check(stage == 4 ? !map.boss : map.boss == kStageBosses.at(stage - 1), "固定路线阶段首领身份错误");
     int floor = 0;
     for (const auto node : path) {
       ++visited;
       const auto& expected = map.nodes.at(node);
+      if (visited == 30) Check(expected.type == RoomType::Campfire, "固定路线未经过新增火堆");
       Check(!run.Won() && expected.floor == ++floor && expected.type != RoomType::Event,
             "提前通关、跳层或固定路线出现问号");
       const auto room = run.Enter(node);
@@ -467,7 +507,7 @@ void FullRun(std::uint64_t& visited, RunRandom* starter = nullptr) {
         case RoomType::Elite:
         case RoomType::Boss:
         case RoomType::Dragon:
-          WinBattle(run, room->type, visited, starter);
+          WinBattle(run, room->type, visited, starter, map.boss);
           break;
         case RoomType::Chest: break;
         case RoomType::Event: throw std::runtime_error("固定路线不应进入事件");
@@ -491,9 +531,9 @@ void FullRun(std::uint64_t& visited, RunRandom* starter = nullptr) {
           ++bosses;
           continue;
         }
-        // 剪刀路线从当前候选领取诅咒钥匙与狂怒战旗；预设构筑沿用原来的选择。
+        // 剪刀路线从当前候选领取添水与奴隶贩子颈环；预设构筑沿用原来的选择。
         const auto relic = !starter ? offer->relics[offer->boss == StageBoss::Mirror ? 0 : 2]
-            : stage == 2 ? GeneralBossRelicId(3) : BossRelicId(StageBoss::Minotaur, 2);
+            : stage == 2 ? GeneralBossRelicId(8) : GeneralBossRelicId(18);
         Check(run.ChooseBossRelic(kPlayer, offer->boss, relic) &&
               run.Resources().Assets(kPlayer)->relics.count(relic), "首领遗物未入库");
         ++bosses;

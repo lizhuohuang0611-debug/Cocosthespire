@@ -74,7 +74,7 @@ void CheckProgress() {
   Require(rewards.Open(a, {}, none) == offer && !rewards.Open(StageBoss::Medusa, deck, none) &&
           !rewards.Open(b, deck, none), "重抽、同阶段换 Boss 或跳过必选项");
   Require(!rewards.Choose(a, GeneralBossRelicId(3)) &&
-          !rewards.Choose(a, offer->relics[0], deck[0].definition), "接受了非法选择");
+          !rewards.Choose(a, offer->relics[0], deck, 0), "接受了非法选择");
   Require(rewards.Choose(a, offer->relics[0]) && !rewards.Choose(a, offer->relics[1]) &&
           rewards.Open(a, {}, none) == offer && offer->selected == offer->relics[0], "重复领取");
   Require(rewards.Preview(a)->gold == 50 && rewards.Preview(b)->gold == 0,
@@ -135,11 +135,11 @@ void CheckPublishedMedusaPool() {
   constexpr auto boss = StageBoss::Medusa;
   for (std::uint32_t pick : {0u, 1u}) {
     BossRewards rewards;
-    Script script{{7, 0}, {6, 0}, {2, pick}};
+    Script script{{8, 7}, {6, 0}, {2, pick}};
     const auto* offer = rewards.Open(boss, StarterDeck(CardPool::Ironclad), script, unavailable);
     const auto id = BossRelicId(boss, static_cast<std::uint8_t>(pick + 1));
-    Require(offer && script.Done() && offer->relics[2] == id &&
-            !rewards.HasSeen(BossRelicId(boss, 3)), "美杜莎专属实机池应仅含蛇瞳、石化心脏");
+    Require(offer && script.Done() && offer->relics[0] == GeneralBossRelicId(11) && offer->relics[2] == id &&
+            !rewards.HasSeen(BossRelicId(boss, 3)), "通用栏应含召唤铃铛，美杜莎专属栏只含蛇瞳、石化心脏");
     const auto choice = rewards.Choose(boss, id);
     Require(choice && !choice->upgradedCopy, "专属遗物领取时不能往永久牌组发牌");
   }
@@ -151,16 +151,18 @@ void CheckDeckAndStamp() {
   const auto colorless = CardId(CardPool::Colorless, 27);
   const auto blind = CardId(CardPool::Colorless, 20);
   const auto trip = CardId(CardPool::Colorless, 28);
-  const auto noUpgrade = CardId(CardPool::Colorless, 2);  // 发现有设计费用，但未发布升级形态。
-  const auto pendingRare = CardId(CardPool::Colorless, 60);
-  for (auto id : {noUpgrade, pendingRare}) {
-    const auto* pending = FindCardInfo(id);
-    Require(pending && pending->upgradedCost && !pending->CanPlayForm(true) && !CardRegistry{}.findCard(id),
-            "印章反例应有设计但无可执行升级");
-  }
+  const auto discovery = CardId(CardPool::Colorless, 2);
+  const auto entropy = CardId(CardPool::Colorless, 60);
+  const auto noUpgrade = CardId(CardPool::Special, 7);  // 铃铛的诅咒只有基础形态。
+  const auto unknown = CardId(CardPool::Colorless, 69);
+  const auto* curse = FindCardInfo(noUpgrade);
+  const auto* definition = CardRegistry{}.findCard(noUpgrade);
+  Require(curse && curse->CanPlayForm(false) && !curse->CanPlayForm(true) &&
+          definition && !definition->upgraded && !FindCardInfo(unknown) && !CardRegistry{}.findCard(unknown),
+          "印章反例应覆盖非法升级和未知编号");
   std::vector<DeckEntry> deck{{CardId(CardPool::Special, 1)}, {CardId(CardPool::Special, 5)},
-                              {CardId(CardPool::Special, 6)}, {CardId(CardPool::Special, 7)},
-                              {CardDefinitionId{}}, {noUpgrade}};
+                              {CardId(CardPool::Special, 6)}, {noUpgrade, true},
+                              {CardDefinitionId{}}, {unknown}};
   BossRewards rewards;
   Script script{{10, 0}, {5, 0}, {3, 0}};
   const auto* first = rewards.Open(StageBoss::Medusa, deck, script);
@@ -176,30 +178,59 @@ void CheckDeckAndStamp() {
             "无合法目标时应从剩余两件等概率抽取");
   }
   deck.push_back({basic});
-  auto twoCards = rewards;
-  Script cage{{8, 0}, {5, 0}, {3, 0}};
-  const auto* cageOffer = twoCards.Open(boss, deck, cage);
-  Require(cageOffer && cageOffer->relics[1] == GeneralBossRelicId(14), "两张可删牌应允许空鸟笼");
-  deck.push_back({basic});
+  auto oneCard = rewards;
+  Script cage{{8, 0}, {4, 0}, {3, 0}};
+  const auto* cageOffer = oneCard.Open(boss, deck, cage);
+  Require(cageOffer && cageOffer->relics[1] == GeneralBossRelicId(16), "一张可删牌不足以允许空鸟笼");
+  deck.push_back({basic, true});  // 同 ID 的另一份必须有各自的下标及形态。
+  auto withPair = rewards;
+  Script twoForCage{{8, 0}, {5, 0}, {3, 0}};
+  const auto* pairOffer = withPair.Open(boss, deck, twoForCage);
+  Require(pairOffer && pairOffer->relics[1] == GeneralBossRelicId(14), "两张可删牌应允许空鸟笼");
   deck.push_back({colorless, true});
   deck.push_back({blind});
   deck.push_back({trip});
-  deck.push_back({pendingRare});  // 未发布稀有牌不能作为印章目标。
+  deck.push_back({discovery});
+  deck.push_back({entropy});
   deck.push_back({rare});  // 刚领取的阶段稀有牌
+  const auto eventId = [](std::uint16_t number) { return CardId(CardPool::Event, number); };
+  for (auto number : {11u, 12u, 13u, 21u, 22u, 23u}) deck.push_back({eventId(number)});
+  deck.push_back({eventId(13), true});  // T21 不允许伪造布尔升级形态。
+  deck.push_back({noUpgrade});  // 即使是真实形态，永恒诅咒也不可选。
+  auto fullDeck = deck;
+  fullDeck.resize(4096, {basic});
+  auto fullRewards = rewards;
+  Script full{{8, 0}, {6, 0}, {2, 1}};
+  const auto* fullOffer = fullRewards.Open(boss, fullDeck, full);
+  Require(fullOffer && fullOffer->relics[2] == BossRelicId(boss, 2), "满牌组不应展示印章");
+
   Script stamp{{8, 0}, {6, 0}, {3, 2}};
   const auto* offer = rewards.Open(boss, deck, stamp);
   const auto id = BossRelicId(boss, 3);
+  const std::vector<std::size_t> valid{6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19};
   Require(offer && offer->relics[1] == GeneralBossRelicId(12) && offer->relics[2] == id &&
-          offer->stampTargets == std::vector<CardDefinitionId>{basic, colorless, blind, trip, rare},
-          "星盘、潘多拉魔盒或印章筛选错误");
-  Require(!rewards.Choose(boss, id) && !rewards.Choose(boss, id, noUpgrade) &&
-          !rewards.Choose(boss, id, pendingRare), "印章必须指定合法牌");
-  for (auto target : offer->stampTargets) {
+          offer->ValidStampSlots(deck) == valid, "印章必须按实例下标发放可用目标");
+  auto stale = deck;
+  std::swap(stale[6], stale[7]);  // 只变更形态，ID 不变。
+  stale.push_back({basic});  // 合法 ID 也不能在未发下标领取。
+  const auto refreshed = offer->ValidStampSlots(stale);
+  Script noRoll{};
+  Require(rewards.Open(boss, stale, noRoll) == offer && refreshed.size() == valid.size() - 2 &&
+          refreshed.front() == 8 && refreshed.back() == 19 &&
+          !rewards.Choose(boss, id, deck) && !rewards.Choose(boss, id, deck, 0) &&
+          !rewards.Choose(boss, id, deck, 5) && !rewards.Choose(boss, id, deck, 20) &&
+          !rewards.Choose(boss, id, deck, 21) && !rewards.Choose(boss, id, stale, 6) &&
+          !rewards.Choose(boss, id, stale, stale.size() - 1) && !rewards.Choose(boss, id, fullDeck, 6) &&
+          !offer->selected, "无效、未发、过期或超容量目标不能锁死奖励");
+  const std::vector<DeckEntry> expected{{basic, true}, {basic, true}, {colorless, true}, {blind, true},
+      {trip, true}, {discovery, true}, {entropy, true}, {rare, true},
+      {eventId(12)}, {eventId(13)}, {eventId(13)}, {eventId(22)}, {eventId(23)}, {eventId(23)}};
+  for (std::size_t i = 0; i < valid.size(); ++i) {
     auto copy = rewards;
-    const auto chosen = copy.Choose(boss, id, target);
-    Require(chosen && chosen->upgradedCopy && chosen->upgradedCopy->definition == target &&
-            chosen->upgradedCopy->upgraded && !copy.Choose(boss, id, target) && !deck.back().upgraded,
-            "升级副本错误、重复领取或改动原牌");
+    const auto chosen = copy.Choose(boss, id, deck, valid[i]);
+    Require(chosen && chosen->upgradedCopy && chosen->upgradedCopy->definition == expected[i].definition &&
+            chosen->upgradedCopy->upgraded == expected[i].upgraded && !copy.Choose(boss, id, deck, valid[i]),
+            "必须得到本次指定实例的真实升级形态且拒绝重复领取");
   }
 }
 

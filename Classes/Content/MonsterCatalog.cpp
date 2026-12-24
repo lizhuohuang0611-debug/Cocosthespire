@@ -43,8 +43,8 @@ const std::vector<MonsterInfo>& Monsters() {
           {3, "过载冲撞", {Strike(14)}}, {4, "排气", {Strike(3), Strike(3)}}}, {{1, 2, 4}}},
       {103, "锹甲虫", 25, {}, Ability::None, {
           {1, "钳击", {Strike(6)}}, {2, "重击", {Strike(9)}}, {3, "缩壳", {Guard(8)}}}, {{1, 2, 3}}},
-      {104, "酸囊虫", 15, {5}, Ability::None, {
-          {1, "酸液", {Apply(kFrailStatus, 1), Apply(kWeakStatus, 1)}},
+      {104, "酸囊虫", 15, {}, Ability::None, {
+          {1, "酸液", {Apply(kFrailStatus, 1)}},
           {2, "喷射", {Strike(3)}}, {3, "啃咬", {Strike(5)}}}, {{1, 2, 3}}},
       {105, "洞穴蝙蝠", 15, {}, Ability::BatSwarm, {
           {1, "撕咬", {Strike(1), Strike(1), Strike(1)}}, {2, "俯冲", {Strike(5)}},
@@ -71,20 +71,21 @@ const std::vector<MonsterInfo>& Monsters() {
       {115, "爆破工", 40, {}, Ability::Demolition, {
           {1, "投掷碎石", {Strike(7)}}, {2, "防护", {Guard(15)}}, {3, "铁镐", {Strike(13)}}}, {{1, 2, 3}}},
       {116, "炸药桶", 12, {}, Ability::Barrel, {
-          {1, "倒计时", {}, {}, "隐藏第 3、5 轮引爆顺序"},
-          {2, "爆炸", {}, {}, "除自身外全场先各受 8 点攻击，再各受 2 易伤；死亡连锁"}}, {{1}}},
+          {1, "?", {}, {}, "尚未预告引爆"},
+          {2, "嘶……", {}, {}, "本轮引爆：除自身外全场先各受 8 点攻击，再各受 2 易伤；死亡连锁"},
+          {3, "即将爆炸", {}, {}, "下轮引爆"}}, {{1}}},
 
-      // E01～E03。三只食尸鬼分别行动，假死次数属于整组而不是某个定义。
+      // E01～E03。三只食尸鬼分别行动，各自拥有两次假死机会。
       {121, "盲眼矿兽", 78, {}, Ability::Hearing, {
-          {1, "试探", {Strike(9)}}, {2, "蓄势", {Guard(8), Strength(2)}},
-          {3, "猛撞", {Strike(14)}}, {4, "循声扑击", {Strike(24)}}}, {{1, 2, 3}}},
-      {122, "持镐食尸鬼", 28, {}, Ability::FeignDeath, {
+          {1, "试探", {ApplySelf(kHearingStatus, 1)}}, {2, "蓄势", {Guard(5), Strength(5)}},
+          {3, "猛撞", {Strike(20)}}}, {{1, 2, 3}}},
+      {122, "持镐食尸鬼", 13, {}, Ability::FeignDeath, {
           {1, "挥镐", {Strike(9)}}, {2, "连续凿击", {Strike(4), Strike(4)}},
           {3, "磨镐", {Strength(3)}}}, {{1, 2, 3}}},
-      {123, "背筐食尸鬼", 24, {8}, Ability::FeignDeath, {
+      {123, "背筐食尸鬼", 15, {8}, Ability::FeignDeath, {
           {1, "掩护", {Guard(6)}, {Others, 6}}, {2, "撞击", {Strike(6)}},
           {3, "投掷矿石", {Strike(10)}}}, {{1, 2, 3}}},
-      {124, "提灯食尸鬼", 20, {}, Ability::FeignDeath, {
+      {124, "提灯食尸鬼", 9, {}, Ability::FeignDeath, {
           {1, "扬尘", {Apply(kWeakStatus, 1), Apply(kVulnerableStatus, 1)}},
           {2, "挥灯", {Strike(5), Apply(kWeakStatus, 1)}},
           {3, "泼洒灯油", {Strike(5), Apply(kVulnerableStatus, 1)}}}, {{1, 2, 3}}},
@@ -127,12 +128,13 @@ const std::vector<MonsterInfo>& Monsters() {
           {1, "毒液", {Strike(11), Apply(kPoisonStatus, 3)}},
           {2, "吸血撕咬", {Strike(6), Strike(6), Strike(6)}, {}, "每段实际伤害回复 4 生命"},
           {3, "甩尾", {Strike(17), Apply(kWeakStatus, 1)}}}, {{1, 2, 3}}},
-      {213, "镜廊剑士", 60, {}, Ability::Swordsman, {
+      {213, "镜廊剑士", 90, {}, Ability::Swordsman, {
           {1, "横斩", {Strike(12)}}, {2, "二连斩", {Strike(5), Strike(5)}}, {3, "重斩", {Strike(16)}},
           {4, "剑阵", {Guard(8), Strength(1)}, {Others, 8, 1}}}, {{1, 2, 3, 4}}},
-      {214, "镜中倒影", 44, {}, Ability::Mirror, {
+      // 双人按旧版双人生命 80 × 1.5，而非将新版单人生命 66 再取整。
+      {214, "镜中倒影", 66, {}, Ability::Mirror, {
           {0, "显形", {Guard(8)}}, {1, "横斩", {Strike(7)}}, {2, "二连斩", {Strike(3), Strike(3)}},
-          {3, "重斩", {Strike(10)}}, {4, "剑阵", {Guard(4), Strength(1)}, {Others, 4, 1}}}, {{1}}},
+          {3, "重斩", {Strike(10)}}, {4, "剑阵", {Guard(4), Strength(1)}, {Others, 4, 1}}}, {{1}}, 120},
       {215, "古城行刑官", 80, {0, 1}, Ability::None, {
           {1, "连斩", {Strike(6), Strike(6)}}, {2, "锁链抽击", {Strike(9), Apply(kVulnerableStatus, 1)}},
           {3, "行刑", {Strike(18)}}, {4, "磨斧", {Guard(10), Strength(3)}}}, {{1, 2, 3, 4}}},
@@ -149,7 +151,7 @@ const std::vector<MonsterInfo>& Monsters() {
       {223, "瘟疫医生", 150, {0, 3}, Ability::Infection, {
           {1, "飞针", {Strike(1), Strike(1), Strike(1), Strength(2)}, {Others, 0, 2}},
           {2, "防护", {Guard(20)}}, {3, "手术刀", {Strike(12), Guard(10)}}}, {{1, 2, 3}}},
-      {224, "试药鼠", 80, {}, Ability::InfectionMinion, {
+      {224, "试药鼠", 23, {}, Ability::InfectionMinion, {
           {1, "啃咬", {Strike(5)}}, {2, "疯狂撕咬", {Strike(3), Strike(3)}},
           {3, "抓伤", {Strike(4), Apply(kWeakStatus, 2)}}}, {{1, 2, 3}, {2, 3, 1}}},
 

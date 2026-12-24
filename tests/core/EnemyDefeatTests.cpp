@@ -25,6 +25,7 @@ using namespace cts::content;
 constexpr EncounterGroup kGhouls{EncounterPool::Elite, 1, 2};
 constexpr EncounterGroup kLinked{EncounterPool::Strong, 3, 4};
 constexpr EncounterGroup kDoctor{EncounterPool::Elite, 2, 3};
+constexpr EncounterGroup kSwordsman{EncounterPool::Strong, 2, 3};
 constexpr EncounterGroup kBarrels{EncounterPool::Strong, 1, 4};
 constexpr DeckEntry kHammer{CardId(CardPool::Ironclad, 202)};    // 32
 constexpr DeckEntry kQuick{CardId(CardPool::Colorless, 27)};   // 0 费，7
@@ -48,7 +49,8 @@ struct Fight {
 
   explicit Fight(EncounterGroup key, std::vector<DeckEntry> deck = {kHammer, kQuick},
                  bool duo = false, std::uint64_t seed = 13,
-                 std::optional<std::uint64_t> privateSeed = std::nullopt) {
+                 std::optional<std::uint64_t> privateSeed = std::nullopt,
+                 std::optional<EnemyDefinitionId> extraEnemy = std::nullopt) {
     const auto& registry = BattleContent();
     state.monsterPrivateSeed = privateSeed;
     state.events.Enable(registry);
@@ -67,8 +69,9 @@ struct Fight {
       }
     }
     std::vector<EnemyContentBinding> enemies;
-    const auto lineup = ResolveEncounter(key, seats.size()).value();
-    Check(lineup.size() == 3, "特殊遭遇必须按三名独立敌人装配");
+    auto lineup = ResolveEncounter(key, seats.size()).value();
+    if (extraEnemy) lineup.push_back(*extraEnemy);
+    Check(!lineup.empty(), "特殊遭遇缺少敌人");
     for (const auto definition : lineup) {
       const auto* def = registry.findEnemy(definition);
       Check(def != nullptr, "特殊遭遇未登记正式定义");
@@ -117,51 +120,85 @@ struct Fight {
 void GhoulRevival() {
   Fight f(kGhouls);
   auto& pick = f.E(0);
-  Check(f.Move(0) == 1221 && f.Move(1) == 1231 && f.Move(2) == 1241 && f.E(1).block == 8,
-        "E02 首招或初始格挡错误");
+  Check(f.Move(0) == 1221 && f.Move(1) == 1231 && f.Move(2) == 1241 && f.E(1).block == 8 &&
+        std::all_of(f.state.enemies.begin(), f.state.enemies.end(), [](const auto& e) {
+          return EnemyDefeat::UndyingRemaining(e) == 2;
+        }), "E02 首招、初始格挡或不死次数错误");
   f.Add(pick.entity, kPoisonStatus, 5);
   f.Add(pick.entity, kStrengthStatus, 3);
   Check(f.Play(1, 0) == PlayCardResult::Resolved && !pick.isAlive() && !pick.intent && !pick.plannedMove &&
-        EnemyDefeat::IsFeigning(pick) && f.Hero().lastDamage && f.Hero().lastDamage->depletedHp &&
-        !f.Hero().lastDamage->killed && f.Hero().battleHistory.kills == 0 &&
-        f.Play(2, 0) == PlayCardResult::InvalidTarget, "E02 首次假死不可选，且不应触发击杀");
+        EnemyDefeat::IsFeigning(pick) && EnemyDefeat::UndyingRemaining(pick) == 1 &&
+        f.Hero().lastDamage && f.Hero().lastDamage->depletedHp && !f.Hero().lastDamage->killed &&
+        f.Hero().battleHistory.kills == 0 && f.Play(2, 0) == PlayCardResult::InvalidTarget,
+        "E02 首次假死必须消耗一次、不可选且不应触发击杀");
   for (const auto& event : f.Events()) {
     Check(!std::holds_alternative<EnemyDiedEvent>(event.data), "E02 假死不是真正死亡");
   }
   f.Next();
   Check(!pick.isAlive() && pick.block == 0 && f.Hero().hp == 80, "E02 假死者攻击、被掩护或提早复活");
   f.Next();
-  Check(pick.hp == 12 && pick.statuses.empty() && pick.block == 0 && f.Hero().hp == 69 &&
-        f.Move(0) == 1221 && f.Move(1) == 1233 && f.Move(2) == 1243,
-        "E02 第 2 轮空过复活，只有复活者应从首招重开");
+  Check(pick.hp == 17 && pick.maxHp == 17 && pick.statuses.empty() && pick.block == 0 &&
+        f.Hero().hp == 69 && f.Move(0) == 1221 && f.Move(1) == 1233 && f.Move(2) == 1243,
+        "E02 第 2 轮满血复活但空过，只有复活者应从首招重开");
   for (const auto& event : f.Events()) {
     Check(!std::holds_alternative<EnemyPhaseChangedEvent>(event.data), "E02 复活不能发布 Boss 满血转阶段事件");
   }
   f.Next();
   Check(f.Hero().hp == 45 && f.Move(0) == 1222, "E02 重开后未实际执行首招或没有推进");
-  Check(f.Play(1, 0) == PlayCardResult::Resolved && pick.defeat.retired, "E02 第二次击倒应永久退场");
+  f.Add(pick.entity, kVulnerableStatus, 2);
+  Check(f.Play(1, 0) == PlayCardResult::Resolved && EnemyDefeat::IsFeigning(pick) &&
+        EnemyDefeat::UndyingRemaining(pick) == 0 && f.Hero().lastDamage && !f.Hero().lastDamage->killed &&
+        f.Hero().battleHistory.kills == 0, "E02 第二次击倒仍是假死，但次数必须耗尽");
   f.Next();
+  Check(!pick.isAlive(), "E02 第二次假死也必须经过一个完整玩家回合");
   f.Next();
-  Check(!pick.isAlive() && !pick.intent, "E02 已耗尽的假死不能再次生效");
+  Check(pick.hp == 21 && pick.maxHp == 21 && pick.statuses.empty() && f.Move(0) == 1221,
+        "E02 第二次复活必须再加 4 最大生命、回满、清状态并重置招式");
+  f.state.events.Discard();
+  Check(f.Play(1, 0) == PlayCardResult::Resolved && pick.defeat.retired && !EnemyDefeat::IsFeigning(pick) &&
+        f.Hero().lastDamage && f.Hero().lastDamage->killed && f.Hero().battleHistory.kills == 1 &&
+        EnemyDefeat::UndyingRemaining(f.E(1)) == 2 && EnemyDefeat::UndyingRemaining(f.E(2)) == 2,
+        "E02 耗尽次数后必须真正死亡，且不能改变其他食尸鬼的次数");
+  const auto events = f.Events();
+  Check(std::count_if(events.begin(), events.end(), [&](const auto& event) {
+          const auto* died = std::get_if<EnemyDiedEvent>(&event.data);
+          return died && died->enemy == pick.entity;
+        }) == 1, "E02 真正死亡必须只发出一次死亡事件");
 }
 
 void GhoulCancellation() {
-  Fight later(kGhouls);
-  Check(later.Play(1, 0) == PlayCardResult::Resolved, "E02 首次击倒失败");
+  Fight later(kGhouls, {kSweep, kHammer});
+  later.Add(kHero, kStrengthStatus, 4);  // 13 点群攻，背筐者以 8 格挡存活。
+  Check(later.Play(1) == PlayCardResult::Resolved && later.E(1).hp == 10 &&
+        EnemyDefeat::IsFeigning(later.E(0)) && EnemyDefeat::IsFeigning(later.E(2)),
+        "E02 群攻可使两只食尸鬼同时独立假死");
   later.Next();
-  Check(later.Play(1, 2) == PlayCardResult::Resolved, "E02 下一个玩家窗口仍应允许阻止复活");
-  later.Next();
-  Check(!later.E(0).isAlive() && !later.E(2).isAlive() && later.Hero().hp == 74 &&
-        later.Play(1, 1) == PlayCardResult::VictoryLocked, "E02 取消复活或最后一只锁胜失败");
+  Check(later.E(1).block == 6 && later.E(0).block == 0 && later.E(2).block == 0 &&
+        later.Play(2, 1) == PlayCardResult::VictoryLocked && later.Hero().battleHistory.kills == 1 &&
+        later.turns->EndTurn(kOwner) == TurnResult::BattleClosed,
+        "E02 假死者不受掩护；最后一只倒下锁胜且只给一份击杀");
+  for (const auto& e : later.state.enemies) {
+    Check(!e.isAlive() && !e.intent && !e.defeat.wakeRound && e.defeat.retired,
+          "E02 锁胜应取消全部未到期的复活");
+  }
 
   Fight together(kGhouls, {kSweep});
-  together.Add(kHero, kStrengthStatus, 19);  // 28 点群攻，只留下有 8 格挡的背筐者。
-  Check(together.Play(1) == PlayCardResult::Resolved && together.E(1).hp == 4 &&
-        together.E(0).defeat.retired && together.E(2).defeat.retired,
-        "E02 同批两只归零必须立即取消共享假死");
+  together.Add(kHero, kStrengthStatus, 4);
+  const auto result = together.Play(1);
+  Check(result == PlayCardResult::Resolved && together.Hero().battleHistory.kills == 0,
+        "E02 同时假死不能计击杀");
   together.Next();
   together.Next();
-  Check(!together.E(0).isAlive() && !together.E(2).isAlive(), "E02 同批取消后仍有复活行动");
+  Check(together.E(0).hp == 17 && together.E(2).hp == 13 && together.Hero().hp == 73 &&
+        together.Move(0) == 1221 && together.Move(1) == 1233 && together.Move(2) == 1241,
+        "E02 同时假死者应在同一个到期阶段满血复活、各自空过并重置招式");
+
+  Fight wipe(kGhouls, {kSweep});
+  wipe.Add(kHero, kStrengthStatus, 14);  // 23 点群攻，足够击倒背筐者。
+  Check(wipe.Play(1) == PlayCardResult::VictoryLocked && wipe.Hero().battleHistory.kills == 1 &&
+        std::all_of(wipe.state.enemies.begin(), wipe.state.enemies.end(), [](const auto& e) {
+          return !e.isAlive() && e.defeat.retired && !EnemyDefeat::IsFeigning(e);
+        }), "E02 同一群攻使所有食尸鬼归零时不得复活或给假死者击杀归属");
 }
 
 void LinkedRevenge() {
@@ -274,20 +311,43 @@ void LinkedPoison() {
   Check(f.E(0).hp == 15 && f.Move(0) == 3154 && f.Hero().hp == 6, "S12 毒死后的复活时点错误");
 }
 
+void GhoulPoison() {
+  Fight f(kGhouls);
+  f.Add(f.E(0).entity, kPoisonStatus, 13);
+  f.Next();
+  Check(EnemyDefeat::IsFeigning(f.E(0)) && f.Hero().hp == 80,
+        "E02 自身行动起点毒死同样假死且不行动");
+  f.Next();
+  Check(f.E(0).hp == 17 && f.E(0).statuses.empty() && f.Hero().hp == 69 && f.Move(0) == 1221,
+        "E02 毒死后应空过复活阶段且不保留毒层");
+}
+
 void DuoRevival() {
-  for (const auto key : {kGhouls, kLinked}) {
-    Fight f(key, {kHammer}, true);
+  {
+    Fight f(kGhouls, {kHammer}, true);
+    f.Add(kHero, kStrengthStatus, 31);
+    Check(f.E(0).maxHp == 24 && f.E(1).maxHp == 27 && f.E(2).maxHp == 17,
+          "E02 双人沿用原倍率和取整");
+    Check(f.Play(1, 0) == PlayCardResult::Resolved && EnemyDefeat::IsFeigning(f.E(0)),
+          "E02 双人首次归零应假死");
+    f.Next();
+    Check(f.Play(1, 2) == PlayCardResult::Resolved && EnemyDefeat::IsFeigning(f.E(2)) &&
+          f.turns->EndTurn(kOwner) == TurnResult::Applied && !f.E(0).isAlive() && !f.E(2).isAlive(),
+          "E02 双人等待全员结束才能复活，不同轮假死可同时待复活");
+    f.Next();
+    Check(f.E(0).hp == 28 && f.E(0).maxHp == 28 && EnemyDefeat::IsFeigning(f.E(2)),
+          "E02 双人复活也只增加 4 点上限，未到期的其他食尸鬼不可一同复活");
+    f.Next();
+    Check(f.E(2).hp == 21 && f.E(2).maxHp == 21 && f.Move(2) == 1241,
+          "E02 错开的假死应各自等待一个完整玩家回合");
+  }
+  {
+    Fight f(kLinked, {kHammer}, true);
     f.Add(kHero, kStrengthStatus, 31);
     Check(f.Play(1, 0) == PlayCardResult::Resolved && !f.E(0).isAlive(), "双人首次归零应假死");
     f.Next();
     f.Next();
-    const bool ghoul = key.pool == EncounterPool::Elite;
-    Check(f.E(0).hp == (ghoul ? 12 : 15) && f.E(0).maxHp == (ghoul ? 51 : 63),
-          "双人只放大生命上限，不应放大固定复活量");
-    if (ghoul) {
-      Check(f.Play(1, 2) == PlayCardResult::Resolved && f.E(2).defeat.retired,
-            "E02 另一只不能在首只复活后获得自己的假死机会");
-    }
+    Check(f.E(0).hp == 15 && f.E(0).maxHp == 63, "双人只放大生命上限，不应放大固定复活量");
   }
 }
 
@@ -295,7 +355,7 @@ void DoctorMinions() {
   for (bool duo : {false, true}) {
     Fight f(kDoctor, {kHammer, kQuick}, duo);
     const int doctorHp = duo ? 270 : 150;
-    const int ratHp = duo ? 144 : 80;
+    const int ratHp = duo ? 42 : 23;
     Check(f.E(0).hp == doctorHp && f.E(1).hp == ratHp && f.E(2).hp == ratHp &&
           f.Stacks(f.E(0).entity, kArtifactStatus) == 3, "E06 医生和试药鼠首帧错误");
     f.E(1).hp = 7;
@@ -318,7 +378,191 @@ void DoctorMinions() {
   }
 }
 
+void SwordsmanReflection() {
+  constexpr DeckEntry feed{CardId(CardPool::Ironclad, 302)};
+  const auto deaths = [](Fight& fight) {
+    std::vector<EntityId> result;
+    for (const auto& event : fight.Events()) {
+      if (const auto* death = std::get_if<EnemyDiedEvent>(&event.data)) result.push_back(death->enemy);
+    }
+    return result;
+  };
+
+  const auto hits = [](Fight& fight) {
+    std::vector<DamageAppliedEvent> result;
+    for (const auto& event : fight.Events()) {
+      const auto* hit = std::get_if<DamageAppliedEvent>(&event.data);
+      if (hit && fight.state.findEnemy(hit->target)) result.push_back(*hit);
+    }
+    return result;
+  };
+  const auto isHit = [](const DamageAppliedEvent& hit, EntityId target, DamageKind kind, int block, int hp) {
+    return hit.source == kHero && hit.target == target && hit.kind == kind &&
+           hit.blockAbsorbed == block && hit.hpLost == hp;
+  };
+
+  for (bool duo : {false, true}) {
+    for (const int block : {17, 29, 32}) {
+      Fight split(kSwordsman, {kHammer}, duo);
+      auto& sword = split.E(0);
+      auto& mirror = split.E(1);
+      sword.block = block;
+      mirror.block = 40;
+      split.Add(mirror.entity, kIntangibleStatus, 1);
+      split.state.events.Discard();
+      const int shared = (32 - block) / 4;
+      const int direct = 32 - block - shared;
+      Check(split.Play(1, 0) == PlayCardResult::Resolved && sword.hp == sword.maxHp - direct && !sword.block &&
+            mirror.hp == mirror.maxHp - shared && mirror.block == 40 &&
+            split.Stacks(mirror.entity, kIntangibleStatus) == 1,
+            "S07 应先扣剑士格挡再向下取整，分伤不消耗倒影格挡或受无实体减伤");
+      const auto result = hits(split);
+      Check(result.size() == (shared ? 2 : 1) && isHit(result[0], sword.entity, DamageKind::Attack, block, direct) &&
+            (!shared || isHit(result[1], mirror.entity, DamageKind::HpLoss, 0, shared)),
+            "S07 事件应按直接攻击、附带失血顺序各记录实际损失，无分伤时只记录攻击");
+    }
+
+    Fight retreats(kSwordsman, {feed}, duo);
+    auto& sword = retreats.E(0);
+    auto& mirror = retreats.E(1);
+    Check(retreats.state.enemies.size() == 2 && sword.hp == (duo ? 162 : 90) &&
+          mirror.hp == (duo ? 120 : 66) && retreats.Move(1) == 2140, "S07 首帧阵容、生命或意图错误");
+    retreats.Next();  // 让倒影实际获得格挡，进入复制状态，再验证有状态的退场。
+    retreats.Add(mirror.entity, kStrengthStatus, 1);
+    Check(mirror.block > 0 && mirror.lastExecutedMove == 2140 &&
+          retreats.Move(1) == 2140 + sword.lastExecutedMove % 10,
+          "S07 倒影先显形并获得格挡，再复制剑士上一轮实际执行的招式");
+    sword.hp = 3;  // 少于 4 点失血，向下取整后没有分伤，倒影立即退场。
+    sword.block = 0;
+    retreats.state.events.Discard();
+    Check(retreats.Play(1, 0) == PlayCardResult::VictoryLocked && !sword.monsterEscaped &&
+          !mirror.isAlive() && mirror.defeat.retired && mirror.monsterEscaped && !mirror.block &&
+          mirror.statuses.empty() && !mirror.intent && !mirror.plannedMove &&
+          retreats.Hero().roundHistory.kills == 1 && retreats.Hero().battleHistory.kills == 1 &&
+          retreats.Hero().earnedMaxHp == 3 && deaths(retreats) == std::vector{sword.entity} &&
+          hits(retreats).size() == 1,
+          "S07 剑士斩杀应单独计数、发放狂宴奖励；倒影不发布死亡且立即退场锁胜");
+
+    Fight killed(kSwordsman, {feed, kQuick}, duo);
+    auto& target = killed.E(1);
+    target.hp = 10;
+    killed.state.events.Discard();
+    Check(killed.Play(1, 1) == PlayCardResult::Resolved && !target.isAlive() && !target.monsterEscaped &&
+          !target.intent && !target.plannedMove && killed.E(0).isAlive() &&
+          killed.Hero().roundHistory.kills == 1 && killed.Hero().battleHistory.kills == 1 &&
+          killed.Hero().earnedMaxHp == 3 && deaths(killed) == std::vector{target.entity},
+          "S07 直接斩杀倒影应正常计数、发布死亡及发放狂宴奖励，剑士继续战斗");
+    killed.E(0).hp = 7;
+    killed.state.events.Discard();
+    Check(killed.Play(2, 0) == PlayCardResult::VictoryLocked && !target.monsterEscaped &&
+          killed.Hero().battleHistory.kills == 2 && killed.Hero().earnedMaxHp == 3 &&
+          deaths(killed) == std::vector{killed.E(0).entity}, "S07 已击杀的倒影不得再次退场或结算");
+  }
+
+  Fight collateral(kSwordsman, {feed});
+  auto& sword = collateral.E(0);
+  auto& mirror = collateral.E(1);
+  sword.hp = 8;
+  mirror.hp = 1;
+  mirror.block = 5;
+  collateral.state.events.Discard();
+  Check(collateral.Play(1, 0) == PlayCardResult::Resolved && sword.hp == 1 && !mirror.hp &&
+        !mirror.monsterEscaped && !mirror.intent && !mirror.plannedMove &&
+        collateral.Hero().battleHistory.kills == 1 && collateral.Hero().earnedMaxHp == 0 &&
+        deaths(collateral) == std::vector{mirror.entity},
+        "S07 剑士过量伤害须先受当前生命封顶；倒影分伤致死是真击杀但不给狂宴奖励");
+  const auto capped = hits(collateral);
+  const auto& recorded = collateral.Hero().playDamage;
+  Check(capped.size() == 2 && isHit(capped[0], sword.entity, DamageKind::Attack, 0, 7) &&
+        isHit(capped[1], mirror.entity, DamageKind::HpLoss, 0, 1) &&
+        collateral.Hero().lastDamage && collateral.Hero().lastDamage->target == sword.entity &&
+        !collateral.Hero().lastDamage->killed && recorded.size() == 2 && recorded[0].hpLost == 7 &&
+        recorded[1].hpLost == 1 && recorded[1].target == mirror.entity && recorded[1].killed,
+        "S07 倒影生命不足时余量留给剑士，两份实损入账且不污染直接命中记录");
+
+  Fight phases(kSwordsman, {feed, kQuick});
+  phases.E(1).hp = 2;
+  phases.E(1).block = 10;
+  phases.E(1).secondPhaseHp = 7;  // 用第二生命走同一个真实伤害生命周期。
+  phases.state.events.Discard();
+  Check(phases.Play(1, 0) == PlayCardResult::Resolved && phases.E(0).hp == 82 &&
+        phases.E(1).phase == 2 && phases.E(1).hp == 7 && !phases.E(1).block &&
+        phases.Hero().battleHistory.kills == 0 && phases.Hero().earnedMaxHp == 0 && deaths(phases).empty(),
+        "S07 分伤归零必须按普通第二生命规则转阶段，不能预记死亡或击杀");
+  const auto phaseEvents = phases.Events();
+  Check(std::count_if(phaseEvents.begin(), phaseEvents.end(), [](const auto& event) {
+          return std::holds_alternative<EnemyPhaseChangedEvent>(event.data);
+        }) == 1 && phases.Play(2, 1) == PlayCardResult::Resolved && phases.Hero().battleHistory.kills == 1,
+        "S07 分伤只转一次阶段，新生命可被后续攻击正常击杀");
+
+  Fight intangible(kSwordsman, {kHammer});
+  intangible.Add(intangible.E(0).entity, kIntangibleStatus, 1);
+  intangible.state.events.Discard();
+  Check(intangible.Play(1, 0) == PlayCardResult::Resolved && intangible.E(0).hp == 89 &&
+        intangible.E(1).hp == 66 && hits(intangible).size() == 1,
+        "S07 剑士受无实体限制后只有 1 点实际失血，不能产生分伤");
+
+  Fight sweep(kSwordsman, {kSweep});
+  sweep.state.events.Discard();
+  Check(sweep.Play(1) == PlayCardResult::Resolved && sweep.E(0).hp == 83 && sweep.E(1).hp == 55,
+        "S07 正常群攻依次分伤 2 点并对存活倒影实打 9 点");
+  const auto swept = hits(sweep);
+  Check(swept.size() == 3 && isHit(swept[0], sweep.E(0).entity, DamageKind::Attack, 0, 7) &&
+        isHit(swept[1], sweep.E(1).entity, DamageKind::HpLoss, 0, 2) &&
+        isHit(swept[2], sweep.E(1).entity, DamageKind::Attack, 0, 9),
+        "S07 群攻不得遗漏存活倒影的独立攻击段，也不能把分伤递归导回剑士");
+
+  for (bool retires : {false, true}) {
+    // 保留额外敌人，确保测试的是站位重查而不是战斗终局取消。
+    Fight downs(kSwordsman, {kSweep}, false, 13, std::nullopt, FindMonster(101)->solo.id);
+    if (retires) downs.E(0).hp = 3;
+    else downs.E(1).hp = 2;
+    auto& extra = downs.E(2);
+    extra.hp = 20;
+    downs.state.events.Discard();
+    Check(downs.Play(1) == PlayCardResult::Resolved, "S07 有后续存活目标时群攻应正常结算");
+    Check(downs.E(1).monsterEscaped == retires && !downs.E(1).hp,
+          "S07 群攻的倒影击杀与退场不能混淆");
+    Check(downs.E(2).hp == 11, "S07 群攻应继续打后续存活目标");
+    const auto live = hits(downs);
+    Check(live.size() == (retires ? 2 : 3) && live.front().target == downs.E(0).entity &&
+          isHit(live.back(), extra.entity, DamageKind::Attack, 0, 9) &&
+          (retires || isHit(live[1], downs.E(1).entity, DamageKind::HpLoss, 0, 2)),
+          "S07 群攻不能再次命中分伤致死或已退场的倒影");
+  }
+
+  Fight blast(kSwordsman, {kHammer}, false, 13, std::nullopt, FindMonster(116)->solo.id);
+  blast.E(0).hp = 3;
+  blast.state.events.Discard();
+  Check(blast.Play(1, 2) == PlayCardResult::VictoryLocked && blast.E(1).monsterEscaped,
+        "S07 炸药桶的群攻也应在剑士死亡时立即跳过倒影");
+  const auto explosion = hits(blast);
+  Check(explosion.size() == 2 && explosion.back().source == blast.E(2).entity &&
+        explosion.back().target == blast.E(0).entity && explosion.back().hpLost == 3,
+        "S07 桶爆炸不能对早先记录但已退场的倒影发布伤害");
+
+  Fight poison(kSwordsman, {});
+  poison.Next();
+  const auto playerHp = poison.Hero().hp;
+  poison.E(0).hp = 3;
+  poison.Add(poison.E(0).entity, kPoisonStatus, 3);
+  poison.state.events.Discard();
+  Check(poison.turns->EndTurn(kOwner) == TurnResult::VictoryLocked && poison.E(1).monsterEscaped &&
+        poison.Hero().hp == playerHp && poison.Hero().battleHistory.kills == 0 &&
+        deaths(poison) == std::vector{poison.E(0).entity},
+        "S07 剑士行动前毒死，倒影不得按已排定意图行动或冒领击杀");
+}
+
 void TimedBarrels() {
+  constexpr auto hidden = 1161u, warning = 1163u, hissing = 1162u;
+  const auto* barrel = FindMonster(116);
+  Check(barrel && barrel->FindMove(hidden) && barrel->FindMove(hidden)->name == "?" &&
+        barrel->FindMove(warning) && barrel->FindMove(warning)->name == "即将爆炸" &&
+        barrel->FindMove(hissing) && barrel->FindMove(hissing)->name == "嘶……", "S04 意图文案错误");
+  const auto cueIs = [](Fight& fight, std::size_t slot, unsigned move) {
+    return fight.Move(slot) == move && fight.E(slot).intent->targets.empty() &&
+        fight.E(slot).intent->previews.empty();
+  };
   bool seenLeft = false, seenRight = false;
   for (std::uint64_t seed = 0; seed < 16; ++seed) {
     Fight f(kBarrels, {}, false, seed);
@@ -327,8 +571,7 @@ void TimedBarrels() {
     Check((left == 3 && right == 5) || (left == 5 && right == 3), "S04 开场必须各指定一枚第 3/5 轮的桶");
     seenLeft |= left == 3;
     seenRight |= right == 3;
-    Check(SameIntent(f.E(1).intent, f.E(2).intent) && f.Move(1) == 1161 &&
-          f.E(1).intent->previews.empty(), "S04 隐藏引信不应通过公开意图泄漏");
+    Check(cueIs(f, 1, hidden) && cueIs(f, 2, hidden), "S04 隐藏引信不应通过公开意图泄漏");
   }
   Check(seenLeft && seenRight, "S04 不同种子下的先炸位置始终固定");
   bool privateLeft = false, privateRight = false;
@@ -345,17 +588,22 @@ void TimedBarrels() {
   const auto early = f.E(1).defeat.fuseRound == 3 ? 1u : 2u;
   const auto late = 3u - early;
   f.Next();
+  Check(f.state.stamp.round == 2 && cueIs(f, early, warning) && cueIs(f, late, hidden),
+        "S04 第 2 轮只预警早爆桶");
   f.Next();
-  Check(f.Hero().hp == 73 && f.E(0).block == 15 && f.Move(0) == 1153 && f.Move(early) == 1161 &&
-        SameIntent(f.E(early).intent, f.E(late).intent), "S04 定时桶提早爆炸或泄漏倒计时");
+  Check(f.state.stamp.round == 3 && cueIs(f, early, hissing) && cueIs(f, late, hidden) &&
+        f.Hero().hp == 73 && f.E(0).block == 15 && f.Move(0) == 1153,
+        "S04 第 3 轮玩家阶段只显示早爆桶嘶声，尚未引爆");
   f.Next();
-  Check(!f.E(early).isAlive() && f.E(late).hp == 4 && f.E(0).hp == 40 && f.Hero().hp == 46 &&
-        f.Move(0) == 1151, "S04 第 3 轮应先炸后攻：15 盾挡下 8，玩家失血 8+19");
+  Check(f.state.stamp.round == 4 && !f.E(early).isAlive() && !f.E(early).intent && cueIs(f, late, warning) &&
+        f.E(late).hp == 4 && f.E(0).hp == 40 && f.Hero().hp == 46 && f.Move(0) == 1151,
+        "S04 第 3 轮应先炸后攻：15 盾挡下 8，玩家失血 8+19；随后预警晚爆桶");
   f.Next();
-  Check(f.E(late).hp == 4 && f.Move(0) == 1152 && f.Hero().hp == 36, "S04 第 4 轮不能提早引爆第二桶");
+  Check(f.state.stamp.round == 5 && cueIs(f, late, hissing) && f.E(late).hp == 4 &&
+        f.Move(0) == 1152 && f.Hero().hp == 36, "S04 第 5 轮玩家阶段晚爆桶应显示嘶声，尚未引爆");
   f.Next();
-  Check(!f.E(late).isAlive() && f.Hero().hp == 28 && f.E(0).hp == 32 && f.E(0).block == 0 &&
-        f.Move(0) == 1152, "S04 第 5 轮实际失血后必须空过防护并保留该招");
+  Check(!f.E(late).isAlive() && !f.E(late).intent && f.Hero().hp == 28 && f.E(0).hp == 32 &&
+        f.E(0).block == 0 && f.Move(0) == 1152, "S04 第 5 轮实际失血后必须空过防护并保留该招");
   f.Next();
   Check(f.E(0).block == 15 && f.Move(0) == 1153, "S04 晕眩结束后应补执行防护，再进铁镐");
 }
@@ -476,17 +724,19 @@ int main() {
   try {
     GhoulRevival();
     GhoulCancellation();
+    GhoulPoison();
     LinkedRevenge();
     LinkedRepeatAndVictory();
     LinkedAlternateBatches();
     LinkedPoison();
     DuoRevival();
     DoctorMinions();
+    SwordsmanReflection();
     TimedBarrels();
     EarlyBarrels();
     BarrelDamageHooks();
     BarrelOutcomes();
-    std::cout << "[PASS] E02 共享假死、S12 生命链接和复仇、S04 定时与连锁爆炸、E06 爪牙退场实战\n";
+    std::cout << "[PASS] E02 独立假死、S12 生命链接和复仇、S04 定时与连锁爆炸、S07／E06 爪牙退场实战\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "[FAIL] " << error.what() << '\n';

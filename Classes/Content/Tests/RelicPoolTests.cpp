@@ -74,7 +74,7 @@ void UnifiedRegistry() {
     Check(item && item->family == RelicFamily::Boss && item->support == RelicSupport::Battle &&
           !HasRelicEffect(item->id), "首领战斗钩子缺失或进入了常规池");
   }
-  for (const auto* code : {"B01-2", "B04-3", "BG12", "BG13", "BG14", "BG15"}) {
+  for (const auto* code : {"B01-2", "B04-3", "BG11", "BG12", "BG13", "BG14", "BG15"}) {
     const auto* item = LookupRelic(code);
     Check(item && item->family == RelicFamily::Boss && item->support == RelicSupport::Adventure,
           "局外首领遗物不应注册空战斗钩子");
@@ -167,6 +167,9 @@ void Offers() {
   const auto deck = StarterDeck(iron);
   const RelicSet owned{ancient::C03, GeneralBossRelicId(13), CommonRelic(1)};
   const RelicContext c{iron, deck, owned};
+  const std::vector<DeckEntry> bound{{CardId(CardPool::Special, 7), false}};
+  Check(!Contains(RelicPool{}.Candidates({iron, bound, owned}, shop), ShopRelic(4)) &&
+        Contains(RelicPool{}.Candidates(c, shop), ShopRelic(4)), "没有合法复制目标时才排除多利之镜");
   RelicPool pool;
   Script invalid({0, 0, 1000});
   Check(!pool.Draw(RelicRoom::Chest, c, invalid) && !pool.Seen(CommonRelic(2)), "失败时不应部分移出");

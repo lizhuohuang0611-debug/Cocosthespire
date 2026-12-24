@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <set>
 #include <vector>
@@ -55,6 +56,9 @@ class GameState {
     说    明：永久牌组和遗物不会被战斗中死亡、弃置或消耗修改。
    ***************************************************************************/
   bool applyTerminal(const BattleSnapshot& snapshot);
+  // 可信结算方声明各席可用的奖励组数，组号从 0 开始；未列出的席位无奖励。
+  bool applyTerminal(const BattleSnapshot& snapshot,
+                     const std::map<PlayerId, std::size_t>& cardRewardGroups);
 
   /***************************************************************************
     函数名称：cancelBattle
@@ -71,9 +75,11 @@ class GameState {
     输入参数：battle、player、offers：可信应用生成的候选；selected：下标或跳过。
     返 回 值：成功登记选择为 true。
     说    明：候选生成属于 C/B；不允许网络端自行提供 offers。
-              一个席位一场至多一次；新战斗开始后旧奖励失效。
+              每个已授权的奖励组至多一次；旧入口对应第 0 组，新战斗使旧奖励失效。
    ***************************************************************************/
   bool chooseCardReward(BattleId battle, PlayerId player,
+      const std::vector<DeckEntry>& offers, std::optional<std::size_t> selected);
+  bool chooseCardReward(BattleId battle, PlayerId player, std::size_t group,
       const std::vector<DeckEntry>& offers, std::optional<std::size_t> selected);
 
   /***************************************************************************
@@ -91,7 +97,8 @@ class GameState {
   std::set<BattleId> used_;
   std::optional<BattleId> active_;
   std::optional<BattleId> reward_battle_;
-  std::set<PlayerId> rewarded_;
+  std::map<PlayerId, std::size_t> card_reward_groups_;
+  std::map<PlayerId, std::set<std::size_t>> rewarded_;
 };
 }  // namespace cts::battle
 #endif  // COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_GAME_STATE_H_

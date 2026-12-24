@@ -69,6 +69,13 @@ namespace cts::battle
 
   } // namespace
 
+  bool CardPileSystem::IsDeckBound(const BattleState& state, const CardInstance& card)
+  {
+    const auto* definition = state.content ? state.content->findCard(card.definition) : nullptr;
+    return definition && definition->id == card.definition &&
+           (definition->base.deckBound || (card.upgraded && definition->upgraded && definition->upgraded->deckBound));
+  }
+
   /***************************************************************************
     函数名称：CardPileSystem::Move
     功    能：检查实例归属及牌区，再执行移动。
@@ -122,6 +129,10 @@ namespace cts::battle
     if (position == source->end())
     {
       return CardMoveResult::NotInSource;
+    }
+    if (to == CardZone::Exhaust && IsDeckBound(state, *instance))
+    {
+      return CardMoveResult::CannotExhaust;
     }
     if (to == CardZone::Hand &&
         destination->size() >= CardPiles::kMaxHandSize)

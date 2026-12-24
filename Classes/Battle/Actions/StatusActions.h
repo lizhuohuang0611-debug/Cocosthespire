@@ -71,7 +71,8 @@ class StatusDamageAction final : public GameAction {
     说    明：构造时不修改真实状态。
    ***************************************************************************/
   StatusDamageAction(EntityId actor, EntityId target, std::int32_t base,
-                     DamageKind kind = DamageKind::Attack, bool card_attack = false);
+                     DamageKind kind = DamageKind::Attack, bool card_attack = false,
+                     int focus_multiplier = 1);
 
   /***************************************************************************
     函数名称：advance
@@ -89,6 +90,7 @@ class StatusDamageAction final : public GameAction {
   std::int32_t base_;
   DamageKind kind_;
   bool card_attack_;
+  int focus_multiplier_;
 };
 
 /***************************************************************************

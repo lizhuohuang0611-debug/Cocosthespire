@@ -95,6 +95,8 @@ class AdventureResources {
   EventPlayer* Find(battle::PlayerId player);
   bool Apply(const EventResult& result);
   static void OnCardAdded(EventPlayer& player, SeatAssets& assets, battle::DeckEntry& card);
+  static bool GainRegularRelic(EventPlayer& player, SeatAssets& assets,
+                               battle::RelicDefinitionId id, battle::DecisionRandom& random);
   const RelicOffer* OpenRelics(const EventRun& rooms, battle::PlayerId player, RelicRoom source);
   bool ChooseRelic(battle::PlayerId player, RoomKey room, std::optional<std::size_t> slot,
                    std::optional<std::size_t> copyTarget);

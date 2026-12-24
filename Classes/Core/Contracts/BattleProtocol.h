@@ -311,12 +311,26 @@ struct EnemyPhaseChangedEvent {
   std::uint32_t phase;
   std::int32_t hp, maxHp;
 };
+enum class CardChangeKind { Acquired, Transformed };
+
+// The card and zone are captured just after mutation, in Hand, Discard, or Exhaust.
+// The event is not published if that instance is hidden or gone at the commit boundary.
+// Acquired means a new battle instance, including copies; it never includes the source.
+// Transformed keeps the instance ID and includes only its previous definition and form.
+struct CardChangedEvent {
+  PlayerId player;
+  CardChangeKind kind;
+  CardView card;
+  CardZone zone;
+  std::optional<DeckEntry> previous;
+};
+
 using BattleEventData = std::variant<
   CardPlayedEvent, CardDrawnEvent, CardMovedEvent, PileReshuffledEvent,
   DamageAppliedEvent, StatusChangedEvent, EnemyIntentChangedEvent, EnemyDiedEvent,
   ReadyChangedEvent, PhaseChangedEvent, ChoiceRequestedEvent,
   PlayerDiedEvent, PlayerRevivedEvent, BattleEndedEvent,
-  EnergyGainedEvent, HpHealedEvent, EnemyPhaseChangedEvent
+  EnergyGainedEvent, HpHealedEvent, EnemyPhaseChangedEvent, CardChangedEvent
 >;
 
 /***************************************************************************

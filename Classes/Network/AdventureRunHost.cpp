@@ -1,9 +1,83 @@
 #include "Network/AdventureRunHost.h"
 
+#include <limits>
+
 #include "Network/ProtocolConversions.h"
+#include "Protocol/Codec.h"
 
 namespace cts::network
 {
+
+namespace
+{
+
+std::optional<protocol::RoomType> ToMapRoomType(cts::content::RoomType type)
+{
+    switch (type)
+    {
+    case cts::content::RoomType::Monster: return protocol::RoomType::Monster;
+    case cts::content::RoomType::Event: return protocol::RoomType::Event;
+    case cts::content::RoomType::Shop: return protocol::RoomType::Shop;
+    case cts::content::RoomType::Campfire: return protocol::RoomType::Campfire;
+    case cts::content::RoomType::Elite: return protocol::RoomType::Elite;
+    case cts::content::RoomType::Chest: return protocol::RoomType::Chest;
+    case cts::content::RoomType::Boss: return protocol::RoomType::Boss;
+    case cts::content::RoomType::Dragon: return protocol::RoomType::Dragon;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<protocol::BattleMapView> ProjectBattleMap(const cts::content::AdventureRun& run)
+{
+    const auto& rooms = run.Rooms().Rooms();
+    const auto& stageMap = rooms.Map();
+    const auto current = rooms.Current();
+    const std::size_t count = stageMap.nodes.size();
+    constexpr int kMaxByte = (std::numeric_limits<std::uint8_t>::max)();
+    if (!current || *current >= count || count > protocol::kMaxBattleMapNodes ||
+        stageMap.stage < 1 || stageMap.stage > kMaxByte)
+    {
+        return std::nullopt;
+    }
+
+    protocol::BattleMapView map;
+    map.stage = static_cast<std::uint8_t>(stageMap.stage);
+    map.current = static_cast<std::uint16_t>(*current);
+    map.nodes.reserve(count);
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        const auto& source = stageMap.nodes[index];
+        const bool visited = rooms.Visited(index).has_value();
+        // The stage map keeps its authored icons: a revealed "?" room is still drawn as Event.
+        const auto type = ToMapRoomType(source.type);
+        if (!type || source.floor < 1 || source.floor > kMaxByte ||
+            source.column < 1 || source.column > kMaxByte || source.next.size() >= count)
+        {
+            return std::nullopt;
+        }
+        auto& node = map.nodes.emplace_back();
+        node.floor = static_cast<std::uint8_t>(source.floor);
+        node.column = static_cast<std::uint8_t>(source.column);
+        node.type = *type;
+        node.visited = visited;
+        node.next.reserve(source.next.size());
+        for (const auto target : source.next)
+        {
+            if (target >= count)
+            {
+                return std::nullopt;
+            }
+            node.next.push_back(static_cast<std::uint16_t>(target));
+        }
+    }
+    if (!protocol::IsValidBattleMap(map))
+    {
+        return std::nullopt;
+    }
+    return map;
+}
 
 AdventureRunBattleCore::AdventureRunBattleCore()
     : run_(nullptr)
@@ -89,6 +163,15 @@ std::optional<protocol::BattleSetup> AdventureRunBattleCore::StartedSetup() cons
         return std::nullopt;
     }
     return ToProtocol(*setup);
+}
+
+std::optional<protocol::BattleMapView> AdventureRunBattleCore::StartedMap() const
+{
+    if (run_ == nullptr || !run_->StartedSetup())
+    {
+        return std::nullopt;
+    }
+    return ProjectBattleMap(*run_);
 }
 
 AdventureRunHost::AdventureRunHost(cts::content::AdventureRun& run, protocol::RunId runId)

@@ -24,6 +24,10 @@
 namespace cts::network
 {
 
+// Project the current stage and actual visits without exposing private run state.
+// Returns no map before a room is entered or if the stage cannot be represented.
+std::optional<protocol::BattleMapView> ProjectBattleMap(const cts::content::AdventureRun& run);
+
 class AdventureRunBattleCore final : public IBattleCore
 {
 public:
@@ -38,6 +42,7 @@ public:
     protocol::BattleUpdate Abort(protocol::BattleId battle,
                                  protocol::BattleStopReason reason) override;
     std::optional<protocol::BattleSetup> StartedSetup() const override;
+    std::optional<protocol::BattleMapView> StartedMap() const override;
 
 private:
     cts::content::AdventureRun* run_;

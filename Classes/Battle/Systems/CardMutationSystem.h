@@ -43,9 +43,12 @@ class CardMutationSystem {
     返 回 值：成功（包括空结果）为 true。
     说    明：造牌使用独立效果随机流；复制新 ID；变化保留原 ID 与位置。
    ***************************************************************************/
+  // Some acquisition rules attach an instance modifier as part of creation.
+  enum class GeneratedModifier { None, FreeThisTurn, ExhaustOnPlay };
   static bool Generate(BattleState& state, const ContentRegistry& registry,
                        const std::vector<PlayerId>& owners,
-                       const GenerateCardsSpec& spec);
+                       const GenerateCardsSpec& spec,
+                       GeneratedModifier modifier = GeneratedModifier::None);
   static bool Copy(BattleState& state, const ContentRegistry& registry,
                    PlayerId owner, const CopyCardsSpec& spec);
   static bool Transform(BattleState& state, const ContentRegistry& registry,

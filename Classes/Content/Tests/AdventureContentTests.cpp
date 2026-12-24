@@ -85,11 +85,12 @@ void CheckSetup() {
         std::get<PlayerSetupIssue>(PreparePlayer(hero)) == PlayerSetupIssue::CardUnavailable,
         "可打出的战斗专属诱惑不能装入正式永久牌组");
   // 发布不等于可主动打出；T21 只能换定义升阶，不能使用升级布尔值。
-  hero.permanentDeck = {{CardId(CardPool::Ronin, 222), true}, {CardId(CardPool::Special, 5), false}};
+  hero.permanentDeck = {{CardId(CardPool::Ronin, 222), true}, {CardId(CardPool::Special, 5), false},
+                        {CardId(CardPool::Special, 7), false}};
   Check(std::holds_alternative<PlayerSetup>(PreparePlayer(hero)), "禁打但已发布的形态应可装配");
   const std::vector<DeckEntry> unavailable{{CardDefinitionId{}, false}, {CardId(CardPool::Event, 11), true},
-      {CardId(CardPool::Colorless, 2), false},
-      {CardId(CardPool::Special, 7), false}, {CardId(CardPool::Special, 5), true},
+      {CardId(CardPool::Colorless, 19), false},
+      {CardId(CardPool::Special, 7), true}, {CardId(CardPool::Special, 5), true},
       {CardId(CardPool::Special, 6), true}};
   for (const auto& card : unavailable) {
     hero.permanentDeck = {card};
@@ -180,8 +181,11 @@ void CheckEncounters() {
         const bool dormant = ores && i > 0;
         Check(def != nullptr, "首轮敌人定义缺失");
         const int maxHp = enemy.combatant.maxHp;
-        const bool validHp = def->monster != MonsterMechanic::BatSwarm ? maxHp == def->maxHp
-            : duo ? (maxHp == 24 || maxHp == 26 || maxHp == 27) : (maxHp >= 13 && maxHp <= 15);
+        const bool validHp = def->monster == MonsterMechanic::BatSwarm
+            ? (duo ? (maxHp == 24 || maxHp == 26 || maxHp == 27) : (maxHp >= 13 && maxHp <= 15))
+            : def->monster == MonsterMechanic::InfectionMinion
+                ? (duo ? (maxHp == 38 || maxHp == 40 || maxHp == 42) : (maxHp >= 21 && maxHp <= 23))
+                : maxHp == def->maxHp;
         Check(validHp && enemy.combatant.hp == (dormant ? 0 : maxHp) && enemy.intent.has_value() != dormant,
               "首轮意图、待召唤矿石或敌人生命倍率错误");
       }

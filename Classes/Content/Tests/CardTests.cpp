@@ -40,8 +40,11 @@ constexpr CardInstanceId kCard{1};
 constexpr auto kSkill = CardId(Colorless, 24);   // 优秀直觉
 constexpr auto kAttack = CardId(Colorless, 27);  // 迅捷打击
 constexpr auto kShiv = CardId(CardPool::Special, 2);
+constexpr auto kCoin = CardId(CardPool::Special, 3);
 constexpr auto kTemptation = CardId(CardPool::Special, 6);
 constexpr auto kSample = CardId(Colorless, 48);
+constexpr auto kDiscovery = CardId(Colorless, 2);
+constexpr auto kThrash = CardId(Ironclad, 307);
 
 void Require(bool ok, std::string_view message) {
   if (!ok) throw std::runtime_error(std::string(message));
@@ -56,7 +59,7 @@ const CardInfo& Card(CardPool pool, std::string_view name) {
 
 // 只提供无钩子的角色和不行动的敌人；卡牌和动态规则全部走正式注册表。
 struct Registry : CardRegistry, IEnemyPolicy {
-  CharacterDefinition hero{CharacterDefinitionId{1}, 100, 20, 1, {}, {}};
+  CharacterDefinition hero{kIroncladCharacter, 100, 20, 1, {}, {}};
   EnemyDefinition enemy{EnemyDefinitionId{1}, 500, EnemyPolicyId{1}};
 
   const CharacterDefinition* findCharacter(CharacterDefinitionId id) const override {
@@ -131,6 +134,7 @@ struct Fight {
     a.piles.draw.push_back(kCard);
     add(kB, b.piles.hand, kSkill);
     add(kB, b.piles.draw, kAttack);
+    a.potionCharacter = b.potionCharacter = content.hero.id;
     state.players = {a, b};
     state.nextCardInstanceId = state.cardInstances.size() + 1;
     state.content = &content;
@@ -280,7 +284,8 @@ struct Fight {
     Check(!ContainsCard(piles.hand) && !ContainsCard(piles.draw) && piles.resolving.empty() &&
           piles.discard == discard && piles.exhaust == exhaust, "离手、归堆或移牌顺序错误");
   }
-  void Play(const std::vector<EntityId>& targets, int cost, bool exhaust = false, int gained = 0) {
+  void Play(const std::vector<EntityId>& targets, int cost, bool exhaust = false, int gained = 0,
+            const Pile& overflow = {}) {
     const auto& form = upgraded ? card.playable->upgraded.value() : card.playable->base;
     const auto before = Actor().piles;
     const auto unplayed = ExpectedHand();
@@ -343,6 +348,19 @@ struct Fight {
         } else {
           (move.destination == CardZone::Discard ? discarded : exhausted).push_back(chosen);
         }
+      } else if (const auto* attacks = std::get_if<RepeatedAttackSpec>(&spec->effect);
+                 attacks && attacks->source == RepeatSource::ConsumeAttack) {
+        Pile candidates;
+        for (const auto id : unplayed) {
+          if (FindCardInfo(Instance(id).definition)->kind == CardKind::Attack) candidates.push_back(id);
+        }
+        const auto& consumed = Actor().piles.exhaust;
+        Check(card.id == kThrash && result == PlayCardResult::Resolved &&
+              consumed.size() == (candidates.empty() ? 0u : 1u) &&
+              (consumed.empty() || std::find(candidates.begin(), candidates.end(), consumed.front()) != candidates.end()) &&
+              (Actor().effectRandom != random) == (candidates.size() > 1),
+              "痛殴只能自动消耗一张合格攻击，不应等待输入");
+        exhausted = consumed;
       } else if (const auto* pick = std::get_if<AutomaticCardSelectionSpec>(&spec->effect)) {
         Check(pick->domain == TargetDomain::OwnHand && result == PlayCardResult::Resolved,
               "自动选牌不应挂起请求");
@@ -387,6 +405,56 @@ struct Fight {
         hand.push_back(chosen);
         Check(Actor().piles.draw == draw && Actor().piles.hand == hand && !Actor().roundHistory.extraDrawn,
               "仅选中实例应加入手牌，其余抽牌堆顺序不变，不计抽牌");
+      } else if (const auto* operation = std::get_if<ColorlessOperationSpec>(&spec->effect);
+                 operation && operation->operation == ColorlessOperation::Discover) {
+        const auto pending = executor.pendingChoice();
+        Check(card.id == kDiscovery && result == PlayCardResult::WaitingForChoice && pending &&
+              pending->owner == kA && pending->battle == state.stamp.battle &&
+              pending->rule.domain == TargetDomain::GeneratedCards && pending->rule.minCount == 1 &&
+              pending->rule.maxCount == 1 && pending->options.size() == 3 && pending->generatedOptions.size() == 3 &&
+              Actor().piles.hand == unplayed && Actor().piles.draw == before.draw &&
+              Actor().piles.discard == before.discard && Actor().piles.exhaust == before.exhaust &&
+              Actor().piles.resolving == Pile{kCard} && state.nextCardInstanceId == next &&
+              Actor().energy == initialEnergy - cost && Actor().effectRandom != random,
+              "发现应在只扣费一次后展示三个虚拟候选，不提前造牌或移动牌");
+        std::set<CardDefinitionId> definitions;
+        std::set<CardInstanceId> options;
+        for (std::size_t n = 0; n < pending->generatedOptions.size(); ++n) {
+          const auto& option = pending->generatedOptions[n];
+          const auto* info = FindCardInfo(option.definition);
+          Check(info && info->pool == Ironclad && info->IsCharacterReward(true) &&
+                definitions.insert(option.definition).second && options.insert(option.id).second &&
+                !option.upgraded && option.energyCost == 0 && pending->options[n] == ChoiceOption{option.id} &&
+                std::none_of(state.cardInstances.begin(), state.cardInstances.end(),
+                             [&](const auto& instance) { return instance.id == option.id; }),
+                "发现只能展示不同的合格角色牌且候选不得占用实际实例");
+        }
+        const auto& chosen = pending->generatedOptions.back();
+        const auto reply = [&](PlayerId owner, std::vector<ChoiceOption> values) {
+          return turns->ResumePlay(pending->battle, pending->request, owner, values);
+        };
+        const auto sampled = Actor().effectRandom;
+        Check(reply(kB, {chosen.id}).reply == ChoiceReplyResult::WrongOwner &&
+              reply(kA, {kCard}).reply == ChoiceReplyResult::InvalidOption &&
+              reply(kA, {}).reply == ChoiceReplyResult::InvalidCount,
+              "发现不得代选、选择真实实例或跳过");
+        const auto stillPending = executor.pendingChoice();
+        Check(stillPending && stillPending->request == pending->request && stillPending->options == pending->options &&
+              Actor().effectRandom == sampled && Actor().energy == initialEnergy - cost &&
+              state.nextCardInstanceId == next, "非法发现回应不应修改请求、重抽或造牌");
+        const auto resumed = reply(kA, {chosen.id});
+        const auto created = static_cast<CardInstanceId>(next);
+        auto hand = unplayed;
+        hand.push_back(created);
+        const auto& instance = Instance(created);
+        Check(resumed.reply == ChoiceReplyResult::Accepted && resumed.play &&
+              reply(kA, {chosen.id}).reply == ChoiceReplyResult::NoPending &&
+              Actor().piles.hand == hand && state.nextCardInstanceId == next + 1 &&
+              instance.definition == chosen.definition && instance.owner == kA && !instance.upgraded &&
+              instance.costChanges.size() == 1 && instance.costChanges.front().change == CardChange::CostFree &&
+              instance.costChanges.front().duration == ChangeDuration::Turn,
+              "发现只能生成一次所选的基础牌，本回合免费");
+        result = *resumed.play;
       } else if (const auto* autoPlay = std::get_if<AutoPlaySpec>(&spec->effect)) {
         const std::size_t count = autoPlay->count + (autoPlay->useX ? cost : 0);
         Check(count <= before.draw.size() && Actor().piles.draw.size() == before.draw.size() - count &&
@@ -427,6 +495,7 @@ struct Fight {
             Instance(copy).upgraded == upgraded, "副本归属或形态错误");
       discarded.push_back(copy);
     }
+    discarded.insert(discarded.end(), overflow.begin(), overflow.end());
     const bool power = card.kind == CardKind::Power;
     if (!power) (exhaust ? exhausted : discarded).push_back(kCard);
     CheckResolved(result, cost, discarded, exhausted, gained, initialEnergy);
@@ -479,7 +548,8 @@ void CheckForms(const CardInfo& card) {
                         card.id == CardId(Colorless, 3) || card.id == CardId(Colorless, 8) ||
                         (up && (card.id == CardId(Silent, 232) || card.id == CardId(Silent, 318) ||
                                 card.id == CardId(Ironclad, 231) || card.id == CardId(Ironclad, 317) ||
-                                card.id == CardId(Ronin, 309)));
+                                card.id == CardId(Ronin, 309) || card.id == CardId(Silent, 235) ||
+                                card.id == CardId(Colorless, 60)));
     const bool ethereal = card.id == CardId(Ronin, 118) || card.id == CardId(Ronin, 601);
     const bool midnight = card.id == CardId(Ironclad, 404);
     const auto reduction = card.id == CardId(Ironclad, 211) ? CostReduction::AttacksThisRound :
@@ -497,13 +567,14 @@ void CheckForms(const CardInfo& card) {
                form.innate == innate && form.ethereal == ethereal && (!midnight || *cost == 12) &&
                form.playFromExhaustAtEnd == (card.id == CardId(Ironclad, 207)) &&
                form.playCondition == (finale ? PlayCondition::OwnDrawEmpty : PlayCondition::None) &&
-               (form.unplayable || !form.effects.empty()), "牌型、关键词、费用或效果不符");
+               (form.unplayable || card.id == kCoin || !form.effects.empty()), "牌型、关键词、费用或效果不符");
     const bool enemy = form.playTargets.domain == TargetDomain::LivingEnemies;
     const bool ally = form.playTargets.domain == TargetDomain::OtherLivingPlayers;
     const bool targetsAlly = card.id == CardId(Ironclad, 402) || card.id == CardId(Ironclad, 403) ||
                              card.id == CardId(Silent, 402) || card.id == CardId(Silent, 403);
     const bool teamAttack = card.id == CardId(Ironclad, 401) || midnight || card.id == CardId(Silent, 404);
-    const bool teamSelf = card.id == CardId(Silent, 401) || card.id == CardId(Ironclad, 405);
+    const bool teamSelf = card.id == CardId(Silent, 401) || card.id == CardId(Ironclad, 405) ||
+                          card.id == CardId(Silent, 405);
     game.Check((targetsAlly || teamAttack || teamSelf) == card.multiplayerOnly && ally == targetsAlly &&
                (!teamAttack || enemy) && (!teamSelf || !enemy) &&
                (enemy || ally || form.playTargets.domain == TargetDomain::None) &&
@@ -533,15 +604,17 @@ void CheckForms(const CardInfo& card) {
     Fight active(card, up, {kAttack, card.id == CardId(Colorless, 23) ? CardId(Ironclad, 2) : kSkill}, stock);
     if (form.unplayable) {
       const int bonus = card.id == CardId(Ronin, 222) ? (up ? 2 : 1) : 0;
-      const int damage = card.id == CardId(CardPool::Special, 4) ? 5 :
-                         card.id == CardId(CardPool::Special, 5) ? 2 : 0;
-      game.Check(form.energyOnDraw == bonus && form.endTurnDamage == damage &&
+      const bool melt = card.id == CardId(CardPool::Special, 4);
+      const int damage = melt || card.id == CardId(CardPool::Special, 5) ? 2 : 0;
+      game.Check(form.energyOnDraw == bonus && form.endTurnDamage == damage && form.endTurnVulnerable == (melt ? 1 : 0) &&
                  game.Actor().energy == registry.hero.baseEnergy + bonus, "禁打牌的抽取回能或回合末伤害错误");
       active.Actor().block = 1;
       for (auto* fight : {&game, &active}) {
         checkForbidden(*fight);
         const int loss = std::max(0, damage - fight->Actor().block);
         fight->ExpectRetain(false);
+        fight->ExpectStatus(kActor, kVulnerableStatus, melt ? 1 : 0);
+        fight->ExpectStatus(kAlly, kVulnerableStatus, 0);
         fight->Check(fight->Actor().hp == registry.hero.baseMaxHp - loss &&
                      fight->state.players[1].hp == registry.hero.baseMaxHp, "状态牌伤害未按本人格挡结算");
       }
@@ -552,8 +625,9 @@ void CheckForms(const CardInfo& card) {
       checkForbidden(blocked);
     }
     const std::vector<EntityId> invalid{enemy ? kAlly : kEnemy};
+    const auto initialEnergy = game.Actor().energy;
     game.Check(game.turns->TryPlay(kA, kCard, invalid) == PlayCardResult::InvalidTarget &&
-               game.Actor().energy == registry.hero.baseEnergy && ContainsCard(game.Actor().piles.hand),
+               game.Actor().energy == initialEnergy && ContainsCard(game.Actor().piles.hand),
                "非法目标未被无损拒绝");
     if (ally) game.Check(game.turns->TryPlay(kA, kCard, {kActor}) == PlayCardResult::InvalidTarget,
                          "仅队友牌不允许选择本人");
@@ -572,12 +646,17 @@ void CheckForms(const CardInfo& card) {
       int gain = 0;
       if (card.id == CardId(Ironclad, 216) || card.id == CardId(Colorless, 43)) gain = up ? 3 : 2;
       if (card.id == CardId(Ironclad, 223)) gain = up ? 4 : 3;
-      if (card.id == CardId(Ironclad, 313) || card.id == CardId(CardPool::Special, 3)) gain = 2;
+      if (card.id == CardId(Ironclad, 313)) gain = 2;
       if (card.id == CardId(Silent, 305) || card.id == CardId(Silent, 227)) gain = up ? 2 : 1;
       if (card.id == CardId(Ronin, 118) || (card.id == CardId(Ronin, 113) && !empty)) gain = 1;
       if (card.id == CardId(Ronin, 312)) gain = up ? 6 : 5;
       if (card.id == CardId(Colorless, 46) && empty) gain = up ? 3 : 2;
-      fight->Play(targets, paid, form.exhaustOnPlay, gain);
+      Fight::Pile overflow;
+      if (!empty && card.id == CardId(Ironclad, 208)) {
+        const auto& draw = fight->Actor().piles.draw;
+        overflow.push_back(draw[draw.size() - 9]);  // 两张原有手牌，实抽八张，第九张溢出。
+      }
+      fight->Play(targets, paid, form.exhaustOnPlay, gain, overflow);
       if (card.id == CardId(Colorless, 63)) {
         int modified = 0;
         for (const auto& instance : fight->state.cardInstances) {
@@ -599,6 +678,12 @@ void CheckForms(const CardInfo& card) {
     }
     if (finale) game.ExpectDamage(up ? 75 : 60);
     if (midnight) game.ExpectDamage(up ? 72 : 60);
+    if (card.id == kThrash) {
+      game.ExpectDamage(up ? 12 : 8);
+      active.ExpectDamage(up ? 24 : 18);
+      active.Check(active.Instance(kCard).attackGrowth == 7 && game.Instance(kCard).attackGrowth == 0,
+                   "痛殴只应在两段伤害完成后吸收被消耗攻击的基础伤害");
+    }
     if (card.id == CardId(Silent, 227)) game.Check(*cost == 3, "战术大师手动打出应先支付3费");
     if (card.id == CardId(Ironclad, 207)) {
       game.Check(!form.exhaustOnPlay && game.Actor().piles.discard == Fight::Pile{kCard},
@@ -689,14 +774,11 @@ void CheckCatalog() {
                          (card.pool == Ronin && card.name == "佯攻");
     Require((card.rarity == Rarity::Special) == special, "特殊牌归属错误");
     CheckForms(card);
-    if (card.pool == CardPool::Event || card.id == CardId(CardPool::Special, 3) ||
-        card.id == CardId(CardPool::Special, 4) || card.id == CardId(CardPool::Special, 5) ||
-        card.id == CardId(CardPool::Special, 8) || card.id == kTemptation) {
-      Require(card.CanPlayForm(false) && !card.CanPlayForm(true) && !card.upgradedCost,
-              "三阶事件卡、金币、状态牌和诱惑不能再叠加普通升级");
-    } else {
-      Require(card.CanPlayForm(false) == card.CanPlayForm(true), "常规实装牌应同时发布基础和升级形态");
-    }
+    const bool baseOnly = card.pool == CardPool::Event ||
+                          (card.pool == CardPool::Special && number >= 3);
+    Require(card.CanPlayForm(false) && card.CanPlayForm(true) == !baseOnly &&
+            card.upgradedCost.has_value() == !baseOnly,
+            "所有定义均需发布基础形态；仅事件牌和六张特殊牌不可升级");
     const auto* published = BattleContent().findCard(card.id);
     Require(bool(published) == card.CanPlayForm(false) &&
             bool(published && published->upgraded) == card.CanPlayForm(true), "正式战斗注册表遗漏或多发布形态");
@@ -713,9 +795,9 @@ void CheckCatalog() {
   Require(total.size() == 6 && total[Ironclad] == 90 && total[Silent] == 91 && total[Ronin] == 64 &&
           total[Colorless] == 58 && total[CardPool::Special] == 8 && total[CardPool::Event] == 6,
           "设计卡池数量错误");
-  // 285 种双形态；金币、状态牌、残留诅咒及六张事件牌各只有一种形态。
-  constexpr int expectedDefinitions = 285 + 5 + 6;
-  constexpr int expectedForms = 285 * 2 + 5 + 6;
+  // 305 种双形态；六张特殊牌和六张事件牌各只有一种形态。
+  constexpr int expectedDefinitions = 317;
+  constexpr int expectedForms = 622;
   const auto checkChoice = [&](CardPool pool, std::uint16_t number, std::string_view name,
                                CardKind kind, int cost) {
     const auto& card = Card(pool, name);
@@ -743,9 +825,7 @@ void CheckCatalog() {
   checkChoice(Colorless, 23, "预谋", CardKind::Skill, 0);
   checkChoice(Colorless, 48, "探寻打击", CardKind::Attack, 1);
   checkChoice(Silent, 220, "手上技法", CardKind::Skill, 1);
-  Require(CardCatalog().size() == 311 + 6 && playable[Ironclad] == 89 && playable[Silent] == 84 &&
-          playable[Ronin] == 59 && playable[Colorless] == 51 &&
-          playable[CardPool::Special] == 7 && playable[CardPool::Event] == 6 &&
+  Require(CardCatalog().size() == expectedDefinitions && playable == total &&
           definitions == expectedDefinitions && forms == expectedForms &&
           definitions == registered && forms == registeredForms,
           "发布范围变化或正式注册表与目录不一致");
@@ -769,16 +849,18 @@ void CheckCatalog() {
   Require(rhythm.CanPlayForm(true) && rhythm.playable->base.unplayable && rhythm.playable->upgraded->unplayable &&
           volley.CanPlayForm(true) && volley.playable->base.xCost && volley.playable->upgraded->xCost,
           "节律和连射应发布两种形态，但不能当作固定费用牌");
-  for (auto id : {CardId(Colorless, 2), CardId(CardPool::Special, 7)}) {
-    Require(FindCardInfo(id) && !registry.findCard(id) && !NextCardUpgrade({id, false}),
-            "未发布形态不可进入正式注册表或升级");
-  }
+  const auto bellCurse = CardId(CardPool::Special, 7);
+  const auto* curse = registry.findCard(bellCurse);
+  const auto unknown = CardId(Colorless, 69);
+  Require(curse && curse->base.unplayable && curse->base.deckBound && !curse->upgraded &&
+          !NextCardUpgrade({bellCurse, false}) && !registry.findCard(unknown) &&
+          !NextCardUpgrade({unknown, false}), "不可升级的诅咒或未知编号不得升级");
   CheckDeck(Ironclad, {{"打击", 5}, {"防御", 4}, {"痛击", 1}}, {});
   CheckDeck(Silent, {{"打击", 5}, {"防御", 5}, {"中和", 1}, {"生存者", 1}}, {});
   CheckDeck(Ronin, {{"打击", 4}, {"防御", 4}, {"凝神", 1}, {"预备", 1}}, {});
-  Require(Card(Ronin, "凝神").id == CardId(Ronin, 3) && !Card(Colorless, "发现").playable &&
+  Require(Card(Ronin, "凝神").id == CardId(Ronin, 3) && Card(Colorless, "发现").CanPlayForm(true) &&
           Card(Colorless, "黑暗镣铐").CanPlayForm(true) && !NextCardUpgrade({kTemptation, false}) &&
-          !NextCardUpgrade({CardId(CardPool::Special, 3), false}), "初始牌编号或未发布形态错误");
+          !NextCardUpgrade({CardId(CardPool::Special, 3), false}), "初始牌编号或升级形态错误");
 }
 
 void CheckPlunder(bool up) {
@@ -794,10 +876,20 @@ void CheckPlunder(bool up) {
   refill.Check(refill.Actor().piles.hand.size() == 2 && refill.Actor().piles.draw.empty(),
                "连续抽取应能跨越洗牌");
 
-  Fight full(card, up);
-  full.Play({kEnemy}, 1);
-  full.Check(full.Actor().piles.hand.size() == 10 && full.Actor().piles.draw.size() == 2,
-             "攻击牌连抽不能越过容量");
+  Fight full(card, up, {kAttack, kSkill});
+  const auto& draw = full.Actor().piles.draw;
+  const auto overflow = draw[draw.size() - 9];
+  full.state.events.Enable(registry);
+  full.Play({kEnemy}, 1, false, 0, {overflow});
+  const auto events = full.state.events.BuildBatch(full.state.stamp);
+  const auto moved = std::count_if(events.begin(), events.end(), [&](const auto& event) {
+    const auto* move = std::get_if<CardMovedEvent>(&event.data);
+    return move && move->player == kA && move->card.id == overflow &&
+           move->from == CardZone::Draw && move->to == CardZone::Discard;
+  });
+  full.Check(full.Actor().piles.hand.size() == 10 && draw.size() == 3 && moved == 1 &&
+             full.Actor().roundHistory.extraDrawn == 8 && full.Actor().lastDrawn.empty(),
+             "攻击牌连抽在首次溢出后停止，不把入弃牌堆的攻击牌算作实抽");
 
   Fight empty(card, up, {kAttack}, {});
   empty.Play({kEnemy}, 1);
@@ -872,9 +964,12 @@ void CheckIroncladChoices(bool up) {
   for (int count : {0, 2, 9}) {
     Fight game(pact, up, std::vector<CardDefinitionId>(count, kSkill));
     const auto hand = game.ExpectedHand();
-    // 满手打出后腾出一格，再消耗一张才有两格；空手则直接抽牌。
-    const std::size_t draws = count == 9 ? 2 : (up ? 3 : 2);
-    auto remaining = game.ExpectedHand(draws);
+    // 满手打出再消耗一张后只有两格；升级版第三张直接进入弃牌堆。
+    const std::size_t requested = up ? 3 : 2;
+    const auto drawn = count == 9 ? 2u : requested;
+    const auto& draw = game.Actor().piles.draw;
+    Fight::Pile discarded(draw.rbegin() + drawn, draw.rbegin() + requested);
+    auto remaining = game.ExpectedHand(drawn);
     auto result = game.turns->TryPlay(kA, kCard, {});
     Fight::Pile exhausted;
     if (!hand.empty()) {
@@ -883,10 +978,43 @@ void CheckIroncladChoices(bool up) {
       result = game.Choose(result, 1, hand, exhausted);
       remaining.erase(remaining.begin());
     }
-    game.CheckResolved(result, 1, {kCard}, exhausted);
-    game.Check(game.Actor().piles.hand == remaining && game.Actor().piles.draw.size() == 12 - draws,
-               "消耗后抽牌错误");
+    discarded.push_back(kCard);
+    game.CheckResolved(result, 1, discarded, exhausted);
+    game.Check(game.Actor().piles.hand == remaining && game.Actor().piles.draw.size() == 12 - requested &&
+               game.Actor().roundHistory.extraDrawn == drawn && game.Actor().roundHistory.cardsDiscarded == 0,
+               "消耗后应实抽至上限，其余直接入弃牌堆");
   }
+}
+
+void CheckCoin() {
+  const auto& coin = Card(CardPool::Special, "金币");
+  Require(coin.id == kCoin && coin.baseCost == 2, "金币必须是固定 2 费");
+  Fight drawn(coin, false, {}, {});
+  drawn.Check(drawn.Actor().energy == registry.hero.baseEnergy + 1, "正常实抽金币应回 1 能");
+  drawn.Actor().energy = 1;
+  drawn.Check(drawn.turns->TryPlay(kA, kCard, {}) == PlayCardResult::InsufficientEnergy &&
+              drawn.Actor().energy == 1 && drawn.Actor().piles.hand == Fight::Pile{kCard},
+              "只有 1 能不能打出金币");
+  drawn.Actor().energy = 2;
+  drawn.Play({}, 2, true);  // 实付两能并消耗原实例，不返能也不抽牌。
+  drawn.Check(drawn.Actor().piles.hand.empty() && !drawn.Actor().roundHistory.extraDrawn,
+              "打出金币不应抽牌");
+
+  // 满手打出战略大师后只空出一格：第一枚金币进手，第二枚溢出进弃牌堆。
+  Fight full(Card(Colorless, "战略大师"), false, std::vector<CardDefinitionId>(9, kSkill), {kAttack, kCoin, kCoin});
+  full.state.events.Enable(registry);
+  const auto draw = full.Actor().piles.draw;
+  const auto hand = full.ExpectedHand(1);
+  full.Play({}, 0, true, 1, {draw[1], draw[0]});
+  std::vector<CardInstanceId> actuallyDrawn;
+  for (const auto& event : full.state.events.BuildBatch(full.state.stamp)) {
+    if (const auto* entry = std::get_if<CardDrawnEvent>(&event.data); entry && entry->player == kA) {
+      actuallyDrawn.push_back(entry->card.id);
+    }
+  }
+  full.Check(full.Actor().piles.hand == hand && full.Actor().piles.draw.empty() &&
+             full.Actor().roundHistory.extraDrawn == 1 && actuallyDrawn == Fight::Pile{draw.back()},
+             "仅进手的金币计作实抽并回能，溢出的金币不触发");
 }
 
 void CheckResources(bool up) {
@@ -941,8 +1069,12 @@ void CheckResources(bool up) {
   actual.Play({}, 2, false, up ? 4 : 1);
   actual.Check(actual.Actor().roundHistory.extraDrawn == (up ? 3 : 2), "灵光一现实抽张数错误");
   Fight full(spark, up, std::vector<CardDefinitionId>(9, kSkill), {CardId(Ironclad, 202), CardId(Ronin, 4)});
-  full.Play({}, 2, false, 1);
-  full.Check(full.Actor().piles.draw.size() == 1, "满手不能计入未抽到的费用");
+  const auto overflow = full.Actor().piles.draw.front();
+  const auto result = full.turns->TryPlay(kA, kCard, {});
+  full.CheckResolved(result, 2, {overflow, kCard}, {}, 1);
+  full.Check(full.Actor().piles.draw.empty() && full.Actor().piles.hand.size() == CardPiles::kMaxHandSize &&
+             full.Actor().roundHistory.extraDrawn == 1 && full.Actor().roundHistory.cardsDiscarded == 0,
+             "满手溢出直接入弃牌堆，不计入实抽费用或弃牌次数");
   Fight(spark, up, {CardId(Ironclad, 202)}, {}).Play({}, 2);
 }
 
@@ -1061,18 +1193,22 @@ void CheckSilentChoices(bool up) {
     const auto& card = Card(Silent, name);
     std::vector<EntityId> targets;
     if (damage) targets.push_back(kEnemy);
-    // 常规抽牌、满手打出只抽一张、仅一张可抽、抽空但有手牌、完全空牌。
+    // 常规抽牌、满手打出时溢出入弃、仅一张可抽、抽空但有手牌、完全空牌。
     for (const auto [held, stock] : {std::pair{2, 6}, {9, 6}, {0, 1}, {1, 0}, {0, 0}}) {
       Fight game(card, up, std::vector<CardDefinitionId>(held, kSkill),
                  std::vector<CardDefinitionId>(stock, kAttack));
-      const auto drawn = std::min({draws, game.Actor().piles.draw.size(), CardPiles::kMaxHandSize - held});
+      const auto& draw = game.Actor().piles.draw;
+      const auto spent = std::min(draws, draw.size());
+      const auto drawn = std::min(spent, CardPiles::kMaxHandSize - held);
+      const auto drawLeft = draw.size() - spent;
+      Fight::Pile discard(draw.rbegin() + drawn, draw.rbegin() + spent);
       auto hand = game.ExpectedHand(drawn);
+      const auto handDiscards = std::min(discards, hand.size());
       auto result = game.turns->TryPlay(kA, kCard, targets);
       game.ExpectDamage(damage);
-      Fight::Pile discard;
-      for (std::size_t i = 0; i < discards && !hand.empty(); ++i) {
-        game.Check(game.Actor().piles.discard == discard && game.Actor().piles.draw.size() == stock - drawn,
-                   "弃置前应已完成全部抽牌，上一张弃牌应已入堆");
+      for (std::size_t i = 0; i < handDiscards; ++i) {
+        game.Check(game.Actor().piles.discard == discard && game.Actor().piles.draw.size() == drawLeft,
+                   "选择弃置前应已完成实抽和溢出移牌，上一张弃牌应已入堆");
         const auto chosen = hand.back();  // 可以选刚抽入的牌。
         result = game.Choose(result, cost, hand, {chosen});
         hand.pop_back();
@@ -1081,8 +1217,10 @@ void CheckSilentChoices(bool up) {
       discard.push_back(kCard);
       game.CheckResolved(result, cost, discard, {});
       game.ExpectDamage(damage);
-      game.Check(game.Actor().piles.hand == hand && game.Actor().piles.draw.size() == stock - drawn,
-                 "抽牌或逐张弃置错误");
+      game.Check(game.Actor().piles.hand == hand && game.Actor().piles.draw.size() == drawLeft &&
+                 game.Actor().roundHistory.extraDrawn == drawn &&
+                 game.Actor().roundHistory.cardsDiscarded == handDiscards,
+                 "上限溢出不计实抽或从手牌弃置");
     }
   };
   drawDiscard("投掷匕首", 1, up ? 12 : 9, 1, 1);
@@ -1202,14 +1340,14 @@ void CheckPurify(bool up) {
 void CheckTemptation() {
   const auto& card = Card(CardPool::Special, "诱惑");
   Require(card.id == kTemptation && card.kind == CardKind::Status && card.baseCost == 0 && card.playable &&
-          card.playable->base.cardClass == CardClass::Other && !card.playable->base.retain &&
+          card.playable->base.cardClass == CardClass::Other && card.playable->base.retain &&
           !card.playable->base.ethereal && card.playable->base.exhaustOnPlay && card.playable->base.battleOnly &&
           card.playable->base.afterDrawGeneration && !card.playable->base.unplayable,
-          "诱惑应为零费、消耗、可打出且仅限战斗的非保留状态牌");
+          "诱惑应为零费、消耗、可打出且仅限战斗的保留状态牌");
   Fight unused(card, false);
-  unused.ExpectRetain(false);
+  unused.ExpectRetain(true);
   unused.ExpectStatus(kActor, kPetrifyStatus, 0);
-  unused.Check(unused.Actor().piles.exhaust.empty(), "没打出的诱惑应弃置而非消耗");
+  unused.Check(unused.Actor().piles.exhaust.empty(), "没打出的诱惑应留手而非消耗");
   Fight game(card, false);
   const auto hand = game.ExpectedHand(3);
   game.Play({}, 0, true);
@@ -2010,7 +2148,7 @@ int main() {
     CheckMissingUpgrade();
     CheckMerchantCards();
     CheckTemptation();
-    Fight(Card(CardPool::Special, "金币"), false).Play({}, 0, true, 2);
+    CheckCoin();
     for (bool up : {false, true}) {
       CheckTopChoices(up);
       CheckResources(up);

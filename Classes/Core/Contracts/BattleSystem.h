@@ -20,6 +20,7 @@ struct KillReward {
   int maxHp = 0;
   int nextEnergy = 0;
   int nextDraw = 0;
+  int extraCardGroups = 0;
 };
 
 /***************************************************************************

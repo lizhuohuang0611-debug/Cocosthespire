@@ -70,7 +70,8 @@ Forms Build(bool up) {
   const int weaken = up ? 5 : 4;
   add(CardPool::Ronin, 213, Enemy(1, {Gain(battle::kVulnerableStatus, 1), Give(battle::kWeakStatus, 1),
                                      Bind(Timing::EnemyAttacked, Response::WeakenOnAttack, weaken)}),
-      "你获得1层易伤。给予目标1层虚弱。本回合该敌人每受到一次攻击，失去" + to_string(weaken) + "点力量。");
+      "你获得1层易伤。给予目标1层虚弱。本回合该敌人每受到一段攻击，失去" +
+      to_string(weaken) + "点临时力量，直到其行动结束。");
   auto randomAim = Self(1, {Gain(battle::kRandomAimStatus, 1), On(Timing::TurnStart, Response::Energy)});
   randomAim.innate = up;
   add(CardPool::Ronin, 309, std::move(randomAim),

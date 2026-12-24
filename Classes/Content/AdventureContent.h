@@ -73,18 +73,26 @@ class AdventureContent {
   bool CancelEvent(EventRun& events, battle::BattleId id,
                    battle::BattleUpdate* update = nullptr);
 
-  // 每人每战只生成一次。严格模式候选不足返回空指针且不消耗随机数。
-  // 已领取或跳过的记录仍可查看，返回值有效至下一场成功开战。
+  // 第 0 组为原战后选牌，其余为斩杀追加组。每席每组最多生成一次。
+  // 严格模式候选不足返回空指针且不消耗随机数；已解决记录保留至下一场成功开战。
+  std::optional<std::size_t> PendingCardRewardGroup(battle::PlayerId player) const;
   const AdventureCardOffer* OpenCards(battle::BattleId id, battle::PlayerId player,
       battle::DecisionRandom& random, RewardOptions options = {});
+  const AdventureCardOffer* OpenCards(battle::BattleId id, battle::PlayerId player,
+      std::size_t group, battle::DecisionRandom& random, RewardOptions options = {});
   // 严格模式检测到缺额后，该席位仍可显式传 nullopt 跳过，不自动消耗选择权。
   bool ChooseCard(battle::BattleId id, battle::PlayerId player, std::optional<std::size_t> index);
+  bool ChooseCard(battle::BattleId id, battle::PlayerId player, std::size_t group,
+                  std::optional<std::size_t> index);
 
  private:
-  struct SeatReward {
-    CardPool pool;
+  struct RewardGroup {
     std::optional<AdventureCardOffer> offer;
     bool shortfall = false;
+  };
+  struct SeatReward {
+    CardPool pool;
+    std::vector<RewardGroup> groups;
   };
   struct EventBinding {
     battle::BattleId battle;

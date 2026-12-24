@@ -104,9 +104,15 @@ class AdventureRun {
    ***************************************************************************/
   bool Cancel(battle::BattleId id, battle::BattleUpdate* update = nullptr);
   std::optional<BattleSettlement> Finish();
+  // 第 0 组保持旧战后选牌入口，其余组需携带明确组号才能核销。
+  std::optional<std::size_t> PendingCardRewardGroup(battle::PlayerId player) const;
   std::optional<AdventureCardOffer> OpenCards(battle::BattleId id, battle::PlayerId player,
       battle::DecisionRandom& random, RewardOptions options = {});
+  std::optional<AdventureCardOffer> OpenCards(battle::BattleId id, battle::PlayerId player,
+      std::size_t group, battle::DecisionRandom& random, RewardOptions options = {});
   bool ChooseCard(battle::BattleId id, battle::PlayerId player, std::optional<std::size_t> selected);
+  bool ChooseCard(battle::BattleId id, battle::PlayerId player, std::size_t group,
+                  std::optional<std::size_t> selected);
 
  private:
   // GameState 不提供通用局外编辑接口。每次从本局确认过的永久记录构造，
@@ -125,6 +131,7 @@ class AdventureRun {
   bool CurrentShop(battle::PlayerId player, int stage, MapNodeId node) const;
   bool PrepareShop(AdventureResources& resources, int stage, MapNodeId node) const;
   bool IssueBossOffer(const EventPlayer& player, SeatAssets& assets, StageBoss boss) const;
+  bool ApplyCallingBell(EventPlayer& player, SeatAssets& assets) const;
   bool RequiresBossChoice() const;
   void PayCombatLoot(EventPlayer& player, RoomType type);
   void ConsumeBenefits(EventPlayer& player, bool dragon, bool victory);

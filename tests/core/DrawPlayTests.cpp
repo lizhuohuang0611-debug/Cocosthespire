@@ -128,14 +128,14 @@ bool runDrawPlayTests() {
     const auto result = PlayCardSystem::TryPlay(executor, kA, kPlayed, card, {});
     const auto& a = state.players[0];
     passed = check(result == PlayCardResult::Resolved && a.energy == 2 &&
-                       a.piles.hand.size() == 10 && a.piles.draw.size() == 3 &&
-                       a.piles.resolving.empty() &&
-                       a.piles.discard == std::vector<CardInstanceId>{kPlayed} &&
+                       a.piles.hand.size() == 10 && a.piles.draw.size() == 2 &&
+                       a.piles.resolving.empty() && a.piles.discard.size() == 2 &&
+                       a.piles.discard.back() == kPlayed && a.roundHistory.extraDrawn == 2 &&
                        state.cardInstances.size() == 15 &&
                        state.players[1].piles.hand == partner.piles.hand &&
                        state.players[1].energy == partner.energy &&
                        state.players[1].shuffleRandom == partner.shuffleRandom,
-                   "Play draw: exact documented nine-card scenario") && passed;
+                   "Play draw: overflow reaches discard before the played card") && passed;
   }
   {
     auto state = MakeBattle();
@@ -147,7 +147,8 @@ bool runDrawPlayTests() {
     const auto& a = state.players[0];
     passed = check(result == PlayCardResult::Resolved && a.energy == 2 &&
                        state.enemies[0].hp == 34 && a.piles.hand.size() == 10 &&
-                       a.piles.draw.size() == 3 && a.piles.discard.empty() &&
+                       a.piles.draw.size() == 2 && a.piles.discard.size() == 1 &&
+                       a.roundHistory.extraDrawn == 2 &&
                        a.piles.exhaust == std::vector<CardInstanceId>{kPlayed},
                    "Play draw: attack and draw target binding, then exhaust") &&
              passed;
@@ -155,7 +156,9 @@ bool runDrawPlayTests() {
   {
     auto state = MakeBattle();
     state.enemies[0].hp = 1;
-    const auto card = MakeDrawCard(true);
+    state.players[0].hp = 40;
+    auto card = MakeDrawCard(true);
+    card.base.effects.push_back(PrimitiveEffectSpec{TargetBinding::Actor, battle::HealSpec{5}});
     const auto before = state.players[0];
     ActionExecutor executor(state);
     const auto result = PlayCardSystem::TryPlay(executor, kA, kPlayed, card,
@@ -163,12 +166,12 @@ bool runDrawPlayTests() {
     const auto& a = state.players[0];
     passed = check(result == PlayCardResult::VictoryLocked &&
                        state.phase == BattlePhase::VictorySettlement &&
-                       a.piles.hand.size() == 8 &&
+                       a.hp == before.hp && a.piles.hand.size() == 8 &&
                        a.piles.draw == before.piles.draw &&
                        a.piles.discard.size() == 5 &&
                        a.piles.discard.back() == kPlayed &&
                        a.shuffleRandom == before.shuffleRandom,
-                   "Play draw: lethal attack cancels later draw and RNG") &&
+                   "Play draw: victory lock cancels later draw, healing, and RNG") &&
              passed;
   }
   return passed;

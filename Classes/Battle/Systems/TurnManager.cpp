@@ -320,13 +320,14 @@ class DiscardHandAction final : public GameAction {
  ***************************************************************************/
 class EndHandEffects final : public GameAction {
  public:
-  EndHandEffects(PlayerId player, Config config) : player_(player), config_(std::move(config)) {}
+  EndHandEffects(PlayerId player, Config config, std::shared_ptr<std::vector<int>> vulnerable)
+      : player_(player), config_(std::move(config)), vulnerable_(std::move(vulnerable)) {}
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
     const auto* player = state.findPlayer(player_);
     if (!player) return Fault();
     if (!player->isAlive()) return StepCompleted{};
-    // 保留只改变清手时的归宿，不免除仍在手牌的状态牌伤害。
+    // 保留只改变清手时的归宿，不免除仍在手牌的状态牌惩罚。
     for (const auto id : player->piles.hand) {
       const auto* card = FindUnique(state.cardInstances, id, &CardInstance::id);
       if (!card || card->owner != player_) return Fault();
@@ -335,12 +336,29 @@ class EndHandEffects final : public GameAction {
       const auto& form = card->upgraded ? *def->upgraded : def->base;
       if (form.endTurnDamage) context.scheduleFollowUp(std::make_unique<DamageAction>(
           std::nullopt, player->entity, form.endTurnDamage, DamageKind::NonAttack));
+      if (form.endTurnVulnerable) vulnerable_->push_back(form.endTurnVulnerable);
     }
     return StepCompleted{};
   }
  private:
   PlayerId player_;
   Config config_;
+  std::shared_ptr<std::vector<int>> vulnerable_;
+};
+
+class ApplyEndHandVulnerable final : public GameAction {
+ public:
+  ApplyEndHandVulnerable(EntityId player, std::shared_ptr<const std::vector<int>> amounts)
+      : player_(player), amounts_(std::move(amounts)) {}
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    // 各牌独立施加，人工制品每次只抵消一张；不能让本轮衰减立即消掉新层数。
+    for (const int amount : *amounts_) context.scheduleFollowUp(std::make_unique<ApplyStatusAction>(
+        std::nullopt, player_, kVulnerableStatus, amount));
+    return StepCompleted{};
+  }
+ private:
+  EntityId player_;
+  std::shared_ptr<const std::vector<int>> amounts_;
 };
 
 class EndPlayerTurnAction final : public GameAction {
@@ -381,12 +399,15 @@ class EndPlayerTurnAction final : public GameAction {
     QueuePlating(context, player->entity);
     context.scheduleFollowUp(PotionEffectsRuntime::AtTurnEnd(player_));
     BossMechanics::BeforeHandDamage(context, player_);
-    context.scheduleFollowUp(std::make_unique<EndHandEffects>(player_, config_));
+    auto vulnerable = std::make_shared<std::vector<int>>();
+    context.scheduleFollowUp(std::make_unique<EndHandEffects>(player_, config_, vulnerable));
     EventRelicRuntime::QueueEndTurn(context, player_);
+    context.scheduleFollowUp(RoninCardRuntime::BeforeTurnCleanup(player_));
     context.scheduleFollowUp(
         std::make_unique<DiscardHandAction>(player_, config_));
     context.scheduleFollowUp(
         std::make_unique<DecayTimedStatusesAction>(player->entity));
+    context.scheduleFollowUp(std::make_unique<ApplyEndHandVulnerable>(player->entity, std::move(vulnerable)));
     return StepCompleted{};
   }
 
@@ -484,6 +505,7 @@ class FinishStartPlayerTurnAction final : public GameAction {
     QueueCardTriggers(context, player->entity, CardTiming::TurnStart);
     context.scheduleFollowUp(std::make_unique<NormalDrawAction>(player_));
     context.scheduleFollowUp(EnemyCards::AfterNormalDraw(player_));
+    context.scheduleFollowUp(RoninCardRuntime::AfterNormalDraw(player_, config_->registry));
     context.scheduleFollowUp(PotionEffectsRuntime::AfterNormalDraw(player_));
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::AfterNormalDraw, player->entity));
@@ -522,7 +544,8 @@ class DecayIntangibleAction final : public GameAction {
     if (!StatusSystem::Stacks(state, target_, kIntangibleStatus)) {
       return Fault();
     }
-    if (StatusSystem::Decay(state, target_, kIntangibleStatus) == StatusResult::Fault) {
+    if (StatusSystem::Decay(state, target_, kIntangibleStatus) == StatusResult::Fault ||
+        StatusSystem::Decay(state, target_, kCardIntangibleStatus) == StatusResult::Fault) {
       return Fault();
     }
     return StepCompleted{};
@@ -738,6 +761,20 @@ class BeginBattleHooksAction final : public GameAction {
 
 
 
+// Keep the actual move in scope through its queued segments and their responses.
+class FinishEnemyMove final : public ActionFinalizer {
+ public:
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    context.state().actingEnemy.reset();
+    return StepCompleted{};
+  }
+
+  CancelResult cancel(BattleState& state) override {
+    state.actingEnemy.reset();
+    return CancelResult::Unwind;
+  }
+};
+
 /***************************************************************************
   类型名称：EnemyAction
   功    能：执行一个敌人的固定攻击原型。
@@ -787,12 +824,17 @@ class PerformEnemyAttackAction final : public GameAction {
       context.scheduleFollowUp(std::make_unique<DecayTimedStatusesAction>(enemy_));
       return StepCompleted{};
     }
+    if (state.actingEnemy || state.enemyActionSequence == std::numeric_limits<std::uint64_t>::max())
+      return Fault();
+    state.actingEnemy = enemy_;
+    ++state.enemyActionSequence;
     if (plan->policy) {
       context.scheduleFollowUp(std::make_unique<ExecuteEnemyPlanAction>(enemy_, config_));
     } else {
       context.scheduleFollowUp(std::make_unique<StatusDamageAction>(
         enemy_, target->entity, plan->attack));
     }
+    context.scheduleFollowUp(std::make_unique<FinishEnemyMove>());
     context.scheduleFollowUp(
         std::make_unique<DecayTimedStatusesAction>(enemy_));
     return StepCompleted{};
@@ -818,8 +860,8 @@ class EnemyAction final : public GameAction {
     返 回 值：无。
     说    明：不保存目标玩家指针。
    ***************************************************************************/
-  EnemyAction(EntityId enemy, Config config)
-      : enemy_(enemy), config_(std::move(config)) {}
+  EnemyAction(EntityId enemy, Config config, int greedBlock)
+      : enemy_(enemy), config_(std::move(config)), greedBlock_(greedBlock) {}
 
   /***************************************************************************
     函数名称：advance
@@ -846,6 +888,7 @@ class EnemyAction final : public GameAction {
     if (!barricade) return Fault();
     if (enemy->monster == MonsterMechanic::ShieldBash) enemy->monsterShieldBeforeClear = enemy->block;
     if (*barricade == 0) enemy->block = 0;
+    BossMechanics::QueueDragonGreedBlock(context, *enemy, greedBlock_);
     context.scheduleFollowUp(std::make_unique<PoisonTickAction>(enemy_));
     // 已召唤的矿石可正常吃毒，但没有主动招式或意图。
     if (BossMechanics::IsOre(enemy->mechanic)) {
@@ -859,6 +902,7 @@ class EnemyAction final : public GameAction {
  private:
   EntityId enemy_;
   Config config_;
+  int greedBlock_;
 };
 
 
@@ -876,8 +920,8 @@ class EnemySequenceAction final : public GameAction {
     返 回 值：无。
     说    明：不保存 vector 元素指针。
    ***************************************************************************/
-  EnemySequenceAction(Config config, std::size_t index)
-      : config_(std::move(config)), index_(index) {}
+  EnemySequenceAction(Config config, std::size_t index, int greedBlock)
+      : config_(std::move(config)), index_(index), greedBlock_(greedBlock) {}
 
   /***************************************************************************
     函数名称：advance
@@ -900,9 +944,9 @@ class EnemySequenceAction final : public GameAction {
           config_, false));
     } else {
       context.scheduleFollowUp(std::make_unique<EnemyAction>(
-          state.enemies[index_].entity, config_));
+          state.enemies[index_].entity, config_, greedBlock_));
       context.scheduleFollowUp(std::make_unique<EnemySequenceAction>(
-          config_, index_ + 1));
+          config_, index_ + 1, greedBlock_));
     }
     return StepCompleted{};
   }
@@ -910,6 +954,7 @@ class EnemySequenceAction final : public GameAction {
  private:
   Config config_;
   std::size_t index_;
+  int greedBlock_;
 };
 
 /***************************************************************************
@@ -926,7 +971,7 @@ class BeginEnemyPhaseAction final : public GameAction {
     返 回 值：无。
     说    明：等待前面的玩家清理完成。
    ***************************************************************************/
-  explicit BeginEnemyPhaseAction(Config config) : config_(std::move(config)) {}
+  BeginEnemyPhaseAction(Config config, int greedBlock) : config_(std::move(config)), greedBlock_(greedBlock) {}
 
   /***************************************************************************
     函数名称：advance
@@ -947,12 +992,13 @@ class BeginEnemyPhaseAction final : public GameAction {
     state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
     const auto begin = EnemyDefeat::BeginPhase(context);
     if (!std::holds_alternative<StepCompleted>(begin)) return begin;
-    context.scheduleFollowUp(std::make_unique<EnemySequenceAction>(config_, 0));
+    context.scheduleFollowUp(std::make_unique<EnemySequenceAction>(config_, 0, greedBlock_));
     return StepCompleted{};
   }
 
  private:
   Config config_;
+  int greedBlock_;
 };
 
 /***************************************************************************
@@ -984,15 +1030,16 @@ class BeginEndTurnAction final : public GameAction {
         BattleLifecycle::IsClosed(state) || !IsReady(state)) {
       return Fault();
     }
+    state.phase = BattlePhase::EndTurnSettlement;
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+    // 只在全员确认时读取实际余能和手牌；格挡待敌方行动清掉旧盾后才加。
+    const auto greedBlock = BossMechanics::SettleDragonGreed(state);
+    if (!greedBlock) return Fault();
     for (const auto& player : state.players) {
       context.scheduleFollowUp(std::make_unique<EndPlayerTurnAction>(
           player.player, config_));
     }
-    context.scheduleFollowUp(std::make_unique<BeginEnemyPhaseAction>(config_));
-    state.phase = BattlePhase::EndTurnSettlement;
-    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
-    // 在任何末伤、弃牌或席位退场前，仅在全员确认的边界读取一次实际余能。
-    if (!BossMechanics::SettleEnergy(state)) return Fault();
+    context.scheduleFollowUp(std::make_unique<BeginEnemyPhaseAction>(config_, *greedBlock));
     return StepCompleted{};
   }
 

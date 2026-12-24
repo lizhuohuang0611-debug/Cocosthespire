@@ -2,7 +2,7 @@
   文件名称：DrawCardsAction.h
   功    能：声明DrawCardsAction行为。
   调用关系：EffectResolver 或抽牌行为创建；ActionExecutor 调用 advance。
-  说    明：每次推进至多抽一张，或登记洗牌与剩余请求。
+  说    明：每次推进至多抽一张或分流一张溢出牌，或登记洗牌与剩余请求。
  ***************************************************************************/
 
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_ACTIONS_DRAWCARDSACTION_H_
@@ -18,7 +18,7 @@ namespace cts::battle {
 /***************************************************************************
   类型名称：DrawCardsAction
   功    能：封装可调度的牌堆操作。
-  说    明：每次推进至多抽一张，或登记洗牌与剩余请求。
+  说    明：每次推进至多抽一张或分流一张溢出牌，或登记洗牌与剩余请求。
  ***************************************************************************/
 class DrawCardsAction final : public GameAction {
  public:
@@ -30,7 +30,8 @@ class DrawCardsAction final : public GameAction {
     说    明：创建时不修改牌区或随机状态。
    ***************************************************************************/
   explicit DrawCardsAction(EntityId actor, std::uint32_t remaining,
-                           bool normal_draw = false, bool continuation = false);
+                           bool normal_draw = false, bool continuation = false,
+                           bool until_hand_full = false);
 
   /***************************************************************************
     函数名称：advance
@@ -46,6 +47,7 @@ class DrawCardsAction final : public GameAction {
   EntityId actor_;  // 施放者实体 ID，每次推进时重新查找玩家。
   bool normal_draw_;
   bool continuation_;
+  bool until_hand_full_;
   std::uint32_t remaining_;  // 当前尚未满足的抽牌请求。
 };
 

@@ -121,6 +121,12 @@ std::vector<battle::DeckEntry> StarterDeck(CardPool pool) {
   return deck;
 }
 
+std::vector<battle::CardGenerationEntry> CardRegistry::colorlessPool(
+    battle::ColorlessPool pool, battle::CharacterDefinitionId character, bool multiplayer,
+    battle::CardDefinitionId original) const {
+  return cards::ColorlessCandidates(pool, character, multiplayer, original);
+}
+
 const battle::CardDefinition* CardRegistry::findCard(battle::CardDefinitionId id) const {
   const auto* info = FindCardInfo(id);
   return info && info->playable ? &*info->playable : nullptr;

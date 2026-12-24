@@ -58,6 +58,14 @@ public:
     /// 出牌。失败时状态必须保持不变（不扣能量、不弃牌、不触发遗物）。
     virtual PlayResult PlayCard(int hand_index, int target_enemy_id) = 0;
 
+    // 只读卡面预览，不计算目标格挡，也不提交出牌。
+    virtual std::optional<int> PreviewAttackDamage(int card_instance_id, int enemy_id) const
+    {
+        (void)card_instance_id;
+        (void)enemy_id;
+        return std::nullopt;
+    }
+
     virtual PlayResult EndTurn() = 0;
 
     /// 回应核心发来的中途选择：选牌（手牌/牌堆实例）或选择目标实体。

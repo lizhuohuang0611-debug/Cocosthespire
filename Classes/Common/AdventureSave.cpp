@@ -1,22 +1,79 @@
 #include "Common/AdventureSave.h"
 
 #include <cstdint>
-#include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <random>
+#include <regex>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include "cocos2d.h"
+
+#if defined(_WIN32)
+#include <ShlObj.h>
+#endif
 
 #include "Common/GameSession.h"
 #include "Content/AdventureSave.h"
 
 namespace {
+
+std::filesystem::path SaveDirectory()
+{
+#if defined(_WIN32)
+    if (const auto size = GetEnvironmentVariableW(L"CTS_SAVE_DIR", nullptr, 0); size != 0)
+    {
+        std::wstring override_dir(size, L'\0');
+        const auto length = GetEnvironmentVariableW(L"CTS_SAVE_DIR", override_dir.data(), size);
+        if (length == 0 || length >= size)
+        {
+            return {};
+        }
+        override_dir.resize(length);
+        std::filesystem::path path(override_dir);
+        // An invalid override must not fall through to the player's live save.
+        return path.is_absolute() ? path : std::filesystem::path{};
+    }
+
+    // Keep official builds on the original save path, regardless of release version.
+    std::wstring executable(32768, L'\0');
+    const auto capacity = static_cast<DWORD>(executable.size());
+    const auto length = GetModuleFileNameW(nullptr, executable.data(), capacity);
+    if (length == 0 || length >= capacity)
+    {
+        return {};
+    }
+    executable.resize(length);
+    static const std::wregex official_name(LR"(CocosTheSpire(-v[0-9]+\.[0-9]+\.[0-9]+)?\.exe)",
+                                           std::regex_constants::icase);
+    if (std::regex_match(std::filesystem::path(executable).filename().native(), official_name))
+    {
+        wchar_t local_app_data[MAX_PATH]{};
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT,
+                                      local_app_data)))
+        {
+            return std::filesystem::path(local_app_data) / L"CocosTheSpire";
+        }
+        return {};
+    }
+#endif
+    // Developer copies keep the engine's executable-specific writable directory.
+    return std::filesystem::u8path(cocos2d::FileUtils::getInstance()->getWritablePath());
+}
+
+const std::filesystem::path& ActiveSavePath()
+{
+    static const auto path = [] {
+        const auto directory = SaveDirectory();
+        return directory.empty() ? std::filesystem::path{} : directory / "cts_save.dat";
+    }();
+    return path;
+}
 
 class BinWriter
 {
@@ -135,12 +192,13 @@ namespace cocosthespire {
 
 std::string SaveFilePath()
 {
-    return cocos2d::FileUtils::getInstance()->getWritablePath() + "cts_save.dat";
+    return ActiveSavePath().u8string();
 }
 
 bool HasSaveFile()
 {
-    return cocos2d::FileUtils::getInstance()->isFileExist(SaveFilePath());
+    std::error_code error;
+    return std::filesystem::is_regular_file(ActiveSavePath(), error);
 }
 
 bool DeleteSaveFile()
@@ -149,7 +207,9 @@ bool DeleteSaveFile()
     {
         return true;
     }
-    return std::remove(SaveFilePath().c_str()) == 0;
+    std::error_code error;
+    std::filesystem::remove(ActiveSavePath(), error);
+    return !error;
 }
 
 bool GameSession::SaveSnapshot(const std::string& path,
@@ -157,7 +217,7 @@ bool GameSession::SaveSnapshot(const std::string& path,
                                bool resume_room, std::uint64_t next_battle_id, int cards_played,
                                int damage_dealt, const std::string& random_state) const
 {
-    if (run_ == nullptr || random_ == nullptr)
+    if (path.empty() || run_ == nullptr || random_ == nullptr)
     {
         return false;
     }
@@ -180,10 +240,15 @@ bool GameSession::SaveSnapshot(const std::string& path,
     try
     {
         const auto destination = std::filesystem::u8path(path);
+        std::error_code error;
+        if (const auto directory = destination.parent_path(); !directory.empty())
+        {
+            std::filesystem::create_directories(directory, error);
+            if (error) return false;
+        }
         std::random_device random;
         auto temp = destination;
         temp += ".tmp-" + std::to_string(random()) + "-" + std::to_string(random());
-        std::error_code error;
         if (std::filesystem::exists(temp, error) || error) return false;
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
         if (!out) return false;
@@ -203,7 +268,7 @@ bool GameSession::SaveSnapshot(const std::string& path,
     }
 }
 
-bool GameSession::SaveGame(const std::string& path) const
+bool GameSession::WriteLiveCheckpoint(const std::string& path, bool resume_room) const
 {
     if (run_ == nullptr || active_battle_ || random_ == nullptr)
     {
@@ -212,27 +277,76 @@ bool GameSession::SaveGame(const std::string& path) const
     const auto checkpoint = run_->Checkpoint();
     if (!checkpoint)
     {
-        // 战斗中或奖励尚未确认时没有稳定的冒险快照，不能写入半场存档。
+        // 战斗中或战后普通选牌尚未结束时没有可序列化的当前状态。
         return false;
     }
-    return SaveSnapshot(path, *checkpoint, false, next_battle_id_, cards_played_, damage_dealt_,
-                        random_->SaveState());
+    return SaveSnapshot(path, *checkpoint, resume_room, next_battle_id_, cards_played_,
+                        damage_dealt_, random_->SaveState());
 }
 
-bool GameSession::SaveRoomEntry(const std::string& path) const
+bool GameSession::SaveGame(const std::string& path) const
 {
-    if (run_ == nullptr || random_ == nullptr || !room_entry_)
+    return run_ != nullptr && !room_transaction_open_ && CanSaveCompletedRoom() &&
+           WriteLiveCheckpoint(path, false);
+}
+
+bool GameSession::SaveCompletedRoom(const std::string& path)
+{
+    if (!room_transaction_open_ || event_victory_unsaved_ || !CanSaveCompletedRoom() ||
+        !WriteLiveCheckpoint(path, false))
     {
         return false;
     }
-    return SaveSnapshot(path, room_entry_->checkpoint, true, room_entry_->next_battle_id,
-                        room_entry_->cards_played, room_entry_->damage_dealt,
-                        room_entry_->random_state);
+    room_transaction_open_ = false;
+    ClearRoomEntry();
+    return true;
+}
+
+bool GameSession::SaveWonEvent(const std::string& path)
+{
+    using Phase = cts::content::EventPhase;
+    const auto* event = current_event();
+    if (!event_victory_unsaved_ || event == nullptr || event->victoryRound == 0 ||
+        (event->phase != Phase::Reward && event->phase != Phase::Rematch) ||
+        !WriteLiveCheckpoint(path, false))
+    {
+        return false;
+    }
+    // 继续游戏由已保存的 Reward/Rematch 恢复，不能回到战前的入口。
+    event_victory_unsaved_ = false;
+    rollback_save_path_ = path;
+    return true;
+}
+
+bool GameSession::SaveRoomEntry(const std::string& path)
+{
+    if (event_victory_unsaved_)
+    {
+        return false;
+    }
+    if (room_transaction_open_ && !rollback_save_path_.empty())
+    {
+        // 续房、事件战暂停退出、加赛退出都只使用现有检查点，不触碰磁盘内容。
+        std::error_code error;
+        return path == rollback_save_path_ &&
+               std::filesystem::is_regular_file(std::filesystem::u8path(path), error);
+    }
+    if (run_ == nullptr || random_ == nullptr || !room_entry_ || room_entry_->node != current_node_ ||
+        (room_transaction_open_ && room_entry_write_attempted_))
+    {
+        return false;
+    }
+    if (room_transaction_open_) room_entry_write_attempted_ = true;
+    const bool saved = SaveSnapshot(path, room_entry_->checkpoint, true, room_entry_->next_battle_id,
+                                    room_entry_->cards_played, room_entry_->damage_dealt,
+                                    room_entry_->random_state);
+    if (saved && room_transaction_open_) rollback_save_path_ = path;
+    return saved;
 }
 
 bool GameSession::LoadGame(const std::string& path)
 {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
     if (!in)
     {
         return false;
@@ -295,13 +409,18 @@ bool GameSession::LoadGame(const std::string& path)
         damage_dealt_ = damage_dealt;
         active_battle_.reset();
         finished_battle_.reset();
-        room_entry_.reset();
-        resume_room_ = false;
+        card_reward_rarity_.reset();
+        ClearRoomEntry();
+        event_victory_unsaved_ = false;
+        resume_room_ = resume_room;
+        const NodeType type = current_node_type();
+        const bool deferred_room = type == NodeType::kShop || type == NodeType::kEvent;
+        room_transaction_open_ = deferred_room && (resume_room || !CanSaveCompletedRoom());
+        if (room_transaction_open_) rollback_save_path_ = path;
         if (resume_room)
         {
-            room_entry_ = RoomEntrySnapshot{*checkpoint, next_battle_id, cards_played,
-                                            damage_dealt, random_state};
-            resume_room_ = true;
+            room_entry_ = RoomEntrySnapshot{*checkpoint, current_node, next_battle_id,
+                                            cards_played, damage_dealt, random_state};
         }
         RefreshCaches();
         return true;

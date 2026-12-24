@@ -8,6 +8,7 @@
 #include "Common/Ids.h"
 #include <array>
 #include "Battle/Systems/EventRelicRuntime.h"
+#include "Battle/Systems/RoninCardRuntime.h"
 #include "Model/CardPiles.h"
 #include <vector>
 
@@ -39,6 +40,7 @@ namespace cts::battle
         std::uint32_t startRound = 0;
         std::uint64_t installedAt = 0, occurrences = 0;
         EntityId boundTarget{};  // 只跟随原目标；死亡后不转移给其他实体。
+        std::uint64_t lastEnemyAction = 0;
     };
 
     struct PlayerState
@@ -107,7 +109,9 @@ namespace cts::battle
   std::uint32_t protectFocusRound = 0, doubleBlockRound = 0, attackBoostRound = 0;
   std::uint32_t noCardBlockUntil = 0;
   // 斩杀收益仅由房主在真实胜利后领取一次；中止、失败均不提交。
-  int earnedMaxHp = 0, nextBattleEnergy = 0, nextBattleDraw = 0;
+  int earnedMaxHp = 0, nextBattleEnergy = 0, nextBattleDraw = 0, extraCardGroups = 0;
+  int weakTargetAttackBonus = 0;
+  RoninCardRuntime::State ronin;
   bool slySkills = false, returnFirstCard = false, autoPlayStrikes = false, corruption = false;
   std::uint32_t returnedCardRound = 0, shivPlayedRound = 0;
   int shivBonus = 0, firstShivBonus = 0, extraPoisonTicks = 0;
@@ -116,7 +120,7 @@ namespace cts::battle
   std::uint32_t firstBlockRound = 0, colossusRound = 0;
   std::vector<EntityId> flankedEnemies;
   std::uint64_t thirdAttackExecution = 0;  // 记录执行而非实例，同一张牌可重复结算。
-  bool dragonG2Shield = false, dragonW1Shield = false, dragonSeal = false;
+  bool dragonG2Shield = false, dragonW2Shield = false, dragonSeal = false;
   int dragonEndHandGuards = 0;
   bool drawOnFirstHeavyAttack = false;
   CardClass resolvingClass = CardClass::Other;

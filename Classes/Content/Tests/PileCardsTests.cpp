@@ -8,10 +8,13 @@
 #include <vector>
 
 #include "Battle/Systems/CardCostSystem.h"
+#include "Battle/Systems/CardMutationSystem.h"
+#include "Battle/Systems/CardPileSystem.h"
 #include "Battle/Systems/DrawSystem.h"
 #include "Battle/Systems/PileOperations.h"
 #include "Content/CardDescriptions.h"
 #include "Core/Contracts/BattleSystem.h"
+#include "Model/BattleState.h"
 #include "Model/PlayerState.h"
 
 namespace {
@@ -130,6 +133,93 @@ struct Fight {
   }
   void Next() { Send(EndTurnCommand{}, "结束回合"); }
 };
+
+void CheckBellCurse() {
+  constexpr auto curse = CardId(CardPool::Special, 7);
+  constexpr auto otherCurse = CardId(CardPool::Special, 8);
+  Check(Form(curse, false).deckBound && Form(curse, false).unplayable &&
+        !NextCardUpgrade({curse}) && !FindCardInfo(curse)->CanPlayForm(true), "铃铛诅咒不可打出或升级");
+  Fight random({{I(120)}, {curse}, {otherCurse}});
+  const auto bellId = random.Hand(curse).id;
+  const auto otherId = random.Hand(otherCurse).id;
+  random.Play(curse, kReject);
+  random.Play(I(120));
+  Check(Has(random.Pile(CardZone::Hand), bellId) && Has(random.Pile(CardZone::Exhaust), otherId),
+        "随机消耗必须跳过铃铛并可正常消耗残留诅咒");
+  random.Next();
+  Check(Has(random.Pile(CardZone::Hand), bellId), "铃铛应当能够正常弃置、洗回和重抽");
+
+  Fight choose({{I(120), true}, {curse}, {I(2)}});
+  const auto discard = choose.Hand(I(2)).id;
+  const auto locked = choose.Hand(curse).id;
+  choose.Play(I(120), kWait);
+  Check(choose.frame.snapshot.pendingChoice->cardOptions.size() == 1, "不应列出不可消耗候选");
+  choose.Choose({locked}, kReject);
+  choose.Choose({discard});
+  Check(Has(choose.Pile(CardZone::Hand), locked) && Has(choose.Pile(CardZone::Exhaust), discard),
+        "明确选择消耗不可绕过铃铛保护");
+
+  Fight all({{I(303)}, {curse}, {I(2)}, {otherCurse}});
+  const auto protectedId = all.Hand(curse).id;
+  all.Play(I(303));
+  Check(all.Player().hand.size() == 1 && all.Hand(curse).id == protectedId &&
+        all.Player().piles.exhaust == 3 && all.Damage() == 14, "全手消耗和后续伤害都只计实际消耗");
+  Fight none({{I(120), true}, {curse}});
+  none.Play(I(120));
+  Check(none.Player().piles.exhaust == 0 && none.Player().hand.size() == 1,
+        "只有铃铛时无合法候选，应继续结算");
+
+  Fight top({{kScabbard}}, {{curse}});
+  top.Play(kScabbard);
+  Check(top.Player().hand.empty() && top.Player().piles.draw == 1, "切鞘不得生成铃铛副本");
+  Fight nightmare({{S(312), true}, {curse}});
+  nightmare.Play(S(312));
+  nightmare.Next();
+  Check(nightmare.Player().hand.size() == 1 && nightmare.Hand(curse).id != CardInstanceId{},
+        "夜魇不得复制铃铛");
+
+  Registry registry;
+  BattleState state;
+  state.phase = BattlePhase::PlayerAction;
+  state.content = &registry;
+  auto& player = state.players.emplace_back();
+  player.player = kPlayer;
+  player.hp = player.maxHp = 50;
+  constexpr CardInstanceId original{1};
+  player.piles.hand = {original};
+  player.lastSelection = CardSelectionRecord{CardZone::Hand, std::nullopt, {original}};
+  state.cardInstances.push_back({original, curse, kPlayer, false});
+  state.nextCardInstanceId = 2;
+  Check(CardPileSystem::Move(state, kPlayer, original, CardZone::Hand, CardZone::Exhaust) == CardMoveResult::CannotExhaust &&
+        CardMutationSystem::Transform(state, registry, kPlayer, {{I(1), false}}) &&
+        !CardMutationSystem::ReplaceInPiles(state, registry, kPlayer, curse, I(1), 1) &&
+        !CardMutationSystem::ReplaceInPiles(state, registry, kPlayer, I(1), curse) &&
+        CardMutationSystem::Copy(state, registry, kPlayer, {CardCopySource::LastSelection}) &&
+        !ValidTransform({{curse, false}}, registry) && !ValidGeneration({{{curse, false}}}, registry) &&
+        state.cardInstances.size() == 1 &&
+        state.cardInstances.front().definition == curse && player.piles.hand == Ids{original},
+        "底层操作不能消耗、复制、变化或移除铃铛");
+}
+
+void CheckInkCopies() {
+  constexpr auto shiv = CardId(CardPool::Special, 2);
+  Fight game({{S(306)}, {C(23), true}, {kScabbard}, {S(312), true}});
+  game.Play(S(306));
+  const auto ink = game.Hand(shiv);
+  game.Play(C(23), kWait);
+  game.Choose({ink.id});
+  game.Play(kScabbard);
+  const auto topCopy = game.Player().hand.back();
+  Check(ink.inky && topCopy.inky && topCopy.definition == shiv && topCopy.id != ink.id &&
+        game.Pile(CardZone::Draw).back().id == ink.id, "切鞘应保留墨迹和堆顶原牌");
+  game.Play(S(312), kWait);
+  game.Choose({topCopy.id});
+  game.Next();
+  const auto& hand = game.Player().hand;
+  Check(std::count_if(hand.begin(), hand.end(), [&](const auto& card) {
+    return card.definition == shiv && card.id > topCopy.id && card.inky;
+  }) == 3, "夜魇应按选定副本的墨迹生成三张独立小刀");
+}
 
 void CheckCatalog(bool up) {
   for (const auto id : {C(23), C(35), C(48), C(56), kScabbard, I(317), I(224), S(312)}) {
@@ -281,6 +371,14 @@ void CheckCopy(bool up) {
   const auto copy = game.Hand(I(202));
   Check(game.Damage() == (up ? 16 : 13) && copy.id != original && copy.energyCost == 3 && copy.upgraded &&
         Has(game.Pile(CardZone::Draw), original) && !game.Draws(), "剑鞘打击应复制堆顶形态但不继承免费");
+  int acquisitions = 0;
+  for (const auto& event : game.frame.events) if (const auto* change = std::get_if<CardChangedEvent>(&event.data)) {
+    ++acquisitions;
+    Check(change->kind == CardChangeKind::Acquired && change->zone == CardZone::Hand &&
+          change->card.id == copy.id && change->card.energyCost == copy.energyCost && !change->previous &&
+          (change->card.addedKeywords & kAddedExhaust), "堆顶副本事件应含消耗标签但不含堆顶原牌身份");
+  }
+  Check(acquisitions == 1, "只公布实际获得的堆顶副本");
   game.Play(I(202));
   Check(Has(game.Pile(CardZone::Exhaust), copy.id), "打出的副本未消耗");
   game.Play(C(4));
@@ -477,6 +575,8 @@ void CheckInvalidSpecs() {
 int main() {
   try {
     CheckInvalidSpecs();
+    CheckBellCurse();
+    CheckInkCopies();
     for (const bool up : {false, true}) {
       CheckCatalog(up);
       CheckBottom(up);

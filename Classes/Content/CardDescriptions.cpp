@@ -7,7 +7,6 @@
 
 #include "Content/Cards/AdvancedCards.h"
 #include "Content/Cards/Definitions.h"
-#include "Model/CardPiles.h"
 
 namespace cts::content {
 namespace {
@@ -39,19 +38,68 @@ constexpr StatusText kStatuses[] = {
     {kPlatingStatus, "覆甲", "每回合结束时，获得等同于覆甲层数的格挡，随后减少1层。", false},
     {kPetrifyStatus, "石化", "每层使每回合的常规抽牌减少1张，最低为0。额外抽牌不受影响，持续到战斗结束。", false},
     {kIntangibleStatus, "无实体", "每次受到的生命损失最多为1点。下一回合开始结算完中毒后减少1层。", false},
+    {kCardIntangibleStatus, "幽魂", "每次伤害造成的生命损失最多1点，不限制直接流失或支付生命。下回合开始结算中毒后减少1层。", false},
     {kReplayStrikeStatus, "重放", "名称含「打击」的牌额外执行对应次数。本场战斗持续。", false},
     {kRegenerationStatus, "再生", "行动结束时按层数恢复生命，随后减少1层。", false},
     {kBarricadeStatus, "壁垒", "开始行动时不清除剩余格挡。", false},
     {kCrownStatus, "冠冕", "每层使最终审判增加1段。每个玩家回合本体首次实际失去20点生命时破1冠。", false},
     {kRageStatus, "怒气", "以整招为单位累计，最多3层；失控冲撞会清空。", false},
     {kStaggeredStatus, "僵直", "下一招空过。米诺陶洛斯僵直时受到的攻击伤害增加50%，与易伤乘算；沉睡巨人惊醒时不增加承伤。", false},
-    {kSleepingStatus, "打盹", "实际失去生命会提前惊醒。只消耗格挡不会唤醒。", false},
+    {kSleepingStatus, "打盹", "进入打盹时清除减益，打盹期间免疫减益。实际失去生命会提前惊醒，只消耗格挡不会。", false},
     {kDormantStatus, "沉睡", "沉睡时不攻击；执行苏醒僵直时移除沉睡和金属化。", false},
     {kMetallicizeStatus, "金属化", "沉睡行动结束时获得等同层数的格挡，苏醒时移除。", false},
     {kShatterStatus, "破碎", "每层使所受攻击伤害增加50%，本场持续。", false},
     {kFeigningViewStatus, "假死", "当前不能作为目标，满足条件后可以复活。", false},
     {kRitualStatus, "仪式", "每次自身回合结束时，获得等同层数的力量。", false},
-    {kEscapedViewStatus, "逃离", "已离开本场战斗，不计为击杀。", false}};
+    {kEscapedViewStatus, "逃离", "已离开本场战斗，不计为击杀。", false},
+    {kMinionViewStatus, "爪牙", "首领死亡后立即退场。这样退场不计为击杀。", false},
+    {kHearingStatus, "循声", "任一玩家本轮打出第三张牌时，消耗循声，本轮改为扑击所有存活玩家。", false},
+    {kUndyingViewStatus, "不死", "尚可假死的次数。下一玩家回合结束时若还有敌人站立，生命上限增加4并回满。", false},
+    {kAttackDexterityViewStatus, "调节气息", "这些敏捷可跨回合保留，在下一次打出攻击牌前失去。", true},
+    {kDragonGreedViewStatus, "贪婪", "玩家回合结束时，每剩1能量使巨龙获得2永久力量，每剩1张手牌使巨龙获得2格挡。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Overload)}, "过载", "蓄力后，若格挡耗尽，下一次待执行的冲撞会变为过载冲撞。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Probe)}, "试探反应", "根据试探是否造成实际失血，调整后续招式。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Burn)}, "灼烧", "用招式把灼伤牌放进玩家牌堆。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Supply)}, "供气", "优先支援活着的风镐工；失去搭档后改变行动。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Demolition)}, "爆破联动", "被炸药桶炸伤后下一次行动晕眩；死亡使尚未引爆的桶失效。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Barrel)}, "定时引爆", "爆炸前一轮预警。被打倒也会引爆；连锁不重复引爆同一个桶。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Hearing)}, "听觉", "有循声时，任一玩家同轮打出第三张牌就替换成全体扑击。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::FeignDeath)}, "假死机制", "每只最多假死两次；全灭时取消待复活。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Reflection)}, "晶体反冲", "蓄能时记录最高单段攻击失血，用于下一次反冲。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Imitate)}, "模仿", "模仿回合的第一张实际出牌决定这一回合的招式。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Sleep)}, "苏醒条件", "沉睡时不攻击。实际受伤或守钟人鸣钟会唤醒它。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Bell)}, "鸣钟", "鸣钟可唤醒沉睡的石像鬼。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Steal)}, "窃金", "偷走金币后试图逃跑；击倒可从战利品中拿回。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::ProtectThief)}, "护巢", "窃金鼠存活时保护它，之后改变行动。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::ShieldBash)}, "盾击", "盾牌猛击的基础伤害等于8加行动清盾前的剩余格挡。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Drain)}, "吸血", "吸血撕咬每段造成实际失血时恢复生命。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Swordsman)}, "镜廊联动", "倒影存活时分担其实际生命损失；剑士死亡倒影会退场。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Mirror)}, "分担伤害", "分担剑士实际失血的25%，向下取整、无视自身格挡，最多分担当时生命。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Pendulum)}, "钟摆", "从第二轮起按固定循环改变玩家的基础能量。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Shatter)}, "洗牌映射", "玩家实际洗牌时触发映射，并给骑士带来力量和破碎。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Infection)}, "传染源", "正常补牌后给手牌施加感染；医生死亡后不再主动感染。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Enrage)}, "断角反应", "第一次降至半血或以下且仍存活时变为连续挥斧，此后每次挥斧再获得1力量。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Pride)}, "自负", "自身回合开始结算伤害后若满血，增加永久力量。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Escort)}, "仪仗护卫", "护卫的招式可保护金冠使者。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Fury)}, "怒拳", "反击预告期间每段攻击实际使其失血时获得2临时力量，每轮最多3次。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Judgment)}, "裁判", "执行审判时若还有人工制品，消耗1层并增加10基础伤害。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Train)}, "驯兽", "有战狮时支援战狮；失去搭档后改变行动。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::LifeLink)}, "生命链接", "只要同组有人站立，倒下的队友可复活；全灭取消。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Champion)}, "血线锁血", "每条生命阈值锁血并变招一次，变招实际执行后解锁。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Imbalance)}, "失衡", "比活着的同伴高至少10生命，或同伴已经死亡时，攻击额外增加10基础伤害。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Discipline)}, "戒律", "每次实际打出当轮所禁牌型，祭司立即获得2永久力量。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Taotie)}, "食欲", "召唤矿石，吞食存活矿石后获得相应增益；击倒矿石可阻止其被吞食。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Hematite)}, "矿石", "配合饕餮的吞食，未吞食前可以被击倒。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Obsidian)}, "矿石", "配合饕餮的吞食，未吞食前可以被击倒。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Medusa)}, "蛇吻", "把有保留的诱惑塞入玩家抽牌堆。打出诱惑可以抽牌，但会获得石化。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Giant)}, "惊醒", "入睡清除减益，打盹期间免疫新的减益；实际失去生命会提前惊醒。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Mirror)}, "观察与模仿", "观察回合记录最后实际打出的牌类型，以决定下一招。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Minotaur)}, "怒气机制", "怒气满后会失控冲撞，随后进入僵直。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Angel)}, "冠冕机制", "冠冕影响最终审判；本体达到本轮失血门槛会破一冠。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::CherubA)}, "守护随从", "用守护保护天使；本体死亡后随从退场。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::CherubB)}, "守护随从", "用守护保护天使；本体死亡后随从退场。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Dragon)}, "巨龙第二阶段", "已进入第二条生命，不再获得贪婪的回合末收益。", false},
+};
 
 const StatusText* FindStatus(StatusTypeId id) {
   for (const auto& status : kStatuses) {
@@ -80,6 +128,7 @@ std::string ZoneName(TargetDomain domain) {
     case TargetDomain::OwnDiscard: return "弃牌堆";
     case TargetDomain::OwnExhaust: return "消耗堆";
     case TargetDomain::OwnDraw: return "抽牌堆";
+    case TargetDomain::GeneratedCards: return "候选牌";
     default: return {};
   }
 }
@@ -310,7 +359,7 @@ std::string DescribePrimitive(const CardForm& form, std::size_t& index,
     return (target == TargetBinding::Actor ? "" : who) + "获得" + to_string(block->amount) + "点格挡";
   }
   if (const auto* draw = std::get_if<DrawCardsSpec>(&effect)) {
-    if (draw->count == CardPiles::kMaxHandSize) return "抽牌直到手牌满";
+    if (draw->untilHandFull) return "抽牌直到手牌满";
     return "抽" + to_string(draw->count) + "张牌";
   }
   if (const auto* hp = std::get_if<PayHpSpec>(&effect)) return "失去" + to_string(hp->amount) + "点生命";
@@ -411,6 +460,15 @@ std::string DescribeCardChoice(battle::CardDefinitionId id, bool upgraded, std::
   auto advanced = cards::AdvancedChoice(id, upgraded, choiceIndex);
   if (!advanced.empty() && !live) return advanced;
   for (std::size_t i = 0; i < form->effects.size(); ++i) {
+    if (const auto* op = PrimitiveAt<ColorlessOperationSpec>(*form, i, TargetBinding::Actor);
+        op && op->operation == ColorlessOperation::Discover) {
+      if (choiceIndex == 0) {
+        if (live && (live->domain != TargetDomain::GeneratedCards || live->minCount != 1 || live->maxCount != 1)) return {};
+        return advanced;
+      }
+      --choiceIndex;
+      continue;
+    }
     const auto* pile = PrimitiveAt<PileOperationSpec>(*form, i, TargetBinding::Actor);
     if (pile && pile->operation == PileOperation::SampleDraw) {
       if (choiceIndex == 0) {
@@ -442,13 +500,38 @@ std::string DescribeCard(battle::CardDefinitionId id, bool upgraded) {
     if (!card) return "未知卡牌";
     return card->playable ? "此牌没有升级形态" : "此牌尚未开放";
   }
+  if (id == CardId(CardPool::Ironclad, 307)) {
+    return "造成" + to_string(upgraded ? 6 : 4) + "点伤害2次。随机消耗1张手中的攻击牌，本场战斗中此牌每段伤害增加该牌首段固定基础伤害；无固定首段则不增加。";
+  }
+  if (const auto* info = FindCardInfo(id); info && info->pool == CardPool::Silent) {
+    switch (static_cast<unsigned>(id) & 0xffffu) {
+      case 228: return "将" + to_string(upgraded ? 4 : 3) + "张小刀加入手牌。本场战斗中，此牌费用降低1，可以累加。";
+      case 235: return std::string(upgraded ? "固有。" : "") + "在你的出牌阶段，每实际抽到1张牌，对所有敌人造成2点伤害。";
+      case 304: return "造成" + to_string(upgraded ? 15 : 10) + "点伤害。若以此攻击真正击杀敌人，非终局的有奖励胜利后额外获得一组可选卡牌奖励。本牌消耗。";
+      case 306: return "将" + to_string(upgraded ? 3 : 2) + "张墨影小刀加入手牌。墨影小刀攻击命中后给予1层虚弱。";
+      case 324: return "你对虚弱敌人的攻击伤害增加50%。";
+      case 405: return "灵动。每当队友对敌人结算一段攻击时，获得" + to_string(upgraded ? 2 : 1) + "点格挡；全挡也生效。";
+      case 502: return "获得" + to_string(upgraded ? 3 : 2) + "层幽魂。你的回合开始时，失去1点敏捷。";
+    }
+  }
+  if (const auto* info = FindCardInfo(id); info && info->pool == CardPool::Ronin) {
+    switch (static_cast<unsigned>(id) & 0xffffu) {
+      case 101: return "造成" + to_string(upgraded ? 10 : 9) + "点伤害。此牌的专注伤害加成为" + to_string(upgraded ? 4 : 3) + "倍，与撕裂乘算。";
+      case 115: return "选1张手牌放到抽牌堆顶。下回合开始时，获得" + to_string(upgraded ? 2 : 1) + "点能量。";
+      case 227: return "每回合正常抽牌后，选1张手中的攻击牌，将其原位变为【" + std::string(upgraded ? "佯攻+" : "佯攻") + "】。";
+      case 308: return "因敌人攻击实际失去生命时，改为失去" + to_string(upgraded ? 3 : 4) + "点专注；保护专注时不失去。";
+      case 310: return "敌人的攻击正常消耗格挡。该次攻击剩余的生命损失推迟到你下回合结束时结算。";
+    }
+  }
   std::string text = cards::DescribeAdvanced(id, upgraded);
   if (!text.empty()) return text;
   if (form->innate) text += "固有。";
   if (form->retain) text += "保留。";
   if (form->ethereal) text += "虚无。";
   if (form->unplayable) text += "不可打出。";
+  if (form->deckBound) text += "不可消耗、复制、移除或变化。";
   if (form->playCondition == PlayCondition::OwnDrawEmpty) text += "仅当你的抽牌堆为空时才能打出。";
+  if (form->energyOnDraw) text += "抽到本牌时，获得" + to_string(form->energyOnDraw) + "点能量。";
   for (std::size_t i = 0; i < form->effects.size(); ++i) {
     const auto& effect = form->effects[i];
     std::string part;

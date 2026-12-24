@@ -119,22 +119,23 @@ void PlayablePools() {
             {201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 213, 216, 217, 218, 220,
              221, 223, 224, 227, 229, 231, 232, 233, 234, 235}, {401, 402, 403});
   checkPool(CardPool::Ironclad, Rarity::Rare,
-            {301, 302, 303, 304, 305, 306, 308, 309, 310, 311, 312, 313,
+            {301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313,
              314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325}, {404, 405});
   checkPool(CardPool::Silent, Rarity::Common,
             {101, 102, 103, 105, 107, 108, 109, 110, 111, 114, 115, 117, 118, 119, 120});
   checkPool(CardPool::Silent, Rarity::Uncommon,
             {202, 203, 205, 206, 209, 211, 212, 214, 215, 217, 220, 221, 223, 224,
-             225, 227, 229, 230, 234}, {401, 402, 403});
+             225, 227, 228, 229, 230, 234, 235}, {401, 402, 403});
   checkPool(CardPool::Silent, Rarity::Rare,
-            {301, 302, 303, 305, 307, 308, 309, 310, 311, 312, 313,
-             314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 325}, {404});
-  checkPool(CardPool::Ronin, Rarity::Common, {102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 114, 116});
-  checkPool(CardPool::Ronin, Rarity::Uncommon, {201, 202, 205, 206, 207, 212, 213, 215, 216, 217, 221});
-  checkPool(CardPool::Ronin, Rarity::Rare, {301, 302, 303, 304, 305, 306, 307, 309, 311, 312});
+            {301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313,
+             314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325}, {404, 405});
+  checkPool(CardPool::Ronin, Rarity::Common,
+            {101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 114, 115, 116});
+  checkPool(CardPool::Ronin, Rarity::Uncommon, {201, 202, 205, 206, 207, 212, 213, 215, 216, 217, 221, 227});
+  checkPool(CardPool::Ronin, Rarity::Rare, {301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312});
   checkPool(CardPool::Colorless, Rarity::Uncommon,
-            {1, 4, 5, 6, 10, 18, 20, 23, 24, 27, 28, 41, 43, 46, 48, 49, 52, 53});
-  checkPool(CardPool::Colorless, Rarity::Rare, {12, 33, 35, 55, 56, 61, 62, 65, 66, 68});
+            {1, 2, 4, 5, 6, 7, 10, 18, 20, 23, 24, 27, 28, 40, 41, 43, 46, 48, 49, 52, 53});
+  checkPool(CardPool::Colorless, Rarity::Rare, {12, 31, 33, 35, 55, 56, 59, 60, 61, 62, 64, 65, 66, 68});
   const auto base = PlayableRewardCards(CardPool::Colorless, false, Rarity::Uncommon, false);
   const auto a = base.front().definition, b = base.back().definition;
   const std::vector<DeckEntry> duplicates{{a, false}, {a, true}, {b, false}, {a, false}};
@@ -145,26 +146,24 @@ void PlayablePools() {
         picks->front().definition == a && !picks->front().upgraded && picks->back().definition == b,
         "同名多副本或不同升级形态不能重复出现在一组奖励中");
 
-  // 完整预览可展示未发布卡，但不能锁定它；拒绝后可改选或显式跳过。
+  // 所有稀有牌均可入战；越界拒绝不应消耗奖励，之后仍可改选或跳过一次。
   for (const auto pool : {CardPool::Ironclad, CardPool::Silent}) {
     const auto rare = RewardCards(pool, false, Rarity::Rare);
-    const auto available = [](const auto& card) { return FindCardInfo(card.definition)->CanPlayForm(false); };
-    const auto first = std::find_if(rare.begin(), rare.end(), available);
-    const auto pending = std::find_if_not(rare.begin(), rare.end(), available);
-    Check(first != rare.end() && pending != rare.end(), "需要一张未发布及一张已发布的稀有牌");
-    if (pool == CardPool::Ironclad) {
-      Check(rare.size() == 25 && pending->definition == CardId(pool, 307), "战士单人稀有池应仅有痛殴待发布");
-    }
-    Random rolls({static_cast<unsigned>(pending - rare.begin()),
-                  static_cast<unsigned>(first - rare.begin() - (pending < first)), 0});
+    const auto newRare = CardId(pool, pool == CardPool::Ironclad ? 307 : 304);
+    const auto featured = std::find_if(rare.begin(), rare.end(), [newRare](const auto& entry) {
+      return entry.definition == newRare;
+    });
+    Check(rare.size() == 25 && featured != rare.end(), "单人稀有池应包含全部 25 张牌");
+    Random rolls({static_cast<unsigned>(featured - rare.begin()), 0, 0});
     BossRewards previews;
     const auto boss = StageBoss::Taotie;
     const auto* offer = previews.OpenCards(boss, pool, false, rolls);
-    Check(offer && offer->choices.size() == 3 && offer->choices[0].definition == pending->definition &&
-          offer->choices[1].definition == first->definition && !previews.ResolveCards(boss, 0) &&
-          !offer->resolved, "不能锁定未发布的牌");
+    Check(offer && offer->choices.size() == 3 && offer->choices[0].definition == newRare &&
+          !previews.ResolveCards(boss, offer->choices.size()) && !offer->resolved && !offer->selected &&
+          previews.OpenCards(boss, pool, false, rolls) == offer && rolls.bounds.size() == 3,
+          "越界选项不得结算奖励或触发重抽");
     auto skip = previews;
-    Check(previews.ResolveCards(boss, 1) && offer->selected == 1 && !previews.ResolveCards(boss, 1) &&
+    Check(previews.ResolveCards(boss, 0) && offer->selected == 0 && !previews.ResolveCards(boss, 0) &&
           skip.ResolveCards(boss, std::nullopt) && !skip.ResolveCards(boss, std::nullopt),
           "拒绝后应允许改选正式候选或跳过一次");
   }
@@ -208,7 +207,7 @@ void StageRewards() {
         rewards.OpenCards(first, CardPool::Silent, false, random) == cards && random.bounds.size() == 3,
         "未处理选牌时不能更换 Boss、越界、提前选遗物或重抽");
   const auto published = PlayableRewardCards(CardPool::Silent, false, Rarity::Rare, false);
-  Check(published.size() == 22, "猎手单人正式稀有池应有 22 种，足额支持问号牌");
+  Check(published.size() == 25, "猎手单人正式稀有池应包含全部 25 种");
   for (std::size_t i = 0; i < cards->choices.size(); ++i) {
     const auto& entry = cards->choices[i];
     const auto* card = FindCardInfo(entry.definition);
@@ -272,7 +271,7 @@ void FirstEncounter() {
         player.energy == 3 && player.hp == 40, "B08 和蛇之戒指未接入正式首领战斗");
   const auto& enemy = state.enemies.front();
   Check(enemy.hp == (taotie ? 140 : 135) && enemy.hp == enemy.maxHp && enemy.block == (taotie ? 0 : 10) &&
-        StatusSystem::Stacks(state, enemy.entity, kArtifactStatus) == (taotie ? 1 : 2) &&
+        StatusSystem::Stacks(state, enemy.entity, kArtifactStatus) == (taotie ? 1 : 0) &&
         enemy.intent && enemy.intent->moveId == (taotie ? 101u : 201u) &&
         enemy.intent->targets == std::vector<EntityId>{player.entity},
         "地图首领的开场生命、防护或首招错误");

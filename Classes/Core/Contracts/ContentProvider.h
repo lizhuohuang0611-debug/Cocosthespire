@@ -75,12 +75,22 @@ struct CombatantView {
   功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
   说    明：仅当本地尚未定义该类型时补齐。
  ***************************************************************************/
+// 仅投影实例额外获得、并未印在当前形态正面的关键词。
+inline constexpr std::uint8_t kAddedEthereal = 1u << 0;
+inline constexpr std::uint8_t kAddedExhaust = 1u << 1;
+inline constexpr std::uint8_t kAddedRetain = 1u << 2;
+inline constexpr std::uint8_t kAddedSly = 1u << 3;
+inline constexpr std::uint8_t kMaxCardReplay = 32;
+
 struct CardView {
     CardInstanceId id;
     CardDefinitionId definition;
     bool upgraded;
     std::int32_t energyCost;
     std::int32_t infection = 0;
+    bool inky = false;
+    std::uint8_t addedKeywords = 0;
+    std::uint8_t replay = 0;  // 额外执行次数，不含首次执行。
 };
 
 /***************************************************************************
@@ -102,6 +112,7 @@ struct CharacterDefinition {
   功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
   说    明：仅当本地尚未定义该类型时补齐。
  ***************************************************************************/
+// W1Shield is the existing F03 effect identifier; it now protects against phase 2's first attack (W2).
 enum class DragonRelicEffect { None, G2Shield, W1Shield, Seal, EndHandGuard };
 struct RelicDefinition {
     RelicDefinitionId id;
@@ -154,7 +165,7 @@ struct EnemyDefinition {
   功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
   说    明：仅当本地尚未定义该类型时补齐。
  ***************************************************************************/
-enum class EnemyTargetPolicy { Fixed, RandomLiving, LowestHp, Specified };
+enum class EnemyTargetPolicy { Fixed, RandomLiving, LowestHp, Specified, AllLiving };
 
 /***************************************************************************
   类型名称：EnemyPlan
@@ -222,10 +233,10 @@ struct MonsterFacts {
     bool skipped = false;
     std::uint32_t firstRound = 1;
     std::optional<int> shieldBeforeClear;
-    bool leaderDead = false;
-    bool leaderLastAttackReady = false;
-    std::uint32_t leaderLastAttack = 0;
-    bool leaderSwordCopied = false;
+    bool heardThirdCard = false;
+    // Only the current display cue, never the host's assigned fuse round.
+    enum class BarrelCue { Hidden, Warning, Hissing };
+    BarrelCue barrelCue = BarrelCue::Hidden;
 };
 struct EnemyDecisionView {
     std::uint32_t round;
@@ -361,6 +372,8 @@ public:
   功    能：沿用 core-api.md 中 A-B 公共值类型或接口。
   说    明：仅当本地尚未定义该类型时补齐。
  ***************************************************************************/
+enum class ColorlessPool { Discovery, AllColorless, Attacks, Jackpot, Transform };
+
 class ContentRegistry {
 public:
     virtual ~ContentRegistry() = default;
@@ -374,6 +387,8 @@ public:
     virtual bool canHoldPotion(CharacterDefinitionId, PotionDefinitionId id) const { return findPotion(id) != nullptr; }
     virtual std::optional<PotionDefinitionId> rollPotion(CharacterDefinitionId, DecisionRandom&) const { return std::nullopt; }
     virtual std::optional<PotionDefinitionId> potionWine(CharacterDefinitionId) const { return std::nullopt; }
+    virtual std::vector<CardGenerationEntry> colorlessPool(
+        ColorlessPool, CharacterDefinitionId, bool, CardDefinitionId = {}) const { return {}; }
 };
 
 }  // namespace cts::battle

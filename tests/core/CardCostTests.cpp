@@ -183,9 +183,18 @@ void KeywordsAndIdentity() {
   t.modify(Change::RetainTurn, Duration::Turn);
   t.modify(Change::Ethereal, Duration::Turn);
   t.modify(Change::ExhaustOnPlay, Duration::Turn);
+  t.modify(Change::Sly, Duration::Turn, 0, Set::LastSelection);
   t.modify(Change::Replay, Duration::Battle, 2);
   t.modify(Change::CostFree, Duration::NextPlay);
   const auto& form = t.registry.findCard(kFixed)->base;
+  const auto view = Cost::Project(t.card(id), form, t.quote(id));
+  Require(view.replay == 2 && view.addedKeywords ==
+              (b::kAddedEthereal | b::kAddedExhaust | b::kAddedRetain | b::kAddedSly),
+          "live card view advertises gained keywords and extra executions");
+  auto printed = form;
+  printed.ethereal = printed.exhaustOnPlay = printed.retain = printed.sly = true;
+  Require(Cost::Project(t.card(id), printed, t.quote(id)).addedKeywords == 0,
+          "printed keywords are not repeated by instance badges");
   Require(t.card(id).upgraded && !t.card(baseOnly).upgraded && Cost::Retained(t.card(id), form) &&
           Cost::Ethereal(t.card(id), form) && t.card(id).exhaustOnPlay,
           "turn modifiers combine without inventing missing forms");
@@ -207,8 +216,14 @@ void KeywordsAndIdentity() {
   Require(t.card(native).upgraded && t.card(id).upgraded && !t.card(native).ethereal &&
           !t.card(native).exhaustOnPlay && !t.card(id).retainTurn && t.card(id).ethereal &&
           t.card(id).replay == 2 && t.quote(id) == 0, "expire only turn keywords");
+  const auto after_round = Cost::Project(t.card(id), form, t.quote(id));
+  Require(after_round.addedKeywords == b::kAddedEthereal && after_round.replay == 2,
+          "expired keywords disappear without clearing battle-long labels");
   Require(b::CardMutationSystem::Transform(t.state, t.registry, f::kA, {{f::kDraw, false}}),
           "transform");
+  const auto transformed = Cost::Project(t.card(id), t.registry.findCard(f::kDraw)->base, t.quote(id));
+  Require(transformed.addedKeywords == 0 && transformed.replay == 0,
+          "the replacement view loses the original instance modifiers");
   Require(p.piles.hand.front() == id && !t.card(id).upgraded && !t.card(id).ethereal &&
           !t.card(id).replay && t.quote(id) == 1 && t.card(id).definition == f::kDraw &&
           p.lastDrawnBeforeMutation->front().definition == kFixed, "replacement resets old modifiers");

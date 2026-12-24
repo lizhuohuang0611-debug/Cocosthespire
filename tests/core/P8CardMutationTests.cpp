@@ -50,6 +50,14 @@ std::size_t CountEvents(const b::BattleFrame& frame) {
       }));
 }
 
+std::vector<b::CardChangedEvent> Changes(const std::vector<b::BattleEvent>& events) {
+  std::vector<b::CardChangedEvent> changes;
+  for (const auto& event : events) {
+    if (const auto* changed = std::get_if<b::CardChangedEvent>(&event.data)) changes.push_back(*changed);
+  }
+  return changes;
+}
+
 /***************************************************************************
   函数名称：AddCard / Configure
   功    能：向测试注册表增加零费牌，并登记可生成但不在初始牌组的定义。
@@ -163,7 +171,20 @@ void CheckGenerateAndPlay() {
       static_cast<std::uint64_t>(generated.id) > 10 && generated.energyCost == 0,
       "one generated card in hand, two overflow plus generator in discard");
   Require(CountEvents<b::CardDrawnEvent>(wire) == 0 &&
-      CountEvents<b::CardPlayedEvent>(wire) == 1, "creation is not drawing");
+      CountEvents<b::CardPlayedEvent>(wire) == 1 && CountEvents<b::CardMovedEvent>(wire) == 1,
+      "creation is not drawing or moving");
+  const auto changes = Changes(wire.events);
+  Require(changes.size() == 3, "each acquired instance of the same definition is announced");
+  std::set<b::CardInstanceId> acquisitions;
+  for (std::size_t i = 0; i < changes.size(); ++i) {
+    const auto& event = changes[i];
+    Require(event.player == f::kA && event.kind == b::CardChangeKind::Acquired &&
+        !event.previous && event.card.definition == kGenerated && event.card.upgraded &&
+        event.card.energyCost == 0 && acquisitions.insert(event.card.id).second &&
+        event.zone == (i == 0 ? b::CardZone::Hand : b::CardZone::Discard),
+        "acquisition has authoritative owner, card and actual zone");
+  }
+  Require(changes[0].card.id == generated.id, "the acquired hand card matches the snapshot");
   const auto replay = core.submit(f::kA, command);
   Require(!replay.stopped && !replay.frame &&
       core.snapshot().stamp.version == wire.snapshot.stamp.version,
@@ -193,7 +214,15 @@ void CheckCopy() {
   Require(copy.snapshot.players[0].hand.empty() &&
       copy.snapshot.players[0].piles.discard == 2 &&
       CountEvents<b::CardPlayedEvent>(copy) == 1, "copy without replay");
+  const auto changes = Changes(WireRoundTrip(copy).events);
+  Require(changes.size() == 1 && changes[0].player == f::kA &&
+      changes[0].kind == b::CardChangeKind::Acquired && changes[0].zone == b::CardZone::Discard &&
+      changes[0].card.id != id && changes[0].card.definition == kCopy &&
+      changes[0].card.upgraded && !changes[0].previous,
+      "copy acquires a fresh instance without exposing a previous form or source");
   const auto next = Submit(core, 2, b::EndTurnCommand{});
+  Require(CountEvents<b::CardChangedEvent>(next) == 0 && CountEvents<b::CardDrawnEvent>(next) == 2,
+      "subsequent ordinary draws of these cards are not acquisition");
   const auto& hand = next.snapshot.players[0].hand;
   Require(hand.size() == 2 && hand[0].id != hand[1].id &&
       hand[0].definition == kCopy && hand[1].definition == kCopy &&
@@ -233,6 +262,21 @@ void CheckTransform() {
   Require(CountEvents<b::CardDrawnEvent>(frame) == 0 &&
       CountEvents<b::CardMovedEvent>(frame) == 1,
       "only original played card moves to discard");
+  const auto changes = Changes(frame.events);
+  Require(changes.size() == 2, "one transform fact per selected instance");
+  std::set<b::CardInstanceId> transformed;
+  for (const auto& change : changes) {
+    const auto& oldHand = before.players[0].hand;
+    const auto original = std::find_if(oldHand.begin(), oldHand.end(), [&](const auto& card) {
+      return card.id == change.card.id;
+    });
+    Require(original != oldHand.end() && transformed.insert(change.card.id).second &&
+        change.kind == b::CardChangeKind::Transformed && change.player == f::kA &&
+        change.zone == b::CardZone::Hand && change.previous &&
+        change.previous->definition == original->definition && change.previous->upgraded == original->upgraded &&
+        change.card.definition == kGenerated && change.card.upgraded && change.card.energyCost == 0,
+        "transform preserves identity and identifies the actual previous and current forms");
+  }
   const auto attack = Submit(core, 2,
       b::PlayCardCommand{FindHand(frame.snapshot.players[0], kGenerated).id, {}});
   Require(attack.snapshot.enemies[0].combatant.hp == 191,
@@ -259,6 +303,17 @@ void CheckGroupRandom() {
   const auto y = Submit(repeat, 1, b::PlayCardCommand{second.players[0].hand[0].id, {}});
   Require(x.snapshot.players[0].hand.size() == 4 &&
       x.snapshot.players[1].hand.size() == 5, "four cards per living seat");
+  const auto changes = Changes(WireRoundTrip(x).events);
+  Require(changes.size() == 8, "each seat receives an acquisition event for each created card");
+  for (const auto& change : changes) {
+    const auto& seat = x.snapshot.players[change.player == f::kA ? 0 : 1];
+    Require(change.player == seat.player && change.zone == b::CardZone::Hand &&
+        change.kind == b::CardChangeKind::Acquired &&
+        std::any_of(seat.hand.begin(), seat.hand.end(), [&](const auto& card) {
+          return card.id == change.card.id && card.definition == change.card.definition &&
+              card.upgraded == change.card.upgraded;
+        }), "acquisition is attributed to its actual seat");
+  }
   std::set<b::CardInstanceId> ids;
   for (std::size_t seat = 0; seat < x.snapshot.players.size(); ++seat) {
     const auto& left = x.snapshot.players[seat].hand;
@@ -270,6 +325,46 @@ void CheckGroupRandom() {
     }
   }
 }
+void CheckCommittedVisibility() {
+  f::Registry registry;
+  Configure(registry);
+  // One of two discard acquisitions is drawn before the frame; the other is hidden
+  // by the intervening reshuffle. The direct Draw generation is never announced.
+  AddCard(registry, kMissing, {
+      b::PrimitiveEffectSpec{b::TargetBinding::Actor,
+          b::GenerateCardsSpec{{{kGenerated, true}}, 2, b::CardZone::Discard}},
+      b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::DrawCardsSpec{1}},
+      b::PrimitiveEffectSpec{b::TargetBinding::Actor,
+          b::GenerateCardsSpec{{{kGenerated, false}}, 1, b::CardZone::Draw, true}}});
+  b::BattleSystem core(registry);
+  const auto before = Start(core, f::Setup({{kMissing, false}}));
+  const auto frame = WireRoundTrip(Submit(core, 1, b::PlayCardCommand{before.players[0].hand[0].id, {}}));
+  const auto changes = Changes(frame.events);
+  Require(frame.snapshot.players[0].piles.draw == 2 && frame.snapshot.players[0].hand.size() == 1 &&
+      CountEvents<b::CardDrawnEvent>(frame) == 1 && CountEvents<b::PileReshuffledEvent>(frame) == 1 &&
+      changes.size() == 1 && changes[0].card.id == frame.snapshot.players[0].hand[0].id &&
+      changes[0].card.upgraded && changes[0].zone == b::CardZone::Discard,
+      "only the still-visible discard acquisition is announced, without hiding ordinary events");
+  auto sequence = before.lastEvent;
+  for (const auto& event : frame.events) Require(event.sequence == ++sequence, "filtered events leave no sequence gap");
+  Require(sequence == frame.snapshot.lastEvent, "snapshot acknowledges only the published event batch");
+}
+
+void CheckFaultedCommand() {
+  f::Registry registry;
+  Configure(registry);
+  AddCard(registry, kMissing, {
+      b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::GenerateCardsSpec{{{kGenerated, false}}, 1}},
+      b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::GainBlockSpec{1}},
+      b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::GainBlockSpec{std::numeric_limits<int>::max()}}});
+  b::BattleSystem core(registry);
+  const auto before = Start(core, f::Setup({{kMissing, false}}));
+  const auto update = core.submit(f::kA, {before.stamp, f::kA, b::CommandId{1}, 1,
+      b::PlayCardCommand{before.players[0].hand[0].id, {}}});
+  Require(update.stopped == b::BattleStopReason::InternalFault && !update.frame &&
+      core.snapshot().lastEvent == before.lastEvent, "fault cannot publish the earlier acquisition");
+}
+
 void CheckInvalidSetup() {
   f::Registry registry;
   Configure(registry);
@@ -293,6 +388,7 @@ void CheckAtomicBatch() {
   Configure(registry);
   b::BattleState state;
   state.phase = b::BattlePhase::PlayerAction;
+  state.events.Enable(registry);
   b::PlayerState player;
   player.player = f::kA;
   player.entity = b::EntityId{101};
@@ -321,24 +417,78 @@ void CheckAtomicBatch() {
   Require(state.cardInstances.size() == 1 && state.generatedCardDefinitions.empty() &&
       state.nextCardInstanceId == std::numeric_limits<std::uint64_t>::max() - 1 &&
       state.players[0].effectRandom == rng, "mid-batch failure atomic");
+  Require(state.events.BuildBatch(state.stamp).empty(), "failed batches leave no new event");
   state.nextCardInstanceId = 2;
   Require(b::CardMutationSystem::Generate(state, registry, {f::kA},
-      {{{kGenerated, true}}, 1, b::CardZone::Hand}), "fixed generation");
+      {{{kGenerated, true}}, 1, b::CardZone::Hand, false, true}) && state.cardInstances.back().inky,
+      "fixed generation sets ink");
   Require(state.players[0].effectRandom == rng && state.players[0].shuffleRandom == shuffle &&
       state.enemyDecisionRandom == enemy && state.players[0].roundHistory.extraDrawn == 0 &&
       state.players[0].roundHistory.cardsDiscarded == 0, "no random or history pollution");
+  state.cardInstances[0].inky = true;
+  Require(b::CardMutationSystem::Copy(state, registry, f::kA, {b::CardCopySource::LastSelection}) &&
+      state.cardInstances.back().inky && state.cardInstances.back().id != old, "copy inherits ink");
   Require(b::CardMutationSystem::Transform(state, registry, f::kA,
       {{kGenerated, true}}), "transform");
   Require(state.cardInstances[0].id == old && state.cardInstances[0].definition == kGenerated &&
+      !state.cardInstances[0].inky && state.cardInstances.back().inky &&
       state.players[0].lastSelection->viewsBeforeMutation &&
       state.players[0].lastSelection->viewsBeforeMutation->front().definition == f::kStrike &&
+      state.players[0].lastSelection->viewsBeforeMutation->front().inky &&
       state.players[0].lastDrawnBeforeMutation &&
       state.players[0].lastDrawnBeforeMutation->front().definition == f::kStrike,
       "historical views remain original");
+  const auto changes = Changes(state.events.BuildBatch(state.stamp));
+  Require(changes.size() == 3 && changes[0].card.inky && changes[1].card.inky && !changes[2].card.inky,
+      "event projection includes actual instance ink for generation, copy, and replacement");
   state.phase = b::BattlePhase::VictorySettlement;
   Require(!b::CardMutationSystem::Generate(state, registry, {f::kA},
-      {{{kGenerated, true}}, 1, b::CardZone::Hand}) && state.cardInstances.size() == 2,
+      {{{kGenerated, true}}, 1, b::CardZone::Hand}) && state.cardInstances.size() == 3,
       "no generation after victory lock");
+}
+
+void CheckOtherTransformZones() {
+  f::Registry registry;
+  Configure(registry);
+  b::BattleState state;
+  state.phase = b::BattlePhase::PlayerAction;
+  state.events.Enable(registry);
+  auto& player = state.players.emplace_back();
+  player.player = f::kA;
+  player.hp = player.maxHp = 50;
+  const b::CardInstanceId hand{1}, draw{2}, discard{3}, exhaust{4};
+  player.piles.hand = {hand};
+  player.piles.draw = {draw};
+  player.piles.discard = {discard};
+  player.piles.exhaust = {exhaust};
+  for (const auto id : {hand, draw, discard, exhaust}) {
+    state.cardInstances.push_back({id, f::kStrike, f::kA, true});
+  }
+  state.nextCardInstanceId = 5;
+  Require(b::CardMutationSystem::ReplaceInPiles(state, registry, f::kA, f::kStrike, kGenerated, 1),
+      "enemy replacement and removal succeeds");
+  const auto replaced = Changes(state.events.BuildBatch(state.stamp));
+  Require(replaced.size() == 1 && replaced.front().card.id == discard &&
+      replaced.front().zone == b::CardZone::Discard && replaced.front().previous &&
+      replaced.front().previous->definition == f::kStrike && replaced.front().previous->upgraded &&
+      replaced.front().card.definition == kGenerated && !replaced.front().card.upgraded,
+      "enemy mutation reports discard only, not hidden draw or removed hand cards");
+  state.events.Discard();
+  player.lastSelection = b::CardSelectionRecord{b::CardZone::Exhaust, std::nullopt, {exhaust}};
+  Require(b::CardMutationSystem::Transform(state, registry, f::kA, {{f::kStrike, false}}) &&
+      b::CardMutationSystem::Transform(state, registry, f::kA, {{f::kStrike, false}}),
+      "same-definition form change and subsequent no-op both succeed");
+  const auto changes = Changes(state.events.BuildBatch(state.stamp));
+  Require(changes.size() == 1 && changes.front().card.id == exhaust &&
+      changes.front().zone == b::CardZone::Exhaust && changes.front().previous &&
+      changes.front().previous->definition == f::kStrike && changes.front().previous->upgraded &&
+      !changes.front().card.upgraded, "exhausted form change announced once; same form is a no-op");
+  state.events.Discard();
+  player.lastSelection = b::CardSelectionRecord{b::CardZone::Draw, std::nullopt, {draw}};
+  Require(b::CardMutationSystem::Transform(state, registry, f::kA, {{f::kStrike, false}}) &&
+      b::CardMutationSystem::Copy(state, registry, f::kA, {b::CardCopySource::LastSelection, 1, b::CardZone::Draw}) &&
+      player.piles.draw.size() == 2 && state.events.BuildBatch(state.stamp).empty(),
+      "transform and copy into hidden draw remain unannounced");
 }
 }  // namespace
 
@@ -355,8 +505,11 @@ int main() {
     CheckCopy();
     CheckTransform();
     CheckGroupRandom();
+    CheckCommittedVisibility();
+    CheckFaultedCommand();
     CheckInvalidSetup();
     CheckAtomicBatch();
+    CheckOtherTransformZones();
     std::cout << "[PASS] P8 G generation, copy, transform, protocol, atomicity\n";
     return 0;
   } catch (const std::exception& e) {

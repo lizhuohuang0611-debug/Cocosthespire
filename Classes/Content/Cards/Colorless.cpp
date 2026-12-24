@@ -2,13 +2,26 @@
 #include "Model/CardPiles.h"
 
 namespace cts::content::cards {
+namespace {
+using Op = battle::ColorlessOperation;
+
+PrimitiveEffectSpec ColorlessEffect(Op operation, int amount = 0, bool upgraded = false) {
+  return {TargetBinding::Actor, battle::ColorlessOperationSpec{operation, amount, upgraded}};
+}
+
+PrimitiveEffectSpec ColorlessTrigger(battle::CardTiming timing, battle::CardResponse response,
+                                    battle::CardClass filter = battle::CardClass::Other) {
+  return {TargetBinding::Actor, battle::CardTriggerSpec{timing, response, 1, filter}};
+}
+}  // namespace
 
 void Colorless(Pool cards) {
   // 沿用文档 Cxxx 编号；移除和暂停的 24 项不进目录。
   cards.Add(1, "黑暗镣铐", Skill, Uncommon,
             Exhaust(Enemy(0, {Give(battle::kTemporaryStrengthStatus, -9)})),
             Exhaust(Enemy(0, {Give(battle::kTemporaryStrengthStatus, -15)})));
-  cards.Pending(2, "发现", Skill, Uncommon, 1, 1);
+  const auto discovery = Self(1, {ColorlessEffect(Op::Discover)});
+  cards.Add(2, "发现", Skill, Uncommon, Exhaust(discovery), discovery);
   cards.Add(3, "闪亮登场", Attack, Uncommon,
             Innate(Exhaust(Self(0, {HitAll(11)}))), Innate(Exhaust(Self(0, {HitAll(15)}))));
   cards.Add(4, "妙计", Skill, Uncommon,
@@ -18,7 +31,9 @@ void Colorless(Pool cards) {
   cards.Add(6, "急躁", Skill, Uncommon,
             Self(0, {Dynamic(Rule::DrawWithoutAttack, {2})}),
             Self(0, {Dynamic(Rule::DrawWithoutAttack, {3})}));
-  cards.Pending(7, "花样百出", Skill, Uncommon, 0, 0);
+  cards.Add(7, "花样百出", Skill, Uncommon,
+            Exhaust(Self(0, {ColorlessEffect(Op::RandomColorless, 1)})),
+            Exhaust(Self(0, {ColorlessEffect(Op::RandomColorless, 2)})));
   cards.Add(8, "心灵震慑", Attack, Uncommon,
             Innate(Enemy(1, {Dynamic(Rule::DrawPileDamage)})),
             Innate(Enemy(0, {Dynamic(Rule::DrawPileDamage)})));
@@ -46,7 +61,9 @@ void Colorless(Pool cards) {
   cards.Pending(36, "自动化", Power, Uncommon, 1, 0);
   cards.Pending(38, "均衡", Skill, Uncommon, 2, 2);
   cards.Pending(39, "勒紧", Power, Uncommon, 1, 1);
-  cards.Pending(40, "拳斗", Attack, Uncommon, 1, 1);
+  cards.Add(40, "拳斗", Attack, Uncommon,
+            Enemy(1, {Hit(7), ColorlessEffect(Op::DamageBlock)}),
+            Enemy(1, {Hit(9), ColorlessEffect(Op::DamageBlock)}));
   const auto slash = [](int damage) {
     return Enemy(0, {Hit(damage), PrimitiveEffectSpec{TargetBinding::OtherLivingEnemies,
                                                       battle::DealDamageSpec{damage}}});
@@ -79,27 +96,34 @@ void Colorless(Pool cards) {
   // 两种检索均由 FinalizePools 在完整目录上装配；没有白名单时不发布。
   cards.Pending(14, "秘密技法", Skill, Rare, 0, 0);
   cards.Pending(15, "秘密武器", Skill, Rare, 0, 0);
-  cards.Pending(31, "磁力", Power, Rare, 2, 1);
+  const auto magnetism = ColorlessTrigger(battle::CardTiming::TurnStart, battle::CardResponse::Magnetism);
+  cards.Add(31, "磁力", Power, Rare, Self(2, {magnetism}), Self(1, {magnetism}));
   cards.Pending(33, "残虐天性", Power, Rare, 0, 0);
   cards.Pending(35, "暴力", Skill, Rare, 0, 0);
   const PrimitiveEffectSpec brew{TargetBinding::Actor, battle::GeneratePotionSpec{false}};
   cards.Add(55, "炼制药水", Skill, Rare, Exhaust(Self(1, {brew})), Exhaust(Self(0, {brew})));
   cards.Pending(56, "天选", Skill, Rare, 1, 1);
   cards.Pending(58, "流星锤", Attack, Rare, 0, 0);
-  cards.Pending(59, "劫难", Power, Rare, 3, 2);
-  cards.Pending(60, "熵", Power, Rare, 1, 1);
+  const auto calamity = ColorlessTrigger(battle::CardTiming::Played, battle::CardResponse::Calamity,
+                                         battle::CardClass::Attack);
+  cards.Add(59, "劫难", Power, Rare, Self(3, {calamity}), Self(2, {calamity}));
+  const auto entropy = Self(1, {ColorlessTrigger(battle::CardTiming::AfterDraw, battle::CardResponse::Entropy)});
+  cards.Add(60, "熵", Power, Rare, entropy, Innate(entropy));
   cards.Pending(61, "永恒铠甲", Power, Rare, 3, 3);
   const auto axe = Enemy(1, {Dynamic(Rule::PriorPlays)});
   cards.Add(62, "金斧", Attack, Rare, axe, Retain(axe));
   cards.Pending(63, "未掘宝石", Skill, Rare, 1, 1);
-  cards.Pending(64, "大奖", Attack, Rare, 3, 3);
+  cards.Add(64, "大奖", Attack, Rare,
+            Enemy(3, {Hit(25), ColorlessEffect(Op::Jackpot)}),
+            Enemy(3, {Hit(30), ColorlessEffect(Op::Jackpot, 0, true)}));
   cards.Pending(65, "怀旧", Power, Rare, 1, 0);
   cards.Add(66, "撕碎", Attack, Rare,
             Enemy(1, {Dynamic(Rule::DebuffDamage, {10, 5})}),
             Enemy(1, {Dynamic(Rule::DebuffDamage, {12, 8})}));
   cards.Pending(67, "滚石", Power, Rare, 3, 3);
-  // DrawSystem 在满手时先停止，不会为多余的请求洗牌。
-  const auto fill = Exhaust(Self(1, {Draw(battle::CardPiles::kMaxHandSize)}));
+  // 目标是抽满手牌，不是请求固定的 10 张；达到上限后不处理溢出。
+  const auto fill = Exhaust(Self(1, {PrimitiveEffectSpec{TargetBinding::Actor,
+      battle::DrawCardsSpec{battle::CardPiles::kMaxHandSize, true}}}));
   cards.Add(68, "潦草急就", Skill, Rare, fill, Retain(fill));
 }
 
