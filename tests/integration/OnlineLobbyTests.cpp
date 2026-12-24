@@ -242,14 +242,61 @@ void CheckDirectJoinAndRejections() {
   std::cout << "[PASS] OnlineLobby: direct join and room-not-found feedback\n";
 }
 
+void SendSetupAction(network::OnlineLobby& lobby, network::OnlineAdventureActionType type,
+                     int arg = -1) {
+  network::OnlineAdventureAction action;
+  action.type = type;
+  action.arg = arg;
+  Require(lobby.SubmitAdventureAction(action), "Adventure setup action failed");
+}
+
+void FinishOnlineSetup(network::OnlineLobby& host, network::OnlineLobby& guest,
+                       int hostCharacter = 1, int guestCharacter = 2) {
+  SendSetupAction(host, network::OnlineAdventureActionType::ChooseCharacter, hostCharacter);
+  SendSetupAction(guest, network::OnlineAdventureActionType::ChooseCharacter, guestCharacter);
+  Pump(host, guest, [&] {
+    const auto view = host.AdventureView();
+    const auto guest_view = guest.AdventureView();
+    return view.players.size() == 2 &&
+           view.players[0].character == static_cast<std::uint32_t>(hostCharacter) &&
+           view.players[1].character == static_cast<std::uint32_t>(guestCharacter) &&
+           guest_view.revision == view.revision && guest_view.phase == view.phase;
+  });
+  SendSetupAction(host, network::OnlineAdventureActionType::ConfirmCharacter);
+  SendSetupAction(guest, network::OnlineAdventureActionType::ConfirmCharacter);
+  Pump(host, guest, [&] {
+    const auto view = host.AdventureView();
+    return view.phase == network::OnlineAdventurePhase::AncientSelect &&
+           view.players.size() == 2 && view.players[0].characterConfirmed &&
+           view.players[1].characterConfirmed &&
+           !view.players[0].ancientChoices.empty() && !view.players[1].ancientChoices.empty() &&
+           guest.AdventureView().revision == view.revision &&
+           guest.AdventureView().phase == network::OnlineAdventurePhase::AncientSelect;
+  });
+  SendSetupAction(host, network::OnlineAdventureActionType::ChooseAncient, 0);
+  SendSetupAction(guest, network::OnlineAdventureActionType::ChooseAncient, 0);
+  Pump(host, guest, [&] {
+    const auto view = host.AdventureView();
+    return view.players.size() == 2 && view.players[0].ancientSelection == 0 &&
+           view.players[1].ancientSelection == 0 &&
+           guest.AdventureView().revision == view.revision;
+  });
+  SendSetupAction(host, network::OnlineAdventureActionType::ConfirmAncient);
+  SendSetupAction(guest, network::OnlineAdventureActionType::ConfirmAncient);
+  Pump(host, guest, [&] {
+    const auto view = host.AdventureView();
+    return view.phase == network::OnlineAdventurePhase::Map && view.players.size() == 2 &&
+           guest.AdventureView().revision == view.revision &&
+           guest.AdventureView().phase == network::OnlineAdventurePhase::Map;
+  });
+}
+
 void CheckAdventureStartAndBattleSync() {
   network::OnlineLobby host;
   Require(host.StartAdventureHost("冒险房间", "房主一", 20261220, protocol::RoomId{6789},
                                   HostConfig()),
           "Adventure host failed to start");
-  Require(host.HostRun() != nullptr && host.HostAdventureHost() != nullptr &&
-              host.HostClient() != nullptr,
-          "Adventure host state missing");
+  Require(host.HostClient() != nullptr, "Adventure host state missing");
   Require(!host.StartAdventureBattle() && !host.LastError().empty(),
           "Battle started before both players ready");
 
@@ -270,6 +317,10 @@ void CheckAdventureStartAndBattleSync() {
   Pump(host, guest, [&] {
     return host.HostAdventureStarted() && guest.GuestAdventureStarted();
   });
+  Require(host.HostRun() == nullptr && host.HostAdventureHost() == nullptr &&
+              host.AdventureView().phase == network::OnlineAdventurePhase::CharacterSelect,
+          "Adventure did not start with character selection");
+  FinishOnlineSetup(host, guest);
   const auto start_view = host.AdventureView();
   Require(start_view.phase == network::OnlineAdventurePhase::Map &&
               !start_view.available.empty() && start_view.players.size() == 2,
@@ -633,6 +684,7 @@ void StartOnlineAdventure(network::OnlineLobby& host, network::OnlineLobby& gues
   Pump(host, guest, [&] {
     return host.HostAdventureStarted() && guest.GuestAdventureStarted();
   });
+  FinishOnlineSetup(host, guest);
 }
 
 void CheckOnlinePlayableBattleLoop() {
@@ -656,6 +708,36 @@ void CheckOnlinePlayableBattleLoop() {
               host.AdventureView().current == chosen,
           "Same map vote did not enter the shared node");
   Pump(host, guest, [&] { return host.HostBattleStarted() && guest.GuestBattleStarted(); });
+
+  const auto before_restart_host = host.HostClient()->latestSnapshot();
+  Require(before_restart_host.has_value(), "Initial online battle snapshot missing");
+  const auto* guest_session = guest.GuestClient()->Session();
+  Require(guest_session && guest_session->CurrentBattleMap().has_value(),
+          "The room map must still be available after character and Ancient selection");
+#ifdef NDEBUG
+  Require(!host.DebugWinAdventureBattle() && !host.HostClient()->latestSnapshot()->outcome,
+          "Release must not expose the host's debug victory shortcut");
+#endif
+  const auto old_battle = before_restart_host->stamp.battle;
+  Require(host.RestartAdventureBattle(), "Host reset battle (SL) failed");
+  Pump(host, guest, [&] {
+    const auto host_snapshot = host.HostClient()->latestSnapshot();
+    const auto guest_snapshot = guest.GuestClient()->latestSnapshot();
+    return host_snapshot && guest_snapshot &&
+           host_snapshot->stamp.battle != old_battle &&
+           host_snapshot->stamp.battle == guest_snapshot->stamp.battle &&
+           host_snapshot->stamp.version == 1 && host_snapshot->stamp.round == 1 &&
+           host.HostBattleStarted() && guest.GuestBattleStarted();
+  });
+  const auto restarted_host = host.HostClient()->latestSnapshot();
+  const auto restarted_guest = guest.GuestClient()->latestSnapshot();
+  Require(restarted_host && restarted_guest &&
+              restarted_host->players.size() == before_restart_host->players.size() &&
+              restarted_host->players[0].combatant.hp ==
+                  before_restart_host->players[0].combatant.hp &&
+              restarted_host->players[0].hand.size() == 5 &&
+              restarted_guest->players[0].hand.size() == 5,
+          "Restarted battle did not restore the opening snapshot");
 
   auto host_facade = std::make_unique<cocosthespire::BattleFacadeAdapter>(
       std::make_unique<cocosthespire::OnlineBattleView>(*host.HostClient()),
@@ -736,6 +818,7 @@ void CheckOnlinePlayableBattleLoop() {
   Pump(host, guest, [&] {
     return host.AdventureView().revision > before_conflict &&
            host.AdventureView().phase != network::OnlineAdventurePhase::Map &&
+           host.AdventureView().phase != network::OnlineAdventurePhase::RouteDraw &&
            guest.AdventureView().revision == host.AdventureView().revision;
   });
   const auto conflict_view = host.AdventureView();

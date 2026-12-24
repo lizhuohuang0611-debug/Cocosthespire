@@ -133,6 +133,32 @@ void WritePlayerView(cts::protocol::BinaryWriter& writer,
         writer.Bool(item.sold);
     }
     writer.I32(player.removalPrice);
+    writer.U32(player.character);
+    writer.Bool(player.characterConfirmed);
+    writer.U64(player.ancientId);
+    writer.Bool(player.ancientConfirmed);
+    writer.I32(player.ancientSelection);
+    writer.U32(static_cast<std::uint32_t>(player.ancientChoices.size()));
+    for (const auto& choice : player.ancientChoices)
+    {
+        writer.U64(choice.id);
+        WriteString(writer, choice.name);
+        WriteString(writer, choice.effect);
+        writer.I32(choice.hpCost);
+        writer.I32(choice.maxHpCost);
+        writer.I32(choice.starterCount);
+    }
+    writer.U32(static_cast<std::uint32_t>(player.relics.size()));
+    for (const auto relic : player.relics)
+    {
+        writer.U64(relic);
+    }
+    writer.U32(static_cast<std::uint32_t>(player.potions.size()));
+    for (const auto potion : player.potions)
+    {
+        writer.U32(potion);
+    }
+    writer.I32(player.potionCapacity);
     writer.U32(static_cast<std::uint32_t>(player.eventTradeCandidates.size()));
     for (const auto id : player.eventTradeCandidates)
     {
@@ -201,6 +227,49 @@ OnlinePlayerAdventureView ReadPlayerView(cts::protocol::BinaryReader& reader)
         player.shopPotions.push_back(item);
     }
     player.removalPrice = reader.I32();
+    player.character = reader.U32();
+    player.characterConfirmed = reader.Bool();
+    player.ancientId = reader.U64();
+    player.ancientConfirmed = reader.Bool();
+    player.ancientSelection = reader.I32();
+    const std::uint32_t ancientCount = reader.CollectionSize();
+    if (!reader.Ok() || ancientCount > 16)
+    {
+        reader.Fail();
+        return player;
+    }
+    for (std::uint32_t i = 0; i < ancientCount; ++i)
+    {
+        OnlineAncientChoiceView choice;
+        choice.id = reader.U64();
+        choice.name = ReadString(reader);
+        choice.effect = ReadString(reader);
+        choice.hpCost = reader.I32();
+        choice.maxHpCost = reader.I32();
+        choice.starterCount = reader.I32();
+        player.ancientChoices.push_back(choice);
+    }
+    const std::uint32_t relicCount = reader.CollectionSize();
+    if (!reader.Ok() || relicCount > 256)
+    {
+        reader.Fail();
+        return player;
+    }
+    for (std::uint32_t i = 0; i < relicCount; ++i)
+    {
+        player.relics.push_back(reader.U64());
+    }
+    const std::uint32_t heldPotionCount = reader.CollectionSize();
+    if (!reader.Ok() || heldPotionCount > 64)
+    {
+        reader.Fail();
+        return player;
+    }
+    for (std::uint32_t i = 0; i < heldPotionCount; ++i)
+    {
+        player.potions.push_back(reader.U32());
+    }
+    player.potionCapacity = reader.I32();
     const std::uint32_t candidateCount = reader.CollectionSize();
     if (!reader.Ok() || candidateCount > reader.Remaining() / sizeof(std::uint32_t))
     {
@@ -288,7 +357,7 @@ bool DecodeOnlineAdventureAction(const std::vector<std::uint8_t>& bytes,
 {
     cts::protocol::BinaryReader reader(bytes.data(), bytes.size());
     const std::uint8_t type = reader.U8();
-    if (!reader.Ok() || type > static_cast<std::uint8_t>(OnlineAdventureActionType::LeaveRoom))
+    if (!reader.Ok() || type > static_cast<std::uint8_t>(OnlineAdventureActionType::ConfirmAncient))
     {
         return false;
     }
@@ -344,6 +413,7 @@ std::vector<std::uint8_t> EncodeOnlineAdventureView(const OnlineAdventureView& v
     writer.I32(view.eventDecision);
     writer.I32(view.eventChoice);
     writer.I32(view.eventGroup);
+    writer.I32(view.drawChosen);
     writer.Bool(view.eventTrade);
     writer.U64(view.eventCardNoticeId);
     return writer.Take();
@@ -355,7 +425,7 @@ bool DecodeOnlineAdventureView(const std::vector<std::uint8_t>& bytes, OnlineAdv
     view = OnlineAdventureView{};
     view.revision = reader.U64();
     const std::uint8_t phase = reader.U8();
-    if (!reader.Ok() || phase > static_cast<std::uint8_t>(OnlineAdventurePhase::Defeat))
+    if (!reader.Ok() || phase > static_cast<std::uint8_t>(OnlineAdventurePhase::RouteDraw))
     {
         return false;
     }
@@ -422,6 +492,7 @@ bool DecodeOnlineAdventureView(const std::vector<std::uint8_t>& bytes, OnlineAdv
     view.eventDecision = reader.I32();
     view.eventChoice = reader.I32();
     view.eventGroup = reader.I32();
+    view.drawChosen = reader.I32();
     view.eventTrade = reader.Bool();
     view.eventCardNoticeId = reader.U64();
     return reader.Ok() && reader.Remaining() == 0;
@@ -461,6 +532,7 @@ void OnlineAdventureFlow::ResetRoomState()
 {
     mapVotes_[0] = -1;
     mapVotes_[1] = -1;
+    drawChosen_ = -1;
     for (int i = 0; i < 2; ++i)
     {
         cardOffers_[i].clear();
@@ -539,6 +611,11 @@ std::optional<protocol::BattleId> OnlineAdventureFlow::TakePendingBattle()
 std::uint64_t OnlineAdventureFlow::BattleSeed(protocol::BattleId battle) const
 {
     const std::uint64_t id = static_cast<std::uint64_t>(battle);
+    const auto found = battleSeeds_.find(id);
+    if (found != battleSeeds_.end())
+    {
+        return found->second;
+    }
     return (seed_ ^ (id * 0x9E3779B97F4A7C15ULL)) ^ 0xA5A5A5A5C3C3C3C3ULL;
 }
 
@@ -563,6 +640,10 @@ bool OnlineAdventureFlow::Apply(PlayerId player, const OnlineAdventureAction& ac
     if (phase_ == OnlineAdventurePhase::Map && action.type == OnlineAdventureActionType::MapVote)
     {
         return ApplyMapVote(seat, action.arg);
+    }
+    if (phase_ == OnlineAdventurePhase::RouteDraw && action.type == OnlineAdventureActionType::MapVote)
+    {
+        return false;
     }
     if (phase_ == OnlineAdventurePhase::RewardCards &&
         action.type == OnlineAdventureActionType::ChooseCard)
@@ -650,8 +731,28 @@ bool OnlineAdventureFlow::ApplyMapVote(int seat, int node)
                      ? mapVotes_[0]
                      : mapVotes_[1];
     }
+    if (mapVotes_[0] != mapVotes_[1])
+    {
+        drawChosen_ = chosen;
+        phase_ = OnlineAdventurePhase::RouteDraw;
+        message_.clear();
+        Touch();
+        return true;
+    }
+    return EnterChosenRoute(chosen);
+}
+
+bool OnlineAdventureFlow::EnterChosenRoute(int chosen)
+{
+    const std::vector<int> available = AvailableNodes();
+    if (std::find(available.begin(), available.end(), chosen) == available.end())
+    {
+        SetMessage("无法进入所选房间");
+        return false;
+    }
     mapVotes_[0] = -1;
     mapVotes_[1] = -1;
+    drawChosen_ = -1;
     const auto room = run_.Enter(static_cast<MapNodeId>(chosen));
     if (!room)
     {
@@ -664,6 +765,29 @@ bool OnlineAdventureFlow::ApplyMapVote(int seat, int node)
     EnterRoom(room->type);
     Touch();
     return true;
+}
+
+bool OnlineAdventureFlow::CompleteRouteDraw()
+{
+    if (phase_ != OnlineAdventurePhase::RouteDraw || drawChosen_ < 0)
+    {
+        return false;
+    }
+    return EnterChosenRoute(drawChosen_);
+}
+
+protocol::BattleId OnlineAdventureFlow::RestartBattle()
+{
+    if (!activeBattle_.has_value())
+    {
+        return protocol::BattleId{0};
+    }
+    const std::uint64_t oldSeed = BattleSeed(
+        protocol::BattleId{static_cast<std::uint64_t>(*activeBattle_)});
+    RequestBattle();
+    battleSeeds_[static_cast<std::uint64_t>(*pendingBattle_)] = oldSeed;
+    Touch();
+    return *pendingBattle_;
 }
 
 void OnlineAdventureFlow::EnterRoom(RoomType type)
@@ -760,6 +884,9 @@ void OnlineAdventureFlow::BeginRewardCards(std::optional<BattleId> battle)
 {
     (void)battle;
     phase_ = OnlineAdventurePhase::RewardCards;
+    mapVotes_[0] = -1;
+    mapVotes_[1] = -1;
+    drawChosen_ = -1;
     for (int i = 0; i < 2; ++i) OpenNextBattleCardGroup(i);
     if (rewardPending_[0] || rewardPending_[1])
     {
@@ -1066,6 +1193,24 @@ bool OnlineAdventureFlow::ApplyEventVote(int seat, int option, int target)
     if (!room)
     {
         return false;
+    }
+    if ((room->phase == cts::content::EventPhase::Choosing ||
+         room->phase == cts::content::EventPhase::Rematch) &&
+        room->votes.find(SeatPlayer(0)) != room->votes.end() &&
+        room->votes.find(SeatPlayer(1)) != room->votes.end() &&
+        room->votes.at(SeatPlayer(0)) != room->votes.at(SeatPlayer(1)) &&
+        cts::content::FindEvent(room->id) != nullptr &&
+        cts::content::FindEvent(room->id)->decision != cts::content::EventDecision::Vote)
+    {
+        const bool firstWins = std::uniform_int_distribution<int>(0, 1)(routeRandom_) == 0;
+        const cts::battle::PlayerId winner = firstWins ? SeatPlayer(0) : SeatPlayer(1);
+        const cts::battle::PlayerId loser = firstWins ? SeatPlayer(1) : SeatPlayer(0);
+        run_.Vote(loser, static_cast<std::size_t>(room->votes.at(winner)));
+        room = run_.Rooms().Current();
+        if (!room)
+        {
+            return false;
+        }
     }
     if (room->phase == cts::content::EventPhase::Choosing ||
         room->phase == cts::content::EventPhase::Rematch)
@@ -1498,13 +1643,15 @@ OnlineAdventureView OnlineAdventureFlow::View()
     const auto& map = run_.Rooms().Rooms().Map();
     view.stage = map.stage;
     view.finalMap = map.stage >= 4;
-    view.current = current_;
+    view.current = phase_ == OnlineAdventurePhase::RouteDraw ? drawChosen_ : current_;
+    view.drawChosen = drawChosen_;
     view.won = phase_ == OnlineAdventurePhase::Finished;
     view.defeated = phase_ == OnlineAdventurePhase::Defeat;
     view.message = message_;
-    if (current_ >= 0 && static_cast<std::size_t>(current_) < map.nodes.size())
+    const int displayNode = phase_ == OnlineAdventurePhase::RouteDraw ? current_ : view.current;
+    if (displayNode >= 0 && static_cast<std::size_t>(displayNode) < map.nodes.size())
     {
-        view.floor = map.nodes[static_cast<std::size_t>(current_)].floor;
+        view.floor = map.nodes[static_cast<std::size_t>(displayNode)].floor;
     }
     for (std::size_t i = 0; i < map.nodes.size(); ++i)
     {
@@ -1540,7 +1687,8 @@ OnlineAdventureView OnlineAdventureFlow::View()
         pv.gold = player.gold;
         pv.deckSize = static_cast<int>(player.deck.size());
         pv.deckCards = ToCardRefs(player.deck);
-        if (phase_ == OnlineAdventurePhase::Map)
+        pv.character = static_cast<std::uint32_t>(player.character);
+        if (phase_ == OnlineAdventurePhase::Map || phase_ == OnlineAdventurePhase::RouteDraw)
         {
             pv.vote = mapVotes_[i];
         }
@@ -1561,6 +1709,18 @@ OnlineAdventureView OnlineAdventureFlow::View()
             {
                 pv.vote = static_cast<int>(vote->second);
             }
+        }
+        if (const auto* assets = run_.Resources().Assets(SeatPlayer(i)))
+        {
+            for (const auto relic : assets->acquisitionOrder)
+            {
+                pv.relics.push_back(static_cast<std::uint64_t>(relic));
+            }
+            for (const auto potion : assets->potions.held())
+            {
+                pv.potions.push_back(static_cast<std::uint32_t>(potion));
+            }
+            pv.potionCapacity = static_cast<int>(assets->potions.capacity());
         }
         switch (phase_)
         {

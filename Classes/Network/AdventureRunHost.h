@@ -31,7 +31,9 @@ std::optional<protocol::BattleMapView> ProjectBattleMap(const cts::content::Adve
 class AdventureRunBattleCore final : public IBattleCore
 {
 public:
+    AdventureRunBattleCore();
     explicit AdventureRunBattleCore(cts::content::AdventureRun& run);
+    void SetRun(cts::content::AdventureRun& run);
 
     protocol::BattleStartResult Start(const protocol::BattleSetup& setup) override;
     protocol::BattleUpdate Submit(protocol::PlayerId authenticated,
@@ -43,7 +45,7 @@ public:
     std::optional<protocol::BattleMapView> StartedMap() const override;
 
 private:
-    cts::content::AdventureRun& run_;
+    cts::content::AdventureRun* run_;
 };
 
 class AdventureRunHost
@@ -53,6 +55,7 @@ public:
 
     // 以 AdventureRun 当前房间和永久资源开战；客户端提供的玩家与遭遇不参与装配。
     bool StartRoomBattle(HostSession& session, protocol::BattleId battle, std::uint64_t seed);
+    bool RestartRoomBattle(HostSession& session, protocol::BattleId battle, std::uint64_t seed);
     RestoreBattleFactory MakeRestoreFactory(std::uint64_t seed);
     protocol::RoomCheckpoint MakeRoomCheckpoint(std::uint64_t seed) const;
 

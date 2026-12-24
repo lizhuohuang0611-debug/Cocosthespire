@@ -52,6 +52,7 @@ private:
     std::unique_ptr<IBattleViewClient> client_;
     battle::PlayerId local_player_;
     mutable BattleViewState view_;
+    std::optional<battle::BattleId> event_battle_;
     std::vector<BattleEvent> events_;
     std::optional<battle::CommandId> pending_potion_use_;
     std::optional<battle::BattleVersion> pending_potion_version_;

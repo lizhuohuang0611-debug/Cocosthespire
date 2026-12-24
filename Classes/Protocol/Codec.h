@@ -19,7 +19,7 @@
 namespace cts::protocol
 {
 
-inline constexpr std::uint16_t kProtocolVersion = 13;  // 联机仿制印章同步本席可选牌组下标。
+inline constexpr std::uint16_t kProtocolVersion = 14;  // 合并角色、先古与路线状态，以及分席交易和奖励；拒绝旧客户端。
 inline constexpr std::size_t kFrameHeaderBytes = 12;
 
 enum class MessageType : std::uint16_t

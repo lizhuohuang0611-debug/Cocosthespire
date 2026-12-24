@@ -202,7 +202,7 @@ void DiscoveryTcp() {
   net::HostSession host(std::move(listener), room, "Host", std::make_unique<net::BattleCoreAdapter>(registry));
   net::HostBattleClient local(host);
   net::GuestBattleClient guest("127.0.0.1", host.Port(), room, "Guest");
-  Check(protocol::kProtocolVersion == 13 && guest.Valid() && guest.StartJoin(), "TCP v13 join failed");
+  Check(protocol::kProtocolVersion == 14 && guest.Valid() && guest.StartJoin(), "TCP v14 join failed");
   std::vector<BattleUpdate> hostUpdates, guestUpdates;
   const auto pump = [&](const auto& done) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);

@@ -1,6 +1,6 @@
 # B → C｜战斗与局外卡面、选牌和费用
 
-`feature/b-content` 本地扩卡交接，协议已升到 v13。以当前工作树的卡面和 UI 入口为准，**不要再应用旧的 `content-card-ui-c.patch`**。[当前卡面表](content-card-descriptions-c.tsv) 与本轮卡面导出一致，游戏不读取该文件。[旧显示对比](content-card-display-c.tsv) 仅作历史参考；本页不声明本轮测试通过。
+`feature/b-content` 本地扩卡交接，协议已升到 v14。以当前工作树的卡面和 UI 入口为准，**不要再应用旧的 `content-card-ui-c.patch`**。[当前卡面表](content-card-descriptions-c.tsv) 与本轮卡面导出一致，游戏不读取该文件。[旧显示对比](content-card-display-c.tsv) 仅作历史参考；本页不声明本轮测试通过。
 
 ## 卡面从哪里取
 

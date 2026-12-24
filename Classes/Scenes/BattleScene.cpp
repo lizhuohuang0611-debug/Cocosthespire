@@ -12,6 +12,7 @@
 #include "Common/Constants.h"
 #include "Common/GameSession.h"
 #include "Common/OnlineGame.h"
+#include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
 #include "Content/Characters.h"
 #include "Content/Potions/PotionCatalog.h"
@@ -233,8 +234,17 @@ bool BattleScene::init()
         else if (code == EventKeyboard::KeyCode::KEY_1)
         {
             // 小键盘 1：调试胜利。GLFW 把数字小键盘映射到普通数字键，因此两者都生效。
-            if (!online_ && !boss_test_session_ && !battle_finished_ && !resolving_ &&
-                GameSession::Get().DebugWinBattle())
+            if (online_)
+            {
+                if (online_host_ && !battle_finished_ && !resolving_ &&
+                    OnlineGame::Get().lobby().DebugWinAdventureBattle())
+                {
+                    facade_->Poll();
+                    ResolveEvents();
+                }
+            }
+            else if (!boss_test_session_ && !battle_finished_ && !resolving_ &&
+                     GameSession::Get().DebugWinBattle())
             {
                 facade_->Poll();
                 ResolveEvents();
@@ -253,6 +263,7 @@ bool BattleScene::init()
     if (online_)
     {
         last_revision_ = facade_->Revision();
+        online_battle_id_ = facade_->GetState().battle_id;
         schedule([this](float) { OnlineTick(); }, "online_battle_poll");
     }
     return true;
@@ -277,6 +288,81 @@ void BattleScene::onExit()
     Layer::onExit();
 }
 
+std::string BattleScene::OnlineBattleTitle()
+{
+    int floor = 1;
+    int stage = 1;
+    const cts::network::OnlineAdventureView view =
+        OnlineGame::Get().lobby().AdventureView();
+    if (view.floor > 0)
+    {
+        floor = view.floor;
+    }
+    if (view.stage > 0)
+    {
+        stage = view.stage;
+    }
+    std::string text = "联机合作 · 第 " + std::to_string(stage) + " 阶段 · 第 " +
+                       std::to_string(floor) + " 层 · 战斗";
+    return text;
+}
+
+cocos2d::Color3B BattleScene::OnlineCharacterColor(int seat)
+{
+    const cts::network::OnlineAdventureView view =
+        OnlineGame::Get().lobby().AdventureView();
+    if (seat < 0 || static_cast<std::size_t>(seat) >= view.players.size())
+    {
+        return Color3B(122, 62, 62);
+    }
+    const auto id = static_cast<cts::battle::CharacterDefinitionId>(
+        view.players[static_cast<std::size_t>(seat)].character);
+    if (id == cts::content::kSilentCharacter)
+    {
+        return Color3B(62, 104, 96);
+    }
+    if (id == cts::content::kRoninCharacter)
+    {
+        return Color3B(88, 78, 132);
+    }
+    return Color3B(122, 62, 62);
+}
+
+std::string BattleScene::OnlineCharacterName(int seat)
+{
+    const cts::network::OnlineAdventureView view =
+        OnlineGame::Get().lobby().AdventureView();
+    auto id = cts::content::kIroncladCharacter;
+    if (seat >= 0 && static_cast<std::size_t>(seat) < view.players.size() &&
+        view.players[static_cast<std::size_t>(seat)].character != 0)
+    {
+        id = static_cast<cts::battle::CharacterDefinitionId>(
+            view.players[static_cast<std::size_t>(seat)].character);
+    }
+    if (const auto* info = cts::content::FindCharacterInfo(id))
+    {
+        return std::string(info->name);
+    }
+    return "铁甲战士";
+}
+
+std::vector<std::string> BattleScene::OnlineRelicNames()
+{
+    std::vector<std::string> names;
+    const cts::network::OnlineAdventureView view =
+        OnlineGame::Get().lobby().AdventureView();
+    const std::size_t seat = online_host_ ? 0 : 1;
+    if (seat >= view.players.size())
+    {
+        return names;
+    }
+    for (const auto relic : view.players[seat].relics)
+    {
+        names.push_back(RelicName(static_cast<cts::battle::RelicDefinitionId>(relic)));
+    }
+    return names;
+}
+
 void BattleScene::BuildTopBar()
 {
     auto* bar = DrawNode::create();
@@ -292,7 +378,7 @@ void BattleScene::BuildTopBar()
         (test_info ? std::string(test_info->tag) + " 测试 · " : "Boss 测试 · ") +
             (boss_test_config_.practice ? "练习" : "原始") +
             " · 种子 " + std::to_string(boss_test_config_.seed) :
-        online_ ? "联机合作 · 第 1 层 · 战斗" :
+        online_ ? OnlineBattleTitle() :
         "第 " + std::to_string(local_session_->floor_number()) + " 层 · " +
             ToDisplayName(local_session_->current_node_type());
     auto* title = theme::MakeLabel(title_text, 20.0f);
@@ -336,7 +422,7 @@ void BattleScene::BuildTopBar()
     relic_bar_->setPosition(40.0f, 642.0f);
     if (online_)
     {
-        relic_bar_->SetRelics(std::vector<std::string>());
+        relic_bar_->SetRelics(OnlineRelicNames());
     }
     else
     {
@@ -352,6 +438,7 @@ void BattleScene::BuildPlayerArea()
     if (online_)
     {
         player_name = online_host_ ? "你（房主）" : "你（访客）";
+        color = OnlineCharacterColor(online_host_ ? 0 : 1);
     }
     else
     {
@@ -402,12 +489,9 @@ void BattleScene::BuildPlayerArea()
 
 void BattleScene::BuildAllyArea()
 {
-    const Color3B color(122, 62, 62);
-    std::string character_name = "铁甲战士";
-    if (const auto* info = cts::content::FindCharacterInfo(cts::content::kIroncladCharacter))
-    {
-        character_name = std::string(info->name);
-    }
+    const int ally_seat = online_host_ ? 1 : 0;
+    const Color3B color = OnlineCharacterColor(ally_seat);
+    std::string character_name = OnlineCharacterName(ally_seat);
 
     ally_body_ = Node::create();
     ally_body_->setPosition(140.0f, kPlayerY);
@@ -602,7 +686,8 @@ void BattleScene::BuildPauseOverlay()
     pause_overlay_->addChild(veil);
 
     const bool can_save = !online_ && !boss_test_session_;
-    const float panel_height = can_save ? 340.0f : 260.0f;
+    const bool can_reset = online_ && online_host_;
+    const float panel_height = (can_save || can_reset) ? 340.0f : 260.0f;
     const Rect panel_rect(kDesignWidth * 0.5f - 220.0f,
                           kDesignHeight * 0.5f - panel_height * 0.5f, 440.0f, panel_height);
     auto* panel = DrawNode::create();
@@ -614,8 +699,8 @@ void BattleScene::BuildPauseOverlay()
     title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 52.0f);
     pause_overlay_->addChild(title);
 
-    const float resume_y = can_save ? panel_rect.getMidY() + 46.0f
-                                    : panel_rect.getMidY() - 6.0f;
+    const float resume_y = (can_save || can_reset) ? panel_rect.getMidY() + 46.0f
+                                                   : panel_rect.getMidY() - 6.0f;
     auto* resume = FlatButton::Create("继续战斗", Size(260, 54), [this]() { TogglePause(); });
     resume->SetAccent(true);
     resume->setPosition(panel_rect.getMidX(), resume_y);
@@ -638,6 +723,24 @@ void BattleScene::BuildPauseOverlay()
         });
         save_quit->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 18.0f);
         pause_overlay_->addChild(save_quit);
+    }
+
+    if (can_reset)
+    {
+        auto* reset = FlatButton::Create("重置当前战斗（SL）", Size(260, 54), [this]() {
+            if (!OnlineGame::Get().lobby().RestartAdventureBattle())
+            {
+                Toast::Show(this, "重置战斗失败");
+                return;
+            }
+            paused_ = false;
+            unschedule("online_battle_poll");
+            unschedule("battle_event");
+            battle_finished_ = true;
+            SceneRouter::GoToOnlineBattle();
+        });
+        reset->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 18.0f);
+        pause_overlay_->addChild(reset);
     }
 
     auto* abandon = FlatButton::Create(
@@ -776,8 +879,20 @@ void BattleScene::RefreshAll()
     turn_label_->setString("第 " + std::to_string(state.turn_number) + " 回合");
     if (end_turn_button_ != nullptr)
     {
-        end_turn_button_->SetText(state.pending_choice.active ? "等待选择" :
-                                   state.phase == TurnPhase::kPlayerTurn ? "结束回合" : "敌方行动中");
+        const char* end_text = "敌方行动中";
+        if (state.pending_choice.active)
+        {
+            end_text = "等待选择";
+        }
+        else if (state.phase == TurnPhase::kPlayerTurn)
+        {
+            end_text = "结束回合";
+        }
+        else if (online_ && state.self_ready)
+        {
+            end_text = "等待队友结束回合";
+        }
+        end_turn_button_->SetText(end_text);
     }
     RefreshChoicePanel();
     RefreshPotionButton();
@@ -2002,9 +2117,52 @@ void BattleScene::OnlineTick()
     {
         return;
     }
-    OnlineGame::Get().lobby().Poll();
+    auto& lobby = OnlineGame::Get().lobby();
+    lobby.Poll();
+    if (!online_host_ && lobby.GuestDisconnected())
+    {
+        LeaveOnlineToMap();
+        return;
+    }
     facade_->Poll();
-    CloseInspectionIfInterrupted();
+    const auto& current_state = facade_->GetState();
+    // 正常终局也会停止 HostSession；先处理最终快照，再由 CheckBattleEnd 结算。
+    if (online_host_ && lobby.Host() != nullptr && !lobby.Host()->BattleRunning() &&
+        !battle_finished_ && !current_state.battle_over)
+    {
+        LeaveOnlineToMap();
+        return;
+    }
+    const std::uint64_t battle_id = current_state.battle_id;
+    if (battle_id != 0 && online_battle_id_ != 0 && battle_id != online_battle_id_)
+    {
+        online_battle_id_ = battle_id;
+        unschedule("battle_event");
+        unschedule("battle_end");
+        battle_finished_ = false;
+        resolving_ = false;
+        pending_events_.clear();
+        pending_index_ = 0;
+        paused_ = false;
+        if (pause_overlay_ != nullptr)
+        {
+            pause_overlay_->setVisible(false);
+        }
+        ClosePotionPanel();
+        CloseInspection();
+        choice_request_ = -1;
+        last_revision_ = facade_->Revision();
+        Toast::Show(this, "房主已重置本场战斗");
+        RefreshAll();
+    }
+    else
+    {
+        if (battle_id != 0 && online_battle_id_ == 0)
+        {
+            online_battle_id_ = battle_id;
+        }
+        CloseInspectionIfInterrupted();
+    }
     if (battle_finished_ || paused_)
     {
         return;
@@ -2090,7 +2248,9 @@ void BattleScene::LeaveOnlineToMap()
 {
     unschedule("online_battle_poll");
     unschedule("battle_event");
+    unschedule("battle_end");
     battle_finished_ = true;
+    CloseInspection();
     paused_ = false;
     if (pause_overlay_ != nullptr)
     {

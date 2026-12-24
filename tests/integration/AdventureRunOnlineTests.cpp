@@ -87,14 +87,14 @@ bool SameSnapshot(const battle::BattleSnapshot& a, const battle::BattleSnapshot&
              });
 }
 
-// The unchanged join payload must still reject a v12 peer before seating it.
-void CheckV12JoinRejected(network::HostSession& host) {
-  static_assert(protocol::kProtocolVersion == 13);
+// The unchanged join payload must still reject a v13 peer before seating it.
+void CheckV13JoinRejected(network::HostSession& host) {
+  static_assert(protocol::kProtocolVersion == 14);
   std::string error;
   auto oldGuest = network::TcpSocket::Connect("127.0.0.1", host.Port(), 1000, &error);
-  Require(oldGuest.IsValid(), "Cannot connect v12 test guest");
-  auto bytes = protocol::EncodeMessage(protocol::JoinRoomRequest{kRoom, true, "V12Guest"});
-  bytes[4] = 12;
+  Require(oldGuest.IsValid(), "Cannot connect v13 test guest");
+  auto bytes = protocol::EncodeMessage(protocol::JoinRoomRequest{kRoom, true, "V13Guest"});
+  bytes[4] = 13;
   bytes[5] = 0;
   std::size_t written = 0;
   while (written < bytes.size()) {
@@ -124,7 +124,7 @@ class OnlineRunPair {
     host_ = std::make_unique<network::HostSession>(std::move(listener), kRoom, "Host",
         std::make_unique<network::AdventureRunBattleCore>(run_));
     hostClient_ = std::make_unique<network::HostBattleClient>(*host_);
-    if (checkOldVersion) CheckV12JoinRejected(*host_);
+    if (checkOldVersion) CheckV13JoinRejected(*host_);
     ConnectGuest("Guest");
   }
 

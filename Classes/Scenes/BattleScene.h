@@ -48,6 +48,10 @@ private:
     };
 
     void BuildTopBar();
+    std::string OnlineBattleTitle();
+    cocos2d::Color3B OnlineCharacterColor(int seat);
+    std::string OnlineCharacterName(int seat);
+    std::vector<std::string> OnlineRelicNames();
     void BuildPlayerArea();
     void BuildAllyArea();
     void BuildEnemies();
@@ -160,6 +164,7 @@ private:
     bool online_ = false;
     bool online_host_ = false;
     std::uint64_t last_revision_ = 0;
+    std::uint64_t online_battle_id_ = 0;
 };
 
 }  // namespace cocosthespire

@@ -639,9 +639,13 @@ BattleFacadeAdapter::BattleFacadeAdapter(std::unique_ptr<IBattleViewClient> clie
 {
     // 开场帧（初始化阶段、首轮抽牌等）在这里消费掉，否则它们会留在客户端队列里，
     // 第一次出牌时才被 pollUpdates 取回并重播“敌方回合→你的回合”横幅。
-    for (const auto& update : client_->pollUpdates())
+    const auto updates = client_->pollUpdates();
+    const auto snapshot = client_->latestSnapshot();
+    for (const auto& update : updates)
     {
-        if (!update.frame) continue;
+        if (!update.frame || (snapshot && update.frame->snapshot.stamp.battle != snapshot->stamp.battle))
+            continue;
+        event_battle_ = update.frame->snapshot.stamp.battle;
         TrackChoice(*update.frame);
         for (const auto& event : update.frame->events)
         {
@@ -649,8 +653,9 @@ BattleFacadeAdapter::BattleFacadeAdapter(std::unique_ptr<IBattleViewClient> clie
                 AppendEvent(event, update.frame->snapshot);
         }
     }
-    if (const auto snapshot = client_->latestSnapshot())
+    if (snapshot)
     {
+        event_battle_ = snapshot->stamp.battle;
         ConvertSnapshot(*snapshot);
     }
 }
@@ -929,6 +934,8 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
     view_.discard_pile_size = static_cast<int>(player.piles.discard);
     view_.exhaust_pile_size = static_cast<int>(player.piles.exhaust);
     view_.phase = player_turn ? TurnPhase::kPlayerTurn : TurnPhase::kEnemyTurn;
+    view_.self_ready = player.ready;
+    view_.battle_id = static_cast<std::uint64_t>(snapshot.stamp.battle);
     view_.turn_number = static_cast<int>(snapshot.stamp.round);
     view_.battle_over = snapshot.outcome.has_value();
     view_.victory = snapshot.outcome && *snapshot.outcome == battle::BattleOutcome::Victory;
@@ -1181,6 +1188,24 @@ void BattleFacadeAdapter::ApplyUpdates(std::vector<battle::BattleUpdate> updates
 {
     for (auto& update : updates)
     {
+        if (update.frame)
+        {
+            const auto battle_id = update.frame->snapshot.stamp.battle;
+            if (event_battle_ && *event_battle_ != battle_id)
+            {
+                // 重置时丢弃旧战斗的待播事件，不丢弃新战斗的开场卡牌变化。
+                events_.clear();
+                pending_potion_use_.reset();
+                pending_potion_version_.reset();
+                choice_source_.reset();
+                choice_request_.reset();
+                choice_prompt_.clear();
+                next_choice_index_ = 0;
+                prev_player_block_ = -1;
+                prev_enemy_block_.clear();
+            }
+            event_battle_ = battle_id;
+        }
         for (const auto& result : update.results)
         {
             if (result.key.player != local_player_ || pending_potion_use_ != result.key.id)

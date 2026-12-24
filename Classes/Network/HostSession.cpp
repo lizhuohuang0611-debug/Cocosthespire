@@ -149,6 +149,35 @@ bool HostSession::StartAdventureBattleLocal(const protocol::BattleSetup& setup,
     return StartBattleLocal(setup, checkpoint, std::move(restoreFactory));
 }
 
+bool HostSession::RestartBattleLocal(const protocol::BattleSetup& setup,
+                                     const protocol::RoomCheckpoint& checkpoint,
+                                     RestoreBattleFactory restoreFactory)
+{
+    if (room_.Phase() != protocol::RoomPhase::InBattle || !battleRunning_ ||
+        !activeBattle_.has_value() || !core_)
+    {
+        return false;
+    }
+    const protocol::BattleId oldBattle = *activeBattle_;
+    protocol::BattleUpdate stopped = core_->Abort(oldBattle, protocol::BattleStopReason::RoomAborted);
+    if (!stopped.stopped.has_value())
+    {
+        stopped.stopped = protocol::BattleStopReason::RoomAborted;
+    }
+    Dispatch(stopped);
+    if (room_.SetReady(protocol::kHostPlayer, true) != RoomError::None ||
+        room_.SetReady(protocol::kGuestPlayer, true) != RoomError::None)
+    {
+        return false;
+    }
+    return StartBattleLocal(setup, checkpoint, std::move(restoreFactory));
+}
+
+void HostSession::InjectLocalUpdate(const protocol::BattleUpdate& update)
+{
+    Dispatch(update, protocol::kHostPlayer);
+}
+
 bool HostSession::LaunchBattle(const protocol::BattleSetup& setup)
 {
     if (room_.MarkBattleStarted(setup.battle) != RoomError::None)
