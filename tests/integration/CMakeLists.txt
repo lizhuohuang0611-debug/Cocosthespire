@@ -1,5 +1,9 @@
 # P6：真实 A+B+D 集成验收；不依赖 Cocos2d-x 或内部战斗模型。
-add_executable(cts_content_network_tests ContentNetworkTests.cpp)
+add_executable(cts_content_network_tests
+    ContentNetworkTests.cpp
+    ${CMAKE_SOURCE_DIR}/Classes/Common/BattleFacadeAdapter.cpp
+    ${CMAKE_SOURCE_DIR}/Classes/Integration/OnlineBattleView.cpp
+)
 target_link_libraries(cts_content_network_tests PRIVATE cts_content cts_network cts_core cts_protocol)
 target_compile_features(cts_content_network_tests PRIVATE cxx_std_17)
 set_target_properties(cts_content_network_tests PROPERTIES CXX_EXTENSIONS OFF)

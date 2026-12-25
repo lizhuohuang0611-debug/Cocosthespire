@@ -190,6 +190,7 @@ StatusType FromStatusId(battle::StatusTypeId id)
         case static_cast<unsigned>(battle::kDragonGreedViewStatus):
             return StatusType::kEnemyAbility;
         default: {
+            if (battle::IsPlayerAbilityStatus(id)) return StatusType::kPlayerAbility;
             const auto value = static_cast<std::uint32_t>(id);
             if ((value > battle::kMonsterAbilityStatusBase && value <= battle::kMonsterAbilityStatusBase +
                  static_cast<std::uint32_t>(battle::MonsterMechanic::InfectionMinion)) ||
@@ -199,6 +200,14 @@ StatusType FromStatusId(battle::StatusTypeId id)
             return StatusType::kUnknown;
         }
     }
+}
+
+StatusStack ProjectStatus(const battle::StatusView& status, bool suppressed = false)
+{
+    const auto type = FromStatusId(status.type);
+    const auto ability = type == StatusType::kEnemyAbility || type == StatusType::kPlayerAbility;
+    return {type, status.stacks, ability ? static_cast<std::uint32_t>(status.type) : 0u,
+            suppressed, status.remainingTurns};
 }
 
 IntentKind FromIntentKind(battle::IntentKind kind)
@@ -293,7 +302,11 @@ int StatusStacks(const std::vector<battle::StatusView>& statuses, battle::Status
     {
         if (status.type == type)
         {
-            return status.stacks;
+            const bool asleep = battle::SuppressedByGiantSleep(type, status.stacks) &&
+                std::any_of(statuses.begin(), statuses.end(), [](const auto& other) {
+                    return other.type == battle::kSleepingStatus && other.stacks > 0;
+                });
+            return asleep ? 0 : status.stacks;
         }
     }
     return 0;
@@ -448,7 +461,7 @@ int PlayerCardBlockPreview(const battle::PlayerView& player, int base, CardType 
 std::string DisplayStatus(battle::StatusTypeId id)
 {
     const auto type = FromStatusId(id);
-    return type == StatusType::kUnknown || type == StatusType::kEnemyAbility
+    return type == StatusType::kUnknown || type == StatusType::kEnemyAbility || type == StatusType::kPlayerAbility
         ? cts::content::StatusName(id) : ToDisplayName(type);
 }
 
@@ -456,7 +469,7 @@ std::string SpecialPreview(const battle::EnemyIntent& intent, const battle::Inte
 {
     if (intent.moveId >= 1000 && preview.status == battle::kStrengthStatus)
         return "支援力量 +" + std::to_string(preview.amount);
-    if (preview.status == battle::kSleepingStatus) return "入睡：清除并免疫减益";
+    if (preview.status == battle::kSleepingStatus) return "入睡：暂时压制减益";
     if (preview.status) return DisplayStatus(*preview.status);
     switch (intent.moveId)
     {
@@ -818,7 +831,7 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
     }
     for (const auto& status : player.combatant.statuses)
     {
-        view_.player.statuses.push_back(StatusStack{FromStatusId(status.type), status.stacks});
+        view_.player.statuses.push_back(ProjectStatus(status));
     }
     for (const auto& other : snapshot.players)
     {
@@ -835,7 +848,7 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         view_.ally.alive = other.combatant.hp > 0;
         for (const auto& status : other.combatant.statuses)
         {
-            view_.ally.statuses.push_back(StatusStack{FromStatusId(status.type), status.stacks});
+            view_.ally.statuses.push_back(ProjectStatus(status));
         }
         break;
     }
@@ -857,9 +870,9 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         view.phase = enemy.phase;
         for (const auto& status : enemy.combatant.statuses)
         {
-            const auto type = FromStatusId(status.type);
-            view.statuses.push_back({type, status.stacks,
-                type == StatusType::kEnemyAbility ? static_cast<std::uint32_t>(status.type) : 0u});
+            view.statuses.push_back(ProjectStatus(status,
+                battle::SuppressedByGiantSleep(status.type, status.stacks) &&
+                    StatusStacks(enemy.combatant.statuses, battle::kSleepingStatus) > 0));
         }
         view.has_intent = view.alive && enemy.intent.has_value();
         if (view.has_intent)

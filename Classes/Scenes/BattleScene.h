@@ -45,6 +45,7 @@ private:
         float radius = 56.0f;
         bool alive = true;
         bool feigning = false;
+        bool targetable = true;
     };
 
     void BuildTopBar();
@@ -88,13 +89,30 @@ private:
     cocos2d::Node* BeginPotionPanel(float width, float height, const std::string& title);
     void ClosePotionPanel();
 
-    void OnPlayRequested(int hand_index, int target_id);
+    struct QueuedPlay
+    {
+        std::uint64_t battle_id = 0;
+        int round = 0;
+        int instance_id = 0;
+        std::string card_name;
+        bool upgraded = false;
+        TargetType targeting = TargetType::kNone;
+        int target_id = -1;
+    };
+
+    bool CanAimCards(const BattleViewState& state) const;
+    void RefreshPlayNotice();
+    std::optional<int> ValidateQueuedPlay(const BattleViewState& state, const QueuedPlay& play) const;
+    void CancelQueuedPlay(bool notify = false);
+    void TrySubmitQueuedPlay(const BattleViewState& state);
+    void OnPlayRequested(const CardViewData& released, int target_id, bool dragged);
+    void SubmitPlay(int hand_index, int instance_id, int target_id);
     void OnEndTurn();
     void OnlineTick();
     void LeaveOnlineToMainMenu();
     void LeaveOnlineToMap();
     void LeaveBossTest(BossTestResult result);
-    void ResolveEvents();
+    void ResolveEvents(bool refresh_if_idle = true);
     void PlayNextEvent(float dt);
     void FinishResolution();
     float ApplyEvent(const BattleEvent& event);
@@ -133,6 +151,7 @@ private:
     cocos2d::Label* exhaust_label_ = nullptr;
     cocos2d::Label* turn_label_ = nullptr;
     cocos2d::Label* ally_state_label_ = nullptr;
+    cocos2d::Label* play_notice_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
     FlatButton* potion_button_ = nullptr;
     cocos2d::Node* potion_panel_ = nullptr;
@@ -165,6 +184,9 @@ private:
     bool online_host_ = false;
     std::uint64_t last_revision_ = 0;
     std::uint64_t online_battle_id_ = 0;
+    std::uint64_t hand_battle_id_ = 0;
+    int hand_round_ = 0;
+    std::optional<QueuedPlay> queued_play_;
 };
 
 }  // namespace cocosthespire

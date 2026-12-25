@@ -109,7 +109,7 @@ private:
     void ProcessHostAdventure();
     void BroadcastHostAdventureState();
     bool StartPendingHostBattle();
-    void ApplySetupAction(int seat, const OnlineAdventureAction& action);
+    bool ApplySetupAction(int seat, const OnlineAdventureAction& action);
     void TouchSetup();
     bool TryFinishSetup();
     OnlineAdventureView BuildSetupView();

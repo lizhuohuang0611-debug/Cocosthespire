@@ -454,7 +454,7 @@ class ExecuteEnemyOperation final : public GameAction {
       }
       case Op::StartNap:
         source->completedNaps = 0;
-        if (!set(kSleepingStatus, 1) || !StatusSystem::ClearDebuffsForGiantSleep(state, actor_)) return Fault();
+        if (!set(kSleepingStatus, 1)) return Fault();
         break;
       case Op::Nap: {
         const auto sleeping = StatusSystem::Stacks(state, actor_, kSleepingStatus);

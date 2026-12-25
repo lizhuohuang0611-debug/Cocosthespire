@@ -31,7 +31,6 @@ enum class StatusResult { Changed, Skipped, Fault };
  ***************************************************************************/
 class StatusSystem {
  public:
-  static bool ClearDebuffsForGiantSleep(BattleState& state, EntityId target);
   /***************************************************************************
     函数名称：IsSupported
     功    能：判断是否支持指定状态类型。
@@ -80,6 +79,11 @@ class StatusSystem {
   static std::optional<std::int32_t> Stacks(const BattleState& state,
                                             EntityId target,
                                             StatusTypeId type);
+
+  // 用于伤害等实际效果；普通 Stacks 仍返回层数，供显示、施加和衰减使用。
+  static std::optional<std::int32_t> EffectiveStacks(const BattleState& state,
+                                                    EntityId target,
+                                                    StatusTypeId type);
 
   /***************************************************************************
     函数名称：Apply

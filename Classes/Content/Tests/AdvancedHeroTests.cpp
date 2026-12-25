@@ -213,8 +213,15 @@ void CheckPowersAndNextTurn(bool up) {
   powers.Play(I(321));
   powers.Play(I(324));
   powers.Play(I(2));
-  Check(powers.Hero().hp == 100 && powers.Hero().block == 5 && powers.Hero().statuses.empty() &&
+  Check(powers.Hero().hp == 100 && powers.Hero().block == 5 &&
+        Stacks(powers.Hero(), kStrengthStatus) == 0 &&
         powers.Player().energy == (up ? 1 : 0), "轮初能力不应在安装时触发");
+  Check(Stacks(powers.Hero(), PlayerAbilityId(PlayerAbility::KeepBlock)) == 1 &&
+        Stacks(powers.Hero(), PlayerAbilityId(PlayerAbility::OpeningHpLoss)) == 1 &&
+        Stacks(powers.Hero(), PlayerAbilityId(PlayerAbility::OpeningBlock)) == (up ? 10 : 7) &&
+        Stacks(powers.Hero(), PlayerAbilityId(PlayerAbility::OpeningStrength)) == (up ? 4 : 3) &&
+        Stacks(powers.Hero(), PlayerAbilityId(PlayerAbility::OpeningEnergy)) == (up ? 2 : 1),
+        "轮初能力安装后应立即可见，实际收益仍在下一次轮初结算");
   for (int turn = 1; turn <= 2; ++turn) {
     powers.Next();
     Check(powers.Hero().hp == 100 - turn && powers.Hero().block == 5 + turn * (up ? 10 : 7) &&

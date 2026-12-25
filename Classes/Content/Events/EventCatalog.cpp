@@ -31,10 +31,12 @@ std::string Opponent(EventId id, int stage, bool rematch = false) {
   return std::string(encounter->tag) + " " + std::string(encounter->name);
 }
 
-std::string ArenaMatchup(int stage) {
-  return Opponent(EventId::T23, stage) + " → " + Opponent(EventId::T23, stage, true);
-}
 }  // namespace
+
+std::array<std::string_view, 2> ArenaOptions(bool rematch) {
+  if (rematch) return {"收手：每人拿 45 金币。", "加赛：赢了每人拿 1 件罕见遗物。"};
+  return {"登台：赢了可领 45 金币，或选择加赛。", "离开：不战斗。"};
+}
 
 const std::vector<EventInfo>& EventCatalog() {
   constexpr auto Solo = EventDecision::Solo;
@@ -42,11 +44,7 @@ const std::vector<EventInfo>& EventCatalog() {
   constexpr auto Vote = EventDecision::Vote;
   constexpr auto Individual = EventDecision::Individual;
   // 选项为 string_view，拼接的文案须与目录同寿命。
-  static const std::string arena =
-      "登台：指定战斗，无普通战利品（第 6～9 层，每人能获得金币且罕见常规遗物池有余量）。"
-      "首胜后可每人拿 45 金币收手，或放弃奖金加赛，连胜每人获得 1 件随机罕见常规遗物。"
-      "对阵（首场 → 加赛）：矿洞 " + ArenaMatchup(1) + "；地下古城 " + ArenaMatchup(2) +
-      "；王城与神殿 " + ArenaMatchup(3) + "。";
+  static const auto arena = ArenaOptions(false);
   static const std::string shift = "替人交班：指定战斗 " + Opponent(EventId::Y02, 1) +
       "，胜利获得 ER02 交班牌，每场首次打出基础【打击】后，下次基础【防御】额外获得 6 格挡。";
   static const std::string guard = "挑战守卫：指定战斗 " + Opponent(EventId::Z02, 2) +
@@ -109,7 +107,7 @@ const std::vector<EventInfo>& EventCatalog() {
        {"最平衡的卡牌：50 金币购买 1 张超级铁斩波（1 费，获得 7 格挡，造成 7 伤害，可升级两次）。购买后加入永久牌组并结束事件。",
         "最完美的卡牌：25 金币购买 1 张超级痛击（2 费，造成 10 伤害，施加 2 层易伤，可升级两次）。购买后加入永久牌组并结束事件。",
         "离开。"}},
-      {EventId::T23, "地下擂台", Together, {arena, "离开：不战斗、不领奖。"}},
+      {EventId::T23, "地下擂台", Together, {arena[0], arena[1]}},
 
       {EventId::T24, "遗物摊", Individual,
        {"普通货箱：支付 65 金币，获得 1 件随机普通常规遗物。",

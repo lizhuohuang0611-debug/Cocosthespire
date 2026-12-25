@@ -9,6 +9,17 @@
 namespace cts::network
 {
 
+std::optional<cts::battle::EnemyDefinitionId> OnlineBattleClient::EnemyDefinitionAt(
+    cts::battle::BattleId battle, std::size_t slot) const
+{
+    const auto* setup = CurrentSetup();
+    if (setup == nullptr || setup->battle != ToProtocol(battle) || slot >= setup->encounter.size())
+    {
+        return std::nullopt;
+    }
+    return ToBattle(setup->encounter[slot]);
+}
+
 HostBattleClient::HostBattleClient(HostSession& session)
     : session_(session)
 {
@@ -82,6 +93,12 @@ std::optional<protocol::BattleResolution> HostBattleClient::FinalResolution() co
 HostSession& HostBattleClient::Session()
 {
     return session_;
+}
+
+const protocol::BattleSetup* HostBattleClient::CurrentSetup() const
+{
+    const auto& setup = session_.CurrentSetup();
+    return setup ? &*setup : nullptr;
 }
 
 void HostBattleClient::Drain()
@@ -232,6 +249,16 @@ const std::string& GuestBattleClient::LastError() const
 ClientSession* GuestBattleClient::Session()
 {
     return session_.get();
+}
+
+const protocol::BattleSetup* GuestBattleClient::CurrentSetup() const
+{
+    if (!session_)
+    {
+        return nullptr;
+    }
+    const auto& setup = session_->CurrentSetup();
+    return setup ? &*setup : nullptr;
 }
 
 void GuestBattleClient::Drain()

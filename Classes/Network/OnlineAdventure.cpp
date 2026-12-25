@@ -8,6 +8,7 @@
 #include "Content/Maps/StageMap.h"
 #include "Content/Relics/BossRewards.h"
 #include "Content/Relics/RelicCatalog.h"
+#include "Content/Relics/RelicPool.h"
 #include "Protocol/BinaryReader.h"
 #include "Protocol/BinaryWriter.h"
 
@@ -22,12 +23,22 @@ using cts::battle::BattleId;
 using cts::content::CampAction;
 using cts::battle::DeckEntry;
 using cts::content::EventId;
+using cts::content::EventPhase;
 using cts::content::EventRelicTargets;
 using cts::content::EventTargets;
 using cts::content::MapNodeId;
 using cts::battle::PlayerId;
 using cts::battle::RelicDefinitionId;
 using cts::content::RoomType;
+
+// The vote action already has a second argument; use it to distinguish the
+// arena's two ballots, whose option IDs are otherwise identical.
+constexpr int kArenaRematchGroup = 1;
+
+bool IsArenaRematch(const cts::content::EventRoom& room)
+{
+    return room.id == EventId::T23 && room.phase == EventPhase::Rematch;
+}
 
 void WriteString(cts::protocol::BinaryWriter& writer, const std::string& value)
 {
@@ -51,11 +62,11 @@ void WriteCards(cts::protocol::BinaryWriter& writer, const std::vector<OnlineCar
     }
 }
 
-std::vector<OnlineCardRef> ReadCards(cts::protocol::BinaryReader& reader)
+std::vector<OnlineCardRef> ReadCards(cts::protocol::BinaryReader& reader, std::uint32_t limit = 4096)
 {
     std::vector<OnlineCardRef> cards;
     const std::uint32_t count = reader.CollectionSize();
-    if (!reader.Ok() || count > 4096)
+    if (!reader.Ok() || count > limit || count > reader.Remaining() / 5)
     {
         reader.Fail();
         return cards;
@@ -104,6 +115,67 @@ std::vector<OnlineRelicChoiceView> ReadRelicChoices(cts::protocol::BinaryReader&
     return choices;
 }
 
+void WriteAncientTargets(cts::protocol::BinaryWriter& writer, const OnlinePlayerAdventureView& player)
+{
+    const auto writeSlots = [&](const std::vector<std::size_t>& slots) {
+        writer.U32(static_cast<std::uint32_t>(slots.size()));
+        for (const auto slot : slots) writer.U32(static_cast<std::uint32_t>(slot));
+    };
+    writeSlots(player.ancientStarterTargets);
+    writeSlots(player.ancientSelectedStarters);
+    writer.U32(static_cast<std::uint32_t>(player.ancientCardGroups.size()));
+    for (const auto& cards : player.ancientCardGroups) WriteCards(writer, cards);
+    writer.U32(static_cast<std::uint32_t>(player.ancientCardPicks.size()));
+    for (const auto pick : player.ancientCardPicks) writer.I32(pick);
+    writer.Bool(player.ancientCanSkipCardGroups);
+    writer.Bool(player.ancientReady);
+    WriteCards(writer, player.ancientGifts);
+    writer.U64(player.ancientShownRelic);
+}
+
+bool ReadAncientTargets(cts::protocol::BinaryReader& reader, OnlinePlayerAdventureView& player)
+{
+    const auto readSlots = [&](std::vector<std::size_t>& slots, std::size_t limit) {
+        const auto count = reader.CollectionSize();
+        if (!reader.Ok() || count > limit || count > reader.Remaining() / sizeof(std::uint32_t)) return false;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto slot = reader.U32();
+            if (slot >= player.deckCards.size() || std::find(slots.begin(), slots.end(), slot) != slots.end())
+                return false;
+            slots.push_back(slot);
+        }
+        return reader.Ok();
+    };
+    if (!readSlots(player.ancientStarterTargets, std::min<std::size_t>(64, player.deckCards.size())) ||
+        !readSlots(player.ancientSelectedStarters, player.ancientStarterTargets.size())) return false;
+    for (const auto slot : player.ancientSelectedStarters) {
+        if (std::find(player.ancientStarterTargets.begin(), player.ancientStarterTargets.end(), slot) ==
+            player.ancientStarterTargets.end()) return false;
+    }
+    const auto groups = reader.CollectionSize();
+    if (!reader.Ok() || groups > 4) return false;
+    for (std::uint32_t i = 0; i < groups; ++i) {
+        auto cards = ReadCards(reader, 3);
+        if (!reader.Ok() || cards.size() != 3 || std::any_of(cards.begin(), cards.end(),
+            [](const auto& card) { return card.definition == 0; })) return false;
+        player.ancientCardGroups.push_back(std::move(cards));
+    }
+    const auto picks = reader.CollectionSize();
+    if (!reader.Ok() || picks != groups) return false;
+    for (std::uint32_t i = 0; i < picks; ++i) {
+        const int pick = reader.I32();
+        if (pick < -2 || pick > 2) return false;
+        player.ancientCardPicks.push_back(pick);
+    }
+    player.ancientCanSkipCardGroups = reader.Bool();
+    if (!player.ancientCanSkipCardGroups && std::count(player.ancientCardPicks.begin(),
+                                                    player.ancientCardPicks.end(), -1)) return false;
+    player.ancientReady = reader.Bool();
+    player.ancientGifts = ReadCards(reader, 64);
+    player.ancientShownRelic = reader.U64();
+    return reader.Ok();
+}
+
 void WritePlayerView(cts::protocol::BinaryWriter& writer,
                      const OnlinePlayerAdventureView& player)
 {
@@ -133,6 +205,11 @@ void WritePlayerView(cts::protocol::BinaryWriter& writer,
         writer.Bool(item.sold);
     }
     writer.I32(player.removalPrice);
+    writer.U32(static_cast<std::uint32_t>(player.shopRelicCopyTargets.size()));
+    for (const int index : player.shopRelicCopyTargets)
+    {
+        writer.U32(static_cast<std::uint32_t>(index));
+    }
     writer.U32(player.character);
     writer.Bool(player.characterConfirmed);
     writer.U64(player.ancientId);
@@ -148,6 +225,7 @@ void WritePlayerView(cts::protocol::BinaryWriter& writer,
         writer.I32(choice.maxHpCost);
         writer.I32(choice.starterCount);
     }
+    WriteAncientTargets(writer, player);
     writer.U32(static_cast<std::uint32_t>(player.relics.size()));
     for (const auto relic : player.relics)
     {
@@ -182,6 +260,15 @@ void WritePlayerView(cts::protocol::BinaryWriter& writer,
     {
         writer.U32(static_cast<std::uint32_t>(index));
     }
+    writer.I32(player.eventTargetOption);
+    writer.U32(static_cast<std::uint32_t>(player.eventTargetMin));
+    writer.U32(static_cast<std::uint32_t>(player.eventTargetMax));
+    const auto writeTargets = [&](const std::vector<std::size_t>& slots) {
+        writer.U32(static_cast<std::uint32_t>(slots.size()));
+        for (const auto slot : slots) writer.U32(static_cast<std::uint32_t>(slot));
+    };
+    writeTargets(player.eventTargetSlots);
+    writeTargets(player.bossEditableTargets);
 }
 
 OnlinePlayerAdventureView ReadPlayerView(cts::protocol::BinaryReader& reader)
@@ -227,6 +314,24 @@ OnlinePlayerAdventureView ReadPlayerView(cts::protocol::BinaryReader& reader)
         player.shopPotions.push_back(item);
     }
     player.removalPrice = reader.I32();
+    const auto copyTargetCount = reader.CollectionSize();
+    if (!reader.Ok() || copyTargetCount > player.deckCards.size() ||
+        copyTargetCount > reader.Remaining() / sizeof(std::uint32_t))
+    {
+        reader.Fail();
+        return player;
+    }
+    for (std::uint32_t i = 0; i < copyTargetCount; ++i)
+    {
+        const auto index = reader.U32();
+        if (index >= player.deckCards.size() || (!player.shopRelicCopyTargets.empty() &&
+            index <= static_cast<std::uint32_t>(player.shopRelicCopyTargets.back())))
+        {
+            reader.Fail();
+            return player;
+        }
+        player.shopRelicCopyTargets.push_back(static_cast<int>(index));
+    }
     player.character = reader.U32();
     player.characterConfirmed = reader.Bool();
     player.ancientId = reader.U64();
@@ -248,6 +353,11 @@ OnlinePlayerAdventureView ReadPlayerView(cts::protocol::BinaryReader& reader)
         choice.maxHpCost = reader.I32();
         choice.starterCount = reader.I32();
         player.ancientChoices.push_back(choice);
+    }
+    if (!ReadAncientTargets(reader, player))
+    {
+        reader.Fail();
+        return player;
     }
     const std::uint32_t relicCount = reader.CollectionSize();
     if (!reader.Ok() || relicCount > 256)
@@ -313,7 +423,86 @@ OnlinePlayerAdventureView ReadPlayerView(cts::protocol::BinaryReader& reader)
         }
         player.bossStampTargets.push_back(index);
     }
+    player.eventTargetOption = reader.I32();
+    player.eventTargetMin = reader.U32();
+    player.eventTargetMax = reader.U32();
+    const auto readTargets = [&](std::vector<std::size_t>& slots) {
+        const auto count = reader.CollectionSize();
+        if (!reader.Ok() || count > player.deckCards.size() ||
+            count > reader.Remaining() / sizeof(std::uint32_t)) return false;
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            const auto slot = reader.U32();
+            if (slot >= player.deckCards.size() || (!slots.empty() && slot <= slots.back())) return false;
+            slots.push_back(slot);
+        }
+        return reader.Ok();
+    };
+    if (!readTargets(player.eventTargetSlots) || !readTargets(player.bossEditableTargets) ||
+        player.eventTargetOption < -1 || player.eventTargetMax > 2 ||
+        player.eventTargetMin > player.eventTargetMax ||
+        (player.eventTargetOption >= 0 ? player.eventTargetMax == 0 :
+         (player.eventTargetMax != 0 || !player.eventTargetSlots.empty())))
+    {
+        reader.Fail();
+    }
     return player;
+}
+
+struct EventDeckPrompt
+{
+    int option = -1;
+    cts::content::EventTargetRule rule;
+};
+
+EventDeckPrompt EventDeckPromptFor(const cts::content::EventRoom& room,
+                                  const cts::content::EventPlayer& player, bool duo)
+{
+    if (room.id == EventId::T27 ||
+        (room.phase != EventPhase::Chosen && room.phase != EventPhase::Reward)) return {};
+    auto option = room.choice;
+    if (!option)
+    {
+        const auto vote = room.votes.find(player.player);
+        if (vote == room.votes.end()) return {};
+        option = vote->second;
+    }
+    const auto rule = cts::content::EventTargetRuleFor(room.id, *option, room.victoryRound, player, duo);
+    return rule.deck == cts::content::EventDeckTargetMode::None ? EventDeckPrompt{} :
+        EventDeckPrompt{static_cast<int>(*option), rule};
+}
+
+bool HasEventDeckPrompt(const cts::content::EventRoom& room,
+                        const std::vector<cts::content::EventPlayer>& players)
+{
+    return std::any_of(players.begin(), players.end(), [&](const auto& player) {
+        return EventDeckPromptFor(room, player, players.size() == 2).option >= 0;
+    });
+}
+
+bool StrictlyIncreasing(const std::vector<std::size_t>& targets)
+{
+    for (std::size_t i = 1; i < targets.size(); ++i)
+        if (targets[i - 1] >= targets[i]) return false;
+    return true;
+}
+
+bool BossEditable(const DeckEntry& entry)
+{
+    const auto* card = cts::content::FindCardInfo(entry.definition);
+    return card && card->pool != cts::content::CardPool::Event &&
+           card->pool != cts::content::CardPool::Special &&
+           card->rarity != cts::content::Rarity::Special && cts::content::CanRemoveEventCard(entry);
+}
+
+constexpr auto kBossStamp = cts::content::BossRelicId(cts::content::StageBoss::Mirror, 3);
+constexpr auto kBossAstrolabe = cts::content::GeneralBossRelicId(12);
+constexpr auto kBossCage = cts::content::GeneralBossRelicId(14);
+
+bool CanCopyShopDeckPosition(const cts::content::EventPlayer& player, std::size_t index)
+{
+    return player.hp > 0 && player.canAddCard && index < player.deck.size() &&
+           cts::content::CanCopyRelicDeckCard(player.deck[index]);
 }
 
 std::vector<OnlineCardRef> ToCardRefs(const std::vector<DeckEntry>& cards)
@@ -349,6 +538,12 @@ std::vector<std::uint8_t> EncodeOnlineAdventureAction(const OnlineAdventureActio
     writer.I32(action.arg);
     writer.I32(action.arg2);
     writer.U64(action.requestId);
+    if (action.type == OnlineAdventureActionType::ConfirmEventTargets ||
+        action.type == OnlineAdventureActionType::ConfirmBossRelicTargets)
+    {
+        writer.U32(static_cast<std::uint32_t>(action.targets.size()));
+        for (const auto index : action.targets) writer.U32(static_cast<std::uint32_t>(index));
+    }
     return writer.Take();
 }
 
@@ -357,15 +552,31 @@ bool DecodeOnlineAdventureAction(const std::vector<std::uint8_t>& bytes,
 {
     cts::protocol::BinaryReader reader(bytes.data(), bytes.size());
     const std::uint8_t type = reader.U8();
-    if (!reader.Ok() || type > static_cast<std::uint8_t>(OnlineAdventureActionType::ConfirmAncient))
+    if (!reader.Ok() || type > static_cast<std::uint8_t>(OnlineAdventureActionType::ConfirmBossRelicTargets))
     {
         return false;
     }
-    action.type = static_cast<OnlineAdventureActionType>(type);
-    action.arg = reader.I32();
-    action.arg2 = reader.I32();
-    action.requestId = reader.U64();
-    return reader.Ok() && reader.Remaining() == 0;
+    OnlineAdventureAction decoded;
+    decoded.type = static_cast<OnlineAdventureActionType>(type);
+    decoded.arg = reader.I32();
+    decoded.arg2 = reader.I32();
+    decoded.requestId = reader.U64();
+    if (decoded.type == OnlineAdventureActionType::ConfirmEventTargets ||
+        decoded.type == OnlineAdventureActionType::ConfirmBossRelicTargets)
+    {
+        const std::uint32_t limit = decoded.type == OnlineAdventureActionType::ConfirmEventTargets ? 2 : 3;
+        const auto count = reader.CollectionSize();
+        if (!reader.Ok() || count > limit || reader.Remaining() != count * sizeof(std::uint32_t)) return false;
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            const auto index = reader.U32();
+            if (index >= 4096 || (!decoded.targets.empty() && index <= decoded.targets.back())) return false;
+            decoded.targets.push_back(index);
+        }
+    }
+    if (!reader.Ok() || reader.Remaining() != 0) return false;
+    action = std::move(decoded);
+    return true;
 }
 
 std::vector<std::uint8_t> EncodeOnlineAdventureView(const OnlineAdventureView& view)
@@ -551,6 +762,7 @@ void OnlineAdventureFlow::ResetRoomState()
         eventHasOffer_[i] = false;
         eventCardDone_[i] = false;
         eventTradeSelections_[i].reset();
+        eventTargetSelections_[i].reset();
         eventCardNotices_[i].clear();
     }
     eventId_.reset();
@@ -659,13 +871,21 @@ bool OnlineAdventureFlow::Apply(PlayerId player, const OnlineAdventureAction& ac
     }
     if (phase_ == OnlineAdventurePhase::Shop && action.type == OnlineAdventureActionType::ShopBuyRelic)
     {
-        return ApplyChooseRelic(seat, action.arg < 0 ? std::nullopt
-                                                     : std::optional<std::size_t>(static_cast<std::size_t>(action.arg)));
+        return ApplyShopBuyRelic(seat, action.arg, action.arg2);
     }
     if (phase_ == OnlineAdventurePhase::RewardBossRelic &&
         action.type == OnlineAdventureActionType::ChooseBossRelic)
     {
-        return ApplyChooseBossRelic(seat, action.arg, action.arg2);
+        if (action.arg2 < -1) return false;
+        // Keep the old exact Stamp request; a targetless legacy request never edits the deck.
+        const auto targets = action.arg2 < 0 ? std::vector<std::size_t>{} :
+            std::vector<std::size_t>{static_cast<std::size_t>(action.arg2)};
+        return ApplyChooseBossRelic(seat, action.arg, targets, false);
+    }
+    if (phase_ == OnlineAdventurePhase::RewardBossRelic &&
+        action.type == OnlineAdventureActionType::ConfirmBossRelicTargets)
+    {
+        return action.arg2 == stage_ && ApplyChooseBossRelic(seat, action.arg, action.targets, true);
     }
     if (phase_ == OnlineAdventurePhase::Campfire && action.type == OnlineAdventureActionType::Camp)
     {
@@ -679,8 +899,14 @@ bool OnlineAdventureFlow::Apply(PlayerId player, const OnlineAdventureAction& ac
     {
         return ApplyEventVote(seat, action.arg, action.arg2);
     }
+    if (phase_ == OnlineAdventurePhase::Event && action.type == OnlineAdventureActionType::ConfirmEventTargets)
+    {
+        return action.arg2 == current_ && ApplyConfirmEventTargets(seat, action.arg, action.targets);
+    }
     if (phase_ == OnlineAdventurePhase::EventCards && action.type == OnlineAdventureActionType::EventCard)
     {
+        if (action.arg2 != static_cast<int>(eventGroup_) && !(action.arg2 == -1 && eventGroup_ == 0))
+            return false;
         return ApplyEventCard(seat, action.arg < 0 ? std::nullopt
                                                    : std::optional<std::size_t>(static_cast<std::size_t>(action.arg)));
     }
@@ -778,11 +1004,17 @@ bool OnlineAdventureFlow::CompleteRouteDraw()
 
 protocol::BattleId OnlineAdventureFlow::RestartBattle()
 {
-    if (!activeBattle_.has_value())
+    if (phase_ != OnlineAdventurePhase::Battle || !activeBattle_)
     {
         return protocol::BattleId{0};
     }
-    const std::uint64_t oldSeed = BattleSeed(
+    // The session can already have relaunched the encounter on reconnect.
+    const auto& setup = run_.StartedSetup();
+    if (setup)
+    {
+        nextBattleId_ = std::max(nextBattleId_, static_cast<std::uint64_t>(setup->battle) + 1);
+    }
+    const std::uint64_t oldSeed = setup ? setup->seed : BattleSeed(
         protocol::BattleId{static_cast<std::uint64_t>(*activeBattle_)});
     RequestBattle();
     battleSeeds_[static_cast<std::uint64_t>(*pendingBattle_)] = oldSeed;
@@ -1040,23 +1272,6 @@ bool OnlineAdventureFlow::ApplyChooseRelic(int seat, std::optional<std::size_t> 
         Touch();
         return true;
     }
-    if (phase_ == OnlineAdventurePhase::Shop)
-    {
-        if (shopLeft_[seat])
-        {
-            return false;
-        }
-        if (!run_.ChooseRelic(SeatPlayer(seat), stage_, static_cast<MapNodeId>(current_), slot))
-        {
-            SetMessage("购买或放弃遗物失败");
-            return false;
-        }
-        RefreshRelicChoices();
-        RefreshShopView();
-        message_.clear();
-        Touch();
-        return true;
-    }
     return false;
 }
 
@@ -1090,35 +1305,21 @@ void OnlineAdventureFlow::BeginBossRelics()
     Touch();
 }
 
-bool OnlineAdventureFlow::ApplyChooseBossRelic(int seat, int index, int stampTarget)
+bool OnlineAdventureFlow::ApplyChooseBossRelic(int seat, int index,
+                                               const std::vector<std::size_t>& targets,
+                                               bool explicitTargets)
 {
     if (bossDone_[seat] || index < 0 ||
         static_cast<std::size_t>(index) >= bossChoices_[seat].size())
     {
         return false;
     }
-    const cts::battle::RelicDefinitionId id{static_cast<std::uint32_t>(bossChoices_[seat][static_cast<std::size_t>(index)].id)};
-    const bool stamp = id == cts::content::BossRelicId(cts::content::StageBoss::Mirror, 3);
-    if (stamp ? stampTarget < 0 : stampTarget != -1)
-    {
-        return false;
-    }
-    std::vector<std::size_t> targets;
-    if (id == cts::content::GeneralBossRelicId(12))
-    {
-        targets = {0, 1, 2};
-    }
-    else if (id == cts::content::GeneralBossRelicId(14))
-    {
-        targets = {0, 1};
-    }
-    else if (stamp)
-    {
-        targets = {static_cast<std::size_t>(stampTarget)};
-    }
+    const RelicDefinitionId id{static_cast<std::uint32_t>(bossChoices_[seat][static_cast<std::size_t>(index)].id)};
+    const std::size_t count = id == kBossAstrolabe ? 3 : id == kBossCage ? 2 : id == kBossStamp ? 1 : 0;
+    if (targets.size() != count || !StrictlyIncreasing(targets) ||
+        (count == 0 && explicitTargets) || (count > 1 && !explicitTargets)) return false;
     if (!run_.ChooseBossRelic(SeatPlayer(seat), bossChoiceStage_, id, targets))
     {
-        if (!stamp) SetMessage("选择首领遗物失败");
         return false;
     }
     bossDone_[seat] = true;
@@ -1183,6 +1384,22 @@ bool OnlineAdventureFlow::ApplyEventVote(int seat, int option, int target)
     {
         return ApplyEventTrade(seat, option, target);
     }
+    // Keep shared ballots locked. An unconfirmed individual seller may still cancel the deal.
+    const auto& players = run_.Resources().Players();
+    if (HasEventDeckPrompt(*current, players))
+    {
+        const auto* info = cts::content::FindEvent(current->id);
+        const auto voter = std::find_if(players.begin(), players.end(), [id = SeatPlayer(seat)](const auto& p) {
+            return p.player == id;
+        });
+        if (!info || info->decision != cts::content::EventDecision::Individual || option != 1 ||
+            eventTargetSelections_[seat] || voter == players.end() ||
+            EventDeckPromptFor(*current, *voter, players.size() == 2).option != 0) return false;
+    }
+    if (target != (IsArenaRematch(*current) ? kArenaRematchGroup : -1))
+    {
+        return false;
+    }
     if (option < 0 || !run_.Vote(SeatPlayer(seat), static_cast<std::size_t>(option)))
     {
         SetMessage("这个选项当前不可选择");
@@ -1224,6 +1441,11 @@ bool OnlineAdventureFlow::ApplyEventVote(int seat, int option, int target)
         if (TrySettleEvent())
         {
             AfterEventSettled();
+            return true;
+        }
+        if (HasEventDeckPrompt(*room, players))
+        {
+            Touch();
             return true;
         }
         if (room->phase == cts::content::EventPhase::Chosen && room->choice &&
@@ -1326,12 +1548,59 @@ bool OnlineAdventureFlow::ApplyEventTrade(int seat, int option, int target)
     return true;
 }
 
+bool OnlineAdventureFlow::ApplyConfirmEventTargets(int seat, int option,
+                                                   const std::vector<std::size_t>& targets)
+{
+    const auto* room = run_.Rooms().Current();
+    const auto& players = run_.Resources().Players();
+    const auto id = SeatPlayer(seat);
+    const auto player = std::find_if(players.begin(), players.end(), [id](const auto& p) { return p.player == id; });
+    if (!room || player == players.end() || option < 0 || eventTargetSelections_[seat]) return false;
+    const auto prompt = EventDeckPromptFor(*room, *player, players.size() == 2);
+    if (prompt.option != option || targets.size() < static_cast<std::size_t>(prompt.rule.minCount) ||
+        targets.size() > static_cast<std::size_t>(prompt.rule.maxCount) || !StrictlyIncreasing(targets)) return false;
+    const auto legal = cts::content::LegalEventDeckTargets(room->id, static_cast<std::size_t>(option),
+                                                           room->victoryRound, *player, players.size() == 2);
+    if (!std::includes(legal.begin(), legal.end(), targets.begin(), targets.end())) return false;
+
+    eventTargetSelections_[seat] = targets;
+    message_.clear();
+    for (const auto& participant : players)
+    {
+        const int other = SeatIndex(participant.player);
+        if (other >= 0 && !eventTargetSelections_[other] &&
+            EventDeckPromptFor(*room, participant, players.size() == 2).option >= 0)
+        {
+            Touch();
+            return true;
+        }
+    }
+    if (TrySettleEvent())
+    {
+        AfterEventSettled();
+        return true;
+    }
+    // Settlement is atomic; expose both pickers again without spending anything.
+    for (auto& selection : eventTargetSelections_) selection.reset();
+    SetMessage("事件结算失败，未修改牌组；请重新选择目标");
+    return false;
+}
+
 bool OnlineAdventureFlow::TrySettleEvent()
 {
     const auto* room = run_.Rooms().Current();
     if (!room || room->id == EventId::T27)
     {
         return false;
+    }
+    if (room->id == EventId::T23)
+    {
+        // The arena never needs deck targets. Only the authority can pay either prize.
+        if (IsArenaRematch(*room) || (room->phase == EventPhase::Chosen && room->choice == 0))
+        {
+            return false;
+        }
+        return run_.SettleEvent();
     }
     const auto& players = run_.Resources().Players();
     std::vector<DeckEntry> before[2];
@@ -1348,8 +1617,10 @@ bool OnlineAdventureFlow::TrySettleEvent()
         bool have_notice = false;
         for (int i = 0; i < 2; ++i)
         {
+            const int seat = SeatIndex(committed[i].player);
+            if (seat < 0) continue;
             const auto& after = committed[i].deck;
-            auto& notices = eventCardNotices_[i];
+            auto& notices = eventCardNotices_[seat];
             notices.clear();
             const auto& change = receipt->changes[i];
             const bool transformed = (receipt->id == EventId::T02 && change.option == 1) ||
@@ -1371,54 +1642,16 @@ bool OnlineAdventureFlow::TrySettleEvent()
         if (have_notice) ++eventCardNoticeId_;
         return true;
     };
-    if (settle({})) return true;
-    std::vector<std::vector<std::size_t>> candidates[2];
-    for (int i = 0; i < 2; ++i)
+    EventTargets targets;
+    for (const auto& player : players)
     {
-        candidates[i].push_back({});
-        if (static_cast<std::size_t>(i) >= players.size())
-        {
-            continue;
-        }
-        const auto& deck = players[static_cast<std::size_t>(i)].deck;
-        const std::size_t cardLimit = std::min<std::size_t>(deck.size(), 12);
-        for (std::size_t j = 0; j < cardLimit; ++j)
-        {
-            candidates[i].push_back({j});
-        }
-        for (std::size_t j = 0; j < cardLimit && candidates[i].size() < 90; ++j)
-        {
-            for (std::size_t k = j + 1; k < cardLimit && candidates[i].size() < 90; ++k)
-            {
-                candidates[i].push_back({j, k});
-            }
-        }
+        const auto prompt = EventDeckPromptFor(*room, player, players.size() == 2);
+        if (prompt.option < 0) continue;
+        const int seat = SeatIndex(player.player);
+        if (seat < 0 || !eventTargetSelections_[seat]) return false;
+        targets.emplace(player.player, *eventTargetSelections_[seat]);
     }
-    int attempts = 0;
-    for (const auto& first : candidates[0])
-    {
-        for (const auto& second : candidates[1])
-        {
-            if (++attempts > 4000)
-            {
-                return false;
-            }
-            EventTargets targets;
-            if (!first.empty())
-            {
-                targets[SeatPlayer(0)] = first;
-            }
-            if (!second.empty())
-            {
-                targets[SeatPlayer(1)] = second;
-            }
-            if (settle(targets))
-            {
-                return true;
-            }
-        }
-    }
-    return false;
+    return settle(targets);
 }
 
 void OnlineAdventureFlow::AfterEventSettled()
@@ -1502,6 +1735,39 @@ bool OnlineAdventureFlow::ApplyEventCard(int seat, std::optional<std::size_t> se
     }
     message_.clear();
     LoadEventGroup(eventGroup_ + 1);
+    return true;
+}
+
+bool OnlineAdventureFlow::ApplyShopBuyRelic(int seat, int slot, int copyTarget)
+{
+    if (shopLeft_[seat] || slot < -1 || copyTarget < -1 || (slot == -1 && copyTarget != -1))
+    {
+        return false;
+    }
+    const auto playerId = SeatPlayer(seat);
+    std::optional<std::size_t> target;
+    if (copyTarget >= 0)
+    {
+        const auto& players = run_.Resources().Players();
+        const auto player = std::find_if(players.begin(), players.end(),
+                                         [playerId](const auto& p) { return p.player == playerId; });
+        const auto index = static_cast<std::size_t>(copyTarget);
+        if (player == players.end() || !CanCopyShopDeckPosition(*player, index))
+        {
+            return false;
+        }
+        target = index;
+    }
+    const auto offerSlot = slot == -1 ? std::nullopt
+                                     : std::optional<std::size_t>(static_cast<std::size_t>(slot));
+    if (!run_.ChooseRelic(playerId, stage_, static_cast<MapNodeId>(current_), offerSlot, target))
+    {
+        return false;
+    }
+    RefreshRelicChoices();
+    RefreshShopView();
+    message_.clear();
+    Touch();
     return true;
 }
 
@@ -1604,10 +1870,20 @@ bool OnlineAdventureFlow::ApplyLeaveRoom(int seat)
 bool OnlineAdventureFlow::OnBattleFinished(
     std::optional<cts::content::BattleSettlement> settlement)
 {
-    if (!settlement.has_value())
+    if (phase_ != OnlineAdventurePhase::Battle || !activeBattle_ || !settlement)
     {
         return false;
     }
+    // A reconnect can relaunch the encounter with a newer ID independently of
+    // the flow. Subsequent battles and rewards must not reuse the old sequence.
+    const auto terminal = run_.Snapshot();
+    const auto finished = static_cast<std::uint64_t>(terminal.stamp.battle);
+    if (terminal.outcome != settlement->outcome || finished < static_cast<std::uint64_t>(*activeBattle_))
+    {
+        return false;
+    }
+    activeBattle_ = terminal.stamp.battle;
+    nextBattleId_ = std::max(nextBattleId_, finished + 1);
     if (settlement->outcome == cts::battle::BattleOutcome::Defeat)
     {
         phase_ = OnlineAdventurePhase::Defeat;
@@ -1620,6 +1896,15 @@ bool OnlineAdventureFlow::OnBattleFinished(
         phase_ = OnlineAdventurePhase::Finished;
         message_.clear();
         Touch();
+        return true;
+    }
+    const auto* room = roomType_ == RoomType::Event ? run_.Rooms().Current() : nullptr;
+    if (room && room->id == EventId::T23)
+    {
+        // Both fights are specified encounters with no ordinary loot. The
+        // first win opens another ballot; only a second win settles its prize.
+        activeBattle_.reset();
+        AfterCardsComplete();
         return true;
     }
     BeginRewardCards(activeBattle_);
@@ -1676,9 +1961,18 @@ OnlineAdventureView OnlineAdventureFlow::View()
     view.eventTrade = phase_ == OnlineAdventurePhase::Event && eventRoom && eventRoom->id == EventId::T27;
     if (!eventCardNotices_[0].empty() || !eventCardNotices_[1].empty())
         view.eventCardNoticeId = eventCardNoticeId_;
-    for (int i = 0; i < 2 && static_cast<std::size_t>(i) < players.size(); ++i)
+    // Keep the wire view in host/guest order even if resources are stored in
+    // a different order. All flow arrays and votes are keyed by protocol seat.
+    for (int i = 0; i < 2; ++i)
     {
-        const auto& player = players[static_cast<std::size_t>(i)];
+        const auto id = SeatPlayer(i);
+        const auto it = std::find_if(players.begin(), players.end(),
+                                     [id](const auto& player) { return player.player == id; });
+        if (it == players.end())
+        {
+            continue;
+        }
+        const auto& player = *it;
         OnlinePlayerAdventureView pv;
         pv.eventCardNotices = eventCardNotices_[i];
         pv.player = static_cast<std::uint64_t>(player.player);
@@ -1708,6 +2002,19 @@ OnlineAdventureView OnlineAdventureFlow::View()
             if (vote != eventRoom->votes.end())
             {
                 pv.vote = static_cast<int>(vote->second);
+            }
+            if (phase_ == OnlineAdventurePhase::Event)
+            {
+                const auto prompt = EventDeckPromptFor(*eventRoom, player, players.size() == 2);
+                if (prompt.option >= 0)
+                {
+                    pv.eventTargetOption = prompt.option;
+                    pv.eventTargetMin = static_cast<std::size_t>(prompt.rule.minCount);
+                    pv.eventTargetMax = static_cast<std::size_t>(prompt.rule.maxCount);
+                    pv.eventTargetSlots = cts::content::LegalEventDeckTargets(eventRoom->id,
+                        static_cast<std::size_t>(prompt.option), eventRoom->victoryRound, player, players.size() == 2);
+                    pv.done = eventTargetSelections_[i].has_value();
+                }
             }
         }
         if (const auto* assets = run_.Resources().Assets(SeatPlayer(i)))
@@ -1740,7 +2047,15 @@ OnlineAdventureView OnlineAdventureFlow::View()
                 if (!pv.done)
                 {
                     const auto* offer = run_.Resources().Assets(player.player)->bosses.Issued(bossChoiceStage_);
-                    if (offer && player.canAddCard) pv.bossStampTargets = offer->ValidStampSlots(player.deck);
+                    if (offer && player.canAddCard && player.deck.size() < 4096)
+                        pv.bossStampTargets = offer->ValidStampSlots(player.deck);
+                    if (offer && std::any_of(offer->relics.begin(), offer->relics.end(), [](auto id) {
+                        return id == kBossAstrolabe || id == kBossCage;
+                    }))
+                    {
+                        for (std::size_t index = 0; index < player.deck.size(); ++index)
+                            if (BossEditable(player.deck[index])) pv.bossEditableTargets.push_back(index);
+                    }
                 }
                 break;
             case OnlineAdventurePhase::Campfire:
@@ -1751,12 +2066,33 @@ OnlineAdventureView OnlineAdventureFlow::View()
                 pv.done = eventCardDone_[i] || !eventHasOffer_[i];
                 break;
             case OnlineAdventurePhase::Shop:
+            {
                 pv.relicChoices = relicChoices_[i];
                 pv.shopCards = shopCards_[i];
                 pv.shopPotions = shopPotions_[i];
                 pv.removalPrice = removalPrice_[i];
                 pv.done = shopLeft_[i];
+                const auto* assets = run_.Resources().Assets(player.player);
+                if (!pv.done && assets)
+                {
+                    const auto offer = assets->relicOffers.find({stage_, static_cast<MapNodeId>(current_)});
+                    if (offer != assets->relicOffers.end() && !offer->second.closed &&
+                        std::any_of(pv.relicChoices.begin(), pv.relicChoices.end(), [&player](const auto& slot) {
+                            return slot.id == static_cast<std::uint64_t>(cts::content::ShopRelic(4)) &&
+                                   !slot.taken && player.gold >= slot.price;
+                        }))
+                    {
+                        for (std::size_t index = 0; index < player.deck.size(); ++index)
+                        {
+                            if (CanCopyShopDeckPosition(player, index))
+                            {
+                                pv.shopRelicCopyTargets.push_back(static_cast<int>(index));
+                            }
+                        }
+                    }
+                }
                 break;
+            }
             default:
                 break;
         }
@@ -1766,20 +2102,31 @@ OnlineAdventureView OnlineAdventureFlow::View()
         eventRoom)
     {
         eventId_ = eventRoom->id;
+        const bool rematch = IsArenaRematch(*eventRoom);
         if (const auto* info = cts::content::FindEvent(eventRoom->id))
         {
             view.eventName = std::string(info->name);
             view.eventDecision = static_cast<int>(info->decision);
-            for (const auto text : info->options)
+            if (rematch)
             {
-                view.eventOptions.emplace_back(text);
+                for (const auto text : cts::content::ArenaOptions(true))
+                {
+                    view.eventOptions.emplace_back(text);
+                }
+            }
+            else
+            {
+                for (const auto text : info->options)
+                {
+                    view.eventOptions.emplace_back(text);
+                }
             }
         }
-        if (eventRoom->choice)
+        if (!rematch && eventRoom->choice)
         {
             view.eventChoice = static_cast<int>(*eventRoom->choice);
         }
-        view.eventGroup = static_cast<int>(eventGroup_);
+        view.eventGroup = rematch ? kArenaRematchGroup : static_cast<int>(eventGroup_);
     }
     return view;
 }

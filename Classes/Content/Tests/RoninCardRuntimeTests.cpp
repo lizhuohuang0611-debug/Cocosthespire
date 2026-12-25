@@ -52,17 +52,76 @@ void CheckAttack(bool up) {
   Check(fight.Damage(1) == 8 + (up ? 18 : 15), "袈裟斩不能修改其他攻击的专注贡献");
 }
 
+void ExpectAbility(const CombatantView& hero, PlayerAbility ability, int amount,
+                   std::optional<std::uint32_t> remaining = std::nullopt, std::uint32_t progress = 0) {
+  const auto id = PlayerAbilityId(ability, progress);
+  const auto it = std::find_if(hero.statuses.begin(), hero.statuses.end(), [=](const auto& status) {
+    return status.type == id;
+  });
+  Check(amount == 0 ? it == hero.statuses.end() :
+        it != hero.statuses.end() && it->stacks == amount && it->remainingTurns == remaining,
+        "公开能力的数值或持续时间错误：" + StatusName(id));
+}
+
+void CheckSkillAndPowerProjection() {
+  const auto C = [](auto n) { return CardId(CardPool::Colorless, n); };
+  Fight fight({{I(215)}, {C(9)}, {C(17)}, {C(67)}, {R(3)}}, Deck(10, {R(2)}), 20);
+  const auto hasAbility = [](const auto& status) { return IsPlayerAbilityStatus(status.type); };
+  Check(std::none_of(fight.Hero().statuses.begin(), fight.Hero().statuses.end(), hasAbility),
+        "手牌中的技能/能力不应提前出现在状态栏");
+  fight.Play(C(9));
+  fight.Play(C(17));
+  fight.Play(C(67));
+  fight.Play(I(215));
+  ExpectAbility(fight.Hero(), PlayerAbility::NoCardBlock, 1, 2);
+  ExpectAbility(fight.Hero(), PlayerAbility::EndBomb, 40, 3);
+  ExpectAbility(fight.Hero(), PlayerAbility::GrowingDamage, 5);
+  ExpectAbility(fight.Hero(), PlayerAbility::NoDraw, 1, 1);
+  fight.Next();
+  ExpectAbility(fight.Hero(), PlayerAbility::NoDraw, 0);
+  ExpectAbility(fight.Hero(), PlayerAbility::NoCardBlock, 1, 1);
+  ExpectAbility(fight.Hero(), PlayerAbility::EndBomb, 40, 2);
+  ExpectAbility(fight.Hero(), PlayerAbility::GrowingDamage, 10);
+  fight.Next();
+  ExpectAbility(fight.Hero(), PlayerAbility::NoCardBlock, 0);
+  ExpectAbility(fight.Hero(), PlayerAbility::EndBomb, 40, 1);
+  fight.Next();
+  ExpectAbility(fight.Hero(), PlayerAbility::EndBomb, 0);
+  ExpectAbility(fight.Hero(), PlayerAbility::GrowingDamage, 20);
+
+  Fight charges({{I(314), true}, {I(1)}, {I(1)}}, Deck(6, {I(1)}), 20);
+  charges.Play(I(314));
+  ExpectAbility(charges.Hero(), PlayerAbility::ReplayAttack, 2, 1);
+  charges.Play(I(1), 0);
+  ExpectAbility(charges.Hero(), PlayerAbility::ReplayAttack, 1, 1);
+  charges.Play(I(1), 0);
+  ExpectAbility(charges.Hero(), PlayerAbility::ReplayAttack, 0);
+
+  Fight counted({{C(16)}, {R(3)}, {R(3)}}, Deck(6, {R(2)}), 20);
+  counted.Play(C(16));
+  ExpectAbility(counted.Hero(), PlayerAbility::EveryFifthDamage, 10, std::nullopt, 5);
+  counted.Play(R(3));
+  ExpectAbility(counted.Hero(), PlayerAbility::EveryFifthDamage, 10, std::nullopt, 4);
+  Check(DescribeStatus(PlayerAbilityId(PlayerAbility::EveryFifthDamage, 4), 10, std::nullopt)
+            .find("距下次触发还需4次出牌") != std::string::npos, "触发计数没有进入说明");
+  counted.Next();
+  ExpectAbility(counted.Hero(), PlayerAbility::EveryFifthDamage, 10, std::nullopt, 5);
+}
+
 void CheckTop(bool up) {
   Fight fight({{R(115), up}, {R(1)}, {R(2)}}, Deck(7, {R(2)}), 3);
   const auto selected = fight.Card(R(1)).id;
   const auto played = fight.Card(R(115)).id;
   fight.Play(R(115), -1, true);
+  ExpectAbility(fight.Hero(), PlayerAbility::OpeningEnergy, 0);
   Check(fight.Player().energy == 3 && !Has(fight.frame.snapshot.pendingChoice->cardOptions, played),
         "调节步伐不立即回能，也不能选正在结算的牌");
   fight.Choose(selected);
+  ExpectAbility(fight.Hero(), PlayerAbility::OpeningEnergy, up ? 2 : 1, 2);
   Check(fight.Player().energy == 3 && Has(fight.battle.pileCards(kPlayer, CardZone::Draw), selected),
         "调节步伐须置顶选中的实际手牌实例");
   fight.Next();
+  ExpectAbility(fight.Hero(), PlayerAbility::OpeningEnergy, 0);
   Check(fight.Player().energy == (up ? 5 : 4) && fight.Player().hand.front().id == selected,
         "下轮恢复基础能量后回能、正常补牌先抽选择的实例");
   fight.Next();
@@ -96,7 +155,11 @@ void CheckFlow(bool up) {
   protectedHit.Play(R(308));
   protectedHit.Play(R(3));
   protectedHit.Play(R(211));
+  ExpectAbility(protectedHit.Hero(), PlayerAbility::RoninFlow, up ? 3 : 4);
+  ExpectAbility(protectedHit.Hero(), PlayerAbility::FocusGuard, 1, 1);
   protectedHit.Next();
+  ExpectAbility(protectedHit.Hero(), PlayerAbility::RoninFlow, up ? 3 : 4);
+  ExpectAbility(protectedHit.Hero(), PlayerAbility::FocusGuard, 0);
   Check(protectedHit.Hero().hp == 97 && Stacks(protectedHit.Hero(), kFocusStatus) == 2,
         "不动心优先于心流");
 }
@@ -331,11 +394,15 @@ void CheckOnline(bool up) {
   };
   play(R(310));
   play(R(227));
+  ExpectAbility(frame.snapshot.players[0].combatant, PlayerAbility::RoninDelay, 1);
+  ExpectAbility(frame.snapshot.players[0].combatant, up ? PlayerAbility::RoninFeintPlus : PlayerAbility::RoninFeint, 1);
+  ExpectAbility(frame.snapshot.players[1].combatant, PlayerAbility::RoninDelay, 0);
   Check(frame.snapshot.players[0].energy == (up ? 7 : 6), "真假难辨和无我形态费用错误");
   play(R(2));
   submit(b, EndTurnCommand{}, CommandState::Resolved);
   submit(a, EndTurnCommand{}, CommandState::WaitingForInput);
   const auto wait = frame.snapshot;
+  ExpectAbility(wait.players[0].combatant, PlayerAbility::DeferredHits, 1, 1);
   Check(wait.phase == BattlePhase::NextRound && wait.stamp.round == 2 && wait.pendingChoice &&
         wait.pendingChoice->owner == kPlayer && wait.pendingChoice->cardOptions.size() == 2 &&
         wait.players[0].hand.size() == 4 && wait.players[0].combatant.hp == 50,
@@ -417,6 +484,7 @@ int main() {
       CheckFeintWithoutAttack(up);
       CheckOnline(up);
     }
+    CheckSkillAndPowerProjection();
     CheckGuardPerAction();
     CheckDeferredHit(true, true);
     CheckDeferredHit(false, true);

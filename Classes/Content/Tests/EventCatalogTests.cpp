@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Content/Events/EventCatalog.h"
+#include "Content/Monsters.h"
 #include "Content/Relics/AncientRelics.h"
 #include "Content/Relics/RelicCatalog.h"
 
@@ -93,11 +94,22 @@ void CheckEncounterPreviews() {
           Contains(FindEvent(Id::Z02)->options[0], "W07 石像鬼＋守钟人") &&
           Contains(FindEvent(Id::D02)->options[0], "W11 网斗士＋重装角斗士"),
           "专属遗物战斗须按出场顺序展示完整组名");
-  const auto arena = FindEvent(Id::T23)->options[0];
-  Require(Contains(arena, "矿洞 W01 矿道猎犬 → S01 重锤监工") &&
-          Contains(arena, "地下古城 W05 铁甲河蟹 → S08 古城行刑官") &&
-          Contains(arena, "王城与神殿 W09 城墙弩炮 → S09 赤拳斗士"),
-          "擂台应逐图列明首场与加赛的组号和对手");
+  const auto entry = ArenaOptions(false);
+  const auto rematch = ArenaOptions(true);
+  Require(entry[0] == FindEvent(Id::T23)->options[0] && entry[1] == FindEvent(Id::T23)->options[1] &&
+          Contains(entry[0], "登台") && Contains(entry[1], "离开") &&
+          Contains(rematch[0], "收手") && Contains(rematch[0], "45 金币") &&
+          Contains(rematch[1], "加赛") && Contains(rematch[1], "罕见遗物") &&
+          !Contains(entry[0], "矿洞") && !Contains(entry[0], "第 6～9 层"),
+          "擂台文案应按阶段简短显示，并与选项下标一致");
+  for (int stage = 1; stage <= 3; ++stage) {
+    const auto* first = FindEventEncounter(Id::T23, stage);
+    const auto* second = FindEventEncounter(Id::T23, stage, true);
+    constexpr std::array<std::string_view, 3> firstTags{"W01", "W05", "W09"};
+    constexpr std::array<std::string_view, 3> rematchTags{"S01", "S08", "S09"};
+    Require(first && second && first->tag == firstTags[stage - 1] && second->tag == rematchTags[stage - 1],
+            "简化文案不能改变正式擂台阵容");
+  }
   Require(!FindEventEncounter(Id::T23, 0) && !FindEventEncounter(Id::T23, 4, true) &&
           !FindEventEncounter(Id::Y02, 2) && !FindEventEncounter(Id::D02, 3, true),
           "指定战斗不可串图或为非擂台事件追加加赛");

@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -26,6 +27,7 @@
 #include "Common/BattleFacadeAdapter.h"
 #include "Content/AdventureRun.h"
 #include "Content/CardCatalog.h"
+#include "Content/CardRewards.h"
 #include "Content/Monsters.h"
 #include "Content/Relics/AncientRelics.h"
 #include "Core/Contracts/StatusIds.h"
@@ -172,7 +174,47 @@ void CheckAimedDamagePreview() {
   snapshot.players[0].hand.pop_back();
   Require(facade.GetState().enemies.front().intent.follow_up == "回合结束：力量 +2 · 格挡 +4",
           "Dragon forecast must refresh from the same published frame as player resources");
-  std::cout << "[PASS] Aimed damage, positional and Breathing previews, and Dragon forecast" << std::endl;
+  source->attack = {};
+  source->attack.damage = 6;
+  source->attack.target = TargetType::kSingleEnemy;
+  snapshot.players[0].combatant.statuses = {{kFocusStatus, 2, std::nullopt}};
+  snapshot.players[0].hand = {{CardInstanceId{31}, CardDefinitionId{1}, false, 1}};
+  snapshot.enemies = {{{EntityId{11}, 200, 210, 60,
+                        {{kWeakStatus, 2, 2}, {kVulnerableStatus, 4, 4},
+                         {kRendStatus, 3, std::nullopt}, {kShatterStatus, 1, std::nullopt},
+                         {kPoisonStatus, 5, std::nullopt}, {kStrengthStatus, 3, std::nullopt}}},
+                       EnemyIntent{}}};
+  auto& giant = snapshot.enemies.front();
+  giant.intent->moveId = 301;
+  giant.intent->targets = {EntityId{1}};
+  giant.intent->previews = {{cts::battle::IntentKind::Attack, 16, 1, std::nullopt},
+                            {cts::battle::IntentKind::Special, 0, 1, kSleepingStatus}};
+  Require(facade.GetState().enemies.front().intent.text.find("入睡：暂时压制减益") != std::string::npos,
+          "Giant's opening intent must announce suppression, not a cleanse or immunity");
+
+  giant.intent->moveId = 302;
+  giant.intent->previews.clear();
+  auto& statuses = giant.combatant.statuses;
+  statuses.push_back({kSleepingStatus, 1, std::nullopt});
+  const auto hasBadge = [&](StatusType type, int amount, bool suppressed) {
+    const auto& badges = facade.GetState().enemies.front().statuses;
+    return std::any_of(badges.begin(), badges.end(), [&](const auto& badge) {
+      return badge.type == type && badge.amount == amount && badge.suppressed == suppressed;
+    });
+  };
+  Require(facade.PreviewAttackDamage(31, 11) == 8 && facade.GetState().hand[0].damage == 8 &&
+          hasBadge(StatusType::kVulnerable, 4, true) && hasBadge(StatusType::kRend, 3, true) &&
+          hasBadge(StatusType::kShatter, 1, true) && hasBadge(StatusType::kPoison, 5, true) &&
+          hasBadge(StatusType::kStrength, 3, false),
+          "Sleeping Giant must retain visible debuff stacks while excluding them from attack previews");
+  statuses.pop_back();
+  giant.intent->moveId = 303;
+  Require(facade.PreviewAttackDamage(31, 11) == 22 && facade.GetState().hand[0].damage == 22 &&
+          hasBadge(StatusType::kVulnerable, 4, false) && hasBadge(StatusType::kRend, 3, false) &&
+          hasBadge(StatusType::kShatter, 1, false) && hasBadge(StatusType::kPoison, 5, false) &&
+          source->submissions == 0,
+          "Both damage displays and the badges must reactivate the remaining debuffs as soon as Giant wakes");
+  std::cout << "[PASS] Aimed damage, positional and Breathing previews, Dragon forecast and Giant sleep" << std::endl;
 }
 
 void CheckDiscoveryJoinAndReady() {
@@ -243,15 +285,14 @@ void CheckDirectJoinAndRejections() {
 }
 
 void SendSetupAction(network::OnlineLobby& lobby, network::OnlineAdventureActionType type,
-                     int arg = -1) {
-  network::OnlineAdventureAction action;
-  action.type = type;
-  action.arg = arg;
-  Require(lobby.SubmitAdventureAction(action), "Adventure setup action failed");
+                     int arg = -1, int arg2 = -1) {
+  Require(lobby.SubmitAdventureAction({type, arg, arg2}), "Adventure setup action failed");
 }
 
-void FinishOnlineSetup(network::OnlineLobby& host, network::OnlineLobby& guest,
-                       int hostCharacter = 1, int guestCharacter = 2) {
+void ConfirmOnlineCharacters(network::OnlineLobby& host, network::OnlineLobby& guest,
+                             bool guestFirst = false) {
+  constexpr int hostCharacter = 1;
+  constexpr int guestCharacter = 2;
   SendSetupAction(host, network::OnlineAdventureActionType::ChooseCharacter, hostCharacter);
   SendSetupAction(guest, network::OnlineAdventureActionType::ChooseCharacter, guestCharacter);
   Pump(host, guest, [&] {
@@ -262,8 +303,17 @@ void FinishOnlineSetup(network::OnlineLobby& host, network::OnlineLobby& guest,
            view.players[1].character == static_cast<std::uint32_t>(guestCharacter) &&
            guest_view.revision == view.revision && guest_view.phase == view.phase;
   });
-  SendSetupAction(host, network::OnlineAdventureActionType::ConfirmCharacter);
-  SendSetupAction(guest, network::OnlineAdventureActionType::ConfirmCharacter);
+  SendSetupAction(guestFirst ? guest : host, network::OnlineAdventureActionType::ConfirmCharacter);
+  Pump(host, guest, [&] {
+    const auto view = host.AdventureView();
+    const auto remote = guest.AdventureView();
+    return view.phase == network::OnlineAdventurePhase::CharacterSelect &&
+           view.players[guestFirst ? 1 : 0].characterConfirmed &&
+           !view.players[guestFirst ? 0 : 1].characterConfirmed && remote.revision == view.revision;
+  });
+  Require(!host.SubmitAdventureAction({network::OnlineAdventureActionType::ChooseAncient, 0}),
+          "Ancient accepted before both roles confirmed");
+  SendSetupAction(guestFirst ? host : guest, network::OnlineAdventureActionType::ConfirmCharacter);
   Pump(host, guest, [&] {
     const auto view = host.AdventureView();
     return view.phase == network::OnlineAdventurePhase::AncientSelect &&
@@ -273,12 +323,28 @@ void FinishOnlineSetup(network::OnlineLobby& host, network::OnlineLobby& guest,
            guest.AdventureView().revision == view.revision &&
            guest.AdventureView().phase == network::OnlineAdventurePhase::AncientSelect;
   });
+}
+
+void FinishOnlineSetup(network::OnlineLobby& host, network::OnlineLobby& guest) {
+  ConfirmOnlineCharacters(host, guest);
   SendSetupAction(host, network::OnlineAdventureActionType::ChooseAncient, 0);
   SendSetupAction(guest, network::OnlineAdventureActionType::ChooseAncient, 0);
   Pump(host, guest, [&] {
     const auto view = host.AdventureView();
     return view.players.size() == 2 && view.players[0].ancientSelection == 0 &&
            view.players[1].ancientSelection == 0 &&
+           guest.AdventureView().revision == view.revision;
+  });
+  const auto setup = host.AdventureView();
+  for (int seat = 0; seat < 2; ++seat) {
+    for (std::size_t group = 0; group < setup.players[seat].ancientCardGroups.size(); ++group) {
+      SendSetupAction(seat == 0 ? host : guest, network::OnlineAdventureActionType::SelectAncientCard,
+                      static_cast<int>(group), 2);
+    }
+  }
+  Pump(host, guest, [&] {
+    const auto view = host.AdventureView();
+    return view.players[0].ancientReady && view.players[1].ancientReady &&
            guest.AdventureView().revision == view.revision;
   });
   SendSetupAction(host, network::OnlineAdventureActionType::ConfirmAncient);
@@ -289,6 +355,138 @@ void FinishOnlineSetup(network::OnlineLobby& host, network::OnlineLobby& guest,
            guest.AdventureView().revision == view.revision &&
            guest.AdventureView().phase == network::OnlineAdventurePhase::Map;
   });
+}
+
+void CheckOnlineAncientTargets(cts::battle::RelicDefinitionId guestAncient) {
+  namespace content = cts::content;
+  using Action = network::OnlineAdventureActionType;
+  // Find a portable fixture seed using the same per-seat setup streams; the assertions
+  // below use only the issued views and the persisted run, not a manufactured result.
+  struct FixtureRandom final : cts::battle::DecisionRandom {
+    explicit FixtureRandom(std::uint64_t seed) : engine(seed) {}
+    std::uint32_t uniformIndex(std::uint32_t count) override {
+      return count <= 1 ? 0 : std::uniform_int_distribution<std::uint32_t>(0, count - 1)(engine);
+    }
+    std::mt19937_64 engine;
+  };
+  std::uint64_t seed = 0;
+  for (; seed < 4096; ++seed) {
+    FixtureRandom hostRandom(seed ^ 0xC0FFEE123456789ULL);
+    FixtureRandom guestRandom(seed ^ 0x9E3779B97F4A7C15ULL);
+    const auto red = content::AncientOffer::DrawPlayable(content::CardPool::Ironclad, true, hostRandom);
+    const auto green = content::AncientOffer::DrawPlayable(content::CardPool::Silent, true, guestRandom);
+    if (red && green && red->preview().candidates[1].id == content::ancient::B05 &&
+        green->preview().candidates[0].id == guestAncient) break;
+  }
+  Require(seed < 4096, "Unable to draw classic Ancient fixture offers");
+
+  network::OnlineLobby host;
+  network::OnlineLobby guest;
+  Require(host.StartAdventureHost("Ancient", "Host", seed, protocol::RoomId{4105}, HostConfig()) &&
+          guest.JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()), "Ancient fixture join failed");
+  Pump(host, guest, [&] { return host.Host()->GuestJoined() && guest.GuestJoined(); });
+  Require(host.ReadyHost(true) && guest.ReadyGuest(true), "Ancient fixture ready failed");
+  Pump(host, guest, [&] { return host.BothReady(); });
+  Require(host.StartAdventure(), "Ancient fixture start failed");
+  Pump(host, guest, [&] { return guest.GuestAdventureStarted(); });
+  Require(!host.SubmitAdventureAction({Action::ConfirmCharacter}), "Unselected role confirmed");
+  SendSetupAction(host, Action::ChooseCharacter, 3);
+  SendSetupAction(guest, Action::ChooseCharacter, 3);
+  ConfirmOnlineCharacters(host, guest, guestAncient == content::ancient::A05);
+
+  SendSetupAction(host, Action::ChooseAncient, 1);
+  SendSetupAction(guest, Action::ChooseAncient, 0);
+  const auto sync = [&](auto done) {
+    Pump(host, guest, [&] {
+      const auto view = guest.AdventureView();
+      return view.revision == host.AdventureView().revision && done(view);
+    });
+  };
+  sync([](const auto& view) { return view.players[1].ancientSelection == 0; });
+  const auto shown = guest.AdventureView();
+  const auto& hostDraft = shown.players[0];
+  const auto& guestDraft = shown.players[1];
+  const bool canSkip = guestAncient != content::ancient::A03;
+  Require(hostDraft.ancientId == static_cast<std::uint64_t>(content::ancient::B05) &&
+          hostDraft.ancientStarterTargets.size() == hostDraft.deckCards.size() &&
+          guestDraft.ancientId == static_cast<std::uint64_t>(guestAncient) &&
+          guestDraft.ancientCardGroups.size() == (canSkip ? 2u : 1u) &&
+          guestDraft.ancientCanSkipCardGroups == canSkip &&
+          !hostDraft.ancientReady && !guestDraft.ancientReady, "Invalid Ancient previews or auto-targets");
+
+  const int transform = static_cast<int>(hostDraft.deckCards.size()) - 1;
+  const int remove = transform - 1;
+  Require(!host.SubmitAdventureAction({Action::SelectAncientStarter, remove, 0}) &&
+          !host.SubmitAdventureAction({Action::SelectAncientStarter, transform + 1, 1}) &&
+          !host.SubmitAdventureAction({Action::ConfirmAncient}) &&
+          host.AdventureView().revision == shown.revision, "Invalid host targets changed the offer");
+  SendSetupAction(host, Action::SelectAncientStarter, remove, 1);
+  Require(!host.SubmitAdventureAction({Action::ConfirmAncient}), "Incomplete B05 confirmed");
+  SendSetupAction(host, Action::SelectAncientStarter, transform, 1);
+  Require(!host.SubmitAdventureAction({Action::SelectAncientStarter, 0, 1}), "Excess B05 target accepted");
+  SendSetupAction(host, Action::SelectAncientStarter, remove, 1);
+  Require(host.AdventureView().players[0].ancientSelectedStarters.empty(),
+          "Removing the B05 delete choice reassigned the transform target");
+  SendSetupAction(host, Action::SelectAncientStarter, remove, 1);
+  SendSetupAction(host, Action::SelectAncientStarter, transform, 1);
+  SendSetupAction(host, Action::ConfirmAncient);
+  Require(!host.SubmitAdventureAction({Action::ChooseAncient, -1}), "Confirmed B05 was editable");
+
+  // Back and reselect must restore the same offer but discard any staged picks.
+  SendSetupAction(guest, Action::SelectAncientCard, 0, 1);
+  sync([](const auto& view) {
+    const auto& picks = view.players[1].ancientCardPicks;
+    return !picks.empty() && picks.front() == 1;
+  });
+  SendSetupAction(guest, Action::ChooseAncient, -1);
+  sync([](const auto& view) { return view.players[1].ancientSelection == -1; });
+  SendSetupAction(guest, Action::ChooseAncient, 0);
+  sync([](const auto& view) { return view.players[1].ancientSelection == 0; });
+  auto reset = guest.AdventureView().players[1];
+  const auto awarded = guestDraft.ancientCardGroups[0][2];
+  Require(!reset.ancientReady && reset.ancientCardPicks[0] == -2 &&
+          reset.ancientCardGroups[0][2].definition == awarded.definition &&
+          reset.ancientCardGroups[0][2].upgraded == awarded.upgraded, "Backing out redrew the Ancient");
+
+  SendSetupAction(guest, Action::SelectAncientCard, 0, 3);
+  if (!canSkip) SendSetupAction(guest, Action::SelectAncientCard, 0, -1);
+  SendSetupAction(guest, Action::ConfirmAncient);
+  SendSetupAction(guest, Action::SelectAncientCard, 0, 2);
+  if (canSkip) SendSetupAction(guest, Action::SelectAncientCard, 1, -1);
+  sync([](const auto& view) {
+    return view.phase == network::OnlineAdventurePhase::AncientSelect &&
+           view.players[0].ancientConfirmed && !view.players[1].ancientConfirmed && view.players[1].ancientReady;
+  });
+  const auto selected = guest.AdventureView().players[1];
+  Require(selected.ancientCardPicks == (canSkip ? std::vector<int>{2, -1} : std::vector<int>{2}),
+          "Guest card group selection was not reflected by the host");
+  SendSetupAction(guest, Action::ConfirmAncient);
+  sync([](const auto& view) { return view.phase == network::OnlineAdventurePhase::Map; });
+
+  Require(host.HostRun() != nullptr, "Ancient confirmation did not start the run");
+  const auto& run = host.HostRun()->Resources();
+  const auto& red = run.Players()[0];
+  const auto& green = run.Players()[1];
+  const auto same = [](const cts::battle::DeckEntry& actual, const network::OnlineCardRef& expected) {
+    return static_cast<std::uint32_t>(actual.definition) == expected.definition &&
+           actual.upgraded == expected.upgraded;
+  };
+  Require(red.deck.size() + 1 == hostDraft.deckCards.size() && red.maxHp == hostDraft.maxHp - 5 &&
+          run.Assets(red.player)->relics.count(content::ancient::B05) == 1, "B05 did not commit");
+  for (int slot = 0; slot < remove; ++slot) {
+    Require(same(red.deck[slot], hostDraft.deckCards[slot]), "B05 modified the wrong original");
+  }
+  const auto transforms = content::TransformCandidates(
+      static_cast<cts::battle::CardDefinitionId>(hostDraft.deckCards[transform].definition), true);
+  Require(std::any_of(transforms.begin(), transforms.end(), [&](const auto& card) {
+    return red.deck.back().definition == card.definition && red.deck.back().upgraded == card.upgraded;
+  }), "B05 did not transform the selected original to a real candidate");
+  Require(green.deck.size() == guestDraft.deckCards.size() + 1 && same(green.deck.back(), awarded) &&
+          run.Assets(green.player)->relics.count(guestAncient) == 1, "Chosen form did not commit to guest deck");
+  for (std::size_t slot = 0; slot < guestDraft.deckCards.size(); ++slot) {
+    Require(same(green.deck[slot], guestDraft.deckCards[slot]), "B05 affected the other seat's starter deck");
+  }
+  std::cout << "[PASS] OnlineLobby: independent classic Ancient targets, pre-confirm edits and committed decks\n";
 }
 
 void CheckAdventureStartAndBattleSync() {
@@ -876,6 +1074,11 @@ class AdventureFlowPair {
     return Send(seat, {type, arg, arg2, ++requestId_});
   }
 
+  bool ConfirmTargets(battle::PlayerId seat, Action type, int option, int token,
+                      std::vector<std::size_t> targets) {
+    return Send(seat, {type, option, token, ++requestId_, std::move(targets)});
+  }
+
   bool Replay(battle::PlayerId seat, Action type, int arg, int arg2) {
     return Send(seat, {type, arg, arg2, requestId_});
   }
@@ -903,6 +1106,17 @@ class AdventureFlowPair {
             "Campaign fixture votes could not enter room");
     const auto view = View();
     Require(view.phase == phase && view.current == node, "Campaign fixture entered wrong room");
+  }
+
+  std::optional<protocol::BattleId> TakePendingBattle() { return flow_.TakePendingBattle(); }
+
+  battle::BattleStartResult StartBattle(content::AdventureRun& run, protocol::BattleId pending) {
+    return run.StartBattle(network::ToBattle(pending), flow_.BattleSeed(pending));
+  }
+
+  void PublishBattleFinish(std::optional<content::BattleSettlement> settlement) {
+    Require(flow_.OnBattleFinished(std::move(settlement)), "Could not publish campaign battle settlement");
+    Publish();
   }
 
   void WinBattle(content::AdventureRun& run) {
@@ -1001,7 +1215,14 @@ void CheckOnlineBossStamp() {
   Require(!network::DecodeOnlineAdventureView(network::EncodeOnlineAdventureView(malformed), rejected),
           "Stamp view codec accepted an out-of-range target");
 
-  Require(pair.Submit(kGuestSeat, Action::ChooseBossRelic, 2, eventIndex), "Guest stamp target was rejected");
+  const auto confirm = [&](battle::PlayerId seat, int slot, int stage, std::size_t target) {
+    return pair.ConfirmTargets(seat, Action::ConfirmBossRelicTargets, slot, stage, {target});
+  };
+  Require(!confirm(kGuestSeat, 2, before.stage - 1, static_cast<std::size_t>(eventIndex)) &&
+          !confirm(kGuestSeat, 2, before.stage, 1) &&
+          network::EncodeOnlineAdventureView(pair.View()) == network::EncodeOnlineAdventureView(before),
+          "Stamp confirmation accepted a stale stage or foreign slot");
+  Require(confirm(kGuestSeat, 2, before.stage, static_cast<std::size_t>(eventIndex)), "Guest stamp target was rejected");
   const auto waiting = pair.View();
   const auto& guestAfter = waiting.players[1];
   Require(waiting.phase == Phase::RewardBossRelic && guestAfter.done && !waiting.players[0].done &&
@@ -1011,12 +1232,12 @@ void CheckOnlineBossStamp() {
           !guestAfter.deckCards[eventIndex].upgraded && !guestAfter.deckCards.back().upgraded &&
           waiting.players[0].deckSize == host.deckSize &&
           !pair.Replay(kGuestSeat, Action::ChooseBossRelic, 2, eventIndex) &&
-          !pair.Submit(kGuestSeat, Action::ChooseBossRelic, 2, eventIndex) &&
+          !confirm(kGuestSeat, 2, before.stage, static_cast<std::size_t>(eventIndex)) &&
           network::EncodeOnlineAdventureView(pair.View()) == network::EncodeOnlineAdventureView(waiting),
           "Guest stamp did not upgrade then copy exactly once, or modified the other owner");
 
-  Require(pair.Submit(kHostSeat, Action::ChooseBossRelic, 2, 1) && pair.View().phase == Phase::Map &&
-          pair.View().stage == 3 && !pair.Submit(kGuestSeat, Action::ChooseBossRelic, 2, eventIndex),
+  Require(confirm(kHostSeat, 2, before.stage, 1) && pair.View().phase == Phase::Map &&
+          pair.View().stage == 3 && !confirm(kGuestSeat, 2, before.stage, static_cast<std::size_t>(eventIndex)),
           "Both owners must finish before advancing, and old actions must then fail");
   const auto& deck = run.Resources().Players()[0].deck;
   Require(deck.size() == host.deckCards.size() + 1 && deck[1].definition == strike && deck[1].upgraded &&
@@ -1024,6 +1245,88 @@ void CheckOnlineBossStamp() {
           deck.back().upgraded && !deck[3].upgraded,
           "Host stamp did not modify only the chosen duplicate and append one copy");
   std::cout << "[PASS] OnlineAdventureFlow: B04-3 owner slots, real upgrades, invalid/stale and duplicate actions\n";
+}
+
+void CheckOnlineGeneralBossTargets() {
+  constexpr auto cage = content::GeneralBossRelicId(14);
+  constexpr auto astrolabe = content::GeneralBossRelicId(12);
+  constexpr battle::BattleId battleId{905};
+  const auto route = FixtureRoute({content::RoomType::Boss});
+  auto seat = [](battle::PlayerId id, std::size_t blocked) {
+    auto deck = content::StarterDeck(content::CardPool::Ironclad);
+    deck.resize(16, deck.front());
+    deck[blocked] = {content::CardId(content::CardPool::Special, 7)};
+    return content::AdventureSeat{id, content::kIroncladCharacter,
+        content::AncientResult{content::ancient::C01, std::move(deck), 80, 80}};
+  };
+  const std::vector<content::AdventureSeat> seats{seat(kHostSeat, 14), seat(kGuestSeat, 15)};
+  struct FirstPick final : battle::DecisionRandom {
+    std::uint32_t uniformIndex(std::uint32_t) override { return 0; }
+  } random;
+  std::optional<std::uint64_t> seed;
+  for (std::uint64_t trial = 0; trial < 512 && !seed; ++trial) {
+    content::AdventureRun probe(seats, route, trial);
+    if (!probe.Enter(0) || !probe.StartBattle(battleId, trial).update.frame ||
+        !probe.DebugWin(battleId).frame || !probe.Finish()) continue;
+    if (!probe.OpenCards(battleId, kHostSeat, random) || !probe.ChooseCard(battleId, kHostSeat, std::nullopt) ||
+        !probe.OpenCards(battleId, kGuestSeat, random) || !probe.ChooseCard(battleId, kGuestSeat, std::nullopt)) continue;
+    const auto host = probe.OpenBossRelics(kHostSeat);
+    const auto guest = probe.OpenBossRelics(kGuestSeat);
+    if (host && guest && std::find(host->relics.begin(), host->relics.end(), cage) != host->relics.end() &&
+        std::find(guest->relics.begin(), guest->relics.end(), astrolabe) != guest->relics.end()) seed = trial;
+  }
+  Require(seed.has_value(), "Could not find an Empty Cage / Astrolabe boss offer fixture");
+  content::AdventureRun run(seats, route, *seed);
+  AdventureFlowPair pair(run, *seed);
+  pair.Enter(0, Phase::Battle);
+  pair.WinBattle(run);
+  for (int i = 0; i < 2; ++i) {
+    const auto view = pair.View();
+    Require(view.phase == Phase::RewardCards && pair.Submit(i == 0 ? kHostSeat : kGuestSeat,
+            Action::ChooseCard, -1, view.players[i].rewardCardGroup), "General boss fixture card reward failed");
+  }
+  const auto before = pair.View();
+  const auto slotFor = [](const auto& owner, auto id) {
+    const auto it = std::find_if(owner.relicChoices.begin(), owner.relicChoices.end(), [id](const auto& item) {
+      return item.id == static_cast<std::uint64_t>(id);
+    });
+    Require(it != owner.relicChoices.end(), "Missing targeted boss relic in offer");
+    return static_cast<int>(it - owner.relicChoices.begin());
+  };
+  const auto cageSlot = slotFor(before.players[0], cage);
+  const auto astrolabeSlot = slotFor(before.players[1], astrolabe);
+  const auto confirm = [&](battle::PlayerId owner, int slot, std::vector<std::size_t> targets) {
+    return pair.ConfirmTargets(owner, Action::ConfirmBossRelicTargets, slot, before.stage, std::move(targets));
+  };
+  Require(!pair.Submit(kHostSeat, Action::ChooseBossRelic, cageSlot) &&
+          !pair.Submit(kGuestSeat, Action::ChooseBossRelic, astrolabeSlot) &&
+          !confirm(kHostSeat, cageSlot, {13,14}) && !confirm(kGuestSeat, astrolabeSlot, {12,13,15}) &&
+          !confirm(kHostSeat, cageSlot, {13}) && !confirm(kHostSeat, cageSlot, {13,13}) &&
+          network::EncodeOnlineAdventureView(pair.View()) == network::EncodeOnlineAdventureView(before),
+          "General boss relic accepted an implicit, wrong-count, duplicate or owner-ineligible selection");
+  Require(confirm(kGuestSeat, astrolabeSlot, {12,13,14}), "Astrolabe rejected exact late slots");
+  const auto after = pair.View();
+  Require(after.phase == Phase::RewardBossRelic && after.players[1].done && !after.players[0].done,
+          "Astrolabe completion should wait for Empty Cage");
+  for (std::size_t i = 0; i < after.players[1].deckCards.size(); ++i) {
+    const auto& old = before.players[1].deckCards[i];
+    const auto& updated = after.players[1].deckCards[i];
+    Require(i >= 12 && i <= 14 ? updated.definition != old.definition && updated.upgraded :
+            updated.definition == old.definition && updated.upgraded == old.upgraded,
+            "Astrolabe did not transform exactly the requested owner deck instances");
+  }
+  Require(confirm(kHostSeat, cageSlot, {13,15}) && pair.View().phase == Phase::Map,
+          "Empty Cage did not remove exact late slots and advance");
+  const auto afterCage = pair.View().players[0].deckCards;
+  Require(afterCage.size() + 2 == before.players[0].deckCards.size(), "Empty Cage removed the wrong count");
+  for (std::size_t old = 0, kept = 0; old < before.players[0].deckCards.size(); ++old) {
+    if (old == 13 || old == 15) continue;
+    const auto& previous = before.players[0].deckCards[old];
+    Require(afterCage[kept].definition == previous.definition && afterCage[kept].upgraded == previous.upgraded,
+            "Empty Cage removed or reordered a non-selected instance");
+    ++kept;
+  }
+  std::cout << "[PASS] OnlineAdventureFlow: Astrolabe and Empty Cage exact owner targets\n";
 }
 
 void CheckShopMembership() {
@@ -1191,10 +1494,122 @@ void CheckShopMembership() {
   std::cout << "[PASS] OnlineAdventureFlow: SH09 per-seat prices, purchases and persistent discount\n";
 }
 
+void CheckOnlineDollyMirror() {
+  constexpr auto mirror = content::ShopRelic(4);
+  constexpr auto membership = content::ShopRelic(9);
+  const auto route = FixtureRoute({content::RoomType::Shop, content::RoomType::Shop});
+  const auto strike = content::CardId(content::CardPool::Ironclad, 1);
+  const auto defend = content::CardId(content::CardPool::Ironclad, 2);
+  const auto bound = content::CardId(content::CardPool::Special, 7);
+  content::AncientResult hostStart{content::ancient::C01,
+      {{defend}, {strike}, {defend}, {bound}, {defend}}, 80, 80};
+  content::AncientResult guestStart{content::ancient::C01,
+      {{strike}, {bound}, {strike, true}, {defend}}, 80, 80};
+  hostStart.goldBonus = guestStart.goldBonus = 1000;
+  const std::vector<content::AdventureSeat> seats{
+      {kHostSeat, content::kIroncladCharacter, hostStart},
+      {kGuestSeat, content::kIroncladCharacter, guestStart}};
+  const auto slotFor = [](content::AdventureRun& run, battle::PlayerId seat, battle::RelicDefinitionId id)
+      -> std::optional<int> {
+    const auto offer = run.OpenRelics(seat);
+    if (!offer || offer->closed) return std::nullopt;
+    const auto it = std::find_if(offer->slots.begin(), offer->slots.end(), [id](const auto& slot) {
+      return slot.id == id && !slot.taken;
+    });
+    return it == offer->slots.end() ? std::nullopt : std::optional<int>(it - offer->slots.begin());
+  };
+  std::optional<std::uint64_t> seed;
+  for (std::uint64_t i = 0; i < 256 && !seed; ++i) {
+    content::AdventureRun probe(seats, route, i);
+    if (!probe.Enter(0)) continue;
+    const auto membershipSlot = slotFor(probe, kGuestSeat, membership);
+    if (membershipSlot && probe.ChooseRelic(kGuestSeat, 1, 0, *membershipSlot) &&
+        probe.ChooseRelic(kHostSeat, 1, 0, std::nullopt) &&
+        probe.ChooseRelic(kGuestSeat, 1, 0, std::nullopt) && probe.Enter(1) &&
+        slotFor(probe, kGuestSeat, mirror) && slotFor(probe, kHostSeat, mirror)) {
+      seed = i;
+    }
+  }
+  Require(seed.has_value(), "Could not find a two-seat SH04 shop after guest-only SH09 purchase");
+  content::AdventureRun run(seats, route, *seed);
+  AdventureFlowPair pair(run, *seed);
+  pair.Enter(0, Phase::Shop);
+  const auto firstSlot = slotFor(run, kGuestSeat, membership);
+  Require(firstSlot && pair.Submit(kGuestSeat, Action::ShopBuyRelic, *firstSlot) &&
+          pair.Submit(kHostSeat, Action::LeaveRoom) && pair.Submit(kGuestSeat, Action::LeaveRoom),
+          "Could not fund the SH04 guest discount in the first shop");
+  pair.Enter(1, Phase::Shop);
+
+  const auto& resources = run.Resources();
+  const auto before = pair.View();
+  const int guestSlot = slotFor(run, kGuestSeat, mirror).value();
+  const int hostSlot = slotFor(run, kHostSeat, mirror).value();
+  const auto& guest = before.players.at(1);
+  const auto& host = before.players.at(0);
+  const auto& raw = resources.Assets(kGuestSeat)->relicOffers.at({1, 1}).slots.at(guestSlot);
+  const int price = (raw.price + 1) / 2;
+  Require(guest.shopRelicCopyTargets == std::vector<int>{0, 2, 3} &&
+          host.shopRelicCopyTargets == std::vector<int>{0, 1, 2, 4} &&
+          guest.relicChoices.at(guestSlot).price == price,
+          "TCP SH04 stock must expose exact per-seat permanent positions and the locked SH09 price");
+  const auto unchanged = network::EncodeOnlineAdventureView(before);
+  const auto reject = [&](int slot, int target) {
+    Require(!pair.Submit(kGuestSeat, Action::ShopBuyRelic, slot, target) &&
+            network::EncodeOnlineAdventureView(pair.View()) == unchanged,
+            "Invalid SH04 purchase changed the shop, deck, gold, relics, or revision");
+  };
+  reject(guestSlot, -1);  // No implicit first card.
+  reject(guestSlot, -2);
+  reject(guestSlot, 1);   // Only the host can copy this position (guest's card is deck-bound).
+  reject(guestSlot, 4);   // Position exists only in the host deck.
+  reject(static_cast<int>(guest.relicChoices.size()), 2);
+  reject(-1, 2);          // A picker cancel cannot be sent as a shop dismissal with a target.
+  reject((guestSlot + 1) % static_cast<int>(guest.relicChoices.size()), 2);
+
+  const auto hostRelics = resources.Assets(kHostSeat)->relics;
+  const auto sameCard = [](const auto& a, const auto& b) {
+    return a.definition == b.definition && a.upgraded == b.upgraded;
+  };
+  Require(pair.Submit(kGuestSeat, Action::ShopBuyRelic, guestSlot, 2), "Guest SH04 confirmation failed");
+  const auto after = pair.View();
+  const auto& committed = after.players.at(1);
+  const auto& guestDeck = resources.Players().at(1).deck;
+  const auto& hostDeck = resources.Players().at(0).deck;
+  Require(after.phase == Phase::Shop && after.current == 1 && !committed.done &&
+          committed.gold == guest.gold - price && committed.relicChoices.at(guestSlot).taken &&
+          committed.shopRelicCopyTargets.empty() && resources.Assets(kGuestSeat)->relics.count(mirror) &&
+          guestDeck.size() == guest.deckCards.size() + 1 &&
+          guestDeck.back().definition == strike && guestDeck.back().upgraded &&
+          std::equal(guestDeck.begin(), guestDeck.end() - 1, guestStart.deck.begin(), guestStart.deck.end(), sameCard),
+          "SH04 must charge the locked price and append exactly the selected upgraded duplicate unchanged");
+  Require(after.players.at(0).gold == host.gold && !after.players.at(0).relicChoices.at(hostSlot).taken &&
+          after.players.at(0).shopRelicCopyTargets == host.shopRelicCopyTargets &&
+          resources.Assets(kHostSeat)->relics == hostRelics &&
+          std::equal(hostDeck.begin(), hostDeck.end(), hostStart.deck.begin(), hostStart.deck.end(), sameCard),
+          "Guest SH04 affected the host's stock, gold, relics, or deck");
+  Require(!pair.Replay(kGuestSeat, Action::ShopBuyRelic, guestSlot, 2) &&
+          !pair.Submit(kGuestSeat, Action::ShopBuyRelic, guestSlot, 2) &&
+          network::EncodeOnlineAdventureView(pair.View()) == network::EncodeOnlineAdventureView(after),
+          "Already sold SH04 settled more than once");
+  Require(pair.Submit(kHostSeat, Action::LeaveRoom) && pair.View().phase == Phase::Shop &&
+          pair.View().players.at(0).shopRelicCopyTargets.empty() &&
+          !pair.Submit(kHostSeat, Action::ShopBuyRelic, hostSlot, 1) &&
+          pair.Submit(kGuestSeat, Action::LeaveRoom) && pair.View().phase == Phase::Map,
+          "SH04 changed independent shop exit semantics");
+  std::cout << "[PASS] OnlineAdventureFlow: SH04 exact owner targets, upgraded copy, invalid actions and price\n";
+}
+
 void CheckOnlineEventCardReceipt() {
   const auto route = FixtureRoute({content::RoomType::Chest, content::RoomType::Event, content::RoomType::Shop});
+  const auto seat = [](battle::PlayerId id, battle::CharacterDefinitionId character, content::CardPool pool, std::size_t blocked) {
+    auto deck = content::StarterDeck(pool);
+    deck.resize(16, deck.front());
+    deck[blocked] = {content::CardId(content::CardPool::Special, 7)};
+    return content::AdventureSeat{id, character, content::AncientResult{content::ancient::C01, std::move(deck), 80, 80}};
+  };
   const std::vector<content::AdventureSeat> seats{
-      {kHostSeat, content::kIroncladCharacter}, {kGuestSeat, content::kRoninCharacter}};
+      seat(kHostSeat, content::kIroncladCharacter, content::CardPool::Ironclad, 14),
+      seat(kGuestSeat, content::kRoninCharacter, content::CardPool::Ronin, 15)};
   std::set<content::EventId> seen;
   for (const auto& event : content::EventCatalog())
     if (event.id != content::EventId::T02) seen.insert(event.id);
@@ -1215,11 +1630,44 @@ void CheckOnlineEventCardReceipt() {
   pair.Enter(1, Phase::Event);
   Require(pair.Submit(kGuestSeat, Action::EventVote, 1) && pair.View().eventCardNoticeId == 0,
           "A vote alone may not reveal a card mutation");
-  Require(pair.Submit(kHostSeat, Action::EventVote, 1), "Could not settle the transformation event");
+  Require(pair.Submit(kHostSeat, Action::EventVote, 1), "Could not resolve the transformation ballot");
+  const auto pending = pair.View();
+  const auto confirm = [&](battle::PlayerId owner, int option, int room, std::vector<std::size_t> slots) {
+    return pair.ConfirmTargets(owner, Action::ConfirmEventTargets, option, room, std::move(slots));
+  };
+  Require(pending.phase == Phase::Event && !run.Rooms().Receipt(1) && !pair.TakePendingBattle() &&
+          pending.eventCardNoticeId == 0 && pending.players[0].eventTargetOption == 1 &&
+          pending.players[0].eventTargetMin == 1 && pending.players[1].eventTargetMax == 1 &&
+          std::binary_search(pending.players[0].eventTargetSlots.begin(), pending.players[0].eventTargetSlots.end(), 15) &&
+          std::binary_search(pending.players[1].eventTargetSlots.begin(), pending.players[1].eventTargetSlots.end(), 14),
+          "Resolved ballot did not publish both exact target prompts without settling");
+  auto malformed = pending;
+  malformed.players[1].eventTargetSlots.push_back(16);
+  network::OnlineAdventureView rejected;
+  Require(!network::DecodeOnlineAdventureView(network::EncodeOnlineAdventureView(malformed), rejected),
+          "Event view codec accepted an out-of-range target");
+  Require(!confirm(kGuestSeat, 0, 1, {14}) && !confirm(kGuestSeat, 1, 0, {14}) &&
+          !confirm(kGuestSeat, 1, 1, {}) && !confirm(kGuestSeat, 1, 1, {15}) &&
+          !pair.Submit(kGuestSeat, Action::EventVote, 0) && !run.Rooms().Receipt(1),
+          "Event accepted a wrong branch, node, missing or owner-ineligible target, or reopened voting");
+  Require(confirm(kGuestSeat, 1, 1, {14}) && pair.View().players[1].done && !pair.View().players[0].done &&
+          !run.Rooms().Receipt(1) && pair.View().eventCardNoticeId == 0 &&
+          !confirm(kGuestSeat, 1, 1, {13}), "Event spent or accepted a repeat before all owners confirmed");
+  Require(confirm(kHostSeat, 1, 1, {15}) && !confirm(kGuestSeat, 1, 1, {14}),
+          "Exact event targets did not settle once after both confirmations");
   const auto settled = pair.View();
   Require(settled.phase == Phase::Map && settled.eventCardNoticeId != 0 && settled.players.size() == 2,
           "The settled event must publish a single notice revision");
-  for (const auto& player : settled.players) {
+  for (std::size_t i = 0; i < settled.players.size(); ++i) {
+    const auto& player = settled.players[i];
+    const auto chosen = 15 - i;
+    for (std::size_t j = 0; j < player.deckCards.size(); ++j) {
+      const auto& previous = pending.players[i].deckCards[j];
+      const auto& current = player.deckCards[j];
+      Require(j == chosen ? current.definition != previous.definition :
+              (current.definition == previous.definition && current.upgraded == previous.upgraded),
+              "Only the selected duplicate beyond the first page may transform");
+    }
     Require(player.eventCardNotices.size() == 1, "Each seat must receive exactly its own transformation");
     const auto& notice = player.eventCardNotices.front();
     const auto in_deck = std::any_of(player.deckCards.begin(), player.deckCards.end(), [&](const auto& card) {
@@ -1546,6 +1994,161 @@ void DriveAdventureBattleToEnd(cts::content::AdventureRun& run,
   }
 }
 
+void CheckT23Arena(bool rematch) {
+  using content::EventId;
+  using content::EventPhase;
+  using content::RoomType;
+  constexpr std::uint64_t seed = 2;  // The first question room reveals its event, not a shop or monster.
+  constexpr int arena = 5;  // The route is zero-indexed; T23 must actually be entered on floor 6.
+  constexpr auto arenaKey = std::pair{1, content::MapNodeId{arena}};
+  const auto route = FixtureRoute({RoomType::Campfire, RoomType::Campfire, RoomType::Campfire,
+                                   RoomType::Campfire, RoomType::Chest, RoomType::Event, RoomType::Shop});
+  std::set<EventId> seen;
+  for (const auto& event : content::EventCatalog())
+    if (event.id != EventId::T23) seen.insert(event.id);
+  FlowStrongSeat strong;
+  // Ordinary combat would always drop gold and a potion, making either leak detectable.
+  content::AdventureRun run({strong.Seat(kHostSeat), strong.Seat(kGuestSeat)}, route, seed, seen,
+                            {15, 15, 35, 35, 100}, content::AdventureMode::Campaign, std::nullopt, true);
+  AdventureFlowPair pair(run, seed);
+  for (int node = 0; node < 4; ++node) {
+    pair.Enter(node, Phase::Campfire);
+    Require(pair.Submit(kHostSeat, Action::Camp, 0) && pair.Submit(kGuestSeat, Action::Camp, 0),
+            "Both seats must rest to reach the arena");
+  }
+  pair.Enter(4, Phase::Chest);
+  Require(pair.Submit(kHostSeat, Action::LeaveRoom) && pair.Submit(kGuestSeat, Action::LeaveRoom),
+          "Both seats must skip the floor-five chest");
+  pair.Enter(arena, Phase::Event);
+  const auto before = pair.View();
+  Require(before.stage == 1 && before.floor == 6 && before.players.size() == 2 &&
+              run.Rooms().Current() && run.Rooms().Current()->id == EventId::T23 &&
+              before.eventGroup == 0 && before.eventOptions.size() == 2 &&
+              before.eventOptions[0].find("登台") == 0 && before.eventOptions[1].find("离开") == 0,
+          "Expected the real T23 entry and first-round option IDs at floor six");
+
+  const auto waitForVotes = [&](EventPhase phase, int group, int hostVote) {
+    const auto view = pair.View();
+    const auto* room = run.Rooms().Current();
+    Require(view.phase == Phase::Event && view.current == arena && view.eventGroup == group &&
+                view.eventChoice == -1 && view.players.at(0).vote == hostVote && view.players.at(1).vote == -1 &&
+                room && room->phase == phase && room->votes.count(kGuestSeat) == 0 &&
+                !pair.TakePendingBattle() && !run.Rooms().Receipt(arena),
+            "T23 must wait in the same round without starting a fight or paying a reward");
+  };
+  const auto fight = [&](protocol::BattleId pending, bool isRematch) {
+    const auto ready = pair.View();
+    Require(ready.phase == Phase::Battle && ready.stage == before.stage && ready.floor == before.floor &&
+                ready.current == arena && run.Rooms().Rooms().Current() == static_cast<content::MapNodeId>(arena),
+            "T23 battle must start from the same event node");
+    const auto started = pair.StartBattle(run, pending);
+    const auto id = network::ToBattle(pending);
+    const auto* opponent = content::FindMonster(isRematch ? 111 : 101);  // S01 vs. W01.
+    const auto* room = run.Rooms().Current();
+    Require(!started.error && !started.update.stopped && started.update.frame && run.StartedSetup() &&
+                room && room->battle == id && room->rematch == isRematch && opponent &&
+                run.StartedSetup()->encounter == content::EnemyLineup{opponent->duo.id} &&
+                started.update.frame->snapshot.enemies.size() == 1 && !pair.TakePendingBattle(),
+            "T23 must start exactly one battle with the prescribed lineup for this round");
+    const auto lineup = run.StartedSetup()->encounter;
+    DriveAdventureBattleToEnd(run, id);
+    Require(run.Snapshot().outcome == battle::BattleOutcome::Victory,
+            "T23 did not end in an actual BattleSystem victory");
+    const auto settled = run.Finish();
+    Require(settled && settled->outcome == battle::BattleOutcome::Victory && !run.StartedSetup(),
+            "T23 victory did not settle or incorrectly opened ordinary card rewards");
+    pair.PublishBattleFinish(settled);
+    return lineup;
+  };
+  const auto checkLoot = [&](int goldDelta, bool wonRelic) {
+    const auto view = pair.View();
+    for (std::size_t i = 0; i < before.players.size(); ++i) {
+      const auto& initial = before.players[i];
+      const auto& player = view.players.at(i);
+      const auto id = battle::PlayerId{initial.player};
+      const auto* assets = run.Resources().Assets(id);
+      Require(assets && player.player == initial.player && player.gold == initial.gold + goldDelta &&
+                  run.Resources().Players().at(i).gold == player.gold && player.cards.empty() &&
+                  player.relicChoices.empty() && !run.PendingCardRewardGroup(id) &&
+                  player.deckSize == initial.deckSize && player.potions == initial.potions &&
+                  assets->drops.empty() && !assets->showingDrop && assets->pending.empty(),
+              "T23 granted ordinary combat loot or the wrong gold amount");
+      auto expectedRelics = initial.relics;
+      const auto offer = assets->relicOffers.find(arenaKey);
+      if (wonRelic) {
+        Require(offer != assets->relicOffers.end() && offer->second.closed &&
+                    offer->second.slots.size() == 1 && offer->second.slots.front().taken,
+                "T23 must close exactly one paid-out relic slot for each seat");
+        const auto reward = offer->second.slots.front().id;
+        const auto* info = content::FindRelicInfo(reward);
+        const auto wireId = static_cast<std::uint64_t>(reward);
+        Require(info && info->source == content::RelicSource::Regular &&
+                    info->rarity == content::Rarity::Uncommon &&
+                    std::find(expectedRelics.begin(), expectedRelics.end(), wireId) == expectedRelics.end() &&
+                    assets->pool.Seen(reward) && assets->relics.count(reward) == 1,
+                "T23 must grant one new regular uncommon relic per seat");
+        expectedRelics.push_back(wireId);
+      } else {
+        Require(offer == assets->relicOffers.end(), "T23 opened a relic offer before a rematch victory");
+      }
+      Require(player.relics == expectedRelics && assets->relics.size() == expectedRelics.size(),
+              "T23 published a missing, extra or duplicate relic");
+    }
+  };
+
+  Require(!pair.Submit(kGuestSeat, Action::EventVote, 0, 1), "T23 accepted a rematch token on entry");
+  waitForVotes(EventPhase::Choosing, 0, -1);
+  Require(pair.Submit(kHostSeat, Action::EventVote, 0), "T23 host challenge vote failed");
+  waitForVotes(EventPhase::Choosing, 0, 0);
+  Require(pair.Submit(kGuestSeat, Action::EventVote, 0), "T23 guest challenge vote failed");
+  const auto first = pair.TakePendingBattle();
+  Require(first && *first != protocol::BattleId{0}, "T23 did not request the first battle");
+  const auto firstLineup = fight(*first, false);
+  waitForVotes(EventPhase::Rematch, 1, -1);
+  const auto decision = pair.View();
+  Require(decision.eventOptions.size() == 2 && decision.eventOptions[0].find("收手") == 0 &&
+              decision.eventOptions[1].find("加赛") == 0,
+          "First victory must publish 0=收手 and 1=加赛 over TCP");
+  checkLoot(0, false);
+
+  const int option = rematch ? 1 : 0;
+  Require(pair.Submit(kHostSeat, Action::EventVote, option, 1), "T23 host second-round vote failed");
+  waitForVotes(EventPhase::Rematch, 1, option);
+  Require(!pair.Submit(kGuestSeat, Action::EventVote, 0), "T23 accepted a stale first-round challenge");
+  waitForVotes(EventPhase::Rematch, 1, option);
+  checkLoot(0, false);
+  Require(pair.Submit(kGuestSeat, Action::EventVote, option, 1), "T23 guest second-round vote failed");
+  const auto second = pair.TakePendingBattle();
+  if (rematch) {
+    Require(second && *second != protocol::BattleId{0} && *second != *first,
+            "Both rematch votes must request a fresh BattleId");
+    Require(fight(*second, true) != firstLineup, "T23 rematch reused the first battle's lineup");
+  } else {
+    Require(!second, "T23 taking gold incorrectly started a second fight");
+  }
+
+  const auto paid = pair.View();
+  const auto* receipt = run.Rooms().Receipt(arena);
+  const int gold = rematch ? 0 : 45;
+  Require(paid.phase == Phase::Map && paid.current == arena && paid.available == std::vector{6} &&
+              receipt && receipt->id == EventId::T23 && receipt->changes.size() == 2,
+          "T23 must settle both seats and return to the map");
+  for (std::size_t i = 0; i < receipt->changes.size(); ++i) {
+    const auto& change = receipt->changes[i];
+    Require(change.player == battle::PlayerId{before.players[i].player} && change.goldDelta == gold &&
+                (rematch ? change.request == content::EventRequest::UncommonRelic : !change.request),
+            "T23 receipt did not record the correct result for each seat");
+  }
+  checkLoot(gold, rematch);
+  Require(!pair.Replay(kGuestSeat, Action::EventVote, option, 1) &&
+              !pair.Submit(kHostSeat, Action::EventVote, option, 1) &&
+              !run.SettleEvent() && !pair.TakePendingBattle(),
+          "T23 allowed replay of a completed settlement");
+  checkLoot(gold, rematch);
+  pair.Enter(6, Phase::Shop);
+  std::cout << "[PASS] OnlineAdventureFlow: T23 " << (rematch ? "rematch relics" : "take gold") << '\n';
+}
+
 void CheckFullOnlineAdventureFlow() {
   constexpr std::uint64_t seed = 236;
   auto map = cts::content::GenerateStageMap(1, seed);
@@ -1661,6 +2264,17 @@ void CheckFullOnlineAdventureFlow() {
         network::OnlineAdventureAction action;
         action.type = network::OnlineAdventureActionType::ChooseBossRelic;
         action.arg = 0;
+        const auto id = cts::battle::RelicDefinitionId{static_cast<std::uint32_t>(pv.relicChoices.front().id)};
+        const bool stamp = id == content::BossRelicId(content::StageBoss::Mirror, 3);
+        const std::size_t count = id == content::GeneralBossRelicId(12) ? 3 :
+                                  id == content::GeneralBossRelicId(14) ? 2 : stamp ? 1 : 0;
+        if (count > 0) {
+          const auto& legal = stamp ? pv.bossStampTargets : pv.bossEditableTargets;
+          Require(legal.size() >= count, "Flow boss relic is missing its required targets");
+          action.type = Action::ConfirmBossRelicTargets;
+          action.arg2 = view.stage;
+          action.targets.assign(legal.begin(), legal.begin() + count);
+        }
         Require(submit(seat, action), "Flow boss relic action failed");
         any = true;
       }
@@ -1682,11 +2296,23 @@ void CheckFullOnlineAdventureFlow() {
       bool any = false;
       for (int seat = 0; seat < 2 && !any; ++seat) {
         const auto& pv = view.players[static_cast<std::size_t>(seat)];
-        if (pv.vote >= 0) continue;
+        if (pv.eventTargetOption >= 0 && !pv.done) {
+          Require(pv.eventTargetSlots.size() >= pv.eventTargetMin, "Flow event cannot satisfy its target rule");
+          network::OnlineAdventureAction action;
+          action.type = Action::ConfirmEventTargets;
+          action.arg = pv.eventTargetOption;
+          action.arg2 = view.current;
+          action.targets.assign(pv.eventTargetSlots.begin(), pv.eventTargetSlots.begin() + pv.eventTargetMin);
+          Require(submit(seat, action), "Flow event target confirmation failed");
+          any = true;
+          continue;
+        }
+        if (pv.vote >= 0 || pv.done) continue;
         for (std::size_t option = 0; option < view.eventOptions.size(); ++option) {
           network::OnlineAdventureAction action;
           action.type = network::OnlineAdventureActionType::EventVote;
           action.arg = static_cast<int>(option);
+          if (view.eventGroup == 1) action.arg2 = view.eventGroup;
           if (view.eventTrade && option == 0) {
             if (pv.eventTradeCandidates.empty()) continue;
             action.arg2 = static_cast<int>(pv.eventTradeCandidates.front());
@@ -1706,6 +2332,7 @@ void CheckFullOnlineAdventureFlow() {
         network::OnlineAdventureAction action;
         action.type = network::OnlineAdventureActionType::EventCard;
         action.arg = 0;
+        action.arg2 = view.eventGroup;
         Require(submit(seat, action), "Flow event card action failed");
         any = true;
       }
@@ -1765,6 +2392,13 @@ int main() {
     std::cerr << "[FAIL] aim preview: " << e.what() << '\n';
     ok = false;
   }
+  try {
+    CheckOnlineAncientTargets(cts::content::ancient::A03);
+    CheckOnlineAncientTargets(cts::content::ancient::A05);
+  } catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineLobby classic Ancient: " << e.what() << '\n';
+    ok = false;
+  }
   try { CheckAdventureStartAndBattleSync(); }
   catch (const std::exception& e) {
     std::cerr << "[FAIL] OnlineLobby adventure: " << e.what() << '\n';
@@ -1782,6 +2416,11 @@ int main() {
     std::cerr << "[FAIL] OnlineLobby playable loop: " << e.what() << '\n';
     ok = false;
   }
+  try { CheckOnlineGeneralBossTargets(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineAdventureFlow general boss targets: " << e.what() << '\n';
+    ok = false;
+  }
   try { CheckOnlineBossStamp(); }
   catch (const std::exception& e) {
     std::cerr << "[FAIL] OnlineAdventureFlow B04-3: " << e.what() << '\n';
@@ -1790,6 +2429,11 @@ int main() {
   try { CheckShopMembership(); }
   catch (const std::exception& e) {
     std::cerr << "[FAIL] OnlineAdventureFlow SH09: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckOnlineDollyMirror(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineAdventureFlow SH04: " << e.what() << '\n';
     ok = false;
   }
   try { CheckOnlineEventCardReceipt(); }
@@ -1801,6 +2445,13 @@ int main() {
   catch (const std::exception& e) {
     std::cerr << "[FAIL] OnlineAdventureFlow T27: " << e.what() << '\n';
     ok = false;
+  }
+  for (const bool rematch : {true, false}) {
+    try { CheckT23Arena(rematch); }
+    catch (const std::exception& e) {
+      std::cerr << "[FAIL] OnlineAdventureFlow T23 " << (rematch ? "rematch" : "take gold") << ": " << e.what() << '\n';
+      ok = false;
+    }
   }
   try { CheckFullOnlineAdventureFlow(); }
   catch (const std::exception& e) {

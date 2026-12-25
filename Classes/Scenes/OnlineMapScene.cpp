@@ -19,7 +19,9 @@
 #include "Content/Characters.h"
 #include "Content/Events/EventCatalog.h"
 #include "Content/Potions/PotionCatalog.h"
+#include "Content/Relics/AncientRelics.h"
 #include "Content/Relics/BossRewards.h"
+#include "Content/Relics/RelicCatalog.h"
 #include "Network/OnlineLobby.h"
 #include "Scenes/Scenes.h"
 #include "UI/CardReceipt.h"
@@ -31,6 +33,9 @@ USING_NS_CC;
 
 namespace cocosthespire {
 namespace {
+
+// Keep event selection consistent with AdventureResources' deck cap; the host revalidates it.
+constexpr std::size_t kEventDeckLimit = 4096;
 
 constexpr auto kBossStampId = static_cast<std::uint64_t>(
     cts::content::BossRelicId(cts::content::StageBoss::Mirror, 3));
@@ -192,6 +197,14 @@ private:
         Clock::time_point deadline;
     };
 
+    struct PendingSetupAction
+    {
+        Phase phase;
+        std::string localState;
+        Clock::time_point deadline;
+        int advanceGroup = -1;
+    };
+
     struct CardReceipt
     {
         CardRef card;
@@ -238,6 +251,7 @@ private:
             if (!disconnected_)
             {
                 pendingCard_.reset();
+                pendingSetup_.reset();
                 cardReceipts_.clear();
                 if (activeReceipt_ != nullptr)
                 {
@@ -266,6 +280,12 @@ private:
         if (localSeat < view.players.size())
         {
             ReadCardConfirmations(view, view.players[localSeat]);
+            ReadSetupConfirmation(view, view.players[localSeat]);
+        }
+        if (cardPickerLocked_ && !CardActionPending())
+        {
+            cardPickerLocked_ = false;
+            dirty_ = true;
         }
         ShowNextCardReceipt();
         if (!HasCardReceipt() && (host ? lobby.HostBattleStarted() : lobby.GuestBattleStarted()))
@@ -413,9 +433,10 @@ private:
             const auto& me = view.players[seat];
             const int group = phase == Phase::RewardCards ? me.rewardCardGroup : view.eventGroup;
             const auto index = static_cast<std::size_t>(action.arg);
-            if (me.done || (phase == Phase::RewardCards && group != action.arg2) ||
+            if (me.done || (!shop && (group != action.arg2 || action.arg < -1 || me.cards.empty())) ||
                 (shop && (index >= me.shopCards.size() || me.shopCards[index].sold)) ||
-                (!shop && action.arg >= 0 && index >= me.cards.size()))
+                (!shop && action.arg >= 0 && (index >= me.cards.size() ||
+                    (phase == Phase::EventCards && me.deckCards.size() >= kEventDeckLimit))))
             {
                 return;
             }
@@ -460,26 +481,25 @@ private:
         Submit(action);
     }
 
-    void SubmitBossRelic(int index, int stampTarget = -1)
+    void SubmitBossRelic(int index)
     {
-        if (stampTarget >= 0)
-        {
-            auto& lobby = OnlineGame::Get().lobby();
-            const auto view = lobby.AdventureView();
-            const std::size_t seat = lobby.Hosting() ? 0 : 1;
-            if (view.revision != shownRevision_ ||
-                view.phase != cts::network::OnlineAdventurePhase::RewardBossRelic ||
-                seat >= view.players.size()) return;
-            const auto& me = view.players[seat];
-            const auto slot = static_cast<std::size_t>(index);
-            if (me.done || slot >= me.relicChoices.size() || me.relicChoices[slot].id != kBossStampId ||
-                !std::binary_search(me.bossStampTargets.begin(), me.bossStampTargets.end(),
-                                    static_cast<std::size_t>(stampTarget))) return;
-        }
         cts::network::OnlineAdventureAction action;
-        action.type = cts::network::OnlineAdventureActionType::ChooseBossRelic;
+        action.type = ActionType::ChooseBossRelic;
         action.arg = index;
-        action.arg2 = stampTarget;
+        Submit(action);
+    }
+
+    void SubmitDeckTargets(ActionType type, std::uint64_t revision, int option, int token,
+                           const std::vector<std::size_t>& targets)
+    {
+        auto& lobby = OnlineGame::Get().lobby();
+        const auto view = lobby.AdventureView();
+        if (view.revision != revision || revision != shownRevision_) return;
+        cts::network::OnlineAdventureAction action;
+        action.type = type;
+        action.arg = option;
+        action.arg2 = token;
+        action.targets = targets;
         Submit(action);
     }
 
@@ -501,11 +521,12 @@ private:
         Submit(action);
     }
 
-    void SubmitEventCard(int index)
+    void SubmitEventCard(int index, int group)
     {
         cts::network::OnlineAdventureAction action;
-        action.type = cts::network::OnlineAdventureActionType::EventCard;
+        action.type = ActionType::EventCard;
         action.arg = index;
+        action.arg2 = group;
         Submit(action);
     }
 
@@ -525,34 +546,83 @@ private:
         Submit(action);
     }
 
-    void SubmitChooseCharacter(std::uint32_t id)
+    bool CardActionPending() const
     {
-        cts::network::OnlineAdventureAction action;
-        action.type = cts::network::OnlineAdventureActionType::ChooseCharacter;
-        action.arg = static_cast<int>(id);
-        Submit(action);
+        return pendingCard_ && Clock::now() < pendingCard_->deadline;
     }
 
-    void SubmitConfirmCharacter()
+    static std::string SetupStateKey(const cts::network::OnlinePlayerAdventureView& me)
     {
-        cts::network::OnlineAdventureAction action;
-        action.type = cts::network::OnlineAdventureActionType::ConfirmCharacter;
-        Submit(action);
+        // Watch only this seat: a teammate update must never unlock a local in-flight action.
+        std::string key = std::to_string(me.player) + ":" + std::to_string(me.character) +
+            ":" + std::to_string(me.characterConfirmed) + ":" + std::to_string(me.ancientSelection) +
+            ":" + std::to_string(me.ancientId) + ":" + std::to_string(me.ancientConfirmed);
+        key += "|";
+        for (const auto starter : me.ancientSelectedStarters)
+        {
+            key += std::to_string(starter) + ",";
+        }
+        key += "|";
+        for (const auto pick : me.ancientCardPicks)
+        {
+            key += std::to_string(pick) + ",";
+        }
+        return key;
     }
 
-    void SubmitChooseAncient(int index)
+    void ReadSetupConfirmation(const cts::network::OnlineAdventureView& view,
+                               const cts::network::OnlinePlayerAdventureView& me)
     {
-        cts::network::OnlineAdventureAction action;
-        action.type = cts::network::OnlineAdventureActionType::ChooseAncient;
-        action.arg = index;
-        Submit(action);
+        if (!pendingSetup_) return;
+        const bool changed = view.phase != pendingSetup_->phase || SetupStateKey(me) != pendingSetup_->localState;
+        if (!changed && Clock::now() < pendingSetup_->deadline) return;
+        const auto group = static_cast<std::size_t>(pendingSetup_->advanceGroup);
+        if (changed && view.phase == Phase::AncientSelect && group < me.ancientCardPicks.size() &&
+            me.ancientCardPicks[group] >= -1)
+        {
+            const auto next = std::find(me.ancientCardPicks.begin(), me.ancientCardPicks.end(), -2);
+            if (next != me.ancientCardPicks.end())
+            {
+                ancientGroup_ = static_cast<std::size_t>(next - me.ancientCardPicks.begin());
+            }
+        }
+        pendingSetup_.reset();
+        dirty_ = true;
     }
 
-    void SubmitConfirmAncient()
+    void SubmitSetup(ActionType type, int arg = -1, int arg2 = -1)
     {
-        cts::network::OnlineAdventureAction action;
-        action.type = cts::network::OnlineAdventureActionType::ConfirmAncient;
-        Submit(action);
+        if (disconnected_ || ContentInputBlocked() || pendingSetup_)
+        {
+            return;
+        }
+        auto& lobby = OnlineGame::Get().lobby();
+        const auto view = lobby.AdventureView();
+        const std::size_t seat = lobby.Hosting() ? 0 : 1;
+        const bool characterAction = type == ActionType::ChooseCharacter || type == ActionType::ConfirmCharacter;
+        const auto phase = characterAction ? Phase::CharacterSelect : Phase::AncientSelect;
+        if (view.revision != shownRevision_ || view.phase != phase || seat >= view.players.size())
+        {
+            return;
+        }
+        const auto& me = view.players[seat];
+        if (characterAction ? me.characterConfirmed : me.ancientConfirmed)
+        {
+            return;
+        }
+        if (lobby.SubmitAdventureAction({type, arg, arg2}))
+        {
+            const auto group = static_cast<std::size_t>(arg);
+            const bool firstPick = type == ActionType::SelectAncientCard && arg2 >= -1 &&
+                group < me.ancientCardPicks.size() && me.ancientCardPicks[group] == -2;
+            pendingSetup_ = PendingSetupAction{phase, SetupStateKey(me),
+                Clock::now() + std::chrono::seconds(2), firstPick ? arg : -1};
+        }
+        else if (!lobby.LastError().empty())
+        {
+            Toast::Show(this, lobby.LastError());
+        }
+        dirty_ = true;
     }
 
     FlatButton* AddButton(const std::string& text, const Size& size, const Vec2& pos,
@@ -631,7 +701,11 @@ private:
             key += potion.sold ? "*" : "";
             key += ",";
         }
-        // Hunt groups may repeat the same offers; never carry a selection across groups.
+        // New rooms and Hunt groups may repeat the same offers.
+        if (view.phase == Phase::RewardCards || view.phase == Phase::EventCards)
+        {
+            key += "|room" + std::to_string(view.stage) + ":" + std::to_string(view.current);
+        }
         key += "|h" + std::to_string(me.rewardCardGroup);
         key += "|d" + std::to_string(me.deckSize);
         key += "|g" + std::to_string(me.gold);
@@ -1056,6 +1130,7 @@ private:
         {
             campMode_ = -1;
             shopRemoveMode_ = false;
+            shopCardPreview_ = -1;
             selectedCard_ = -1;
         }
         lastLocalKey_ = localKey;
@@ -1067,11 +1142,19 @@ private:
         if (view.phase != Phase::RewardBossRelic || view.stage != shownBossStage_ ||
             view.current != shownBossNode_)
         {
-            bossStampChoice_ = -1;
-            bossStampPage_ = 0;
+            bossTargetChoice_ = -1;
+            bossTargets_ = {};
         }
         shownBossStage_ = view.stage;
         shownBossNode_ = view.current;
+        if (view.phase != Phase::Event || view.stage != shownEventTargetStage_ ||
+            view.current != shownEventTargetNode_)
+        {
+            eventTargets_ = {};
+            eventTargetPickerOpen_ = true;
+        }
+        shownEventTargetStage_ = view.stage;
+        shownEventTargetNode_ = view.current;
         if (phaseChanged)
         {
             CloseDeckPanel();
@@ -1187,160 +1270,298 @@ private:
         });
     }
 
+    using PreviewCards = std::vector<std::pair<CardRef, int>>;
+
+    static PreviewCards SummarizeCards(const std::vector<CardRef>& cards)
+    {
+        PreviewCards counts;
+        for (const auto& card : cards)
+        {
+            const auto it = std::find_if(counts.begin(), counts.end(), [&](const auto& item) {
+                return SameCard(item.first, card);
+            });
+            if (it == counts.end()) counts.emplace_back(card, 1);
+            else ++it->second;
+        }
+        return counts;
+    }
+
+    static std::string PreviewNames(const PreviewCards& cards)
+    {
+        std::string text;
+        for (const auto& [card, count] : cards)
+        {
+            if (!text.empty()) text += "、";
+            text += CardName(card);
+            if (count > 1) text += " ×" + std::to_string(count);
+        }
+        return text;
+    }
+
+    void BuildCardPreview(const PreviewCards& cards, float y, float scale)
+    {
+        if (cards.empty()) return;
+        const float count = static_cast<float>(cards.size());
+        const float spacing = std::min(190.0f, 1120.0f / count);
+        scale = std::min(scale, spacing / (kCardWidth + 8.0f));
+        for (std::size_t i = 0; i < cards.size(); ++i)
+        {
+            const auto& [card, copies] = cards[i];
+            const float x = 640.0f + (static_cast<float>(i) - (count - 1.0f) * 0.5f) * spacing;
+            AddPickerCard(card, Vec2(x, y), false, scale);
+            if (copies > 1)
+            {
+                AddLabel("×" + std::to_string(copies), 16.0f,
+                         Vec2(x, y - kCardHeight * scale * 0.5f - 11.0f), theme::kGold);
+            }
+        }
+    }
+
     void BuildCharacterSelect(const cts::network::OnlineAdventureView& view, int localSeat)
     {
-        AddLabel("双方各自选择角色并确定后，进入先古遗物选择", 17.0f, Vec2(640.0f, 600.0f),
+        AddLabel("双方各自选择并确定角色，可以选择同一角色。", 17.0f, Vec2(640.0f, 612.0f),
                  theme::kTextDim);
-        if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size()))
-        {
-            return;
-        }
+        if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size())) return;
         const auto& me = view.players[static_cast<std::size_t>(localSeat)];
-        const int mateSeat = 1 - localSeat;
         const auto& all = cts::content::Characters();
-        const int count = static_cast<int>(all.size());
-        for (int i = 0; i < count; ++i)
+        bool canConfirm = false;
+        PreviewCards selectedDeck;
+        for (std::size_t i = 0; i < all.size(); ++i)
         {
-            const auto& info = all[static_cast<std::size_t>(i)];
-            const std::uint32_t id = static_cast<std::uint32_t>(info.id);
+            const auto& info = all[i];
+            const auto id = static_cast<std::uint32_t>(info.id);
             const bool selected = me.character == id;
-            const float x = 640.0f + (static_cast<float>(i) - (count - 1) * 0.5f) * 300.0f;
-            std::string buttonText = std::string(info.name);
+            const bool playable = info.definition && info.startingGold;
+            const float x = 640.0f + (static_cast<float>(i) -
+                (static_cast<float>(all.size()) - 1.0f) * 0.5f) * 374.0f;
+            AddButton(std::string(info.name) + (selected ? "（已选）" : ""), Size(340, 54), Vec2(x, 554.0f),
+                      [this, id]() { SubmitSetup(ActionType::ChooseCharacter, static_cast<int>(id)); },
+                      playable && !selected && !me.characterConfirmed && !pendingSetup_, selected, 23.0f);
+            if (!playable)
+            {
+                AddLabel("角色资料不可用", 16.0f, Vec2(x, 502.0f), theme::kTextDim);
+                continue;
+            }
+            const auto data = GameSession::BuildCharacterData(id);
+            const auto& def = *info.definition;
+            AddLabel("生命上限 " + std::to_string(def.baseMaxHp) + "  ·  金币 " + std::to_string(*info.startingGold) +
+                     "  ·  能量 " + std::to_string(def.baseEnergy) + "  ·  抽牌 " + std::to_string(def.drawPerTurn),
+                     15.0f, Vec2(x, 507.0f), theme::kHp);
+            AddLabel("角色特色：" + data.mechanic, 15.0f, Vec2(x, 472.0f), theme::kTextDim, 335.0f);
+            AddLabel("初始遗物：" + data.starting_relic, 15.0f, Vec2(x, 432.0f), theme::kGold);
+            AddLabel(RelicDesc(data.starting_relic), 14.0f, Vec2(x, 403.0f), theme::kTextDim, 335.0f);
+            std::vector<CardRef> starterCards;
+            for (const auto& card : data.starting_deck) starterCards.push_back({card.definition_id, card.upgraded});
+            auto deck = SummarizeCards(starterCards);
+            AddLabel("初始牌组（" + std::to_string(starterCards.size()) + " 张）：" + PreviewNames(deck),
+                     14.0f, Vec2(x, 356.0f), theme::kTextDim, 335.0f);
             if (selected)
             {
-                buttonText += "（已选）";
+                canConfirm = true;
+                selectedDeck = std::move(deck);
             }
-            AddButton(buttonText, Size(250, 120), Vec2(x, 400.0f),
-                      [this, id]() { SubmitChooseCharacter(id); },
-                      !me.characterConfirmed, selected, 22.0f);
-            int maxHp = 0;
-            if (info.definition.has_value())
-            {
-                maxHp = info.definition->baseMaxHp;
-            }
-            std::string detail = "生命 " + std::to_string(maxHp) +
-                                 "\n初始遗物：" + std::string(info.relicName);
-            Label* label = theme::MakeWrappedLabel(detail, 14.0f, 260.0f, theme::kTextDim);
-            label->setPosition(x, 295.0f);
-            content_->addChild(label, 60);
         }
 
-        std::string status;
-        if (me.characterConfirmed)
+        BuildCardPreview(selectedDeck, 242.0f, 0.83f);
+        AddLabel(me.characterConfirmed ? "你已确定角色" : pendingSetup_ ? "等待房主同步…" :
+                 canConfirm ? "已选择角色，确认后不可更改" : "点击角色查看初始牌组", 16.0f,
+                 Vec2(298.0f, 112.0f), theme::kGold);
+        AddButton(me.characterConfirmed ? "已确定" : "确定角色", Size(230, 52), Vec2(640.0f, 112.0f),
+                  [this]() { SubmitSetup(ActionType::ConfirmCharacter); },
+                  canConfirm && !me.characterConfirmed && !pendingSetup_, true, 19.0f);
+        const auto mateSeat = static_cast<std::size_t>(1 - localSeat);
+        if (mateSeat < view.players.size())
         {
-            status = "你已确定角色，等待队友确定…";
+            const auto& mate = view.players[mateSeat];
+            AddLabel(mate.characterConfirmed ? "队友已确定角色" : "队友正在选择角色…",
+                     16.0f, Vec2(982.0f, 112.0f), theme::kTextDim);
         }
-        else if (me.character != 0)
+    }
+
+    static std::string AncientCost(const cts::network::OnlineAncientChoiceView& choice)
+    {
+        std::string cost;
+        if (choice.hpCost > 0) cost = "生命 −" + std::to_string(choice.hpCost);
+        if (choice.maxHpCost > 0)
         {
-            status = "已选择角色，点击「确定角色」";
+            if (!cost.empty()) cost += "  ·  ";
+            cost += "最大生命 −" + std::to_string(choice.maxHpCost);
+        }
+        return cost;
+    }
+
+    void BuildAncientStarters(const cts::network::OnlinePlayerAdventureView& me,
+                              const cts::network::OnlineAncientChoiceView& choice)
+    {
+        const bool ordered = choice.id == static_cast<std::uint64_t>(cts::content::ancient::B05);
+        const auto required = static_cast<std::size_t>(choice.starterCount);
+        const auto& selected = me.ancientSelectedStarters;
+        const auto& targets = me.ancientStarterTargets;
+        const bool full = selected.size() >= required;
+        std::string prompt = "点击牌位选择或取消　已选 " + std::to_string(selected.size()) + " / " +
+            std::to_string(required) + " 张";
+        if (ordered)
+        {
+            prompt = selected.empty() ? "第 1 步：选择要删除的初始牌" : selected.size() == 1 ?
+                "第 2 步：选择另一张要变化的初始牌" : "已选 2 / 2 张；取消删除会同时清除变化选择";
+        }
+        AddLabel(prompt, 17.0f, Vec2(640.0f, 488.0f), theme::kGold);
+        const int columns = targets.size() <= 12 ? 2 : 3;
+        for (std::size_t slot = 0; slot < targets.size(); ++slot)
+        {
+            const auto target = targets[slot];
+            if (target >= me.deckCards.size()) continue;
+            const auto selectedIt = std::find(selected.begin(), selected.end(), target);
+            const bool picked = selectedIt != selected.end();
+            auto text = "第 " + std::to_string(target + 1) + " 张 · " + CardName(me.deckCards[target]);
+            if (picked) text += ordered ? (selectedIt == selected.begin() ? "（删除）" : "（变化）") : "（已选）";
+            const float x = 640.0f + (static_cast<float>(slot % columns) - (columns - 1) * 0.5f) * 330.0f;
+            const float y = 443.0f - static_cast<float>(slot / columns) * 44.0f;
+            AddButton(text, Size(308, 37), Vec2(x, y),
+                      [this, target, option = me.ancientSelection]() {
+                          SubmitSetup(ActionType::SelectAncientStarter, static_cast<int>(target), option);
+                      }, !pendingSetup_ && (picked || !full), picked, 16.0f);
+        }
+        if (targets.size() < required)
+        {
+            AddLabel("可选的初始牌不足，请返回选择其他遗物。", 16.0f, Vec2(640.0f, 205.0f), theme::kHp);
+        }
+    }
+
+    void BuildAncientCardGroups(const cts::network::OnlinePlayerAdventureView& me)
+    {
+        const auto& groups = me.ancientCardGroups;
+        const auto& picks = me.ancientCardPicks;
+        if (groups.empty()) return;
+        ancientGroup_ = std::min(ancientGroup_, groups.size() - 1);
+        for (std::size_t i = 0; i < groups.size(); ++i)
+        {
+            const int pick = i < picks.size() ? picks[i] : -2;
+            const auto status = pick >= 0 ? "已选" : pick == -1 ? "已跳过" : "未选";
+            const float x = 640.0f + (static_cast<float>(i) - (groups.size() - 1) * 0.5f) * 200.0f;
+            AddButton("第 " + std::to_string(i + 1) + " 组 · " + status, Size(185, 37), Vec2(x, 484.0f),
+                      [this, i]() { ancientGroup_ = i; dirty_ = true; },
+                      !pendingSetup_ && i != ancientGroup_, i == ancientGroup_, 15.0f);
+        }
+        const auto& cards = groups[ancientGroup_];
+        const int picked = ancientGroup_ < picks.size() ? picks[ancientGroup_] : -2;
+        for (std::size_t i = 0; i < cards.size(); ++i)
+        {
+            const float x = 640.0f + (static_cast<float>(i) - (cards.size() - 1) * 0.5f) * 220.0f;
+            const bool selected = picked == static_cast<int>(i);
+            std::function<void()> onPick;
+            if (!pendingSetup_)
+            {
+                onPick = [this, group = ancientGroup_, i, selected]() {
+                    if (group == ancientGroup_)
+                        SubmitSetup(ActionType::SelectAncientCard, static_cast<int>(group), selected ? -2 : static_cast<int>(i));
+                };
+            }
+            AddPickerCard(cards[i], Vec2(x, 337.0f), selected, 1.08f, onPick);
+        }
+        if (me.ancientCanSkipCardGroups)
+        {
+            AddButton(picked == -1 ? "本组已跳过" : "跳过本组", Size(184, 38), Vec2(640.0f, 188.0f),
+                      [this, group = ancientGroup_]() {
+                          if (group == ancientGroup_)
+                              SubmitSetup(ActionType::SelectAncientCard, static_cast<int>(group), -1);
+                      }, !pendingSetup_ && picked != -1, false, 16.0f);
         }
         else
         {
-            status = "请选择一个角色";
-        }
-        AddLabel(status, 18.0f, Vec2(640.0f, 200.0f), theme::kGold);
-        AddButton("确定角色", Size(240, 56), Vec2(640.0f, 140.0f),
-                  [this]() { SubmitConfirmCharacter(); },
-                  me.character != 0 && !me.characterConfirmed, true, 20.0f);
-
-        if (mateSeat >= 0 && mateSeat < static_cast<int>(view.players.size()))
-        {
-            const auto& mate = view.players[static_cast<std::size_t>(mateSeat)];
-            std::string mateText = mate.characterConfirmed
-                                       ? "队友已确定角色"
-                                       : (mate.character != 0 ? "队友已选择角色，尚未确定"
-                                                              : "队友尚未选择角色");
-            AddLabel(mateText, 16.0f, Vec2(640.0f, 92.0f), theme::kTextDim);
+            AddLabel("本组必须选择一张牌", 16.0f, Vec2(640.0f, 188.0f), theme::kTextDim);
         }
     }
 
     void BuildAncientSelect(const cts::network::OnlineAdventureView& view, int localSeat)
     {
-        AddLabel("双方各自选择一件先古遗物并确定后，进入地图", 17.0f, Vec2(640.0f, 610.0f),
-                 theme::kTextDim);
-        if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size()))
-        {
-            return;
-        }
+        if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size())) return;
         const auto& me = view.players[static_cast<std::size_t>(localSeat)];
-        const int mateSeat = 1 - localSeat;
-
+        const auto mateSeat = static_cast<std::size_t>(1 - localSeat);
+        if (mateSeat < view.players.size())
+        {
+            AddLabel(view.players[mateSeat].ancientConfirmed ? "队友已确定先古遗物" : "队友正在选择先古遗物…",
+                     16.0f, Vec2(1045.0f, 115.0f), theme::kTextDim);
+        }
         if (me.ancientConfirmed)
         {
-            std::string chosenName = "已确定的先古遗物";
-            for (const auto& choice : me.ancientChoices)
-            {
-                if (choice.id == me.ancientId)
-                {
-                    chosenName = choice.name;
-                    break;
-                }
-            }
-            AddLabel("你已确定：" + chosenName, 24.0f, Vec2(640.0f, 390.0f), theme::kGold);
-            AddLabel("等待队友选择并确定先古遗物…", 18.0f, Vec2(640.0f, 330.0f),
-                     theme::kTextDim);
+            const auto chosen = std::find_if(me.ancientChoices.begin(), me.ancientChoices.end(),
+                [&](const auto& option) { return option.id == me.ancientId; });
+            AddLabel(chosen == me.ancientChoices.end() ? "你已确定先古遗物" : "你已确定：" + chosen->name,
+                     24.0f, Vec2(640.0f, 390.0f), theme::kGold);
+            AddLabel("等待队友确定后进入地图…", 18.0f, Vec2(640.0f, 330.0f), theme::kTextDim);
+            return;
         }
-        else if (me.ancientChoices.empty())
+        if (me.ancientChoices.empty())
         {
-            AddLabel("等待双方确定角色后生成先古遗物…", 20.0f, Vec2(640.0f, 380.0f),
-                     theme::kTextDim);
-        }
-        else
-        {
-            const int count = static_cast<int>(me.ancientChoices.size());
-            for (int i = 0; i < count; ++i)
-            {
-                const auto& choice = me.ancientChoices[static_cast<std::size_t>(i)];
-                const bool selected = me.ancientSelection == i;
-                const float x = 640.0f +
-                                (static_cast<float>(i) - (count - 1) * 0.5f) * 350.0f;
-                std::string buttonText = choice.name;
-                if (selected)
-                {
-                    buttonText += "（已选）";
-                }
-                AddButton(buttonText, Size(310, 62), Vec2(x, 440.0f),
-                          [this, i]() { SubmitChooseAncient(i); }, true, selected, 20.0f);
-                Label* effect = theme::MakeWrappedLabel(choice.effect, 14.0f, 300.0f,
-                                                        theme::kTextDim);
-                effect->setPosition(x, 340.0f);
-                content_->addChild(effect, 60);
-                std::string cost;
-                if (choice.hpCost > 0)
-                {
-                    cost += "生命 -" + std::to_string(choice.hpCost) + "  ";
-                }
-                if (choice.maxHpCost > 0)
-                {
-                    cost += "最大生命 -" + std::to_string(choice.maxHpCost) + "  ";
-                }
-                if (choice.starterCount > 0)
-                {
-                    cost += "初始牌 " + std::to_string(choice.starterCount) + " 张";
-                }
-                if (!cost.empty())
-                {
-                    AddLabel(cost, 13.0f, Vec2(x, 250.0f), theme::kTextDim);
-                }
-            }
-            AddLabel(me.ancientSelection >= 0 ? "已选择先古遗物，点击「确定先古遗物」"
-                                              : "请选择一件先古遗物",
-                     18.0f, Vec2(640.0f, 190.0f), theme::kGold);
-            AddButton("确定先古遗物", Size(260, 56), Vec2(640.0f, 130.0f),
-                      [this]() { SubmitConfirmAncient(); },
-                      me.ancientSelection >= 0, true, 20.0f);
+            AddLabel("先古遗物暂不可用，等待房主同步…", 20.0f, Vec2(640.0f, 380.0f), theme::kTextDim);
+            return;
         }
 
-        if (mateSeat >= 0 && mateSeat < static_cast<int>(view.players.size()))
+        const auto index = static_cast<std::size_t>(me.ancientSelection);
+        if (index >= me.ancientChoices.size())
         {
-            const auto& mate = view.players[static_cast<std::size_t>(mateSeat)];
-            std::string mateText = mate.ancientConfirmed
-                                       ? "队友已确定先古遗物"
-                                       : (mate.ancientSelection >= 0
-                                              ? "队友已选择先古遗物，尚未确定"
-                                              : "队友正在选择先古遗物…");
-            AddLabel(mateText, 16.0f, Vec2(640.0f, 82.0f), theme::kTextDim);
+            ancientGroup_ = 0;
+            AddLabel("各自选择一件先古遗物。点击选项查看详情，确认前可返回。", 17.0f, Vec2(640.0f, 590.0f), theme::kTextDim);
+            for (std::size_t i = 0; i < me.ancientChoices.size(); ++i)
+            {
+                const auto& choice = me.ancientChoices[i];
+                const float x = 640.0f + (static_cast<float>(i) - (me.ancientChoices.size() - 1) * 0.5f) * 370.0f;
+                AddButton(choice.name, Size(324, 60), Vec2(x, 457.0f), [this, i]() {
+                    SubmitSetup(ActionType::ChooseAncient, static_cast<int>(i));
+                }, !pendingSetup_, false, 21.0f);
+                AddLabel(choice.effect, 17.0f, Vec2(x, 386.0f), theme::kTextDim, 308.0f);
+                const auto cost = AncientCost(choice);
+                if (!cost.empty()) AddLabel("代价：" + cost, 16.0f, Vec2(x, 325.0f), theme::kHp);
+                if (choice.starterCount > 0)
+                {
+                    AddLabel("需选择 " + std::to_string(choice.starterCount) + " 张初始牌", 16.0f,
+                             Vec2(x, 284.0f), theme::kGold);
+                }
+            }
+            if (pendingSetup_) AddLabel("等待房主同步…", 16.0f, Vec2(640.0f, 120.0f), theme::kGold);
+            return;
         }
+
+        const auto& choice = me.ancientChoices[index];
+        AddLabel(choice.name, 27.0f, Vec2(640.0f, 606.0f), theme::kGold);
+        AddLabel(choice.effect, 18.0f, Vec2(640.0f, 569.0f), theme::kTextDim, 900.0f);
+        const auto cost = AncientCost(choice);
+        if (!cost.empty()) AddLabel("代价：" + cost, 16.0f, Vec2(640.0f, 531.0f), theme::kHp);
+        if (choice.starterCount > 0)
+        {
+            BuildAncientStarters(me, choice);
+        }
+        else if (index == 0)
+        {
+            if (!me.ancientCardGroups.empty())
+            {
+                BuildAncientCardGroups(me);
+            }
+            else if (me.ancientShownRelic != 0)
+            {
+                const auto name = RelicLabel(me.ancientShownRelic);
+                AddLabel("可获得遗物：" + name, 22.0f, Vec2(640.0f, 395.0f), theme::kGold);
+                AddLabel(RelicDesc(name), 17.0f, Vec2(640.0f, 348.0f), theme::kTextDim, 660.0f);
+            }
+            else if (!me.ancientGifts.empty())
+            {
+                AddLabel("可获得 " + std::to_string(me.ancientGifts.size()) + " 张牌", 18.0f,
+                         Vec2(640.0f, 484.0f), theme::kGold);
+                BuildCardPreview(SummarizeCards(me.ancientGifts), 337.0f, 1.05f);
+            }
+        }
+        if (pendingSetup_ || (!me.ancientReady && choice.starterCount == 0))
+        {
+            AddLabel(pendingSetup_ ? "等待房主同步…" : !me.ancientCardGroups.empty() ?
+                     "请先选完各组卡牌" : "此选项暂不能确定", 15.0f, Vec2(640.0f, 155.0f), theme::kGold);
+        }
+        AddButton("返回遗物选项", Size(218, 46), Vec2(515.0f, 114.0f), [this]() {
+            SubmitSetup(ActionType::ChooseAncient, -1);
+        }, !pendingSetup_, false, 17.0f);
+        AddButton("确定先古遗物", Size(218, 46), Vec2(765.0f, 114.0f), [this]() {
+            SubmitSetup(ActionType::ConfirmAncient);
+        }, me.ancientReady && !pendingSetup_, true, 17.0f);
     }
 
     Vec2 NodePosition(const cts::network::OnlineAdventureView& view,
@@ -1547,19 +1768,26 @@ private:
         }
     }
 
-    CardView* AddCardChoice(const cts::network::OnlineCardRef& card, int index, float x, float y,
-                            bool selected)
+    void AddPickerCard(const CardRef& card, const Vec2& position, bool selected, float scale,
+                       const std::function<void()>& onPick = {})
     {
         auto* cardView = CardView::Create(ToViewData(card));
-        const Vec2 home(x, y);
-        cardView->setPosition(home);
-        cardView->SetBasePosition(home, 0.0f, false);
+        if (cardView == nullptr) return;
+        const Vec2 center = selected ? position + Vec2(0.0f, 12.0f) : position;
+        cardView->SetBasePosition(center, 0.0f, false);
+        cardView->setScale(scale);
         if (selected)
         {
-            cardView->setPosition(Vec2(home.x, home.y + 22.0f));
-            cardView->setScale(1.12f);
+            const float width = kCardWidth * scale + 12.0f;
+            const float height = kCardHeight * scale + 12.0f;
+            auto* highlight = DrawNode::create();
+            theme::DrawPanel(highlight, Rect(center.x - width * 0.5f, center.y - height * 0.5f,
+                                           width, height), 10.0f,
+                             theme::ToColor4F(theme::kGold, 0.25f), theme::ToColor4F(theme::kGold));
+            content_->addChild(highlight, 59);
         }
         content_->addChild(cardView, 60);
+        if (!onPick) return;
         auto* listener = EventListenerTouchOneByOne::create();
         listener->setSwallowTouches(true);
         const auto hit = [this, cardView](Touch* touch) {
@@ -1568,57 +1796,66 @@ private:
                        .containsPoint(cardView->convertToNodeSpace(touch->getLocation()));
         };
         listener->onTouchBegan = [hit](Touch* touch, Event*) { return hit(touch); };
-        listener->onTouchEnded = [this, hit, index](Touch* touch, Event*) {
-            if (hit(touch))
-            {
-                selectedCard_ = index;
-                dirty_ = true;
-            }
+        listener->onTouchEnded = [hit, onPick](Touch* touch, Event*) {
+            if (hit(touch)) onPick();
         };
         cardView->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, cardView);
-        return cardView;
     }
 
-    void BuildRewardCards(const cts::network::OnlineAdventureView& view, int localSeat)
+    void BuildRoomCardPicker(const cts::network::OnlineAdventureView& view, int localSeat,
+                             bool event)
     {
-        if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size()))
-        {
-            return;
-        }
+        if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size())) return;
         const auto& me = view.players[static_cast<std::size_t>(localSeat)];
-        const int group = me.rewardCardGroup;
-        AddLabel(group > 0 && !me.done ? "狩猎奖励 · 选择一张牌" : "战斗奖励 · 选择一张牌",
-                 24.0f, Vec2(640.0f, 606.0f), theme::kGold);
-        if (me.done)
+        const int group = event ? view.eventGroup : me.rewardCardGroup;
+        const auto title = event ? "事件奖励 · 第 " + std::to_string(group + 1) + " 组" :
+            group > 0 ? "狩猎奖励 · 第 " + std::to_string(group) + " 组" : "战斗奖励 · 选择一张牌";
+        AddLabel(title, 24.0f, Vec2(640.0f, 606.0f), theme::kGold);
+        if (me.done || me.cards.empty())
         {
             AddLabel(WaitText(view, localSeat), 20.0f, Vec2(640.0f, 380.0f), theme::kTextDim);
             BuildMateStatus(view, localSeat, Vec2(640.0f, 320.0f));
             return;
         }
         const int count = static_cast<int>(me.cards.size());
-        if (selectedCard_ < 0 || selectedCard_ >= count)
-        {
-            selectedCard_ = -1;
-        }
-        const float baseY = selectedCard_ >= 0 ? 352.0f : 370.0f;
+        const bool canTake = !event || me.deckCards.size() < kEventDeckLimit;
+        if (!canTake || selectedCard_ < 0 || selectedCard_ >= count) selectedCard_ = -1;
+        cardPickerLocked_ = CardActionPending();
+        const float spacing = std::min(210.0f, 1130.0f / static_cast<float>(count));
+        const float scale = std::min(1.1f, spacing / (kCardWidth + 16.0f));
         for (int i = 0; i < count; ++i)
         {
-            const float x = 640.0f +
-                            (static_cast<float>(i) - (count - 1) * 0.5f) * 210.0f;
-            AddCardChoice(me.cards[static_cast<std::size_t>(i)], i, x, baseY,
-                          selectedCard_ == i);
+            const float x = 640.0f + (static_cast<float>(i) - (count - 1) * 0.5f) * spacing;
+            std::function<void()> onPick;
+            if (canTake && !cardPickerLocked_)
+            {
+                onPick = [this, i]() {
+                    if (CardActionPending()) return;
+                    selectedCard_ = selectedCard_ == i ? -1 : i;
+                    dirty_ = true;
+                };
+            }
+            AddPickerCard(me.cards[static_cast<std::size_t>(i)], Vec2(x, 360.0f),
+                          selectedCard_ == i, scale, onPick);
         }
-        AddButton("加入牌组", Size(220, 56), Vec2(520.0f, 130.0f),
-                  [this, index = selectedCard_, group]() { SubmitChooseCard(index, group); },
-                  selectedCard_ >= 0, true, 19.0f);
-        AddButton("跳过奖励", Size(220, 56), Vec2(760.0f, 130.0f),
-                  [this, group]() { SubmitChooseCard(-1, group); }, true, false, 19.0f);
-        if (selectedCard_ < 0)
-        {
-            AddLabel("点击卡牌查看并选中奖励，再点「加入牌组」", 15.0f, Vec2(640.0f, 200.0f),
-                     theme::kTextDim);
-        }
+        const auto submit = [this, event, group](int index) {
+            if (event) SubmitEventCard(index, group);
+            else SubmitChooseCard(index, group);
+        };
+        const char* hint = cardPickerLocked_ ? "等待房主确认…" : !canTake ? "牌组已满，只能跳过本组。" : selectedCard_ < 0 ?
+            "点击一张卡牌选中，再确认加入牌组。" : "最多获得一张牌；再次点击可取消选中。";
+        AddLabel(hint, 16.0f, Vec2(640.0f, 193.0f), theme::kTextDim);
+        AddButton("加入牌组", Size(220, 54), Vec2(520.0f, 130.0f),
+                  [this, submit, index = selectedCard_]() { if (index == selectedCard_) submit(index); },
+                  canTake && selectedCard_ >= 0 && !cardPickerLocked_, true, 19.0f);
+        AddButton("跳过本组", Size(220, 54), Vec2(760.0f, 130.0f),
+                  [submit]() { submit(-1); }, !cardPickerLocked_, false, 19.0f);
         BuildMateStatus(view, localSeat, Vec2(640.0f, 560.0f));
+    }
+
+    void BuildRewardCards(const cts::network::OnlineAdventureView& view, int localSeat)
+    {
+        BuildRoomCardPicker(view, localSeat, false);
     }
 
     void BuildRelicChoice(const cts::network::OnlineAdventureView& view, int localSeat,
@@ -1666,53 +1903,87 @@ private:
         BuildMateStatus(view, localSeat, Vec2(640.0f, 90.0f));
     }
 
-    void BuildBossStamp(const cts::network::OnlinePlayerAdventureView& me, int price)
+    struct DeckTargetPicker
     {
-        std::string title = "仿制印章 · 选择要升级并复制的牌";
-        if (price > 0)
-        {
-            title += "（" + std::to_string(price) + " 金）";
-        }
+        std::size_t page = 0;
+        std::vector<std::size_t> selected;
+    };
+
+    static std::size_t BossTargetCount(std::uint64_t id)
+    {
+        if (id == kBossStampId) return 1;
+        if (id == static_cast<std::uint64_t>(cts::content::GeneralBossRelicId(12))) return 3;
+        if (id == static_cast<std::uint64_t>(cts::content::GeneralBossRelicId(14))) return 2;
+        return 0;
+    }
+
+    static const std::vector<std::size_t>& BossTargetSlots(
+        const cts::network::OnlinePlayerAdventureView& me, std::uint64_t id)
+    {
+        return id == kBossStampId ? me.bossStampTargets : me.bossEditableTargets;
+    }
+
+    void BuildDeckTargetPicker(const std::string& title, const cts::network::OnlinePlayerAdventureView& me,
+                               const std::vector<std::size_t>& legal, std::size_t minimum,
+                               std::size_t maximum, bool stamp, DeckTargetPicker& picker,
+                               ActionType action, std::uint64_t revision, int option, int token,
+                               const std::function<void()>& cancel)
+    {
+        auto* state = &picker;
+        auto& selected = state->selected;
+        selected.erase(std::remove_if(selected.begin(), selected.end(), [&](std::size_t index) {
+            return !std::binary_search(legal.begin(), legal.end(), index);
+        }), selected.end());
+        if (selected.size() > maximum) selected.clear();
         BeginPanel(title, 820.0f, 540.0f);
         constexpr std::size_t pageSize = 6;
-        const auto& targets = me.bossStampTargets;
-        const auto pages = (targets.size() + pageSize - 1) / pageSize;
-        bossStampPage_ = std::min(bossStampPage_, pages - 1);
-        const auto start = bossStampPage_ * pageSize;
-        for (auto i = start; i < std::min(start + pageSize, targets.size()); ++i)
+        const auto pages = std::max<std::size_t>(1, (legal.size() + pageSize - 1) / pageSize);
+        state->page = std::min(state->page, pages - 1);
+        const auto start = state->page * pageSize;
+        for (auto i = start; i < std::min(start + pageSize, legal.size()); ++i)
         {
-            const auto index = targets[i];
-            if (index >= me.deckCards.size())
-            {
-                continue;
-            }
+            const auto index = legal[i];
+            if (index >= me.deckCards.size()) continue;
             const auto& card = me.deckCards[index];
             auto text = "#" + std::to_string(index + 1) + "  " + CardName(card);
-            const auto result = cts::content::BossStampForm({cts::battle::CardDefinitionId{card.definition}, card.upgraded});
-            if (result && (static_cast<std::uint32_t>(result->definition) != card.definition || result->upgraded != card.upgraded))
+            if (stamp)
             {
-                text += "  →  " + CardName({static_cast<std::uint32_t>(result->definition), result->upgraded});
+                const auto result = cts::content::BossStampForm({cts::battle::CardDefinitionId{card.definition}, card.upgraded});
+                if (result && (static_cast<std::uint32_t>(result->definition) != card.definition || result->upgraded != card.upgraded))
+                    text += "  →  " + CardName({static_cast<std::uint32_t>(result->definition), result->upgraded});
             }
-            AddButton(text, Size(500, 44), Vec2(640.0f, 522.0f - static_cast<float>(i - start) * 51.0f),
-                [this, choice = bossStampChoice_, index]() { SubmitBossRelic(choice, static_cast<int>(index)); });
+            const bool chosen = std::binary_search(selected.begin(), selected.end(), index);
+            if (chosen) text += "  [已选]";
+            AddButton(text, Size(500, 43), Vec2(640.0f, 518.0f - static_cast<float>(i - start) * 47.0f),
+                [this, state, index, maximum]() {
+                    auto& picks = state->selected;
+                    const auto it = std::lower_bound(picks.begin(), picks.end(), index);
+                    if (it != picks.end() && *it == index) picks.erase(it);
+                    else if (picks.size() < maximum) picks.insert(it, index);
+                    dirty_ = true;
+                }, chosen || selected.size() < maximum, chosen);
         }
+        if (legal.empty()) AddLabel("没有可选的卡牌", 20.0f, Vec2(640.0f, 380.0f), theme::kTextDim);
+        const auto page = state->page;
         if (pages > 1)
         {
-            AddButton("上一页", Size(145, 40), Vec2(500.0f, 204.0f), [this]() {
-                if (bossStampPage_ > 0) --bossStampPage_;
+            AddButton("上一页", Size(132, 38), Vec2(480.0f, 225.0f), [this, state, page]() {
+                if (page > 0) state->page = page - 1;
                 dirty_ = true;
-            }, bossStampPage_ > 0);
-            AddLabel(std::to_string(bossStampPage_ + 1) + " / " + std::to_string(pages), 15.0f,
-                Vec2(640.0f, 204.0f), theme::kTextDim);
-            AddButton("下一页", Size(145, 40), Vec2(780.0f, 204.0f), [this]() {
-                ++bossStampPage_;
+            }, page > 0);
+            AddButton("下一页", Size(132, 38), Vec2(800.0f, 225.0f), [this, state, page, pages]() {
+                if (page + 1 < pages) state->page = page + 1;
                 dirty_ = true;
-            }, bossStampPage_ + 1 < pages);
+            }, page + 1 < pages);
         }
-        AddButton("返回", Size(150, 42), Vec2(640.0f, 143.0f), [this]() {
-            bossStampChoice_ = -1;
-            dirty_ = true;
-        });
+        AddLabel("已选 " + std::to_string(selected.size()) + " / " + std::to_string(maximum) +
+                 (pages > 1 ? "   第 " + std::to_string(page + 1) + "/" + std::to_string(pages) + " 页" : ""),
+                 15.0f, Vec2(640.0f, 225.0f), theme::kTextDim);
+        AddButton("取消", Size(150, 42), Vec2(520.0f, 154.0f), cancel);
+        AddButton(minimum == 0 && selected.empty() ? "不选牌，确认继续" : "确认选择", Size(214, 42),
+                  Vec2(750.0f, 154.0f), [this, state, action, revision, option, token]() {
+                      SubmitDeckTargets(action, revision, option, token, state->selected);
+                  }, selected.size() >= minimum && selected.size() <= maximum, true);
     }
 
     void BuildBossRelic(const cts::network::OnlineAdventureView& view, int localSeat)
@@ -1722,14 +1993,27 @@ private:
             return;
         }
         const auto& me = view.players[static_cast<std::size_t>(localSeat)];
-        if (!me.done && bossStampChoice_ >= 0 && !me.bossStampTargets.empty() &&
-            static_cast<std::size_t>(bossStampChoice_) < me.relicChoices.size() &&
-            me.relicChoices[static_cast<std::size_t>(bossStampChoice_)].id == kBossStampId)
+        if (!me.done && bossTargetChoice_ >= 0 && static_cast<std::size_t>(bossTargetChoice_) < me.relicChoices.size())
         {
-            BuildBossStamp(me, me.relicChoices[static_cast<std::size_t>(bossStampChoice_)].price);
-            return;
+            const auto id = me.relicChoices[static_cast<std::size_t>(bossTargetChoice_)].id;
+            const auto need = BossTargetCount(id);
+            const auto& legal = BossTargetSlots(me, id);
+            if (need > 0 && legal.size() >= need)
+            {
+                const bool stamp = id == kBossStampId;
+                const auto title = stamp ? std::string("仿制印章 · 选择要升级并复制的牌") :
+                    RelicLabel(id) + " · 选择 " + std::to_string(need) + " 张牌";
+                BuildDeckTargetPicker(title, me, legal, need, need, stamp, bossTargets_,
+                    ActionType::ConfirmBossRelicTargets, view.revision, bossTargetChoice_, view.stage, [this]() {
+                        bossTargetChoice_ = -1;
+                        bossTargets_ = {};
+                        dirty_ = true;
+                    });
+                return;
+            }
         }
-        bossStampChoice_ = -1;
+        bossTargetChoice_ = -1;
+        bossTargets_ = {};
         BeginPanel("首领遗物 · 选择一件", 820.0f, 540.0f);
         if (me.done)
         {
@@ -1741,22 +2025,23 @@ private:
         for (int i = 0; i < count; ++i)
         {
             const auto& choice = me.relicChoices[static_cast<std::size_t>(i)];
-            const bool stamp = choice.id == kBossStampId;
+            const auto need = BossTargetCount(choice.id);
+            const bool available = need == 0 || BossTargetSlots(me, choice.id).size() >= need;
             const std::string name = RelicLabel(choice.id);
             const std::string label = choice.price > 0
                 ? name + "  " + std::to_string(choice.price) + " 金" : name;
             const float y = 490.0f - static_cast<float>(i) * 125.0f;
             AddButton(label, Size(420, 48), Vec2(640.0f, y),
-                      [this, i, stamp]() {
-                          if (!stamp)
+                      [this, i, need]() {
+                          if (need == 0)
                           {
                               SubmitBossRelic(i);
                               return;
                           }
-                          bossStampChoice_ = i;
-                          bossStampPage_ = 0;
+                          bossTargetChoice_ = i;
+                          bossTargets_ = {};
                           dirty_ = true;
-                      }, !stamp || !me.bossStampTargets.empty(), i == 0, 19.0f);
+                      }, available, i == 0, 19.0f);
             AddLabel(RelicDesc(name), 14.0f, Vec2(640.0f, y - 42.0f), theme::kTextDim, 580.0f);
         }
         BuildMateStatus(view, localSeat, Vec2(640.0f, 150.0f));
@@ -1764,67 +2049,71 @@ private:
 
     void BuildCampfire(const cts::network::OnlineAdventureView& view, int localSeat)
     {
-        if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size()))
-        {
-            return;
-        }
+        if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size())) return;
         const auto& me = view.players[static_cast<std::size_t>(localSeat)];
+        const auto owns = [&](cts::battle::RelicDefinitionId id) {
+            return std::find(me.relics.begin(), me.relics.end(), static_cast<std::uint64_t>(id)) != me.relics.end();
+        };
+        const bool canUpgrade = !owns(cts::content::GeneralBossRelicId(5));
+        std::vector<int> upgrades, removals;
+        for (std::size_t i = 0; i < me.deckCards.size(); ++i)
+        {
+            const auto card = ToDeckEntry(me.deckCards[i]);
+            if (canUpgrade && cts::content::CanUpgradeEventCard(card) && cts::content::NextCardUpgrade(card))
+                upgrades.push_back(static_cast<int>(i));
+            if (cts::content::CanRemoveEventCard(card)) removals.push_back(static_cast<int>(i));
+        }
         if (campMode_ >= 0 && !me.done)
         {
             const bool upgrade = campMode_ == 1;
-            BeginPanel(upgrade ? "选择要升级的卡牌" : "选择要删除的卡牌", 920.0f, 560.0f);
-            const int count = static_cast<int>(me.deckCards.size());
-            std::vector<std::pair<int, std::string>> entries;
-            for (int i = 0; i < count; ++i)
+            const auto& entries = upgrade ? upgrades : removals;
+            BeginPanel(upgrade ? "火堆 · 选择要升级的牌" : "火堆 · 选择要删除的牌", 1100.0f, 560.0f);
+            constexpr int pageSize = 8;
+            const int pages = std::max(1, (static_cast<int>(entries.size()) + pageSize - 1) / pageSize);
+            campPage_ = std::clamp(campPage_, 0, pages - 1);
+            if (std::find(entries.begin(), entries.end(), campSelection_) == entries.end()) campSelection_ = -1;
+            const int first = campPage_ * pageSize;
+            for (int i = first; i < std::min(first + pageSize, static_cast<int>(entries.size())); ++i)
             {
-                const auto& ref = me.deckCards[static_cast<std::size_t>(i)];
+                const int index = entries[static_cast<std::size_t>(i)];
+                const auto& card = me.deckCards[static_cast<std::size_t>(index)];
+                const bool chosen = campSelection_ == index;
+                const auto label = "#" + std::to_string(index + 1) + "  " + CardName(card) + (chosen ? "  [已选]" : "");
+                AddButton(label, Size(400, 35), Vec2(355.0f, 536.0f - 40.0f * (i - first)), [this, index]() {
+                    campSelection_ = index;
+                    dirty_ = true;
+                }, true, chosen, 15.0f);
+            }
+            if (campSelection_ >= 0)
+            {
+                const auto& ref = me.deckCards[static_cast<std::size_t>(campSelection_)];
+                auto* original = CardView::Create(ToViewData(ref));
+                original->setPosition(upgrade ? 750.0f : 860.0f, 365.0f);
+                content_->addChild(original, 60);
                 if (upgrade)
                 {
-                    const cts::battle::DeckEntry entry = ToDeckEntry(ref);
-                    if (!cts::content::CanUpgradeEventCard(entry))
-                    {
-                        continue;
-                    }
-                    const auto next = cts::content::NextCardUpgrade(entry);
-                    if (!next.has_value())
-                    {
-                        continue;
-                    }
-                    std::string text = CardName(ref) + "  →  " +
-                                       CardName(cts::network::OnlineCardRef{
-                                           static_cast<std::uint32_t>(next->definition),
-                                           next->upgraded});
-                    entries.emplace_back(i, text);
-                }
-                else
-                {
-                    entries.emplace_back(i, CardName(ref));
+                    const auto next = cts::content::NextCardUpgrade(ToDeckEntry(ref));
+                    auto* result = CardView::Create(ToViewData({static_cast<std::uint32_t>(next->definition), next->upgraded}));
+                    result->setPosition(970.0f, 365.0f);
+                    content_->addChild(result, 60);
+                    AddLabel("→", 25.0f, Vec2(860.0f, 365.0f), theme::kGold);
                 }
             }
-            if (entries.empty())
-            {
-                AddLabel(upgrade ? "没有可升级的卡牌" : "牌组为空", 20.0f, Vec2(640.0f, 380.0f),
-                         theme::kTextDim);
-            }
-            const int shown = std::min(static_cast<int>(entries.size()), 20);
-            for (int i = 0; i < shown; ++i)
-            {
-                const int row = i / 3;
-                const int col = i % 3;
-                const float x = 640.0f + (static_cast<float>(col) - 1.0f) * 270.0f;
-                const float y = 470.0f - static_cast<float>(row) * 48.0f;
-                const int deckIndex = entries[static_cast<std::size_t>(i)].first;
-                AddButton(entries[static_cast<std::size_t>(i)].second, Size(250, 38),
-                          Vec2(x, y),
-                          [this, upgrade, deckIndex]() {
-                              SubmitCamp(upgrade ? 1 : 2, deckIndex);
-                          },
-                          true, false, 14.0f);
-            }
-            AddButton("返回", Size(150, 44), Vec2(640.0f, 125.0f), [this]() {
+            else AddLabel(entries.empty() ? "没有符合条件的牌" : "先选一张牌，再确认", 19.0f,
+                          Vec2(860.0f, 365.0f), theme::kTextDim);
+            AddButton("上一页", Size(110, 37), Vec2(235.0f, 204.0f), [this]() { --campPage_; dirty_ = true; },
+                      campPage_ > 0);
+            AddLabel(std::to_string(campPage_ + 1) + " / " + std::to_string(pages), 15.0f,
+                     Vec2(355.0f, 204.0f), theme::kTextDim);
+            AddButton("下一页", Size(110, 37), Vec2(475.0f, 204.0f), [this]() { ++campPage_; dirty_ = true; },
+                      campPage_ + 1 < pages);
+            AddButton("返回", Size(150, 44), Vec2(480.0f, 125.0f), [this]() {
                 campMode_ = -1;
+                campSelection_ = -1;
                 dirty_ = true;
             });
+            AddButton(upgrade ? "确认升级" : "确认删除", Size(175, 44), Vec2(800.0f, 125.0f),
+                      [this, upgrade]() { SubmitCamp(upgrade ? 1 : 2, campSelection_); }, campSelection_ >= 0, true);
             return;
         }
         BeginPanel("火堆 · 选择一种行动", 760.0f, 430.0f);
@@ -1835,15 +2124,19 @@ private:
             return;
         }
         AddButton("休息（恢复 25% 最大生命）", Size(420, 54), Vec2(640.0f, 450.0f),
-                  [this]() { SubmitCamp(0, -1); }, true, true);
+                  [this]() { SubmitCamp(0, -1); }, !owns(cts::content::GeneralBossRelicId(2)), true);
         AddButton("升级一张牌", Size(420, 54), Vec2(640.0f, 380.0f), [this]() {
             campMode_ = 1;
+            campPage_ = 0;
+            campSelection_ = -1;
             dirty_ = true;
-        });
+        }, !upgrades.empty());
         AddButton("从牌组删除一张牌", Size(420, 54), Vec2(640.0f, 310.0f), [this]() {
             campMode_ = 2;
+            campPage_ = 0;
+            campSelection_ = -1;
             dirty_ = true;
-        });
+        }, !removals.empty());
         BuildMateStatus(view, localSeat, Vec2(640.0f, 220.0f));
     }
 
@@ -1919,7 +2212,51 @@ private:
             BuildEventTrade(view, localSeat);
             return;
         }
-        BeginPanel(view.eventName.empty() ? "事件" : view.eventName, 900.0f, 520.0f);
+        if (localSeat >= 0 && static_cast<std::size_t>(localSeat) < view.players.size() &&
+            std::any_of(view.players.begin(), view.players.end(), [](const auto& p) { return p.eventTargetOption >= 0; }))
+        {
+            const auto& me = view.players[static_cast<std::size_t>(localSeat)];
+            if (me.eventTargetOption >= 0 && !me.done && eventTargetPickerOpen_)
+            {
+                BuildDeckTargetPicker(view.eventName + " · 选择牌组目标", me, me.eventTargetSlots,
+                    me.eventTargetMin, me.eventTargetMax, false, eventTargets_, ActionType::ConfirmEventTargets,
+                    view.revision, me.eventTargetOption, view.current, [this]() {
+                        eventTargetPickerOpen_ = false;
+                        eventTargets_ = {};
+                        dirty_ = true;
+                    });
+            }
+            else
+            {
+                eventTargets_ = {};
+                BeginPanel(view.eventName, 820.0f, 500.0f);
+                if (me.eventTargetOption >= 0 && !me.done)
+                {
+                    const auto option = static_cast<std::size_t>(me.eventTargetOption);
+                    if (option < view.eventOptions.size())
+                        AddLabel(view.eventOptions[option], 19.0f, Vec2(640.0f, 415.0f), theme::kText, 680.0f);
+                    AddButton("选择牌组目标", Size(240, 48), Vec2(640.0f, 320.0f), [this]() {
+                        eventTargetPickerOpen_ = true;
+                        dirty_ = true;
+                    });
+                    if (view.eventDecision == static_cast<int>(cts::content::EventDecision::Individual) &&
+                        view.eventOptions.size() > 1 && me.eventTargetOption == 0)
+                    {
+                        AddButton("离开，不交易", Size(240, 48), Vec2(640.0f, 260.0f),
+                                  [this]() { SubmitEventVote(1); });
+                    }
+                }
+                else
+                {
+                    AddLabel("等待队友确认牌组目标", 20.0f, Vec2(640.0f, 370.0f), theme::kTextDim);
+                }
+            }
+            return;
+        }
+        const bool arenaRematch = view.eventGroup == 1;
+        const int decisionRound = arenaRematch ? 1 : -1;
+        BeginPanel(arenaRematch ? view.eventName + " · 首战获胜" :
+                   view.eventName.empty() ? "事件" : view.eventName, 900.0f, 520.0f);
         const int count = static_cast<int>(view.eventOptions.size());
         const float top = 500.0f;
         for (int i = 0; i < count; ++i)
@@ -1947,7 +2284,8 @@ private:
                 localSeat >= 0 && localSeat < static_cast<int>(view.players.size()) &&
                 view.players[static_cast<std::size_t>(localSeat)].vote >= 0;
             AddButton("选择", Size(110, 42), Vec2(1010.0f, y),
-                      [this, index]() { SubmitEventVote(index); }, !localDone, i == 0, 16.0f);
+                      [this, index, decisionRound]() { SubmitEventVote(index, decisionRound); },
+                      !localDone, i == 0, 16.0f);
         }
         if (view.eventChoice >= 0)
         {
@@ -1955,102 +2293,110 @@ private:
         }
         else
         {
-            AddLabel("提示：改变/投票类事件由双方共同决定，选不同意见时会随机采用其中一方。",
+            const bool voted = localSeat >= 0 && localSeat < static_cast<int>(view.players.size()) &&
+                               view.players[static_cast<std::size_t>(localSeat)].vote >= 0;
+            AddLabel(voted ? "已选择，等待队友。" : "双方各选一项；意见不同时随机采用其中一项。",
                      15.0f, Vec2(640.0f, 165.0f), theme::kTextDim);
         }
     }
 
     void BuildEventCards(const cts::network::OnlineAdventureView& view, int localSeat)
     {
-        AddLabel("事件 · 选择一张牌（第 " + std::to_string(view.eventGroup + 1) + " 组）",
-                 24.0f, Vec2(640.0f, 606.0f), theme::kGold);
-        if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size()))
-        {
-            return;
-        }
-        const auto& me = view.players[static_cast<std::size_t>(localSeat)];
-        if (me.done)
-        {
-            AddLabel(WaitText(view, localSeat), 20.0f, Vec2(640.0f, 380.0f), theme::kTextDim);
-            BuildMateStatus(view, localSeat, Vec2(640.0f, 320.0f));
-            return;
-        }
-        const int count = static_cast<int>(me.cards.size());
-        if (selectedCard_ < 0 || selectedCard_ >= count)
-        {
-            selectedCard_ = -1;
-        }
-        const float baseY = selectedCard_ >= 0 ? 352.0f : 370.0f;
-        for (int i = 0; i < count; ++i)
-        {
-            const float x = 640.0f +
-                            (static_cast<float>(i) - (count - 1) * 0.5f) * 210.0f;
-            AddCardChoice(me.cards[static_cast<std::size_t>(i)], i, x, baseY,
-                          selectedCard_ == i);
-        }
-        AddButton("确认选择", Size(220, 56), Vec2(520.0f, 130.0f),
-                  [this]() { SubmitEventCard(selectedCard_); },
-                  selectedCard_ >= 0, true, 19.0f);
-        AddButton("跳过", Size(220, 56), Vec2(760.0f, 130.0f),
-                  [this]() { SubmitEventCard(-1); }, true, false, 19.0f);
-        if (selectedCard_ < 0)
-        {
-            AddLabel("点击卡牌查看并选中，再点「确认选择」", 15.0f, Vec2(640.0f, 200.0f),
-                     theme::kTextDim);
-        }
-        BuildMateStatus(view, localSeat, Vec2(640.0f, 560.0f));
+        BuildRoomCardPicker(view, localSeat, true);
     }
 
     void BuildShop(const cts::network::OnlineAdventureView& view, int localSeat)
     {
         if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size()))
         {
+            shopMirrorPicker_.reset();
             return;
         }
         const auto& me = view.players[static_cast<std::size_t>(localSeat)];
+        if (ShopMirrorStillCurrent(view, me))
+        {
+            BuildShopMirror(me);
+            return;
+        }
+        shopMirrorPicker_.reset();
         if (me.done)
         {
             BeginPanel("商店", 760.0f, 320.0f);
             AddLabel(WaitText(view, localSeat), 20.0f, Vec2(640.0f, 360.0f), theme::kTextDim);
             return;
         }
-        if (shopRemoveMode_)
+        if (shopRemoveMode_ && me.removalPrice > 0)
         {
-            BeginPanel("选择要删除的卡牌（" + std::to_string(me.removalPrice) + " 金）",
-                       900.0f, 540.0f);
-            const int count = static_cast<int>(me.deckCards.size());
-            const int shown = std::min(count, 24);
-            for (int i = 0; i < shown; ++i)
+            BeginPanel("购买删牌服务 · " + std::to_string(me.removalPrice) + " 金", 940.0f, 540.0f);
+            std::vector<int> slots;
+            for (std::size_t i = 0; i < me.deckCards.size(); ++i)
+                if (cts::content::CanRemoveEventCard(ToDeckEntry(me.deckCards[i]))) slots.push_back(static_cast<int>(i));
+            const int pages = std::max(1, (static_cast<int>(slots.size()) + 7) / 8);
+            shopRemovePage_ = std::clamp(shopRemovePage_, 0, pages - 1);
+            if (std::find(slots.begin(), slots.end(), shopRemoveSelection_) == slots.end()) shopRemoveSelection_ = -1;
+            const int start = shopRemovePage_ * 8;
+            for (int i = start; i < std::min(start + 8, static_cast<int>(slots.size())); ++i)
             {
-                const int row = i / 4;
-                const int col = i % 4;
-                const float x = 640.0f + (static_cast<float>(col) - 1.5f) * 205.0f;
-                const float y = 500.0f - static_cast<float>(row) * 48.0f;
-                AddButton(CardName(me.deckCards[static_cast<std::size_t>(i)]),
-                          Size(190, 38), Vec2(x, y),
-                          [this, i]() {
-                              SubmitShop(
-                                  cts::network::OnlineAdventureActionType::ShopRemoveCard,
-                                  -1, i);
-                          },
-                          true, false, 15.0f);
+                const int slot = slots[static_cast<std::size_t>(i)];
+                const bool chosen = shopRemoveSelection_ == slot;
+                const auto& ref = me.deckCards[static_cast<std::size_t>(slot)];
+                AddButton("#" + std::to_string(slot + 1) + "  " + CardName(ref) + (chosen ? "  [已选]" : ""),
+                          Size(390, 35), Vec2(405.0f, 527.0f - 39.0f * (i - start)), [this, slot]() {
+                              shopRemoveSelection_ = slot;
+                              dirty_ = true;
+                          }, true, chosen, 15.0f);
             }
-            AddButton("返回", Size(150, 44), Vec2(640.0f, 135.0f), [this]() {
-                shopRemoveMode_ = false;
-                dirty_ = true;
-            });
+            if (shopRemoveSelection_ >= 0)
+            {
+                auto* preview = CardView::Create(ToViewData(me.deckCards[static_cast<std::size_t>(shopRemoveSelection_)]));
+                preview->setPosition(885.0f, 394.0f);
+                content_->addChild(preview, 60);
+            }
+            else AddLabel(slots.empty() ? "没有可删牌" : "先选一张牌，再确认", 18.0f, Vec2(885, 395), theme::kTextDim);
+            AddButton("上一页", Size(104, 37), Vec2(285, 203), [this]() { --shopRemovePage_; dirty_ = true; },
+                      shopRemovePage_ > 0);
+            AddLabel(std::to_string(shopRemovePage_ + 1) + " / " + std::to_string(pages), 15.0f,
+                      Vec2(405, 203), theme::kTextDim);
+            AddButton("下一页", Size(104, 37), Vec2(525, 203), [this]() { ++shopRemovePage_; dirty_ = true; },
+                      shopRemovePage_ + 1 < pages);
+            AddButton("返回", Size(150, 44), Vec2(480, 135), [this]() { shopRemoveMode_ = false; dirty_ = true; });
+            AddButton("确认删除", Size(175, 44), Vec2(800, 135), [this]() {
+                SubmitShop(cts::network::OnlineAdventureActionType::ShopRemoveCard, -1, shopRemoveSelection_);
+            }, shopRemoveSelection_ >= 0 && me.gold >= me.removalPrice, true);
             return;
         }
+        shopRemoveMode_ = false;
+        if (shopCardPreview_ >= 0 && static_cast<std::size_t>(shopCardPreview_) < me.shopCards.size() &&
+            !me.shopCards[static_cast<std::size_t>(shopCardPreview_)].sold)
+        {
+            const auto& slot = me.shopCards[static_cast<std::size_t>(shopCardPreview_)];
+            BeginPanel("商店 · 查看卡牌", 760.0f, 500.0f);
+            auto* preview = CardView::Create(ToViewData(slot.card));
+            preview->setPosition(640.0f, 385.0f);
+            preview->setScale(1.15f);
+            content_->addChild(preview, 60);
+            AddLabel("价格 " + std::to_string(slot.price) + " 金 · 持有 " + std::to_string(me.gold) + " 金",
+                     19.0f, Vec2(640, 209), theme::kGold);
+            AddButton("返回", Size(152, 44), Vec2(475, 150), [this]() { shopCardPreview_ = -1; dirty_ = true; });
+            AddButton("确认购买", Size(165, 44), Vec2(805, 150), [this]() {
+                SubmitShop(cts::network::OnlineAdventureActionType::ShopBuyCard, shopCardPreview_);
+            }, me.gold >= slot.price, true);
+            return;
+        }
+        shopCardPreview_ = -1;
         BeginPanel("商店 · 金币 " + std::to_string(me.gold), 1060.0f, 540.0f);
         float leftY = 510.0f;
         for (int i = 0; i < static_cast<int>(me.relicChoices.size()) && i < 4; ++i)
         {
             const auto& slot = me.relicChoices[static_cast<std::size_t>(i)];
-            const int index = i;
+            const bool mirror = IsShopMirror(slot);
             AddButton(RelicLabel(slot.id) +
                           (slot.taken ? "（已售）" : "  " + std::to_string(slot.price) + " 金"),
                       Size(300, 40), Vec2(310.0f, leftY),
-                      [this, index]() { SubmitShopRelic(index); }, !slot.taken, false, 14.0f);
+                      [this, i, mirror, stage = view.stage, node = view.current]() {
+                          if (mirror) OpenShopMirror(stage, node, i);
+                          else SubmitShopRelic(i);
+                      }, !slot.taken, false, 14.0f);
             Label* desc = theme::MakeWrappedLabel(RelicDesc(RelicLabel(slot.id)), 11.0f, 290.0f,
                                                   theme::kTextDim);
             desc->setPosition(310.0f, leftY - 24.0f);
@@ -2066,6 +2412,8 @@ private:
         AddButton("删除一张牌  " + std::to_string(me.removalPrice) + " 金", Size(300, 44),
                   Vec2(310.0f, leftY), [this]() {
                       shopRemoveMode_ = true;
+                      shopRemovePage_ = 0;
+                      shopRemoveSelection_ = -1;
                       dirty_ = true;
                   }, me.removalPrice > 0, false, 15.0f);
         leftY -= 56.0f;
@@ -2082,8 +2430,8 @@ private:
                                      : "  " + std::to_string(slot.price) + " 金"),
                       Size(310, 40), Vec2(640.0f, cardY),
                       [this, index]() {
-                          SubmitShop(cts::network::OnlineAdventureActionType::ShopBuyCard,
-                                     index);
+                          shopCardPreview_ = index;
+                          dirty_ = true;
                       },
                       !slot.sold, false, 15.0f);
             cardY -= 48.0f;
@@ -2105,9 +2453,148 @@ private:
         }
     }
 
-    void SubmitShopRelic(int index)
+    void SubmitShopRelic(int index, int target = -1)
     {
-        SubmitShop(cts::network::OnlineAdventureActionType::ShopBuyRelic, index);
+        SubmitShop(cts::network::OnlineAdventureActionType::ShopBuyRelic, index, target);
+    }
+
+    struct ShopMirrorPicker
+    {
+        int stage;
+        int node;
+        std::uint64_t player;
+        int slot;
+        int price;
+        std::vector<CardRef> deck;
+        std::size_t page = 0;
+        int selected = -1;
+    };
+
+    static bool IsShopMirror(const cts::network::OnlineRelicChoiceView& slot)
+    {
+        return slot.id == static_cast<std::uint64_t>(cts::content::ShopRelic(4));
+    }
+
+    static bool ShopMirrorAvailable(const cts::network::OnlinePlayerAdventureView& me, int slot)
+    {
+        if (me.done || slot < 0 || static_cast<std::size_t>(slot) >= me.relicChoices.size())
+        {
+            return false;
+        }
+        const auto& relic = me.relicChoices[static_cast<std::size_t>(slot)];
+        return IsShopMirror(relic) && !relic.taken && me.gold >= relic.price &&
+               !me.shopRelicCopyTargets.empty();
+    }
+
+    bool ShopMirrorStillCurrent(const cts::network::OnlineAdventureView& view,
+                                const cts::network::OnlinePlayerAdventureView& me) const
+    {
+        if (!shopMirrorPicker_ || view.phase != Phase::Shop)
+        {
+            return false;
+        }
+        const auto& picker = *shopMirrorPicker_;
+        return view.stage == picker.stage && view.current == picker.node && me.player == picker.player &&
+               ShopMirrorAvailable(me, picker.slot) &&
+               me.relicChoices[static_cast<std::size_t>(picker.slot)].price == picker.price &&
+               std::equal(me.deckCards.begin(), me.deckCards.end(), picker.deck.begin(), picker.deck.end(), SameCard);
+    }
+
+    void OpenShopMirror(int stage, int node, int slot)
+    {
+        auto& lobby = OnlineGame::Get().lobby();
+        const auto view = lobby.AdventureView();
+        const std::size_t localSeat = lobby.Hosting() ? 0 : 1;
+        if (view.phase != Phase::Shop || view.stage != stage || view.current != node ||
+            localSeat >= view.players.size())
+        {
+            return;
+        }
+        const auto& me = view.players[localSeat];
+        if (!ShopMirrorAvailable(me, slot))
+        {
+            const auto index = static_cast<std::size_t>(slot);
+            Toast::Show(this, index < me.relicChoices.size() && me.gold < me.relicChoices[index].price
+                ? "金币不足" : "没有可复制的牌或遗物不可购买");
+            return;
+        }
+        shopMirrorPicker_ = ShopMirrorPicker{stage, node, me.player, slot,
+            me.relicChoices[static_cast<std::size_t>(slot)].price, me.deckCards};
+        dirty_ = true;
+    }
+
+    void ConfirmShopMirror()
+    {
+        auto& lobby = OnlineGame::Get().lobby();
+        const auto view = lobby.AdventureView();
+        const std::size_t localSeat = lobby.Hosting() ? 0 : 1;
+        if (localSeat < view.players.size() && ShopMirrorStillCurrent(view, view.players[localSeat]))
+        {
+            const auto& targets = view.players[localSeat].shopRelicCopyTargets;
+            const int target = shopMirrorPicker_->selected;
+            if (std::binary_search(targets.begin(), targets.end(), target))
+            {
+                const int slot = shopMirrorPicker_->slot;
+                shopMirrorPicker_.reset();
+                SubmitShopRelic(slot, target);
+                return;
+            }
+        }
+        shopMirrorPicker_.reset();
+        dirty_ = true;
+        Toast::Show(this, "选择已失效，请重新选择");
+    }
+
+    void BuildShopMirror(const cts::network::OnlinePlayerAdventureView& me)
+    {
+        auto& picker = *shopMirrorPicker_;
+        const auto& targets = me.shopRelicCopyTargets;
+        if (!std::binary_search(targets.begin(), targets.end(), picker.selected))
+        {
+            picker.selected = -1;
+        }
+        constexpr std::size_t kPageSize = 6;
+        const auto pages = (targets.size() + kPageSize - 1) / kPageSize;
+        picker.page = std::min(picker.page, pages - 1);
+        BeginPanel("多利之镜 · 选择要复制的牌（" + std::to_string(picker.price) + " 金）", 970.0f, 560.0f);
+        const auto start = picker.page * kPageSize;
+        const auto end = std::min(targets.size(), start + kPageSize);
+        for (auto i = start; i < end; ++i)
+        {
+            const int index = targets[i];
+            const auto& card = me.deckCards[static_cast<std::size_t>(index)];
+            const bool selected = picker.selected == index;
+            const float y = 532.0f - static_cast<float>(i - start) * 52.0f;
+            AddButton("#" + std::to_string(index + 1) + "  " + CardName(card) + (selected ? "  [已选]" : ""),
+                      Size(350, 44), Vec2(380.0f, y), [this, index]() {
+                          if (shopMirrorPicker_) shopMirrorPicker_->selected = index;
+                          dirty_ = true;
+                      }, true, selected);
+            AddLabel(GameSession::BuildCardData(ToDeckEntry(card)).description, 14.0f,
+                     Vec2(875.0f, y), theme::kTextDim, 440.0f);
+        }
+        const std::string summary = picker.selected < 0 ? "请选择一张牌"
+            : "已选：#" + std::to_string(picker.selected + 1) + " " +
+                CardName(me.deckCards[static_cast<std::size_t>(picker.selected)]);
+        AddLabel(summary + "  ·  " + std::to_string(picker.page + 1) + " / " + std::to_string(pages),
+                 15.0f, Vec2(640.0f, 205.0f), theme::kTextDim);
+        if (pages > 1)
+        {
+            AddButton("上一页", Size(145, 40), Vec2(400.0f, 205.0f), [this]() {
+                if (shopMirrorPicker_ && shopMirrorPicker_->page > 0) --shopMirrorPicker_->page;
+                dirty_ = true;
+            }, picker.page > 0);
+            AddButton("下一页", Size(145, 40), Vec2(880.0f, 205.0f), [this]() {
+                if (shopMirrorPicker_) ++shopMirrorPicker_->page;
+                dirty_ = true;
+            }, picker.page + 1 < pages);
+        }
+        AddButton("取消", Size(160, 46), Vec2(530.0f, 135.0f), [this]() {
+            shopMirrorPicker_.reset();
+            dirty_ = true;
+        });
+        AddButton("确认购买", Size(160, 46), Vec2(750.0f, 135.0f),
+                  [this]() { ConfirmShopMirror(); }, picker.selected >= 0, true);
     }
 
     void BuildResult(bool victory)
@@ -2125,6 +2612,9 @@ private:
     Node* content_ = nullptr;
     Node* activeReceipt_ = nullptr;
     std::optional<PendingCardAction> pendingCard_;
+    std::optional<PendingSetupAction> pendingSetup_;
+    bool cardPickerLocked_ = false;
+    std::size_t ancientGroup_ = 0;
     std::deque<CardReceipt> cardReceipts_;
     std::uint64_t lastEventCardNotice_ = 0;
     Node* deckPanel_ = nullptr;
@@ -2145,11 +2635,21 @@ private:
     std::uint64_t shownRevision_ = 0;
     cts::network::OnlineAdventurePhase shownPhase_ = cts::network::OnlineAdventurePhase::Map;
     int campMode_ = -1;
+    int campPage_ = 0;
+    int campSelection_ = -1;
     int shownBossStage_ = -1;
     int shownBossNode_ = -1;
-    int bossStampChoice_ = -1;
-    std::size_t bossStampPage_ = 0;
+    int bossTargetChoice_ = -1;
+    DeckTargetPicker bossTargets_;
+    int shownEventTargetStage_ = -1;
+    int shownEventTargetNode_ = -1;
+    bool eventTargetPickerOpen_ = true;
+    DeckTargetPicker eventTargets_;
     bool shopRemoveMode_ = false;
+    int shopRemovePage_ = 0;
+    int shopRemoveSelection_ = -1;
+    int shopCardPreview_ = -1;
+    std::optional<ShopMirrorPicker> shopMirrorPicker_;
     int shownTradeNode_ = -1;
     std::size_t eventTradePage_ = 0;
     int selectedCard_ = -1;

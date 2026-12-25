@@ -77,9 +77,9 @@ StepResult GainBlockAction::advance(ActionContext& context,
   // 在执行加法前检查上界，避免有符号整数溢出。
   std::int64_t actual = amount_;
   if (card_modifier_) {
-    const auto dexterity = StatusSystem::Stacks(state, target_, kDexterityStatus);
-    const auto frail = StatusSystem::Stacks(state, target_, kFrailStatus);
-    const auto temporary = StatusSystem::Stacks(state, target_, kTemporaryDexterityStatus);
+    const auto dexterity = StatusSystem::EffectiveStacks(state, target_, kDexterityStatus);
+    const auto frail = StatusSystem::EffectiveStacks(state, target_, kFrailStatus);
+    const auto temporary = StatusSystem::EffectiveStacks(state, target_, kTemporaryDexterityStatus);
     if (!dexterity || !frail || !temporary) return ActionFault{ActionFaultCode::StateInvariant};
     // 调节气息跨轮保留，不能写入轮末清除的临时敏捷或永久属性。
     const int bonus = recipient ? recipient->attackDexterity : 0;

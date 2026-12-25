@@ -36,6 +36,8 @@ private:
     cocos2d::Vec2 last_mouse_;
     bool has_mouse_ = false;
     float max_width_ = 0.0f;
+    int page_ = 0;
+    int page_count_ = 1;
     int hovered_ = -1;
 };
 

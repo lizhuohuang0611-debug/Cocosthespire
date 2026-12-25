@@ -2,6 +2,8 @@
 #define COCOSTHESPIRE_CLASSES_CONTENT_CARDDESCRIPTIONS_H_
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 
 #include "Content/CardCatalog.h"
@@ -25,6 +27,10 @@ std::string DescribeCardChoice(const battle::TargetRule& rule);
 // 状态名称和悬停说明均使用 Core 的 StatusTypeId。
 std::string StatusName(battle::StatusTypeId id);
 std::string DescribeStatus(battle::StatusTypeId id);
+// 公开战斗状态的悬停文本，使用实际数值、倒计时与触发进度。
+std::string DescribeStatus(battle::StatusTypeId id, int amount,
+                           std::optional<std::uint32_t> remainingTurns);
+std::string PlayerAbilityBadgeAmount(battle::StatusTypeId id, int amount);
 
 }  // namespace cts::content
 

@@ -234,24 +234,37 @@ bool AncientOffer::Prepare(DecisionRandom& random, const std::vector<RegularReli
   return true;
 }
 
-std::optional<AncientResult> AncientOffer::Confirm(const AncientChoice& choice, int hp, int maxHp,
-                                                   DecisionRandom& random) {
+bool AncientOffer::CanConfirm(const AncientChoice& choice, int hp, int maxHp) const {
   const auto id = choice.id;
   const auto& candidates = preview_.candidates;
   const auto it = std::find_if(candidates.begin(), candidates.end(),
                                [id](const auto& item) { return item.id == id; });
   if (starters_.empty() || it == candidates.end() || hp > maxHp || hp <= it->hpCost ||
       maxHp <= it->maxHpCost || (id == A06 && maxHp > std::numeric_limits<int>::max() - 30)) {
-    return std::nullopt;
+    return false;
   }
   const auto& indices = choice.starters;
   if (indices.size() != it->starterCount || (indices.size() == 2 && indices[0] == indices[1])) {
-    return std::nullopt;
+    return false;
   }
-  for (auto index : indices) if (index >= starters_.size()) return std::nullopt;
+  for (auto index : indices) if (index >= starters_.size()) return false;
   const bool takeA = id == candidates[0].id;
-  if (choice.picks.size() != (takeA ? preview_.groups.size() : 0)) return std::nullopt;
+  if (choice.picks.size() != (takeA ? preview_.groups.size() : 0)) return false;
+  for (std::size_t i = 0; i < choice.picks.size(); ++i) {
+    const auto pick = choice.picks[i];
+    if (pick ? *pick >= preview_.groups[i].size() : !preview_.CanSkipGroups()) return false;
+  }
+  return true;
+}
 
+std::optional<AncientResult> AncientOffer::Confirm(const AncientChoice& choice, int hp, int maxHp,
+                                                   DecisionRandom& random) {
+  if (!CanConfirm(choice, hp, maxHp)) return std::nullopt;
+  const auto id = choice.id;
+  const auto& candidates = preview_.candidates;
+  const auto it = std::find_if(candidates.begin(), candidates.end(),
+                               [id](const auto& item) { return item.id == id; });
+  const bool takeA = id == candidates[0].id;
   maxHp -= it->maxHpCost;
   AncientResult result{id, starters_, std::min(hp - it->hpCost, maxHp), maxHp};
   result.shownRelic = preview_.shownRelic;
@@ -264,12 +277,10 @@ std::optional<AncientResult> AncientOffer::Confirm(const AncientChoice& choice, 
     }
     for (std::size_t i = 0; i < choice.picks.size(); ++i) {
       const auto pick = choice.picks[i];
-      if (!pick && id != A03) continue;
-      if (!pick || *pick >= preview_.groups[i].size()) return std::nullopt;
-      result.deck.push_back(preview_.groups[i][*pick]);
+      if (pick) result.deck.push_back(preview_.groups[i][*pick]);
     }
   } else if (id == candidates[1].id) {
-    if (!AdjustStarters(result, indices, character_, multiplayer_, playable_, random)) return std::nullopt;
+    if (!AdjustStarters(result, choice.starters, character_, multiplayer_, playable_, random)) return std::nullopt;
   } else if (id == C01) {
     result.goldBonus = 150;
   } else if (id == C04) {

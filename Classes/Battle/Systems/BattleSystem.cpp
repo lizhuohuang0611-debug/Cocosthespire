@@ -120,6 +120,181 @@ CombatantView Combatant(const Entity& entity) {
   return view;
 }
 
+using Ability = PlayerAbility;
+using Timing = CardTiming;
+using Response = CardResponse;
+
+// 依据已登记的触发规格而不是卡名、手牌或已打出事件。不同触发各自展示：
+// 即使数值相同，两次独立伤害/抽牌也不等于一次合并的效果。
+std::optional<Ability> TriggerAbility(const CardTriggerSpec& spec) {
+  const auto when = spec.timing;
+  switch (spec.response) {
+    case Response::KeepBlock: return Ability::KeepBlock;
+    case Response::KeepHand: return spec.once ? Ability::KeepHandThisTurn : Ability::KeepHand;
+    case Response::Block:
+      switch (when) {
+        case Timing::TurnStart: return Ability::OpeningBlock;
+        case Timing::Played: return spec.filter == CardClass::Attack ? Ability::AttackBlock : Ability::PlayedBlock;
+        case Timing::Exhausted: return Ability::ExhaustBlock;
+        case Timing::GainedFocus: return Ability::FocusBlock;
+        case Timing::AllyAttackSegment: return Ability::AllyAttackBlock;
+        default: return std::nullopt;
+      }
+    case Response::Energy:
+      switch (when) {
+        case Timing::TurnStart: return Ability::OpeningEnergy;
+        case Timing::Drew: return Ability::EveryTenthDrawEnergy;
+        case Timing::PaidFixedCard: return Ability::PaidCardOnceEnergy;
+        default: return std::nullopt;
+      }
+    case Response::Draw:
+      switch (when) {
+        case Timing::TurnStart: return Ability::OpeningDraw;
+        case Timing::AfterDraw: return Ability::AfterDrawExtra;
+        case Timing::Exhausted: return Ability::ExhaustDraw;
+        case Timing::AppliedVulnerable: return Ability::VulnerableDraw;
+        case Timing::Shuffled: return Ability::ShuffleOnceDraw;
+        default: return std::nullopt;
+      }
+    case Response::Strength: return when == Timing::LostHp ? Ability::HpLossStrength : Ability::OpeningStrength;
+    case Response::Focus: return when == Timing::Drew ? Ability::DrawFocus : Ability::AttackFocus;
+    case Response::DamageAll:
+      switch (when) {
+        case Timing::TurnStart: return Ability::GrowingDamage;
+        case Timing::TurnEnd: return Ability::EndBomb;
+        case Timing::Played: return Ability::EveryFifthDamage;
+        case Timing::LostHp: return Ability::HpLossDamage;
+        case Timing::PlayerDrew: return Ability::DrawDamage;
+        default: return std::nullopt;
+      }
+    case Response::DamageRandom: return when == Timing::GainedBlock ? Ability::GainBlockDamage : Ability::PlayedDamage;
+    case Response::PoisonAll: return when == Timing::Drew ? Ability::DrawPoison : Ability::OpeningPoison;
+    case Response::Generate: return spec.once ? Ability::Nightmare : Ability::OpeningShiv;
+    case Response::Retaliate: return Ability::Thorns;
+    case Response::RendSource: return Ability::RendAttacker;
+    case Response::PoisonSource: return Ability::HitPoison;
+    case Response::PlayRandomAttack: return Ability::EndRandomAttack;
+    case Response::ReturnAttack: return Ability::ReturnAttack;
+    case Response::RandomDiscardReturn: return Ability::DiscardReturn;
+    case Response::ReturnCard: return Ability::ReturnCard;
+    case Response::DrawIfFocused: return Ability::FocusDraw;
+    case Response::ClearFocus: return Ability::EndClearFocus;
+    case Response::AdjustDraw: return Ability::DrawPenalty;
+    case Response::LoseHp: return Ability::OpeningHpLoss;
+    case Response::Vulnerable: return Ability::OpeningVulnerable;
+    case Response::Dexterity: return Ability::OpeningDexterity;
+    case Response::AutoPlay: return Ability::AfterDrawAutoPlay;
+    case Response::AttackBoost: return Ability::AttackBoostNext;
+    case Response::BlockStored: return Ability::StoredBlock;
+    case Response::DrawOnShuffle: return Ability::ShuffleFetch;
+    case Response::BlockOnDefend: return Ability::DefendBlock;
+    case Response::DamageSource: return Ability::DebuffDamage;
+    case Response::DiscardOne: return Ability::AfterDrawDiscard;
+    case Response::CopyThirdAttack: return Ability::ThirdAttackCopy;
+    case Response::BoundHpLoss: return Ability::BoundHpLoss;
+    case Response::WeakenOnAttack: return Ability::WeakenOnAttack;
+    case Response::PoisonAllyTarget: return Ability::PoisonAllyTarget;
+    case Response::Magnetism: return Ability::Magnetism;
+    case Response::Calamity: return Ability::Calamity;
+    case Response::Entropy: return Ability::Entropy;
+    default: return std::nullopt;  // 即时响应已结算，或由下方独立运行态投影。
+  }
+}
+
+void AppendPlayerAbilities(const BattleState& state, const PlayerState& player, CombatantView& view) {
+  if (!player.isAlive() || BattleLifecycle::IsClosed(state)) return;
+  const auto round = state.stamp.round;
+  const auto add = [&](Ability ability, int amount = 1, std::optional<std::uint32_t> remaining = std::nullopt,
+                       std::uint32_t untilTrigger = 0) {
+    if (amount != 0) view.statuses.push_back({PlayerAbilityId(ability, untilTrigger), amount, remaining});
+  };
+  const auto thisRound = [&](Ability ability, std::uint32_t marker) {
+    if (marker && marker == round) add(ability, 1, 1);
+  };
+  const auto liveEnemy = [&](EntityId id) {
+    const auto* enemy = state.findEnemy(id);
+    return enemy && enemy->isAlive();
+  };
+
+  if (player.attackDexterity != 0)
+    view.statuses.push_back({kAttackDexterityViewStatus, player.attackDexterity, std::nullopt});
+  if (player.keepBlockRound > round) {
+    const auto nextStarts = player.keepBlockRound - round;
+    add(Ability::KeepBlockNext, static_cast<int>(std::min<std::uint32_t>(nextStarts, std::numeric_limits<int>::max())),
+        nextStarts + 1);
+  }
+  thisRound(Ability::NoDraw, player.noDrawRound);
+  thisRound(Ability::FocusGuard, player.protectFocusRound);
+  thisRound(Ability::DoubleBlock, player.doubleBlockRound);
+  thisRound(Ability::AttackBoost, player.attackBoostRound);
+  thisRound(Ability::Colossus, player.colossusRound);
+  if (player.noCardBlockUntil && player.noCardBlockUntil >= round)
+    add(Ability::NoCardBlock, 1, player.noCardBlockUntil - round + 1);
+  add(Ability::FreeAttack, player.freeAttacks);
+  add(Ability::FreeSkill, player.freeSkills);
+  add(Ability::ReplayAttack, player.replayAttacks, 1);
+  add(Ability::ReplaySkill, player.replaySkills, 1);
+  if (player.replayFirstAttack) add(Ability::ReplayFirstAttack, 1, 1);
+  if (player.slySkills) add(Ability::SlySkills);
+  if (player.returnFirstCard)
+    add(player.returnedCardRound == round ? Ability::NostalgiaSpent : Ability::Nostalgia);
+  if (player.autoPlayStrikes) add(Ability::AutoStrikes);
+  if (player.corruption) add(Ability::Corruption);
+  add(Ability::Cruelty, player.crueltyPercent);
+  if (player.firstCardBlock)
+    add(player.firstBlockRound == round ? Ability::FirstBlockSpent : Ability::FirstBlock);
+  if (player.bodyguard) add(Ability::Bodyguard);
+  add(Ability::ShivBonus, player.shivBonus);
+  add(player.shivPlayedRound == round ? Ability::FirstShivSpent : Ability::FirstShiv, player.firstShivBonus);
+  add(Ability::PoisonTicks, player.extraPoisonTicks);
+  add(Ability::Tracking, player.weakTargetAttackBonus);
+  add(Ability::Flank, static_cast<int>(std::count_if(player.flankedEnemies.begin(), player.flankedEnemies.end(), liveEnemy)), 1);
+
+  const auto feintsPlus = static_cast<std::size_t>(std::count_if(
+      player.ronin.feints.begin(), player.ronin.feints.end(), [](const auto& entry) { return entry.upgraded; }));
+  add(Ability::RoninFeint, static_cast<int>(player.ronin.feints.size() - feintsPlus));
+  add(Ability::RoninFeintPlus, static_cast<int>(feintsPlus));
+  add(Ability::RoninFlow, static_cast<int>(player.ronin.flowLoss));
+  if (player.ronin.delayEnemyAttacks) add(Ability::RoninDelay);
+  std::map<std::uint32_t, int> deferred;
+  for (const auto& hit : player.ronin.deferredHits)
+    ++deferred[hit.hitRound < round ? 1u : 2u];  // 到期后仍要等实际结算动作。
+  for (const auto& [remaining, count] : deferred) add(Ability::DeferredHits, count, remaining);
+
+  for (const auto& active : player.triggers) {
+    const auto& spec = active.spec;
+    if (spec.timing == Timing::Killed || (spec.thisTurn && active.startRound < round)) continue;
+    if ((spec.response == Response::BoundHpLoss || spec.response == Response::WeakenOnAttack) &&
+        !liveEnemy(active.boundTarget)) continue;
+    if (spec.response == Response::PoisonAllyTarget &&
+        std::none_of(state.players.begin(), state.players.end(), [&](const auto& ally) {
+          return ally.entity == active.boundTarget && ally.isAlive();
+        })) continue;
+    if (spec.response == Response::ReturnCard &&
+        std::none_of(state.cardInstances.begin(), state.cardInstances.end(), [&](const auto& card) {
+          return card.id == active.source && card.owner == player.player;
+        })) continue;
+    const auto ability = TriggerAbility(spec);
+    if (!ability) continue;
+    std::optional<std::uint32_t> remaining;
+    if (spec.thisTurn || (spec.once && (spec.timing == Timing::TurnStart || spec.timing == Timing::TurnEnd)) ||
+        active.startRound > round)
+      remaining = active.startRound > round ? active.startRound - round + 1 : 1;
+    auto amount = spec.response == Response::ClearFocus ? 1 : spec.amount;
+    if (spec.growth && spec.interval) {
+      // 与触发结算相同，显示下一次实际响应的数值，不在生成快照时推进计数。
+      const auto steps = active.occurrences / spec.interval;
+      const auto limit = (std::numeric_limits<int>::max() - amount) / spec.growth;
+      amount = steps > static_cast<std::uint64_t>(limit) ? std::numeric_limits<int>::max()
+                                                       : amount + static_cast<int>(steps) * spec.growth;
+    }
+    const auto interval = *ability == Ability::EveryFifthDamage || *ability == Ability::EveryTenthDrawEnergy ? spec.interval : 0u;
+    const auto progress = interval && interval <= (*ability == Ability::EveryFifthDamage ? 5u : 10u)
+                            ? interval - static_cast<std::uint32_t>(active.occurrences % interval) : 0u;
+    add(*ability, amount, remaining, progress);
+  }
+}
+
 /***************************************************************************
   函数名称：HandCard
   功    能：从实例和已装配的定义生成手牌视图。
@@ -170,8 +345,7 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
     PlayerView view{};
     view.player = player.player;
     view.combatant = Combatant(player);
-    if (player.attackDexterity != 0)
-      view.combatant.statuses.push_back({kAttackDexterityViewStatus, player.attackDexterity, std::nullopt});
+    AppendPlayerAbilities(state, player, view.combatant);
     view.energy = player.energy;
     view.ready = player.ready;
     view.potions = player.potions;

@@ -16,6 +16,7 @@ namespace {
 constexpr float kBadgeHeight = 24.0f;
 constexpr float kBadgeGap = 6.0f;
 constexpr float kRowGap = 4.0f;
+constexpr int kAbilityRowsPerPage = 2;  // 玩家栏的下方是手牌，长列表用滚轮翻页。
 
 Color3B ColorOf(StatusType type)
 {
@@ -79,6 +80,7 @@ Color3B ColorOf(StatusType type)
             return Color3B(87, 87, 103);
         case StatusType::kAttackDexterity: return Color3B(56, 125, 111);
         case StatusType::kEnemyAbility: return Color3B(110, 80, 132);
+        case StatusType::kPlayerAbility: return Color3B(56, 116, 137);
         case StatusType::kUnknown:
             break;
     }
@@ -158,6 +160,7 @@ cts::battle::StatusTypeId CoreStatusId(StatusType type)
         case StatusType::kAttackDexterity:
             return cts::battle::kAttackDexterityViewStatus;
         case StatusType::kEnemyAbility:
+        case StatusType::kPlayerAbility:
         case StatusType::kUnknown:
         case StatusType::kThorns:
             break;
@@ -167,7 +170,7 @@ cts::battle::StatusTypeId CoreStatusId(StatusType type)
 
 std::string StatusTitle(const StatusStack& status)
 {
-    if (status.type == StatusType::kEnemyAbility)
+    if (status.type == StatusType::kEnemyAbility || status.type == StatusType::kPlayerAbility)
         return cts::content::StatusName(cts::battle::StatusTypeId{status.ability_id});
     return ToDisplayName(status.type);
 }
@@ -179,9 +182,8 @@ std::string StatusDescription(const StatusStack& status)
     {
         return "每次受到攻击时，对攻击者造成等同于荆棘层数的伤害。";
     }
-    const auto id = status.type == StatusType::kEnemyAbility ? cts::battle::StatusTypeId{status.ability_id}
-                                                            : CoreStatusId(status.type);
-    const std::string text = cts::content::DescribeStatus(id);
+    const auto id = status.ability_id ? cts::battle::StatusTypeId{status.ability_id} : CoreStatusId(status.type);
+    const std::string text = cts::content::DescribeStatus(id, status.amount, status.remaining_turns);
     return text.empty() || text == "未知状态" ? "暂无说明" : text;
 }
 
@@ -193,7 +195,9 @@ bool SameStatuses(const std::vector<StatusStack>& a, const std::vector<StatusSta
     }
     for (std::size_t i = 0; i < a.size(); ++i)
     {
-        if (a[i].type != b[i].type || a[i].amount != b[i].amount || a[i].ability_id != b[i].ability_id)
+        if (a[i].type != b[i].type || a[i].amount != b[i].amount ||
+            a[i].ability_id != b[i].ability_id || a[i].suppressed != b[i].suppressed ||
+            a[i].remaining_turns != b[i].remaining_turns)
         {
             return false;
         }
@@ -254,8 +258,10 @@ void StatusRow::Rebuild()
     visible_statuses_.clear();
     badge_rects_.clear();
 
+    struct BadgePlacement { StatusStack status; Label* label; float x; float width; int row; };
+    std::vector<BadgePlacement> layout;
     float cursor_x = 0.0f;
-    float row_y = 0.0f;
+    int row = 0;
     for (const auto& status : statuses_)
     {
         if (status.amount == 0)
@@ -264,7 +270,9 @@ void StatusRow::Rebuild()
         }
 
         std::string text = StatusTitle(status);
-        if (status.type == StatusType::kAttackDexterity) text += "（" + std::to_string(status.amount) + "）";
+        if (status.type == StatusType::kPlayerAbility)
+            text += cts::content::PlayerAbilityBadgeAmount(cts::battle::StatusTypeId{status.ability_id}, status.amount);
+        else if (status.type == StatusType::kAttackDexterity) text += "（" + std::to_string(status.amount) + "）";
         else if (status.type != StatusType::kMinion && status.type != StatusType::kHearing &&
                  status.type != StatusType::kEnemyAbility) text += " " + std::to_string(status.amount);
         auto* label = theme::MakeLabel(text, 13.0f);
@@ -272,16 +280,28 @@ void StatusRow::Rebuild()
         if (max_width_ > 0.0f && cursor_x > 0.0f && cursor_x + width > max_width_)
         {
             cursor_x = 0.0f;
-            row_y -= kBadgeHeight + kRowGap;
+            ++row;
         }
-
-        const float center_x = cursor_x + width * 0.5f;
-        badge_rects_.emplace_back(cursor_x, row_y - kBadgeHeight * 0.5f, width, kBadgeHeight);
+        layout.push_back({status, label, cursor_x, width, row});
+        cursor_x += width + kBadgeGap;
+    }
+    const bool has_abilities = std::any_of(statuses_.begin(), statuses_.end(), [](const auto& status) {
+        return status.type == StatusType::kPlayerAbility;
+    });
+    page_count_ = has_abilities ? row / kAbilityRowsPerPage + 1 : 1;
+    page_ = std::min(page_, page_count_ - 1);
+    const int first_row = page_ * kAbilityRowsPerPage;
+    for (const auto& [status, label, x, width, badge_row] : layout)
+    {
+        if (page_count_ > 1 && (badge_row < first_row || badge_row >= first_row + kAbilityRowsPerPage)) continue;
+        const float row_y = -(badge_row - first_row) * (kBadgeHeight + kRowGap);
+        const float center_x = x + width * 0.5f;
+        badge_rects_.emplace_back(x, row_y - kBadgeHeight * 0.5f, width, kBadgeHeight);
         visible_statuses_.push_back(status);
 
         auto* badge = DrawNode::create();
         badge->setPosition(center_x, row_y);
-        const Color3B color = ColorOf(status.type);
+        const Color3B color = status.suppressed ? Color3B(87, 87, 103) : ColorOf(status.type);
         Rect rect(-width * 0.5f, -kBadgeHeight * 0.5f, width, kBadgeHeight);
         theme::FillRoundRect(badge, rect, 7.0f, theme::ToColor4F(color, 0.9f));
         theme::StrokeRoundRect(
@@ -291,7 +311,14 @@ void StatusRow::Rebuild()
 
         label->setPosition(center_x, row_y);
         container_->addChild(label, 2);
-        cursor_x += width + kBadgeGap;
+    }
+    if (page_count_ > 1)
+    {
+        auto* pager = theme::MakeLabel("滚轮翻页 " + std::to_string(page_ + 1) + "/" +
+                                      std::to_string(page_count_), 12.0f);
+        pager->setAnchorPoint(Vec2(0.0f, 0.5f));
+        pager->setPosition(0.0f, -48.0f);
+        container_->addChild(pager, 2);
     }
 
     if (has_mouse_)
@@ -353,10 +380,11 @@ void StatusRow::ShowTooltip(int index)
 
     const auto& status = visible_statuses_[static_cast<std::size_t>(index)];
     std::string text = StatusTitle(status);
-    if (status.type != StatusType::kEnemyAbility && status.type != StatusType::kMinion &&
-        status.type != StatusType::kHearing)
+    if (status.type != StatusType::kEnemyAbility && status.type != StatusType::kPlayerAbility &&
+        status.type != StatusType::kMinion && status.type != StatusType::kHearing)
         text += "（" + std::to_string(status.amount) + (status.type == StatusType::kAttackDexterity ? "）" : " 层）");
     text.push_back('\n');
+    if (status.suppressed) text += std::string("打盹期间不生效，层数照常衰减。") + '\n';
     text += StatusDescription(status);
 
     tooltip_ = Node::create();
@@ -414,6 +442,21 @@ void StatusRow::onEnter()
         last_mouse_ = mouse->getLocationInView();
         has_mouse_ = true;
         UpdateHover(last_mouse_);
+    };
+    mouse_listener_->onMouseScroll = [this](Event* event) {
+        auto* mouse = dynamic_cast<EventMouse*>(event);
+        if (!mouse || page_count_ <= 1 || mouse->getScrollY() == 0.0f) return;
+        for (const Node* node = this; node != nullptr; node = node->getParent())
+            if (!node->isVisible()) return;
+        const Vec2 local = convertToNodeSpace(mouse->getLocationInView());
+        if (!Rect(0.0f, -56.0f, max_width_, 68.0f).containsPoint(local)) return;
+        event->stopPropagation();
+        const int next = std::clamp(page_ + (mouse->getScrollY() > 0 ? 1 : -1), 0, page_count_ - 1);
+        if (next != page_)
+        {
+            page_ = next;
+            Rebuild();
+        }
     };
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(mouse_listener_, this);
 }

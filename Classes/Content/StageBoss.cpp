@@ -118,7 +118,7 @@ const std::array<StageBossInfo, 6>& StageBosses() {
       Boss(StageBoss::Medusa, BossMechanic::Medusa, "色欲·美杜莎",
            "【诱惑】保留；打出可立即抽牌，但会获得石化。", 135, 10, 0),
       Boss(StageBoss::Giant, BossMechanic::Giant, "怠惰·沉睡巨人",
-           "打盹时免疫减益；只打空格挡不会唤醒，实际失血才会。", 210, 0, 0),
+           "打盹时可施加减益，但醒来前减益不生效；实际失血才会唤醒。", 210, 0, 0),
       Boss(StageBoss::Mirror, BossMechanic::Mirror, "嫉妒·镜中人",
            "观察回合最后打出的牌型决定下一招。", 195, 12, 2),
       Boss(StageBoss::Minotaur, BossMechanic::Minotaur, "暴怒·米诺陶洛斯",

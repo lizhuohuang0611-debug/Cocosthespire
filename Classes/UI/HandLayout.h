@@ -15,8 +15,8 @@ namespace cocosthespire {
 class HandLayout : public cocos2d::Node
 {
 public:
-    /// (手牌下标, 目标敌人 id；-1 表示无目标，-2 表示需要目标但未选中)
-    using PlayHandler = std::function<void(int, int)>;
+    /// (手中的牌, 目标敌人 id；-1 表示无目标，-2 表示需要目标但未选中, 是否拖拽)
+    using PlayHandler = std::function<void(const CardViewData&, int, bool)>;
     using TargetHitTest = std::function<int(const cocos2d::Vec2&)>;
     using AttackPreview = std::function<std::optional<int>(int, int)>;
 
@@ -38,9 +38,10 @@ public:
     void SetInteractionEnabled(bool enabled);
     void SetPlayerTurn(bool player_turn);
 
-    void RemoveCardAnimated(int index, const cocos2d::Vec2& discard_position);
-    void RejectCard(int index);
+    void RemoveCardAnimated(int instance_id, const cocos2d::Vec2& discard_position);
+    void RejectCard(int instance_id);
     void ClearHover();
+    void CancelGesture();
 
     int hovered_index() const
     {
@@ -56,10 +57,10 @@ private:
     int HitTestCard(const cocos2d::Vec2& point) const;
     bool IsPointOverCard(const CardView* card, const cocos2d::Vec2& point) const;
     void UpdateHover(const cocos2d::Vec2& point);
+    void UpdateDrag(const cocos2d::Vec2& point, bool refresh_preview = false);
     void DrawAim(const cocos2d::Vec2& from, const cocos2d::Vec2& to, bool valid);
     void ClearAim();
-    void ResetDragState();
-    void UpdateAttackPreview(CardView* card, int enemy_id);
+    void UpdateAttackPreview(CardView* card, int enemy_id, bool force);
 
     std::vector<CardView*> cards_;
     cocos2d::DrawNode* aim_layer_ = nullptr;
@@ -70,6 +71,7 @@ private:
     TargetHitTest target_hit_test_;
     AttackPreview attack_preview_;
     int preview_enemy_id_ = -1;
+    std::optional<int> active_touch_id_;
 
     int pressed_index_ = -1;
     int hovered_index_ = -1;
@@ -78,6 +80,7 @@ private:
     bool interaction_enabled_ = true;
     bool player_turn_ = true;
     cocos2d::Vec2 press_position_;
+    cocos2d::Vec2 drag_position_;
 };
 
 }  // namespace cocosthespire
