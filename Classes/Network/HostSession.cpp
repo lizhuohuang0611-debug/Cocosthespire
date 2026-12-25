@@ -203,6 +203,7 @@ bool HostSession::LaunchBattle(const protocol::BattleSetup& setup)
         return false;
     }
     activeBattle_ = effective.battle;
+    currentSetup_ = effective;
     battleRunning_ = true;
     if (guestJoined_ && guest_.has_value())
     {
@@ -497,6 +498,7 @@ void HostSession::Dispatch(const protocol::BattleUpdate& update,
         }
         battleRunning_ = false;
         activeBattle_.reset();
+        currentSetup_.reset();
         if (room_.Phase() == protocol::RoomPhase::InBattle)
         {
             room_.AbortBattle(true);
@@ -559,6 +561,11 @@ std::optional<protocol::BattleId> HostSession::ActiveBattle() const
     return activeBattle_;
 }
 
+const std::optional<protocol::BattleSetup>& HostSession::CurrentSetup() const
+{
+    return currentSetup_;
+}
+
 std::optional<protocol::BattleId> HostSession::PendingRestoredBattle() const
 {
     if (!pendingRestoredSetup_.has_value())
@@ -581,6 +588,7 @@ void HostSession::Close()
         guest_.reset();
     }
     guestJoined_ = false;
+    currentSetup_.reset();
     listener_.Close();
 }
 

@@ -9,6 +9,7 @@
 #ifndef COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_BATTLE_CLIENT_H_
 #define COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_BATTLE_CLIENT_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -23,7 +24,17 @@
 namespace cts::network
 {
 
-class HostBattleClient final : public cts::battle::IBattleClient
+class OnlineBattleClient : public cts::battle::IBattleClient
+{
+public:
+    std::optional<cts::battle::EnemyDefinitionId> EnemyDefinitionAt(
+        cts::battle::BattleId battle, std::size_t slot) const;
+
+private:
+    virtual const protocol::BattleSetup* CurrentSetup() const = 0;
+};
+
+class HostBattleClient final : public OnlineBattleClient
 {
 public:
     explicit HostBattleClient(HostSession& session);
@@ -44,6 +55,7 @@ public:
     HostSession& Session();
 
 private:
+    const protocol::BattleSetup* CurrentSetup() const override;
     void Drain();
 
     HostSession& session_;
@@ -51,7 +63,7 @@ private:
     std::vector<cts::battle::BattleUpdate> updates_;
 };
 
-class GuestBattleClient final : public cts::battle::IBattleClient
+class GuestBattleClient final : public OnlineBattleClient
 {
 public:
     explicit GuestBattleClient(std::unique_ptr<ClientSession> session);
@@ -79,6 +91,7 @@ public:
     ClientSession* Session();
 
 private:
+    const protocol::BattleSetup* CurrentSetup() const override;
     void Drain();
 
     std::unique_ptr<ClientSession> session_;

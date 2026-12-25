@@ -72,6 +72,8 @@ public:
     bool GuestJoined() const;
     bool BattleRunning() const;
     std::optional<protocol::BattleId> ActiveBattle() const;
+    // The effective StartBattle setup, retained for presentation of the terminal frame.
+    const std::optional<protocol::BattleSetup>& CurrentSetup() const;
     std::optional<protocol::BattleId> PendingRestoredBattle() const;
     const std::string& LastError() const;
     void Close();
@@ -94,6 +96,7 @@ private:
     bool guestJoined_ = false;
     bool battleRunning_ = false;
     std::optional<protocol::BattleId> activeBattle_;
+    std::optional<protocol::BattleSetup> currentSetup_;
     bool hasCheckpoint_ = false;
     protocol::RoomCheckpoint checkpoint_;
     RestoreBattleFactory restoreFactory_;

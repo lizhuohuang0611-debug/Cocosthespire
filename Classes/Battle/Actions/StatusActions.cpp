@@ -188,6 +188,13 @@ StepResult PoisonTickAction::advance(ActionContext& context,
   if (*stacks == 0) {
     return StepCompleted{};
   }
+  const auto effective = StatusSystem::EffectiveStacks(state, target_, kPoisonStatus);
+  if (!effective) return Fault();
+  if (*effective == 0) {
+    // 打盹时不产生毒伤或额外触媒结算，但正常行动时仍衰减一层。
+    return StatusSystem::Decay(state, target_, kPoisonStatus) == StatusResult::Fault
+        ? Fault() : StepResult{StepCompleted{}};
+  }
   // 仅首段汇总存活玩家的触媒。每次仅接续一段，减层后重读，死亡或无毒即止。
   std::int64_t extra = remaining_.value_or(0);
   if (!remaining_ && state.findEnemy(target_)) {
@@ -197,7 +204,7 @@ StepResult PoisonTickAction::advance(ActionContext& context,
   }
   // 多来源毒层不归为某个单一攻击者，避免误用攻击修正或烧血规则。
   context.scheduleFollowUp(std::make_unique<DamageAction>(
-      std::nullopt, target_, *stacks, DamageKind::Poison));
+      std::nullopt, target_, *effective, DamageKind::Poison));
   context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(target_, kPoisonStatus, 1));
   if (extra > 0) {
     auto next = std::make_unique<PoisonTickAction>(target_);

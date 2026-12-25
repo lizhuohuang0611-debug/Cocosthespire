@@ -60,7 +60,11 @@ enum class OnlineAdventureActionType : std::uint8_t
     ChooseCharacter,
     ConfirmCharacter,
     ChooseAncient,
-    ConfirmAncient
+    ConfirmAncient,
+    SelectAncientStarter,
+    SelectAncientCard,
+    ConfirmEventTargets,
+    ConfirmBossRelicTargets
 };
 
 struct OnlineAdventureAction
@@ -68,9 +72,12 @@ struct OnlineAdventureAction
     OnlineAdventureActionType type = OnlineAdventureActionType::MapVote;
     int arg = -1;
     // ChooseBossRelic: B04-3 takes an owner deck index; other boss relics use -1.
+    // T23's second EventVote ballot: echo view.eventGroup (1); opening ballot uses -1.
     // T27 EventVote: arg 0 takes a relic definition ID; arg 1 leaves with -1.
+    // ShopBuyRelic: arg is the offer slot; only SH04 takes an owner deck index in arg2.
     int arg2 = -1;
     std::uint64_t requestId = 0;
+    std::vector<std::size_t> targets{};
 };
 
 struct OnlineCardRef
@@ -131,6 +138,14 @@ struct OnlinePlayerAdventureView
     bool ancientConfirmed = false;
     int ancientSelection = -1;
     std::vector<OnlineAncientChoiceView> ancientChoices;
+    std::vector<std::size_t> ancientStarterTargets;
+    std::vector<std::size_t> ancientSelectedStarters;
+    std::vector<std::vector<OnlineCardRef>> ancientCardGroups;
+    std::vector<int> ancientCardPicks;  // -2 未选，-1 跳过。
+    bool ancientCanSkipCardGroups = false;
+    bool ancientReady = false;
+    std::vector<OnlineCardRef> ancientGifts;
+    std::uint64_t ancientShownRelic = 0;
     std::vector<std::uint64_t> relics;
     std::vector<std::uint32_t> potions;
     int potionCapacity = 0;
@@ -140,10 +155,18 @@ struct OnlinePlayerAdventureView
     std::vector<OnlineShopCardView> shopCards;
     std::vector<OnlineShopPotionView> shopPotions;
     int removalPrice = 0;
+    // Exact positions in this player's permanent deck for the unsold SH04 offer.
+    std::vector<int> shopRelicCopyTargets;
     std::vector<cts::battle::RelicDefinitionId> eventTradeCandidates;
     int rewardCardGroup = 0;
     std::vector<OnlineEventCardNotice> eventCardNotices;
     std::vector<std::size_t> bossStampTargets;
+    // Exact positions in this player's permanent deck, sent by the authority.
+    int eventTargetOption = -1; // -1 means no deck-target prompt for this seat.
+    std::size_t eventTargetMin = 0;
+    std::size_t eventTargetMax = 0;
+    std::vector<std::size_t> eventTargetSlots;
+    std::vector<std::size_t> bossEditableTargets;
 };
 
 struct OnlineMapNodeView
@@ -174,7 +197,7 @@ struct OnlineAdventureView
     std::vector<std::string> eventOptions;
     int eventDecision = 0;
     int eventChoice = -1;
-    int eventGroup = 0;
+    int eventGroup = 0; // EventCards reward group, or 1 for the T23 rematch ballot in Event.
     int drawChosen = -1;
     bool eventTrade = false;
     std::uint64_t eventCardNoticeId = 0;
@@ -249,12 +272,15 @@ private:
     bool EnterChosenRoute(int chosen);
     bool ApplyChooseCard(int seat, int group, std::optional<std::size_t> selected);
     bool ApplyChooseRelic(int seat, std::optional<std::size_t> slot);
-    bool ApplyChooseBossRelic(int seat, int index, int stampTarget);
+    bool ApplyChooseBossRelic(int seat, int index, const std::vector<std::size_t>& targets,
+                             bool explicitTargets);
     bool ApplyCamp(int seat, cts::content::CampAction action, std::optional<std::size_t> target);
     bool ApplyEventVote(int seat, int option, int target);
+    bool ApplyConfirmEventTargets(int seat, int option, const std::vector<std::size_t>& targets);
     bool ApplyEventTrade(int seat, int option, int target);
     std::vector<cts::battle::RelicDefinitionId> EventTradeCandidates(int seat) const;
     bool ApplyEventCard(int seat, std::optional<std::size_t> selected);
+    bool ApplyShopBuyRelic(int seat, int slot, int copyTarget);
     bool ApplyShopBuyCard(int seat, int slot);
     bool ApplyShopBuyPotion(int seat, int slot, std::optional<std::size_t> replace);
     bool ApplyShopRemoveCard(int seat, int deckIndex);
@@ -295,6 +321,8 @@ private:
     std::optional<cts::content::EventId> eventId_;
     // Unset = not confirmed; -1 = leave; positive = exact relic definition ID.
     std::optional<int> eventTradeSelections_[2];
+    // An engaged empty selection is a confirmed optional skip, not a pending choice.
+    std::optional<std::vector<std::size_t>> eventTargetSelections_[2];
     std::uint64_t eventCardNoticeId_ = 0;
     std::vector<OnlineEventCardNotice> eventCardNotices_[2];
     std::size_t eventGroup_ = 0;

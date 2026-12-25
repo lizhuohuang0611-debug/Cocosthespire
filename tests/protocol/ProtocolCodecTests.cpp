@@ -537,8 +537,8 @@ bool RunProtocolCodecTests()
     }
 
     // 边界：不支持的协议版本。
-    static_assert(kProtocolVersion == 17);
-    for (const std::uint8_t oldVersion : {9, 10, 11, 12, 13, 14, 15, 16})
+    static_assert(kProtocolVersion == 20);
+    for (const std::uint8_t oldVersion : {9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19})
     {
         std::vector<std::uint8_t> bytes = EncodeMessage(Message{PingMessage{1}});
         bytes[4] = oldVersion;

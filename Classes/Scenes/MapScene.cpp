@@ -1203,14 +1203,8 @@ private:
         std::vector<std::string> texts(info->options.begin(), info->options.end());
         if (rematch)
         {
-            const auto* encounter = cts::content::FindEventEncounter(
-                event->id, run->Rooms().Rooms().Map().stage, true);
-            texts = {"收手：领取 45 金币并离开擂台。",
-                     "加赛：放弃奖金；再赢一场可获得 1 件随机罕见常规遗物。"};
-            if (encounter != nullptr)
-            {
-                texts[1] += " 对阵：" + std::string(encounter->name) + "。";
-            }
+            const auto options = cts::content::ArenaOptions(true);
+            texts.assign(options.begin(), options.end());
         }
         std::vector<float> heights;
         std::vector<bool> available;

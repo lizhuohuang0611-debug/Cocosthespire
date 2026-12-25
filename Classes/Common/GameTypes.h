@@ -3,6 +3,7 @@
 #define COCOSTHESPIRE_FRAMEWORK_GAME_TYPES_H_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -76,7 +77,8 @@ enum class StatusType
     kHearing,
     kUndying,
     kAttackDexterity,
-    kEnemyAbility
+    kEnemyAbility,
+    kPlayerAbility
 };
 enum class TurnPhase
 {
@@ -233,6 +235,8 @@ struct StatusStack
     StatusType type = StatusType::kStrength;
     int amount = 0;
     std::uint32_t ability_id = 0;
+    bool suppressed = false;
+    std::optional<std::uint32_t> remaining_turns = std::nullopt;
 };
 
 struct CharacterData
@@ -323,6 +327,8 @@ inline const char* ToDisplayName(StatusType type)
             return "调节气息";
         case StatusType::kEnemyAbility:
             return "固有能力";
+        case StatusType::kPlayerAbility:
+            return "战斗能力";
         case StatusType::kUnknown:
             break;
     }

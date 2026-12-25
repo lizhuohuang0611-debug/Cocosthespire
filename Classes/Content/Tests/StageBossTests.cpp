@@ -37,6 +37,7 @@ void Check(bool value, const char* message) {
 constexpr auto Hit(int damage) { return CardDefinitionId{900000u + static_cast<unsigned>(damage)}; }
 constexpr auto Block(int amount) { return CardDefinitionId{901000u + static_cast<unsigned>(amount)}; }
 constexpr CardDefinitionId kDirectTen{902000}, kArea15{902001}, kWeaken{902002}, kAutoPlay{902003};
+constexpr CardDefinitionId kNapDebuffs{902004}, kFocusAndFrail{902005};
 
 CardDefinition FixtureCard(CardDefinitionId id, CardClass kind, TargetRule targets,
                            std::vector<EffectSpec> effects) {
@@ -53,7 +54,7 @@ struct ThresholdRegistry : ContentRegistry {
     static const auto cards = [] {
       constexpr TargetRule enemy{TargetDomain::LivingEnemies, 1, 1};
       std::vector<CardDefinition> result;
-      for (int damage : {1, 2, 10, 20, 33, 47, 48, 60, 266, 500}) {
+      for (int damage : {1, 2, 10, 20, 33, 47, 48, 58, 60, 266, 500}) {
         result.push_back(FixtureCard(Hit(damage), CardClass::Attack, enemy,
             {PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{damage}}}));
       }
@@ -68,6 +69,14 @@ struct ThresholdRegistry : ContentRegistry {
       result.push_back(FixtureCard(kWeaken, CardClass::Skill, enemy,
           {PrimitiveEffectSpec{TargetBinding::CommandTargets, ApplyStatusSpec{kWeakStatus, 5}},
            PrimitiveEffectSpec{TargetBinding::CommandTargets, ApplyStatusSpec{kVulnerableStatus, 5}}}));
+      result.push_back(FixtureCard(kNapDebuffs, CardClass::Skill, enemy,
+          {PrimitiveEffectSpec{TargetBinding::CommandTargets, ApplyStatusSpec{kWeakStatus, 5}},
+           PrimitiveEffectSpec{TargetBinding::CommandTargets, ApplyStatusSpec{kVulnerableStatus, 5}},
+           PrimitiveEffectSpec{TargetBinding::CommandTargets, ApplyStatusSpec{kRendStatus, 5}},
+           PrimitiveEffectSpec{TargetBinding::CommandTargets, ApplyStatusSpec{kShatterStatus, 1}}}));
+      result.push_back(FixtureCard(kFocusAndFrail, CardClass::Skill, enemy,
+          {PrimitiveEffectSpec{TargetBinding::Actor, ApplyStatusSpec{kFocusStatus, 2}},
+           PrimitiveEffectSpec{TargetBinding::CommandTargets, ApplyStatusSpec{kFrailStatus, 5}}}));
       auto autoPlay = FixtureCard(kAutoPlay, CardClass::Skill, {},
           {PrimitiveEffectSpec{TargetBinding::Actor, AutoPlaySpec{1, false, true}}});
       autoPlay.base.innate = true;
@@ -404,7 +413,7 @@ void Giant() {
     f.Move(301);
     f.Next();
     f.Move(302);
-    Check(f.Status(kArtifactStatus) == 0 && f.Status(kSleepingStatus) == 1, "新一轮横扫应重置打盹次数和免疫，不加人工制品");
+    Check(f.Status(kArtifactStatus) == 0 && f.Status(kSleepingStatus) == 1, "新一轮横扫应重新进入打盹，不加人工制品");
   }
   Fight untouched(StageBoss::Giant);
   for (int round = 0; round < 4; ++round) untouched.Next();
@@ -412,30 +421,71 @@ void Giant() {
   Check(untouched.Shield() == 90 && untouched.Status(kStrengthStatus) == 9 &&
         untouched.Status(kArtifactStatus) == 0, "不干预时应实际执行三次打盹并保留全部格挡");
 
-  Fight immune(StageBoss::Giant, {Hero(kA, {{kWeaken}, {Hit(60)}, {Hit(1)}})}, kThresholds);
-  Check(immune.Previews(IntentKind::Special, 0, kSleepingStatus), "横扫应预告进入打盹");
-  immune.Play(kWeaken, {immune.Id()});
-  Check(immune.Status(kWeakStatus) == 5 && immune.Status(kVulnerableStatus) == 5,
-        "清醒时没有开场人工制品，应正常受到减益");
-  immune.Potion(PotionId::PoisonPotion, {immune.Id()});
-  Check(immune.Status(kPoisonStatus) > 0, "清醒时应可中毒");
-  immune.Next();
-  immune.Move(302);
-  Check(!immune.Status(kWeakStatus) && !immune.Status(kVulnerableStatus) && !immune.Status(kPoisonStatus),
-        "横扫后进入打盹应清除已有减益和剩余中毒");
-  const auto hp = immune.EnemyHp();
-  for (int i = 0; i < 5; ++i) immune.Potion(PotionId::PoisonPotion, {immune.Id()});
-  immune.Play(kWeaken, {immune.Id()});
-  Check(!immune.Status(kPoisonStatus) && !immune.Status(kWeakStatus) && !immune.Status(kVulnerableStatus) &&
-        !immune.Status(kArtifactStatus), "多次施加减益也不能穿透打盹免疫");
-  immune.Play(Hit(60), {immune.Id()});
-  immune.Move(302);
-  Check(immune.EnemyHp() == hp && !immune.Shield(), "只打空格挡仍然不能唤醒巨人");
-  immune.Play(Hit(1), {immune.Id()});
-  immune.Move(303);
-  immune.Potion(PotionId::PoisonPotion, {immune.Id()});
-  Check(immune.EnemyHp() == hp - 1 && !immune.Status(kSleepingStatus) && immune.Status(kPoisonStatus) > 0,
-        "实际失血立即唤醒并结束免疫");
+  for (bool early : {false, true}) {
+    Fight nap(StageBoss::Giant,
+        {Hero(kA, {{kNapDebuffs}, {kFocusAndFrail}, {Hit(58)}, {Hit(10)}, {Hit(10)}})}, kThresholds);
+    const auto giant = nap.Id();
+    const auto debuffs = [&](int timed, int poison, int shatter) {
+      return nap.Status(kWeakStatus) == timed && nap.Status(kVulnerableStatus) == timed &&
+          nap.Status(kRendStatus) == timed && nap.Status(kPoisonStatus) == poison &&
+          nap.Status(kShatterStatus) == shatter && !nap.Status(kArtifactStatus);
+    };
+    Check(nap.Previews(IntentKind::Special, 0, kSleepingStatus), "横扫应预告进入打盹");
+    nap.Play(kNapDebuffs, {giant});
+    nap.Potion(PotionId::PoisonPotion, {giant});
+    Check(debuffs(5, 6, 1), "清醒时没有开场人工制品，应正常受到减益");
+    nap.Next();
+    nap.Move(302);
+    const auto hp = nap.EnemyHp();
+    Check(hp == 204 && nap.Hp() == 388 && nap.Shield() == 60 &&
+          nap.Status(kSleepingStatus) == 1 && debuffs(4, 5, 1),
+          "横扫前毒伤与虚弱应正常生效，入睡须保留减益剩余层数");
+
+    nap.Play(kNapDebuffs, {giant});
+    nap.Potion(PotionId::PoisonPotion, {giant});
+    nap.Play(kFocusAndFrail, {giant});
+    Check(debuffs(9, 11, 2) && nap.Status(kFrailStatus) == 5,
+          "打盹期间可新增脆弱并叠加已有减益");
+    nap.Play(Hit(58), {giant});  // 58 基础 + 2 专注；易伤、撕裂、破碎均不生效。
+    nap.Move(302);
+    Check(nap.EnemyHp() == hp && !nap.Shield() && nap.Status(kSleepingStatus) == 1,
+          "仅打空格挡不能唤醒，打盹中的减益不得放大攻击");
+
+    int poison = 11;
+    if (early) {
+      nap.Play(Hit(10), {giant});
+      nap.Move(303);
+      Check(nap.EnemyHp() == hp - 12 && !nap.Status(kSleepingStatus) && debuffs(9, poison, 2),
+            "唤醒的一击仍只结算原伤害与专注，实际失血即时惊醒且不清除减益");
+    } else {
+      for (int n = 1; n <= 3; ++n) {
+        nap.Next();
+        --poison;
+        nap.Move(n < 3 ? 302 : 303);
+        const auto poisonHits = nap.Events<DamageAppliedEvent>([&](const auto& e) {
+          return e.target == giant && e.kind == DamageKind::Poison;
+        });
+        Check(nap.EnemyHp() == hp && nap.Shield() == 10 * n &&
+              nap.Status(kSleepingStatus) == (n < 3 ? 1 : 0) && !poisonHits &&
+              debuffs(9 - n, poison, 2) && nap.Status(kFrailStatus) == 5 - n,
+              "三次打盹均无毒伤且逐次正常衰减，最后一次打盹后自然醒");
+      }
+    }
+
+    const auto awakeHp = nap.EnemyHp();
+    nap.Play(Hit(10), {giant});  // (10 + 2×2) × 1.5 × 2 = 42。
+    Check(nap.EnemyHp() == awakeHp - (early ? 42 : 12) && !nap.Shield(),
+          "两种醒法均须立即恢复易伤、撕裂及破碎的增伤，实际扣除格挡和生命");
+    const auto beforePoison = nap.EnemyHp();
+    const auto playerHp = nap.Hp();
+    const int timed = early ? 9 : 6;
+    nap.Next();
+    nap.Move(304);
+    Check(nap.EnemyHp() == beforePoison - poison && debuffs(timed - 1, poison - 1, 2) &&
+          nap.Hp() == playerHp, "惊醒空过，但醒后首个行动须恢复全部剩余毒伤");
+    nap.Next();
+    Check(nap.Hp() == playerHp - (early ? 21 : 27), "醒后砸地应受剩余虚弱影响");
+  }
 }
 
 void Mirror() {

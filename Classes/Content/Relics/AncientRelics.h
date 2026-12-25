@@ -44,6 +44,7 @@ struct AncientPreview {
   std::vector<battle::DeckEntry> gifts;
   std::vector<std::array<battle::DeckEntry, 3>> groups;
   std::optional<battle::RelicDefinitionId> shownRelic;  // A02 首次展示即由外部移出，与确认无关。
+  bool CanSkipGroups() const { return candidates[0].id == ancient::A01 || candidates[0].id == ancient::A05; }
 };
 
 struct AncientChoice {
@@ -79,7 +80,10 @@ class AncientOffer {
   static std::optional<AncientOffer> Draw(CardPool character, bool multiplayer,
       battle::DecisionRandom& random, const std::vector<RegularRelicCandidate>& regular = {});
   const AncientPreview& preview() const { return preview_; }
-  // 非候选、参数错误、代价致死或已确认均拒绝。成功一次后仍可查看原预览。
+  const std::vector<battle::DeckEntry>& starters() const { return starters_; }
+  // 确认预检不掷骰；非候选、参数错误、代价致死或已确认均拒绝。
+  bool CanConfirm(const AncientChoice& choice, int hp, int maxHp) const;
+  // 成功一次后仍可查看原预览。
   std::optional<AncientResult> Confirm(const AncientChoice& choice, int hp, int maxHp,
                                        battle::DecisionRandom& random);
 

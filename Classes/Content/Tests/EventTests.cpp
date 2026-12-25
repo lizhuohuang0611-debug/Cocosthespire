@@ -450,10 +450,13 @@ void StartSpecified(EventRun& run, EncounterGroup key, BattleId cancelled, Battl
     if (!names.empty()) names += "＋";
     names += monster->name;
   }
-  const auto preview = FindEvent(run.Current()->id)->options[0];
-  const auto label = std::string(expected->tag) + " " + names;
-  Check(names == expected->name && preview.find(label) != std::string_view::npos,
-        "指定战斗的实际出场顺序与预览不符");
+  Check(names == expected->name, "指定战斗的实际出场顺序与阵容名称不符");
+  const auto* event = run.Current();
+  if (event->id != Id::T23) {
+    const auto preview = FindEvent(event->id)->options[0];
+    const auto label = std::string(expected->tag) + " " + names;
+    Check(preview.find(label) != std::string_view::npos, "指定战斗的实际出场顺序与预览不符");
+  }
   Check(run.RetryBattle(cancelled) && !run.BeginBattle(cancelled), "取消后复用战斗编号");
   const auto retry = run.BeginBattle(active);
   const auto room = run.Rooms().Visited(question);

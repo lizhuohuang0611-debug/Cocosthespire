@@ -14,18 +14,23 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "Common/BattleFacadeAdapter.h"
 #include "Content/BattleContent.h"
 #include "Content/CardCatalog.h"
+#include "Content/CardDescriptions.h"
 #include "Content/Dragon.h"
 #include "Content/Monsters.h"
+#include "Content/StageBoss.h"
 #include "Core/Contracts/GameState.h"
 #include "Core/Contracts/LocalBattleClient.h"
 #include "Core/Contracts/StatusIds.h"
+#include "Integration/OnlineBattleView.h"
 #include "Network/BattleCoreAdapter.h"
 #include "Network/HostAdventure.h"
 #include "Network/OnlineBattleClient.h"
@@ -940,15 +945,21 @@ class OnlinePair {
     说    明：房间 Ready 与战斗 Ready 是两种状态。
    ***************************************************************************/
   battle::BattleSnapshot Start(battle::EnemyDefinitionId enemy) {
-    Require(protocol::kProtocolVersion == 17, "Review integration coverage for new wire version");
+    return Start(std::vector{enemy});
+  }
+
+  battle::BattleSnapshot Start(const std::vector<battle::EnemyDefinitionId>& encounter) {
+    Require(protocol::kProtocolVersion == 20, "Review integration coverage for new wire version");
     Pump([&] { return host_->GuestJoined() && guest_->JoinAccepted(); });
     Require(guest_->SendReady(true) && host_client_->SetLocalReady(true), "Lobby ready failed");
     Pump([&] {
       const auto room = host_->CurrentRoom();
       return room.players.size() == 2 && room.players[0].ready && room.players[1].ready;
     });
+    std::vector<protocol::EnemyDefinitionId> wireEncounter;
+    for (const auto definition : encounter) wireEncounter.push_back(network::ToProtocol(definition));
     const protocol::BattleSetup expected{protocol::BattleId{100}, kSeed, adventure_.Players(),
-                                         {network::ToProtocol(enemy)}};
+                                         std::move(wireEncounter)};
     Require(adventure_.StartRoomBattle(*host_, expected.battle, protocol::AdventureRoomId{1},
                                        expected.seed, expected.encounter), "Online start failed");
     Pump([&] { return SyncedAfter(0); });
@@ -956,7 +967,8 @@ class OnlinePair {
     const auto snap = Snapshot();
     Require(snap.stamp.version == 1 && snap.stamp.round == 1 && snap.players.size() == 2 &&
                 snap.phase == battle::BattlePhase::PlayerAction && !snap.pendingChoice && !snap.outcome &&
-                snap.enemies.size() == 1 && snap.enemies.front().intent, "Online initial snapshot invalid");
+                !snap.enemies.empty() && snap.enemies.size() == encounter.size() &&
+                snap.enemies.front().intent, "Online initial snapshot invalid");
     const auto& setup = guest_->Session()->CurrentSetup();
     Require(setup && protocol::EncodeMessage(protocol::StartBattleMessage{*setup}) ==
                          protocol::EncodeMessage(protocol::StartBattleMessage{expected}),
@@ -974,6 +986,49 @@ class OnlinePair {
     const auto b = guest_->latestSnapshot();
     Require(a && b && EncodedSnapshot(*a) == EncodedSnapshot(*b), "Latest TCP snapshots differ");
     return *a;
+  }
+
+  // 从最近的真实 TCP 快照建立两个界面，不借助出牌事件或两端共享的状态。
+  void RequirePlayerAbility(battle::PlayerId owner, battle::PlayerAbility ability, int amount,
+                            std::optional<std::uint32_t> remaining = std::nullopt) const {
+    const auto id = battle::PlayerAbilityId(ability);
+    const auto check = [&](const auto& statuses, bool expected) {
+      const auto it = std::find_if(statuses.begin(), statuses.end(), [&](const auto& status) {
+        return status.ability_id == static_cast<std::uint32_t>(id);
+      });
+      Require(!expected ? it == statuses.end() :
+                  it != statuses.end() && it->type == cocosthespire::StatusType::kPlayerAbility &&
+                  it->amount == amount && it->remaining_turns == remaining,
+              "Wrong player ability, amount or lifetime in character status bar");
+    };
+    cocosthespire::BattleFacadeAdapter host(std::make_unique<cocosthespire::OnlineBattleView>(*host_client_), kHost);
+    cocosthespire::BattleFacadeAdapter guest(std::make_unique<cocosthespire::OnlineBattleView>(*guest_), kGuest);
+    const auto& a = host.GetState();
+    const auto& b = guest.GetState();
+    check(a.player.statuses, amount != 0 && owner == kHost);
+    check(b.ally.statuses, amount != 0 && owner == kHost);
+    check(b.player.statuses, amount != 0 && owner == kGuest);
+    check(a.ally.statuses, amount != 0 && owner == kGuest);
+  }
+
+  void RequireEnemyNames(const std::vector<std::string_view>& expected) const {
+    const auto snap = Snapshot();
+    Require(snap.enemies.size() == expected.size(), "Unexpected number of named enemy slots");
+    const network::OnlineBattleClient* clients[] = {host_client_.get(), guest_.get()};
+    cocosthespire::OnlineBattleView hostView(*host_client_), guestView(*guest_);
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+      const auto entity = snap.enemies[i].combatant.id;
+      Require(hostView.EnemyName(entity) == expected[i] && guestView.EnemyName(entity) == expected[i],
+              "Online enemy name differs from the official name for its encounter slot");
+    }
+    Require(hostView.EnemyName(battle::EntityId{}) == "敌人" &&
+                guestView.EnemyName(battle::EntityId{}) == "敌人",
+            "Unknown entities must use the generic name");
+    for (const auto* client : clients) {
+      Require(!client->EnemyDefinitionAt(battle::BattleId{}, 0) &&
+                  !client->EnemyDefinitionAt(snap.stamp.battle, expected.size()),
+              "An old battle or missing slot must not resolve an enemy definition");
+    }
   }
 
   battle::CommandResult Receipt(battle::PlayerId player, battle::CommandId id,
@@ -1140,6 +1195,44 @@ class OnlinePair {
   battle::EventSequence last_ = 0;
 };
 
+void CheckOnlinePlayerAbilities() {
+  using Ability = battle::PlayerAbility;
+  constexpr auto guard = content::CardId(content::CardPool::Ronin, 211);
+  constexpr auto flow = content::CardId(content::CardPool::Ronin, 308);
+  constexpr auto bomb = content::CardId(content::CardPool::Colorless, 17);
+  IntegrationRegistry registry(500, 20);
+  OnlinePair pair(registry, {MakePlayer(kHost, {{guard}, {flow}, {flow, true}}),
+                             MakePlayer(kGuest, {{bomb}, {kDefend}})});
+  pair.Start(kEnemy);
+  const auto playFlow = [&](bool upgraded) {
+    const auto snap = pair.Snapshot();
+    const auto& hand = FindPlayer(snap, kHost).hand;
+    const auto it = std::find_if(hand.begin(), hand.end(), [&](const auto& card) {
+      return card.definition == flow && card.upgraded == upgraded;
+    });
+    Require(it != hand.end(), "Missing requested Flow form");
+    pair.Send(kHost, battle::PlayCardCommand{it->id, {}});
+  };
+  pair.RequirePlayerAbility(kHost, Ability::FocusGuard, 0);
+  pair.RequirePlayerAbility(kGuest, Ability::EndBomb, 0);
+  pair.Play(kHost, guard, false);
+  playFlow(false);
+  pair.RequirePlayerAbility(kHost, Ability::FocusGuard, 1, 1);
+  pair.RequirePlayerAbility(kHost, Ability::RoninFlow, 4);
+  playFlow(true);
+  pair.RequirePlayerAbility(kHost, Ability::RoninFlow, 3);
+  pair.Play(kGuest, bomb, false);
+  pair.RequirePlayerAbility(kGuest, Ability::EndBomb, 40, 3);
+  pair.Send(kHost, battle::EndTurnCommand{});
+  pair.RequirePlayerAbility(kHost, Ability::FocusGuard, 1, 1);
+  pair.Send(kGuest, battle::EndTurnCommand{});
+  pair.RequirePlayerAbility(kHost, Ability::FocusGuard, 0);
+  pair.RequirePlayerAbility(kHost, Ability::RoninFlow, 3);
+  pair.RequirePlayerAbility(kGuest, Ability::EndBomb, 40, 2);
+  Require(content::DescribeStatus(battle::PlayerAbilityId(Ability::EndBomb), 40, 2).find("40点伤害") !=
+              std::string::npos, "Ability tooltip must show the authoritative amount");
+}
+
 /***************************************************************************
   函数名称：CheckOnlineRealCards
   功    能：在实际 TCP 两端执行 B 的攻击、升级、格挡、中毒及动态规则并胜利。
@@ -1153,6 +1246,7 @@ void CheckOnlineRealCards() {
       {MakePlayer(kHost, {{kStrike, true}, {kDefend, false}, {kBodySlam, false}}),
        MakePlayer(kGuest, {{kPoison, false}, {kGuestStrike, false}})});
   auto snap = pair.Start(kEnemy);
+  pair.RequireEnemyNames({"敌人 1"});
   Require(pair.CountHostEvents<battle::CardDrawnEvent>() == 5 &&
               FindPlayer(snap, kHost).hand.size() == 3 && FindPlayer(snap, kGuest).hand.size() == 2,
           "Initial actual card draws differ from deck count");
@@ -1279,6 +1373,7 @@ void CheckOnlineStarters() {
       std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kSilentCharacter)),
       std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kRoninCharacter))});
   const auto start = pair.Start(beetle->duo.id);
+  pair.RequireEnemyNames({beetle->name});
   const auto hunter = FindPlayer(start, kHost);
   const auto ronin = FindPlayer(start, kGuest);
   Require(hunter.combatant.hp == 70 && hunter.combatant.maxHp == 70 && hunter.energy == 3 &&
@@ -1460,6 +1555,7 @@ void CheckOnlineDragon() {
   warrior.permanentDeck = {{fist, true}, {fist, true}, {fist, true}, {bully, true}, {bully, true}};
   OnlinePair pair(content::BattleContent(), {hunter, warrior});
   const auto start = pair.Start(dragon->id);
+  pair.RequireEnemyNames({"巨龙"});
   const auto& first = start.enemies.front();
   Require(first.phase == 1 && first.combatant.hp == 333 && first.combatant.maxHp == 333 &&
               first.intent->moveId == static_cast<std::uint32_t>(content::DragonMove::G1),
@@ -1528,7 +1624,7 @@ void CheckOnlineDragon() {
               pair.CountHostEvents<battle::EnemyDiedEvent>() == 1 &&
               pair.CountHostEvents<battle::BattleEndedEvent>() == 1,
           "Second dragon life must finish exactly once");
-  std::cout << "[PASS] TCP v17: duo dragon stagger, same entity, replay and victory\n";
+  std::cout << "[PASS] TCP v20: duo dragon stagger, same entity, replay and victory\n";
 }
 
 void CheckOnlineDragonCoins() {
@@ -1554,7 +1650,7 @@ void CheckOnlineDragonCoins() {
   Require(after.energy == before.energy - 2 && after.piles.exhaust == before.piles.exhaust + 1 &&
           after.piles.discard == before.piles.discard && pair.CountHostEvents<battle::EnergyGainedEvent>() == 0,
           "Playing a Coin must spend 2 Energy and exhaust, not grant or create another Coin");
-  std::cout << "[PASS] TCP v17: Coin draw Energy and paid exhaust" << std::endl;
+  std::cout << "[PASS] TCP v20: Coin draw Energy and paid exhaust" << std::endl;
 }
 
 void CheckOnlineMonsterCards() {
@@ -1641,6 +1737,34 @@ void CheckOnlineMonsterCards() {
   std::cout << "[PASS] TCP v8: official E05/E06 pile growth, shared status and per-seat infection\n";
 }
 
+void CheckOnlineSummonNames() {
+  auto host = MakePlayer(kHost, {{kStrike, true}, {kStrike, true}});
+  auto guest = MakePlayer(kGuest, {{kDefend, false}});
+  OnlinePair pair(content::BattleContent(), {host, guest});
+  const auto start = pair.Start(content::BossLineup(content::StageBoss::Taotie, 2));
+  const auto& red = start.enemies[1].combatant;
+  const auto& black = start.enemies[2].combatant;
+  Require(red.hp == 0 && black.hp == 0, "Ores should occupy dormant encounter slots at launch");
+  const std::vector<std::string_view> names{"暴食·饕餮", "赤铁矿", "黑曜石"};
+  pair.RequireEnemyNames(names);
+
+  pair.Send(kHost, battle::EndTurnCommand{});
+  auto after = pair.Send(kGuest, battle::EndTurnCommand{});
+  Require(after.enemies[1].combatant.id == red.id && after.enemies[1].combatant.hp > 0 &&
+              after.enemies[2].combatant.id == black.id && after.enemies[2].combatant.hp > 0,
+          "Summoning must activate the same reserved entity slots");
+  pair.RequireEnemyNames(names);
+
+  for (int i = 0; i < 2; ++i) {
+    const auto card = FindCard(after, kHost, kStrike);
+    after = pair.Send(kHost, battle::PlayCardCommand{card.id, {red.id}});
+  }
+  Require(after.enemies[1].combatant.hp == 0 && after.enemies[2].combatant.hp > 0,
+          "Killing a summon must not shift the remaining enemy names");
+  pair.RequireEnemyNames(names);
+  std::cout << "[PASS] TCP: enemy names follow authoritative encounter slots before and after summons\n";
+}
+
 void CheckBarrelIntentWire() {
   const auto lineup = content::ResolveEncounter({content::EncounterPool::Strong, 1, 4}, 2);
   Require(lineup && lineup->size() == 3, "Missing official S04 lineup");
@@ -1708,6 +1832,8 @@ int main() {
   catch (const std::exception& e) { std::cerr << "[FAIL] local: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineRealCards(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP: " << e.what() << '\n'; ok = false; }
+  try { CheckOnlinePlayerAbilities(); }
+  catch (const std::exception& e) { std::cerr << "[FAIL] TCP player abilities: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineStarters(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP starters: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineHistory(); }
@@ -1722,6 +1848,8 @@ int main() {
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP dragon Coins: " << e.what() << std::endl; ok = false; }
   try { CheckOnlineMonsterCards(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP monster cards: " << e.what() << '\n'; ok = false; }
+  try { CheckOnlineSummonNames(); }
+  catch (const std::exception& e) { std::cerr << "[FAIL] TCP enemy names: " << e.what() << '\n'; ok = false; }
   try { CheckBarrelIntentWire(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] S04 barrel intent: " << e.what() << '\n'; ok = false; }
   return ok ? 0 : 1;

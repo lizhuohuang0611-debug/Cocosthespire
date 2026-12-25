@@ -32,6 +32,8 @@ struct EventInfo {
 
 const std::vector<EventInfo>& EventCatalog();
 const EventInfo* FindEvent(EventId id);
+// 下标与事件决策一致：入场 0 登台、1 离开；首胜后 0 收手、1 加赛。
+std::array<std::string_view, 2> ArenaOptions(bool rematch);
 
 struct MonsterEncounter;
 // 指定战斗的预览与开战共用此查询；普通战斗、阶段不符或无加赛时返回空。

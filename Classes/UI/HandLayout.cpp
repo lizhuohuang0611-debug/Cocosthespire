@@ -47,33 +47,57 @@ bool HandLayout::Init()
 
 void HandLayout::SetCards(const std::vector<CardViewData>& cards)
 {
-    ResetDragState();
-    for (auto* card : cards_)
-    {
-        card->removeFromParent();
-    }
-    cards_.clear();
-    hovered_index_ = -1;
-
+    // Reconcile by instance rather than slot: a snapshot can insert/remove cards before
+    // the held one, or change its displayed damage/cost without changing its gesture.
+    auto* pressed = pressed_index_ >= 0 ? cards_[pressed_index_] : nullptr;
+    auto* hovered = hovered_index_ >= 0 ? cards_[hovered_index_] : nullptr;
+    std::vector<CardView*> next;
+    next.reserve(cards.size());
     for (const auto& data : cards)
     {
-        auto* card = CardView::Create(data);
-        if (card == nullptr)
+        const auto existing = std::find_if(cards_.begin(), cards_.end(), [&](const CardView* card) {
+            const auto& old = card->data();
+            return old.instance_id == data.instance_id && old.name == data.name &&
+                   old.upgraded == data.upgraded && old.target == data.target &&
+                   std::find(next.begin(), next.end(), card) == next.end();
+        });
+        CardView* card = nullptr;
+        if (existing != cards_.end())
         {
-            continue;
+            card = *existing;
+            card->SetData(data);
         }
-        card->setLocalZOrder(static_cast<int>(cards_.size()));
-        addChild(card);
-        cards_.push_back(card);
+        else if ((card = CardView::Create(data)) != nullptr)
+        {
+            addChild(card);
+        }
+        if (card != nullptr)
+        {
+            card->SetDimmed(!player_turn_);
+            next.push_back(card);
+        }
     }
-    if (!player_turn_)
+
+    const auto next_index = [&next](const CardView* card) {
+        const auto found = std::find(next.begin(), next.end(), card);
+        return found == next.end() ? -1 : static_cast<int>(found - next.begin());
+    };
+    const int pressed_next = next_index(pressed);
+    if (pressed_next < 0 && pressed != nullptr)
     {
-        for (auto* card : cards_)
-        {
-            card->SetDimmed(true);
-        }
+        CancelGesture();
     }
+    const int hovered_next = next_index(hovered);
+    for (auto* card : cards_)
+    {
+        if (next_index(card) < 0) card->removeFromParent();
+    }
+    cards_.swap(next);
+    pressed_index_ = pressed_next;
+    dragging_index_ = dragging_ ? pressed_next : -1;
+    hovered_index_ = hovered_next;
     Layout(false);
+    if (dragging_) UpdateDrag(drag_position_, true);
 }
 
 void HandLayout::Layout(bool animated)
@@ -95,7 +119,7 @@ void HandLayout::Layout(bool animated)
         const float normalized = center <= 0.0f ? 0.0f : (static_cast<float>(i) - center) / center;
         const float y = kHandBaseY + (1.0f - std::abs(normalized)) * 22.0f;
         card->SetBasePosition(Vec2(start_x + spacing * i, y), -normalized * 6.0f, animated);
-        if (i != dragging_index_)
+        if (i != dragging_index_ && i != hovered_index_)
         {
             card->setLocalZOrder(i);
         }
@@ -141,6 +165,7 @@ void HandLayout::UpdateHover(const Vec2& point)
     if (hovered_index_ >= 0 && hovered_index_ < static_cast<int>(cards_.size()))
     {
         cards_[hovered_index_]->SetHovered(false);
+        cards_[hovered_index_]->setLocalZOrder(hovered_index_);
     }
     hovered_index_ = index;
     if (hovered_index_ >= 0)
@@ -154,6 +179,7 @@ void HandLayout::ClearHover()
     if (hovered_index_ >= 0 && hovered_index_ < static_cast<int>(cards_.size()))
     {
         cards_[hovered_index_]->SetHovered(false);
+        cards_[hovered_index_]->setLocalZOrder(hovered_index_);
     }
     hovered_index_ = -1;
 }
@@ -163,7 +189,7 @@ void HandLayout::SetInteractionEnabled(bool enabled)
     interaction_enabled_ = enabled;
     if (!enabled)
     {
-        ResetDragState();
+        CancelGesture();
         ClearHover();
     }
 }
@@ -171,35 +197,44 @@ void HandLayout::SetInteractionEnabled(bool enabled)
 void HandLayout::SetPlayerTurn(bool player_turn)
 {
     player_turn_ = player_turn;
-    if (!player_turn) ResetDragState();
+    if (!player_turn) CancelGesture();
     for (auto* card : cards_)
     {
         card->SetDimmed(!player_turn);
     }
 }
 
-void HandLayout::RemoveCardAnimated(int index, const Vec2& discard_position)
+void HandLayout::RemoveCardAnimated(int instance_id, const Vec2& discard_position)
 {
-    if (index < 0 || index >= static_cast<int>(cards_.size()))
-    {
-        return;
-    }
-    CardView* card = cards_[index];
-    ResetDragState();
-    cards_.erase(cards_.begin() + index);
+    const auto found = std::find_if(cards_.begin(), cards_.end(), [instance_id](const CardView* card) {
+        return card->data().instance_id == instance_id;
+    });
+    if (found == cards_.end()) return;
+    const int index = static_cast<int>(found - cards_.begin());
+    if (index == pressed_index_) CancelGesture();
+    if (index == hovered_index_) ClearHover();
+    if (pressed_index_ > index) --pressed_index_;
+    if (dragging_index_ > index) --dragging_index_;
+    if (hovered_index_ > index) --hovered_index_;
+    CardView* card = *found;
+    cards_.erase(found);
     card->PlayToDiscard(discard_position, nullptr);
     Layout(true);
 }
 
-void HandLayout::RejectCard(int index)
+void HandLayout::RejectCard(int instance_id)
 {
-    if (index >= 0 && index < static_cast<int>(cards_.size()))
+    for (int i = 0; i < static_cast<int>(cards_.size()); ++i)
     {
-        cards_[index]->ShakeReject();
+        if (i != pressed_index_ && cards_[i]->data().instance_id == instance_id)
+        {
+            cards_[i]->ShakeReject();
+            break;
+        }
     }
 }
 
-void HandLayout::ResetDragState()
+void HandLayout::CancelGesture()
 {
     if (dragging_index_ >= 0 && dragging_index_ < static_cast<int>(cards_.size()))
     {
@@ -210,6 +245,7 @@ void HandLayout::ResetDragState()
         // 拖拽时卡牌被抬到最上层，结束后恢复手牌中的原始层级。
         card->setLocalZOrder(dragging_index_);
     }
+    active_touch_id_.reset();
     pressed_index_ = -1;
     dragging_index_ = -1;
     dragging_ = false;
@@ -217,9 +253,40 @@ void HandLayout::ResetDragState()
     ClearAim();
 }
 
-void HandLayout::UpdateAttackPreview(CardView* card, int enemy_id)
+void HandLayout::UpdateDrag(const Vec2& point, bool refresh_preview)
 {
-    if (preview_enemy_id_ == enemy_id)
+    drag_position_ = point;
+    CardView* card = cards_[dragging_index_];
+    if (card->data().target == TargetType::kSingleEnemy)
+    {
+        // Single-target cards stay in the hand; only the aim follows the pointer.
+        if (IsPointOverCard(card, point))
+        {
+            card->SetTargeting(false);
+            UpdateAttackPreview(card, -1, refresh_preview);
+            ClearAim();
+            return;
+        }
+        card->SetTargeting(true);
+        const int target = target_hit_test_ ? target_hit_test_(point) : -1;
+        UpdateAttackPreview(card, target, refresh_preview);
+        const Vec2 from = card->getPosition() + Vec2(0.0f, kCardHeight * 0.5f * card->getScale());
+        DrawAim(from, point, target >= 0);
+    }
+    else
+    {
+        card->SetDragging(true);
+        card->setPosition(point);
+        ClearAim();
+        aim_layer_->drawSegment(
+            Vec2(0, kPlayZoneY), Vec2(kDesignWidth, kPlayZoneY), 2.0f,
+            theme::ToColor4F(theme::kGold, point.y > kPlayZoneY ? 0.6f : 0.2f));
+    }
+}
+
+void HandLayout::UpdateAttackPreview(CardView* card, int enemy_id, bool force)
+{
+    if (!force && preview_enemy_id_ == enemy_id)
         return;
     preview_enemy_id_ = enemy_id;
     card->SetAttackPreview(enemy_id >= 0 && attack_preview_ && card->data().type == CardType::kAttack
@@ -280,7 +347,7 @@ void HandLayout::onEnter()
     touch_listener_ = EventListenerTouchOneByOne::create();
     touch_listener_->setSwallowTouches(true);
     touch_listener_->onTouchBegan = [this](Touch* touch, Event*) {
-        if (!interaction_enabled_ || !player_turn_)
+        if (!interaction_enabled_ || !player_turn_ || active_touch_id_)
         {
             return false;
         }
@@ -290,84 +357,30 @@ void HandLayout::onEnter()
         {
             return false;
         }
+        active_touch_id_ = touch->getID();
         pressed_index_ = index;
         press_position_ = point;
-        dragging_ = false;
-        dragging_index_ = -1;
         return true;
     };
     touch_listener_->onTouchMoved = [this](Touch* touch, Event*) {
-        if (pressed_index_ < 0 || pressed_index_ >= static_cast<int>(cards_.size()))
-        {
-            return;
-        }
+        if (active_touch_id_ != touch->getID()) return;
         const Vec2 point = touch->getLocation();
         if (!dragging_)
         {
-            if (press_position_.distance(point) < kDragThreshold)
-            {
-                return;
-            }
+            if (press_position_.distance(point) < kDragThreshold) return;
             dragging_ = true;
             dragging_index_ = pressed_index_;
             ClearHover();
-            CardView* dragged = cards_[dragging_index_];
-            if (dragged->data().target == TargetType::kSingleEnemy)
-            {
-                // 指向性卡牌不跟着光标走：本体留在手牌原位高亮，只有箭头跟随光标。
-                if (!IsPointOverCard(dragged, point))
-                {
-                    dragged->SetTargeting(true);
-                }
-            }
-            else
-            {
-                dragged->SetDragging(true);
-            }
         }
-        CardView* card = cards_[dragging_index_];
-        if (card->data().target == TargetType::kSingleEnemy)
-        {
-            if (IsPointOverCard(card, point))
-            {
-                // 光标拖回卡牌本体：立即取消瞄准，松手也不会打出。
-                if (card->IsTargeting())
-                {
-                    card->SetTargeting(false);
-                }
-                UpdateAttackPreview(card, -1);
-                ClearAim();
-                return;
-            }
-            if (!card->IsTargeting())
-            {
-                card->SetTargeting(true);
-            }
-            const int target = target_hit_test_ ? target_hit_test_(point) : -1;
-            UpdateAttackPreview(card, target);
-            const Vec2 from =
-                card->getPosition() + Vec2(0.0f, kCardHeight * 0.5f * card->getScale());
-            DrawAim(from, point, target >= 0);
-        }
-        else
-        {
-            card->setPosition(point);
-            ClearAim();
-            aim_layer_->drawSegment(
-                Vec2(0, kPlayZoneY), Vec2(kDesignWidth, kPlayZoneY), 2.0f,
-                theme::ToColor4F(theme::kGold, point.y > kPlayZoneY ? 0.6f : 0.2f));
-        }
+        UpdateDrag(point);
     };
     touch_listener_->onTouchEnded = [this](Touch* touch, Event*) {
-        if (pressed_index_ < 0 || pressed_index_ >= static_cast<int>(cards_.size()))
-        {
-            ResetDragState();
-            return;
-        }
-        const int index = pressed_index_;
-        CardView* card = cards_[index];
+        if (active_touch_id_ != touch->getID()) return;
+        CardView* card = cards_[pressed_index_];
+        const auto released = card->data();
+        const bool dragged = dragging_;
         const Vec2 point = touch->getLocation();
-        const TargetType target_type = card->data().target;
+        const TargetType target_type = released.target;
         int target_id = -1;
         bool should_play = false;
         bool cancelled = false;
@@ -396,21 +409,18 @@ void HandLayout::onEnter()
             should_play = target_type != TargetType::kSingleEnemy;
         }
 
-        ResetDragState();
-        if (should_play)
+        CancelGesture();
+        if (should_play && play_handler_)
         {
-            if (play_handler_)
-            {
-                play_handler_(index, target_id);
-            }
+            play_handler_(released, target_id, dragged);
         }
         else if (!cancelled && target_type == TargetType::kSingleEnemy && play_handler_)
         {
-            play_handler_(index, -2);
+            play_handler_(released, -2, dragged);
         }
     };
-    touch_listener_->onTouchCancelled = [this](Touch*, Event*) {
-        ResetDragState();
+    touch_listener_->onTouchCancelled = [this](Touch* touch, Event*) {
+        if (active_touch_id_ == touch->getID()) CancelGesture();
     };
     dispatcher->addEventListenerWithSceneGraphPriority(touch_listener_, this);
 
@@ -428,7 +438,7 @@ void HandLayout::onEnter()
 
 void HandLayout::onExit()
 {
-    ResetDragState();
+    CancelGesture();
     auto* dispatcher = Director::getInstance()->getEventDispatcher();
     if (touch_listener_ != nullptr)
     {

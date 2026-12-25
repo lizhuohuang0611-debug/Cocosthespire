@@ -4,11 +4,14 @@
 #include <utility>
 
 #include "Content/CardCatalog.h"
+#include "Integration/EnemyDisplayInfo.h"
+#include "Network/OnlineBattleClient.h"
 
 namespace cocosthespire {
 
 OnlineBattleView::OnlineBattleView(battle::IBattleClient& client)
-    : client_(client)
+    : client_(client),
+      online_client_(dynamic_cast<const cts::network::OnlineBattleClient*>(&client))
 {
 }
 
@@ -68,6 +71,19 @@ std::string OnlineBattleView::EnemyName(battle::EntityId entity) const
         {
             if (snapshot->enemies[i].combatant.id == entity)
             {
+                // Snapshots keep all encounter slots, including dormant summons and defeated enemies.
+                if (online_client_ != nullptr)
+                {
+                    const auto definition = online_client_->EnemyDefinitionAt(snapshot->stamp.battle, i);
+                    if (definition)
+                    {
+                        const auto info = ResolveEnemyDisplayInfo(*definition);
+                        if (!info.name.empty())
+                        {
+                            return std::string(info.name);
+                        }
+                    }
+                }
                 return "敌人 " + std::to_string(i + 1);
             }
         }

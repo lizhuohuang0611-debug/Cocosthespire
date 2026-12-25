@@ -56,17 +56,20 @@ protocol::RoomId GenerateRoomId()
     return static_cast<protocol::RoomId>(value + 100000000ull);
 }
 
-} // namespace
+constexpr int kAncientPickUnset = -2;
+constexpr int kAncientPickSkip = -1;
 
-struct HostSetupSeat
+template <typename Cards>
+std::vector<OnlineCardRef> SetupCards(const Cards& cards)
 {
-    std::uint32_t character = 0;
-    bool characterConfirmed = false;
-    std::optional<cts::content::AncientOffer> offer;
-    int ancientSelection = -1;
-    bool ancientConfirmed = false;
-    std::optional<cts::content::AncientResult> ancientResult;
-};
+    std::vector<OnlineCardRef> view;
+    view.reserve(cards.size());
+    for (const auto& card : cards)
+    {
+        view.push_back({static_cast<std::uint32_t>(card.definition), card.upgraded});
+    }
+    return view;
+}
 
 struct SetupRandom final : cts::battle::DecisionRandom
 {
@@ -82,10 +85,58 @@ struct SetupRandom final : cts::battle::DecisionRandom
     }
 };
 
+struct HostSetupSeat
+{
+    std::uint32_t character = 0;
+    bool characterConfirmed = false;
+    std::optional<cts::content::AncientOffer> offer;
+    int ancientSelection = -1;
+    std::vector<std::size_t> selectedStarters;
+    std::vector<int> cardPicks;
+    std::optional<cts::content::AncientResult> ancientResult;
+    SetupRandom random;
+
+    const cts::content::AncientInfo* SelectedCandidate() const
+    {
+        if (!offer || ancientSelection < 0 ||
+            static_cast<std::size_t>(ancientSelection) >= offer->preview().candidates.size())
+        {
+            return nullptr;
+        }
+        return &offer->preview().candidates[static_cast<std::size_t>(ancientSelection)];
+    }
+
+    std::optional<cts::content::AncientChoice> PendingChoice(int hp, int maxHp) const
+    {
+        const auto* candidate = SelectedCandidate();
+        if (ancientResult || candidate == nullptr)
+        {
+            return std::nullopt;
+        }
+        cts::content::AncientChoice choice{candidate->id, selectedStarters, {}};
+        for (const auto pick : cardPicks)
+        {
+            if (pick == kAncientPickUnset)
+            {
+                return std::nullopt;
+            }
+            choice.picks.push_back(pick == kAncientPickSkip ? std::nullopt :
+                std::optional<std::size_t>{static_cast<std::size_t>(pick)});
+        }
+        if (!offer->CanConfirm(choice, hp, maxHp))
+        {
+            return std::nullopt;
+        }
+        return choice;
+    }
+};
+
+} // namespace
+
 struct HostSetupState
 {
     HostSetupSeat seats[2];
-    SetupRandom random;
+    std::uint64_t lastGuestRequest = 0;
 };
 
 OnlineLobby::OnlineLobby() = default;
@@ -245,6 +296,10 @@ void OnlineLobby::ProcessHostAdventure()
     {
         lastGuestJoined_ = joined;
         joinedChanged = true;
+        if (setup_)
+        {
+            setup_->lastGuestRequest = 0;
+        }
     }
     std::vector<std::vector<std::uint8_t>> actions;
     actions.swap(pendingGuestActions_);
@@ -257,7 +312,12 @@ void OnlineLobby::ProcessHostAdventure()
         }
         if (setupPhase_)
         {
-            ApplySetupAction(1, action);
+            // Starter clicks toggle a slot. Do not apply the same guest request twice.
+            if (joined && action.requestId > setup_->lastGuestRequest)
+            {
+                setup_->lastGuestRequest = action.requestId;
+                ApplySetupAction(1, action);
+            }
         }
         else if (flow_)
         {
@@ -298,125 +358,158 @@ void OnlineLobby::TouchSetup()
     ++setupRevision_;
 }
 
-void OnlineLobby::ApplySetupAction(int seat, const OnlineAdventureAction& action)
+bool OnlineLobby::ApplySetupAction(int seat, const OnlineAdventureAction& action)
 {
     if (!setup_ || seat < 0 || seat > 1 || (seat == 1 && !host_->GuestJoined()))
     {
-        return;
+        return false;
     }
     HostSetupSeat& target = setup_->seats[seat];
     const auto type = action.type;
     if (type == OnlineAdventureActionType::ChooseCharacter)
     {
-        if (target.characterConfirmed)
+        if (target.characterConfirmed || action.arg <= 0 || action.arg2 != -1)
         {
-            return;
+            return false;
         }
-        for (const auto& hero : cts::content::Characters())
+        const auto* hero = cts::content::FindCharacterInfo(
+            static_cast<cts::battle::CharacterDefinitionId>(action.arg));
+        if (hero == nullptr || !hero->definition || !hero->startingGold)
         {
-            if (static_cast<int>(hero.id) == action.arg)
-            {
-                target.character = static_cast<std::uint32_t>(hero.id);
-                target.ancientSelection = -1;
-                TouchSetup();
-                return;
-            }
+            return false;
         }
-        return;
+        const auto character = static_cast<std::uint32_t>(hero->id);
+        if (target.character != character)
+        {
+            target.character = character;
+            TouchSetup();
+        }
+        return true;
+    }
+    const auto* hero = cts::content::FindCharacterInfo(
+        static_cast<cts::battle::CharacterDefinitionId>(target.character));
+    if (hero == nullptr || !hero->definition)
+    {
+        return false;
     }
     if (type == OnlineAdventureActionType::ConfirmCharacter)
     {
-        if (target.characterConfirmed || target.character == 0)
+        if (target.characterConfirmed || action.arg != -1 || action.arg2 != -1)
         {
-            return;
+            return false;
         }
-        const auto* hero = cts::content::FindCharacterInfo(
-            static_cast<cts::battle::CharacterDefinitionId>(target.character));
-        if (hero == nullptr || !hero->definition)
+        auto random = target.random;
+        auto offer = cts::content::AncientOffer::DrawPlayable(hero->pool, true, random);
+        if (!offer)
         {
-            return;
+            lastError_ = "无法生成此角色的先古遗物";
+            return false;
         }
+        target.random = std::move(random);
+        target.offer = std::move(offer);
         target.characterConfirmed = true;
-        target.offer.reset();
-        target.ancientSelection = -1;
-        target.ancientConfirmed = false;
-        target.ancientResult.reset();
-        for (int attempt = 0; attempt < 16; ++attempt)
-        {
-            auto offer = cts::content::AncientOffer::DrawPlayable(hero->pool, true, setup_->random);
-            if (offer.has_value())
-            {
-                target.offer = std::move(offer);
-                break;
-            }
-        }
+        lastError_.clear();
         TouchSetup();
-        return;
+        return true;
     }
-    const bool charactersReady = setup_->seats[0].characterConfirmed &&
-                                 setup_->seats[1].characterConfirmed;
-    if (!charactersReady || !target.characterConfirmed)
+
+    if (!setup_->seats[0].characterConfirmed || !setup_->seats[1].characterConfirmed ||
+        !target.offer || target.ancientResult)
     {
-        return;
+        return false;
     }
+    const auto& preview = target.offer->preview();
     if (type == OnlineAdventureActionType::ChooseAncient)
     {
-        if (!target.offer.has_value() || target.ancientConfirmed || action.arg < -1 || action.arg > 2)
+        if (action.arg2 != -1 || action.arg < -1 ||
+            action.arg >= static_cast<int>(preview.candidates.size()))
         {
-            return;
+            return false;
         }
-        target.ancientSelection = action.arg;
-        TouchSetup();
-        return;
-    }
-    if (type == OnlineAdventureActionType::ConfirmAncient)
-    {
-        if (!target.offer.has_value() || target.ancientConfirmed || target.ancientSelection < 0 ||
-            target.ancientSelection >= 3)
+        if (target.ancientSelection != action.arg)
         {
-            return;
-        }
-        const auto* hero = cts::content::FindCharacterInfo(
-            static_cast<cts::battle::CharacterDefinitionId>(target.character));
-        if (hero == nullptr || !hero->definition)
-        {
-            return;
-        }
-        const auto& preview = target.offer->preview();
-        const auto& candidate = preview.candidates[static_cast<std::size_t>(target.ancientSelection)];
-        cts::content::AncientChoice choice;
-        choice.id = candidate.id;
-        for (std::size_t i = 0; i < candidate.starterCount; ++i)
-        {
-            choice.starters.push_back(i);
-        }
-        if (target.ancientSelection == 0)
-        {
-            choice.picks.assign(preview.groups.size(), std::size_t{0});
-        }
-        std::optional<cts::content::AncientResult> result = target.offer->Confirm(
-            choice, hero->definition->baseMaxHp, hero->definition->baseMaxHp, setup_->random);
-        if (!result.has_value())
-        {
-            target.offer.reset();
-            for (int attempt = 0; attempt < 16; ++attempt)
-            {
-                auto offer = cts::content::AncientOffer::DrawPlayable(hero->pool, true, setup_->random);
-                if (offer.has_value())
-                {
-                    target.offer = std::move(offer);
-                    break;
-                }
-            }
-            target.ancientSelection = -1;
+            target.ancientSelection = action.arg;
+            target.selectedStarters.clear();
+            target.cardPicks.assign(action.arg == 0 ? preview.groups.size() : 0, kAncientPickUnset);
             TouchSetup();
-            return;
         }
-        target.ancientResult = std::move(*result);
-        target.ancientConfirmed = true;
-        TouchSetup();
-        return;
+        return true;
     }
+    const auto* candidate = target.SelectedCandidate();
+    if (candidate == nullptr)
+    {
+        return false;
+    }
+    if (type == OnlineAdventureActionType::SelectAncientStarter)
+    {
+        const auto slot = static_cast<std::size_t>(action.arg);
+        if (action.arg2 != target.ancientSelection || action.arg < 0 ||
+            slot >= target.offer->starters().size() || candidate->starterCount == 0)
+        {
+            return false;
+        }
+        auto& selected = target.selectedStarters;
+        const auto existing = std::find(selected.begin(), selected.end(), slot);
+        if (existing != selected.end())
+        {
+            if (candidate->id == cts::content::ancient::B05 && existing == selected.begin())
+            {
+                // The second pick is a transform, never silently turn it into the delete pick.
+                selected.clear();
+            }
+            else
+            {
+                selected.erase(existing);
+            }
+        }
+        else if (selected.size() < candidate->starterCount)
+        {
+            selected.push_back(slot);
+        }
+        else
+        {
+            return false;
+        }
+        TouchSetup();
+        return true;
+    }
+    if (type == OnlineAdventureActionType::SelectAncientCard)
+    {
+        const auto group = static_cast<std::size_t>(action.arg);
+        if (target.ancientSelection != 0 || action.arg < 0 || group >= target.cardPicks.size() ||
+            action.arg2 < kAncientPickUnset ||
+            action.arg2 >= static_cast<int>(preview.groups[group].size()) ||
+            (action.arg2 == kAncientPickSkip && !preview.CanSkipGroups()))
+        {
+            return false;
+        }
+        if (target.cardPicks[group] != action.arg2)
+        {
+            target.cardPicks[group] = action.arg2;
+            TouchSetup();
+        }
+        return true;
+    }
+    if (type == OnlineAdventureActionType::ConfirmAncient && action.arg == -1 && action.arg2 == -1)
+    {
+        const int hp = hero->definition->baseMaxHp;
+        const auto choice = target.PendingChoice(hp, hp);
+        if (!choice)
+        {
+            return false;
+        }
+        auto random = target.random;
+        auto result = target.offer->Confirm(*choice, hp, hp, random);
+        if (!result)
+        {
+            return false;
+        }
+        target.random = std::move(random);
+        target.ancientResult = std::move(result);
+        TouchSetup();
+        return true;
+    }
+    return false;
 }
 
 bool OnlineLobby::TryFinishSetup()
@@ -427,8 +520,7 @@ bool OnlineLobby::TryFinishSetup()
     }
     for (int i = 0; i < 2; ++i)
     {
-        if (!setup_->seats[i].characterConfirmed || !setup_->seats[i].ancientConfirmed ||
-            !setup_->seats[i].ancientResult.has_value())
+        if (!setup_->seats[i].characterConfirmed || !setup_->seats[i].ancientResult)
         {
             return false;
         }
@@ -447,7 +539,7 @@ bool OnlineLobby::TryFinishSetup()
             cts::content::AdventureSeat seat;
             seat.player = static_cast<cts::battle::PlayerId>(i + 1);
             seat.character = static_cast<cts::battle::CharacterDefinitionId>(setup_->seats[i].character);
-            seat.ancient = std::move(setup_->seats[i].ancientResult);
+            seat.ancient = setup_->seats[i].ancientResult;
             seats.push_back(std::move(seat));
         }
         auto run = std::make_unique<cts::content::AdventureRun>(
@@ -496,8 +588,8 @@ OnlineAdventureView OnlineLobby::BuildSetupView()
         pv.character = seat.character;
         pv.characterConfirmed = seat.characterConfirmed;
         pv.ancientSelection = seat.ancientSelection;
-        pv.ancientConfirmed = seat.ancientConfirmed;
-        pv.done = seat.ancientConfirmed;
+        pv.ancientConfirmed = seat.ancientResult.has_value();
+        pv.done = pv.ancientConfirmed;
         const auto* hero = cts::content::FindCharacterInfo(
             static_cast<cts::battle::CharacterDefinitionId>(seat.character));
         if (hero != nullptr && hero->definition)
@@ -520,11 +612,44 @@ OnlineAdventureView OnlineLobby::BuildSetupView()
                 choice.starterCount = static_cast<int>(candidate.starterCount);
                 pv.ancientChoices.push_back(std::move(choice));
             }
-            if (seat.ancientSelection >= 0 && seat.ancientSelection < 3)
+            pv.ancientGifts = SetupCards(preview.gifts);
+            if (preview.shownRelic)
             {
-                pv.ancientId = static_cast<std::uint64_t>(
-                    preview.candidates[static_cast<std::size_t>(seat.ancientSelection)].id);
+                pv.ancientShownRelic = static_cast<std::uint64_t>(*preview.shownRelic);
             }
+            if (const auto* candidate = seat.SelectedCandidate())
+            {
+                pv.ancientId = static_cast<std::uint64_t>(candidate->id);
+                if (!seat.ancientResult && candidate->starterCount > 0)
+                {
+                    pv.ancientSelectedStarters = seat.selectedStarters;
+                    for (std::size_t slot = 0; slot < seat.offer->starters().size(); ++slot)
+                    {
+                        pv.ancientStarterTargets.push_back(slot);
+                    }
+                }
+                if (seat.ancientSelection == 0)
+                {
+                    for (const auto& group : preview.groups)
+                    {
+                        pv.ancientCardGroups.push_back(SetupCards(group));
+                    }
+                    pv.ancientCardPicks = seat.cardPicks;
+                    pv.ancientCanSkipCardGroups = preview.CanSkipGroups();
+                }
+            }
+            if (seat.ancientResult)
+            {
+                pv.hp = seat.ancientResult->hp;
+                pv.maxHp = seat.ancientResult->maxHp;
+                pv.deckCards = SetupCards(seat.ancientResult->deck);
+            }
+            else
+            {
+                pv.deckCards = SetupCards(seat.offer->starters());
+                pv.ancientReady = seat.PendingChoice(pv.hp, pv.maxHp).has_value();
+            }
+            pv.deckSize = static_cast<int>(pv.deckCards.size());
         }
         view.players.push_back(std::move(pv));
     }
@@ -533,7 +658,9 @@ OnlineAdventureView OnlineLobby::BuildSetupView()
 
 bool OnlineLobby::StartPendingHostBattle()
 {
-    if (!host_ || !hostAdventure_ || !flow_ || setupPhase_)
+    // A queued vote may have been applied just as the guest disconnected.
+    // Keep the chosen fight pending until it can actually start with both seats.
+    if (!host_ || !host_->GuestJoined() || !hostAdventure_ || !flow_ || setupPhase_)
     {
         return false;
     }
@@ -698,7 +825,8 @@ bool OnlineLobby::StartAdventure()
     adventureStarted_ = true;
     setupPhase_ = true;
     setup_ = std::make_unique<HostSetupState>();
-    setup_->random.engine.seed(runSeed_ ^ 0xC0FFEE123456789ULL);
+    setup_->seats[0].random.engine.seed(runSeed_ ^ 0xC0FFEE123456789ULL);
+    setup_->seats[1].random.engine.seed(runSeed_ ^ 0x9E3779B97F4A7C15ULL);
     setupRevision_ = 0;
     TouchSetup();
     hasBroadcastRevision_ = false;
@@ -740,8 +868,7 @@ bool OnlineLobby::SubmitAdventureAction(OnlineAdventureAction action)
         bool applied = false;
         if (setupPhase_)
         {
-            ApplySetupAction(0, action);
-            applied = true;
+            applied = ApplySetupAction(0, action);
         }
         else if (flow_)
         {

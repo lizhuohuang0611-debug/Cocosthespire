@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -20,6 +21,106 @@ struct StatusText {
   const char* explanation;
   bool usesPoints;
 };
+
+using Ability = PlayerAbility;
+constexpr StatusText PlayerText(Ability id, const char* name, const char* explanation) {
+  return {PlayerAbilityId(id), name, explanation, false};
+}
+
+constexpr StatusText kPlayerAbilities[] = {
+    PlayerText(Ability::KeepBlock, "壁垒", "每回合开始时，不清除剩余格挡。"),
+    PlayerText(Ability::KeepBlockNext, "保留格挡", "接下来#次轮初不清除剩余格挡。"),
+    PlayerText(Ability::KeepHand, "计划妥当", "回合结束时保留手牌；虚无仍消耗，主动弃置仍生效。"),
+    PlayerText(Ability::KeepHandThisTurn, "留手", "本回合结束时保留手牌；虚无仍消耗。"),
+    PlayerText(Ability::NoDraw, "停止抽牌", "本回合不能再抽牌。"),
+    PlayerText(Ability::FocusGuard, "不动心", "本回合不会因敌人的攻击失去专注。"),
+    PlayerText(Ability::NoCardBlock, "应急按钮", "持续期间不能通过卡牌为自己获得格挡。"),
+    PlayerText(Ability::DoubleBlock, "格挡翻倍", "本回合接下来获得的格挡翻倍，已获得的格挡不变。"),
+    PlayerText(Ability::AttackBoost, "攻击翻倍", "本回合造成的攻击伤害翻倍。"),
+    PlayerText(Ability::AttackBoostNext, "蓄势待发", "下回合开始时获得攻击翻倍，持续到该回合结束。"),
+    PlayerText(Ability::Colossus, "巨像", "本回合有易伤的敌人对你的攻击伤害降低50%。"),
+    PlayerText(Ability::FreeAttack, "免费攻击", "接下来#张非X费攻击牌免费；未用次数跨回合保留。"),
+    PlayerText(Ability::FreeSkill, "免费技能", "接下来#张非X费技能牌免费；未用次数跨回合保留。"),
+    PlayerText(Ability::ReplayAttack, "攻击重放", "本回合接下来#张攻击牌各额外结算1次。"),
+    PlayerText(Ability::ReplaySkill, "技能重放", "本回合接下来#张技能牌各额外结算1次。"),
+    PlayerText(Ability::ReplayFirstAttack, "首攻重放", "本回合下一张攻击牌额外结算1次。"),
+    PlayerText(Ability::SlySkills, "谋划专家", "每当你打出一张技能牌，该牌在本场战斗中获得奇巧：主动弃置时免费打出。"),
+    PlayerText(Ability::Nostalgia, "怀旧", "每回合首张攻击牌或技能牌若未被消耗，结算后放到抽牌堆顶。"),
+    PlayerText(Ability::NostalgiaSpent, "怀旧（已用）", "本回合已用掉首张牌返回的资格，下回合恢复。"),
+    PlayerText(Ability::AutoStrikes, "地狱狂徒", "每当你抽到打击类牌，自动对随机敌人打出该牌。"),
+    PlayerText(Ability::Corruption, "腐化", "你的非X费技能牌免费，打出的技能牌在结算后消耗。"),
+    PlayerText(Ability::Cruelty, "残酷", "攻击易伤敌人时，额外增加#%伤害，与易伤的50%加成相加。"),
+    PlayerText(Ability::FirstBlock, "坚定不移", "每回合首次通过卡牌为自己获得的格挡翻倍。"),
+    PlayerText(Ability::FirstBlockSpent, "坚定不移（已用）", "本回合的首次卡牌格挡翻倍已用，下回合恢复。"),
+    PlayerText(Ability::Bodyguard, "肉盾", "你受到的敌方攻击伤害增加50%；你的队友受到的敌方攻击伤害降低50%。"),
+    PlayerText(Ability::ShivBonus, "精准", "每张小刀额外造成#点基础伤害。"),
+    PlayerText(Ability::FirstShiv, "幻影之刃", "小刀获得保留；每回合首张小刀额外造成#点基础伤害。"),
+    PlayerText(Ability::FirstShivSpent, "幻影之刃（已用）", "小刀仍获保留。本回合的首刀已打出，下回合的首刀额外造成#点基础伤害。"),
+    PlayerText(Ability::PoisonTicks, "毒素加速", "敌人中毒触发时额外结算#次，每次按当前层数扣除生命并减少1层。"),
+    PlayerText(Ability::Tracking, "追踪", "攻击虚弱敌人时，额外增加#%伤害。"),
+    PlayerText(Ability::Flank, "夹击", "本回合，其他玩家对所标记的#名存活敌人造成的攻击伤害翻倍。"),
+    PlayerText(Ability::RoninFeint, "真假难辨", "每回合常规抽牌后，依次选至多#张符合条件的手牌，将其变成佯攻。"),
+    PlayerText(Ability::RoninFeintPlus, "真假难辨+", "每回合常规抽牌后，依次选至多#张符合条件的手牌，将其变成佯攻+。"),
+    PlayerText(Ability::RoninFlow, "心流", "若敌人的攻击造成失血，只失去#点专注，不再清空。多次获得时取较低的失去值。"),
+    PlayerText(Ability::RoninDelay, "无我形态", "敌方攻击延后至被攻击者下回合的回合末结算；到期时仍逐段处理。"),
+    PlayerText(Ability::DeferredHits, "延迟受击", "有#段敌方攻击在倒计时到期的回合末结算，届时按顺序处理。"),
+    PlayerText(Ability::OpeningBlock, "轮初格挡", "回合开始时，获得#点格挡。"),
+    PlayerText(Ability::StoredBlock, "延伸", "下回合开始时，获得已记录的#点格挡。"),
+    PlayerText(Ability::OpeningEnergy, "轮初能量", "触发时，在回合开始额外获得#点能量。"),
+    PlayerText(Ability::OpeningDraw, "轮初抽牌", "触发时，在回合开始额外抽#张牌。"),
+    PlayerText(Ability::DrawPenalty, "随机应变", "下回合开始时，常规抽牌数修正#张，最低为0。"),
+    PlayerText(Ability::OpeningStrength, "恶魔形态", "每回合开始时，获得#点力量。"),
+    PlayerText(Ability::OpeningDexterity, "幽魂代价", "每回合开始时，敏捷变化#点，即使幽魂已经消失也继续生效。"),
+    PlayerText(Ability::OpeningHpLoss, "轮初失血", "每回合开始时，失去#点生命。"),
+    PlayerText(Ability::OpeningVulnerable, "一醉方休", "每回合开始时，获得#层易伤。"),
+    PlayerText(Ability::OpeningPoison, "轮初施毒", "每回合开始时，给予所有敌人#层中毒。"),
+    PlayerText(Ability::OpeningShiv, "轮初小刀", "每回合开始时，将#张小刀加入手牌，手牌满时放入弃牌堆。"),
+    PlayerText(Ability::Nightmare, "梦魇", "下回合开始时，将#张已选定牌的复制品加入手牌，手牌满时放入弃牌堆。"),
+    PlayerText(Ability::GrowingDamage, "滚石", "每回合开始时对所有敌人造成伤害。下次造成#点伤害，以后每次增加5点。"),
+    PlayerText(Ability::FocusDraw, "聚神", "每回合开始时，若有至少#点专注，额外抽1张牌。"),
+    PlayerText(Ability::DiscardReturn, "似曾相识", "每回合开始时，随机将弃牌堆中的1张牌加入手牌。"),
+    PlayerText(Ability::ReturnAttack, "攻击回收", "每回合开始时，从弃牌堆将1张攻击牌加入手牌。"),
+    PlayerText(Ability::ReturnCard, "待回收", "下回合开始时，该牌若在弃牌堆或抽牌堆则返回手牌，手牌满时进入弃牌堆。"),
+    PlayerText(Ability::Magnetism, "磁力", "每回合开始时，将1张随机无色牌加入手牌；手牌满时放入弃牌堆。"),
+    PlayerText(Ability::AfterDrawExtra, "补牌后抽牌", "每回合常规抽牌后，再抽#张牌。"),
+    PlayerText(Ability::AfterDrawDiscard, "补牌后弃牌", "每回合常规抽牌后，选#张手牌弃置。"),
+    PlayerText(Ability::AfterDrawAutoPlay, "乱战", "每回合常规抽牌后，自动打出抽牌堆顶#张牌，随机指定合法目标。"),
+    PlayerText(Ability::Entropy, "熵", "每回合常规抽牌后，选1张可变形的手牌，将其变成另一张随机卡牌。"),
+    PlayerText(Ability::EndClearFocus, "居合代价", "本回合结束时，失去所有专注。"),
+    PlayerText(Ability::EndBomb, "炸弹", "倒计时到期的回合结束时，对所有敌人造成#点伤害。"),
+    PlayerText(Ability::EndRandomAttack, "轮末追击", "每回合结束时，从手牌随机打出1张攻击牌，随机指定合法目标。"),
+    PlayerText(Ability::AttackBlock, "攻守兼备", "每打出1张攻击牌，额外获得#点格挡。"),
+    PlayerText(Ability::PlayedBlock, "余像", "每打出1张牌，获得#点格挡。"),
+    PlayerText(Ability::DefendBlock, "勒紧", "每打出1张防御类牌，额外获得#点格挡。"),
+    PlayerText(Ability::ThirdAttackCopy, "第三击", "每回合打出第3张攻击牌时，将其复制品加入手牌，手牌满时放入弃牌堆。"),
+    PlayerText(Ability::AttackFocus, "渐入佳境", "每打出1张攻击牌，获得#点专注。"),
+    PlayerText(Ability::PlayedDamage, "群蛇形态", "每打出1张牌，对随机敌人造成#点伤害。"),
+    PlayerText(Ability::EveryFifthDamage, "神气制胜", "同一回合每打出5张牌，对所有敌人造成#点伤害。回合换新时出牌计数清零。"),
+    PlayerText(Ability::Calamity, "劫难", "每打出1张攻击牌，将1张随机攻击牌加入手牌，手牌满时放入弃牌堆。"),
+    PlayerText(Ability::Thorns, "荆棘", "每次受到攻击，对攻击者造成#点反击伤害。"),
+    PlayerText(Ability::RendAttacker, "斗笠格挡", "每次敌方行动首次攻击你时，给予攻击者#层撕裂，完全格挡也触发。"),
+    PlayerText(Ability::DrawFocus, "头脑风暴", "每实际抽到1张牌，获得#点专注。"),
+    PlayerText(Ability::DrawPoison, "抽牌施毒", "每实际抽到1张牌，给予所有敌人#层中毒。"),
+    PlayerText(Ability::EveryTenthDrawEnergy, "自动化", "每实际抽到10张牌，获得#点能量；抽牌计数跨回合。"),
+    PlayerText(Ability::DrawDamage, "抽牌追击", "玩家行动阶段每实际抽到1张牌，对所有敌人造成#点伤害。"),
+    PlayerText(Ability::ExhaustBlock, "消耗护盾", "每消耗1张牌，获得#点格挡。"),
+    PlayerText(Ability::ExhaustDraw, "消耗抽牌", "每消耗1张牌，抽#张牌。"),
+    PlayerText(Ability::HpLossDamage, "失血反击", "你的回合内每次实际失去生命，对所有敌人造成#点伤害。"),
+    PlayerText(Ability::HpLossStrength, "失血蓄力", "你的回合内每次实际失去生命，获得#点力量。"),
+    PlayerText(Ability::FocusBlock, "化神为盾", "每当你获得专注，获得#点格挡。"),
+    PlayerText(Ability::HitPoison, "命中施毒", "每段攻击使敌人实际失去生命时，给予该敌人#层中毒。"),
+    PlayerText(Ability::ShuffleFetch, "计策", "每次洗牌后，从抽牌堆选1张牌加入手牌。"),
+    PlayerText(Ability::GainBlockDamage, "格挡追击", "每当你实际获得格挡，对随机敌人造成#点伤害。"),
+    PlayerText(Ability::DebuffDamage, "减益追击", "每次成功给予敌人减益，对该敌人造成#点伤害。"),
+    PlayerText(Ability::VulnerableDraw, "易伤抽牌", "每次成功给予敌人易伤，抽#张牌。"),
+    PlayerText(Ability::AllyAttackBlock, "协防", "每当队友完成一段攻击，获得#点格挡。"),
+    PlayerText(Ability::BoundHpLoss, "紧勒", "每次再打出1张牌，已标记的敌人失去#点生命。"),
+    PlayerText(Ability::WeakenOnAttack, "相持", "已标记的敌人每受到一段攻击，便失去#点临时力量。"),
+    PlayerText(Ability::PoisonAllyTarget, "毒刃支援", "已指定的队友每段攻击使敌人失去生命时，给予该敌人#层中毒。"),
+    PlayerText(Ability::ShuffleOnceDraw, "首次洗牌", "下次实际洗牌时，额外抽#张牌。"),
+    PlayerText(Ability::PaidCardOnceEnergy, "首次高费牌", "下次付费打出费用至少为2的非X费牌时，获得#点能量。"),
+};
+static_assert(sizeof(kPlayerAbilities) / sizeof(*kPlayerAbilities) == static_cast<std::uint32_t>(Ability::Count));
 
 constexpr StatusText kStatuses[] = {
     {kPoisonStatus, "中毒", "行动开始时失去等同于中毒层数的生命，无视格挡。随后减少1层。", false},
@@ -45,7 +146,7 @@ constexpr StatusText kStatuses[] = {
     {kCrownStatus, "冠冕", "每层使最终审判增加1段。每个玩家回合本体首次实际失去20点生命时破1冠。", false},
     {kRageStatus, "怒气", "以整招为单位累计，最多3层；失控冲撞会清空。", false},
     {kStaggeredStatus, "僵直", "下一招空过。米诺陶洛斯僵直时受到的攻击伤害增加50%，与易伤乘算；沉睡巨人惊醒时不增加承伤。", false},
-    {kSleepingStatus, "打盹", "进入打盹时清除减益，打盹期间免疫减益。实际失去生命会提前惊醒，只消耗格挡不会。", false},
+    {kSleepingStatus, "打盹", "打盹期间减益照常施加、衰减，但效果暂停，醒来后剩余层数恢复生效。实际失血会提前惊醒，只消耗格挡不会。", false},
     {kDormantStatus, "沉睡", "沉睡时不攻击；执行苏醒僵直时移除沉睡和金属化。", false},
     {kMetallicizeStatus, "金属化", "沉睡行动结束时获得等同层数的格挡，苏醒时移除。", false},
     {kShatterStatus, "破碎", "每层使所受攻击伤害增加50%，本场持续。", false},
@@ -92,7 +193,7 @@ constexpr StatusText kStatuses[] = {
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Hematite)}, "矿石", "配合饕餮的吞食，未吞食前可以被击倒。", false},
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Obsidian)}, "矿石", "配合饕餮的吞食，未吞食前可以被击倒。", false},
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Medusa)}, "蛇吻", "把有保留的诱惑塞入玩家抽牌堆。打出诱惑可以抽牌，但会获得石化。", false},
-    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Giant)}, "惊醒", "入睡清除减益，打盹期间免疫新的减益；实际失去生命会提前惊醒。", false},
+    {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Giant)}, "惊醒", "减益可正常施加；打盹期间只暂停效果，不清除状态。实际失血会提前惊醒。", false},
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Mirror)}, "观察与模仿", "观察回合记录最后实际打出的牌类型，以决定下一招。", false},
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Minotaur)}, "怒气机制", "怒气满后会失控冲撞，随后进入僵直。", false},
     {StatusTypeId{kBossAbilityStatusBase + static_cast<std::uint32_t>(BossMechanic::Angel)}, "冠冕机制", "冠冕影响最终审判；本体达到本轮失血门槛会破一冠。", false},
@@ -102,6 +203,12 @@ constexpr StatusText kStatuses[] = {
 };
 
 const StatusText* FindStatus(StatusTypeId id) {
+  if (IsPlayerAbilityStatus(id)) {
+    const auto base = BasePlayerAbilityId(id);
+    for (const auto& status : kPlayerAbilities) {
+      if (status.id == base) return &status;
+    }
+  }
   for (const auto& status : kStatuses) {
     if (status.id == id) return &status;
   }
@@ -446,7 +553,34 @@ std::string StatusName(battle::StatusTypeId id) {
 
 std::string DescribeStatus(battle::StatusTypeId id) {
   const auto* status = FindStatus(id);
-  return status ? status->explanation : "未知状态";
+  std::string text = status ? status->explanation : "未知状态";
+  if (const auto marker = text.find('#'); marker != std::string::npos) text.replace(marker, 1, "标示的");
+  return text;
+}
+
+std::string DescribeStatus(battle::StatusTypeId id, int amount,
+                           std::optional<std::uint32_t> remainingTurns) {
+  const auto* status = FindStatus(id);
+  std::string text = status ? status->explanation : "未知状态";
+  if (const auto marker = text.find('#'); marker != std::string::npos)
+    text.replace(marker, 1, to_string(amount));
+  if (IsPlayerAbilityStatus(id)) {
+    if (const auto progress = PlayerAbilityUntilTrigger(id)) {
+      const auto base = BasePlayerAbilityId(id);
+      text += "\n距下次触发还需" + to_string(progress) +
+              (base == PlayerAbilityId(Ability::EveryFifthDamage) ? "次出牌。" : "次实际抽牌。");
+    }
+  }
+  if (remainingTurns) text += "\n剩余回合：" + to_string(*remainingTurns) + "（含本回合）。";
+  return text;
+}
+
+std::string PlayerAbilityBadgeAmount(battle::StatusTypeId id, int amount) {
+  const auto* status = IsPlayerAbilityStatus(id) ? FindStatus(id) : nullptr;
+  if (!status || std::string_view(status->explanation).find('#') == std::string_view::npos) return {};
+  const auto base = BasePlayerAbilityId(id);
+  return " " + to_string(amount) +
+         (base == PlayerAbilityId(Ability::Cruelty) || base == PlayerAbilityId(Ability::Tracking) ? "%" : "");
 }
 
 std::string DescribeCardChoice(const battle::TargetRule& rule) {

@@ -5,9 +5,7 @@
 #include <utility>
 
 #include "Content/CardCatalog.h"
-#include "Content/Dragon.h"
-#include "Content/Monsters.h"
-#include "Content/StageBoss.h"
+#include "Integration/EnemyDisplayInfo.h"
 
 namespace cocosthespire {
 
@@ -15,32 +13,19 @@ AdventureBattleView::AdventureBattleView(cts::content::AdventureBattleClient& cl
                                          const std::vector<battle::EnemyDefinitionId>& lineup)
     : client_(client)
 {
-    using namespace cts::content;
     const auto snapshot = client_.latestSnapshot();
     if (!snapshot)
     {
         return;
     }
-    const auto& bosses = StageBosses();
     for (std::size_t i = 0; i < std::min(snapshot->enemies.size(), lineup.size()); ++i)
     {
-        const auto definition = lineup[i];
         const auto entity = snapshot->enemies[i].combatant.id;
         // 初始快照含沉睡/未唤出的实体；此处按原始槽绑定身份，不按存活者重编号。
-        if (const auto name = BossEnemyName(definition); !name.empty())
+        const auto info = ResolveEnemyDisplayInfo(lineup[i]);
+        if (!info.name.empty())
         {
-            const bool main_boss = std::any_of(bosses.begin(), bosses.end(), [definition](const auto& boss) {
-                return boss.solo.id == definition || boss.duo.id == definition;
-            });
-            enemies_.emplace(entity, EnemyInfo{std::string(name), main_boss});
-        }
-        else if (definition == DragonDefinition(1)->id || definition == DragonDefinition(2)->id)
-        {
-            enemies_.emplace(entity, EnemyInfo{"巨龙", true});
-        }
-        else if (const auto* monster = MonsterForDefinition(definition))
-        {
-            enemies_.emplace(entity, EnemyInfo{std::string(monster->name), false});
+            enemies_.emplace(entity, EnemyInfo{std::string(info.name), info.is_boss});
         }
     }
 }
