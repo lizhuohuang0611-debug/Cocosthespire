@@ -157,45 +157,43 @@ std::string PileCardsChoice(CardDefinitionId id, bool upgraded, std::size_t inde
 }
 
 std::string DescribePileCards(CardDefinitionId id, bool upgraded) {
-  const std::string overflow = "，手牌满时改放入弃牌堆。";
   switch (id) {
     case CardId(CardPool::Colorless, 2):
-      return PileCardsChoice(id, upgraded, 0) + "，该牌本回合可免费打出" + overflow +
+      return PileCardsChoice(id, upgraded, 0) + "，该牌本回合免费。" +
              (upgraded ? "" : "本牌消耗。");
     case CardId(CardPool::Colorless, 7):
-      return std::string(upgraded ? "将2张" : "将1张") + "随机无色牌加入手牌" + overflow + "本牌消耗。";
+      return std::string(upgraded ? "将2张" : "将1张") + "随机无色牌加入手牌。本牌消耗。";
     case CardId(CardPool::Colorless, 31):
-      return "每回合开始时，将1张随机无色牌加入手牌" + overflow;
+      return "每回合开始时，将1张随机无色牌加入手牌。";
     case CardId(CardPool::Colorless, 40):
-      return std::string(upgraded ? "造成9点伤害" : "造成7点伤害") +
-             "。再按本次实际消耗的敌方格挡加实际生命损失获得格挡。";
+      return std::string(upgraded ? "造成9点伤害。" : "造成7点伤害。") +
+             "获得等同于本次攻击扣除的目标格挡与生命之和的格挡。";
     case CardId(CardPool::Colorless, 59):
-      return "每当你打出攻击牌，将1张随机的本角色奖励攻击牌加入手牌" + overflow;
+      return "每当你打出攻击牌，将1张随机的本角色奖励攻击牌加入手牌。";
     case CardId(CardPool::Colorless, 60):
       return std::string(upgraded ? "固有。" : "") +
-             "每回合开始完成补牌后，从可变化的手牌中选1张，在本场战斗中随机变为同类的另一张未升级牌。";
+             "每回合完成起始抽牌后，选1张可变化的手牌，本场战斗中随机变为同类的另一张未升级牌。";
     case CardId(CardPool::Colorless, 64):
       return std::string(upgraded ? "造成30点伤害。" : "造成25点伤害。") +
-             "将3张未升级固定费用为0的随机本角色奖励牌" + (upgraded ? "的升级版" : "") +
-             "加入手牌" + overflow;
+             "随机将3张未升级时为0费的本角色奖励牌" + (upgraded ? "的升级版" : "") + "加入手牌。";
     case kPlan:
-      return PileCardsChoice(id, upgraded, 0) + "。其中可打出的固定费用牌在下次打出前费用为0。";
+      return PileCardsChoice(id, upgraded, 0) + "。其中可打出的非X费牌下次打出免费。";
     case kViolence:
-      return "从抽牌堆随机取" + std::to_string(AttackCount(upgraded)) + "张攻击牌加入手牌" + overflow + "本牌消耗。";
+      return "从抽牌堆随机取" + std::to_string(AttackCount(upgraded)) + "张攻击牌加入手牌。本牌消耗。";
     case kSeek:
-      return "造成" + std::to_string(SeekDamage(upgraded)) + "点伤害。" + PileCardsChoice(id, upgraded, 0) + overflow;
+      return "造成" + std::to_string(SeekDamage(upgraded)) + "点伤害。" + PileCardsChoice(id, upgraded, 0) + "。";
     case kChosen:
-      return std::string(upgraded ? "保留。" : "") + "将抽牌堆中的所有稀有牌加入手牌" + overflow + "本牌消耗。";
+      return std::string(upgraded ? "保留。" : "") + "将抽牌堆中的所有稀有牌加入手牌。本牌消耗。";
     case kScabbard:
-      return "造成" + std::to_string(ScabbardDamage(upgraded)) + "点伤害。将抽牌堆顶牌的1张复制品加入手牌" +
-             overflow + "原牌留在堆顶，复制品打出后消耗。";
+      return "造成" + std::to_string(ScabbardDamage(upgraded)) +
+             "点伤害。将抽牌堆顶牌的1张复制品加入手牌，复制品打出后消耗。";
     case kBlade:
-      return "生成1张随机的战士奖励攻击牌加入手牌" + overflow + "该牌本回合免费。本牌消耗。";
+      return "将1张随机的战士奖励攻击牌加入手牌。该牌本回合免费。本牌消耗。";
     case kAggression:
       return std::string(upgraded ? "固有。" : "") +
-             "每回合开始时，将弃牌堆中的1张随机攻击牌加入手牌并在本场战斗中升级，手牌满时留在弃牌堆。";
+             "每回合开始时，将弃牌堆中的1张随机攻击牌加入手牌并在本场战斗中升级。";
     case kNightmare:
-      return PileCardsChoice(id, upgraded, 0) + overflow + "本牌消耗。";
+      return PileCardsChoice(id, upgraded, 0) + "。本牌消耗。";
     default: return {};
   }
 }

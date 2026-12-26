@@ -53,7 +53,7 @@ void CheckCatalog(bool up) {
   Check(DescribeCard(kMidnight, up).find("全队每消耗") != std::string::npos &&
         DescribeCard(kPhantom, up).find("第一张") != std::string::npos &&
         DescribeCard(kPhantom, up).find("保留") != std::string::npos &&
-        DescribeCard(kEcho, up).find("食尸鬼进入假死，就重复1次此群攻。巨龙转阶段不触发") != std::string::npos &&
+        DescribeCard(kEcho, up).find("食尸鬼假死，就重复1次群攻。") != std::string::npos &&
         DescribeCard(kCorruption, up).find("将其消耗") != std::string::npos,
         "正式卡面必须包含限制及附带机制");
 }

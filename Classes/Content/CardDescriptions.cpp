@@ -278,7 +278,7 @@ std::string MoveText(CardZone destination, bool generated = false) {
     case CardZone::Discard: return generated ? "放入弃牌堆" : "弃置";
     case CardZone::Exhaust: return "消耗";
     case CardZone::Draw: return "放到抽牌堆顶";
-    case CardZone::Hand: return generated ? "加入手牌，手牌满时改放入弃牌堆" : "加入手牌";
+    case CardZone::Hand: return "加入手牌";
     default: return {};
   }
 }
@@ -340,7 +340,8 @@ std::string GenerateText(const GenerateCardsSpec& spec, TargetBinding target) {
   const auto action = MoveText(spec.destination, true);
   if (name.empty() || action.empty()) return {};
   const std::string who = target == TargetBinding::AllLivingPlayers ? "所有存活玩家各" : "";
-  return who + "生成" + to_string(spec.count) + "张" + name + "，" + action;
+  return who + (spec.destination == CardZone::Hand ? "将" : "生成") + to_string(spec.count) + "张" + name +
+         (spec.destination == CardZone::Hand ? "" : "，") + action;
 }
 
 std::string TargetName(TargetBinding target) {
@@ -366,10 +367,11 @@ std::string StatusChange(const ApplyStatusSpec& change, TargetBinding target) {
                            change.status == kTemporaryDexterityStatus;
     const auto name = change.status == kTemporaryStrengthStatus ? "力量" :
                       change.status == kTemporaryDexterityStatus ? "敏捷" : status->name;
-    return who + (temporary ? "本回合" : "") + (value < 0 ? "失去" : "获得") +
+    return (target == TargetBinding::Actor ? "" : who) + (temporary ? "本回合" : "") +
+           (value < 0 ? "失去" : "获得") +
            to_string(value < 0 ? -value : value) + "点" + name;
   }
-  return (target == TargetBinding::Actor ? "你获得" : "给予" + who) +
+  return (target == TargetBinding::Actor ? "获得" : "给予" + who) +
          to_string(value) + "层" + status->name;
 }
 
@@ -434,7 +436,7 @@ std::string DescribePrimitive(const CardForm& form, std::size_t& index,
     return AutomaticText(*automatic, transform);
   }
   if (const auto* potion = std::get_if<GeneratePotionSpec>(&effect))
-    return potion->wine ? "将一瓶酒加入你的药水栏（满栏时不生成）" : "获得1瓶随机药水（满栏时不生成）";
+    return potion->wine ? "获得1瓶酒（需空药水槽）" : "获得1瓶随机药水（需空药水槽）";
   if (const auto* generate = std::get_if<GenerateCardsSpec>(&effect)) {
     return GenerateText(*generate, target);
   }
@@ -442,6 +444,7 @@ std::string DescribePrimitive(const CardForm& form, std::size_t& index,
     const auto action = MoveText(copy->destination, true);
     if (action.empty()) return {};
     const std::string source = copy->source == CardCopySource::Resolving ? "本牌" : "每张所选牌";
+    if (copy->count == 1) return "复制" + source + "，" + action;
     return "将" + source + "的" + to_string(copy->count) + "张复制品" + action;
   }
   if (const auto* transform = std::get_if<TransformSelectedCardsSpec>(&effect)) {
@@ -486,41 +489,41 @@ std::string DescribeRule(const CustomEffectSpec& spec) {
   const auto second = args.size() < 2 ? std::string{} : to_string(args[1]);
   switch (rule) {
     case Rule::BlockDamage: return "造成等同于你当前格挡的伤害";
-    case Rule::DoubleVulnerable: return "使目标的易伤层数翻倍";
+    case Rule::DoubleVulnerable: return "目标的易伤翻倍";
     case Rule::VulnerableDamage: return "造成" + first + "点伤害，目标每有1层易伤，伤害增加" + second + "点";
     case Rule::ExtraHitIfVulnerable: return "若目标有易伤，再造成" + first + "点伤害";
     case Rule::StrengthBlock: return "获得" + first + "点格挡，每点力量额外提供" + second + "点格挡";
     case Rule::VulnerableStrength: return "获得等同于目标当前易伤层数的力量";
-    case Rule::ContinueOnAttack: return "每抽到攻击牌就再抽1张，直到手牌满或抽到非攻击牌";
+    case Rule::ContinueOnAttack: return "抽到攻击牌就再抽1张，直到手牌满或抽到非攻击牌";
     case Rule::ExhaustDamage: return "造成" + first + "点伤害，你的消耗堆每有1张牌，伤害增加" + second + "点";
     case Rule::ExhaustThreshold: return "若你的消耗堆至少有" + first + "张牌，对所有敌人造成" + second + "点伤害";
-    case Rule::AllyBlock: return "指定队友获得与你当前格挡等量的格挡";
+    case Rule::AllyBlock: return "指定队友获得与你等量的格挡";
     case Rule::ExtraHitsAfterHpLoss:
       return "若你本回合失去过生命，再攻击" + second + "次，每次造成" + first + "点伤害";
     case Rule::BlockAfterExhaust: return "若你本回合消耗过牌，再获得" + first + "点格挡";
-    case Rule::StrikeDamage: return "造成" + first + "点伤害。每张打击类牌使伤害增加" + second + "点，含本牌和消耗堆";
-    case Rule::BlockPerExhaust: return "本次每消耗1张牌，获得" + first + "点格挡";
-    case Rule::HitsPerExhaust: return "本次每消耗1张牌，就对目标造成" + first + "点伤害";
+    case Rule::StrikeDamage: return "造成" + first + "点伤害。每张打击类牌使伤害增加" + second + "点（含本牌和消耗堆）";
+    case Rule::BlockPerExhaust: return "每消耗1张牌，获得" + first + "点格挡";
+    case Rule::HitsPerExhaust: return "每消耗1张牌，对目标造成" + first + "点伤害";
     case Rule::GeneratePerExhaust:
       // 首参数指定生成形态，其余是已发布候选定义，不在卡面上逐项列出。
       if (args.size() < 2) return {};
-      return std::string("本次每消耗1张牌，生成1张随机") + (args[0] ? "升级版" : "") +
+      return std::string("每消耗1张牌，将1张随机") + (args[0] ? "升级版" : "") +
              "战士奖励牌" + MoveText(CardZone::Hand, true);
     case Rule::PoisonIfPoisoned: return "若目标已中毒，再给予其" + first + "层中毒";
     case Rule::HitsPerSkill: return "手中每有1张技能牌，就对目标造成" + first + "点伤害";
     case Rule::HandPenalty: return "造成" + first + "点伤害。每有1张其他手牌，伤害减少" + second + "点";
     case Rule::BlockOnDrawnSkill: return "若抽到技能牌，获得" + first + "点格挡";
-    case Rule::EnemyPoisonBlock: return "获得等同于所有存活敌人中毒总层数的格挡";
+    case Rule::EnemyPoisonBlock: return "按存活敌人的中毒总层数获得格挡";
     case Rule::BattleDrawDamage: return "造成1点伤害。本场战斗中，你每抽1张牌，此牌伤害增加1点";
     case Rule::RoundDiscardDamage: return "造成" + first + "点伤害。本回合你每弃1张牌，此牌伤害增加" + second + "点";
-    case Rule::DrawPerDiscard: return "本次每弃置1张牌，抽1张牌";
+    case Rule::DrawPerDiscard: return "每弃置1张牌，抽1张牌";
     case Rule::ShivsPerDiscard: {
       if (args.size() != 1) return {};
       const auto name = CardName({CardId(CardPool::Special, 2), args[0] != 0});
       if (name.empty()) return {};
-      return "本次每弃置1张牌，生成1张" + name + MoveText(CardZone::Hand, true);
+      return "每弃置1张牌，将1张" + name + MoveText(CardZone::Hand, true);
     }
-    case Rule::FocusBlock: return "获得等同于你专注点数的格挡";
+    case Rule::FocusBlock: return "按专注点数获得格挡";
     case Rule::HitWithoutFocus: return "若你没有专注，造成" + first + "点伤害";
     case Rule::FocusPenalty: return "获得" + first + "点格挡。每有1点专注，少获得1点格挡";
     case Rule::FocusOnKill: return "若击杀目标，获得" + first + "点专注";
@@ -530,11 +533,11 @@ std::string DescribeRule(const CustomEffectSpec& spec) {
     case Rule::GainWithoutFocus: return "若你没有专注，获得" + first + "点专注";
     case Rule::SpendFocus: return "消耗至多" + first + "点专注，每消耗1点获得" + second + "点格挡";
     case Rule::ConvertFocus: return "失去所有专注，获得等量力量";
-    case Rule::DrawnEnergy: return "本次抽到的牌每有1点费用，获得1点能量";
+    case Rule::DrawnEnergy: return "本次抽到的牌每有1费，获得1点能量";
     case Rule::TopCardBonus:
-      return "若放回的是攻击牌，所有敌人本回合失去" + first + "点力量；若放回的是其他牌，获得1点能量";
-    case Rule::BlockPerDiscard: return "本次每弃置1张牌，获得" + first + "点格挡";
-    case Rule::LeftmostDamage: return "造成" + first + "点伤害。若打出前本牌在手牌最左侧，基础伤害变为3倍";
+      return "放回攻击牌，所有敌人本回合失去" + first + "点力量；放回其他牌，获得1点能量";
+    case Rule::BlockPerDiscard: return "每弃置1张牌，获得" + first + "点格挡";
+    case Rule::LeftmostDamage: return "造成" + first + "点伤害。此牌在手牌最左侧时，基础伤害为3倍";
     case Rule::DrawPileDamage: return "造成等同于你当前抽牌堆张数的伤害";
     case Rule::DrawWithoutAttack: return "若手中没有攻击牌，抽" + first + "张牌";
     case Rule::DebuffDamage: return "造成" + first + "点伤害。目标每有1种减益，伤害增加" + second + "点";
@@ -635,26 +638,26 @@ std::string DescribeCard(battle::CardDefinitionId id, bool upgraded) {
     return card->playable ? "此牌没有升级形态" : "此牌尚未开放";
   }
   if (id == CardId(CardPool::Ironclad, 307)) {
-    return "造成" + to_string(upgraded ? 6 : 4) + "点伤害2次。随机消耗1张手中的攻击牌，本场战斗中此牌每段伤害增加该牌首段固定基础伤害；无固定首段则不增加。";
+    return "造成" + to_string(upgraded ? 6 : 4) + "点伤害2次。随机消耗1张手牌中的攻击牌，本战此牌每段伤害增加其首段固定基础伤害。";
   }
   if (const auto* info = FindCardInfo(id); info && info->pool == CardPool::Silent) {
     switch (static_cast<unsigned>(id) & 0xffffu) {
-      case 228: return "将" + to_string(upgraded ? 4 : 3) + "张小刀加入手牌。本场战斗中，此牌费用降低1，可以累加。";
-      case 235: return std::string(upgraded ? "固有。" : "") + "在你的出牌阶段，每实际抽到1张牌，对所有敌人造成2点伤害。";
-      case 304: return "造成" + to_string(upgraded ? 15 : 10) + "点伤害。若以此攻击真正击杀敌人，非终局的有奖励胜利后额外获得一组可选卡牌奖励。本牌消耗。";
-      case 306: return "将" + to_string(upgraded ? 3 : 2) + "张墨影小刀加入手牌。墨影小刀攻击命中后给予1层虚弱。";
-      case 324: return "你对虚弱敌人的攻击伤害增加50%。";
-      case 405: return "灵动。每当队友对敌人结算一段攻击时，获得" + to_string(upgraded ? 2 : 1) + "点格挡；全挡也生效。";
-      case 502: return "获得" + to_string(upgraded ? 3 : 2) + "层幽魂。你的回合开始时，失去1点敏捷。";
+      case 228: return "将" + to_string(upgraded ? 4 : 3) + "张小刀加入手牌。本战此牌减1费。";
+      case 235: return std::string(upgraded ? "固有。" : "") + "出牌阶段，每抽1张牌，对所有敌人造成2点伤害。";
+      case 304: return "造成" + to_string(upgraded ? 15 : 10) + "点伤害。以此牌真正击杀敌人，胜利后额外获得一组选牌奖励（需有战利品）。本牌消耗。";
+      case 306: return "将" + to_string(upgraded ? 3 : 2) + "张墨影小刀加入手牌。墨影小刀命中时施加1层虚弱。";
+      case 324: return "攻击虚弱敌人时，伤害增加50%。";
+      case 405: return "奇巧。队友每段攻击让你获得" + to_string(upgraded ? 2 : 1) + "点格挡，完全格挡也计入。";
+      case 502: return "获得" + to_string(upgraded ? 3 : 2) + "层幽魂。每回合开始时失去1点敏捷。";
     }
   }
   if (const auto* info = FindCardInfo(id); info && info->pool == CardPool::Ronin) {
     switch (static_cast<unsigned>(id) & 0xffffu) {
       case 101: return "造成" + to_string(upgraded ? 10 : 9) + "点伤害。此牌的专注伤害加成为" + to_string(upgraded ? 4 : 3) + "倍，与撕裂乘算。";
-      case 115: return "选1张手牌放到抽牌堆顶。下回合开始时，获得" + to_string(upgraded ? 2 : 1) + "点能量。";
-      case 227: return "每回合正常抽牌后，选1张手中的攻击牌，将其原位变为【" + std::string(upgraded ? "佯攻+" : "佯攻") + "】。";
-      case 308: return "因敌人攻击实际失去生命时，改为失去" + to_string(upgraded ? 3 : 4) + "点专注；保护专注时不失去。";
-      case 310: return "敌人的攻击正常消耗格挡。该次攻击剩余的生命损失推迟到你下回合结束时结算。";
+      case 115: return "选1张手牌放到抽牌堆顶。下回合开始时获得" + to_string(upgraded ? 2 : 1) + "点能量。";
+      case 227: return "每回合正常抽牌后，选1张手中攻击牌变为【" + std::string(upgraded ? "佯攻+" : "佯攻") + "】。";
+      case 308: return "因敌人攻击失血时，改为失去" + to_string(upgraded ? 3 : 4) + "点专注。专注受保护时不扣除。";
+      case 310: return "敌人的攻击照常扣格挡，剩余失血延至你下回合结束。";
     }
   }
   std::string text = cards::DescribeAdvanced(id, upgraded);
@@ -664,8 +667,8 @@ std::string DescribeCard(battle::CardDefinitionId id, bool upgraded) {
   if (form->ethereal) text += "虚无。";
   if (form->unplayable) text += "不可打出。";
   if (form->deckBound) text += "不可消耗、复制、移除或变化。";
-  if (form->playCondition == PlayCondition::OwnDrawEmpty) text += "仅当你的抽牌堆为空时才能打出。";
-  if (form->energyOnDraw) text += "抽到本牌时，获得" + to_string(form->energyOnDraw) + "点能量。";
+  if (form->playCondition == PlayCondition::OwnDrawEmpty) text += "抽牌堆为空时才能打出。";
+  if (form->energyOnDraw) text += "抽到此牌时获得" + to_string(form->energyOnDraw) + "点能量。";
   for (std::size_t i = 0; i < form->effects.size(); ++i) {
     const auto& effect = form->effects[i];
     std::string part;

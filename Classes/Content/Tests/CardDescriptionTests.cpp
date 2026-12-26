@@ -41,6 +41,10 @@ void CheckCatalog() {
       for (const auto* bad : {"层状态", "未知", "效果见", "未开放", "没有升级形态", "选择一张牌", "\n"}) {
         Check(text.find(bad) == std::string::npos, label);
       }
+      for (std::size_t j = 1; j < text.size(); ++j) {
+        Check(!(text[j - 1] >= 'A' && text[j - 1] <= 'Z' && text[j] >= '0' && text[j] <= '9'),
+              "卡面不应显示内部编号：" + label);
+      }
       Check((text.find("保留。") != std::string::npos) == form.retain, label);
       Check((text.find("本牌消耗。") != std::string::npos) == form.exhaustOnPlay, label);
       Check((text.find("固有。") != std::string::npos) == form.innate, label);
@@ -137,10 +141,10 @@ void CheckCards() {
   constexpr auto c = CardPool::Colorless;
   Expect(i, 3, false, "造成8点伤害。给予目标2层易伤。");
   Expect(i, 105, false, "造成9点伤害。从弃牌堆选1张牌放到抽牌堆顶。");
-  Expect(i, 107, true, "造成14点伤害。使目标的易伤层数翻倍。本牌消耗。");
+  Expect(i, 107, true, "造成14点伤害。目标的易伤翻倍。本牌消耗。");
   Expect(i, 111, true, "攻击4次，每次对随机敌人造成3点伤害。");
-  Expect(i, 205, false, "造成5点伤害2次。你获得3点力量。目标获得1点力量。");
-  Expect(i, 208, true, "造成9点伤害。抽1张牌。每抽到攻击牌就再抽1张，直到手牌满或抽到非攻击牌。");
+  Expect(i, 205, false, "造成5点伤害2次。获得3点力量。目标获得1点力量。");
+  Expect(i, 208, true, "造成9点伤害。抽1张牌。抽到攻击牌就再抽1张，直到手牌满或抽到非攻击牌。");
   Expect(i, 301, false, "对所有敌人造成2点伤害4次。");
   Expect(i, 402, true, "指定队友获得7点力量。");
   Expect(s, 4, false, "获得8点格挡。选1张手牌弃置。");
@@ -151,7 +155,7 @@ void CheckCards() {
   Expect(s, 215, true, "若目标已中毒，再给予其12层中毒。");
   Expect(s, 217, false, "抽1张牌。若抽到技能牌，获得3点格挡。");
   Expect(s, 403, false, "保留。指定队友本回合获得6点敏捷。");
-  Expect(r, 3, false, "你获得2点专注。");
+  Expect(r, 3, false, "获得2点专注。");
   Expect(r, 4, false, "获得7点格挡。选1张手牌放到抽牌堆顶。");
   Expect(r, 105, false, "造成3点伤害2次。选1张手牌放到抽牌堆顶。");
   Expect(r, 105, true, "造成5点伤害2次。选1张手牌放到抽牌堆顶。");
@@ -162,7 +166,7 @@ void CheckCards() {
   Expect(r, 207, false, "造成3点伤害2次。若攻击前目标有撕裂，抽1张牌。");
   Expect(r, 207, true, "造成4点伤害2次。若攻击前目标有撕裂，抽2张牌。");
   Expect(r, 216, true, "移除自身2层脆弱。移除自身2层易伤。获得10点格挡。");
-  Expect(r, 306, false, "抽2张牌。本次抽到的牌每有1点费用，获得1点能量。");
+  Expect(r, 306, false, "抽2张牌。本次抽到的牌每有1费，获得1点能量。");
   Expect(c, 10, true, "保留。选至多5张手牌消耗。本牌消耗。");
   Expect(c, 18, true, "抽2张牌。选1张手牌放到抽牌堆顶。");
   Expect(c, 20, false, "给予目标2层虚弱。");
@@ -175,7 +179,7 @@ void CheckCards() {
   Expect(CardPool::Special, 3, true, "此牌没有升级形态");
   // C 的公共基线可能还未发布这批历史牌，发布后两组构建使用相同的说明测试。
   if (FindCardInfo(CardId(i, 108))->CanPlayForm(true)) {
-    Expect(i, 108, true, "造成6点伤害。每张打击类牌使伤害增加3点，含本牌和消耗堆。");
+    Expect(i, 108, true, "造成6点伤害。每张打击类牌使伤害增加3点（含本牌和消耗堆）。");
   }
   if (FindCardInfo(CardId(i, 210))->CanPlayForm(true)) {
     Expect(i, 210, true, "造成5点伤害。若你本回合失去过生命，再攻击2次，每次造成5点伤害。");
@@ -206,36 +210,36 @@ void CheckCardOperations() {
         DescribeCard(discover, true).find("本牌消耗。") == std::string::npos,
         "发现只在普通版消耗");
   Expect(CardPool::Special, 7, true, "此牌没有升级形态");
-  Expect(r, 115, true, "选1张手牌放到抽牌堆顶。下回合开始时，获得2点能量。");
+  Expect(r, 115, true, "选1张手牌放到抽牌堆顶。下回合开始时获得2点能量。");
   Expect(c, 1, false, "目标本回合失去9点力量。本牌消耗。");
   Expect(c, 1, true, "目标本回合失去15点力量。本牌消耗。");
   Expect(c, 3, false, "固有。对所有敌人造成11点伤害。本牌消耗。");
   Expect(c, 8, true, "固有。造成等同于你当前抽牌堆张数的伤害。");
   Expect(c, 14, false, "从抽牌堆选1张技能牌加入手牌。本牌消耗。");
   Expect(c, 15, true, "从抽牌堆选1张攻击牌加入手牌。");
-  Expect(i, 101, false, "造成6点伤害。将本牌的1张复制品放入弃牌堆。");
+  Expect(i, 101, false, "造成6点伤害。复制本牌，放入弃牌堆。");
   Expect(i, 104, true, "造成24点伤害。随机消耗1张手牌。");
   Expect(i, 120, false, "获得7点格挡。随机消耗1张手牌。");
   Expect(i, 120, true, "获得9点格挡。选1张手牌消耗。");
-  Expect(i, 226, false, "消耗手中的所有非攻击牌。本次每消耗1张牌，获得5点格挡。");
-  Expect(i, 303, true, "消耗所有手牌。本次每消耗1张牌，就对目标造成10点伤害。本牌消耗。");
+  Expect(i, 226, false, "消耗手中的所有非攻击牌。每消耗1张牌，获得5点格挡。");
+  Expect(i, 303, true, "消耗所有手牌。每消耗1张牌，对目标造成10点伤害。本牌消耗。");
   Expect(i, 315, false, "将手中的所有攻击牌原位变为【巨石】。");
   Expect(i, 315, true, "将手中的所有攻击牌原位变为【巨石+】。");
-  Expect(i, 316, true, "消耗所有手牌。本次每消耗1张牌，生成1张随机升级版战士奖励牌加入手牌，手牌满时改放入弃牌堆。");
+  Expect(i, 316, true, "消耗所有手牌。每消耗1张牌，将1张随机升级版战士奖励牌加入手牌。");
   Expect(i, 401, true, "造成13点伤害。所有存活玩家各生成1张【群情激愤+】，放入弃牌堆。");
-  Expect(s, 112, true, "生成4张【小刀】，加入手牌，手牌满时改放入弃牌堆。本牌消耗。");
+  Expect(s, 112, true, "将4张【小刀】加入手牌。本牌消耗。");
   Expect(s, 201, false, "固有。造成11点伤害。本牌消耗。");
-  Expect(s, 216, true, "保留。弃置所有手牌。本次每弃置1张牌，抽1张牌。本牌消耗。");
-  Expect(s, 222, true, "分2次，每次选1张手牌弃置。生成2张【小刀+】，加入手牌，手牌满时改放入弃牌堆。");
+  Expect(s, 216, true, "保留。弃置所有手牌。每弃置1张牌，抽1张牌。本牌消耗。");
+  Expect(s, 222, true, "分2次，每次选1张手牌弃置。将2张【小刀+】加入手牌。");
   Expect(s, 301, true, "固有。造成13点伤害。给予目标2层易伤。本牌消耗。");
-  Expect(s, 302, false, "仅当你的抽牌堆为空时才能打出。对所有敌人造成60点伤害。");
-  Expect(s, 302, true, "仅当你的抽牌堆为空时才能打出。对所有敌人造成75点伤害。");
-  Expect(s, 316, true, "弃置所有手牌。本次每弃置1张牌，生成1张【小刀+】加入手牌，手牌满时改放入弃牌堆。");
-  Expect(s, 401, false, "所有存活玩家各生成2张【小刀】，加入手牌，手牌满时改放入弃牌堆。");
-  Expect(r, 113, true, "保留。选1张手牌放到抽牌堆顶。若放回的是攻击牌，所有敌人本回合失去4点力量；若放回的是其他牌，获得1点能量。");
-  Expect(r, 119, false, "选至多2张手牌弃置。本次每弃置1张牌，获得5点格挡。");
-  Expect(r, 120, true, "获得6点格挡。将本牌的1张复制品放入弃牌堆。");
-  Expect(r, 203, true, "造成8点伤害。若打出前本牌在手牌最左侧，基础伤害变为3倍。");
+  Expect(s, 302, false, "抽牌堆为空时才能打出。对所有敌人造成60点伤害。");
+  Expect(s, 302, true, "抽牌堆为空时才能打出。对所有敌人造成75点伤害。");
+  Expect(s, 316, true, "弃置所有手牌。每弃置1张牌，将1张【小刀+】加入手牌。");
+  Expect(s, 401, false, "所有存活玩家各将2张【小刀】加入手牌。");
+  Expect(r, 113, true, "保留。选1张手牌放到抽牌堆顶。放回攻击牌，所有敌人本回合失去4点力量；放回其他牌，获得1点能量。");
+  Expect(r, 119, false, "选至多2张手牌弃置。每弃置1张牌，获得5点格挡。");
+  Expect(r, 120, true, "获得6点格挡。复制本牌，放入弃牌堆。");
+  Expect(r, 203, true, "造成8点伤害。此牌在手牌最左侧时，基础伤害为3倍。");
   Expect(r, 218, false, "固有。给予目标2层虚弱。本牌消耗。");
   Expect(r, 218, true, "固有。给予目标3层虚弱。本牌消耗。");
 
