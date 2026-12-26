@@ -293,6 +293,7 @@ struct OnlinePair
     std::unique_ptr<HostBattleClient> hostClient;
     std::unique_ptr<HostAdventure> adventure;
     std::unique_ptr<GuestBattleClient> guest;
+    std::string guestCredential;
     std::vector<battle::BattleUpdate> hostUpdates;
     std::vector<battle::BattleUpdate> guestUpdates;
 
@@ -329,6 +330,10 @@ struct OnlinePair
         }
         guest = std::make_unique<GuestBattleClient>(
             std::make_unique<ClientSession>(FramedConnection(std::move(socket)), kRoom, name));
+        if (!guestCredential.empty())
+        {
+            guest->Session()->SetCredential(guestCredential);
+        }
         guest->StartJoin();
         return true;
     }
@@ -389,6 +394,7 @@ struct OnlinePair
         {
             return false;
         }
+        guestCredential = guest->Session()->IssuedCredential();
         guest->SendReady(true);
         hostClient->SetLocalReady(true);
         const bool ready = Pump([this]() {

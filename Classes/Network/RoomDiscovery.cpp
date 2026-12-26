@@ -268,6 +268,8 @@ bool RoomDiscoveryHost::BuildReply(std::uint64_t queryId,
     reply.roomPhase = phase;
     reply.roomName = roomName_;
     reply.hostName = SanitizeHostName(host->displayName);
+    reply.resumable = session_->Resumable();
+    reply.runId = static_cast<std::uint64_t>(session_->RunId());
     return true;
 }
 
@@ -509,8 +511,11 @@ void RoomDiscoveryClient::HandleReply(const protocol::DiscoveryReply& reply,
     room.playerCount = reply.playerCount;
     room.maxPlayers = reply.maxPlayers;
     room.roomPhase = reply.roomPhase;
-    room.joinable = reply.roomPhase == protocol::DiscoveryRoomPhase::Lobby &&
-                    reply.playerCount < reply.maxPlayers;
+    room.resumable = reply.resumable;
+    room.runId = protocol::RunId{reply.runId};
+    room.joinable = reply.resumable ||
+                    (reply.roomPhase == protocol::DiscoveryRoomPhase::Lobby &&
+                     reply.playerCount < reply.maxPlayers);
 
     for (RoomEntry& entry : rooms_)
     {

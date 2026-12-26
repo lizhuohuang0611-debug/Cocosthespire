@@ -20,6 +20,7 @@
 #include "UI/CardReceipt.h"
 #include "UI/CardView.h"
 #include "UI/Theme.h"
+#include "UI/Art.h"
 #include "UI/Toast.h"
 
 USING_NS_CC;
@@ -27,8 +28,8 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
-constexpr float kPanelWidth = 380.0f;
-constexpr float kPanelHeight = 460.0f;
+constexpr float kPanelWidth = 354.0f;
+constexpr float kPanelHeight = 476.0f;
 
 unsigned MakeRunSeed()
 {
@@ -38,36 +39,6 @@ unsigned MakeRunSeed()
     const std::uint64_t mixed = now ^ (static_cast<std::uint64_t>(device()) << 32) ^
                                 (static_cast<std::uint64_t>(device()) << 1);
     return static_cast<unsigned>(mixed);
-}
-
-std::string BuildDeckSummary(const std::vector<CardData>& deck)
-{
-    std::vector<std::pair<std::string, int>> counts;
-    for (const auto& card : deck)
-    {
-        const std::string name = card.name + (card.upgraded ? "+" : "");
-        bool found = false;
-        for (auto& entry : counts)
-        {
-            if (entry.first == name)
-            {
-                ++entry.second;
-                found = true;
-                break;
-            }
-        }
-        if (!found)
-        {
-            counts.emplace_back(name, 1);
-        }
-    }
-    std::string summary = "初始牌组（" + std::to_string(deck.size()) + " 张）\n";
-    for (size_t i = 0; i < counts.size(); ++i)
-    {
-        summary += counts[i].first + " ×" + std::to_string(counts[i].second);
-        summary += (i % 2 == 1) ? "\n" : "   ";
-    }
-    return summary;
 }
 
 class CharacterPanel : public Node
@@ -107,51 +78,19 @@ private:
         on_select_ = on_select;
         setContentSize(Size(kPanelWidth, kPanelHeight));
 
-        background_ = DrawNode::create();
-        addChild(background_, -1);
-
-        auto* portrait = DrawNode::create();
-        portrait->drawSolidCircle(Vec2(0, 128), 58.0f, 0, 40,
-                                  theme::ToColor4F(theme::CardColor(CardType::kPower), 0.85f));
-        portrait->drawCircle(Vec2(0, 128), 58.0f, 0, 40, false,
-                             theme::ToColor4F(theme::kGold, 0.55f));
-        portrait->drawSolidCircle(Vec2(0, 150), 22.0f, 0, 24,
-                                  theme::ToColor4F(Color3B(226, 232, 245), 0.85f));
-        portrait->drawSolidCircle(Vec2(0, 96), 34.0f, 0, 28,
-                                  theme::ToColor4F(Color3B(226, 232, 245), 0.7f));
-        addChild(portrait);
-
-        auto* name = theme::MakeLabel(data.name, 28.0f);
-        name->setPosition(0, 44);
+        const int hero = static_cast<int>(data.id);
+        background_ = art::Tile(this, "cast", hero, 3, 1, kPanelWidth, kPanelHeight, -1);
+        const char* titles[] = {"残阳骑士", "翠羽药师", "夜雨刀客"};
+        auto* name = theme::MakeLabel(titles[hero], 35, theme::kGold);
+        name->enableShadow(Color4B::BLACK, Size(1, -2));
+        name->setPosition(0, -146);
         addChild(name);
-
-        auto* title = theme::MakeLabel(data.title, 14.0f, theme::kTextDim);
-        title->setPosition(0, 16);
-        addChild(title);
-
-        auto* hp = theme::MakeLabel("生命上限 " + std::to_string(data.max_hp), 17.0f, theme::kHp);
-        hp->setPosition(0, -12);
-        addChild(hp);
-
-        auto* relic = theme::MakeLabel("初始遗物：" + data.starting_relic, 14.0f, theme::kGold);
-        relic->setPosition(0, -38);
-        addChild(relic);
-
-        const std::string relic_text = RelicDescription(data.starting_relic);
-        auto* relic_desc = theme::MakeWrappedLabel(
-            relic_text.empty() ? "（暂无说明）" : relic_text, 12.0f, 310.0f, theme::kTextDim);
-        relic_desc->setPosition(0, -54);
-        addChild(relic_desc);
-
-        auto* mechanic = theme::MakeWrappedLabel(
-            "角色特色：" + data.mechanic, 13.0f, 310.0f, Color3B(178, 184, 200));
-        mechanic->setPosition(0, -96);
-        addChild(mechanic);
-
-        auto* deck = theme::MakeWrappedLabel(BuildDeckSummary(data.starting_deck), 13.0f, 310.0f,
-                                             theme::kTextDim);
-        deck->setPosition(0, -148);
-        addChild(deck);
+        auto* stats = theme::MakeLabel(data.name + "   生命 " + std::to_string(data.max_hp) +
+                                      "   " + data.starting_relic, 19);
+        stats->setPosition(0, -195);
+        if (stats->getContentSize().width > 320)
+            stats->setScale(320 / stats->getContentSize().width);
+        addChild(stats);
 
         auto* listener = EventListenerTouchOneByOne::create();
         listener->setSwallowTouches(true);
@@ -172,23 +111,15 @@ private:
 
     void Redraw()
     {
-        background_->clear();
-        const Rect rect(-kPanelWidth * 0.5f, -kPanelHeight * 0.5f, kPanelWidth, kPanelHeight);
-        theme::DrawPanel(background_, rect, 14.0f,
-                         theme::ToColor4F(selected_ ? Color3B(34, 39, 54) : Color3B(26, 29, 40)),
-                         theme::ToColor4F(selected_ ? theme::kGold : Color3B(64, 70, 92)));
-        if (selected_)
-        {
-            Rect inner(rect.origin.x + 6, rect.origin.y + 6, rect.size.width - 12,
-                       rect.size.height - 12);
-            theme::StrokeRoundRect(background_, inner, 10.0f, theme::ToColor4F(theme::kGold, 0.35f),
-                                   1.0f);
-        }
+        if (background_)
+            background_->setColor(selected_ ? Color3B::WHITE : Color3B(172, 180, 196));
+        stopAllActions();
+        runAction(EaseSineOut::create(ScaleTo::create(0.18f, selected_ ? 1.04f : 1.0f)));
     }
 
     CharacterData data_;
     std::function<void()> on_select_;
-    DrawNode* background_ = nullptr;
+    Sprite* background_ = nullptr;
     Rect local_rect_ = Rect(-kPanelWidth * 0.5f, -kPanelHeight * 0.5f, kPanelWidth, kPanelHeight);
     bool selected_ = false;
 };
@@ -221,12 +152,6 @@ public:
         title->setPosition(kDesignWidth * 0.5f, 636.0f);
         addChild(title);
 
-        auto* hint =
-            theme::MakeLabel("三名角色拥有不同的初始牌组与专属机制，策略差异明显。", 15.0f,
-                             theme::kTextDim);
-        hint->setPosition(kDesignWidth * 0.5f, 600.0f);
-        addChild(hint);
-
         auto* back = FlatButton::Create("← 返回", Size(120, 44), [this]() {
             if (!run_started_) SceneRouter::GoToMainMenu();
         });
@@ -242,7 +167,7 @@ public:
             auto* panel = CharacterPanel::Create(data, [this, i]() { Select(i); });
             panel->setPosition(kDesignWidth * 0.5f +
                                    (static_cast<float>(i) - 1.0f) * 400.0f,
-                               350.0f);
+                               362.0f);
             addChild(panel);
             panels_.push_back(panel);
         }
@@ -567,9 +492,6 @@ private:
             modal->addChild(effect);
         }
 
-        auto* tip = theme::MakeLabel("点击选择后继续下一步", 13.0f, theme::kTextDim);
-        tip->setPosition(rect.getMidX(), rect.origin.y + 28.0f);
-        modal->addChild(tip);
     }
 
     void BeginAncientChoice(int index)

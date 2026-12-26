@@ -1841,6 +1841,7 @@ void TestDisconnectDuringChoiceAndRestore()
 
     // 访客断线：关闭会话销毁套接字。
     const int oldApplied = battle.Core().AppliedCount();
+    const std::string reconnectCredential = battle.guest->IssuedCredential();
     battle.guest.reset();
     const bool closed = PumpUntil([&]() { battle.Host().Poll(); },
                                   [&]() { return !battle.Host().GuestConnected() && !battle.Host().BattleRunning(); });
@@ -1850,11 +1851,13 @@ void TestDisconnectDuringChoiceAndRestore()
     Check(restoreCalls == 1, "restore: checkpoint used once to build fresh setup");
     Check(!battle.Host().ActiveBattle().has_value() && battle.Host().PendingRestoredBattle().has_value() &&
           *battle.Host().PendingRestoredBattle() == kRestoredBattle, "restore: fresh battle queued with new id");
-    Check(!battle.Host().GuestConnected() && !battle.Host().GuestJoined(), "restore: guest slot released");
+    Check(!battle.Host().GuestConnected() && !battle.Host().GuestJoined(),
+          "restore: guest connection released while seat is reserved");
     const RoomState roomAfterDrop = battle.Host().CurrentRoom();
-    Check(roomAfterDrop.phase == RoomPhase::Lobby && roomAfterDrop.players.size() == 1 &&
-          !roomAfterDrop.players[0].ready && !roomAfterDrop.battle.has_value(),
-          "restore: host room back to Lobby without guest");
+    Check(roomAfterDrop.phase == RoomPhase::Lobby && roomAfterDrop.players.size() == 2 &&
+          !roomAfterDrop.players[0].ready && !roomAfterDrop.players[1].connected &&
+          !roomAfterDrop.battle.has_value(),
+          "restore: host room back to Lobby with reserved guest seat");
     const UpdateSummary hostStopped = Summarize(battle.Host().PollLocalUpdates());
     Check(hostStopped.stopped.size() == 1 && hostStopped.stopped[0] == BattleStopReason::RoomAborted &&
           hostStopped.frames.empty() && hostStopped.results.empty() && hostStopped.resolutions.empty(),
@@ -1868,8 +1871,9 @@ void TestDisconnectDuringChoiceAndRestore()
           "restore: fresh battle waits for guest before launching");
     Check(battle.Core().StartCount() == 1, "restore: core not restarted before guest returns");
 
-    // 新连接重新加入并准备。
+    // 新连接携带原凭证重新加入并准备。
     battle.guest = std::make_unique<TestClient>(battle.Host().Port());
+    battle.guest->SetCredential(reconnectCredential);
     battle.guest->Start();
     const bool rejoined = PumpUntil([&]() { battle.Poll(); },
                                     [&]() { return battle.guest->CurrentRoom().has_value() && battle.Host().GuestJoined(); });

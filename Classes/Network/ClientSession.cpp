@@ -14,14 +14,42 @@ ClientSession::ClientSession(FramedConnection connection, protocol::RoomId roomI
 {
 }
 
+void ClientSession::SetCredential(const std::string& credential)
+{
+    credential_ = credential;
+}
+
 void ClientSession::Start()
 {
     currentBattleMap_.reset();
+    joinAccepted_ = false;
+    joinReason_ = protocol::JoinRejectReason::None;
+    issuedCredential_.clear();
+    joinResumed_ = false;
+    leaveAcked_ = false;
+    roomPaused_.reset();
     protocol::JoinRoomRequest request;
     request.room = roomId_;
     request.hasRoom = true;
     request.displayName = displayName_;
+    request.credential = credential_;
     connection_.Send(protocol::Message{request});
+}
+
+bool ClientSession::SendLeaveRoom(protocol::LeaveRoomReason reason)
+{
+    if (!connection_.IsOpen())
+    {
+        return false;
+    }
+    protocol::LeaveRoomRequest request;
+    request.reason = reason;
+    if (!connection_.Send(protocol::Message{request}))
+    {
+        lastError_ = connection_.LastError();
+        return false;
+    }
+    return true;
 }
 
 bool ClientSession::SendReady(bool ready)
@@ -144,11 +172,22 @@ void ClientSession::HandleMessage(const protocol::Message& message)
         {
             joinAccepted_ = value.accepted;
             joinReason_ = value.reason;
+            joinRunId_ = value.runId;
+            joinResumed_ = value.resumed;
+            issuedCredential_ = value.issuedCredential;
             if (value.accepted)
             {
                 self_ = value.player;
                 HandleRoomState(value.state);
             }
+        }
+        else if constexpr (std::is_same_v<T, protocol::LeaveRoomAck>)
+        {
+            leaveAcked_ = value.accepted;
+        }
+        else if constexpr (std::is_same_v<T, protocol::RoomPausedNotice>)
+        {
+            roomPaused_ = value;
         }
         else if constexpr (std::is_same_v<T, protocol::RoomStateUpdate>)
         {
@@ -333,6 +372,42 @@ bool ClientSession::JoinAccepted() const
 protocol::JoinRejectReason ClientSession::JoinReason() const
 {
     return joinReason_;
+}
+
+const std::string& ClientSession::IssuedCredential() const
+{
+    return issuedCredential_;
+}
+
+protocol::RunId ClientSession::JoinRunId() const
+{
+    return joinRunId_;
+}
+
+bool ClientSession::JoinResumed() const
+{
+    return joinResumed_;
+}
+
+bool ClientSession::LeaveAcked() const
+{
+    return leaveAcked_;
+}
+
+bool ClientSession::RoomPaused() const
+{
+    return roomPaused_.has_value();
+}
+
+bool ClientSession::TakeRoomPaused(protocol::RoomPausedNotice& notice)
+{
+    if (!roomPaused_.has_value())
+    {
+        return false;
+    }
+    notice = *roomPaused_;
+    roomPaused_.reset();
+    return true;
 }
 
 protocol::PlayerId ClientSession::Self() const

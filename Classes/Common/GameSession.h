@@ -14,6 +14,7 @@
 #include "Common/UiRandom.h"
 #include "Content/AdventureBattleClient.h"
 #include "Content/AdventureRun.h"
+#include "Content/Potions/PotionCatalog.h"
 
 namespace cocosthespire {
 
@@ -81,7 +82,6 @@ public:
     {
         return relics_;
     }
-
     int hp() const;
     int max_hp() const;
     int gold() const;
@@ -156,7 +156,6 @@ public:
     bool AdvanceStage();
     bool Camp(cts::content::CampAction action,
               std::optional<std::size_t> target = std::nullopt);
-
     bool Vote(std::size_t option);
     bool SettleEvent();
     /// 教学事件必须确认正式回执和物品已到账；关闭临时房间事务，不写盘。

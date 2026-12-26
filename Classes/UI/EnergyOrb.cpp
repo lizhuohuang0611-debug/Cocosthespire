@@ -30,6 +30,7 @@ bool EnergyOrb::Init()
     orb_ = DrawNode::create();
     addChild(orb_);
     label_ = theme::MakeLabel("3/3", 20.0f, theme::kGold);
+    label_->enableOutline(Color4B::BLACK, 2);
     addChild(label_, 2);
     Redraw();
     return true;

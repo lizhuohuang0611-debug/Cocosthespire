@@ -1,3 +1,4 @@
+#include "UI/ArtCatalog.h"
 #include "UI/HealthBar.h"
 
 #include <algorithm>
@@ -104,10 +105,12 @@ bool HealthBar::Init(float width, bool show_text)
     addChild(text_, 2);
 
     block_badge_ = DrawNode::create();
+    art::Icon(block_badge_, 14, 31);
     block_badge_->setPosition(-16.0f, kBarHeight * 0.5f);
     addChild(block_badge_, 1);
 
     block_text_ = theme::MakeLabel("", 13.0f, Color3B(240, 246, 255));
+    block_text_->enableOutline(Color4B::BLACK, 2);
     block_text_->setPosition(-16.0f, kBarHeight * 0.5f);
     addChild(block_text_, 3);
 
@@ -216,9 +219,6 @@ void HealthBar::Redraw()
     block_text_->setVisible(block_ > 0);
     if (block_ > 0)
     {
-        block_badge_->drawSolidCircle(Vec2(0, 0), 13.0f, 0, 24, theme::ToColor4F(theme::kBlock));
-        block_badge_->drawCircle(Vec2(0, 0), 13.0f, 0, 24, false,
-                                 theme::ToColor4F(Color3B(220, 236, 255), 0.7f));
         block_text_->setString(std::to_string(block_));
     }
 }

@@ -2,62 +2,18 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <string>
 #include <vector>
 
 #include "UI/Theme.h"
+#include "UI/ArtCatalog.h"
 #include "ui/UIRichText.h"
 
 USING_NS_CC;
 
 namespace cocosthespire {
 namespace {
-
-Color3B FactionColor(CardFaction faction)
-{
-    switch (faction)
-    {
-        case CardFaction::kIronclad:
-            return Color3B(130, 54, 54);
-        case CardFaction::kSilent:
-            return Color3B(44, 108, 78);
-        case CardFaction::kRonin:
-            return Color3B(40, 108, 126);
-        case CardFaction::kColorless:
-            return Color3B(98, 104, 118);
-    }
-    return Color3B(98, 104, 118);
-}
-
-Color3B CardBaseColor(const CardViewData& data)
-{
-    // 状态与诅咒保留自身颜色；其余卡牌按角色/无色区分主色。
-    if (data.type == CardType::kStatus || data.type == CardType::kCurse)
-    {
-        return theme::CardColor(data.type);
-    }
-    return FactionColor(data.faction);
-}
-
-Color3B RarityColor(CardRarity rarity)
-{
-    switch (rarity)
-    {
-        case CardRarity::kBasic:
-            return Color3B(170, 176, 190);
-        case CardRarity::kCommon:
-            return Color3B(235, 238, 245);
-        case CardRarity::kUncommon:
-            return Color3B(86, 160, 242);
-        case CardRarity::kRare:
-            return Color3B(242, 193, 78);
-        case CardRarity::kAncient:
-            return Color3B(235, 150, 70);
-        case CardRarity::kSpecial:
-            return Color3B(170, 120, 220);
-    }
-    return Color3B(170, 176, 190);
-}
 
 const char* RarityName(CardRarity rarity)
 {
@@ -156,17 +112,27 @@ bool CardView::Init(const CardViewData& data)
     setAnchorPoint(Vec2::ZERO);
     setCascadeOpacityEnabled(true);
 
-    body_ = DrawNode::create();
-    addChild(body_, 0);
-    cost_badge_ = DrawNode::create();
-    addChild(cost_badge_, 3);
+    frame_ = art::Tile(this, "frame", 0, 1, 1, kCardWidth, kCardHeight, 1);
+    nameplate_ = art::Plaque(this, 146, 34);
+    if (auto* orb = art::Icon(this, 11, 38, 3)) orb->setPosition(-55, 81);
+    auto* listener = EventListenerMouse::create();
+    listener->onMouseMove = [this](Event* event) {
+        if (hand_hover_) return;
+        const auto point = static_cast<EventMouse*>(event)->getLocationInView();
+        const bool inside = isVisible() && Rect(-75, -104, 150, 208).containsPoint(convertToNodeSpace(point));
+        if (inspecting_ == inside) return;
+        inspecting_ = inside;
+        RefreshDetails();
+    };
+    getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, this);
 
     name_label_ = theme::MakeLabel(data.name, 16.0f);
     name_label_->setPosition(10, 72);
     addChild(name_label_, 2);
 
     cost_label_ = theme::MakeLabel(data.CostLabel(), 18.0f, Color3B(24, 26, 34));
-    cost_label_->setPosition(-58, 78);
+    cost_label_->setPosition(-55, 81);
+    cost_label_->enableOutline(Color4B::BLACK, 2);
     addChild(cost_label_, 4);
 
     infection_badge_ = DrawNode::create();
@@ -199,6 +165,7 @@ bool CardView::Init(const CardViewData& data)
 
 void CardView::SetData(const CardViewData& data)
 {
+    inspecting_ = false;
     data_ = data;
     attack_preview_.reset();
     cost_label_->setString(data.CostLabel());
@@ -299,75 +266,36 @@ void CardView::BuildDescriptionText()
     }
     description_text_->setScale(scale);
     addChild(description_text_, 2);
+    description_text_->setVisible(hovered_ || inspecting_ || targeting_);
 }
 
 void CardView::Redraw()
 {
-    body_->clear();
-    cost_badge_->clear();
-
-    const Color3B base = CardBaseColor(data_);
-    const Color3B dark = theme::LerpColor(base, Color3B(12, 14, 20), 0.35f);
-    const Color3B light = theme::LerpColor(base, Color3B(255, 255, 255), 0.08f);
-    const Rect rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight);
-
-    Color4F border = theme::ToColor4F(RarityColor(data_.rarity));
-    if (data_.upgraded)
+    const int slot = art::CardSlot(data_);
+    if (illustration_ && illustration_->getTag() != slot)
     {
-        border = theme::ToColor4F(
-            theme::LerpColor(RarityColor(data_.rarity), theme::kGold, 0.45f));
+        illustration_->removeFromParent();
+        illustration_ = nullptr;
     }
-    if (dimmed_ || !data_.playable)
+    if (!illustration_)
     {
-        border = theme::ToColor4F(Color3B(60, 64, 76), 0.9f);
+        if (slot < 0)
+            illustration_ = art::Icon(this, 8, kCardWidth, -1);
+        else if (slot >= 325)
+            illustration_ = art::Tile(this, "cooperative", slot - 325, 3, 2, 146, 204, -1);
+        else
+            illustration_ = art::Tile(this, "cards" + std::to_string(slot / 25), slot % 25,
+                                      5, 5, 146, 204, -1);
+        if (illustration_) illustration_->setTag(slot);
     }
-
-    theme::FillRoundRect(body_, rect, 10.0f, border);
-    Rect inner(rect.origin.x + 2, rect.origin.y + 2, rect.size.width - 4, rect.size.height - 4);
-    theme::FillRoundRect(body_, inner, 8.0f, theme::ToColor4F(dark));
-    if (data_.upgraded && !dimmed_ && data_.playable)
-    {
-        Rect upgraded(rect.origin.x + 5, rect.origin.y + 5, rect.size.width - 10,
-                      rect.size.height - 10);
-        theme::StrokeRoundRect(body_, upgraded, 7.0f, theme::ToColor4F(theme::kGold, 0.85f),
-                               1.5f);
-    }
-
-    Rect header(rect.origin.x + 2, 44.0f, rect.size.width - 4, 58.0f);
-    theme::FillRoundRect(body_, header, 8.0f, theme::ToColor4F(light, 0.85f));
-    body_->drawSolidRect(Vec2(rect.origin.x + 2, 46.0f), Vec2(rect.getMaxX() - 2, 48.0f),
-                         theme::ToColor4F(base, 0.9f));
-    if (targeting_)
-    {
-        // 指向性卡牌拖拽瞄准时，卡牌留在手牌原位，只描金边高亮。
-        theme::StrokeRoundRect(body_, rect, 10.0f, theme::ToColor4F(theme::kGold), 3.0f);
-        Rect glow(rect.origin.x - 3.0f, rect.origin.y - 3.0f, rect.size.width + 6.0f,
-                  rect.size.height + 6.0f);
-        theme::StrokeRoundRect(body_, glow, 12.0f,
-                               theme::ToColor4F(Color3B(255, 226, 150), 0.45f), 2.0f);
-    }
-
-    const Color3B cost_color = data_.playable ? theme::kGold : Color3B(190, 96, 90);
-    cost_badge_->drawSolidCircle(Vec2(-58, 78), 16.0f, 0, 24, theme::ToColor4F(cost_color));
-    cost_badge_->drawCircle(Vec2(-58, 78), 16.0f, 0, 24, false,
-                            theme::ToColor4F(Color3B(255, 255, 255), 0.5f));
-
-    if (!data_.playable)
-    {
-        theme::SetLabelColor(cost_label_, Color3B(250, 235, 235));
-        theme::SetLabelColor(name_label_, theme::kTextDim);
-    }
-    else
-    {
-        theme::SetLabelColor(cost_label_, Color3B(24, 26, 34));
-        theme::SetLabelColor(name_label_, theme::kText);
-    }
+    theme::SetLabelColor(cost_label_, (data_.playable || !hand_hover_) ? theme::kText : Color3B(255, 162, 146));
+    theme::SetLabelColor(name_label_, data_.upgraded ? theme::kGold : theme::kText);
     name_label_->setString(data_.upgraded ? data_.name + "+" : data_.name);
 
     FitLabel(name_label_, 98.0f, 30.0f);
     FitLabel(cost_label_, 26.0f, 22.0f);
 
-    // 手牌重叠时仍能看见左沿的感染计数，不把它混在易被遮住的中间关键词里。
+    // 展开详情时单独显示感染计数。
     const bool infected = data_.infection > 0;
     infection_badge_->clear();
     infection_label_->setVisible(infected);
@@ -387,10 +315,9 @@ void CardView::Redraw()
             if (!text.empty()) text += " · ";
             text += tags[i];
         }
-        label->setVisible(!text.empty());
+        label->setString(text);
         if (!text.empty())
         {
-            label->setString(text);
             label->setPositionX(infected ? 13.0f : 0.0f);
             FitLabel(label, infected ? 96.0f : 122.0f, 13.0f);
         }
@@ -406,6 +333,28 @@ void CardView::Redraw()
         damage_label_->setString(data_.blocked_reason);
         FitLabel(damage_label_, 122.0f, 16.0f);
     }
+    RefreshDetails();
+}
+
+void CardView::RefreshDetails()
+{
+    const bool details = hovered_ || inspecting_ || targeting_;
+    if (nameplate_) nameplate_->setPosition(details ? 8 : 0, details ? 81 : -77);
+    name_label_->setPosition(details ? 10 : 0, details ? 81 : -77);
+    if (illustration_)
+    {
+        const int value = details ? 39 : (data_.playable || !hand_hover_ ? 255 : 156);
+        illustration_->setColor(Color3B(value, value, value));
+    }
+    if (frame_)
+        frame_->setColor(details ? Color3B::WHITE : theme::CardRarityColor(data_.rarity));
+    type_label_->setVisible(details);
+    description_text_->setVisible(details);
+    infection_badge_->setVisible(details && data_.infection > 0);
+    infection_label_->setVisible(details && data_.infection > 0);
+    instance_label_->setVisible(details && !instance_label_->getString().empty());
+    instance_extra_label_->setVisible(details && !instance_extra_label_->getString().empty());
+    damage_label_->setVisible(details && !data_.blocked_reason.empty() && !data_.unplayable);
 }
 
 void CardView::SetBasePosition(const Vec2& position, float rotation, bool animated)
@@ -450,6 +399,7 @@ void CardView::SetHovered(bool hovered)
         return;
     }
     hovered_ = hovered;
+    RefreshDetails();
     if (!dragging_ && !targeting_)
     {
         ApplyTransform(true);

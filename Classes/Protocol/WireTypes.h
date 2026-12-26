@@ -601,6 +601,8 @@ struct RoomPlayer
     std::string displayName;
     bool ready = false;
     bool isHost = false;
+    // 保留席位但暂时断线的玩家 connected 为 false，凭证重连后恢复为 true。
+    bool connected = true;
 };
 
 struct RoomState
@@ -617,7 +619,11 @@ enum class JoinRejectReason : std::uint8_t
     RoomNotFound,
     RoomFull,
     RoomInProgress,
-    InvalidName
+    InvalidName,
+    InvalidCredential,
+    SeatOccupied,
+    RoomExpired,
+    RoomCompleted
 };
 
 struct JoinRoomRequest
@@ -625,6 +631,8 @@ struct JoinRoomRequest
     RoomId room = 0;
     bool hasRoom = false;
     std::string displayName;
+    // 非空表示携带重连凭证恢复原席位；空串表示新加入。
+    std::string credential;
 };
 
 struct JoinRoomResponse
@@ -633,6 +641,10 @@ struct JoinRoomResponse
     JoinRejectReason reason = JoinRejectReason::None;
     RoomState state;
     PlayerId player{};
+    // 以下字段自协议 v26 起使用：同一次冒险的稳定标识、新加入时房主签发的凭证、是否凭证重连。
+    RunId runId{};
+    std::string issuedCredential;
+    bool resumed = false;
 };
 
 struct RoomStateUpdate
@@ -643,6 +655,36 @@ struct RoomStateUpdate
 struct ReadyRequest
 {
     bool ready = false;
+};
+
+enum class LeaveRoomReason : std::uint8_t
+{
+    Left = 0,
+    SavedAndQuit = 1
+};
+
+// 访客主动离开：Left 永久离席，SavedAndQuit 保留席位等待凭证重连。
+struct LeaveRoomRequest
+{
+    LeaveRoomReason reason = LeaveRoomReason::SavedAndQuit;
+};
+
+struct LeaveRoomAck
+{
+    bool accepted = false;
+};
+
+enum class RoomPauseReason : std::uint8_t
+{
+    HostSavedAndQuit = 0
+};
+
+// 房主保存并退出前发给访客：房间暂停，等待房主恢复后凭凭证重新加入。
+struct RoomPausedNotice
+{
+    RoomPauseReason reason = RoomPauseReason::HostSavedAndQuit;
+    RoomId room = 0;
+    RunId runId{};
 };
 
 enum class RoomType : std::uint8_t
@@ -759,7 +801,10 @@ using Message = std::variant<
     PongMessage,
     ProtocolErrorMessage,
     AdventureActionMessage,
-    AdventureStateMessage>;
+    AdventureStateMessage,
+    LeaveRoomRequest,
+    LeaveRoomAck,
+    RoomPausedNotice>;
 
 } // namespace cts::protocol
 

@@ -21,6 +21,7 @@ namespace cocosthespire {
 
 class HandLayout;
 class FlatButton;
+class PotionBar;
 class RelicBar;
 class RunRecap;
 class TutorialOverlay;
@@ -135,6 +136,7 @@ private:
     cocos2d::Vec2 PositionOf(int entity_id) const;
     int HitTestEnemy(const cocos2d::Vec2& point) const;
     void TogglePause();
+    void RefreshPauseStatus();
 
     std::shared_ptr<TutorialRunContext> tutorial_;
     TutorialOverlay* tutorial_overlay_ = nullptr;
@@ -160,9 +162,12 @@ private:
     cocos2d::Label* discard_label_ = nullptr;
     cocos2d::Label* exhaust_label_ = nullptr;
     cocos2d::Label* turn_label_ = nullptr;
+    cocos2d::Label* gold_label_ = nullptr;
+    cocos2d::Label* pause_status_label_ = nullptr;
     cocos2d::Label* ally_state_label_ = nullptr;
     cocos2d::Label* play_notice_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
+    PotionBar* potion_bar_ = nullptr;
     FlatButton* potion_button_ = nullptr;
     cocos2d::Node* potion_panel_ = nullptr;
     std::vector<int> displayed_potions_;

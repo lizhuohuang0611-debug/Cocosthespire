@@ -833,10 +833,10 @@ void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step, const Repl
         if (count > 3) root->setScale(std::min(1.0f, (spacing - 4.0f) / 222.0f));
         field->addChild(root);
         auto* art = DrawNode::create();
-        battle_art::DrawEnemy(art, boss, first_enemy + i);
+        auto name = EntityName(record, snapshot, unit.id);
+        battle_art::DrawEnemy(art, boss, first_enemy + i, name);
         if (feigning) art->setOpacity(125);
         root->addChild(art);
-        auto name = EntityName(record, snapshot, unit.id);
         if (feigning) name += " · 假死";
         else if (enemy.phase > 1) name += " · 阶段 " + std::to_string(enemy.phase);
         if (guarded) name += " · 换阶段保护";

@@ -5,6 +5,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "Network/ReconnectCredential.h"
 #include "Protocol/Codec.h"
 
 namespace cts::network
@@ -70,11 +71,12 @@ protocol::BattleFrame FrameForSeat(const protocol::BattleFrame& frame, protocol:
 }
 
 HostSession::HostSession(TcpSocket listener, protocol::RoomId room, std::string hostName,
-                         std::unique_ptr<IBattleCore> core)
+                         std::unique_ptr<IBattleCore> core, protocol::RunId runId)
     : listener_(std::move(listener)),
       core_(std::move(core)),
       room_(room, hostName),
-      roomId_(room)
+      roomId_(room),
+      runId_(runId)
 {
 }
 
@@ -88,9 +90,89 @@ protocol::RoomId HostSession::Room() const
     return roomId_;
 }
 
+protocol::RunId HostSession::RunId() const
+{
+    return runId_;
+}
+
 std::uint16_t HostSession::Port() const
 {
     return listener_.LocalPort();
+}
+
+bool HostSession::Resumable() const
+{
+    return !completed_ && room_.HasGuest() && !room_.GuestConnected();
+}
+
+const std::string& HostSession::GuestCredential() const
+{
+    return room_.GuestCredential();
+}
+
+void HostSession::RestoreGuestSeat(const std::string& displayName,
+                                   const std::string& credential)
+{
+    room_.RestoreGuest(displayName, credential);
+}
+
+bool HostSession::ArmPendingRestoredBattle(const protocol::RoomCheckpoint& checkpoint,
+                                           RestoreBattleFactory restoreFactory,
+                                           protocol::BattleId fresh)
+{
+    if (!restoreFactory || room_.Phase() != protocol::RoomPhase::Lobby || !room_.HasGuest())
+    {
+        return false;
+    }
+    checkpoint_ = checkpoint;
+    hasCheckpoint_ = true;
+    restoreFactory_ = std::move(restoreFactory);
+    pendingRestoredSetup_ = restoreFactory_(checkpoint_, fresh);
+    return true;
+}
+
+void HostSession::PauseAndCloseGuests(protocol::RoomPauseReason reason)
+{
+    if (guest_.has_value() && guestJoined_)
+    {
+        protocol::RoomPausedNotice notice;
+        notice.reason = reason;
+        notice.room = roomId_;
+        notice.runId = runId_;
+        guest_->Send(protocol::Message{notice});
+    }
+    if (guest_.has_value())
+    {
+        guest_->Close();
+        guest_.reset();
+    }
+    guestJoined_ = false;
+    guestSavedQuit_ = false;
+    guestLeft_ = false;
+}
+
+bool HostSession::TakeGuestSavedQuit()
+{
+    const bool value = guestSavedQuit_;
+    guestSavedQuit_ = false;
+    return value;
+}
+
+bool HostSession::TakeGuestLeft()
+{
+    const bool value = guestLeft_;
+    guestLeft_ = false;
+    return value;
+}
+
+void HostSession::MarkCompleted()
+{
+    completed_ = true;
+}
+
+bool HostSession::Completed() const
+{
+    return completed_;
 }
 
 void HostSession::SetAdventureHandler(
@@ -370,14 +452,50 @@ void HostSession::HandleGuestMessage(const protocol::Message& message)
                 }
                 return;
             }
-            const JoinOutcome outcome = room_.JoinGuest(value.displayName);
+            if (completed_)
+            {
+                response.accepted = false;
+                response.reason = protocol::JoinRejectReason::RoomCompleted;
+                response.state = room_.Snapshot();
+                SendToGuest(protocol::Message{response});
+                if (guest_.has_value())
+                {
+                    guest_->Close();
+                    guest_.reset();
+                }
+                return;
+            }
+            const bool hasCredential = !value.credential.empty();
+            std::string issued;
+            if (!hasCredential)
+            {
+                issued = GenerateReconnectCredential();
+                if (!IsValidReconnectCredential(issued))
+                {
+                    response.accepted = false;
+                    response.reason = protocol::JoinRejectReason::InvalidCredential;
+                    response.state = room_.Snapshot();
+                    SendToGuest(protocol::Message{response});
+                    if (guest_.has_value())
+                    {
+                        guest_->Close();
+                        guest_.reset();
+                    }
+                    return;
+                }
+            }
+            const JoinOutcome outcome =
+                room_.JoinGuest(value.displayName, value.credential, issued);
             response.accepted = outcome.accepted;
             response.reason = outcome.reason;
             response.state = room_.Snapshot();
+            response.runId = runId_;
             if (outcome.accepted)
             {
                 guestJoined_ = true;
                 response.player = protocol::kGuestPlayer;
+                response.resumed = outcome.resumed;
+                response.issuedCredential = hasCredential ? std::string{} : issued;
                 SendToGuest(protocol::Message{response});
                 BroadcastRoomState();
                 return;
@@ -415,6 +533,53 @@ void HostSession::HandleGuestMessage(const protocol::Message& message)
             }
             BroadcastRoomState();
             TryLaunchPendingRestoredBattle();
+        }
+        else if constexpr (std::is_same_v<T, protocol::LeaveRoomRequest>)
+        {
+            if (!guestJoined_)
+            {
+                protocol::ProtocolErrorMessage error;
+                error.code = 401;
+                error.detail = "join room first";
+                SendToGuest(protocol::Message{error});
+                return;
+            }
+            protocol::LeaveRoomAck ack;
+            ack.accepted = true;
+            SendToGuest(protocol::Message{ack});
+            const bool inBattle =
+                battleRunning_ && activeBattle_.has_value() &&
+                room_.Phase() == protocol::RoomPhase::InBattle;
+            if (value.reason == protocol::LeaveRoomReason::SavedAndQuit)
+            {
+                guestSavedQuit_ = true;
+                if (inBattle)
+                {
+                    AbortBattleForDeparture(true);
+                }
+                else
+                {
+                    room_.ReserveGuest();
+                }
+            }
+            else
+            {
+                guestLeft_ = true;
+                if (inBattle)
+                {
+                    AbortBattleForDeparture(false);
+                }
+                else
+                {
+                    room_.LeaveGuest();
+                }
+            }
+            guestJoined_ = false;
+            if (guest_.has_value())
+            {
+                guest_->Close();
+                guest_.reset();
+            }
         }
         else if constexpr (std::is_same_v<T, protocol::CommandEnvelopeMessage>)
         {
@@ -483,6 +648,10 @@ void HostSession::HandleGuestMessage(const protocol::Message& message)
 void HostSession::HandleGuestDisconnected()
 {
     guest_.reset();
+    if (!guestJoined_)
+    {
+        return;
+    }
     guestJoined_ = false;
     if (battleRunning_ && activeBattle_.has_value() && room_.Phase() == protocol::RoomPhase::InBattle)
     {
@@ -490,8 +659,31 @@ void HostSession::HandleGuestDisconnected()
         const protocol::BattleUpdate stoppedUpdate = core_->Abort(oldBattle, protocol::BattleStopReason::RoomAborted);
         battleRunning_ = false;
         activeBattle_.reset();
-        room_.AbortBattle(false);
         Dispatch(stoppedUpdate);
+        room_.ReserveGuest();
+        if (hasCheckpoint_ && restoreFactory_)
+        {
+            const protocol::BattleId fresh{static_cast<std::uint64_t>(oldBattle) + 1};
+            pendingRestoredSetup_ = restoreFactory_(checkpoint_, fresh);
+        }
+    }
+    else
+    {
+        room_.ReserveGuest();
+    }
+}
+
+void HostSession::AbortBattleForDeparture(bool keepReservedSeat)
+{
+    const protocol::BattleId oldBattle = *activeBattle_;
+    const protocol::BattleUpdate stoppedUpdate =
+        core_->Abort(oldBattle, protocol::BattleStopReason::RoomAborted);
+    battleRunning_ = false;
+    activeBattle_.reset();
+    Dispatch(stoppedUpdate);
+    if (keepReservedSeat)
+    {
+        room_.ReserveGuest();
         if (hasCheckpoint_ && restoreFactory_)
         {
             const protocol::BattleId fresh{static_cast<std::uint64_t>(oldBattle) + 1};

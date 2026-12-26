@@ -23,6 +23,8 @@ extern const cocos2d::Color3B kDisabled;
 extern const cocos2d::Color3B kAttackColor;
 extern const cocos2d::Color3B kSkillColor;
 extern const cocos2d::Color3B kPowerColor;
+extern const cocos2d::Color3B kSurface;
+extern const cocos2d::Color3B kOutline;
 
 extern const cocos2d::Color4F kPanelFill;
 extern const cocos2d::Color4F kPanelBorder;
@@ -45,13 +47,12 @@ void DrawPanel(cocos2d::DrawNode* node, const cocos2d::Rect& rect, float radius,
                const cocos2d::Color4F& fill, const cocos2d::Color4F& border);
 
 cocos2d::Color3B CardColor(CardType type);
+cocos2d::Color3B CardRarityColor(CardRarity rarity);
 
-/// 深色渐变背景 + 缓慢上浮的菱形装饰（不依赖图片资源）。
 void AddBackground(cocos2d::Node* parent);
 
 }  // namespace theme
 
-/// 无贴图按钮：圆角矩形 + 文字，支持悬停/按下/禁用三态。
 class FlatButton : public cocos2d::Node
 {
 public:
@@ -84,7 +85,7 @@ private:
     void Redraw();
     bool HitTest(const cocos2d::Vec2& world_point) const;
 
-    cocos2d::DrawNode* background_ = nullptr;
+    cocos2d::Sprite* background_ = nullptr;
     cocos2d::Label* label_ = nullptr;
     cocos2d::Rect local_rect_;
     std::function<void()> on_click_;

@@ -19,7 +19,8 @@
 namespace cts::protocol
 {
 
-inline constexpr std::uint16_t kProtocolVersion = 25;  // 联机药水奖励与本人牌堆。
+inline constexpr std::uint16_t kProtocolVersion = 26;  // 凭证重连改变大厅消息格式。
+inline constexpr std::uint16_t kBattleFramePayloadVersion = 25;  // 战斗帧负载与大厅握手独立。
 inline constexpr std::size_t kFrameHeaderBytes = 12;
 
 enum class MessageType : std::uint16_t
@@ -39,7 +40,10 @@ enum class MessageType : std::uint16_t
     Pong = 13,
     ProtocolError = 14,
     AdventureAction = 15,
-    AdventureState = 16
+    AdventureState = 16,
+    LeaveRoomRequest = 17,
+    LeaveRoomAck = 18,
+    RoomPausedNotice = 19
 };
 
 struct FrameHeader
