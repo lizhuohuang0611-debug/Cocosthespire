@@ -31,6 +31,19 @@ bool Contains(std::string_view text, std::string_view part) {
   return text.find(part) != std::string_view::npos;
 }
 
+void CheckPlayerCopy(std::string_view text) {
+  Require(!text.empty() && text.find_first_of("\r\n") == std::string_view::npos,
+          "事件选项须是一段简短的效果说明");
+  const auto characters = std::count_if(text.begin(), text.end(), [](unsigned char c) {
+    return (c & 0xc0) != 0x80;
+  });
+  Require(characters <= 60, "事件选项应保持简短");
+  for (std::size_t i = 1; i < text.size(); ++i) {
+    Require(!(text[i - 1] >= 'A' && text[i - 1] <= 'Z' && text[i] >= '0' && text[i] <= '9'),
+            "事件文案不得显示遗物、卡牌、阵容或招式内部编号");
+  }
+}
+
 EventPlayer Player() {
   EventPlayer player;
   player.player = PlayerId{1};
@@ -61,6 +74,7 @@ void CheckCatalog() {
                        event.id == Id::Z05;
     Require(event.options.size() == (three ? 3u : 2u), "事件初选项数量错误");
     for (auto option : event.options) {
+      CheckPlayerCopy(option);
       Require(option == "离开。" || Contains(option, "："), "选项须展示名称及效果");
     }
     switch (event.decision) {
@@ -84,18 +98,28 @@ void CheckCatalog() {
   Require(Contains(merchant[0], "50 金币") && Contains(merchant[0], "超级铁斩波") &&
           Contains(merchant[1], "25 金币") && Contains(merchant[1], "超级痛击") &&
           Contains(merchant[2], "离开"), "卡牌商人价格、牌名或顺序错误");
+  Require(Contains(FindEvent(Id::T16)->options[0], "65% 获得 70 金币") &&
+          Contains(FindEvent(Id::T16)->options[0], "35% 失去 10 点生命"), "随机事件应保留实际风险");
+  Require(FindEvent(Id::Y03)->options[0] == "保留整块晶体：获得【盐晶片】。" &&
+          Contains(FindEvent(Id::F01)->options[1], "首次攻击前，获得 18 点格挡"),
+          "教学遗物和最终事件应显示简单的效果说明");
   Require(Contains(FindEvent(Id::T22)->options[0], "第 3 回合") &&
           Contains(FindEvent(Id::T23)->options[0], "45 金币") &&
           Contains(FindEvent(Id::T23)->options[0], "加赛"), "战斗条件奖励预览错误");
 }
 
 void CheckEncounterPreviews() {
-  Require(Contains(FindEvent(Id::Y02)->options[0], "W03 锹甲虫＋酸囊虫") &&
-          Contains(FindEvent(Id::Z02)->options[0], "W07 石像鬼＋守钟人") &&
-          Contains(FindEvent(Id::D02)->options[0], "W11 网斗士＋重装角斗士"),
-          "专属遗物战斗须按出场顺序展示完整组名");
+  constexpr std::array eventIds{Id::Y02, Id::Z02, Id::D02};
+  constexpr std::array<std::string_view, 3> opponents{"锹甲虫和酸囊虫", "石像鬼和守钟人", "网斗士和重装角斗士"};
+  constexpr std::array<std::string_view, 3> tags{"W03", "W07", "W11"};
+  for (std::size_t i = 0; i < eventIds.size(); ++i) {
+    const auto* encounter = FindEventEncounter(eventIds[i], static_cast<int>(i) + 1);
+    Require(Contains(FindEvent(eventIds[i])->options[0], opponents[i]) && encounter && encounter->tag == tags[i],
+            "事件只展示对手名称，同时保持真实阵容不变");
+  }
   const auto entry = ArenaOptions(false);
   const auto rematch = ArenaOptions(true);
+  for (const auto text : rematch) CheckPlayerCopy(text);
   Require(entry[0] == FindEvent(Id::T23)->options[0] && entry[1] == FindEvent(Id::T23)->options[1] &&
           Contains(entry[0], "登台") && Contains(entry[1], "离开") &&
           Contains(rematch[0], "收手") && Contains(rematch[0], "45 金币") &&
