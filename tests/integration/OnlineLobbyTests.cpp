@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <initializer_list>
 #include <iostream>
 #include <map>
@@ -38,6 +39,7 @@
 #include "Network/OnlineAdventure.h"
 #include "Network/OnlineLobby.h"
 #include "Network/ProtocolConversions.h"
+#include "Records/Replay.h"
 
 namespace {
 namespace network = cts::network;
@@ -325,6 +327,13 @@ void ConfirmOnlineCharacters(network::OnlineLobby& host, network::OnlineLobby& g
   });
 }
 
+network::OnlineAdventureAction PotionAction(network::OnlineAdventureActionType type,
+    const network::OnlinePlayerAdventureView& seat, int arg, int expected = -1) {
+  network::OnlineAdventureAction action{type, arg, expected};
+  action.potionToken = seat.potionToken;
+  return action;
+}
+
 void FinishOnlineSetup(network::OnlineLobby& host, network::OnlineLobby& guest) {
   ConfirmOnlineCharacters(host, guest);
   SendSetupAction(host, network::OnlineAdventureActionType::ChooseAncient, 0);
@@ -349,12 +358,26 @@ void FinishOnlineSetup(network::OnlineLobby& host, network::OnlineLobby& guest) 
   });
   SendSetupAction(host, network::OnlineAdventureActionType::ConfirmAncient);
   SendSetupAction(guest, network::OnlineAdventureActionType::ConfirmAncient);
-  Pump(host, guest, [&] {
+  using Phase = network::OnlineAdventurePhase;
+  for (int step = 0; step < 8; ++step) {
+    Pump(host, guest, [&] {
+      const auto view = host.AdventureView();
+      const auto remote = guest.AdventureView();
+      return host.HostRun() && view.players.size() == 2 && remote.revision == view.revision &&
+             remote.phase == view.phase;
+    });
     const auto view = host.AdventureView();
-    return view.phase == network::OnlineAdventurePhase::Map && view.players.size() == 2 &&
-           guest.AdventureView().revision == view.revision &&
-           guest.AdventureView().phase == network::OnlineAdventurePhase::Map;
-  });
+    if (view.phase == Phase::Map) return;
+    Require(view.phase == Phase::RewardPotion, "Unexpected setup phase after confirming Ancients");
+    for (std::size_t i = 0; i < view.players.size(); ++i) {
+      if (view.players[i].done) continue;
+      Require((i == 0 ? host : guest).SubmitAdventureAction(PotionAction(
+                  network::OnlineAdventureActionType::ChoosePotionReward, view.players[i], -2)),
+              "Could not skip setup potion in the seeded battle fixture");
+    }
+    Pump(host, guest, [&] { return host.AdventureView().revision > view.revision; });
+  }
+  Require(false, "Setup potion phases did not settle");
 }
 
 bool SameReceiptCard(const network::OnlineCardRef& actual, const network::OnlineCardRef& expected) {
@@ -522,12 +545,50 @@ void CheckOnlineAncientTargets(cts::battle::RelicDefinitionId guestAncient) {
   std::cout << "[PASS] OnlineLobby: independent classic Ancient targets, pre-confirm edits and committed decks\n";
 }
 
+void CheckHostSeedRoll() {
+  namespace content = cts::content;
+  network::OnlineLobby host, guest;
+  const auto initial = network::OnlineLobby::RollAdventureSeed();
+  Require(!host.HostAdventureSeed() && !host.RerollAdventureSeed() &&
+              host.StartAdventureHost("Seed", "Host", initial, protocol::RoomId{4106}, HostConfig()) &&
+              host.HostAdventureSeed() == initial && host.RerollAdventureSeed() &&
+              host.HostAdventureSeed() != initial,
+          "Random creation and host reroll must update only a real adventure lobby");
+  const auto locked = host.HostAdventureSeed().value();
+  Require(guest.JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()), "Seed fixture join failed");
+  Pump(host, guest, [&] { return host.Host()->GuestJoined() && guest.GuestJoined(); });
+  Require(host.ReadyHost(true) && guest.ReadyGuest(true), "Seed fixture ready failed");
+  Pump(host, guest, [&] { return host.BothReady(); });
+  Require(host.StartAdventure() && !host.RerollAdventureSeed() && host.HostAdventureSeed() == locked &&
+              !guest.HostAdventureSeed() && !guest.RerollAdventureSeed(),
+          "Only the host lobby may reroll; its seed locks at character selection");
+  Pump(host, guest, [&] { return guest.GuestAdventureStarted(); });
+  ConfirmOnlineCharacters(host, guest);
+  struct SeedRandom final : cts::battle::DecisionRandom {
+    explicit SeedRandom(std::uint64_t seed) : engine(seed) {}
+    std::uint32_t uniformIndex(std::uint32_t count) override {
+      return count <= 1 ? 0 : std::uniform_int_distribution<std::uint32_t>(0, count - 1)(engine);
+    }
+    std::mt19937_64 engine;
+  };
+  SeedRandom rng(locked ^ 0xC0FFEE123456789ULL);
+  const auto expected = content::AncientOffer::DrawPlayable(content::CardPool::Ironclad, true, rng);
+  const auto shown = guest.AdventureView().players[0].ancientChoices;
+  Require(expected && shown.size() == expected->preview().candidates.size() &&
+              std::equal(shown.begin(), shown.end(), expected->preview().candidates.begin(),
+                  [](const auto& view, const auto& candidate) {
+                    return view.id == static_cast<std::uint64_t>(candidate.id);
+                  }), "Rerolled seed did not reach the production setup RNG");
+  std::cout << "[PASS] OnlineLobby: host random seed reroll, scope and start lock\n";
+}
+
 void CheckAdventureStartAndBattleSync() {
   network::OnlineLobby host;
   Require(host.StartAdventureHost("冒险房间", "房主一", 20261220, protocol::RoomId{6789},
                                   HostConfig()),
           "Adventure host failed to start");
-  Require(host.HostClient() != nullptr, "Adventure host state missing");
+  Require(host.HostClient() != nullptr && host.HostAdventureSeed() == 20261220,
+          "Explicit deterministic adventure seed missing");
   Require(!host.StartAdventureBattle() && !host.LastError().empty(),
           "Battle started before both players ready");
 
@@ -925,9 +986,10 @@ void RequireSharedStatistics(const network::OnlineAdventureView& host,
               guest.statistics->seats.size() == 2 && host.players.size() == 2 &&
               guest.players.size() == 2,
           "Host and guest must each receive both recap seats");
-  const auto bytes = cts::content::EncodeRunStatistics(*host.statistics);
+  const auto projection = cts::content::RunStatisticsEncoding::OnlineProjection;
+  const auto bytes = cts::content::EncodeRunStatistics(*host.statistics, projection);
   Require(!bytes.empty() && bytes == cts::content::EncodeRunStatistics(*guest.statistics) &&
-              host.statistics->seed == 0,
+              host.statistics->seed == 0 && guest.statistics->seed == 0,
           "Host and guest recap payloads must match without exposing the campaign seed");
   for (std::size_t i = 0; i < host.statistics->seats.size(); ++i) {
     const auto& seat = host.statistics->seats[i];
@@ -1117,6 +1179,13 @@ void CheckOnlinePlayableBattleLoop() {
                           : guest.SubmitAdventureAction(pick),
                 "Reward card action failed");
       }
+    } else if (current.phase == network::OnlineAdventurePhase::RewardPotion) {
+      for (std::size_t i = 0; i < current.players.size(); ++i) {
+        if (current.players[i].done) continue;
+        Require((i == 0 ? host : guest).SubmitAdventureAction(PotionAction(
+                    network::OnlineAdventureActionType::ChoosePotionReward, current.players[i], -2)),
+                "TCP battle potion action failed");
+      }
     }
     Pump(host, guest, [&] {
       return host.AdventureView().revision > current.revision &&
@@ -1166,12 +1235,119 @@ void CheckOnlinePlayableBattleLoop() {
   std::cout << "[PASS] OnlineLobby: automated battle, reward, map advance and route conflict\n";
 }
 
+struct OnlineReplayDirectory {
+  std::filesystem::path path;
+  OnlineReplayDirectory() {
+    std::random_device random;
+    const auto root = std::filesystem::temp_directory_path();
+    for (int i = 0; i < 8; ++i) {
+      auto candidate = root / ("cts-replay-tcp-test-" + std::to_string(random()) + "-" + std::to_string(random()));
+      if (std::filesystem::create_directory(candidate)) {
+        path = std::move(candidate);
+        return;
+      }
+    }
+    throw std::runtime_error("Could not reserve an isolated TCP replay test directory");
+  }
+  ~OnlineReplayDirectory() {
+    cts::records::FlushReplayWrites();
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+  }
+};
+
+struct OnlineReplayTrace {
+  std::uint64_t attempt = 0;
+  unsigned begins = 0, aborts = 0, completes = 0;
+  cts::battle::BattleId battle{};
+  bool valid = true;
+  bool hostSeen = false, guestSeen = false;
+  std::optional<cts::battle::BattleOutcome> terminal;
+};
+
+class OnlineReplaySpy final : public cts::content::ReplayCapture {
+ public:
+  OnlineReplaySpy(OnlineReplayTrace& trace, const std::filesystem::path& path)
+      : trace_(trace), recorder_(cts::records::MakeReplayRecorder(path)) {}
+
+  void Begin(const std::string& runId, const cts::content::FightStatistics& fight,
+             const cts::battle::BattleSetup& setup) noexcept override {
+    ++trace_.begins;
+    trace_.battle = fight.id;
+    trace_.valid &= !runId.empty() && setup.battle == fight.id && setup.enemyHitsAllPlayers &&
+                    setup.players.size() == 2;
+    trace_.hostSeen = trace_.guestSeen = false;
+    trace_.terminal.reset();
+    recorder_->Begin(runId, fight, setup);
+  }
+
+  void Observe(const cts::battle::BattleFrame& frame,
+               const cts::battle::CommandEnvelope* command) noexcept override {
+    trace_.valid &= frame.snapshot.stamp.battle == trace_.battle;
+    if (command) {
+      trace_.hostSeen |= command->claimedPlayer == cts::battle::PlayerId{1};
+      trace_.guestSeen |= command->claimedPlayer == cts::battle::PlayerId{2};
+    }
+    trace_.terminal = frame.snapshot.outcome;
+    recorder_->Observe(frame, command);
+  }
+
+  std::uint64_t Complete(cts::battle::BattleOutcome outcome) noexcept override {
+    ++trace_.completes;
+    trace_.valid &= trace_.terminal == outcome;
+    trace_.attempt = recorder_->Complete(outcome);
+    return trace_.attempt;
+  }
+
+  void Abort() noexcept override {
+    ++trace_.aborts;
+    recorder_->Abort();
+  }
+
+ private:
+  OnlineReplayTrace& trace_;
+  std::unique_ptr<cts::content::ReplayCapture> recorder_;
+};
+
 void CheckOnlineDefeatStatistics() {
   using namespace cts::battle;
+  const OnlineReplayDirectory directory;
+  OnlineReplayTrace trace;
+  unsigned factories = 0;
   network::OnlineLobby host;
   network::OnlineLobby guest;
+  host.SetReplayRecorderFactory([&] {
+    ++factories;
+    return std::make_unique<OnlineReplaySpy>(trace, directory.path);
+  });
   StartOnlineAdventure(host, guest, 20261220);
   EnterFirstOnlineBattle(host, guest);
+  const auto first = host.HostClient()->latestSnapshot().value().stamp.battle;
+  Require(factories == 1 && trace.begins == 1 && trace.battle == first,
+          "Host setup did not install the recorder for the TCP battle");
+  guest.LeaveGuest();
+  Pump(host, guest, [&] { return !host.Host()->GuestJoined() && host.Host()->PendingRestoredBattle(); });
+  Require(trace.aborts == 1 && trace.completes == 0 && host.HostRun()->Statistics().fights.empty(),
+          "Disconnect did not invalidate the old attempt");
+  Require(guest.JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()),
+          "Could not reconnect to the same TCP room");
+  Pump(host, guest, [&] { return guest.GuestJoined() && host.Host()->GuestJoined(); });
+  Require(guest.ReadyGuest(true), "Rejoined guest could not ready itself");
+  Pump(host, guest, [&] { return host.HostBattleStarted() && guest.GuestBattleStarted(); });
+  Require(trace.begins == 2 && trace.battle != first && trace.aborts == 1 && factories == 1,
+          "Recovery did not reuse the host recorder for a fresh attempt");
+  const auto guest_snapshot = guest.GuestClient()->latestSnapshot().value();
+  const auto& hand = guest_snapshot.players[1].hand;
+  const auto defend_id = cts::content::CardId(cts::content::CardPool::Silent, 2);
+  const auto defend = std::find_if(hand.begin(), hand.end(), [=](const auto& card) {
+    return card.definition == defend_id;
+  });
+  Require(defend != hand.end() &&
+              guest.GuestClient()->submit(guest_snapshot.stamp, PlayCardCommand{defend->id, {}}) != CommandId{},
+          "Rejoined guest could not play a card from its private hand");
+  Pump(host, guest, [&] {
+    return guest.GuestClient()->latestSnapshot()->stamp.version > guest_snapshot.stamp.version;
+  });
   cocosthespire::BattleFacadeAdapter host_facade(
       std::make_unique<cocosthespire::OnlineBattleView>(*host.HostClient()), PlayerId{1});
   cocosthespire::BattleFacadeAdapter guest_facade(
@@ -1187,7 +1363,45 @@ void CheckOnlineDefeatStatistics() {
            remote.revision == host.AdventureView().revision;
   });
   const auto terminal = host.AdventureView();
-  RequireSharedStatistics(terminal, guest.AdventureView());
+  const auto remote = guest.AdventureView();
+  RequireSharedStatistics(terminal, remote);
+  Require(trace.valid && trace.hostSeen && trace.guestSeen && trace.completes == 1 && trace.aborts == 1 &&
+              !host.FinishAdventureBattle() && terminal.statistics->fights.size() == 1 &&
+              remote.statistics->fights.size() == 1 && trace.attempt != 0 &&
+              terminal.statistics->fights[0].replayAttempt == trace.attempt &&
+              remote.statistics->fights[0].replayAttempt == 0,
+          "Only the host may index the complete TCP recording; both seats must have been observed");
+  cts::records::FlushReplayWrites();
+  const auto replay = cts::records::LoadReplay(directory.path, terminal.statistics->id,
+                                              final_frame.stamp.battle, trace.attempt);
+  Require(replay.status == cts::records::ReplayStatus::Ready && replay.record &&
+              replay.record->seats.size() == 2 && !replay.record->steps.empty() &&
+              replay.record->steps.back().frame.snapshot.outcome == protocol::BattleOutcome::Defeat,
+          "Host did not persist the restarted TCP battle through the terminal frame");
+  const auto& steps = replay.record->steps;
+  Require(!steps.front().frame.snapshot.players[0].hand.empty() &&
+              steps.front().handCounts[1] == hand.size() && steps.front().handCounts[1] > 0,
+          "Replay must keep the host hand and a nonempty guest hand count");
+  bool guestPlay = false;
+  for (const auto& step : steps) {
+    Require(!step.frame.snapshot.privatePiles && step.frame.snapshot.players[1].hand.empty() &&
+                step.frame.snapshot.players[1].potions.empty() &&
+                (!step.frame.snapshot.pendingChoice || step.frame.snapshot.pendingChoice->owner != protocol::kGuestPlayer),
+            "Recorder exposed guest hand, potions, pending choices or pile order");
+    for (const auto& event : step.frame.events) {
+      if (const auto* played = std::get_if<protocol::CardPlayedEvent>(&event.data);
+          played && played->player == protocol::kGuestPlayer) {
+        guestPlay = true;
+        Require(played->card.id == protocol::CardInstanceId{}, "Guest public play leaked its private card ID");
+      }
+    }
+  }
+  Require(guestPlay, "Replay did not show the guest's publicly played card");
+  const auto files = std::count_if(std::filesystem::directory_iterator(directory.path),
+      std::filesystem::directory_iterator{}, [](const auto& file) {
+        return file.path().extension() == ".ctsreplay";
+      });
+  Require(files == 1, "Disconnected attempt left an extra replay on disk");
   Require(terminal.defeated && terminal.statistics->outcome == BattleOutcome::Defeat &&
               !terminal.statistics->active && terminal.statistics->fights.size() == 1 &&
               terminal.statistics->fights.front().id == final_frame.stamp.battle &&
@@ -1247,6 +1461,16 @@ class AdventureFlowPair {
 
   bool Submit(battle::PlayerId seat, Action type, int arg = -1, int arg2 = -1) {
     return Send(seat, {type, arg, arg2, ++requestId_});
+  }
+
+  bool SubmitPotion(battle::PlayerId seat, Action type, int arg, int expected = -1) {
+    auto action = PotionAction(type, View().players.at(seat == kHostSeat ? 0 : 1), arg, expected);
+    return SendPotion(seat, action);
+  }
+
+  bool SendPotion(battle::PlayerId seat, network::OnlineAdventureAction action) {
+    action.requestId = ++requestId_;
+    return Send(seat, action);
   }
 
   bool ConfirmTargets(battle::PlayerId seat, Action type, int option, int token,
@@ -1322,6 +1546,216 @@ class AdventureFlowPair {
   std::optional<bool> guestResult_;
   std::uint64_t requestId_ = 0;
 };
+
+void CheckPotionRewardsAndInventory() {
+  using content::RoomType;
+  using Source = content::PotionRewardSource;
+  using Id = content::PotionId;
+  constexpr std::uint64_t seed = 12;
+  constexpr auto blood = static_cast<int>(Id::BloodPotion);
+  constexpr auto juice = static_cast<int>(Id::FruitJuice);
+  content::AncientResult starting{content::ancient::C01,
+      content::StarterDeck(content::CardPool::Ironclad), 55, 80};
+  starting.goldBonus = 1000;
+  content::AdventureRun initial({{kHostSeat, content::kIroncladCharacter, starting},
+                                 {kGuestSeat, content::kIroncladCharacter, starting}},
+      FixtureRoute({RoomType::Monster, RoomType::Elite, RoomType::Shop}), seed, {}, {15, 15, 35, 35, 100});
+  auto checkpoint = initial.Checkpoint().value();
+  // Inject initial inventories, never the combat drop or the shop stock under test.
+  auto& host = *const_cast<content::SeatAssets*>(checkpoint.resources.Assets(kHostSeat));
+  auto& guest = *const_cast<content::SeatAssets*>(checkpoint.resources.Assets(kGuestSeat));
+  const auto install = [](content::SeatAssets& seat, std::initializer_list<Id> ids) {
+    std::vector<battle::PotionDefinitionId> potions;
+    for (const auto id : ids) potions.push_back(static_cast<battle::PotionDefinitionId>(id));
+    Require(seat.potions.ReplaceBattleContents(potions), "Could not set starter potion fixture");
+  };
+  install(host, {Id::BloodPotion, Id::BloodPotion, Id::FruitJuice});
+  install(guest, {Id::BlockPotion, Id::BlockPotion, Id::BloodPotion});
+  host.QueuePotionDrop(Id::StrengthPotion, Source::Relic);
+  content::AdventureRun run(std::move(checkpoint));
+  AdventureFlowPair pair(run, seed);
+  const auto opening = pair.View();
+  Require(opening.phase == Phase::Map && opening.players[0].potionToken && opening.players[1].potionToken,
+          "Map inventory must carry per-seat tokens");
+  const auto crossSeat = PotionAction(Action::DiscardAdventurePotion, opening.players[0], 0,
+                                      static_cast<int>(Id::BlockPotion));
+  Require(!pair.SendPotion(kGuestSeat, crossSeat) &&
+              !pair.SubmitPotion(kGuestSeat, Action::DiscardAdventurePotion, 0, blood) &&
+              !pair.SubmitPotion(kGuestSeat, Action::UseAdventurePotion, 0, static_cast<int>(Id::BlockPotion)),
+          "Host accepted another seat's token, the wrong potion ID, or a battle-only potion");
+  // A new network request ID and the same potion in the shifted slot must not replay the click.
+  const auto drink = PotionAction(Action::UseAdventurePotion, opening.players[0], 0, blood);
+  Require(pair.SendPotion(kHostSeat, drink) && !pair.SendPotion(kHostSeat, drink), "Map potion replay was accepted");
+  const auto second = pair.View();
+  Require(second.players[0].hp == 71 && second.players[0].potions.size() == 2 &&
+              second.players[1].potionToken == opening.players[1].potionToken &&
+              second.players[1].potions == opening.players[1].potions,
+          "Map use did not heal the correct seat and invalidate only its inventory token");
+  const auto preBattle = PotionAction(Action::DiscardAdventurePotion, second.players[1], 0,
+                                     static_cast<int>(Id::BlockPotion));
+  auto completeCards = [&] {
+    Require(pair.View().phase == Phase::RewardCards, "Expected card rewards before potions");
+    for (int round = 0; round < 8 && pair.View().phase == Phase::RewardCards; ++round) {
+      const auto view = pair.View();
+      for (std::size_t seat = 0; seat < 2; ++seat) {
+        if (view.players[seat].done) continue;
+        Require(!view.players[seat].potionReward &&
+                    pair.Submit(seat == 0 ? kHostSeat : kGuestSeat, Action::ChooseCard, -1,
+                                view.players[seat].rewardCardGroup),
+                "Potion offer appeared before both seats finished all card groups");
+      }
+    }
+  };
+  pair.Enter(0, Phase::Battle);
+  Require(!pair.SendPotion(kGuestSeat, preBattle), "In-battle discard used a map token");
+  pair.WinBattle(run);
+  completeCards();
+  const auto drops = pair.View();
+  const auto& hostDrop = drops.players[0];
+  const auto& guestDrop = drops.players[1];
+  Require(drops.phase == Phase::RewardPotion && hostDrop.potionRewardSource == Source::Battle &&
+              hostDrop.potionReward == static_cast<std::uint32_t>(run.Resources().Assets(kHostSeat)->drops.front()) &&
+              run.Resources().Assets(kHostSeat)->dropSources.front() == Source::Battle &&
+              guestDrop.potionRewardSource == Source::Battle && hostDrop.potionReward && guestDrop.potionReward,
+          "Battle rewards did not reveal the actual locked and correctly tagged drops");
+  Require(!pair.SubmitPotion(kGuestSeat, Action::ChoosePotionReward, -1) &&
+              !pair.SubmitPotion(kGuestSeat, Action::ChoosePotionReward, 8) &&
+              !pair.SubmitPotion(kHostSeat, Action::ChoosePotionReward, 0),
+          "Accepted a full inventory without replacement or an invalid replacement");
+  const auto replace = PotionAction(Action::ChoosePotionReward, guestDrop, 1);
+  Require(pair.SendPotion(kGuestSeat, replace) && !pair.SendPotion(kGuestSeat, replace) &&
+              pair.View().phase == Phase::RewardPotion && pair.View().players[1].done &&
+              pair.View().players[1].potions[1] == guestDrop.potionReward &&
+              pair.View().players[1].potions[0] == guestDrop.potions[0] &&
+              !pair.Submit(kGuestSeat, Action::MapVote, 1),
+          "Guest replacement was not exact, replay-safe, and independent of host confirmation");
+  Require(pair.SubmitPotion(kHostSeat, Action::ChoosePotionReward, -1) && pair.View().phase == Phase::Map &&
+              pair.View().players[0].potions.back() == hostDrop.potionReward &&
+              run.Resources().Assets(kHostSeat)->drops == std::vector{Id::StrengthPotion},
+          "Host claim did not resume the map or ate the unrelated relic queue");
+  pair.Enter(1, Phase::Battle);
+  pair.WinBattle(run);
+  completeCards();
+  Require(pair.View().phase == Phase::RewardPotion &&
+              pair.SubmitPotion(kHostSeat, Action::ChoosePotionReward, -2) &&
+              pair.SubmitPotion(kGuestSeat, Action::ChoosePotionReward, -2) &&
+              pair.View().phase == Phase::RewardRelic && pair.View().players[0].potions.size() == 3,
+          "Skipping an elite drop must leave the full bag intact and continue to relic rewards");
+  Require(pair.Submit(kHostSeat, Action::ChooseRelic, -1) && pair.Submit(kGuestSeat, Action::ChooseRelic, -1),
+          "Both seats must be able to leave an elite after potions and relics");
+  pair.Enter(2, Phase::Shop);
+  const auto shop = pair.View();
+  const auto stale = PotionAction(Action::DiscardAdventurePotion, shop.players[1], 0,
+                                  static_cast<int>(shop.players[1].potions[0]));
+  Require(pair.SubmitPotion(kHostSeat, Action::UseAdventurePotion, 1, juice) &&
+              pair.View().players[0].maxHp == shop.players[0].maxHp + 5 &&
+              pair.View().players[1].potionToken == shop.players[1].potionToken &&
+              pair.Submit(kGuestSeat, Action::LeaveRoom) && !pair.SendPotion(kGuestSeat, stale),
+          "Valid shop use must update only its seat; a left guest must not discard");
+  Require(pair.SubmitPotion(kHostSeat, Action::ShopBuyPotion, 0) &&
+              pair.Submit(kHostSeat, Action::LeaveRoom) && pair.View().phase == Phase::Map &&
+              !pair.SendPotion(kGuestSeat, stale), "Shop completion must invalidate old shop clicks on the map");
+  Require(pair.SubmitPotion(kGuestSeat, Action::DiscardAdventurePotion, 0, stale.arg2) &&
+              pair.View().players[1].potions.size() == 2, "Fresh map discard did not update its own seat");
+  std::cout << "[PASS] Post-card potion drops, exact replacement, continuation, and stale inventory actions\n";
+}
+
+void CheckEventAndRelicPotionSources() {
+  using content::EventId;
+  using content::RoomType;
+  using Source = content::PotionRewardSource;
+  content::AncientResult start{content::ancient::C01,
+      content::StarterDeck(content::CardPool::Ironclad), 80, 80};
+  start.goldBonus = 1000;
+  const std::vector<content::AdventureSeat> seats{
+      {kHostSeat, content::kIroncladCharacter, start}, {kGuestSeat, content::kIroncladCharacter, start}};
+  for (const auto eventId : {EventId::T06, EventId::T04}) {
+    const auto route = FixtureRoute({RoomType::Campfire, RoomType::Event, RoomType::Shop});
+    std::set<EventId> seen;
+    for (const auto& event : content::EventCatalog()) if (event.id != eventId) seen.insert(event.id);
+    const auto nextSeed = [&]() -> std::optional<std::uint64_t> {
+      for (std::uint64_t seed = 0; seed < 128; ++seed) {
+        content::AdventureRun probe(seats, route, seed, seen);
+        if (probe.Enter(0) && probe.Camp(kHostSeat, content::CampAction::Rest) &&
+            probe.Camp(kGuestSeat, content::CampAction::Rest) && probe.Enter(1) &&
+            probe.Rooms().Current() && probe.Rooms().Current()->id == eventId) return seed;
+      }
+      return std::nullopt;
+    }();
+    Require(nextSeed.has_value(), "Could not find the named event fixture");
+    content::AdventureRun run(seats, route, *nextSeed, seen, {15, 15, 35, 35, 100});
+    AdventureFlowPair pair(run, *nextSeed);
+    pair.Enter(0, Phase::Campfire);
+    Require(pair.Submit(kHostSeat, Action::Camp, 0) && pair.Submit(kGuestSeat, Action::Camp, 0),
+            "Could not finish fixture campfire");
+    pair.Enter(1, Phase::Event);
+    const int choice = eventId == EventId::T06 ? 0 : 1;
+    Require(pair.Submit(kHostSeat, Action::EventVote, choice) &&
+                (pair.View().phase != Phase::Event || pair.Submit(kGuestSeat, Action::EventVote, choice)),
+            "Could not choose the fixture event action");
+    if (eventId == EventId::T06) {
+      Require(pair.View().phase == Phase::Battle, "Escorting should start an ordinary event fight");
+      pair.WinBattle(run);
+      for (int step = 0; step < 8 && pair.View().phase == Phase::RewardCards; ++step) {
+        const auto reward = pair.View();
+        for (const auto& seat : reward.players) if (!seat.done) {
+          Require(pair.Submit(battle::PlayerId{seat.player}, Action::ChooseCard, -1, seat.rewardCardGroup),
+                  "Escorting battle card rewards could not settle");
+        }
+      }
+      Require(!run.Rooms().Receipt(1), "Escorting paid event bonus before battle drops were settled");
+    }
+    const Source expected = eventId == EventId::T06 ? Source::Battle : Source::Event;
+    for (int round = 0; round < (eventId == EventId::T06 ? 1 : 2); ++round) {
+      const auto reward = pair.View();
+      Require(reward.phase == Phase::RewardPotion && reward.players[0].potionRewardSource == expected &&
+                  reward.players[1].potionRewardSource == expected,
+              "Escorting normal loot and apothecary rewards must use distinct sources");
+      Require(pair.SubmitPotion(kHostSeat, Action::ChoosePotionReward, -2) &&
+                  pair.SubmitPotion(kGuestSeat, Action::ChoosePotionReward, -2), "Could not settle event potions");
+    }
+    Require(pair.View().phase == Phase::Map && run.Rooms().Receipt(1), "Event did not finish after potion settlement");
+    pair.Enter(2, Phase::Shop);
+  }
+
+  const auto cauldron = content::ShopRelic(1);
+  const auto route = FixtureRoute({RoomType::Shop, RoomType::Campfire});
+  std::optional<std::uint64_t> fixtureSeed;
+  for (std::uint64_t seed = 0; seed < 256 && !fixtureSeed; ++seed) {
+    content::AdventureRun probe(seats, route, seed);
+    if (!probe.Enter(0)) continue;
+    const auto stock = probe.OpenRelics(kHostSeat);
+    if (stock && std::any_of(stock->slots.begin(), stock->slots.end(), [cauldron](const auto& slot) {
+          return slot.id == cauldron;
+        })) fixtureSeed = seed;
+  }
+  Require(fixtureSeed.has_value(), "Cauldron missing from fixture shop");
+  content::AdventureRun run(seats, route, *fixtureSeed);
+  AdventureFlowPair pair(run, *fixtureSeed);
+  pair.Enter(0, Phase::Shop);
+  const auto shop = pair.View();
+  const auto& slots = shop.players[0].relicChoices;
+  const auto slot = std::find_if(slots.begin(), slots.end(), [cauldron](const auto& item) {
+    return item.id == static_cast<std::uint64_t>(cauldron);
+  });
+  Require(slot != slots.end() && pair.Submit(kHostSeat, Action::ShopBuyRelic, static_cast<int>(slot - slots.begin())),
+          "Could not buy cauldron");
+  const auto first = PotionAction(Action::ChoosePotionReward, pair.View().players[0], -2);
+  for (int i = 0; i < 5; ++i) {
+    const auto offer = pair.View();
+    Require(offer.phase == Phase::RewardPotion && offer.players[0].potionRewardSource == Source::Relic &&
+                offer.players[1].done && offer.players[1].potionReward == 0 &&
+                pair.SubmitPotion(kHostSeat, Action::ChoosePotionReward, -2),
+            "Cauldron must reveal five relic potions to its buyer only");
+    Require(!pair.SendPotion(kHostSeat, first), "Old cauldron action applied to another bottle");
+  }
+  Require(pair.View().phase == Phase::Shop && pair.View().players[0].gold == shop.players[0].gold - slot->price &&
+              run.Resources().Assets(kHostSeat)->drops.empty() &&
+              pair.Submit(kHostSeat, Action::LeaveRoom) && pair.Submit(kGuestSeat, Action::LeaveRoom),
+          "Cauldron must resume the same shop without a second charge, then allow map progress");
+  pair.Enter(1, Phase::Campfire);
+  std::cout << "[PASS] Escort, event potion requests and shop cauldron stay in their own reward queues\n";
+}
 
 void CheckOnlineBossStamp() {
   constexpr std::uint64_t seed = 293;
@@ -1637,7 +2071,11 @@ void CheckShopMembership() {
     };
     const auto purchase = [&](Action action, std::size_t slot, int cost, int target = -1) {
       const auto before = pair.View().players.at(seat).gold;
-      Require(pair.Submit(id, action, static_cast<int>(slot), target), "Shop purchase failed");
+      const auto submit = [&] {
+        return action == Action::ShopBuyPotion ? pair.SubmitPotion(id, action, static_cast<int>(slot), target)
+                                             : pair.Submit(id, action, static_cast<int>(slot), target);
+      };
+      Require(submit(), "Shop purchase failed");
       const auto after = pair.View();
       const auto& currentPeerDeck = resources.Players().at(1 - seat).deck;
       const auto* peer = resources.Assets(peerId);
@@ -1646,8 +2084,8 @@ void CheckShopMembership() {
                   std::equal(currentPeerDeck.begin(), currentPeerDeck.end(), peerDeck.begin(), peerDeck.end(), sameCard) &&
                   peer->relics == peerRelics && peer->potions.held() == peerPotions && peer->removalShops == peerRemovals,
               "Shop transaction must deduct exactly the shown price and change only the buying seat");
-      Require(!pair.Submit(id, action, static_cast<int>(slot), target) &&
-                  pair.View().players.at(seat).gold == before - cost, "Shop transaction applied twice");
+      Require(!submit() && pair.View().players.at(seat).gold == before - cost,
+              "Shop transaction applied twice");
       return after.players.at(seat);
     };
     const auto card = stock.shopCards.at(cardSlot).card;
@@ -2156,8 +2594,14 @@ void DriveAdventureBattleToEnd(cts::content::AdventureRun& run,
         const auto domain = form.playTargets.domain;
         if (domain == TargetDomain::LivingEnemies) {
           if (form.playTargets.maxCount != 1) continue;
-          const auto enemy = std::find_if(state.enemies.begin(), state.enemies.end(),
-                                          [](const auto& e) { return e.combatant.hp > 0; });
+          const auto enemy = std::find_if(state.enemies.begin(), state.enemies.end(), [](const auto& e) {
+            const auto& status = e.combatant.statuses;
+            return e.combatant.hp > 0 && std::none_of(status.begin(), status.end(), [](const auto& s) {
+              return s.stacks > 0 && (s.type == kDragonTransitionGuardViewStatus ||
+                                     s.type == kFeigningViewStatus || s.type == kEscapedViewStatus);
+            });
+          });
+          // If everyone is protected, only play untargeted support or ready this seat.
           if (enemy == state.enemies.end()) continue;
           command = PlayCardCommand{card.id, {enemy->combatant.id}};
         } else if (domain == TargetDomain::None || domain == TargetDomain::Self) {
@@ -2422,6 +2866,15 @@ void CheckFullOnlineAdventureFlow() {
         any = true;
       }
       Require(any, "RewardCards phase has no pending seat");
+    } else if (view.phase == Phase::RewardPotion) {
+      bool any = false;
+      for (int seat = 0; seat < 2; ++seat) {
+        const auto& pv = view.players.at(static_cast<std::size_t>(seat));
+        if (pv.done) continue;
+        Require(submit(seat, PotionAction(Action::ChoosePotionReward, pv, -2)), "Flow potion skip failed");
+        any = true;
+      }
+      Require(any, "RewardPotion phase has no pending seat");
     } else if (view.phase == network::OnlineAdventurePhase::RewardRelic ||
                view.phase == network::OnlineAdventurePhase::Chest ||
                view.phase == network::OnlineAdventurePhase::Shop) {
@@ -2654,6 +3107,21 @@ int main() {
       std::cerr << "[FAIL] OnlineAdventureFlow T23 " << (rematch ? "rematch" : "take gold") << ": " << e.what() << '\n';
       ok = false;
     }
+  }
+  try { CheckHostSeedRoll(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineLobby seed: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckPotionRewardsAndInventory(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineAdventureFlow potions: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckEventAndRelicPotionSources(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineAdventureFlow event/relic potions: " << e.what() << '\n';
+    ok = false;
   }
   try { CheckFullOnlineAdventureFlow(); }
   catch (const std::exception& e) {

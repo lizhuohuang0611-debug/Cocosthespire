@@ -286,6 +286,7 @@ struct DamageReadResult {
     std::int32_t hpLost = 0;
     bool depletedHp = false;  // 归零不等于真正击杀（可能转阶段）。
     bool killed = false;
+    bool causedGhoulFeign = false;  // 仅本次直接打入食尸鬼假死，不是通用击杀。
 };
 /***************************************************************************
   类型名称：CardSelectionReadResult

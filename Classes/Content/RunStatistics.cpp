@@ -11,14 +11,15 @@ namespace {
 using battle::BattleOutcome;
 using battle::DeckEntry;
 
-// 统计文件和联机投影共享一份有界格式。它不含手牌、抽牌顺序、命令或 RNG。
+// 统计格式不含手牌、抽牌顺序、命令或 RNG。只有本地格式保存录像键。
 constexpr std::string_view kOldMagic = "CTSREC1";
 constexpr std::string_view kMagic = "CTSREC2";
+constexpr std::string_view kReplayMagic = "CTSREC3";
 constexpr std::size_t kMaxRunIdBytes = 96;
 constexpr std::size_t kMaxSeats = 2;
 
 struct Writer {
-  std::string bytes{kMagic};
+  std::string bytes;
   void Number(std::uint64_t n, unsigned width) {
     for (unsigned i = 0; i < width; ++i) bytes.push_back(static_cast<char>(n >> (8 * i) & 0xff));
   }
@@ -157,14 +158,19 @@ bool Valid(const RunStatistics& value) {
            IsOutcome(fight.outcome) && fight.seats.size() == value.seats.size();
   };
   for (const auto& fight : value.fights) if (!fight.outcome || !validFight(fight)) return false;
-  return !value.active || validFight(*value.active);
+  return !value.active || (value.active->replayAttempt == 0 && validFight(*value.active));
 }
 
 }  // namespace
 
-std::string EncodeRunStatistics(const RunStatistics& value) {
+std::string EncodeRunStatistics(const RunStatistics& value, RunStatisticsEncoding encoding) {
   if (!Valid(value)) return {};
+  const bool withReplay = encoding == RunStatisticsEncoding::Local &&
+      std::any_of(value.fights.begin(), value.fights.end(), [](const auto& fight) {
+        return fight.replayAttempt != 0;
+      });
   Writer w;
+  w.bytes.append(withReplay ? kReplayMagic : kMagic);
   w.U8(value.id.size());
   w.bytes.append(value.id);
   w.U64(value.startedAt);
@@ -188,17 +194,22 @@ std::string EncodeRunStatistics(const RunStatistics& value) {
     for (const auto& card : seat.deck) Card(w, card);
   }
   w.U32(value.fights.size());
-  for (const auto& fight : value.fights) Fight(w, fight);
+  for (const auto& fight : value.fights) {
+    Fight(w, fight);
+    if (withReplay) w.U64(fight.replayAttempt);
+  }
   w.U8(value.active.has_value());
   if (value.active) Fight(w, *value.active);
   return w.bytes.size() <= kMaxStatisticsBytes ? std::move(w.bytes) : std::string{};
 }
 
-std::optional<RunStatistics> DecodeRunStatistics(const std::string& bytes) {
+std::optional<RunStatistics> DecodeRunStatistics(const std::string& bytes, RunStatisticsEncoding encoding) {
   if (bytes.size() > kMaxStatisticsBytes) return std::nullopt;
   Reader r(bytes);
   const auto magic = r.Read(kMagic.size());
-  const bool withAid = magic == kMagic;
+  const bool withReplay = magic == kReplayMagic;
+  if (withReplay && encoding == RunStatisticsEncoding::OnlineProjection) return std::nullopt;
+  const bool withAid = magic == kMagic || withReplay;
   if (!withAid && magic != kOldMagic) return std::nullopt;
   RunStatistics out;
   const auto idSize = r.U8();
@@ -224,7 +235,10 @@ std::optional<RunStatistics> DecodeRunStatistics(const std::string& bytes) {
     for (unsigned j = 0; r.ok && j < deck; ++j) seat.deck.push_back(Card(r));
   }
   const auto fights = r.Count(kMaxStatisticsFights);
-  for (unsigned i = 0; r.ok && i < fights; ++i) out.fights.push_back(Fight(r, seats, withAid));
+  for (unsigned i = 0; r.ok && i < fights; ++i) {
+    auto& fight = out.fights.emplace_back(Fight(r, seats, withAid));
+    if (withReplay) fight.replayAttempt = r.U64();
+  }
   if (r.Bool()) out.active = Fight(r, seats, withAid);
   if (!r.ok || !r.bytes.empty() || !Valid(out)) return std::nullopt;
   return out;

@@ -29,6 +29,10 @@ class OnlineBattleClient : public cts::battle::IBattleClient
 public:
     std::optional<cts::battle::EnemyDefinitionId> EnemyDefinitionAt(
         cts::battle::BattleId battle, std::size_t slot) const;
+    std::vector<cts::battle::CardView> PileCards(cts::battle::CardZone zone) const;
+
+protected:
+    std::optional<protocol::PrivatePileView> privatePiles_;
 
 private:
     virtual const protocol::BattleSetup* CurrentSetup() const = 0;

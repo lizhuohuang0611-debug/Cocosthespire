@@ -268,6 +268,10 @@ void WritePlayerView(cts::protocol::BinaryWriter& writer,
         writer.U32(potion);
     }
     writer.I32(player.potionCapacity);
+    writer.Bool(player.canGainPotion);
+    writer.U64(player.potionToken);
+    writer.U32(player.potionReward);
+    writer.U8(player.potionRewardSource ? static_cast<std::uint8_t>(*player.potionRewardSource) : 0);
     writer.U32(static_cast<std::uint32_t>(player.eventTradeCandidates.size()));
     for (const auto id : player.eventTradeCandidates)
     {
@@ -412,6 +416,18 @@ OnlinePlayerAdventureView ReadPlayerView(cts::protocol::BinaryReader& reader)
         player.potions.push_back(reader.U32());
     }
     player.potionCapacity = reader.I32();
+    player.canGainPotion = reader.Bool();
+    player.potionToken = reader.U64();
+    player.potionReward = reader.U32();
+    const auto source = reader.U8();
+    if (source > static_cast<std::uint8_t>(cts::content::PotionRewardSource::Relic) ||
+        (player.potionReward != 0 && (!source || !player.potionToken)) ||
+        (source && !player.potionReward))
+    {
+        reader.Fail();
+        return player;
+    }
+    if (source) player.potionRewardSource = static_cast<cts::content::PotionRewardSource>(source);
     const std::uint32_t candidateCount = reader.CollectionSize();
     if (!reader.Ok() || candidateCount > reader.Remaining() / sizeof(std::uint32_t))
     {
@@ -565,6 +581,14 @@ std::vector<OnlineCardRef> ToCardRefs(const std::vector<DeckEntry>& cards)
     return result;
 }
 
+bool UsesPotionToken(OnlineAdventureActionType type)
+{
+    return type == OnlineAdventureActionType::ChoosePotionReward ||
+           type == OnlineAdventureActionType::UseAdventurePotion ||
+           type == OnlineAdventureActionType::DiscardAdventurePotion ||
+           type == OnlineAdventureActionType::ShopBuyPotion;
+}
+
 } // namespace
 
 std::uint32_t OnlineAdventureFlow::FlowRandom::uniformIndex(std::uint32_t count)
@@ -584,6 +608,7 @@ std::vector<std::uint8_t> EncodeOnlineAdventureAction(const OnlineAdventureActio
     writer.I32(action.arg);
     writer.I32(action.arg2);
     writer.U64(action.requestId);
+    if (UsesPotionToken(action.type)) writer.U64(action.potionToken);
     if (action.type == OnlineAdventureActionType::ConfirmEventTargets ||
         action.type == OnlineAdventureActionType::ConfirmBossRelicTargets)
     {
@@ -598,7 +623,7 @@ bool DecodeOnlineAdventureAction(const std::vector<std::uint8_t>& bytes,
 {
     cts::protocol::BinaryReader reader(bytes.data(), bytes.size());
     const std::uint8_t type = reader.U8();
-    if (!reader.Ok() || type > static_cast<std::uint8_t>(OnlineAdventureActionType::ConfirmBossRelicTargets))
+    if (!reader.Ok() || type > static_cast<std::uint8_t>(OnlineAdventureActionType::DiscardAdventurePotion))
     {
         return false;
     }
@@ -607,6 +632,11 @@ bool DecodeOnlineAdventureAction(const std::vector<std::uint8_t>& bytes,
     decoded.arg = reader.I32();
     decoded.arg2 = reader.I32();
     decoded.requestId = reader.U64();
+    if (UsesPotionToken(decoded.type))
+    {
+        decoded.potionToken = reader.U64();
+        if (!decoded.potionToken) return false;
+    }
     if (decoded.type == OnlineAdventureActionType::ConfirmEventTargets ||
         decoded.type == OnlineAdventureActionType::ConfirmBossRelicTargets)
     {
@@ -672,8 +702,9 @@ std::vector<std::uint8_t> EncodeOnlineAdventureView(const OnlineAdventureView& v
     writer.I32(view.eventGroup);
     writer.I32(view.drawChosen);
     writer.Bool(view.eventTrade);
-    const auto statistics = view.statistics ? cts::content::EncodeRunStatistics(*view.statistics)
-                                            : std::string{};
+    const auto statistics = view.statistics
+        ? cts::content::EncodeRunStatistics(*view.statistics, cts::content::RunStatisticsEncoding::OnlineProjection)
+        : std::string{};
     if (statistics.size() <= cts::content::kMaxStatisticsBytes)
     {
         WriteString(writer, statistics);
@@ -691,7 +722,7 @@ bool DecodeOnlineAdventureView(const std::vector<std::uint8_t>& bytes, OnlineAdv
     view = OnlineAdventureView{};
     view.revision = reader.U64();
     const std::uint8_t phase = reader.U8();
-    if (!reader.Ok() || phase > static_cast<std::uint8_t>(OnlineAdventurePhase::RouteDraw))
+    if (!reader.Ok() || phase > static_cast<std::uint8_t>(OnlineAdventurePhase::RewardPotion))
     {
         return false;
     }
@@ -764,7 +795,7 @@ bool DecodeOnlineAdventureView(const std::vector<std::uint8_t>& bytes, OnlineAdv
     if (!reader.Ok() || reader.Remaining() != 0) return false;
     if (statistics.empty()) return true;
 
-    auto decoded = cts::content::DecodeRunStatistics(statistics);
+    auto decoded = cts::content::DecodeRunStatistics(statistics, cts::content::RunStatisticsEncoding::OnlineProjection);
     if (!decoded || decoded->seats.size() != view.players.size()) return false;
     for (std::size_t i = 0; i < view.players.size(); ++i)
     {
@@ -791,7 +822,7 @@ void OnlineAdventureFlow::Initialize(OnlineCardNoticeHistory startingNotices)
     phase_ = OnlineAdventurePhase::Map;
     message_.clear();
     ResetRoomState();
-    Touch();
+    BeginPotionRewards(cts::content::PotionRewardSource::Starting);
 }
 
 void OnlineAdventureFlow::Touch()
@@ -815,6 +846,8 @@ void OnlineAdventureFlow::ResetRoomState()
         cardOffers_[i].clear();
         rewardPending_[i] = false;
         rewardDone_[i] = false;
+        potionRewards_[i].reset();
+        RotatePotionToken(i);
         relicChoices_[i].clear();
         relicDone_[i] = false;
         bossChoices_[i].clear();
@@ -914,6 +947,20 @@ bool OnlineAdventureFlow::Apply(PlayerId player, const OnlineAdventureAction& ac
     {
         return false;
     }
+    if (UsesPotionToken(action.type) && (!action.potionToken || action.potionToken != potionTokens_[seat]))
+    {
+        return false;
+    }
+    if (action.type == OnlineAdventureActionType::UseAdventurePotion ||
+        action.type == OnlineAdventureActionType::DiscardAdventurePotion)
+    {
+        return ApplyInventoryPotion(seat, action);
+    }
+    if (action.type == OnlineAdventureActionType::ChoosePotionReward)
+    {
+        return phase_ == OnlineAdventurePhase::RewardPotion && action.arg2 == -1 &&
+               ApplyPotionReward(seat, action.arg);
+    }
     if (phase_ == OnlineAdventurePhase::Map && action.type == OnlineAdventureActionType::MapVote)
     {
         return ApplyMapVote(seat, action.arg);
@@ -983,9 +1030,7 @@ bool OnlineAdventureFlow::Apply(PlayerId player, const OnlineAdventureAction& ac
     if (phase_ == OnlineAdventurePhase::Shop &&
         action.type == OnlineAdventureActionType::ShopBuyPotion)
     {
-        return ApplyShopBuyPotion(seat, action.arg,
-                                  action.arg2 < 0 ? std::nullopt
-                                                  : std::optional<std::size_t>(static_cast<std::size_t>(action.arg2)));
+        return action.arg2 == -1 && ApplyShopBuyPotion(seat, action.arg);
     }
     if (phase_ == OnlineAdventurePhase::Shop &&
         action.type == OnlineAdventureActionType::ShopRemoveCard)
@@ -1177,9 +1222,8 @@ void OnlineAdventureFlow::RefreshShopView()
     }
 }
 
-void OnlineAdventureFlow::BeginRewardCards(std::optional<BattleId> battle)
+void OnlineAdventureFlow::BeginRewardCards()
 {
-    (void)battle;
     phase_ = OnlineAdventurePhase::RewardCards;
     mapVotes_[0] = -1;
     mapVotes_[1] = -1;
@@ -1190,27 +1234,7 @@ void OnlineAdventureFlow::BeginRewardCards(std::optional<BattleId> battle)
         Touch();
         return;
     }
-    if (roomType_ == RoomType::Boss)
-    {
-        BeginBossRelics();
-        return;
-    }
-    if (roomType_ == RoomType::Elite)
-    {
-        phase_ = OnlineAdventurePhase::RewardRelic;
-        relicDone_[0] = false;
-        relicDone_[1] = false;
-        RefreshRelicChoices();
-        Touch();
-        return;
-    }
-    if (roomType_ == RoomType::Event)
-    {
-        AfterCardsComplete();
-        return;
-    }
-    phase_ = OnlineAdventurePhase::Map;
-    Touch();
+    AfterCardsComplete();
 }
 
 void OnlineAdventureFlow::OpenNextBattleCardGroup(int seat)
@@ -1278,6 +1302,11 @@ bool OnlineAdventureFlow::ApplyChooseCard(int seat, int group, std::optional<std
 
 void OnlineAdventureFlow::AfterCardsComplete()
 {
+    BeginPotionRewards(cts::content::PotionRewardSource::Battle);
+}
+
+void OnlineAdventureFlow::ContinueAfterBattleRewards()
+{
     if (roomType_ == RoomType::Event)
     {
         if (TrySettleEvent())
@@ -1309,6 +1338,96 @@ void OnlineAdventureFlow::AfterCardsComplete()
     }
     phase_ = OnlineAdventurePhase::Map;
     Touch();
+}
+
+void OnlineAdventureFlow::RotatePotionToken(int seat)
+{
+    potionTokens_[seat] = nextPotionToken_++;
+}
+
+bool OnlineAdventureFlow::CanManagePotions(int seat) const
+{
+    if (phase_ != OnlineAdventurePhase::Map &&
+        (phase_ != OnlineAdventurePhase::Shop || shopLeft_[seat] || !run_.Stock(SeatPlayer(seat)))) return false;
+    const auto& players = run_.Resources().Players();
+    return std::any_of(players.begin(), players.end(), [id = SeatPlayer(seat)](const auto& player) {
+        return player.player == id && player.hp > 0;
+    });
+}
+
+bool OnlineAdventureFlow::ApplyInventoryPotion(int seat, const OnlineAdventureAction& action)
+{
+    if (!CanManagePotions(seat) || action.arg < 0 || action.arg2 <= 0) return false;
+    const auto player = SeatPlayer(seat);
+    const auto slot = static_cast<std::size_t>(action.arg);
+    const auto* assets = run_.Resources().Assets(player);
+    if (!assets || slot >= assets->potions.held().size() ||
+        static_cast<std::uint32_t>(assets->potions.held()[slot]) != static_cast<std::uint32_t>(action.arg2)) return false;
+    const bool changed = action.type == OnlineAdventureActionType::UseAdventurePotion
+        ? run_.UsePotionOutsideBattle(player, slot) : run_.DiscardPotion(player, slot);
+    if (!changed) return false;
+    RotatePotionToken(seat);
+    message_.clear();
+    Touch();
+    return true;
+}
+
+void OnlineAdventureFlow::BeginPotionRewards(cts::content::PotionRewardSource source)
+{
+    potionRewardSource_ = source;
+    for (int seat = 0; seat < 2; ++seat)
+    {
+        potionRewards_[seat] = run_.RevealPotion(SeatPlayer(seat), source);
+    }
+    if (!potionRewards_[0] && !potionRewards_[1])
+    {
+        FinishPotionRewards(source);
+        return;
+    }
+    for (int seat = 0; seat < 2; ++seat) RotatePotionToken(seat);
+    phase_ = OnlineAdventurePhase::RewardPotion;
+    Touch();
+}
+
+void OnlineAdventureFlow::FinishPotionRewards(cts::content::PotionRewardSource source)
+{
+    using Source = cts::content::PotionRewardSource;
+    switch (source)
+    {
+        case Source::Starting:
+            BeginPotionRewards(Source::Map);
+            return;
+        case Source::Battle:
+            ContinueAfterBattleRewards();
+            return;
+        case Source::Relic:
+            if (phase_ == OnlineAdventurePhase::RewardPotion)
+            {
+                for (int seat = 0; seat < 2; ++seat) RotatePotionToken(seat);
+            }
+            phase_ = OnlineAdventurePhase::Shop;
+            break;
+        case Source::Map:
+        case Source::Event:
+            phase_ = OnlineAdventurePhase::Map;
+            break;
+    }
+    Touch();
+}
+
+bool OnlineAdventureFlow::ApplyPotionReward(int seat, int selection)
+{
+    if (!potionRewards_[seat] || selection < -2) return false;
+    const auto player = SeatPlayer(seat);
+    const auto replace = selection < 0 ? std::nullopt
+        : std::optional<std::size_t>(static_cast<std::size_t>(selection));
+    if (!run_.ResolvePotion(player, selection != -2, replace)) return false;
+    RotatePotionToken(seat);
+    potionRewards_[seat] = run_.RevealPotion(player, potionRewardSource_);
+    message_.clear();
+    if (!potionRewards_[0] && !potionRewards_[1]) FinishPotionRewards(potionRewardSource_);
+    else Touch();
+    return true;
 }
 
 bool OnlineAdventureFlow::ApplyChooseRelic(int seat, std::optional<std::size_t> slot)
@@ -1446,9 +1565,8 @@ void OnlineAdventureFlow::AdvanceToNextStage()
     visited_.clear();
     roomType_ = RoomType::Monster;
     ResetRoomState();
-    phase_ = OnlineAdventurePhase::Map;
     message_.clear();
-    Touch();
+    BeginPotionRewards(cts::content::PotionRewardSource::Map);
 }
 
 bool OnlineAdventureFlow::ApplyCamp(int seat, CampAction action, std::optional<std::size_t> target)
@@ -1804,8 +1922,7 @@ void OnlineAdventureFlow::LoadEventGroup(std::size_t fromGroup)
         Touch();
         return;
     }
-    phase_ = OnlineAdventurePhase::Map;
-    Touch();
+    BeginPotionRewards(cts::content::PotionRewardSource::Event);
 }
 
 bool OnlineAdventureFlow::ApplyEventCard(int seat, std::optional<std::size_t> selected)
@@ -1868,7 +1985,8 @@ bool OnlineAdventureFlow::ApplyShopBuyRelic(int seat, int slot, int copyTarget)
     RefreshRelicChoices();
     RefreshShopView();
     message_.clear();
-    Touch();
+    if (slot >= 0) RotatePotionToken(seat);  // Some relics change capacity or eligibility.
+    BeginPotionRewards(cts::content::PotionRewardSource::Relic);
     return true;
 }
 
@@ -1890,18 +2008,19 @@ bool OnlineAdventureFlow::ApplyShopBuyCard(int seat, int slot)
     return true;
 }
 
-bool OnlineAdventureFlow::ApplyShopBuyPotion(int seat, int slot, std::optional<std::size_t> replace)
+bool OnlineAdventureFlow::ApplyShopBuyPotion(int seat, int slot)
 {
     if (shopLeft_[seat] || slot < 0)
     {
         return false;
     }
     if (!run_.BuyPotion(SeatPlayer(seat), stage_, static_cast<MapNodeId>(current_),
-                        static_cast<std::size_t>(slot), replace))
+                        static_cast<std::size_t>(slot)))
     {
         SetMessage("购买药水失败");
         return false;
     }
+    RotatePotionToken(seat);
     RefreshShopView();
     message_.clear();
     Touch();
@@ -1959,6 +2078,7 @@ bool OnlineAdventureFlow::ApplyLeaveRoom(int seat)
                          std::nullopt);
     }
     shopLeft_[seat] = true;
+    RotatePotionToken(seat);
     if (shopLeft_[0] && shopLeft_[1])
     {
         phase_ = OnlineAdventurePhase::Map;
@@ -2008,7 +2128,7 @@ bool OnlineAdventureFlow::OnBattleFinished(
         AfterCardsComplete();
         return true;
     }
-    BeginRewardCards(activeBattle_);
+    BeginRewardCards();
     return true;
 }
 
@@ -2144,6 +2264,8 @@ OnlineAdventureView OnlineAdventureFlow::View() const
                 pv.potions.push_back(static_cast<std::uint32_t>(potion));
             }
             pv.potionCapacity = static_cast<int>(assets->potions.capacity());
+            pv.canGainPotion = player.canGainPotion && assets->potions.canGainPotion;
+            if (CanManagePotions(i)) pv.potionToken = potionTokens_[i];
         }
         switch (phase_)
         {
@@ -2151,6 +2273,15 @@ OnlineAdventureView OnlineAdventureFlow::View() const
                 pv.cards = cardOffers_[i];
                 pv.rewardCardGroup = rewardCardGroup_[i];
                 pv.done = rewardDone_[i];
+                break;
+            case OnlineAdventurePhase::RewardPotion:
+                pv.done = !potionRewards_[i];
+                if (potionRewards_[i])
+                {
+                    pv.potionReward = static_cast<std::uint32_t>(*potionRewards_[i]);
+                    pv.potionRewardSource = potionRewardSource_;
+                    pv.potionToken = potionTokens_[i];
+                }
                 break;
             case OnlineAdventurePhase::RewardRelic:
             case OnlineAdventurePhase::Chest:

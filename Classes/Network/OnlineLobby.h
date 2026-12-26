@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,6 +27,7 @@
 namespace cts::content
 {
 class AdventureRun;
+class ReplayCapture;
 }
 
 namespace cts::network
@@ -48,10 +50,15 @@ public:
                    std::unique_ptr<IBattleCore> core = nullptr,
                    protocol::RoomId room = 0,
                    const RoomDiscoveryConfig& config = {});
+    // Optional application hook for subsequently created host runs; never used by guests.
+    void SetReplayRecorderFactory(std::function<std::unique_ptr<cts::content::ReplayCapture>()> factory);
+    static std::uint64_t RollAdventureSeed();
     bool StartAdventureHost(const std::string& roomName, const std::string& hostName,
-                            std::uint64_t seed = 20261220,
+                            std::uint64_t seed,
                             protocol::RoomId room = 0,
                             const RoomDiscoveryConfig& config = {});
+    std::optional<std::uint64_t> HostAdventureSeed() const;
+    bool RerollAdventureSeed();
     bool ReadyHost(bool ready);
     void PollHost();
     void StopHost();
@@ -122,6 +129,7 @@ private:
     std::string hostName_;
     std::string hostRoomName_;
     protocol::RoomId hostRoomId_ = 0;
+    std::function<std::unique_ptr<cts::content::ReplayCapture>()> replayRecorderFactory_;
     std::unique_ptr<cts::content::AdventureRun> hostRun_;
     std::unique_ptr<AdventureRunHost> hostAdventure_;
     std::unique_ptr<HostBattleClient> hostClient_;

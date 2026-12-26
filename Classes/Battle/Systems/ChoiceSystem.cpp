@@ -142,7 +142,7 @@ std::optional<std::vector<ChoiceOption>> Candidates(
       break;
     case TargetDomain::LivingEnemies:
       for (const auto& e : state.enemies) {
-        if (e.isAlive()) {
+        if (e.canReceiveHostileTarget()) {
           options.emplace_back(e.entity);
         }
       }

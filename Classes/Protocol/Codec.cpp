@@ -156,9 +156,9 @@ CombatantView ReadCombatantView(BinaryReader& reader)
     return value;
 }
 
-void Write(BinaryWriter& writer, const CardView& value)
+template <typename CardFace>
+void WriteCardFace(BinaryWriter& writer, const CardFace& value)
 {
-    WriteId(writer, value.id);
     WriteId(writer, value.definition);
     writer.Bool(value.upgraded);
     writer.I32(value.energyCost);
@@ -168,12 +168,11 @@ void Write(BinaryWriter& writer, const CardView& value)
     writer.U8(value.replay);
 }
 
-CardView ReadCardView(BinaryReader& reader)
+template <typename CardFace>
+void ReadCardFace(BinaryReader& reader, CardFace& value)
 {
     constexpr std::uint8_t kAddedKeywordMask = 0x0F;
     constexpr std::uint8_t kMaxReplay = 32;
-    CardView value;
-    value.id = ReadId<CardInstanceId>(reader);
     value.definition = ReadId<CardDefinitionId>(reader);
     value.upgraded = reader.Bool();
     value.energyCost = reader.I32();
@@ -185,6 +184,19 @@ CardView ReadCardView(BinaryReader& reader)
     {
         reader.Fail();
     }
+}
+
+void Write(BinaryWriter& writer, const CardView& value)
+{
+    WriteId(writer, value.id);
+    WriteCardFace(writer, value);
+}
+
+CardView ReadCardView(BinaryReader& reader)
+{
+    CardView value;
+    value.id = ReadId<CardInstanceId>(reader);
+    ReadCardFace(reader, value);
     return value;
 }
 
@@ -359,6 +371,34 @@ BattleViewStamp ReadBattleViewStamp(BinaryReader& reader)
     return value;
 }
 
+void Write(BinaryWriter& writer, const PrivatePileView& value)
+{
+    WriteId(writer, value.owner);
+    const auto writePile = [&](const std::vector<PileCardFace>& pile) {
+        WriteVector(writer, pile, [&](const PileCardFace& card) { WriteCardFace(writer, card); });
+    };
+    writePile(value.draw);
+    writePile(value.discard);
+    writePile(value.exhaust);
+}
+
+PrivatePileView ReadPrivatePileView(BinaryReader& reader)
+{
+    PrivatePileView value;
+    value.owner = ReadId<PlayerId>(reader);
+    const auto readPile = [&]() {
+        return ReadVector<PileCardFace>(reader, [&]() {
+            PileCardFace card;
+            ReadCardFace(reader, card);
+            return card;
+        });
+    };
+    value.draw = readPile();
+    value.discard = readPile();
+    value.exhaust = readPile();
+    return value;
+}
+
 void Write(BinaryWriter& writer, const BattleSnapshot& value)
 {
     Write(writer, value.stamp);
@@ -368,6 +408,7 @@ void Write(BinaryWriter& writer, const BattleSnapshot& value)
     WriteOptional(writer, value.pendingChoice, [&](const ChoiceView& choice) { Write(writer, choice); });
     WriteOptional(writer, value.outcome, [&](BattleOutcome outcome) { WriteEnum(writer, outcome); });
     writer.U64(value.lastEvent);
+    WriteOptional(writer, value.privatePiles, [&](const PrivatePileView& piles) { Write(writer, piles); });
 }
 
 BattleSnapshot ReadBattleSnapshot(BinaryReader& reader)
@@ -380,6 +421,7 @@ BattleSnapshot ReadBattleSnapshot(BinaryReader& reader)
     value.pendingChoice = ReadOptional<ChoiceView>(reader, [&]() { return ReadChoiceView(reader); });
     value.outcome = ReadOptional<BattleOutcome>(reader, [&]() { return ReadEnum(reader, BattleOutcome::Defeat); });
     value.lastEvent = reader.U64();
+    value.privatePiles = ReadOptional<PrivatePileView>(reader, [&]() { return ReadPrivatePileView(reader); });
     return value;
 }
 

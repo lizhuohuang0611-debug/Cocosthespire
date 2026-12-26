@@ -54,14 +54,15 @@ std::optional<RoomResult> EventRun::Enter(MapNodeId node, const std::vector<Even
 }
 
 std::optional<RoomResult> EventRun::Enter(MapNodeId node, const std::vector<EventPlayer>& players,
-                                        std::optional<EncounterGroup> fixedEncounter) {
+                                        std::optional<EncounterGroup> fixedEncounter,
+                                        std::optional<EventId> fixedEvent) {
   if (!SamePlayers(players)) return std::nullopt;
   if (rooms_.Current() == node) return rooms_.Visited(node);
   if (const auto* current = Current(); current && current->phase != EventPhase::Done) return std::nullopt;
 
   // 房间揭示和正文抽取同时提交，空池不推进怪物随机流、当前节点或已见记录。
   auto next = rooms_;
-  const auto result = next.Enter(node, fixedEncounter);
+  const auto result = next.Enter(node, fixedEncounter, fixedEvent.has_value());
   if (!result) return std::nullopt;
   if (result->type == RoomType::Event) {
     const auto& map = next.Map();
@@ -78,7 +79,8 @@ std::optional<RoomResult> EventRun::Enter(MapNodeId node, const std::vector<Even
       return true;
     }), pool.end());
     if (pool.empty()) return std::nullopt;
-    const auto id = pool[random_.Below(static_cast<int>(pool.size()))];
+    if (fixedEvent && std::find(pool.begin(), pool.end(), *fixedEvent) == pool.end()) return std::nullopt;
+    const auto id = fixedEvent ? *fixedEvent : pool[random_.Below(static_cast<int>(pool.size()))];
     events_.emplace(node, EventRoom{id});
     seen_.insert(id);
   }

@@ -107,6 +107,13 @@ bool IsDebuff(StatusTypeId type, std::int32_t stacks) {
                          type == kPetrifyStatus || Timed(type)));
 }
 
+// Dragon purification is intentionally separate from Artifact: special statuses can be
+// negative without consuming Artifact when applied by the original monster mechanic.
+bool DragonDebuff(StatusTypeId type, std::int32_t stacks) {
+  return IsDebuff(type, stacks) || (stacks > 0 &&
+      (type == kRandomAimStatus || type == kShatterStatus || type == kStaggeredStatus));
+}
+
 bool Valid(const StatusEffects& records) {
   for (auto it = records.begin(); it != records.end(); ++it) {
     if (!StatusSystem::CanApply(it->type, it->stacks) || it->stacks == 0 ||
@@ -126,9 +133,10 @@ bool Valid(const StatusEffects& records) {
 // New buckets go last; explicit partial removal consumes same-sign buckets in
 // their creation order, while a full clear discards all buckets of that type.
 bool AddStrength(std::vector<StatusContribution>& ledger,
-                 std::optional<EntityId> source, std::int32_t stacks) {
-  const auto it = std::find_if(ledger.begin(), ledger.end(),
-                               [source](const auto& e) { return e.source == source; });
+                 std::optional<EntityId> source, std::int32_t stacks, bool splitSigns) {
+  const auto it = std::find_if(ledger.begin(), ledger.end(), [&](const auto& e) {
+    return e.source == source && (!splitSigns || (e.stacks < 0) == (stacks < 0));
+  });
   if (it == ledger.end()) {
     ledger.push_back({source, stacks});
     return true;
@@ -281,6 +289,10 @@ StatusResult StatusSystem::Apply(BattleState& state,
   }
   // 一次减益施加只消耗一层人工制品；不施加部分层数。
   const bool debuff = IsDebuff(type, stacks);
+  if (const auto* enemy = state.findEnemy(target);
+      enemy && enemy->dragonTransitionGuard && source != target && DragonDebuff(type, stacks)) {
+    return StatusResult::Skipped;
+  }
   if (debuff) {
     const auto artifact = std::find_if(records.begin(), records.end(),
         [](const auto& entry) { return entry.type == kArtifactStatus; });
@@ -298,7 +310,7 @@ StatusResult StatusSystem::Apply(BattleState& state,
       next < std::numeric_limits<std::int32_t>::min()) {
     return StatusResult::Fault;
   }
-  if (type == kStrengthStatus || type == kTemporaryStrengthStatus || type == kWeakStatus) {
+  if (SignedStat(type) || type == kWeakStatus) {
     // An unrecognized ID never becomes attribution just because a later entity has that ID.
     const auto known = source && Find(state, *source).records ? source : std::nullopt;
     if (type == kWeakStatus) {
@@ -306,8 +318,12 @@ StatusResult StatusSystem::Apply(BattleState& state,
       if (!layers.empty() && layers.back().source == known) layers.back().stacks += stacks;
       else layers.push_back({known, stacks});
     } else {
-      auto& ledger = type == kStrengthStatus ? statuses.strength_ : statuses.temporaryStrength_;
-      if (!AddStrength(ledger, known, stacks)) return StatusResult::Fault;
+      auto& ledger = type == kStrengthStatus ? statuses.strength_ :
+          type == kTemporaryStrengthStatus ? statuses.temporaryStrength_ :
+          type == kDexterityStatus ? statuses.dexterity_ : statuses.temporaryDexterity_;
+      const auto* enemy = state.findEnemy(target);
+      if (!AddStrength(ledger, known, stacks, enemy && enemy->mechanic == BossMechanic::Dragon))
+        return StatusResult::Fault;
     }
   }
   const auto value = static_cast<std::int32_t>(next);
@@ -355,6 +371,8 @@ StatusResult StatusSystem::Remove(BattleState& state, EntityId target,
   auto& records = statuses.records_;
   auto* contributions = type == kStrengthStatus ? &statuses.strength_ :
       type == kTemporaryStrengthStatus ? &statuses.temporaryStrength_ :
+      type == kDexterityStatus ? &statuses.dexterity_ :
+      type == kTemporaryDexterityStatus ? &statuses.temporaryDexterity_ :
       type == kWeakStatus ? &statuses.weakLayers_ : nullptr;
   for (auto it = records.begin(); it != records.end(); ++it) {
     if (it->type != type) continue;
@@ -379,6 +397,50 @@ StatusResult StatusSystem::Remove(BattleState& state, EntityId target,
   // Turn expiry and explicit clears also remove offsetting modifiers at net zero.
   if (!count && contributions) contributions->clear();
   return StatusResult::Skipped;
+}
+
+StatusResult StatusSystem::CleanseDragon(BattleState& state, EntityId target) {
+  auto found = Find(state, target);
+  if (!found.records || !found.alive || !Valid(*found.records)) return StatusResult::Fault;
+  auto& statuses = *found.records;
+  auto& records = statuses.records_;
+  std::vector<StatusTypeId> debuffs;
+  for (const auto& record : records) {
+    if (DragonDebuff(record.type, record.stacks) && !SignedStat(record.type))
+      debuffs.push_back(record.type);
+  }
+  bool changed = false;
+  for (const auto type : debuffs) {
+    if (Remove(state, target, type, std::nullopt) == StatusResult::Fault) return StatusResult::Fault;
+    changed = true;
+  }
+  // Negative applications can be hidden by a positive (or net-zero) display.
+  // Cleanse the negative contributions, not the net value or its positive buffs.
+  const auto cleanseStat = [&](StatusTypeId type, std::vector<StatusContribution>& ledger) {
+    const auto negative = std::remove_if(ledger.begin(), ledger.end(), [](const auto& part) {
+      return part.stacks < 0;
+    });
+    if (negative == ledger.end()) return true;
+    ledger.erase(negative, ledger.end());
+    std::int32_t remaining = 0;
+    for (const auto& part : ledger) {
+      if (part.stacks > std::numeric_limits<std::int32_t>::max() - remaining) return false;
+      remaining += static_cast<std::int32_t>(part.stacks);
+    }
+    const auto record = std::find_if(records.begin(), records.end(), [type](const auto& entry) {
+      return entry.type == type;
+    });
+    if (record != records.end()) records.erase(record);
+    if (remaining > 0) records.push_back({type, remaining, std::nullopt, ledger.back().source});
+    state.events.Record(StatusChangedEvent{target, type, remaining});
+    changed = true;
+    return true;
+  };
+  if (!cleanseStat(kStrengthStatus, statuses.strength_) ||
+      !cleanseStat(kTemporaryStrengthStatus, statuses.temporaryStrength_) ||
+      !cleanseStat(kDexterityStatus, statuses.dexterity_) ||
+      !cleanseStat(kTemporaryDexterityStatus, statuses.temporaryDexterity_)) return StatusResult::Fault;
+  return changed ? StatusResult::Changed : StatusResult::Skipped;
 }
 
 namespace {

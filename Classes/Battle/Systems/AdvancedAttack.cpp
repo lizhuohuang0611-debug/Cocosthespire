@@ -144,7 +144,7 @@ class AdvancedAttackAction final : public GameAction {
       auto* enemy = state.findEnemy(command_target_);
       if (!enemy) return ActionFault{ActionFaultCode::InvalidEffect};
       // 重放时原目标可能已经死亡；暴走仍完成本次成长，但不改选目标。
-      if (!enemy->isAlive() && (!attack || attack->source != RepeatSource::Growing))
+      if (enemy->dragonTransitionGuard || (!enemy->isAlive() && (!attack || attack->source != RepeatSource::Growing)))
         return StepCompleted{};
       if (std::holds_alternative<ClearBlockSpec>(spec_.effect)) {
         if (enemy->block < 0) return ActionFault{ActionFaultCode::StateInvariant};
@@ -160,10 +160,11 @@ class AdvancedAttackAction final : public GameAction {
     }
     if (echo_hit_) {
       // 本次命中是调度前游标后的第一条伤害，忽略此前各段和随后派生的伤害。
-      // 每次真击杀增加一整轮；当前轮仍须沿站位扫完，转阶段不算击杀。
+      // 真击杀或亲手打入食尸鬼假死各加一整轮；巨龙转阶段不计。
       if (*echo_hit_ < owner->playDamage.size()) {
         const auto& hit = owner->playDamage[*echo_hit_];
-        if (hit.kind == DamageKind::Attack && hit.killed) {
+        if (hit.target == echo_target_ && hit.kind == DamageKind::Attack &&
+            (hit.killed || hit.causedGhoulFeign)) {
           if (inside_sweep_) ++sweep_->kills;
           else if (*remaining_ != std::numeric_limits<std::uint64_t>::max()) ++*remaining_;
         }
@@ -199,7 +200,7 @@ class AdvancedAttackAction final : public GameAction {
     std::vector<EntityId> candidates;
     for (std::size_t i = start; i < state.enemies.size(); ++i) {
       const auto& enemy = state.enemies[i];
-      if (!enemy.isAlive() || (spec_.targets == TargetBinding::CommandTargets &&
+      if (!enemy.canReceiveHostileTarget() || (spec_.targets == TargetBinding::CommandTargets &&
                               enemy.entity != command_target_)) continue;
       if (attack && attack->requiredStatus) {
         const auto stacks = StatusSystem::Stacks(state, enemy.entity,
@@ -222,7 +223,10 @@ class AdvancedAttackAction final : public GameAction {
     }
     if (target) {
       if (inside_sweep_) sweep_->hit = true;
-      if (attack && attack->source == RepeatSource::EchoKills) echo_hit_ = owner->playDamage.size();
+      if (attack && attack->source == RepeatSource::EchoKills) {
+        echo_hit_ = owner->playDamage.size();
+        echo_target_ = *target;
+      }
       ScheduleHit(context, actor_, *target, attack, card_attack_);
     } else if (start == 0) {
       return StepCompleted{};  // 整段没有合格目标，后续空段也无需调度。
@@ -248,6 +252,7 @@ class AdvancedAttackAction final : public GameAction {
   bool card_attack_;
   std::optional<std::uint64_t> remaining_;
   std::optional<std::size_t> echo_hit_;
+  EntityId echo_target_{};
   std::size_t next_enemy_ = 0;
   std::shared_ptr<SweepResult> sweep_;
   bool inside_sweep_ = false;

@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <string>
+#include <utility>
 
 #include "Audio/MusicManager.h"
 #include "Common/AdventureSave.h"
@@ -11,6 +13,8 @@
 #include "Common/RelicInfo.h"
 #include "Common/RunHistory.h"
 #include "Common/SceneRouter.h"
+#include "Common/TutorialRunContext.h"
+#include "Common/TutorialScenario.h"
 #include "Content/CardCatalog.h"
 #include "Content/CardDescriptions.h"
 #include "Content/Events/EventCatalog.h"
@@ -27,6 +31,7 @@
 #include "UI/RunRecap.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
+#include "UI/TutorialOverlay.h"
 
 USING_NS_CC;
 
@@ -98,9 +103,9 @@ std::string EntryDescription(const cts::battle::DeckEntry& entry)
 class MapLayer : public Layer
 {
 public:
-    static MapLayer* Create()
+    static MapLayer* Create(std::shared_ptr<TutorialRunContext> tutorial)
     {
-        auto* layer = new (std::nothrow) MapLayer();
+        auto* layer = new (std::nothrow) MapLayer(std::move(tutorial));
         if (layer != nullptr && layer->init())
         {
             layer->autorelease();
@@ -118,10 +123,20 @@ public:
         }
         theme::AddBackground(this);
         MusicManager::Get().PlayMap();
+        if (tutorial_)
+        {
+            tutorial_overlay_ = TutorialOverlay::Create(tutorial_);
+            if (tutorial_overlay_) addChild(tutorial_overlay_, 45);
+            if (!tutorial_->session)
+            {
+                ShowTutorialFailure("无法加载教程会话。");
+                return true;
+            }
+        }
         BuildHeader();
         // 地图内容高于屏幕，放进裁剪容器里上下滚动（类似原版地图）。
         auto* stencil = DrawNode::create();
-        stencil->drawSolidRect(Vec2(0, 70), Vec2(kDesignWidth, 624), Color4F(1, 1, 1, 1));
+        stencil->drawSolidRect(Vec2(0, 70), Vec2(kDesignWidth, MapViewportTop()), Color4F(1, 1, 1, 1));
         auto* clip = ClippingNode::create(stencil);
         clip->setAlphaThreshold(0.05f);
         addChild(clip, 5);
@@ -164,8 +179,18 @@ public:
         };
         getEventDispatcher()->addEventListenerWithSceneGraphPriority(wheel, this);
 
-        auto* debug_keys = EventListenerKeyboard::create();
-        debug_keys->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
+        auto* keys = EventListenerKeyboard::create();
+        keys->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
+            if (tutorial_)
+            {
+                if (code == EventKeyboard::KeyCode::KEY_ESCAPE && !tutorial_leaving_)
+                {
+                    if (deck_panel_ != nullptr) ToggleDeck();
+                    else if (tutorial_menu_open_) CloseTutorialMenu();
+                    else ShowMenuModal();
+                }
+                return;
+            }
             if (recap_ != nullptr) return;
             if (code == EventKeyboard::KeyCode::KEY_F8)
             {
@@ -183,35 +208,46 @@ public:
             {
                 // 小键盘 3：调试金币。
                 if (modal_ == nullptr && deck_panel_ == nullptr && !card_receipt_open_ &&
-                    GameSession::Get().DebugAddGold(999))
+                    Session().DebugAddGold(999))
                 {
                     RefreshHeader();
                     Toast::Show(this, "金币 +999");
                 }
             }
         };
-        getEventDispatcher()->addEventListenerWithSceneGraphPriority(debug_keys, this);
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(keys, this);
 
+        if (tutorial_)
+        {
+            auto* legend = theme::MakeLabel(
+                "沿连线前进：战 普通战斗　精 精英　火 火堆　宝 宝箱　商 商店　事 事件　首 首领",
+                16.0f, theme::kTextDim);
+            legend->setPosition(kDesignWidth * 0.5f, 527.0f);
+            addChild(legend, 21);
+        }
         auto* scroll_hint = theme::MakeLabel("拖动地图或滚轮上下滚动", 13.0f, theme::kTextDim);
         scroll_hint->setPosition(kDesignWidth * 0.5f, 38.0f);
         addChild(scroll_hint, 21);
 
-        potion_button_ = FlatButton::Create("药水", Size(130, 40), [this]() { ShowPotionModal(); });
-        potion_button_->setPosition(90.0f, 38.0f);
-        addChild(potion_button_, 21);
-        RefreshPotionButton();
+        if (!tutorial_)
+        {
+            potion_button_ = FlatButton::Create("药水", Size(130, 40), [this]() { ShowPotionModal(); });
+            potion_button_->setPosition(90.0f, 38.0f);
+            addChild(potion_button_, 21);
+            RefreshPotionButton();
 
-        auto* recap = FlatButton::Create("冒险复盘", Size(164, 40), [this]() { ShowRunRecap(); });
-        recap->setPosition(kDesignWidth - 104.0f, 38.0f);
-        addChild(recap, 21);
+            auto* recap = FlatButton::Create("冒险复盘", Size(164, 40), [this]() { ShowRunRecap(); });
+            recap->setPosition(kDesignWidth - 104.0f, 38.0f);
+            addChild(recap, 21);
+        }
 
         seed_label_ = theme::MakeLabel("", 13.0f, theme::kTextDim);
         seed_label_->setAnchorPoint(Vec2(0, 0.5f));
         seed_label_->setPosition(170.0f, 38.0f);
         addChild(seed_label_, 21);
 
-        room_exit_button_ = FlatButton::Create("返回主菜单（不保存）", Size(220, 44),
-                                             [this]() { ConfirmRoomExit(); });
+        room_exit_button_ = FlatButton::Create(tutorial_ ? "教程菜单" : "返回主菜单（不保存）", Size(220, 44),
+                                             [this]() { if (tutorial_) ShowMenuModal(); else ConfirmRoomExit(); });
         room_exit_button_->setPosition(kDesignWidth - 138.0f, 662.0f);
         room_exit_button_->setVisible(false);
         room_exit_button_->SetEnabled(false);
@@ -220,7 +256,18 @@ public:
 
         BuildMap();
         RefreshHeader();
-        auto& session = GameSession::Get();
+        if (tutorial_)
+        {
+            const auto& session = Session();
+            const auto* target = session.map().Find(tutorial_->controller.TargetNode());
+            if (target == nullptr || !CanEnterTutorialNode(*target))
+            {
+                ShowTutorialFailure("教程战斗节点不可用。");
+            }
+            return true;
+        }
+
+        auto& session = Session();
         if (session.ShouldResumeRoom() || session.CurrentRoomNeedsResume())
         {
             // 读到的存档停在未完成的房间：等地图进入运行状态后自动重新进入。
@@ -247,7 +294,7 @@ public:
             const int node_id = pending_room_resume_;
             pending_room_resume_ = -1;
             scheduleOnce([this, node_id](float) {
-                const MapNode* node = GameSession::Get().map().Find(node_id);
+                const MapNode* node = Session().map().Find(node_id);
                 if (node != nullptr)
                 {
                     EnterNode(*node);
@@ -257,13 +304,52 @@ public:
     }
 
 private:
+    explicit MapLayer(std::shared_ptr<TutorialRunContext> tutorial)
+        : tutorial_(std::move(tutorial)) {}
+
+    GameSession& Session() const
+    {
+        return tutorial_ ? *tutorial_->session : GameSession::Get();
+    }
+
+    float MapViewportTop() const { return tutorial_ ? 512.0f : 624.0f; }
+
+    bool CanEnterTutorialNode(const MapNode& node) const
+    {
+        if (!tutorial_ || tutorial_leaving_ || node.id != tutorial_->controller.TargetNode()) return false;
+        const auto step = tutorial_->controller.Step();
+        const auto expected = step == TutorialStep::EventMap || step == TutorialStep::PotionMap
+            ? NodeType::kEvent : NodeType::kBattle;
+        if (node.type != expected) return false;
+        const auto& session = Session();
+        const auto available = session.map().AvailableNodes(session.current_node());
+        return std::find(available.begin(), available.end(), node.id) != available.end();
+    }
+
+    void ShowTutorialFailure(const char* message)
+    {
+        tutorial_menu_open_ = false;
+        CloseModal();
+        tutorial_->controller.Fail();
+        if (tutorial_overlay_) tutorial_overlay_->Refresh();
+        Toast::Show(this, message);
+        auto* recovery = FlatButton::Create("查看重试选项", Size(200, 46), [this]() {
+            if (tutorial_leaving_) return;
+            tutorial_leaving_ = true;
+            SceneRouter::GoToTutorialEnd(tutorial_, false);
+        });
+        recovery->SetAccent(true);
+        recovery->setPosition(kDesignWidth * 0.5f, 330.0f);
+        addChild(recovery, 44);
+    }
+
     enum class PotionOfferSource { Event, Ancient, Shop };
 
     void ShowRunRecap()
     {
-        if (recap_ || modal_ || deck_panel_ || room_exit_dialog_ || card_receipt_open_ ||
+        if (tutorial_ || recap_ || modal_ || deck_panel_ || room_exit_dialog_ || card_receipt_open_ ||
             pending_room_resume_ >= 0 || isScheduled("resume_room")) return;
-        if (const auto* run = GameSession::Get().run())
+        if (const auto* run = Session().run())
         {
             recap_ = RunRecap::Open(this, run->Statistics(), [this]() { recap_ = nullptr; });
         }
@@ -278,7 +364,8 @@ private:
 
     void ConfirmRoomExit()
     {
-        auto& session = GameSession::Get();
+        if (tutorial_) return;
+        auto& session = Session();
         if (!session.HasOpenRoomTransaction() || session.HasActiveBattle() || room_exit_dialog_)
         {
             return;
@@ -317,8 +404,8 @@ private:
         cancel->SetAccent(true);
         cancel->setPosition(cx - 126.0f, 286.0f);
         room_exit_dialog_->addChild(cancel);
-        auto* exit = FlatButton::Create("确认不保存并退出", Size(215, 46), []() {
-            GameSession::Get().Reset();
+        auto* exit = FlatButton::Create("确认不保存并退出", Size(215, 46), [this]() {
+            Session().Reset();
             SceneRouter::GoToMainMenu();
         });
         exit->setPosition(cx + 126.0f, 286.0f);
@@ -438,11 +525,36 @@ private:
             modal_ = nullptr;
         }
         shop_gold_label_ = nullptr;
-        room_exit_button_->setVisible(false);
+        if (room_exit_button_) room_exit_button_->setVisible(false);
+    }
+
+    void CloseTutorialMenu()
+    {
+        tutorial_menu_open_ = false;
+        CloseModal();
+        const auto step = tutorial_->controller.Step();
+        if (step == TutorialStep::Event || step == TutorialStep::PotionEvent) ResumeEvent();
     }
 
     void ShowMenuModal()
     {
+        if (tutorial_)
+        {
+            if (tutorial_leaving_ || tutorial_menu_open_) return;
+            tutorial_menu_open_ = true;
+            BeginModal("教程菜单", 300.0f);
+            auto* hint = theme::MakeLabel("退出会丢弃本次教学进度，不影响正式冒险存档。",
+                                          16.0f, theme::kTextDim);
+            hint->setPosition(kDesignWidth * 0.5f, 407.0f);
+            modal_->addChild(hint);
+            AddModalOption(344.0f, "继续教程", [this]() { CloseTutorialMenu(); }, true);
+            AddModalOption(276.0f, "退出教程", [this]() {
+                if (tutorial_leaving_) return;
+                tutorial_leaving_ = true;
+                SceneRouter::ExitTutorial(tutorial_);
+            });
+            return;
+        }
         BeginModal("菜单", 360.0f);
         menu_modal_open_ = true;
         if (modal_ != nullptr)
@@ -451,7 +563,7 @@ private:
         }
         AddModalOption(430.0f, "继续游戏", [this]() { CloseModal(); });
         AddModalOption(360.0f, "保存并退出", [this]() {
-            auto& session = GameSession::Get();
+            auto& session = Session();
             if (!SaveStableMap())
             {
                 Toast::Show(this, "保存失败，无法退出");
@@ -466,14 +578,28 @@ private:
                 Toast::Show(this, "删除存档失败");
                 return;
             }
-            GameSession::Get().ClearRoomEntry();
+            Session().ClearRoomEntry();
             SceneRouter::GoToMainMenu();
         });
     }
 
     void FinishNode()
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
+        if (tutorial_)
+        {
+            if (!tutorial_->controller.LeaveEvent(session))
+            {
+                ShowTutorialFailure("教学事件奖励尚未完整结算。");
+                return;
+            }
+            CloseModal();
+            RefreshHeader();
+            if (tutorial_overlay_) tutorial_overlay_->Refresh();
+            // The current button lives in the old map until its callback returns.
+            scheduleOnce([this](float) { BuildMap(); }, 0.0f, "tutorial_next_node");
+            return;
+        }
         const bool transactional = session.HasOpenRoomTransaction();
         if (transactional && !session.SaveCompletedRoom(SaveFilePath()))
         {
@@ -493,7 +619,7 @@ private:
 
     void ShowChestModal()
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto offer = session.OpenRelics();
         if (!offer || offer->slots.empty())
         {
@@ -515,7 +641,7 @@ private:
             const std::string desc = RelicDescription(name);
             AddModalOption(top - 104.0f - i * 86.0f, name,
                            [this, i]() {
-                               auto& current = GameSession::Get();
+                               auto& current = Session();
                                const auto before = current.deck().size();
                                if (current.ChooseRelic(static_cast<std::size_t>(i)))
                                {
@@ -533,7 +659,7 @@ private:
                            false, desc);
         }
         AddModalOption(top - 104.0f - count * 86.0f, "放弃这件遗物", [this]() {
-            if (GameSession::Get().ChooseRelic(std::nullopt))
+            if (Session().ChooseRelic(std::nullopt))
             {
                 FinishNode();
             }
@@ -551,7 +677,7 @@ private:
             return;
         }
         MusicManager::Get().PlayShop();
-        auto& session = GameSession::Get();
+        auto& session = Session();
         RefreshHeader();
         const float height = 560.0f;
         BeginModal("商店", height);
@@ -614,7 +740,7 @@ private:
 
     void ShowShopCards()
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto stock = session.OpenShopStock();
         const float height = 620.0f;
         BeginModal("商店 · 卡牌", height);
@@ -647,7 +773,7 @@ private:
                                    Toast::Show(this, "这件商品已经售出");
                                    return;
                                }
-                               auto& session = GameSession::Get();
+                               auto& session = Session();
                                const auto deck_size = session.deck().size();
                                if (session.BuyShopCard(i))
                                {
@@ -671,7 +797,7 @@ private:
 
     void ShowShopRelics()
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto offer = session.OpenRelics();
         if (!offer || offer->slots.empty())
         {
@@ -723,7 +849,7 @@ private:
 
     void BuyShopRelic(std::size_t slot, std::optional<std::size_t> copy_target = std::nullopt)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto before = session.deck().size();
         if (!session.ChooseRelic(slot, copy_target))
         {
@@ -741,7 +867,7 @@ private:
     void ShowShopMirrorPicker(std::size_t slot, int page = 0,
                               std::optional<std::size_t> selected = std::nullopt)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto offer = session.OpenRelics();
         const auto* run = session.run();
         if (!offer || offer->closed || slot >= offer->slots.size() || offer->slots[slot].taken ||
@@ -856,7 +982,7 @@ private:
 
     void ShowShopPotions()
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto stock = session.OpenShopStock();
         if (!stock || stock->potions.empty())
         {
@@ -900,7 +1026,7 @@ private:
                                    Toast::Show(this, "这瓶药水已经售出");
                                    return;
                                }
-                               auto& current = GameSession::Get();
+                               auto& current = Session();
                                if (current.held_potions().size() >=
                                    static_cast<std::size_t>(current.potion_capacity()))
                                {
@@ -929,14 +1055,14 @@ private:
         {
             return;
         }
-        auto& session = GameSession::Get();
+        auto& session = Session();
         potion_button_->SetText("药水 " + std::to_string(session.held_potions().size()) + "/" +
                                 std::to_string(session.potion_capacity()));
     }
 
     void ShowPotionModal(bool in_shop = false)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto held = session.held_potions();
         const int count = static_cast<int>(held.size());
         const float height = 190.0f + std::max(1, count) * 82.0f;
@@ -1010,7 +1136,7 @@ private:
 
     void CommitPotionAction(std::size_t slot, cts::content::PotionId id, bool in_shop, bool discard)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto held = session.held_potions();
         if (slot >= held.size() || held[slot] != id)
         {
@@ -1031,7 +1157,7 @@ private:
 
     void ShowShopRemoval(int page = 0)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto price = session.ShopRemovalPrice();
         if (!price)
         {
@@ -1078,7 +1204,7 @@ private:
             const auto& entry = deck[index];
             AddModalOption(y, EntryName(entry),
                            [this, index]() {
-                               if (GameSession::Get().RemoveShopCard(index))
+                               if (Session().RemoveShopCard(index))
                                {
                                    Toast::Show(this, "已移除卡牌");
                                    RefreshHeader();
@@ -1107,7 +1233,7 @@ private:
 
     const cts::content::EventResult* EventReceipt() const
     {
-        const auto* run = GameSession::Get().run();
+        const auto* run = Session().run();
         if (run == nullptr)
         {
             return nullptr;
@@ -1123,13 +1249,13 @@ private:
 
     bool ResumeShopPotion()
     {
-        return GameSession::Get().current_node_type() == NodeType::kShop &&
+        return Session().current_node_type() == NodeType::kShop &&
                ResumePotionOffer(PotionOfferSource::Shop);
     }
 
     bool ResumePotionOffer(PotionOfferSource source)
     {
-        auto* run = GameSession::Get().run();
+        auto* run = Session().run();
         const auto* assets = run == nullptr ? nullptr : run->Resources().Assets(battle::PlayerId{1});
         if (assets == nullptr || !assets->potions.canGainPotion)
         {
@@ -1161,13 +1287,13 @@ private:
 
     bool SaveStableMap() const
     {
-        return GameSession::Get().SaveGame(SaveFilePath());
+        return !tutorial_ && Session().SaveGame(SaveFilePath());
     }
 
     bool ResumeEvent()
     {
         using Phase = cts::content::EventPhase;
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto* run = session.run();
         const auto* event = session.current_event();
         if (event == nullptr || run == nullptr || run->Resources().Players().empty())
@@ -1235,6 +1361,11 @@ private:
 
     void ShowEventRecovery(const std::string& message)
     {
+        if (tutorial_)
+        {
+            ShowTutorialFailure(message.c_str());
+            return;
+        }
         BeginModal("无法继续事件", 300.0f);
         AddEventOption(380.0f, MeasureEventOptionHeight(message), message, {}, false);
         AddModalOption(281.0f, "返回主菜单（不保存）", [this]() { ConfirmRoomExit(); }, true);
@@ -1269,7 +1400,7 @@ private:
 
     void ShowEventModal()
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto* event = session.current_event();
         const auto* run = session.run();
         const auto* info = event == nullptr ? nullptr : cts::content::FindEvent(event->id);
@@ -1293,11 +1424,12 @@ private:
         float total = 0.0f;
         for (std::size_t i = 0; i < texts.size(); ++i)
         {
-            const bool can_choose = run->Rooms().CanChoose(player.player, i, players);
+            const bool taught = !tutorial_ || i == kTutorialEventOption;
+            const bool can_choose = taught && run->Rooms().CanChoose(player.player, i, players);
             available.push_back(can_choose);
             if (!can_choose)
             {
-                texts[i] += " 【当前不可选】";
+                texts[i] += taught ? " 【当前不可选】" : " 【非本次教学选项】";
             }
             heights.push_back(MeasureEventOptionHeight(texts[i]));
             total += heights.back() + 10.0f;
@@ -1331,7 +1463,7 @@ private:
 
     void ChooseEventOption(std::size_t option)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto* event = session.current_event();
         const auto* info = event == nullptr ? nullptr : cts::content::FindEvent(event->id);
         if (info == nullptr)
@@ -1354,7 +1486,7 @@ private:
 
     void BeginEventResolution()
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto* event = session.current_event();
         const auto* run = session.run();
         if (event == nullptr || run == nullptr || run->Resources().Players().empty())
@@ -1393,7 +1525,7 @@ private:
 
     void SettleEventAndContinue()
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         cts::content::EventTargets targets;
         cts::content::EventRelicTargets trade_ins;
         const auto* run = session.run();
@@ -1431,10 +1563,15 @@ private:
             const auto* event = session.current_event();
             if (event && event->phase == cts::content::EventPhase::Defeat && run)
             {
+                if (tutorial_)
+                {
+                    ShowTutorialFailure("教学事件未能完成。");
+                    return;
+                }
                 auto statistics = run->Statistics();
                 if (statistics.outcome == battle::BattleOutcome::Defeat)
                 {
-                    if (!statistics.assisted) (void)StoreRunHistory(statistics);
+                    if (!tutorial_ && !statistics.assisted) (void)StoreRunHistory(statistics);
                     // Keep the pre-event save and restore the existing recovery action after the recap.
                     CloseModal();
                     const auto recover = [this]() {
@@ -1504,7 +1641,7 @@ private:
 
     void ShowEventRelicPicker(int page = 0)
     {
-        const auto* run = GameSession::Get().run();
+        const auto* run = Session().run();
         if (run == nullptr || run->Resources().Players().empty())
         {
             ShowEventRecovery("无法读取可置换的遗物。");
@@ -1551,7 +1688,7 @@ private:
 
     void ShowEventTargetPicker(int page)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto* event = session.current_event();
         const auto* run = session.run();
         if (event == nullptr || run == nullptr || run->Resources().Players().empty())
@@ -1664,7 +1801,7 @@ private:
 
     void ShowEventRewards()
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         RefreshHeader();
         if (const auto group = session.NextEventCardGroup())
         {
@@ -1674,14 +1811,15 @@ private:
         if (session.HasEventPotionReward())
         {
             auto* run = session.run();
-            if (const auto potion = run->RevealPotion(battle::PlayerId{1}))
-            {
+            const auto potion = tutorial_
+                ? run->RevealPotion(battle::PlayerId{1}, cts::content::PotionRewardSource::Event)
+                : run->RevealPotion(battle::PlayerId{1});
+            if (tutorial_ && potion != kTutorialPotion)
+                ShowTutorialFailure("未能揭示预期的教学药水。");
+            else if (potion)
                 ShowPotionOffer(*potion, PotionOfferSource::Event);
-            }
             else
-            {
                 ShowEventRecovery("药水奖励暂时无法揭示，未扣除领取次数，也未覆盖上一份存档。");
-            }
             return;
         }
         ShowEventReceipt(); // The receipt is still rollbackable until “返回地图”.
@@ -1689,7 +1827,7 @@ private:
 
     void ShowEventCardOffer(std::size_t group, const std::vector<cts::battle::DeckEntry>& offer)
     {
-        const auto* run = GameSession::Get().run();
+        const auto* run = Session().run();
         const bool can_add = run != nullptr && !run->Resources().Players().empty() &&
                              run->Resources().Players().front().canAddCard;
         const int count = static_cast<int>(offer.size());
@@ -1718,7 +1856,7 @@ private:
 
     void ChooseEventCardReward(std::size_t group, std::optional<std::size_t> card)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto deck_size = session.deck().size();
         if (session.ChooseEventCard(group, card))
         {
@@ -1736,7 +1874,7 @@ private:
 
     void ShowPotionOffer(cts::content::PotionId id, PotionOfferSource source, bool replacing = false)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto* info = cts::content::FindPotionInfo(id);
         const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
         const auto held = session.held_potions();
@@ -1779,13 +1917,14 @@ private:
                                else ResolvePotionOffer(source, true);
                            }, true);
         }
-        AddModalOption(y - 128.0f, "跳过这瓶", [this, source]() { ResolvePotionOffer(source, false); });
+        if (!tutorial_)
+            AddModalOption(y - 128.0f, "跳过这瓶", [this, source]() { ResolvePotionOffer(source, false); });
     }
 
     void ResolvePotionOffer(PotionOfferSource source, bool take,
                             std::optional<std::size_t> replacement = std::nullopt)
     {
-        auto* run = GameSession::Get().run();
+        auto* run = Session().run();
         if (run == nullptr || !run->ResolvePotion(battle::PlayerId{1}, take, replacement))
         {
             Toast::Show(this, "无法处理该药水奖励");
@@ -1812,7 +1951,7 @@ private:
     void ShowEventReceipt()
     {
         const auto* receipt = EventReceipt();
-        const auto* run = GameSession::Get().run();
+        const auto* run = Session().run();
         if (receipt == nullptr || run == nullptr)
         {
             BeginModal("事件已完成", 240.0f);
@@ -1880,6 +2019,14 @@ private:
                     }
                 }
             }
+            if (tutorial_ && receipt->id == kTutorialPotionEvent &&
+                change.request == cts::content::EventRequest::Potion)
+            {
+                const auto* potion = cts::content::FindPotionInfo(kTutorialPotion);
+                const auto held = Session().held_potions();
+                if (potion && std::find(held.begin(), held.end(), kTutorialPotion) != held.end())
+                    add_line("已放入药水栏：「" + std::string(potion->name) + "」");
+            }
             if (change.request == cts::content::EventRequest::NextBattle ||
                 change.request == cts::content::EventRequest::DragonPreparation)
             {
@@ -1900,7 +2047,7 @@ private:
     {
         BeginModal("火堆：选择一项", 360.0f);
         AddModalOption(430.0f, "休息：恢复 25% 最大生命", [this]() {
-            auto& session = GameSession::Get();
+            auto& session = Session();
             const int before = session.hp();
             if (!session.Camp(cts::content::CampAction::Rest))
             {
@@ -1916,7 +2063,7 @@ private:
 
     void ShowDeckPick(bool upgrade, int page = 0)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         std::vector<int> candidates;
         for (int i = 0; i < static_cast<int>(session.deck().size()); ++i)
         {
@@ -2033,7 +2180,7 @@ private:
                 modal_->addChild(desc_label);
                 modal_options_.push_back(
                     {rect, [this, index = row.index, name = row.name]() {
-                         auto& s = GameSession::Get();
+                         auto& s = Session();
                          if (!s.Camp(cts::content::CampAction::Upgrade,
                                      static_cast<std::size_t>(index)))
                          {
@@ -2057,7 +2204,7 @@ private:
                 const std::string name = ToCardViewData(card).ListLabel();
                 AddModalOption(360.0f + height * 0.5f - 96.0f - k * 62.0f, name,
                                [this, index, name]() {
-                                   auto& s = GameSession::Get();
+                                   auto& s = Session();
                                    if (!s.Camp(cts::content::CampAction::Remove,
                                                static_cast<std::size_t>(index)))
                                    {
@@ -2094,7 +2241,7 @@ private:
     Vec2 NodePosition(const MapNode& node) const
     {
         // 5 列 × 11 层（最终地图 2 层），自下而上。最终地图层数少，垂直居中显示。
-        const bool final_map = GameSession::Get().IsFinalMap();
+        const bool final_map = Session().IsFinalMap();
         const float x = 640.0f + (node.column - 2) * 170.0f;
         const float y = final_map ? 320.0f + (node.floor - 1) * 140.0f
                                   : 120.0f + (node.floor - 1) * 110.0f;
@@ -2182,17 +2329,34 @@ private:
         map_button->setPosition(995.0f, 690.0f);
         top_bar_->addChild(map_button, 21);
 
-        auto* menu_button = FlatButton::Create("菜单", Size(110, 44), [this]() {
+        auto* menu_button = FlatButton::Create(tutorial_ ? "教程菜单" : "菜单", Size(110, 44),
+                                               [this]() {
             if (map_preview_ != nullptr)
             {
                 CloseMapPreview();
+            }
+            if (tutorial_)
+            {
+                if (deck_panel_ != nullptr)
+                {
+                    ToggleDeck();
+                }
+                if (tutorial_menu_open_)
+                {
+                    CloseTutorialMenu();
+                }
+                else
+                {
+                    ShowMenuModal();
+                }
+                return;
             }
             if (menu_modal_open_)
             {
                 CloseModal();
                 return;
             }
-            if (GameSession::Get().HasOpenRoomTransaction())
+            if (Session().HasOpenRoomTransaction())
             {
                 ConfirmRoomExit();
                 return;
@@ -2213,8 +2377,12 @@ private:
 
     void RefreshHeader()
     {
-        auto& session = GameSession::Get();
-        if (session.IsFinalMap())
+        auto& session = Session();
+        if (tutorial_)
+        {
+            floor_label_->setString("教程地图");
+        }
+        else if (session.IsFinalMap())
         {
             floor_label_->setString("最终地图 · 第 " + std::to_string(session.floor_number()) +
                                     " 层 / 共 2 层");
@@ -2256,7 +2424,7 @@ private:
     void BuildMap()
     {
         map_content_->removeAllChildren();
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto& nodes = session.map().nodes();
         const std::vector<int> available = session.map().AvailableNodes(session.current_node());
 
@@ -2282,7 +2450,7 @@ private:
         float max_y = 0.0f;
         for (const auto& node : nodes)
         {
-            const bool is_available =
+            const bool is_available = tutorial_ ? CanEnterTutorialNode(node) :
                 std::find(available.begin(), available.end(), node.id) != available.end();
             auto* button = CreateNodeButton(node, positions[node.id], is_available,
                                             node.id == session.current_node());
@@ -2292,10 +2460,12 @@ private:
 
         // 内容总高与可滚动范围；进入地图时滚到当前位置（没有则停在底部）。
         content_height_ = max_y + 90.0f;
-        min_scroll_ = std::min(0.0f, 554.0f - content_height_);
-        if (session.current_node() >= 0)
+        min_scroll_ = std::min(0.0f, MapViewportTop() - 70.0f - content_height_);
+        const int target_node = tutorial_ ? tutorial_->controller.TargetNode() : -1;
+        const int focus_node = target_node >= 0 ? target_node : session.current_node();
+        if (focus_node >= 0)
         {
-            const auto it = positions.find(session.current_node());
+            const auto it = positions.find(focus_node);
             if (it != positions.end())
             {
                 scroll_ = -(it->second.y - 290.0f);
@@ -2339,18 +2509,22 @@ private:
                                       node.cleared ? 18.0f : 17.0f);
         root->addChild(icon, 2);
 
-        if (current)
+        if (tutorial_ && available)
         {
-            // 当前位置用外圈金色描边表示（见 body 的描边），不再额外放文字以免遮挡相邻层。
+            const auto step = tutorial_->controller.Step();
+            const bool event = step == TutorialStep::EventMap || step == TutorialStep::PotionMap;
+            auto* hint = theme::MakeLabel(event ? "进入事件" : "进入普通战斗", 16.0f, theme::kGold);
+            hint->setPosition(0.0f, 48.0f);
+            root->addChild(hint, 2);
         }
 
         if (available)
         {
             auto* listener = EventListenerTouchOneByOne::create();
             listener->setSwallowTouches(true);
-            listener->onTouchBegan = [root](Touch* touch, Event*) {
+            listener->onTouchBegan = [this, root](Touch* touch, Event*) {
                 const Vec2 point = touch->getLocation();
-                if (point.y < 70.0f || point.y > 624.0f)
+                if (point.y < 70.0f || point.y > MapViewportTop())
                 {
                     return false;
                 }
@@ -2358,7 +2532,7 @@ private:
             };
             listener->onTouchEnded = [this, root, node](Touch* touch, Event*) {
                 const Vec2 point = touch->getLocation();
-                if (point.y < 70.0f || point.y > 624.0f)
+                if (point.y < 70.0f || point.y > MapViewportTop())
                 {
                     return;
                 }
@@ -2374,7 +2548,8 @@ private:
 
     void DebugNextFloor()
     {
-        auto& session = GameSession::Get();
+        if (tutorial_) return;
+        auto& session = Session();
         if (!session.HasRun())
         {
             return;
@@ -2408,7 +2583,32 @@ private:
 
     void EnterNode(const MapNode& node)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
+        if (tutorial_)
+        {
+            if (modal_ || deck_panel_ || !CanEnterTutorialNode(node)) return;
+            const auto room = session.EnterNode(node.id);
+            if (room)
+            {
+                tutorial_->controller.EnterRoom(session);
+                const auto step = tutorial_->controller.Step();
+                if (step == TutorialStep::Hand || step == TutorialStep::PotionUse)
+                {
+                    tutorial_leaving_ = true;
+                    SceneRouter::GoToBattle(tutorial_);
+                    return;
+                }
+                if (step == TutorialStep::Event || step == TutorialStep::PotionEvent)
+                {
+                    RefreshHeader();
+                    if (tutorial_overlay_) tutorial_overlay_->Refresh();
+                    if (ResumeEvent()) return;
+                }
+            }
+            ShowTutorialFailure("无法进入标出的教学房间。");
+            scheduleOnce([this](float) { BuildMap(); }, 0.0f, "disable_tutorial_node");
+            return;
+        }
         const bool reopening = session.ShouldResumeRoom() && node.id == session.current_node();
         const auto room = session.EnterNode(node.id);
         if (!room)
@@ -2487,7 +2687,7 @@ private:
         map_preview_->addChild(title);
 
         std::optional<cts::protocol::BattleMapView> map;
-        if (const auto* run = GameSession::Get().run())
+        if (const auto* run = Session().run())
         {
             map = cts::network::ProjectBattleMap(*run);
         }
@@ -2520,7 +2720,7 @@ private:
             deck_next_ = nullptr;
             return;
         }
-        auto& session = GameSession::Get();
+        auto& session = Session();
         deck_panel_ = Node::create();
 
         auto* veil = DrawNode::create();
@@ -2598,7 +2798,7 @@ private:
             return;
         }
         deck_cards_->removeAllChildren();
-        const auto& deck = GameSession::Get().deck();
+        const auto& deck = Session().deck();
         const int per_page = 8;
         deck_page_count_ =
             std::max(1, (static_cast<int>(deck.size()) + per_page - 1) / per_page);
@@ -2651,6 +2851,10 @@ private:
         }
     }
 
+    const std::shared_ptr<TutorialRunContext> tutorial_;
+    TutorialOverlay* tutorial_overlay_ = nullptr;
+    bool tutorial_leaving_ = false;
+    bool tutorial_menu_open_ = false;
     Node* map_content_ = nullptr;
     RunRecap* recap_ = nullptr;
     Node* deck_panel_ = nullptr;
@@ -2690,13 +2894,13 @@ private:
 
 }  // namespace
 
-Scene* CreateMapScene()
+Scene* CreateMapScene(std::shared_ptr<TutorialRunContext> tutorial)
 {
     auto* scene = Scene::create();
-    if (auto* layer = MapLayer::Create())
-    {
-        scene->addChild(layer);
-    }
+    if (scene == nullptr) return nullptr;
+    auto* layer = MapLayer::Create(std::move(tutorial));
+    if (layer == nullptr) return nullptr;
+    scene->addChild(layer);
     return scene;
 }
 

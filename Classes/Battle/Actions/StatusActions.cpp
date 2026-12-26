@@ -47,6 +47,17 @@ StepResult Result(StatusResult result) {
   return StepCompleted{};
 }
 
+// 触媒只在一条毒伤链开始时汇总；玩家不会吃到触媒额外结算。
+std::int64_t ExtraPoisonTicks(const BattleState& state, EntityId target) {
+  std::int64_t extra = 0;
+  if (state.findEnemy(target)) {
+    for (const auto& player : state.players) if (player.isAlive()) extra += player.extraPoisonTicks;
+  }
+  return extra;
+}
+
+constexpr int kPoisonDecayPerHit = 1;
+
 // 轮末的其他行为可能先改变层数，不能在 TurnManager 登记计划时提前取值。
 class PlatingAction final : public GameAction {
  public:
@@ -68,6 +79,42 @@ class PlatingAction final : public GameAction {
   EntityId target_;
 };
 }  // namespace
+
+int PreviewPoisonDamage(const BattleState& state, EntityId target) {
+  if (BattleLifecycle::IsClosed(state)) return 0;
+  const auto stacks = StatusSystem::EffectiveStacks(state, target, kPoisonStatus).value_or(0);
+  if (stacks <= 0) return 0;
+
+  // Project only the damage-relevant state. No action, policy, RNG, relic or event
+  // advances; DamageResolver still applies the exact caps and mirror redirection.
+  BattleState projected;
+  if (state.findEnemy(target)) {
+    projected.enemies = state.enemies;
+  } else {
+    const auto player = std::find_if(state.players.begin(), state.players.end(),
+        [target](const auto& seat) { return seat.entity == target; });
+    if (player == state.players.end()) return 0;
+    auto& copy = projected.players.emplace_back();
+    copy.entity = target;
+    copy.hp = player->hp;
+    copy.maxHp = player->maxHp;
+    copy.block = player->block;
+    copy.statuses = player->statuses;
+  }
+
+  auto extra = ExtraPoisonTicks(state, target);
+  int total = 0;
+  for (int amount = stacks; amount > 0; amount -= kPoisonDecayPerHit) {
+    const auto damage = DamageResolver::Resolve(projected, {std::nullopt, target, amount, DamageKind::Poison});
+    const auto* hit = std::get_if<DamageResult>(&damage);
+    if (!hit || hit->skipped) break;
+    total += hit->hp_lost;
+    // A depleted bar stops the forecast (including Dragon with its poison cleared).
+    // Zero HP loss also proves subsequent smaller hits cannot pass the same cap.
+    if (hit->target_died || hit->hp_lost == 0 || extra-- <= 0) break;
+  }
+  return total;
+}
 
 void QueuePlating(ActionContext& context, EntityId target) {
   context.scheduleFollowUp(std::make_unique<PlatingAction>(target));
@@ -146,7 +193,8 @@ StepResult StatusDamageAction::advance(ActionContext& context,
   if (!actor_alive || !target_alive || base_ < 0) {
     return Fault();
   }
-  if (!*actor_alive || !*target_alive) {
+  const auto* target_enemy = state.findEnemy(target_);
+  if (!*actor_alive || !*target_alive || (target_enemy && target_enemy->dragonTransitionGuard)) {
     for (auto& player : state.players) if (player.entity == actor_) player.lastDamage.reset();
     return StepCompleted{};
   }
@@ -198,20 +246,14 @@ StepResult PoisonTickAction::advance(ActionContext& context,
   if (!effective) return Fault();
   if (*effective == 0) {
     // 打盹时不产生毒伤或额外触媒结算，但正常行动时仍衰减一层。
-    return StatusSystem::Decay(state, target_, kPoisonStatus) == StatusResult::Fault
-        ? Fault() : StepResult{StepCompleted{}};
+    return Result(StatusSystem::Remove(state, target_, kPoisonStatus, kPoisonDecayPerHit));
   }
   // 仅首段汇总存活玩家的触媒。每次仅接续一段，减层后重读，死亡或无毒即止。
-  std::int64_t extra = remaining_.value_or(0);
-  if (!remaining_ && state.findEnemy(target_)) {
-    for (const auto& player : state.players) {
-      if (player.isAlive()) extra += player.extraPoisonTicks;
-    }
-  }
+  const std::int64_t extra = remaining_ ? *remaining_ : ExtraPoisonTicks(state, target_);
   // 多来源毒层不归为某个单一攻击者，避免误用攻击修正或烧血规则。
   context.scheduleFollowUp(std::make_unique<DamageAction>(
       std::nullopt, target_, *effective, DamageKind::Poison));
-  context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(target_, kPoisonStatus, 1));
+  context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(target_, kPoisonStatus, kPoisonDecayPerHit));
   if (extra > 0) {
     auto next = std::make_unique<PoisonTickAction>(target_);
     next->remaining_ = extra - 1;

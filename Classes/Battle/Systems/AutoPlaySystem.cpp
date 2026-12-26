@@ -76,6 +76,10 @@ class PlayExhausted final : public GameAction {
     if (!owner) return ActionFault{ActionFaultCode::StateInvariant};
     if (!owner->isAlive()) return StepCompleted{};
     if (!state.content) return ActionFault{ActionFaultCode::InvalidEffect};
+    if (shiv_target_) {
+      const auto* enemy = state.findEnemy(*shiv_target_);
+      if (enemy && enemy->dragonTransitionGuard) return StepCompleted{};
+    }
     if (upgrade_ && !card_detail::FreezeHistory(state, *owner, *state.content)) {
       return ActionFault{ActionFaultCode::StateInvariant};
     }

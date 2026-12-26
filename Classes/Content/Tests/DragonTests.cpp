@@ -12,6 +12,7 @@
 #include "Content/Dragon.h"
 #include "Content/EnemyEffects.h"
 #include "Content/Events/EventBenefits.h"
+#include "Content/Potions/PotionCatalog.h"
 #include "Core/Contracts/BattleSystem.h"
 
 namespace {
@@ -145,6 +146,14 @@ struct Fight {
     }
     frame = std::move(*update.frame);
   }
+  void RejectTarget(PlayerId player, BattleCommand command) {
+    const auto seq = ++sequences[player];
+    const auto update = core.submit(player, {frame.snapshot.stamp, player, CommandId{seq}, seq, std::move(command)});
+    Check(!update.stopped && !update.frame && update.results.size() == 1 &&
+          update.results.front().state == CommandState::Rejected &&
+          update.results.front().error == CommandError::InvalidTarget,
+          "受保护的巨龙不得成为目标，且拒绝不能发布资源变更");
+  }
   void Play(std::size_t seat, CardDefinitionId definition, bool targeted = true) {
     const auto& p = frame.snapshot.players.at(seat);
     const auto card = std::find_if(p.hand.begin(), p.hand.end(), [=](const auto& c) {
@@ -221,7 +230,12 @@ void RepeatAndRetarget() {
 
 void TwoLives(bool duo) {
   std::vector<PlayerSetup> players{Warrior(kFirst)};
-  if (duo) players.push_back(Warrior(kSecond));
+  const PotionDefinitionId fire{static_cast<std::uint32_t>(PotionId::FirePotion)};
+  if (duo) {
+    players.push_back(Warrior(kSecond));
+    players.back().potionCapacity = 1;
+    players.back().potions = {fire};
+  }
   const int seats = static_cast<int>(players.size());
   // 大牌组把两次产出的金币留在弃牌堆，不干扰精确的攻击与过量伤害验证。
   for (auto& p : players) p.permanentDeck.assign(65, kBreak);
@@ -290,7 +304,10 @@ void TwoLives(bool duo) {
   Check(s.stamp.battle == before.battle && s.stamp.round == before.round && !s.outcome &&
         s.phase == BattlePhase::PlayerAction && f.Enemy().phase == 2 && f.Enemy().combatant.id == entity &&
         f.Enemy().combatant.hp == hp && f.Enemy().combatant.maxHp == hp && f.Enemy().combatant.block == 0 &&
-        enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == strength, "换阶段重开战斗、溢出扣血或丢失力量");
+        enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == strength &&
+        enemy::Stacks(f.Enemy().combatant, kVulnerableStatus) == 0 &&
+        enemy::Stacks(f.Enemy().combatant, kDragonTransitionGuardViewStatus) == 1,
+        "换阶段应原地满血、净化易伤、保留永久力量并受到当轮保护");
   Check(f.Count<EnemyPhaseChangedEvent>() == 1 && !f.Count<EnemyDiedEvent>() && !f.Count<BattleEndedEvent>(),
         "第一条生命耗尽只应转阶段，不应击杀或结束战斗");
   for (const auto& event : f.frame.events) {
@@ -300,6 +317,14 @@ void TwoLives(bool duo) {
     }
   }
   if (duo) {
+    const auto guestEnergy = s.players[1].energy;
+    const auto guestCard = s.players[1].hand.front().id;
+    f.RejectTarget(kSecond, PlayCardCommand{guestCard, {entity}});
+    f.RejectTarget(kSecond, UsePotionCommand{fire, {entity}, 0});
+    Check(f.Enemy().combatant.hp == hp && s.players[1].energy == guestEnergy &&
+          s.players[1].potions == std::vector<PotionDefinitionId>{fire} &&
+          enemy::Stacks(f.Enemy().combatant, kVulnerableStatus) == 0,
+          "受保护目标不得消耗队友的牌、能量或指定目标药水");
     f.Submit(kFirst, EndTurnCommand{});
     f.Expect(Move::W1);
     Check(s.stamp.round == before.round && !f.Count<DamageAppliedEvent>() && !f.Count<CardChangedEvent>(),
@@ -313,11 +338,16 @@ void TwoLives(bool duo) {
   }
   f.Next();
   f.Expect(Move::W2);
-  Check(!f.Count<DamageAppliedEvent>() && !f.Count<EnemyPhaseChangedEvent>(), "W1 硬直不得造成伤害或重复转阶段");
+  Check(!f.Count<DamageAppliedEvent>() && !f.Count<EnemyPhaseChangedEvent>() &&
+        enemy::Stacks(f.Enemy().combatant, kDragonTransitionGuardViewStatus) == 0,
+        "W1 不造成伤害，下一玩家轮应解除保护且只转阶段一次");
   for (const auto& p : s.players) {
     Check(p.combatant.hp == afterGreed && enemy::Stacks(p.combatant, kWeakStatus) == 99 &&
           enemy::Stacks(p.combatant, kVulnerableStatus) == 99, "W1 应保持生命不变并施加虚弱和易伤各 99 层");
   }
+  f.Play(0, kBreak.definition);
+  Check(f.Enemy().combatant.hp == hp - 22 && enemy::Stacks(f.Enemy().combatant, kVulnerableStatus) == 7,
+        "保护解除后的攻击应正常扣血并施加易伤");
   f.Next();
   f.Expect(Move::W3);
   const int afterW2 = afterGreed - 2 * ((15 + strength) * 3 / 2);
@@ -330,7 +360,7 @@ void TwoLives(bool duo) {
   for (const auto& p : s.players) Check(p.combatant.hp == afterW2 - 4, "两张灼伤应在下轮结束各造成 2 点伤害");
   Check(f.Enemy().combatant.block == 30 && enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == strength + 3,
         "W3 应只加一次 30 格挡和 3 永久力量，二阶段余能不得加力");
-  for (int n = 0; n < 6 && !s.outcome; ++n) {
+  for (int n = 0; n < 7 && !s.outcome; ++n) {
     f.PlayThreeEach(kBreak.definition);
     if (!s.outcome) f.Next();
   }
@@ -465,6 +495,9 @@ void PoisonOpening() {
             enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == 4,
             "额外抽牌不改变已有永久力量，也不增加临时力量");
     }
+    Check(enemy::Stacks(f.Enemy().combatant, kPoisonDamagePreviewViewStatus) ==
+          std::min(f.Enemy().combatant.hp, enemy::Stacks(f.Enemy().combatant, kPoisonStatus)),
+          "转阶段前中毒预览不得超过第一条生命的剩余 HP");
     f.Next();
   }
   f.Expect(Move::W2);
@@ -489,6 +522,9 @@ void PoisonOpening() {
         f.Enemy().phase == 2 && f.Enemy().combatant.hp == 333 && f.Enemy().combatant.block == 0 && player.hp == kHp - 58 &&
         enemy::Stacks(f.Enemy().combatant, kTemporaryStrengthStatus) == 0 &&
         enemy::Stacks(f.Enemy().combatant, kStrengthStatus) == 4 &&
+        enemy::Stacks(f.Enemy().combatant, kPoisonStatus) == 0 &&
+        enemy::Stacks(f.Enemy().combatant, kPoisonDamagePreviewViewStatus) == 0 &&
+        enemy::Stacks(f.Enemy().combatant, kDragonTransitionGuardViewStatus) == 0 &&
         enemy::Stacks(player, kWeakStatus) == 99 && enemy::Stacks(player, kVulnerableStatus) == 99,
         "行动前毒伤换阶段必须当次执行 W1，而不是跳过或执行旧意图");
 }

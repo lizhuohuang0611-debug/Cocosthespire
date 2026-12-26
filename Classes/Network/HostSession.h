@@ -83,8 +83,7 @@ private:
     void HandleGuestDisconnected();
     void SendToGuest(const protocol::Message& message);
     void BroadcastRoomState();
-    void Dispatch(const protocol::BattleUpdate& update,
-                  std::optional<protocol::PlayerId> resultSeat = std::nullopt);
+    void Dispatch(const protocol::BattleUpdate& update);
     bool LaunchBattle(const protocol::BattleSetup& setup);
     void TryLaunchPendingRestoredBattle();
 

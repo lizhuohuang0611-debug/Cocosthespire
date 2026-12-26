@@ -45,6 +45,7 @@ struct FightStatistics {
   std::optional<battle::BattleOutcome> outcome;
   std::uint64_t unattributed = 0;
   std::vector<Contribution> seats; // 与 RunStatistics::seats 顺序对应。
+  std::uint64_t replayAttempt = 0;  // 本地完整录像的尝试键；0 表示无录像引用。
 };
 
 struct RunStatistics {
@@ -66,8 +67,12 @@ inline constexpr std::size_t kMaxStatisticsCards = 1024;
 inline constexpr std::size_t kMaxStatisticsDeck = 4096;
 inline constexpr std::size_t kMaxStatisticsBytes = 256 * 1024;
 
-std::string EncodeRunStatistics(const RunStatistics& value);
-std::optional<RunStatistics> DecodeRunStatistics(const std::string& bytes);
+enum class RunStatisticsEncoding { Local, OnlineProjection };
+// OnlineProjection uses CTSREC2 and never transmits local replay references.
+std::string EncodeRunStatistics(const RunStatistics& value,
+    RunStatisticsEncoding encoding = RunStatisticsEncoding::Local);
+std::optional<RunStatistics> DecodeRunStatistics(const std::string& bytes,
+    RunStatisticsEncoding encoding = RunStatisticsEncoding::Local);
 
 }  // namespace cts::content
 

@@ -19,6 +19,7 @@
 #endif
 
 #include "Common/GameSession.h"
+#include "Common/ReplayLocal.h"
 #include "Content/AdventureSave.h"
 
 namespace {
@@ -217,7 +218,7 @@ bool GameSession::SaveSnapshot(const std::string& path,
                                bool resume_room, std::uint64_t next_battle_id, int cards_played,
                                int damage_dealt, const std::string& random_state) const
 {
-    if (path.empty() || run_ == nullptr || random_ == nullptr)
+    if (IsTutorial() || path.empty() || run_ == nullptr || random_ == nullptr)
     {
         return false;
     }
@@ -271,7 +272,7 @@ bool GameSession::SaveSnapshot(const std::string& path,
 
 bool GameSession::WriteLiveCheckpoint(const std::string& path, bool resume_room) const
 {
-    if (run_ == nullptr || active_battle_ || random_ == nullptr)
+    if (IsTutorial() || run_ == nullptr || active_battle_ || random_ == nullptr)
     {
         return false;
     }
@@ -321,7 +322,7 @@ bool GameSession::SaveWonEvent(const std::string& path)
 
 bool GameSession::SaveRoomEntry(const std::string& path)
 {
-    if (event_victory_unsaved_)
+    if (IsTutorial() || event_victory_unsaved_)
     {
         return false;
     }
@@ -347,6 +348,10 @@ bool GameSession::SaveRoomEntry(const std::string& path)
 
 bool GameSession::LoadGame(const std::string& path)
 {
+    if (IsTutorial())
+    {
+        return false;
+    }
     std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
     if (!in)
     {
@@ -387,6 +392,10 @@ bool GameSession::LoadGame(const std::string& path)
     {
         auto loaded_run =
             std::make_unique<cts::content::AdventureRun>(*checkpoint);
+        if (!checkpoint->statistics || !checkpoint->statistics->assisted)
+        {
+            loaded_run->SetReplayCapture(OpenLocalReplayRecorder());
+        }
         auto loaded_client = std::make_unique<cts::content::AdventureBattleClient>(
             *loaded_run, battle::PlayerId{1});
         auto loaded_random = std::make_unique<UiRandom>(0);

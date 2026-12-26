@@ -10,8 +10,9 @@
 namespace cocosthespire {
 
 AdventureBattleView::AdventureBattleView(cts::content::AdventureBattleClient& client,
-                                         const std::vector<battle::EnemyDefinitionId>& lineup)
-    : client_(client)
+                                         const std::vector<battle::EnemyDefinitionId>& lineup,
+                                         std::function<void(const battle::BattleUpdate&)> observer)
+    : client_(client), observer_(std::move(observer))
 {
     const auto snapshot = client_.latestSnapshot();
     if (!snapshot)
@@ -43,7 +44,10 @@ std::optional<battle::BattleSnapshot> AdventureBattleView::latestSnapshot() cons
 
 std::vector<battle::BattleUpdate> AdventureBattleView::pollUpdates()
 {
-    return client_.pollUpdates();
+    auto updates = client_.pollUpdates();
+    if (observer_)
+        for (const auto& update : updates) observer_(update);
+    return updates;
 }
 
 const CardData* AdventureBattleView::BuildCard(battle::CardDefinitionId definition,

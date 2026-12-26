@@ -49,7 +49,7 @@ Forms BuildForms(bool up) {
   const int slash = up ? 13 : 10;
   add(S(203), Self(0, {PrimitiveEffectSpec{TargetBinding::AllLivingEnemies,
       battle::RepeatedAttackSpec{RepeatSource::EchoKills, slash, 0, {}, {}}}}),
-      "对所有敌人造成" + to_string(slash) + "点伤害。每击杀1名敌人，就重复1次此群攻。");
+      "对所有敌人造成" + to_string(slash) + "点伤害。此牌每直接击杀1名敌人或使1名食尸鬼进入假死，就重复1次此群攻。巨龙转阶段不触发。");
   const int bonus = up ? 6 : 4, first = up ? 12 : 9;
   add(S(230), Ability(CardResponse::ShivBonus, bonus),
       "你的【小刀】额外造成" + to_string(bonus) + "点伤害。");

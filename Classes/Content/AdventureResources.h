@@ -31,6 +31,8 @@ struct PendingBenefit {
   unsigned remaining = 1;
 };
 
+enum class PotionRewardSource : std::uint8_t { Starting = 1, Map, Event, Battle, Relic };
+
 struct SeatAssets {
   battle::CharacterDefinitionId character;
   std::set<battle::RelicDefinitionId> relics;
@@ -50,6 +52,10 @@ struct SeatAssets {
   BossRewards bosses;
   std::map<std::pair<int, MapNodeId>, ShopStock> shops;
   std::vector<PotionId> drops;  // 掉落时已锁定品种，不在领取时重抽。
+  // Only the live run needs exact attribution. Old solo saves still use the generic
+  // reward path, retaining the original queue layout and pending front entry.
+  std::vector<std::optional<PotionRewardSource>> dropSources;
+  void QueuePotionDrop(PotionId id, PotionRewardSource source);
   bool showingDrop = false;
   bool lizardTailSpent = false;
   std::uint32_t potionRolls = 0;
@@ -102,6 +108,7 @@ class AdventureResources {
                    std::optional<std::size_t> copyTarget);
   void RefreshEventRelics(int stage, int floor);
   void EnterMap(int stage);
+  std::optional<PotionRewardSource> NextPotionSource(battle::PlayerId player) const;
   std::uint64_t seed_;
   std::set<battle::PlayerId> disabledUncommon_;
   std::vector<EventPlayer> players_;

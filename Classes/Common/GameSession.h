@@ -53,6 +53,9 @@ public:
     static GameSession& Get();
     // 不接触正式单机单例；返回拥有一场已启动战斗的临时会话。
     static std::unique_ptr<GameSession> CreateBossTest(const BossTestConfig& config);
+    // 隔离的铁甲战士教学会话；固定路线和事件，沿用正式战斗和结算，不读写存档。
+    static std::unique_ptr<GameSession> CreateTutorial(unsigned seed);
+    bool IsTutorial() const { return tutorial_; }
     static CharacterData BuildCharacterData(std::uint32_t definition_id);
     static CardData BuildCardData(battle::DeckEntry entry);
 
@@ -156,6 +159,8 @@ public:
 
     bool Vote(std::size_t option);
     bool SettleEvent();
+    /// 教学事件必须确认正式回执和物品已到账；关闭临时房间事务，不写盘。
+    bool CompleteTutorialEvent();
     /// 只按玩家明确选择的目标结算事件，不代选、不自动尝试。
     bool SettleEventWithTargets(const cts::content::EventTargets& targets,
                                 const cts::content::EventRelicTargets& trade_ins = {});
@@ -245,7 +250,7 @@ public:
     }
 
 private:
-    GameSession() = default;
+    explicit GameSession(bool tutorial = false) : tutorial_(tutorial) {}
     bool BeginBattleWithSeed(std::uint64_t battle_seed);
     void RefreshCaches();
     bool CanSaveCompletedRoom() const;
@@ -265,6 +270,7 @@ private:
         std::string random_state;
     };
 
+    const bool tutorial_;
     CharacterData character_;
     std::unique_ptr<cts::content::AdventureRun> run_;
     std::unique_ptr<cts::content::AdventureBattleClient> battle_client_;

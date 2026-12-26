@@ -211,9 +211,11 @@ bool RoundTrips(const Message& message, const std::string& name)
     decoder.Append(bytes.data(), bytes.size());
     FrameHeader header;
     std::vector<std::uint8_t> payload;
-    if (decoder.Next(&header, &payload) != FrameStatus::Ok)
+    const auto frameStatus = decoder.Next(&header, &payload);
+    if (frameStatus != FrameStatus::Ok)
     {
-        return Check(false, name + " (frame decode)");
+        return Check(false, name + " (frame decode status " + std::to_string(static_cast<int>(frameStatus)) +
+                            ", bytes " + std::to_string(bytes.size()) + ")");
     }
     Message decoded;
     const DecodeStatus status = DecodeMessage(header.type, payload.data(), payload.size(), decoded);
@@ -401,6 +403,16 @@ bool RunProtocolCodecTests()
                         "Codec: decoded BattleFrame keeps ordered events and optional fields");
     }
 
+    {
+        auto inspected = snapshot;
+        inspected.privatePiles = PrivatePileView{kGuestPlayer,
+            {{CardDefinitionId{3}, false, 0}, {CardDefinitionId{3}, true, 1, 5, true, 1, 2}},
+            {{CardDefinitionId{5}, false, 2}}, {{CardDefinitionId{9}, true, 3}}};
+        passed &= RoundTrips(Message{SnapshotResponseMessage{inspected}}, "Codec: private piles in recovery snapshot");
+        passed &= RoundTrips(Message{BattleFrameMessage{BattleFrame{inspected, {}}}},
+                             "Codec: private piles in versioned battle frame");
+    }
+
     // 帧流：逐字节输入形成半包，仍能正确组装全部消息。
     {
         const std::vector<std::uint8_t> first = EncodeMessage(Message{PingMessage{1}});
@@ -537,12 +549,11 @@ bool RunProtocolCodecTests()
     }
 
     // 边界：不支持的协议版本。
-    static_assert(kProtocolVersion == 24);
-    for (const std::uint8_t oldVersion : {9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23})
+    for (std::uint16_t oldVersion = 9; oldVersion < kProtocolVersion; ++oldVersion)
     {
         std::vector<std::uint8_t> bytes = EncodeMessage(Message{PingMessage{1}});
-        bytes[4] = oldVersion;
-        bytes[5] = 0;
+        bytes[4] = static_cast<std::uint8_t>(oldVersion);
+        bytes[5] = static_cast<std::uint8_t>(oldVersion >> 8);
         FrameDecoder decoder;
         decoder.Append(bytes.data(), kFrameHeaderBytes);
         FrameHeader header;
@@ -944,6 +955,8 @@ bool RunProtocolCodecTests()
         auto snap = MakeSnapshot();
         snap.players[0].hand.clear();
         snap.players[0].piles = {candidates, 0, 0};
+        snap.privatePiles = PrivatePileView{kHostPlayer,
+            std::vector<PileCardFace>(candidates, PileCardFace{CardDefinitionId{1}, false, 1}), {}, {}};
         ChoiceView choice;
         choice.owner = kHostPlayer;
         choice.rule = {TargetDomain::OwnDraw, 1, 1};

@@ -25,6 +25,8 @@ public:
     protocol::BattleUpdate Submit(protocol::PlayerId authenticated,
                                   const protocol::CommandEnvelope& envelope) override;
     protocol::BattleSnapshot Snapshot() const override;
+    std::vector<protocol::CardView> PileCards(protocol::PlayerId player,
+                                              protocol::CardZone zone) const override;
     protocol::BattleUpdate Abort(protocol::BattleId battle,
                                  protocol::BattleStopReason reason) override;
 

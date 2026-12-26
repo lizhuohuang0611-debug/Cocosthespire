@@ -476,7 +476,7 @@ private:
     bool ContentInputBlocked() const
     {
         return leaving_ || recap_ != nullptr || HasCardReceipt() ||
-               deckPanel_ != nullptr || infoPanel_ != nullptr;
+               deckPanel_ != nullptr || infoPanel_ != nullptr || potionPanel_ != nullptr;
     }
 
     void EnterBattle()
@@ -619,6 +619,19 @@ private:
         action.arg = arg;
         action.arg2 = arg2;
         Submit(action);
+    }
+
+    void SubmitPotion(ActionType type, int arg, std::uint64_t token, int expected = -1)
+    {
+        if (disconnected_ || ContentInputBlocked()) return;
+        auto& lobby = OnlineGame::Get().lobby();
+        const auto view = lobby.AdventureView();
+        const std::size_t seat = lobby.Hosting() ? 0 : 1;
+        if (seat >= view.players.size() || view.players[seat].potionToken != token || !token) return;
+        auto action = cts::network::OnlineAdventureAction{type, arg, expected};
+        action.potionToken = token;
+        if (!lobby.SubmitAdventureAction(action)) Toast::Show(this, "无法执行药水操作");
+        dirty_ = true;
     }
 
     void SubmitLeave()
@@ -981,6 +994,103 @@ private:
         }
     }
 
+    void OpenPotionInventory()
+    {
+        auto& lobby = OnlineGame::Get().lobby();
+        const auto view = lobby.AdventureView();
+        const std::size_t seat = lobby.Hosting() ? 0 : 1;
+        if (seat >= view.players.size() || (view.phase != Phase::Map && view.phase != Phase::Shop)) return;
+        const auto& me = view.players[seat];
+        if (!me.potionToken) return;
+        DismissModal(potionPanel_);
+        potionPanelToken_ = me.potionToken;
+        potionPanel_ = MakeModalRoot(Rect(210.0f, 92.0f, 860.0f, 536.0f));
+        auto label = [this](const std::string& text, float size, float x, float y,
+                            const Color3B& color = theme::kText) {
+            auto* node = theme::MakeLabel(text, size, color);
+            node->setPosition(x, y);
+            potionPanel_->addChild(node);
+        };
+        auto button = [this](const std::string& text, float x, float y, const std::function<void()>& click,
+                             bool enabled = true) {
+            auto* node = FlatButton::Create(text, Size(126, 38), click);
+            node->SetEnabled(enabled);
+            node->SetFontSize(16.0f);
+            node->setPosition(x, y);
+            potionPanel_->addChild(node);
+        };
+        label("我的药水 · " + std::to_string(me.potions.size()) + "/" +
+              std::to_string(me.potionCapacity), 24.0f, 640.0f, 588.0f, theme::kGold);
+        if (me.potions.empty()) label("没有可管理的药水", 20.0f, 640.0f, 372.0f, theme::kTextDim);
+        for (std::size_t slot = 0; slot < me.potions.size(); ++slot)
+        {
+            const auto id = me.potions[slot];
+            const auto* info = cts::content::FindPotionInfo(static_cast<cts::content::PotionId>(id));
+            const float y = 520.0f - 58.0f * static_cast<float>(slot);
+            label(std::to_string(slot + 1) + ". " + PotionLabel(id), 18.0f, 310.0f, y);
+            auto* desc = theme::MakeWrappedLabel(PotionDesc(id), 14.0f, 344.0f, theme::kTextDim);
+            desc->setPosition(560.0f, y);
+            potionPanel_->addChild(desc);
+            const bool canUse = info && info->CanUseOutsideBattle() &&
+                (info->outsideBattleRefill ? me.canGainPotion : info->outsideBattleMaxHp > 0 || me.hp < me.maxHp);
+            const auto submit = [this, slot, id, token = me.potionToken](ActionType type) {
+                DismissModal(potionPanel_);
+                SubmitPotion(type, static_cast<int>(slot), token, static_cast<int>(id));
+            };
+            button("使用", 815.0f, y, [submit]() { submit(ActionType::UseAdventurePotion); }, canUse);
+            button("丢弃", 961.0f, y, [submit]() { submit(ActionType::DiscardAdventurePotion); });
+        }
+        button("关闭", 640.0f, 133.0f, [this]() { DismissModal(potionPanel_); });
+    }
+
+    void BuildPotionReward(const cts::network::OnlineAdventureView& view, int localSeat)
+    {
+        if (localSeat < 0 || static_cast<std::size_t>(localSeat) >= view.players.size()) return;
+        const auto& me = view.players[localSeat];
+        std::string title = "药水奖励";
+        using Source = cts::content::PotionRewardSource;
+        if (me.potionRewardSource)
+        {
+            switch (*me.potionRewardSource)
+            {
+                case Source::Battle: title = "战斗掉落 · 药水"; break;
+                case Source::Event: title = "事件奖励 · 药水"; break;
+                case Source::Relic: title = "遗物奖励 · 药水"; break;
+                case Source::Starting: title = "先古奖励 · 药水"; break;
+                case Source::Map: title = "地图补给 · 药水"; break;
+            }
+        }
+        BeginPanel(title, 820.0f, 504.0f);
+        if (me.done || !me.potionReward)
+        {
+            AddLabel("等待队友结算药水…", 20.0f, Vec2(640.0f, 360.0f), theme::kTextDim);
+            return;
+        }
+        AddLabel(PotionLabel(me.potionReward), 23.0f, Vec2(640.0f, 515.0f), theme::kGold);
+        AddLabel(PotionDesc(me.potionReward), 16.0f, Vec2(640.0f, 474.0f), theme::kTextDim, 690.0f);
+        auto submit = [this, token = me.potionToken](int slot) {
+            SubmitPotion(ActionType::ChoosePotionReward, slot, token);
+        };
+        if (me.potions.size() >= static_cast<std::size_t>(me.potionCapacity))
+        {
+            AddLabel("药水栏已满。选择要替换的药水，或跳过本瓶。", 17.0f, Vec2(640.0f, 424.0f));
+            for (std::size_t slot = 0; slot < me.potions.size(); ++slot)
+            {
+                const float x = 460.0f + 360.0f * static_cast<float>(slot % 2);
+                const float y = 375.0f - 53.0f * static_cast<float>(slot / 2);
+                AddButton("替换 " + std::to_string(slot + 1) + " · " + PotionLabel(me.potions[slot]),
+                          Size(334, 43), Vec2(x, y), [submit, slot]() { submit(static_cast<int>(slot)); });
+            }
+        }
+        else
+        {
+            AddLabel("药水栏：" + std::to_string(me.potions.size()) + "/" + std::to_string(me.potionCapacity),
+                     17.0f, Vec2(640.0f, 412.0f));
+            AddButton("领取药水", Size(210, 52), Vec2(640.0f, 337.0f), [submit]() { submit(-1); }, true, true);
+        }
+        AddButton("跳过这瓶", Size(190, 46), Vec2(640.0f, 158.0f), [submit]() { submit(-2); });
+    }
+
     void OpenInfoPanel()
     {
         CloseInfoPanel();
@@ -1102,6 +1212,13 @@ private:
         AddButton("复盘", Size(130, 44), Vec2(720.0f, 690.0f), [this]() {
             ShowCurrentRecap();
         }, !disconnected_ && (terminal ? HasSettledRecap(view) : view.statistics.has_value()));
+        if ((view.phase == Phase::Map || view.phase == Phase::Shop) && localSeat >= 0 &&
+            static_cast<std::size_t>(localSeat) < view.players.size() && view.players[localSeat].potionToken)
+        {
+            AddButton("管理药水", Size(126, 37), Vec2(600.0f, 690.0f), [this]() {
+                OpenPotionInventory();
+            }, !disconnected_, false, 16.0f);
+        }
 
         const char* seatNames[2] = {"房主", "访客"};
         std::string players;
@@ -1241,6 +1358,12 @@ private:
         }
         shownEventTargetStage_ = view.stage;
         shownEventTargetNode_ = view.current;
+        if (potionPanel_ && (phaseChanged || disconnected_ || localSeat < 0 ||
+            static_cast<std::size_t>(localSeat) >= view.players.size() ||
+            view.players[localSeat].potionToken != potionPanelToken_))
+        {
+            DismissModal(potionPanel_);
+        }
         if (phaseChanged)
         {
             if (recap_ != nullptr) recap_->Close();
@@ -1280,7 +1403,7 @@ private:
 
         if (!view.message.empty())
         {
-            AddLabel(view.message, 15.0f, Vec2(640.0f, 78.0f), theme::kHp);
+            AddLabel(view.message, 15.0f, Vec2(640.0f, view.phase == Phase::CharacterSelect ? 47.0f : 78.0f), theme::kHp);
         }
 
         if (disconnected_)
@@ -1316,6 +1439,9 @@ private:
                 break;
             case cts::network::OnlineAdventurePhase::RewardCards:
                 BuildRewardCards(view, localSeat);
+                break;
+            case cts::network::OnlineAdventurePhase::RewardPotion:
+                BuildPotionReward(view, localSeat);
                 break;
             case cts::network::OnlineAdventurePhase::RewardRelic:
                 BuildRelicChoice(view, localSeat, "精英遗物奖励", "放弃遗物");
@@ -1421,12 +1547,13 @@ private:
 
     void BuildCharacterSelect(const cts::network::OnlineAdventureView& view, int localSeat)
     {
-        AddLabel("双方各自选择并确定角色，可以选择同一角色。", 17.0f, Vec2(640.0f, 612.0f),
+        AddLabel("双方各自选择并确定角色，可以选择同一角色。", 17.0f, Vec2(640.0f, 620.0f),
                  theme::kTextDim);
         if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size())) return;
         const auto& me = view.players[static_cast<std::size_t>(localSeat)];
         const auto& all = cts::content::Characters();
         bool canConfirm = false;
+        float detailBottom = 534.0f;
         PreviewCards selectedDeck;
         for (std::size_t i = 0; i < all.size(); ++i)
         {
@@ -1436,7 +1563,7 @@ private:
             const bool playable = info.definition && info.startingGold;
             const float x = 640.0f + (static_cast<float>(i) -
                 (static_cast<float>(all.size()) - 1.0f) * 0.5f) * 374.0f;
-            AddButton(std::string(info.name) + (selected ? "（已选）" : ""), Size(340, 54), Vec2(x, 554.0f),
+            AddButton(std::string(info.name) + (selected ? "（已选）" : ""), Size(340, 50), Vec2(x, 566.0f),
                       [this, id]() { SubmitSetup(ActionType::ChooseCharacter, static_cast<int>(id)); },
                       playable && !selected && !me.characterConfirmed && !pendingSetup_, selected, 23.0f);
             if (!playable)
@@ -1446,17 +1573,24 @@ private:
             }
             const auto data = GameSession::BuildCharacterData(id);
             const auto& def = *info.definition;
-            AddLabel("生命上限 " + std::to_string(def.baseMaxHp) + "  ·  金币 " + std::to_string(*info.startingGold) +
-                     "  ·  能量 " + std::to_string(def.baseEnergy) + "  ·  抽牌 " + std::to_string(def.drawPerTurn),
-                     15.0f, Vec2(x, 507.0f), theme::kHp);
-            AddLabel("角色特色：" + data.mechanic, 15.0f, Vec2(x, 472.0f), theme::kTextDim, 335.0f);
-            AddLabel("初始遗物：" + data.starting_relic, 15.0f, Vec2(x, 432.0f), theme::kGold);
-            AddLabel(RelicDesc(data.starting_relic), 14.0f, Vec2(x, 403.0f), theme::kTextDim, 335.0f);
+            float detailY = 534.0f;
+            const auto addDetail = [&](const std::string& text, float size, const Color3B& color, float gap) {
+                auto* label = AddLabel(text, size, Vec2(x, detailY), color, 335.0f);
+                label->setAnchorPoint(Vec2(0.5f, 1.0f));
+                detailY -= label->getContentSize().height + gap;
+            };
+            addDetail("生命上限 " + std::to_string(def.baseMaxHp) + "  ·  金币 " + std::to_string(*info.startingGold) +
+                      "  ·  能量 " + std::to_string(def.baseEnergy) + "  ·  抽牌 " + std::to_string(def.drawPerTurn),
+                      15.0f, theme::kHp, 12.0f);
+            addDetail("角色特色：" + data.mechanic, 15.0f, theme::kTextDim, 12.0f);
+            addDetail("初始遗物：" + data.starting_relic, 15.0f, theme::kGold, 5.0f);
+            addDetail(RelicDesc(data.starting_relic), 14.0f, theme::kTextDim, 12.0f);
             std::vector<CardRef> starterCards;
             for (const auto& card : data.starting_deck) starterCards.push_back({card.definition_id, card.upgraded});
             auto deck = SummarizeCards(starterCards);
-            AddLabel("初始牌组（" + std::to_string(starterCards.size()) + " 张）：" + PreviewNames(deck),
-                     14.0f, Vec2(x, 356.0f), theme::kTextDim, 335.0f);
+            addDetail("初始牌组（" + std::to_string(starterCards.size()) + " 张）：" + PreviewNames(deck),
+                      14.0f, theme::kTextDim, 0.0f);
+            detailBottom = std::min(detailBottom, detailY);
             if (selected)
             {
                 canConfirm = true;
@@ -1464,11 +1598,18 @@ private:
             }
         }
 
-        BuildCardPreview(selectedDeck, 242.0f, 0.83f);
+        // Reserve the footer and copy counts; size previews to the actual tallest detail column.
+        constexpr float kPreviewBottom = 151.0f;
+        const float previewTop = detailBottom - 17.0f;
+        if (previewTop > kPreviewBottom)
+        {
+            const float scale = std::min(0.83f, (previewTop - kPreviewBottom) / kCardHeight);
+            BuildCardPreview(selectedDeck, (previewTop + kPreviewBottom) * 0.5f, scale);
+        }
         AddLabel(me.characterConfirmed ? "你已确定角色" : pendingSetup_ ? "等待房主同步…" :
                  canConfirm ? "已选择角色，确认后不可更改" : "点击角色查看初始牌组", 16.0f,
-                 Vec2(298.0f, 112.0f), theme::kGold);
-        AddButton(me.characterConfirmed ? "已确定" : "确定角色", Size(230, 52), Vec2(640.0f, 112.0f),
+                 Vec2(298.0f, 108.0f), theme::kGold);
+        AddButton(me.characterConfirmed ? "已确定" : "确定角色", Size(230, 50), Vec2(640.0f, 98.0f),
                   [this]() { SubmitSetup(ActionType::ConfirmCharacter); },
                   canConfirm && !me.characterConfirmed && !pendingSetup_, true, 19.0f);
         const auto mateSeat = static_cast<std::size_t>(1 - localSeat);
@@ -1476,7 +1617,7 @@ private:
         {
             const auto& mate = view.players[mateSeat];
             AddLabel(mate.characterConfirmed ? "队友已确定角色" : "队友正在选择角色…",
-                     16.0f, Vec2(982.0f, 112.0f), theme::kTextDim);
+                     16.0f, Vec2(982.0f, 108.0f), theme::kTextDim);
         }
     }
 
@@ -2586,12 +2727,15 @@ private:
             AddButton(PotionLabel(slot.potion) +
                           (slot.sold ? "（已售）" : "  " + std::to_string(slot.price) + " 金"),
                       Size(300, 40), Vec2(970.0f, potionY),
-                      [this, index]() {
-                          SubmitShop(cts::network::OnlineAdventureActionType::ShopBuyPotion,
-                                     index, -1);
-                      },
-                      !slot.sold, false, 15.0f);
+                      [this, index, token = me.potionToken]() {
+                          SubmitPotion(ActionType::ShopBuyPotion, index, token);
+                      }, !slot.sold && me.canGainPotion && me.potionToken && me.gold >= slot.price &&
+                         me.potions.size() < static_cast<std::size_t>(me.potionCapacity), false, 15.0f);
             potionY -= 48.0f;
+        }
+        if (me.potions.size() >= static_cast<std::size_t>(me.potionCapacity) && me.potionCapacity > 0)
+        {
+            AddLabel("药水栏已满，可从上方管理药水", 15.0f, Vec2(970.0f, potionY), theme::kTextDim);
         }
     }
 
@@ -2776,6 +2920,8 @@ private:
     FlatButton* deckNext_ = nullptr;
     FlatButton* deckSwitch_ = nullptr;
     Node* infoPanel_ = nullptr;
+    Node* potionPanel_ = nullptr;
+    std::uint64_t potionPanelToken_ = 0;
     int deckOwner_ = 0;
     int deckPage_ = 0;
     int deckPageCount_ = 1;

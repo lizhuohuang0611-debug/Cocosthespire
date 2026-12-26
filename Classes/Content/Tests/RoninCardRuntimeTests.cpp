@@ -355,11 +355,21 @@ void CheckOnline(bool up) {
   };
   const auto readFrame = [&]() {
     pump([&] { return findFrame(hostUpdates) && findFrame(guestUpdates); });
-    const auto encode = [](const auto& frame) {
-      return protocol::EncodeMessage(protocol::BattleFrameMessage{network::ToProtocol(frame)});
+    const auto& localFrame = *findFrame(hostUpdates);
+    const auto& remoteFrame = *findFrame(guestUpdates);
+    auto publicFrame = network::ToProtocol(localFrame);
+    const auto hideCards = [](auto& choice) {
+      choice.options.clear();
+      choice.cardOptions.clear();
     };
-    Check(encode(*findFrame(hostUpdates)) == encode(*findFrame(guestUpdates)), "房主与访客帧不一致");
-    return *findFrame(guestUpdates);
+    if (publicFrame.snapshot.pendingChoice) hideCards(*publicFrame.snapshot.pendingChoice);
+    for (auto& event : publicFrame.events) {
+      if (auto* choice = std::get_if<protocol::ChoiceRequestedEvent>(&event.data)) hideCards(choice->choice);
+    }
+    Check(protocol::EncodeMessage(protocol::BattleFrameMessage{std::move(publicFrame)}) ==
+          protocol::EncodeMessage(protocol::BattleFrameMessage{network::ToProtocol(remoteFrame)}),
+          "公开同步帧不一致或向访客暴露了房主的选牌候选");
+    return localFrame;
   };
   pump([&] { return host.GuestJoined() && b.JoinAccepted(); });
   Check(a.SetLocalReady(true) && b.SendReady(true), "双方联机准备失败");
