@@ -15,6 +15,8 @@ constexpr float kHandCenterX = 640.0f;
 constexpr float kHandBaseY = 118.0f;
 constexpr float kMaxSpacing = 158.0f;
 constexpr float kHandSpan = 660.0f;
+constexpr float kHandFanDegrees = 6.0f;
+constexpr float kHandArcHeight = 22.0f;
 constexpr float kPlayZoneY = 300.0f;
 constexpr float kDragThreshold = 8.0f;
 
@@ -117,8 +119,10 @@ void HandLayout::Layout(bool animated)
     {
         CardView* card = cards_[i];
         const float normalized = center <= 0.0f ? 0.0f : (static_cast<float>(i) - center) / center;
-        const float y = kHandBaseY + (1.0f - std::abs(normalized)) * 22.0f;
-        card->SetBasePosition(Vec2(start_x + spacing * i, y), -normalized * 6.0f, animated);
+        const float y = kHandBaseY + (1.0f - std::abs(normalized)) * kHandArcHeight;
+        // 手牌以屏幕下方为扇心：左侧向左倾、右侧向右倾，中间略高。
+        card->SetBasePosition(Vec2(start_x + spacing * i, y), normalized * kHandFanDegrees,
+                              animated);
         if (i != dragging_index_ && i != hovered_index_)
         {
             card->setLocalZOrder(i);
