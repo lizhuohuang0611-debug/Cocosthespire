@@ -51,6 +51,10 @@ Color3B RarityColor(CardRarity rarity)
             return Color3B(86, 160, 242);
         case CardRarity::kRare:
             return Color3B(242, 193, 78);
+        case CardRarity::kAncient:
+            return Color3B(235, 150, 70);
+        case CardRarity::kSpecial:
+            return Color3B(170, 120, 220);
     }
     return Color3B(170, 176, 190);
 }
@@ -67,6 +71,10 @@ const char* RarityName(CardRarity rarity)
             return "罕见";
         case CardRarity::kRare:
             return "稀有";
+        case CardRarity::kAncient:
+            return "先古";
+        case CardRarity::kSpecial:
+            return "特殊";
     }
     return "普通";
 }
