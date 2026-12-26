@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.2)
-project(CocosTheSpire VERSION 0.3.4 LANGUAGES C CXX)
+project(CocosTheSpire VERSION 0.3.5 LANGUAGES C CXX)
 set(CTS_VERSION_LABEL "v${CocosTheSpire_VERSION}")
 
 # Core and test configuration
