@@ -1,6 +1,7 @@
 #include "UI/HealthBar.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 
@@ -12,6 +13,65 @@ namespace cocosthespire {
 namespace {
 constexpr float kBarHeight = 18.0f;
 const Color3B kPoisonPreview(108, 154, 106);
+
+struct FillShape
+{
+    // Four arcs with seven points each, plus room for up to four straight cuts.
+    std::array<Vec2, 36> points;
+    unsigned count = 0;
+};
+
+FillShape RoundedFill(const Rect& fill)
+{
+    const float radius = std::min(4.5f, std::min(fill.size.width, fill.size.height) * 0.5f);
+    const std::array<Vec2, 4> corners{{
+        {fill.getMaxX() - radius, fill.getMinY() + radius},
+        {fill.getMaxX() - radius, fill.getMaxY() - radius},
+        {fill.getMinX() + radius, fill.getMaxY() - radius},
+        {fill.getMinX() + radius, fill.getMinY() + radius}
+    }};
+    FillShape shape;
+    for (std::size_t corner = 0; corner < corners.size(); ++corner)
+    {
+        for (int sample = 0; sample <= 6; ++sample)
+        {
+            const float angle = (static_cast<float>(corner) - 1.0f + sample / 6.0f) * 1.57079633f;
+            shape.points[shape.count++] = corners[corner] + Vec2(std::cos(angle), std::sin(angle)) * radius;
+        }
+    }
+    return shape;
+}
+
+FillShape CutFill(const FillShape& shape, float limit, bool vertical, bool keep_greater)
+{
+    FillShape clipped;
+    if (!shape.count) return clipped;
+    const auto coord = [vertical](const Vec2& p) { return vertical ? p.x : p.y; };
+    const auto inside = [=](const Vec2& p) { return keep_greater ? coord(p) >= limit : coord(p) <= limit; };
+    Vec2 last = shape.points[shape.count - 1];
+    for (unsigned i = 0; i < shape.count; ++i)
+    {
+        const Vec2 next = shape.points[i];
+        if (inside(next) != inside(last))
+        {
+            const float fraction = (limit - coord(last)) / (coord(next) - coord(last));
+            clipped.points[clipped.count++] = last + (next - last) * fraction;
+        }
+        if (inside(next)) clipped.points[clipped.count++] = next;
+        last = next;
+    }
+    return clipped;
+}
+
+void DrawFill(DrawNode* node, const FillShape& shape, const Color3B& color, float gloss_alpha)
+{
+    if (shape.count < 3) return;
+    node->drawSolidPoly(shape.points.data(), shape.count, theme::ToColor4F(color));
+    const auto gloss = CutFill(CutFill(shape, kBarHeight * 0.55f, false, true),
+                               kBarHeight * 0.85f, false, false);
+    if (gloss.count >= 3)
+        node->drawSolidPoly(gloss.points.data(), gloss.count, Color4F(1, 1, 1, gloss_alpha));
+}
 }
 
 HealthBar* HealthBar::Create(float width, bool show_text)
@@ -118,40 +178,31 @@ void HealthBar::Redraw()
     theme::FillRoundRect(bar_, outer, 6.0f, theme::ToColor4F(Color3B(28, 31, 42)));
     theme::StrokeRoundRect(bar_, outer, 6.0f, theme::ToColor4F(Color3B(64, 70, 90)), 1.0f);
 
-    const float ratio = std::max(0.0f, std::min(1.0f, displayed_hp_ / max_hp_));
-    if (ratio > 0.0f)
+    constexpr float inset = 1.5f;
+    const float inner_width = width_ - 2.0f * inset;
+    const float ratio = std::clamp(displayed_hp_ / max_hp_, 0.0f, 1.0f);
+    if (inner_width > 0.0f && ratio > 0.0f)
     {
-        constexpr float inset = 1.5f;
-        const float inner_width = width_ - 2.0f * inset;
-        const auto draw_hp = [&](float left, float right) {
-            if (right <= left) return;
-            const Rect fill(inset + left, inset, right - left, kBarHeight - 2.0f * inset);
-            theme::FillRoundRect(bar_, fill, 4.5f, theme::ToColor4F(theme::kHp));
-            const Rect gloss(fill.getMinX(), kBarHeight * 0.55f, fill.size.width, kBarHeight * 0.3f);
-            theme::FillRoundRect(bar_, gloss, 3.0f, Color4F(1.0f, 1.0f, 1.0f, 0.10f));
+        const auto shape_at = [&](float fill_ratio) {
+            return RoundedFill(Rect(inset, inset, inner_width * fill_ratio, kBarHeight - 2.0f * inset));
         };
-
-        // Keep the poison preview inside both the actual and animated HP ranges.
-        const float start = std::clamp(static_cast<float>(hp_ - poison_preview_) / max_hp_, 0.0f, ratio);
-        const float end = std::min(ratio, static_cast<float>(hp_) / max_hp_);
-        if (poison_preview_ > 0 && end > start)
+        const float live = std::min(ratio, static_cast<float>(hp_) / max_hp_);
+        const float safe = std::clamp(static_cast<float>(hp_ - poison_preview_) / max_hp_, 0.0f, live);
+        if (poison_preview_ > 0 && live > safe)
         {
-            const float left = inner_width * start;
-            const float right = inner_width * end;
-            const float width = right - left;
-            // Inset the green track at the top, bottom and tip; the red fill sits in front.
-            const float seam = std::min(3.0f, left);
-            const float tip = std::min(1.0f, width * 0.25f);
-            const Rect poison(inset + left - seam, 4.0f, width + seam - tip, kBarHeight - 8.0f);
-            theme::FillRoundRect(bar_, poison, 2.0f, theme::ToColor4F(kPoisonPreview));
-            const Rect gloss(poison.getMinX(), kBarHeight * 0.55f, poison.size.width, 2.0f);
-            theme::FillRoundRect(bar_, gloss, 1.0f, Color4F(1.0f, 1.0f, 1.0f, 0.05f));
-            draw_hp(0.0f, left);
-            draw_hp(right, inner_width * ratio);
+            // The easing tail is not part of the current HP or its forecast.
+            if (ratio > live)
+                DrawFill(bar_, shape_at(ratio), theme::LerpColor(theme::kHp, Color3B(28, 31, 42), 0.55f), 0.0f);
+            const auto outline = shape_at(live);
+            const float split = inset + inner_width * safe;
+            // Both segments share the same rounded silhouette. Only the color changes at the split.
+            DrawFill(bar_, CutFill(outline, split, true, true), kPoisonPreview, 0.05f);
+            if (safe > 0.0f)
+                DrawFill(bar_, CutFill(outline, split, true, false), theme::kHp, 0.10f);
         }
         else
         {
-            draw_hp(0.0f, inner_width * ratio);
+            DrawFill(bar_, shape_at(ratio), theme::kHp, 0.10f);
         }
     }
 
