@@ -29,6 +29,7 @@
 #include "UI/CardReceipt.h"
 #include "UI/CardView.h"
 #include "UI/HealthBar.h"
+#include "UI/PotionBar.h"
 #include "UI/RelicBar.h"
 #include "UI/RunRecap.h"
 #include "UI/Theme.h"
@@ -2528,6 +2529,10 @@ private:
             }
             ToggleDeck();
         });
+        potion_bar_ = PotionBar::Create();
+        potion_bar_->setPosition(900.0f, 642.0f);
+        potion_bar_->SetUseHandler([this](std::size_t slot) { UsePotion(slot); });
+        addChild(potion_bar_, 22);
         deck_button->setPosition(1110.0f, 690.0f);
         top_bar_->addChild(deck_button, 21);
 
@@ -2630,7 +2635,23 @@ private:
         {
             shop_gold_label_->setString("当前金币 " + std::to_string(session.gold()));
         }
+        if (potion_bar_ != nullptr)
+        {
+            potion_bar_->SetPotions(session.held_potions(),
+                                    static_cast<std::size_t>(session.potion_capacity()), false);
+        }
         RefreshPotionButton();
+    }
+
+    void UsePotion(std::size_t slot)
+    {
+        auto& session = Session();
+        const auto held = session.held_potions();
+        if (slot >= held.size())
+        {
+            return;
+        }
+        CommitPotionAction(slot, held[slot], false, false);
     }
 
     void SetScroll(float value)
@@ -3087,6 +3108,7 @@ private:
     int deck_page_count_ = 1;
     int pending_room_resume_ = -1;
     RelicBar* relic_bar_ = nullptr;
+    PotionBar* potion_bar_ = nullptr;
     Label* shop_gold_label_ = nullptr;
     FlatButton* potion_button_ = nullptr;
     FlatButton* room_exit_button_ = nullptr;

@@ -27,6 +27,7 @@
 #include "UI/BattleMapPreview.h"
 #include "UI/CardView.h"
 #include "UI/HandLayout.h"
+#include "UI/PotionBar.h"
 #include "UI/RelicBar.h"
 #include "UI/RunRecap.h"
 #include "UI/Theme.h"
@@ -757,6 +758,13 @@ void BattleScene::BuildBottomBar()
         addChild(play_notice_, 30);
     }
 
+    potion_bar_ = PotionBar::Create();
+    const auto& potion_session = local_session_ != nullptr ? *local_session_ : GameSession::Get();
+    potion_bar_->setPosition(112.0f, 62.0f);
+    potion_bar_->SetPotions(potion_session.held_potions(),
+                            static_cast<std::size_t>(potion_session.potion_capacity()), true);
+    addChild(potion_bar_, 31);
+
     log_view_ = BattleLogView::Create();
     log_view_->setPosition(kDesignWidth, 168.0f);
     addChild(log_view_, 950);
@@ -995,6 +1003,13 @@ void BattleScene::RefreshBars()
                 ally_body_->setOpacity(255);
             }
         }
+    }
+
+    if (potion_bar_ != nullptr)
+    {
+        const auto& potion_session = local_session_ != nullptr ? *local_session_ : GameSession::Get();
+        potion_bar_->SetPotions(potion_session.held_potions(),
+                                static_cast<std::size_t>(potion_session.potion_capacity()), true);
     }
 }
 
