@@ -1087,19 +1087,19 @@ private:
         AddLabel(title, 24.0f, Vec2(24.0f, 694.0f), theme::kGold)->setAnchorPoint(
             Vec2(0.0f, 0.5f));
 
-        AddButton("退出联机", Size(120, 44), Vec2(1200.0f, 690.0f), []() {
+        AddButton("退出到主菜单", Size(150, 44), Vec2(1175.0f, 690.0f), []() {
             OnlineGame::Get().lobby().CloseAll();
             OnlineGame::Get().Reset();
             SceneRouter::GoToMainMenu();
         });
-        AddButton("查看牌组", Size(130, 44), Vec2(1050.0f, 690.0f), [this, localSeat]() {
+        AddButton("查看牌组", Size(130, 44), Vec2(1020.0f, 690.0f), [this, localSeat]() {
             OpenDeckPanel(localSeat);
         }, !disconnected_);
-        AddButton("遗物/药水", Size(130, 44), Vec2(900.0f, 690.0f), [this]() {
+        AddButton("遗物/药水", Size(130, 44), Vec2(870.0f, 690.0f), [this]() {
             OpenInfoPanel();
         }, !disconnected_);
         const bool terminal = view.phase == Phase::Finished || view.phase == Phase::Defeat;
-        AddButton("复盘", Size(130, 44), Vec2(750.0f, 690.0f), [this]() {
+        AddButton("复盘", Size(130, 44), Vec2(720.0f, 690.0f), [this]() {
             ShowCurrentRecap();
         }, !disconnected_ && (terminal ? HasSettledRecap(view) : view.statistics.has_value()));
 
@@ -1137,7 +1137,7 @@ private:
                 players += " 已完成";
             }
         }
-        AddLabel(players, 15.0f, Vec2(24.0f, 668.0f), theme::kTextDim)->setAnchorPoint(
+        AddLabel(players, 15.0f, Vec2(24.0f, 650.0f), theme::kTextDim)->setAnchorPoint(
             Vec2(0.0f, 0.5f));
 
         if (view.phase == cts::network::OnlineAdventurePhase::CharacterSelect ||
@@ -1178,7 +1178,7 @@ private:
             }
             line += PotionLabel(me.potions[i]);
         }
-        AddLabel(line, 13.0f, Vec2(24.0f, 644.0f), theme::kTextDim)->setAnchorPoint(
+        AddLabel(line, 13.0f, Vec2(24.0f, 626.0f), theme::kTextDim)->setAnchorPoint(
             Vec2(0.0f, 0.5f));
     }
 
@@ -1254,6 +1254,20 @@ private:
         std::string title = "联机合作 · " +
                             (view.finalMap ? std::string("最终地图")
                                            : ("第 " + std::to_string(view.stage) + " 阶段"));
+        if (view.phase != cts::network::OnlineAdventurePhase::CharacterSelect &&
+            view.phase != cts::network::OnlineAdventurePhase::AncientSelect && view.floor > 0)
+        {
+            int max_floor = 0;
+            for (const auto& node : view.nodes)
+            {
+                max_floor = std::max(max_floor, node.floor);
+            }
+            title += " · 第 " + std::to_string(view.floor) + " 层";
+            if (max_floor > 0)
+            {
+                title += " / 共 " + std::to_string(max_floor) + " 层";
+            }
+        }
         if (view.phase == cts::network::OnlineAdventurePhase::CharacterSelect)
         {
             title = "联机合作 · 选择角色";

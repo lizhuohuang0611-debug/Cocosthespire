@@ -212,7 +212,9 @@ public:
                                              [this]() { ConfirmRoomExit(); });
         room_exit_button_->setPosition(kDesignWidth - 138.0f, 662.0f);
         room_exit_button_->setVisible(false);
-        addChild(room_exit_button_, 105); // Also reachable above nested pickers and card receipts.
+        room_exit_button_->SetEnabled(false);
+        // 顶部栏的“菜单”按钮始终位于弹窗之上，替代了这个旧的房间退出按钮。
+        addChild(room_exit_button_, 105);
 
         BuildMap();
         RefreshHeader();
@@ -319,14 +321,13 @@ private:
         });
         exit->setPosition(cx + 126.0f, 286.0f);
         room_exit_dialog_->addChild(exit);
-        addChild(room_exit_dialog_, 110);
+        addChild(room_exit_dialog_, 10000);
     }
 
     Node* BeginModal(const std::string& title, float height, float width = 620.0f)
     {
         CloseModal();
-        auto& session = GameSession::Get();
-        room_exit_button_->setVisible(session.HasOpenRoomTransaction() && !session.HasActiveBattle());
+        room_exit_button_->setVisible(false);
         modal_options_.clear();
         modal_ = Node::create();
         modal_->setLocalZOrder(60);
@@ -427,6 +428,7 @@ private:
 
     void CloseModal()
     {
+        menu_modal_open_ = false;
         if (modal_ != nullptr)
         {
             modal_options_.clear();
@@ -440,6 +442,11 @@ private:
     void ShowMenuModal()
     {
         BeginModal("菜单", 360.0f);
+        menu_modal_open_ = true;
+        if (modal_ != nullptr)
+        {
+            modal_->setLocalZOrder(160);
+        }
         AddModalOption(430.0f, "继续游戏", [this]() { CloseModal(); });
         AddModalOption(360.0f, "保存并退出", [this]() {
             auto& session = GameSession::Get();
@@ -2095,31 +2102,39 @@ private:
 
     void BuildHeader()
     {
+        top_bar_ = Node::create();
+        top_bar_->setLocalZOrder(200);
+        addChild(top_bar_);
+
         auto* bar = DrawNode::create();
         bar->drawSolidRect(Vec2(0, 660), Vec2(kDesignWidth, kDesignHeight),
                            theme::ToColor4F(Color3B(16, 18, 26), 0.9f));
         bar->drawSegment(Vec2(0, 660), Vec2(kDesignWidth, 660), 1.0f,
                          theme::ToColor4F(Color3B(64, 70, 92)));
-        addChild(bar, 20);
+        top_bar_->addChild(bar);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [](Touch*, Event*) { return true; };
+        bar->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, bar);
 
         floor_label_ = theme::MakeLabel("", 20.0f);
         floor_label_->setAnchorPoint(Vec2(0, 0.5f));
         floor_label_->setPosition(40.0f, 690.0f);
-        addChild(floor_label_, 21);
+        top_bar_->addChild(floor_label_, 21);
 
         hp_bar_ = HealthBar::Create(180.0f, true);
         hp_bar_->setPosition(320.0f, 682.0f);
-        addChild(hp_bar_, 21);
+        top_bar_->addChild(hp_bar_, 21);
 
         gold_label_ = theme::MakeLabel("", 18.0f, theme::kGold);
         gold_label_->setAnchorPoint(Vec2(0, 0.5f));
         gold_label_->setPosition(520.0f, 690.0f);
-        addChild(gold_label_, 21);
+        top_bar_->addChild(gold_label_, 21);
 
         deck_label_ = theme::MakeLabel("", 18.0f, theme::kTextDim);
         deck_label_->setAnchorPoint(Vec2(0, 0.5f));
         deck_label_->setPosition(650.0f, 690.0f);
-        addChild(deck_label_, 21);
+        top_bar_->addChild(deck_label_, 21);
 
         // 遗物单独占顶部栏下方一行，避免被右侧按钮挤掉。
         auto* relic_row = DrawNode::create();
@@ -2133,15 +2148,39 @@ private:
         relic_bar_->setPosition(40.0f, 642.0f);
         addChild(relic_bar_, 21);
 
-        auto* deck_button =
-            FlatButton::Create("查看牌组", Size(110, 44), [this]() { ToggleDeck(); });
+        auto* deck_button = FlatButton::Create("查看牌组", Size(110, 44), [this]() {
+            if (menu_modal_open_)
+            {
+                CloseModal();
+            }
+            ToggleDeck();
+        });
         deck_button->setPosition(1110.0f, 690.0f);
-        addChild(deck_button, 21);
+        top_bar_->addChild(deck_button, 21);
 
-        auto* menu_button =
-            FlatButton::Create("菜单", Size(110, 44), [this]() { ShowMenuModal(); });
+        auto* menu_button = FlatButton::Create("菜单", Size(110, 44), [this]() {
+            if (menu_modal_open_)
+            {
+                CloseModal();
+                return;
+            }
+            if (GameSession::Get().HasOpenRoomTransaction())
+            {
+                ConfirmRoomExit();
+                return;
+            }
+            if (modal_ != nullptr)
+            {
+                CloseModal();
+            }
+            if (deck_panel_ != nullptr)
+            {
+                ToggleDeck();
+            }
+            ShowMenuModal();
+        });
         menu_button->setPosition(1225.0f, 690.0f);
-        addChild(menu_button, 21);
+        top_bar_->addChild(menu_button, 21);
     }
 
     void RefreshHeader()
@@ -2459,7 +2498,7 @@ private:
         close->setPosition(rect.getMidX(), rect.origin.y + 44.0f);
         deck_panel_->addChild(close);
 
-        addChild(deck_panel_, 50);
+        addChild(deck_panel_, 180);
         deck_page_ = 0;
         RefreshDeckPage();
     }
@@ -2540,6 +2579,8 @@ private:
     FlatButton* room_exit_button_ = nullptr;
     Node* room_exit_dialog_ = nullptr;
     Node* modal_ = nullptr;
+    Node* top_bar_ = nullptr;
+    bool menu_modal_open_ = false;
     bool card_receipt_open_ = false;
     std::vector<ModalOption> modal_options_;
     std::size_t event_option_ = 0;

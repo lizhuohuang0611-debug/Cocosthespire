@@ -14,9 +14,12 @@
 #include "Content/Potions/PotionCatalog.h"
 #include "Content/Relics/BossRewards.h"
 #include "Content/StageBoss.h"
+#include "Network/AdventureRunHost.h"
 #include "Scenes/Scenes.h"
+#include "UI/BattleMapPreview.h"
 #include "UI/CardReceipt.h"
 #include "UI/CardView.h"
+#include "UI/HealthBar.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
 
@@ -80,9 +83,8 @@ public:
         title->setPosition(kDesignWidth * 0.5f, 596.0f);
         addChild(title);
 
-        gold_label_ = theme::MakeLabel("", 20.0f, theme::kTextDim);
-        gold_label_->setPosition(kDesignWidth * 0.5f, 552.0f);
-        addChild(gold_label_);
+        BuildTopBar();
+        RefreshHud();
         unified_rewards_ = GameSession::Get().current_node_type() != NodeType::kEvent;
         if (unified_rewards_)
         {
@@ -96,6 +98,351 @@ public:
     }
 
 private:
+    enum class InspectionMode
+    {
+        None,
+        Deck,
+        Map,
+    };
+
+    void BuildTopBar()
+    {
+        top_bar_ = Node::create();
+        top_bar_->setLocalZOrder(9000);
+        addChild(top_bar_);
+
+        auto* bar = DrawNode::create();
+        bar->drawSolidRect(Vec2(0, 660), Vec2(kDesignWidth, kDesignHeight),
+                           theme::ToColor4F(Color3B(16, 18, 26), 0.96f));
+        bar->drawSegment(Vec2(0, 660), Vec2(kDesignWidth, 660), 1.0f,
+                         theme::ToColor4F(Color3B(64, 70, 92)));
+        top_bar_->addChild(bar);
+
+        floor_label_ = theme::MakeLabel("", 20.0f);
+        floor_label_->setAnchorPoint(Vec2(0, 0.5f));
+        floor_label_->setPosition(40.0f, 690.0f);
+        top_bar_->addChild(floor_label_);
+
+        hp_bar_ = HealthBar::Create(180.0f, true);
+        hp_bar_->setPosition(320.0f, 682.0f);
+        top_bar_->addChild(hp_bar_);
+
+        gold_label_ = theme::MakeLabel("", 18.0f, theme::kGold);
+        gold_label_->setAnchorPoint(Vec2(0, 0.5f));
+        gold_label_->setPosition(520.0f, 690.0f);
+        top_bar_->addChild(gold_label_);
+
+        deck_label_ = theme::MakeLabel("", 18.0f, theme::kTextDim);
+        deck_label_->setAnchorPoint(Vec2(0, 0.5f));
+        deck_label_->setPosition(650.0f, 690.0f);
+        top_bar_->addChild(deck_label_);
+
+        auto* deck_button = FlatButton::Create("查看牌组", Size(110, 44), [this]() {
+            ToggleDeckInspection();
+        });
+        deck_button->setPosition(920.0f, 690.0f);
+        top_bar_->addChild(deck_button);
+
+        auto* map_button = FlatButton::Create("地图", Size(100, 44), [this]() {
+            ToggleMapInspection();
+        });
+        map_button->setPosition(1040.0f, 690.0f);
+        top_bar_->addChild(map_button);
+
+        auto* menu_button = FlatButton::Create("主菜单", Size(110, 44), [this]() {
+            ShowMenuConfirm();
+        });
+        menu_button->setPosition(1170.0f, 690.0f);
+        top_bar_->addChild(menu_button);
+    }
+
+    void RefreshHud()
+    {
+        auto& session = GameSession::Get();
+        if (floor_label_ != nullptr)
+        {
+            if (session.IsFinalMap())
+            {
+                floor_label_->setString("最终地图 · 第 " +
+                                        std::to_string(session.floor_number()) + " 层 / 共 2 层");
+            }
+            else
+            {
+                floor_label_->setString("第 " + std::to_string(session.act() + 1) +
+                                        " 阶段 · 第 " + std::to_string(session.floor_number()) +
+                                        " 层 / 共 11 层");
+            }
+        }
+        if (hp_bar_ != nullptr)
+        {
+            hp_bar_->SetValue(session.hp(), session.max_hp(), false);
+            hp_bar_->SetBlock(0);
+        }
+        if (gold_label_ != nullptr)
+        {
+            gold_label_->setString("金币 " + std::to_string(session.gold()));
+        }
+        if (deck_label_ != nullptr)
+        {
+            deck_label_->setString("牌组 " + std::to_string(session.deck().size()) + " 张");
+        }
+    }
+
+    void CloseInspection()
+    {
+        if (inspection_panel_ != nullptr)
+        {
+            Node* old = inspection_panel_;
+            inspection_panel_ = nullptr;
+            inspection_cards_ = nullptr;
+            inspection_page_label_ = nullptr;
+            inspection_prev_ = nullptr;
+            inspection_next_ = nullptr;
+            inspection_mode_ = InspectionMode::None;
+            old->setVisible(false);
+            old->runAction(Sequence::create(DelayTime::create(0.0f), RemoveSelf::create(), nullptr));
+        }
+        else
+        {
+            inspection_mode_ = InspectionMode::None;
+        }
+    }
+
+    Node* BeginInspection(const std::string& title)
+    {
+        CloseInspection();
+        inspection_panel_ = Node::create();
+        inspection_panel_->setLocalZOrder(8000);
+        addChild(inspection_panel_);
+
+        auto* veil = DrawNode::create();
+        veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.6f));
+        inspection_panel_->addChild(veil);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [panel = inspection_panel_](Touch*, Event*) {
+            return panel->isVisible();
+        };
+        veil->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+        const Rect rect(kDesignWidth * 0.5f - 470.0f, 20.0f, 940.0f, 620.0f);
+        auto* panel = DrawNode::create();
+        theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+                         theme::ToColor4F(theme::kGold, 0.6f));
+        inspection_panel_->addChild(panel);
+        auto* label = theme::MakeLabel(title, 24.0f);
+        label->setPosition(rect.getMidX(), rect.getMaxY() - 32.0f);
+        inspection_panel_->addChild(label);
+        return inspection_panel_;
+    }
+
+    void ToggleDeckInspection()
+    {
+        if (inspection_mode_ == InspectionMode::Deck)
+        {
+            CloseInspection();
+            return;
+        }
+        ShowDeckInspection();
+    }
+
+    void ShowDeckInspection()
+    {
+        auto& session = GameSession::Get();
+        BeginInspection("当前牌组（" + std::to_string(session.deck().size()) + " 张）");
+        inspection_mode_ = InspectionMode::Deck;
+        deck_page_ = 0;
+        const Rect rect(kDesignWidth * 0.5f - 470.0f, 20.0f, 940.0f, 620.0f);
+        inspection_page_label_ = theme::MakeLabel("", 14.0f, theme::kTextDim);
+        inspection_page_label_->setPosition(rect.getMidX(), rect.getMaxY() - 62.0f);
+        inspection_panel_->addChild(inspection_page_label_);
+        inspection_cards_ = Node::create();
+        inspection_panel_->addChild(inspection_cards_, 2);
+
+        inspection_prev_ = FlatButton::Create("上一页", Size(140, 44), [this]() {
+            if (deck_page_ > 0)
+            {
+                --deck_page_;
+                RefreshDeckInspectionPage();
+            }
+        });
+        inspection_prev_->setPosition(rect.getMidX() - 260.0f, rect.origin.y + 40.0f);
+        inspection_panel_->addChild(inspection_prev_);
+
+        inspection_next_ = FlatButton::Create("下一页", Size(140, 44), [this]() {
+            if (deck_page_ + 1 < deck_page_count_)
+            {
+                ++deck_page_;
+                RefreshDeckInspectionPage();
+            }
+        });
+        inspection_next_->setPosition(rect.getMidX() + 260.0f, rect.origin.y + 40.0f);
+        inspection_panel_->addChild(inspection_next_);
+
+        auto* close = FlatButton::Create("关闭", Size(140, 46), [this]() { CloseInspection(); });
+        close->setPosition(rect.getMidX(), rect.origin.y + 40.0f);
+        inspection_panel_->addChild(close);
+        RefreshDeckInspectionPage();
+    }
+
+    void RefreshDeckInspectionPage()
+    {
+        if (inspection_cards_ == nullptr)
+        {
+            return;
+        }
+        inspection_cards_->removeAllChildren();
+        const auto& deck = GameSession::Get().deck();
+        constexpr int per_page = 8;
+        deck_page_count_ =
+            std::max(1, (static_cast<int>(deck.size()) + per_page - 1) / per_page);
+        deck_page_ = std::max(0, std::min(deck_page_, deck_page_count_ - 1));
+        if (inspection_page_label_ != nullptr)
+        {
+            inspection_page_label_->setString("第 " + std::to_string(deck_page_ + 1) + " / " +
+                                              std::to_string(deck_page_count_) + " 页 · 共 " +
+                                              std::to_string(deck.size()) + " 张");
+        }
+        if (inspection_prev_ != nullptr)
+        {
+            inspection_prev_->SetEnabled(deck_page_ > 0);
+        }
+        if (inspection_next_ != nullptr)
+        {
+            inspection_next_->SetEnabled(deck_page_ + 1 < deck_page_count_);
+        }
+        if (deck.empty())
+        {
+            auto* empty = theme::MakeLabel("牌组为空", 20.0f, theme::kTextDim);
+            empty->setPosition(kDesignWidth * 0.5f, 360.0f);
+            inspection_cards_->addChild(empty);
+            return;
+        }
+
+        const int start = deck_page_ * per_page;
+        const int count = std::min(per_page, static_cast<int>(deck.size()) - start);
+        const float scale = 1.0f;
+        const float card_width = kCardWidth * scale;
+        const float card_height = kCardHeight * scale;
+        const float gap_x = 16.0f;
+        const float gap_y = 12.0f;
+        const float top = 550.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const int row = i / 4;
+            const int column = i % 4;
+            const int row_start = row * 4;
+            const int row_count = std::min(4, count - row_start);
+            const float row_width = row_count * card_width + (row_count - 1) * gap_x;
+            const float start_x =
+                kDesignWidth * 0.5f - row_width * 0.5f + card_width * 0.5f;
+            const float x = start_x + column * (card_width + gap_x);
+            const float y = top - row * (card_height + gap_y) - card_height * 0.5f;
+            auto* card_view = CardView::Create(
+                ToCardViewData(deck[static_cast<std::size_t>(start + i)]));
+            card_view->setScale(scale);
+            card_view->setPosition(x, y);
+            inspection_cards_->addChild(card_view);
+        }
+    }
+
+    void ToggleMapInspection()
+    {
+        if (inspection_mode_ == InspectionMode::Map)
+        {
+            CloseInspection();
+            return;
+        }
+        ShowMapInspection();
+    }
+
+    void ShowMapInspection()
+    {
+        BeginInspection("地图 · 仅查看");
+        inspection_mode_ = InspectionMode::Map;
+        std::optional<cts::protocol::BattleMapView> map;
+        if (const auto* run = GameSession::Get().run())
+        {
+            map = cts::network::ProjectBattleMap(*run);
+        }
+        if (map)
+        {
+            auto* preview = CreateBattleMapPreview(*map);
+            preview->setPosition(kDesignWidth * 0.5f, 330.0f);
+            inspection_panel_->addChild(preview);
+        }
+        else
+        {
+            auto* label = theme::MakeLabel("当前没有可查看的地图", 22.0f, theme::kTextDim);
+            label->setPosition(kDesignWidth * 0.5f, 330.0f);
+            inspection_panel_->addChild(label);
+        }
+        auto* close = FlatButton::Create("关闭", Size(140, 46), [this]() { CloseInspection(); });
+        close->setPosition(kDesignWidth * 0.5f, 60.0f);
+        inspection_panel_->addChild(close);
+    }
+
+    void ShowMenuConfirm()
+    {
+        if (menu_modal_ != nullptr)
+        {
+            return;
+        }
+        menu_modal_ = Node::create();
+        menu_modal_->setLocalZOrder(10000);
+        addChild(menu_modal_);
+
+        auto* veil = DrawNode::create();
+        veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.7f));
+        menu_modal_->addChild(veil);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [modal = menu_modal_](Touch*, Event*) {
+            return modal->isVisible();
+        };
+        veil->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+        const float cx = kDesignWidth * 0.5f;
+        auto* panel = DrawNode::create();
+        theme::DrawPanel(panel, Rect(cx - 310.0f, 235.0f, 620.0f, 250.0f), 12.0f,
+                         theme::kPanelFill, theme::kPanelBorder);
+        menu_modal_->addChild(panel);
+        auto* title = theme::MakeLabel("返回主菜单（不保存）", 24.0f, theme::kGold);
+        title->setPosition(cx, 441.0f);
+        menu_modal_->addChild(title);
+        auto* warning = theme::MakeWrappedLabel(
+            "本场战斗的奖励和选择将丢失。继续游戏时会从上次检查点恢复。",
+            18.0f, 500.0f, theme::kText);
+        warning->setPosition(cx, 364.0f);
+        menu_modal_->addChild(warning);
+
+        auto* cancel = FlatButton::Create("取消", Size(182, 46), [this]() {
+            CloseMenuConfirm();
+        });
+        cancel->SetAccent(true);
+        cancel->setPosition(cx - 126.0f, 286.0f);
+        menu_modal_->addChild(cancel);
+
+        auto* exit = FlatButton::Create("确认不保存并退出", Size(215, 46), []() {
+            GameSession::Get().Reset();
+            SceneRouter::GoToMainMenu();
+        });
+        exit->setPosition(cx + 126.0f, 286.0f);
+        menu_modal_->addChild(exit);
+    }
+
+    void CloseMenuConfirm()
+    {
+        if (menu_modal_ == nullptr)
+        {
+            return;
+        }
+        Node* old = menu_modal_;
+        menu_modal_ = nullptr;
+        old->setVisible(false);
+        old->runAction(Sequence::create(DelayTime::create(0.0f), RemoveSelf::create(), nullptr));
+    }
+
     void OpenLootHubSoon()
     {
         scheduleOnce([this](float) { ShowLootHub(); }, 0.0f, "loot_hub_refresh");
@@ -120,7 +467,7 @@ private:
     void ShowLootHub()
     {
         auto& session = GameSession::Get();
-        gold_label_->setString("当前金币 " + std::to_string(session.gold()));
+        RefreshHud();
         CloseRelicModal();
         if (cards_panel_ != nullptr)
         {
@@ -180,14 +527,14 @@ private:
         cards_panel_ = Node::create();
         addChild(cards_panel_);
         auto* heading = theme::MakeLabel("本场战利品", 24.0f, theme::kGold);
-        heading->setPosition(kDesignWidth * 0.5f, 510.0f);
+        heading->setPosition(kDesignWidth * 0.5f, 545.0f);
         cards_panel_->addChild(heading);
         auto* hint = theme::MakeLabel("可以按任意顺序领取，全部处理完后继续。", 15.0f,
                                       theme::kTextDim);
-        hint->setPosition(kDesignWidth * 0.5f, 482.0f);
+        hint->setPosition(kDesignWidth * 0.5f, 515.0f);
         cards_panel_->addChild(hint);
 
-        float y = 440.0f;
+        float y = 475.0f;
         if (has_relic)
         {
             auto* relic_header = theme::MakeLabel("遗物", 18.0f, theme::kText);
@@ -245,6 +592,7 @@ private:
                         }
                         if (s.ChooseRelic(entry.slot))
                         {
+                            RefreshHud();
                             Toast::Show(this, "已获得：" + name);
                             OpenLootHubSoon();
                         }
@@ -326,7 +674,7 @@ private:
     void ShowNextCardGroup()
     {
         auto& session = GameSession::Get();
-        gold_label_->setString("当前金币 " + std::to_string(session.gold()));
+        RefreshHud();
         if (cards_panel_ != nullptr)
         {
             cards_panel_->removeFromParent();
@@ -507,6 +855,7 @@ private:
         if (confirm_ != nullptr) confirm_->SetEnabled(false);
         skip_->SetEnabled(false);
         auto& session = GameSession::Get();
+        RefreshHud();
         if (session.HasUnsavedEventVictory() && !session.PendingCardRewardGroup())
         {
             // 普通事件战到最后一组战利品选牌确认后才有可序列化的胜利快照。
@@ -694,6 +1043,7 @@ private:
         auto* run = GameSession::Get().run();
         if (run != nullptr && run->ResolvePotion(battle::PlayerId{1}, take, replacement))
         {
+            RefreshHud();
             if (unified_rewards_)
             {
                 OpenLootHubSoon();
@@ -796,6 +1146,7 @@ private:
             Toast::Show(this, failure_message);
             return;
         }
+        RefreshHud();
         boss_relic_committed_ = true;
         boss_relic_taken_ = true;
         pending_boss_relic_ = cts::battle::RelicDefinitionId{};
@@ -883,7 +1234,7 @@ private:
         const int count =
             std::min(kPageSize, static_cast<int>(legal.size()) - page * kPageSize);
         const float width = 1040.0f;
-        const float height = 680.0f;
+        const float height = 640.0f;
         BeginRelicModal(stamp ? "仿制印章 · 选择要升级并复制的牌" :
                         "选择 " + std::to_string(need) + " 张牌作为目标", height, width);
         constexpr int kColumns = 3;
@@ -1047,13 +1398,26 @@ private:
 
     std::vector<CardData> choices_;
     std::vector<CardView*> cards_;
+    Node* top_bar_ = nullptr;
+    Label* floor_label_ = nullptr;
     Label* gold_label_ = nullptr;
+    Label* deck_label_ = nullptr;
+    HealthBar* hp_bar_ = nullptr;
     Node* cards_panel_ = nullptr;
     FlatButton* confirm_ = nullptr;
     FlatButton* skip_ = nullptr;
     int selected_ = -1;
     std::optional<std::size_t> group_;
     Node* relic_modal_ = nullptr;
+    Node* inspection_panel_ = nullptr;
+    Node* inspection_cards_ = nullptr;
+    Label* inspection_page_label_ = nullptr;
+    FlatButton* inspection_prev_ = nullptr;
+    FlatButton* inspection_next_ = nullptr;
+    int deck_page_ = 0;
+    int deck_page_count_ = 1;
+    InspectionMode inspection_mode_ = InspectionMode::None;
+    Node* menu_modal_ = nullptr;
     bool unified_rewards_ = false;
     bool boss_relic_committed_ = false;
     bool boss_relic_taken_ = false;

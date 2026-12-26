@@ -409,18 +409,35 @@ void BattleScene::BuildTopBar()
 
     const auto* test_group = std::get_if<cts::content::EncounterGroup>(&boss_test_config_.encounter);
     const auto* test_info = test_group ? cts::content::FindMonsterEncounter(*test_group) : nullptr;
-    const std::string title_text = boss_test_session_ ?
-        (test_info ? std::string(test_info->tag) + " 测试 · " : "Boss 测试 · ") +
+    std::string title_text;
+    if (boss_test_session_)
+    {
+        title_text = (test_info ? std::string(test_info->tag) + " 测试 · " : "Boss 测试 · ") +
             (boss_test_config_.custom ? "自定义" :
                 boss_test_config_.practice ? "练习" : "原始") +
-            " · 种子 " + std::to_string(boss_test_config_.seed) :
-        online_ ? OnlineBattleTitle() :
-        "第 " + std::to_string(local_session_->floor_number()) + " 层 · " +
-            ToDisplayName(local_session_->current_node_type());
+            " · 种子 " + std::to_string(boss_test_config_.seed);
+    }
+    else if (online_)
+    {
+        title_text = OnlineBattleTitle();
+    }
+    else
+    {
+        title_text = local_session_->IsFinalMap()
+            ? "最终地图 · 第 " + std::to_string(local_session_->floor_number()) + " 层 · "
+            : "第 " + std::to_string(local_session_->act() + 1) + " 阶段 · 第 " +
+                  std::to_string(local_session_->floor_number()) + " 层 · ";
+        title_text += ToDisplayName(local_session_->current_node_type());
+    }
     auto* title = theme::MakeLabel(title_text, 20.0f);
     title->setAnchorPoint(Vec2(0, 0.5f));
     title->setPosition(36.0f, 690.0f);
     addChild(title, 21);
+
+    gold_label_ = theme::MakeLabel("", 18.0f, theme::kGold);
+    gold_label_->setAnchorPoint(Vec2(0, 0.5f));
+    gold_label_->setPosition(460.0f, 690.0f);
+    addChild(gold_label_, 21);
 
     turn_label_ = theme::MakeLabel("第 1 回合", 18.0f, theme::kGold);
     turn_label_->setPosition(boss_test_session_ ? kDesignWidth * 0.5f : 600.0f, 690.0f);
@@ -448,9 +465,9 @@ void BattleScene::BuildTopBar()
     log_button->setPosition(1085.0f, 690.0f);
     addChild(log_button, 21);
 
-    auto* pause_button = FlatButton::Create("暂停", Size(100, 42), [this]() { TogglePause(); });
-    pause_button->setPosition(1200.0f, 690.0f);
-    addChild(pause_button, 21);
+    auto* menu_button = FlatButton::Create("菜单", Size(100, 42), [this]() { TogglePause(); });
+    menu_button->setPosition(1200.0f, 690.0f);
+    addChild(menu_button, 21);
 
     // 遗物单独占顶部栏下方一行，避免被右侧按钮挤掉。
     auto* relic_row = DrawNode::create();
@@ -748,9 +765,13 @@ void BattleScene::BuildPauseOverlay()
                      theme::ToColor4F(theme::kGold, 0.5f));
     pause_overlay_->addChild(panel);
 
-    auto* title = theme::MakeLabel("已暂停", 28.0f);
+    auto* title = theme::MakeLabel("菜单", 28.0f);
     title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 52.0f);
     pause_overlay_->addChild(title);
+
+    pause_status_label_ = theme::MakeLabel("", 14.0f, theme::kTextDim);
+    pause_status_label_->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 86.0f);
+    pause_overlay_->addChild(pause_status_label_);
 
     const float resume_y = (can_save || can_reset) ? panel_rect.getMidY() + 46.0f
                                                    : panel_rect.getMidY() - 6.0f;
@@ -766,7 +787,7 @@ void BattleScene::BuildPauseOverlay()
 
     if (can_save)
     {
-        auto* save_quit = FlatButton::Create("保存并退出", Size(260, 54), [this]() {
+        auto* save_quit = FlatButton::Create("保存并返回主菜单", Size(260, 54), [this]() {
             if (local_session_ == nullptr || !local_session_->SaveRoomEntry(SaveFilePath()))
             {
                 Toast::Show(this, "保存失败，无法退出");
@@ -797,7 +818,7 @@ void BattleScene::BuildPauseOverlay()
     }
 
     auto* abandon = FlatButton::Create(
-        boss_test_session_ ? "退出测试" : (online_ ? "退出联机" : "放弃本局游戏"),
+        boss_test_session_ ? "退出测试" : (online_ ? "退出联机到主菜单" : "放弃并返回主菜单"),
         Size(260, 54), [this]() {
         if (boss_test_session_)
         {
@@ -831,6 +852,24 @@ void BattleScene::BuildPauseOverlay()
 void BattleScene::RefreshBars()
 {
     const auto& state = facade_->GetState();
+    if (gold_label_ != nullptr)
+    {
+        if (boss_test_session_)
+        {
+            gold_label_->setString("");
+        }
+        else if (online_)
+        {
+            const auto view = OnlineGame::Get().lobby().AdventureView();
+            const std::size_t seat = online_host_ ? 0 : 1;
+            gold_label_->setString(seat < view.players.size()
+                ? "金币 " + std::to_string(view.players[seat].gold) : std::string());
+        }
+        else if (local_session_ != nullptr)
+        {
+            gold_label_->setString("金币 " + std::to_string(local_session_->gold()));
+        }
+    }
     player_hp_->SetValue(state.player.hp, state.player.max_hp, true);
     player_hp_->SetBlock(state.player.block);
     player_status_->SetStatuses(state.player.statuses);
@@ -2261,6 +2300,50 @@ int BattleScene::HitTestEnemy(const Vec2& point) const
     return -1;
 }
 
+void BattleScene::RefreshPauseStatus()
+{
+    if (pause_status_label_ == nullptr)
+    {
+        return;
+    }
+    if (boss_test_session_)
+    {
+        pause_status_label_->setString("测试战斗");
+        return;
+    }
+    if (online_)
+    {
+        const auto view = OnlineGame::Get().lobby().AdventureView();
+        const std::size_t seat = online_host_ ? 0 : 1;
+        if (seat >= view.players.size())
+        {
+            pause_status_label_->setString("");
+            return;
+        }
+        const auto& p = view.players[seat];
+        pause_status_label_->setString(
+            "HP " + std::to_string(p.hp) + "/" + std::to_string(p.maxHp) +
+            " · 金币 " + std::to_string(p.gold) + " · " +
+            (view.finalMap ? std::string("最终地图")
+                           : "第 " + std::to_string(view.stage) + " 阶段") +
+            " · 第 " + std::to_string(view.floor) + " 层 · 牌组 " +
+            std::to_string(p.deckSize) + " 张");
+        return;
+    }
+    if (local_session_ != nullptr)
+    {
+        pause_status_label_->setString(
+            "HP " + std::to_string(local_session_->hp()) + "/" +
+            std::to_string(local_session_->max_hp()) + " · 金币 " +
+            std::to_string(local_session_->gold()) + " · " +
+            (local_session_->IsFinalMap()
+                 ? std::string("最终地图")
+                 : "第 " + std::to_string(local_session_->act() + 1) + " 阶段") +
+            " · 第 " + std::to_string(local_session_->floor_number()) + " 层 · 牌组 " +
+            std::to_string(local_session_->deck().size()) + " 张");
+    }
+}
+
 void BattleScene::TogglePause()
 {
     if (inspection_panel_ || battle_finished_ || (resolving_ && !boss_test_session_ && !online_))
@@ -2275,7 +2358,11 @@ void BattleScene::TogglePause()
     }
     paused_ = !paused_;
     pause_overlay_->setVisible(paused_);
-    if (paused_) CancelQueuedPlay();
+    if (paused_)
+    {
+        RefreshPauseStatus();
+        CancelQueuedPlay();
+    }
     RefreshAll();
     if (!paused_ && resolving_)
     {
