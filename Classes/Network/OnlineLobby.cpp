@@ -59,6 +59,35 @@ protocol::RoomId GenerateRoomId()
 constexpr int kAncientPickUnset = -2;
 constexpr int kAncientPickSkip = -1;
 
+OnlineCardRef SetupCard(const cts::battle::DeckEntry& card)
+{
+    return {static_cast<std::uint32_t>(card.definition), card.upgraded};
+}
+
+std::vector<OnlineEventCardNotice> AncientCardNotices(
+    const cts::content::AncientChoice& choice, const std::vector<cts::battle::DeckEntry>& starters,
+    const cts::content::AncientResult& result)
+{
+    using namespace cts::content::ancient;
+    constexpr auto source = OnlineCardNoticeSource::Ancient;
+    std::vector<OnlineEventCardNotice> notices;
+    if (choice.id == B02 || choice.id == B04 || choice.id == B05)
+    {
+        const bool removed = choice.id == B05;
+        for (std::size_t i = removed ? 1 : 0; i < choice.starters.size(); ++i)
+        {
+            const auto slot = choice.starters[i];
+            // B05's first pick is a removal, not a transformation. Only its position
+            // relative to the second pick determines the latter's committed index.
+            const auto committedSlot = slot - (removed && choice.starters.front() < slot ? 1 : 0);
+            notices.push_back({SetupCard(result.deck[committedSlot]), SetupCard(starters[slot]), source});
+        }
+    }
+    for (std::size_t i = starters.size(); i < result.deck.size(); ++i)
+        notices.push_back({SetupCard(result.deck[i]), std::nullopt, source});
+    return notices;
+}
+
 template <typename Cards>
 std::vector<OnlineCardRef> SetupCards(const Cards& cards)
 {
@@ -66,7 +95,7 @@ std::vector<OnlineCardRef> SetupCards(const Cards& cards)
     view.reserve(cards.size());
     for (const auto& card : cards)
     {
-        view.push_back({static_cast<std::uint32_t>(card.definition), card.upgraded});
+        view.push_back(SetupCard(card));
     }
     return view;
 }
@@ -136,6 +165,7 @@ struct HostSetupSeat
 struct HostSetupState
 {
     HostSetupSeat seats[2];
+    OnlineCardNoticeHistory cardNotices;
     std::uint64_t lastGuestRequest = 0;
 };
 
@@ -345,12 +375,33 @@ void OnlineLobby::ProcessHostAdventure()
     {
         routeDrawPending_ = false;
     }
+    StartPendingHostBattle();
+    RefreshHostBattleStatistics();
     if ((joinedChanged && joined) || !hasBroadcastRevision_ ||
         CurrentAdventureRevision() != lastBroadcastRevision_)
     {
         BroadcastHostAdventureState();
     }
-    StartPendingHostBattle();
+}
+
+void OnlineLobby::RefreshHostBattleStatistics()
+{
+    if (!flow_) return;
+    std::optional<cts::battle::BattleViewStamp> stamp;
+    // CurrentSetup survives a terminal frame but is cleared on cancellation.
+    // Do not pick up a previous attempt's snapshot while waiting to restart.
+    if (flow_->Phase() == OnlineAdventurePhase::Battle && hostClient_)
+    {
+        if (const auto& setup = host_->CurrentSetup())
+        {
+            const auto snapshot = hostClient_->latestSnapshot();
+            if (snapshot && ToProtocol(snapshot->stamp.battle) == setup->battle)
+            {
+                stamp = snapshot->stamp;
+            }
+        }
+    }
+    flow_->ObserveBattleFrame(stamp);
 }
 
 void OnlineLobby::TouchSetup()
@@ -499,11 +550,13 @@ bool OnlineLobby::ApplySetupAction(int seat, const OnlineAdventureAction& action
             return false;
         }
         auto random = target.random;
+        const auto starters = target.offer->starters(); // Confirm consumes the original starter deck.
         auto result = target.offer->Confirm(*choice, hp, hp, random);
         if (!result)
         {
             return false;
         }
+        setup_->cardNotices[seat] = AncientCardNotices(*choice, starters, *result);
         target.random = std::move(random);
         target.ancientResult = std::move(result);
         TouchSetup();
@@ -553,7 +606,7 @@ bool OnlineLobby::TryFinishSetup()
             adventureCore_->SetRun(*hostRun_);
         }
         flow_ = std::make_unique<OnlineAdventureFlow>(*hostRun_, runSeed_);
-        flow_->Initialize();
+        flow_->Initialize(setup_->cardNotices);
         setupPhase_ = false;
         setup_.reset();
         hasBroadcastRevision_ = false;
@@ -589,6 +642,7 @@ OnlineAdventureView OnlineLobby::BuildSetupView()
         pv.characterConfirmed = seat.characterConfirmed;
         pv.ancientSelection = seat.ancientSelection;
         pv.ancientConfirmed = seat.ancientResult.has_value();
+        pv.cardNotices = setup_->cardNotices[i];
         pv.done = pv.ancientConfirmed;
         const auto* hero = cts::content::FindCharacterInfo(
             static_cast<cts::battle::CharacterDefinitionId>(seat.character));
@@ -700,6 +754,7 @@ void OnlineLobby::BroadcastHostAdventureState()
 
 void OnlineLobby::StopHost()
 {
+    presentedHostCardNotices_ = 0;
     setup_.reset();
     setupPhase_ = false;
     setupRevision_ = 0;
@@ -861,6 +916,17 @@ OnlineAdventureView OnlineLobby::AdventureView()
     return guestView_;
 }
 
+std::size_t OnlineLobby::PresentedCardNoticeCount() const
+{
+    return HostAdventureStarted() ? presentedHostCardNotices_ : presentedGuestCardNotices_;
+}
+
+void OnlineLobby::MarkCardNoticePresented(std::size_t index)
+{
+    auto& count = HostAdventureStarted() ? presentedHostCardNotices_ : presentedGuestCardNotices_;
+    if (index == count) ++count;
+}
+
 bool OnlineLobby::SubmitAdventureAction(OnlineAdventureAction action)
 {
     if (host_ && adventureStarted_)
@@ -941,6 +1007,7 @@ bool OnlineLobby::RestartAdventureBattle()
     {
         hostClient_->Poll();
     }
+    RefreshHostBattleStatistics();
     BroadcastHostAdventureState();
     lastError_.clear();
     return true;
@@ -1191,6 +1258,7 @@ void OnlineLobby::LeaveGuest()
     guestJoinedSeen_ = false;
     guestView_ = OnlineAdventureView{};
     guestViewValid_ = false;
+    presentedGuestCardNotices_ = 0;
     nextAdventureRequest_ = 1;
     lastGuestAddress_.clear();
     lastGuestPort_ = 0;

@@ -9,6 +9,7 @@
 #include "Common/AdventureSave.h"
 #include "Common/GameSession.h"
 #include "Common/RelicInfo.h"
+#include "Common/RunHistory.h"
 #include "Common/SceneRouter.h"
 #include "Content/CardCatalog.h"
 #include "Content/CardDescriptions.h"
@@ -21,6 +22,7 @@
 #include "UI/CardView.h"
 #include "UI/HealthBar.h"
 #include "UI/RelicBar.h"
+#include "UI/RunRecap.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
 
@@ -152,7 +154,8 @@ public:
         auto* wheel = EventListenerMouse::create();
         wheel->onMouseScroll = [this](Event* event) {
             auto* mouse = dynamic_cast<EventMouse*>(event);
-            if (mouse != nullptr && deck_panel_ == nullptr && modal_ == nullptr && !card_receipt_open_)
+            if (mouse != nullptr && recap_ == nullptr && deck_panel_ == nullptr &&
+                modal_ == nullptr && !card_receipt_open_)
             {
                 SetScroll(scroll_ + mouse->getScrollY() * 40.0f);
             }
@@ -161,7 +164,12 @@ public:
 
         auto* debug_keys = EventListenerKeyboard::create();
         debug_keys->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
-            if (code == EventKeyboard::KeyCode::KEY_2)
+            if (recap_ != nullptr) return;
+            if (code == EventKeyboard::KeyCode::KEY_F8)
+            {
+                ShowRunRecap();
+            }
+            else if (code == EventKeyboard::KeyCode::KEY_2)
             {
                 // 小键盘 2：调试进入下一层。GLFW 把数字小键盘映射到普通数字键。
                 if (modal_ == nullptr && deck_panel_ == nullptr && !card_receipt_open_)
@@ -190,6 +198,10 @@ public:
         potion_button_->setPosition(90.0f, 38.0f);
         addChild(potion_button_, 21);
         RefreshPotionButton();
+
+        auto* recap = FlatButton::Create("冒险复盘 F8", Size(164, 40), [this]() { ShowRunRecap(); });
+        recap->setPosition(kDesignWidth - 104.0f, 38.0f);
+        addChild(recap, 21);
 
         seed_label_ = theme::MakeLabel("", 13.0f, theme::kTextDim);
         seed_label_->setAnchorPoint(Vec2(0, 0.5f));
@@ -242,6 +254,16 @@ public:
 
 private:
     enum class PotionOfferSource { Event, Ancient, Shop };
+
+    void ShowRunRecap()
+    {
+        if (recap_ || modal_ || deck_panel_ || room_exit_dialog_ || card_receipt_open_ ||
+            pending_room_resume_ >= 0 || isScheduled("resume_room")) return;
+        if (const auto* run = GameSession::Get().run())
+        {
+            recap_ = RunRecap::Open(this, run->Statistics(), [this]() { recap_ = nullptr; });
+        }
+    }
 
     void PresentCard(const CardData& card, const char* title, const CardData* previous = nullptr)
     {
@@ -485,9 +507,15 @@ private:
             const std::string desc = RelicDescription(name);
             AddModalOption(top - 104.0f - i * 86.0f, name,
                            [this, i]() {
-                               if (GameSession::Get().ChooseRelic(static_cast<std::size_t>(i)))
+                               auto& current = GameSession::Get();
+                               const auto before = current.deck().size();
+                               if (current.ChooseRelic(static_cast<std::size_t>(i)))
                                {
                                    FinishNode();
+                                   if (current.deck().size() == before + 1)
+                                   {
+                                       PresentCard(current.deck().back(), "宝箱所得 · 已加入牌组");
+                                   }
                                }
                                else
                                {
@@ -687,13 +715,19 @@ private:
 
     void BuyShopRelic(std::size_t slot, std::optional<std::size_t> copy_target = std::nullopt)
     {
-        if (!GameSession::Get().ChooseRelic(slot, copy_target))
+        auto& session = GameSession::Get();
+        const auto before = session.deck().size();
+        if (!session.ChooseRelic(slot, copy_target))
         {
             Toast::Show(this, "金币不足或无法购买");
             return;
         }
         RefreshHeader();
         if (!ResumeShopPotion()) ShowShopRelics();
+        if (copy_target && session.deck().size() == before + 1)
+        {
+            PresentCard(session.deck().back(), "多利之镜 · 已加入牌组");
+        }
     }
 
     void ShowShopMirrorPicker(std::size_t slot, int page = 0,
@@ -1346,6 +1380,24 @@ private:
             event_targets_.clear();
             event_relic_trade_.reset();
             RefreshHeader();
+            const auto* event = session.current_event();
+            if (event && event->phase == cts::content::EventPhase::Defeat && run)
+            {
+                auto statistics = run->Statistics();
+                if (statistics.outcome == battle::BattleOutcome::Defeat)
+                {
+                    if (!statistics.assisted) (void)StoreRunHistory(statistics);
+                    // Keep the pre-event save and restore the existing recovery action after the recap.
+                    CloseModal();
+                    const auto recover = [this]() {
+                        recap_ = nullptr;
+                        ShowEventRecovery("当前事件没有可继续的结算。可返回菜单读取上一份存档。");
+                    };
+                    recap_ = RunRecap::Open(this, std::move(statistics), recover);
+                    if (recap_ == nullptr) recover();
+                    return;
+                }
+            }
             ShowEventRewards();
             if (session.deck().size() == deck_size + 1)
             {
@@ -2433,6 +2485,7 @@ private:
     }
 
     Node* map_content_ = nullptr;
+    RunRecap* recap_ = nullptr;
     Node* deck_panel_ = nullptr;
     Node* deck_cards_ = nullptr;
     Label* deck_page_label_ = nullptr;

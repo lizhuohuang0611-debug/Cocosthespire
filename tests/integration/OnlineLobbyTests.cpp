@@ -357,6 +357,18 @@ void FinishOnlineSetup(network::OnlineLobby& host, network::OnlineLobby& guest) 
   });
 }
 
+bool SameReceiptCard(const network::OnlineCardRef& actual, const network::OnlineCardRef& expected) {
+  return actual.definition == expected.definition && actual.upgraded == expected.upgraded;
+}
+
+void RequireCardNotice(const network::OnlineEventCardNotice& notice, network::OnlineCardNoticeSource source,
+                       const network::OnlineCardRef& actual, const network::OnlineCardRef* previous = nullptr) {
+  Require(notice.source == source && SameReceiptCard(notice.card, actual) &&
+          notice.previous.has_value() == (previous != nullptr) &&
+          (!previous || SameReceiptCard(*notice.previous, *previous)),
+          "Receipt did not match the committed card form and its exact original");
+}
+
 void CheckOnlineAncientTargets(cts::battle::RelicDefinitionId guestAncient) {
   namespace content = cts::content;
   using Action = network::OnlineAdventureActionType;
@@ -457,11 +469,32 @@ void CheckOnlineAncientTargets(cts::battle::RelicDefinitionId guestAncient) {
     return view.phase == network::OnlineAdventurePhase::AncientSelect &&
            view.players[0].ancientConfirmed && !view.players[1].ancientConfirmed && view.players[1].ancientReady;
   });
-  const auto selected = guest.AdventureView().players[1];
+  const auto waiting = guest.AdventureView();
+  const auto& selected = waiting.players[1];
+  const auto& hostConfirmed = waiting.players[0];
+  Require(hostConfirmed.cardNotices.size() == 1 && selected.cardNotices.empty(),
+          "Waiting B05 must publish one transform and no receipt for the removed card or unconfirmed guest");
+  using Source = network::OnlineCardNoticeSource;
+  RequireCardNotice(hostConfirmed.cardNotices.front(), Source::Ancient,
+                    hostConfirmed.deckCards[transform - 1], &hostDraft.deckCards[transform]);
+  host.MarkCardNoticePresented(1);  // Cannot skip a card not yet presented.
+  Require(host.PresentedCardNoticeCount() == 0, "Local receipt cursor skipped the first card");
+  host.MarkCardNoticePresented(0);
   Require(selected.ancientCardPicks == (canSkip ? std::vector<int>{2, -1} : std::vector<int>{2}),
           "Guest card group selection was not reflected by the host");
   SendSetupAction(guest, Action::ConfirmAncient);
   sync([](const auto& view) { return view.phase == network::OnlineAdventurePhase::Map; });
+
+  const auto map = guest.AdventureView();
+  Require(map.players[0].cardNotices.size() == 1 && map.players[1].cardNotices.size() == 1 &&
+          host.PresentedCardNoticeCount() == 1 && guest.PresentedCardNoticeCount() == 0,
+          "Setup to map must preserve receipts and each local display cursor independently");
+  RequireCardNotice(map.players[0].cardNotices.front(), Source::Ancient,
+                    map.players[0].deckCards[transform - 1], &hostDraft.deckCards[transform]);
+  RequireCardNotice(map.players[1].cardNotices.front(), Source::Ancient, map.players[1].deckCards.back());
+  Require(SameReceiptCard(map.players[1].cardNotices.front().card, awarded), "Guest receipt was not its drafted form");
+  host.MarkCardNoticePresented(0);  // A recreated scene cannot re-consume the same index.
+  Require(host.PresentedCardNoticeCount() == 1, "An already presented notice changed the cursor");
 
   Require(host.HostRun() != nullptr, "Ancient confirmation did not start the run");
   const auto& run = host.HostRun()->Resources();
@@ -809,9 +842,9 @@ void CheckOnlineReplayDisplay(bool upgraded) {
 bool DriveBattle(network::OnlineLobby& host, network::OnlineLobby& guest,
                  cocosthespire::IBattleFacade& host_facade,
                  cocosthespire::IBattleFacade& guest_facade,
-                 std::chrono::seconds timeout = std::chrono::seconds(90)) {
-  const auto deadline = std::chrono::steady_clock::now() + timeout;
-  auto act = [](cocosthespire::IBattleFacade& facade) {
+                 bool pass_only = false) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(pass_only ? 10 : 90);
+  auto act = [pass_only](cocosthespire::IBattleFacade& facade) {
     auto& state = facade.GetState();
     if (state.battle_over) return true;
     if (state.pending_choice.active) {
@@ -829,6 +862,7 @@ bool DriveBattle(network::OnlineLobby& host, network::OnlineLobby& guest,
       return result.ok();
     }
     if (state.phase != cocosthespire::TurnPhase::kPlayerTurn) return false;
+    if (pass_only) return facade.EndTurn().ok();
     for (int i = static_cast<int>(state.hand.size()) - 1; i >= 0; --i) {
       const auto& card = state.hand[static_cast<std::size_t>(i)];
       if (!card.playable) continue;
@@ -885,11 +919,33 @@ void StartOnlineAdventure(network::OnlineLobby& host, network::OnlineLobby& gues
   FinishOnlineSetup(host, guest);
 }
 
-void CheckOnlinePlayableBattleLoop() {
-  network::OnlineLobby host;
-  network::OnlineLobby guest;
-  StartOnlineAdventure(host, guest, 20261220);
-  auto view = host.AdventureView();
+void RequireSharedStatistics(const network::OnlineAdventureView& host,
+                             const network::OnlineAdventureView& guest) {
+  Require(host.statistics && guest.statistics && host.statistics->seats.size() == 2 &&
+              guest.statistics->seats.size() == 2 && host.players.size() == 2 &&
+              guest.players.size() == 2,
+          "Host and guest must each receive both recap seats");
+  const auto bytes = cts::content::EncodeRunStatistics(*host.statistics);
+  Require(!bytes.empty() && bytes == cts::content::EncodeRunStatistics(*guest.statistics) &&
+              host.statistics->seed == 0,
+          "Host and guest recap payloads must match without exposing the campaign seed");
+  for (std::size_t i = 0; i < host.statistics->seats.size(); ++i) {
+    const auto& seat = host.statistics->seats[i];
+    Require(seat.player == cts::battle::PlayerId{i + 1} &&
+                static_cast<std::uint64_t>(seat.player) == guest.players[i].player &&
+                static_cast<std::uint32_t>(seat.character) == guest.players[i].character &&
+                seat.deck.size() == guest.players[i].deckCards.size() &&
+                std::equal(seat.deck.begin(), seat.deck.end(), guest.players[i].deckCards.begin(),
+                    [](const auto& card, const auto& ref) {
+                      return static_cast<std::uint32_t>(card.definition) == ref.definition &&
+                             card.upgraded == ref.upgraded;
+                    }),
+            "Recap seats or permanent deck order differ from the adventure view");
+  }
+}
+
+int EnterFirstOnlineBattle(network::OnlineLobby& host, network::OnlineLobby& guest) {
+  const auto view = host.AdventureView();
   Require(view.phase == network::OnlineAdventurePhase::Map && !view.available.empty(),
           "Adventure map missing");
   const int chosen = view.available[0];
@@ -906,6 +962,28 @@ void CheckOnlinePlayableBattleLoop() {
               host.AdventureView().current == chosen,
           "Same map vote did not enter the shared node");
   Pump(host, guest, [&] { return host.HostBattleStarted() && guest.GuestBattleStarted(); });
+  return chosen;
+}
+
+void CheckOnlinePlayableBattleLoop() {
+  using namespace cts::battle;
+  network::OnlineLobby host;
+  network::OnlineLobby guest;
+  StartOnlineAdventure(host, guest, 20261220);
+  const int chosen = EnterFirstOnlineBattle(host, guest);
+  const auto opening = host.AdventureView();
+  RequireSharedStatistics(opening, guest.AdventureView());
+  auto no_statistics = opening;
+  no_statistics.statistics.reset();
+  auto oversized = network::EncodeOnlineAdventureView(no_statistics);
+  constexpr auto invalid_size = cts::content::kMaxStatisticsBytes + 1;
+  for (unsigned i = 0; i < 4; ++i) {
+    oversized[oversized.size() - 4 + i] = static_cast<std::uint8_t>(invalid_size >> (8 * i));
+  }
+  oversized.resize(oversized.size() + invalid_size);
+  network::OnlineAdventureView invalid_view;
+  Require(!network::DecodeOnlineAdventureView(oversized, invalid_view),
+          "Oversized online recap payload must be rejected");
 
   const auto before_restart_host = host.HostClient()->latestSnapshot();
   Require(before_restart_host.has_value(), "Initial online battle snapshot missing");
@@ -917,6 +995,47 @@ void CheckOnlinePlayableBattleLoop() {
           "Release must not expose the host's debug victory shortcut");
 #endif
   const auto old_battle = before_restart_host->stamp.battle;
+  Require(opening.statistics->active && opening.statistics->active->id == old_battle &&
+              opening.statistics->active->rounds == 1 && opening.statistics->fights.empty(),
+          "Opening recap must contain only the current fight");
+
+  auto& guest_client = *guest.GuestClient();
+  const auto guest_opening = guest_client.latestSnapshot().value();
+  const auto& guest_hand = guest_opening.players.at(1).hand;
+  const auto strike_id = cts::content::CardId(cts::content::CardPool::Silent, 1);
+  const auto strike = std::find_if(guest_hand.begin(), guest_hand.end(),
+                                   [strike_id](const auto& card) { return card.definition == strike_id; });
+  Require(strike != guest_hand.end(), "Seeded opening must contain a guest Strike");
+  const auto enemy = guest_opening.enemies.at(0).combatant;
+  Require(guest_client.submit(guest_opening.stamp, PlayCardCommand{strike->id, {enemy.id}}) != CommandId{},
+          "Unable to submit guest Strike");
+  Pump(host, guest, [&] {
+    const auto frame = guest_client.latestSnapshot();
+    const auto recap = guest.AdventureView();
+    return frame && frame->stamp.version > guest_opening.stamp.version &&
+           recap.revision > opening.revision && recap.revision == host.AdventureView().revision;
+  });
+  const auto after_play = host.AdventureView();
+  RequireSharedStatistics(after_play, guest.AdventureView());
+  const auto hit = guest_client.latestSnapshot()->enemies.at(0).combatant;
+  const auto dealt = static_cast<std::uint64_t>(enemy.hp - hit.hp);
+  const auto absorbed = static_cast<std::uint64_t>(enemy.block - hit.block);
+  const auto& guest_statistics = after_play.statistics->seats[1];
+  Require(dealt > 0 && after_play.statistics->active && after_play.statistics->fights.empty() &&
+              after_play.statistics->active->seats[0].plays == 0 &&
+              after_play.statistics->active->seats[1].plays == 1 &&
+              after_play.statistics->active->seats[1].damage == dealt &&
+              guest_statistics.totals.plays == 1 && guest_statistics.totals.damage == dealt &&
+              guest_statistics.totals.enemyBlock == absorbed && guest_statistics.cards.size() == 1 &&
+              guest_statistics.cards.front().card.definition == strike_id &&
+              guest_statistics.cards.front().plays == 1,
+          "A real guest TCP play did not update the correct seat and card in both live recaps");
+  host.Poll();
+  guest.Poll();
+  Require(host.AdventureView().revision == after_play.revision &&
+              guest.AdventureView().revision == after_play.revision,
+          "An unchanged frame must not publish another recap revision");
+
   Require(host.RestartAdventureBattle(), "Host reset battle (SL) failed");
   Pump(host, guest, [&] {
     const auto host_snapshot = host.HostClient()->latestSnapshot();
@@ -925,7 +1044,8 @@ void CheckOnlinePlayableBattleLoop() {
            host_snapshot->stamp.battle != old_battle &&
            host_snapshot->stamp.battle == guest_snapshot->stamp.battle &&
            host_snapshot->stamp.version == 1 && host_snapshot->stamp.round == 1 &&
-           host.HostBattleStarted() && guest.GuestBattleStarted();
+           host.HostBattleStarted() && guest.GuestBattleStarted() &&
+           guest.AdventureView().revision == host.AdventureView().revision;
   });
   const auto restarted_host = host.HostClient()->latestSnapshot();
   const auto restarted_guest = guest.GuestClient()->latestSnapshot();
@@ -936,6 +1056,14 @@ void CheckOnlinePlayableBattleLoop() {
               restarted_host->players[0].hand.size() == 5 &&
               restarted_guest->players[0].hand.size() == 5,
           "Restarted battle did not restore the opening snapshot");
+  const auto restart = host.AdventureView();
+  RequireSharedStatistics(restart, guest.AdventureView());
+  Require(restart.statistics->id == opening.statistics->id && restart.statistics->active &&
+              restart.statistics->active->id == restarted_host->stamp.battle &&
+              restart.statistics->active->rounds == 1 && restart.statistics->fights.empty() &&
+              restart.statistics->seats[1].totals.plays == 0 &&
+              restart.statistics->seats[1].totals.damage == 0 && restart.statistics->seats[1].cards.empty(),
+          "Restart leaked provisional damage or card usage from the cancelled attempt");
 
   auto host_facade = std::make_unique<cocosthespire::BattleFacadeAdapter>(
       std::make_unique<cocosthespire::OnlineBattleView>(*host.HostClient()),
@@ -959,6 +1087,18 @@ void CheckOnlinePlayableBattleLoop() {
            guest.AdventureView().phase == host.AdventureView().phase &&
            guest.AdventureView().revision == host.AdventureView().revision;
   });
+  const auto settled = host.AdventureView();
+  RequireSharedStatistics(settled, guest.AdventureView());
+  Require(!settled.statistics->active && !settled.statistics->outcome && settled.statistics->fights.size() == 1 &&
+              settled.statistics->fights.front().id == restarted_host->stamp.battle &&
+              settled.statistics->fights.front().outcome == BattleOutcome::Victory,
+          "Settlement must commit only the winning attempt, without ending the run");
+  for (std::size_t i = 0; i < settled.statistics->seats.size(); ++i) {
+    const auto& contribution = settled.statistics->fights.front().seats.at(i);
+    const auto& total = settled.statistics->seats[i].totals;
+    Require(total.plays > 0 && contribution.plays == total.plays && contribution.damage == total.damage,
+            "Settled fight contribution was lost, added twice, or assigned to the opposite seat");
+  }
   for (int step = 0; step < 8; ++step) {
     const auto current = host.AdventureView();
     if (current.phase == network::OnlineAdventurePhase::Map ||
@@ -983,7 +1123,7 @@ void CheckOnlinePlayableBattleLoop() {
              guest.AdventureView().revision == host.AdventureView().revision;
     });
   }
-  view = host.AdventureView();
+  const auto view = host.AdventureView();
   Require(view.phase == network::OnlineAdventurePhase::Map,
           "Adventure did not return to map after reward");
   Require(view.current == chosen && !view.available.empty(),
@@ -1007,10 +1147,8 @@ void CheckOnlinePlayableBattleLoop() {
   const int host_pick = view.available[0];
   const int guest_pick = view.available[1];
   const std::uint64_t before_conflict = view.revision;
-  network::OnlineAdventureAction host_vote = vote;
-  host_vote.arg = host_pick;
-  network::OnlineAdventureAction guest_vote = vote;
-  guest_vote.arg = guest_pick;
+  const network::OnlineAdventureAction host_vote{network::OnlineAdventureActionType::MapVote, host_pick};
+  const network::OnlineAdventureAction guest_vote{network::OnlineAdventureActionType::MapVote, guest_pick};
   Require(host.SubmitAdventureAction(host_vote), "Host conflict vote failed");
   Require(guest.SubmitAdventureAction(guest_vote), "Guest conflict vote failed");
   Pump(host, guest, [&] {
@@ -1026,6 +1164,43 @@ void CheckOnlinePlayableBattleLoop() {
           "Route conflict mismatch between host and guest");
   host.StopHost();
   std::cout << "[PASS] OnlineLobby: automated battle, reward, map advance and route conflict\n";
+}
+
+void CheckOnlineDefeatStatistics() {
+  using namespace cts::battle;
+  network::OnlineLobby host;
+  network::OnlineLobby guest;
+  StartOnlineAdventure(host, guest, 20261220);
+  EnterFirstOnlineBattle(host, guest);
+  cocosthespire::BattleFacadeAdapter host_facade(
+      std::make_unique<cocosthespire::OnlineBattleView>(*host.HostClient()), PlayerId{1});
+  cocosthespire::BattleFacadeAdapter guest_facade(
+      std::make_unique<cocosthespire::OnlineBattleView>(*guest.GuestClient()), PlayerId{2});
+  Require(DriveBattle(host, guest, host_facade, guest_facade, true),
+          "Passing both turns in the seeded TCP battle must reach defeat");
+  const auto final_frame = host.HostClient()->latestSnapshot().value();
+  Require(final_frame.outcome == BattleOutcome::Defeat && host.FinishAdventureBattle(),
+          "TCP defeat did not settle on the host");
+  Pump(host, guest, [&] {
+    const auto remote = guest.AdventureView();
+    return remote.phase == network::OnlineAdventurePhase::Defeat &&
+           remote.revision == host.AdventureView().revision;
+  });
+  const auto terminal = host.AdventureView();
+  RequireSharedStatistics(terminal, guest.AdventureView());
+  Require(terminal.defeated && terminal.statistics->outcome == BattleOutcome::Defeat &&
+              !terminal.statistics->active && terminal.statistics->fights.size() == 1 &&
+              terminal.statistics->fights.front().id == final_frame.stamp.battle &&
+              terminal.statistics->fights.front().outcome == BattleOutcome::Defeat &&
+              terminal.statistics->fights.front().rounds == final_frame.stamp.round,
+          "Both online result views must retain the settled defeat");
+  for (std::size_t i = 0; i < terminal.statistics->seats.size(); ++i) {
+    const auto& contribution = terminal.statistics->fights.front().seats.at(i);
+    Require(contribution.taken > 0 && contribution.downs == 1 &&
+                terminal.statistics->seats[i].totals.taken == contribution.taken,
+            "Terminal recap is missing a defeated seat's actual HP loss or down");
+  }
+  std::cout << "[PASS] OnlineLobby: settled defeat with both recap seats over TCP\n";
 }
 
 namespace battle = cts::battle;
@@ -1317,7 +1492,16 @@ void CheckOnlineGeneralBossTargets() {
   }
   Require(confirm(kHostSeat, cageSlot, {13,15}) && pair.View().phase == Phase::Map,
           "Empty Cage did not remove exact late slots and advance");
-  const auto afterCage = pair.View().players[0].deckCards;
+  const auto stageMap = pair.View();
+  const auto& afterCage = stageMap.players[0].deckCards;
+  using Source = network::OnlineCardNoticeSource;
+  for (const auto* snapshot : {&after, &stageMap}) {
+    Require(snapshot->players[0].cardNotices.empty() && snapshot->players[1].cardNotices.size() == 3,
+            "Only the Astrolabe owner receives receipts even after the other owner advances the map");
+    for (std::size_t i = 0; i < 3; ++i)
+      RequireCardNotice(snapshot->players[1].cardNotices[i], Source::BossRelic,
+                        snapshot->players[1].deckCards[12 + i], &before.players[1].deckCards[12 + i]);
+  }
   Require(afterCage.size() + 2 == before.players[0].deckCards.size(), "Empty Cage removed the wrong count");
   for (std::size_t old = 0, kept = 0; old < before.players[0].deckCards.size(); ++old) {
     if (old == 13 || old == 15) continue;
@@ -1587,6 +1771,10 @@ void CheckOnlineDollyMirror() {
           resources.Assets(kHostSeat)->relics == hostRelics &&
           std::equal(hostDeck.begin(), hostDeck.end(), hostStart.deck.begin(), hostStart.deck.end(), sameCard),
           "Guest SH04 affected the host's stock, gold, relics, or deck");
+  Require(after.players[0].cardNotices.empty() && after.players[1].cardNotices.size() == 1,
+          "Only the Dolly's Mirror buyer receives the actual appended copy");
+  RequireCardNotice(after.players[1].cardNotices.front(), network::OnlineCardNoticeSource::ShopRelic,
+                    after.players[1].deckCards.back());
   Require(!pair.Replay(kGuestSeat, Action::ShopBuyRelic, guestSlot, 2) &&
           !pair.Submit(kGuestSeat, Action::ShopBuyRelic, guestSlot, 2) &&
           network::EncodeOnlineAdventureView(pair.View()) == network::EncodeOnlineAdventureView(after),
@@ -1628,7 +1816,7 @@ void CheckOnlineEventCardReceipt() {
   Require(pair.Submit(kHostSeat, Action::LeaveRoom) && pair.Submit(kGuestSeat, Action::LeaveRoom),
           "Could not leave the starting chest");
   pair.Enter(1, Phase::Event);
-  Require(pair.Submit(kGuestSeat, Action::EventVote, 1) && pair.View().eventCardNoticeId == 0,
+  Require(pair.Submit(kGuestSeat, Action::EventVote, 1) && pair.View().players[1].cardNotices.empty(),
           "A vote alone may not reveal a card mutation");
   Require(pair.Submit(kHostSeat, Action::EventVote, 1), "Could not resolve the transformation ballot");
   const auto pending = pair.View();
@@ -1636,7 +1824,7 @@ void CheckOnlineEventCardReceipt() {
     return pair.ConfirmTargets(owner, Action::ConfirmEventTargets, option, room, std::move(slots));
   };
   Require(pending.phase == Phase::Event && !run.Rooms().Receipt(1) && !pair.TakePendingBattle() &&
-          pending.eventCardNoticeId == 0 && pending.players[0].eventTargetOption == 1 &&
+          pending.players[0].cardNotices.empty() && pending.players[1].cardNotices.empty() && pending.players[0].eventTargetOption == 1 &&
           pending.players[0].eventTargetMin == 1 && pending.players[1].eventTargetMax == 1 &&
           std::binary_search(pending.players[0].eventTargetSlots.begin(), pending.players[0].eventTargetSlots.end(), 15) &&
           std::binary_search(pending.players[1].eventTargetSlots.begin(), pending.players[1].eventTargetSlots.end(), 14),
@@ -1651,12 +1839,12 @@ void CheckOnlineEventCardReceipt() {
           !pair.Submit(kGuestSeat, Action::EventVote, 0) && !run.Rooms().Receipt(1),
           "Event accepted a wrong branch, node, missing or owner-ineligible target, or reopened voting");
   Require(confirm(kGuestSeat, 1, 1, {14}) && pair.View().players[1].done && !pair.View().players[0].done &&
-          !run.Rooms().Receipt(1) && pair.View().eventCardNoticeId == 0 &&
+          !run.Rooms().Receipt(1) && pair.View().players[1].cardNotices.empty() &&
           !confirm(kGuestSeat, 1, 1, {13}), "Event spent or accepted a repeat before all owners confirmed");
   Require(confirm(kHostSeat, 1, 1, {15}) && !confirm(kGuestSeat, 1, 1, {14}),
           "Exact event targets did not settle once after both confirmations");
   const auto settled = pair.View();
-  Require(settled.phase == Phase::Map && settled.eventCardNoticeId != 0 && settled.players.size() == 2,
+  Require(settled.phase == Phase::Map && settled.players.size() == 2,
           "The settled event must publish a single notice revision");
   for (std::size_t i = 0; i < settled.players.size(); ++i) {
     const auto& player = settled.players[i];
@@ -1668,17 +1856,19 @@ void CheckOnlineEventCardReceipt() {
               (current.definition == previous.definition && current.upgraded == previous.upgraded),
               "Only the selected duplicate beyond the first page may transform");
     }
-    Require(player.eventCardNotices.size() == 1, "Each seat must receive exactly its own transformation");
-    const auto& notice = player.eventCardNotices.front();
-    const auto in_deck = std::any_of(player.deckCards.begin(), player.deckCards.end(), [&](const auto& card) {
-      return card.definition == notice.card.definition && card.upgraded == notice.card.upgraded;
-    });
-    Require(notice.previous && notice.previous->definition != notice.card.definition && in_deck,
-            "The notice must contain the actual resulting form and original card");
+    Require(player.cardNotices.size() == 1, "Each seat must receive exactly its own transformation");
+    const auto& notice = player.cardNotices.front();
+    RequireCardNotice(notice, network::OnlineCardNoticeSource::Event,
+                      player.deckCards[chosen], &pending.players[i].deckCards[chosen]);
   }
   pair.Enter(2, Phase::Shop);
-  Require(pair.View().eventCardNoticeId == 0 && pair.View().players[1].eventCardNotices.empty(),
-          "The notice must not carry over to a different room");
+  const auto next = pair.View();
+  Require(next.players[0].cardNotices.size() == 1 && next.players[1].cardNotices.size() == 1,
+          "Advancing the room lost a potentially unread receipt or created a stale duplicate");
+  auto malformedNotice = next;
+  malformedNotice.players[1].cardNotices.front().source = static_cast<network::OnlineCardNoticeSource>(255);
+  Require(!network::DecodeOnlineAdventureView(network::EncodeOnlineAdventureView(malformedNotice), rejected),
+          "Adventure view accepted an invalid card notice source");
   std::cout << "[PASS] Co-op event card reveal follows the host receipt" << std::endl;
 }
 
@@ -2353,6 +2543,13 @@ void CheckFullOnlineAdventureFlow() {
       }
       Require(view.stage == 4 && run.Resources().Players().size() == 2,
               "Full online adventure final stage or players invalid");
+      RequireSharedStatistics(view, decoded);
+      Require(view.statistics->outcome == battle::BattleOutcome::Victory &&
+                  !view.statistics->active && !view.statistics->fights.empty() &&
+                  view.statistics->fights.back().room == content::RoomType::Dragon &&
+                  view.statistics->fights.back().outcome == battle::BattleOutcome::Victory &&
+                  view.statistics->fights.back().seats.size() == 2,
+              "Dragon victory must survive the view codec as a settled two-seat recap");
       Require(visited_types.count(static_cast<int>(network::OnlineAdventurePhase::Event)) > 0 &&
                   visited_types.count(static_cast<int>(network::OnlineAdventurePhase::Shop)) > 0,
               "Full flow did not exercise event and shop rooms");
@@ -2414,6 +2611,11 @@ int main() {
   try { CheckOnlinePlayableBattleLoop(); }
   catch (const std::exception& e) {
     std::cerr << "[FAIL] OnlineLobby playable loop: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckOnlineDefeatStatistics(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineLobby terminal statistics: " << e.what() << '\n';
     ok = false;
   }
   try { CheckOnlineGeneralBossTargets(); }

@@ -23,12 +23,14 @@
 #include "Content/Potions/PotionCatalog.h"
 #include "Content/Relics/BossRewards.h"
 #include "Content/Relics/RelicPool.h"
+#include "Content/RunStatistics.h"
 #include "Content/Shop.h"
 
 namespace {
 
 // 旧检查点止于 retrySeed，新增尾段按 assets_ 的 PlayerId 升序逐席编码。
 constexpr std::uint32_t kCardCarryVersion = 1;
+constexpr std::uint32_t kRunStatisticsTag = 0x31545352u; // "RST1", little-endian.
 
 class BinWriter
 {
@@ -1031,6 +1033,14 @@ struct SaveLoadAccess
         }
         w.U32(0x504F5431u);  // 可选药水扩展 POT1；旧档缺段时蜥蜴尾巴未消费。
         for (const auto& seat : checkpoint.resources.assets_) w.Bool(seat.second.lizardTailSpent);
+        if (checkpoint.statistics)
+        {
+            if (checkpoint.statistics->active) return {};
+            const auto bytes = EncodeRunStatistics(*checkpoint.statistics);
+            if (bytes.empty() || bytes.size() > kMaxStatisticsBytes) return {};
+            w.U32(kRunStatisticsTag);
+            w.Str(bytes);
+        }
         return w.data;
     }
     static std::optional<AdventureCheckpoint> DecodeCheckpoint(const std::string& data)
@@ -1068,9 +1078,20 @@ struct SaveLoadAccess
             if (r.U32() != 0x504F5431u) return std::nullopt;
             for (auto& seat : resources.assets_) seat.second.lizardTailSpent = r.Bool();
         }
-        if (!r.Done()) return std::nullopt;
+        std::optional<RunStatistics> statistics;
+        if (!r.Done())
+        {
+            if (r.U32() != kRunStatisticsTag) return std::nullopt;
+            const auto size = r.U32();
+            if (size == 0 || size > kMaxStatisticsBytes) return std::nullopt;
+            const auto bytes = r.Bytes(size);
+            if (!r.Done()) return std::nullopt;
+            statistics = DecodeRunStatistics(bytes);
+            if (!statistics || statistics->active) return std::nullopt;
+        }
         return AdventureCheckpoint{seed, std::move(resources), std::move(rooms), balance,
-                                   std::move(usedBattles), battleCleared, won, retrySeed};
+                                   std::move(usedBattles), battleCleared, won, retrySeed,
+                                   std::move(statistics)};
     }
 };
 

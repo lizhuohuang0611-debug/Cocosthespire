@@ -667,7 +667,8 @@ BattleFacadeAdapter::BattleFacadeAdapter(std::unique_ptr<IBattleViewClient> clie
         TrackChoice(*update.frame);
         for (const auto& event : update.frame->events)
         {
-            if (std::holds_alternative<battle::CardChangedEvent>(event.data))
+            if (std::holds_alternative<battle::CardChangedEvent>(event.data) ||
+                std::holds_alternative<battle::PrivateCardChangeEvent>(event.data))
                 AppendEvent(event, update.frame->snapshot);
         }
     }
@@ -1066,6 +1067,7 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
         BattleEvent notice{BattleEventType::kCardChanged};
         notice.card = ProjectCard(*client_, changed_card->card);
         const bool transformed = changed_card->kind == battle::CardChangeKind::Transformed;
+        notice.card_transformation = transformed;
         if (transformed && changed_card->previous)
         {
             const auto& previous = *changed_card->previous;
@@ -1077,6 +1079,22 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
             (notice.previous_card->upgraded ? "+】变为【" : "】变为【") + label + "】。"
             : std::string(transformed ? "变化为【" : "获得【") + label + "】。";
         events_.push_back(std::move(notice));
+        return;
+    }
+    if (const auto* changes = std::get_if<battle::PrivateCardChangeEvent>(&event.data))
+    {
+        for (const auto& change : changes->outcomes)
+        {
+            if (change.player != local_player_) continue;
+            const auto& face = change.result;
+            const auto* data = client_->FindCardForm(face.definition, face.upgraded);
+            BattleEvent notice{BattleEventType::kCardChanged};
+            if (data) notice.card = ToCardViewData(*data);
+            notice.card_transformation = change.kind == battle::CardChangeKind::Transformed;
+            const std::string label = data ? data->name + (face.upgraded ? "+" : "") : "卡牌";
+            notice.text = std::string(notice.card_transformation ? "变化为【" : "获得【") + label + "】。";
+            events_.push_back(std::move(notice));
+        }
         return;
     }
     if (const auto* drawn = std::get_if<battle::CardDrawnEvent>(&event.data))

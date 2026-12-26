@@ -124,6 +124,7 @@ struct BattleEvent
     std::string text;
     std::optional<CardViewData> card{};
     std::optional<CardViewData> previous_card{};
+    bool card_transformation = false;
 };
 
 }  // namespace cocosthespire

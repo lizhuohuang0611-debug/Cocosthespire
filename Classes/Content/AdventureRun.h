@@ -6,6 +6,7 @@
 
 #include "Content/AdventureContent.h"
 #include "Content/AdventureResources.h"
+#include "Content/RunStatistics.h"
 
 namespace cts::content {
 
@@ -26,6 +27,7 @@ struct AdventureCheckpoint {
   bool battleCleared;
   bool won;
   std::optional<std::uint64_t> retrySeed;
+  std::optional<RunStatistics> statistics = std::nullopt;
 };
 
 enum class AdventureMode { Campaign, BattleTest };
@@ -41,6 +43,8 @@ class AdventureRun {
   explicit AdventureRun(AdventureCheckpoint checkpoint);
   // 战斗中返回入场检查点；战后选牌尚未完成时不允许以旧战斗回滚永久收益。
   std::optional<AdventureCheckpoint> Checkpoint() const;
+  // Includes the current permanent decks and projects an uncommitted attempt once.
+  RunStatistics Statistics() const;
   bool Won() const { return won_; }
   /// 当前房间是否停在“尚未完成”的战斗房间，需要读档后重新进入。
   bool CurrentRoomNeedsResume() const;
@@ -115,6 +119,12 @@ class AdventureRun {
                   std::optional<std::size_t> selected);
 
  private:
+  struct AttemptStatistics {
+    FightStatistics fight{};
+    std::vector<std::vector<CardUsage>> cards;
+    battle::EventSequence lastEvent = 0;
+    void AddTo(RunStatistics& run) const;
+  };
   // GameState 不提供通用局外编辑接口。每次从本局确认过的永久记录构造，
   // 只在本场结束、经核心验证后将生命、已逃失窃款和已领取的卡牌带出。
   struct Session {
@@ -123,6 +133,7 @@ class AdventureRun {
     battle::BattleId id;
     RoomType type;
     bool finished = false;
+    std::optional<AttemptStatistics> statistics;
     std::set<battle::PlayerId> awaitingCards;
     Session(std::vector<battle::PlayerSetup> players, battle::BattleSystem& core,
             battle::BattleId battle, RoomType room, bool enemyHitsAllPlayers = false);
@@ -136,6 +147,9 @@ class AdventureRun {
   void PayCombatLoot(EventPlayer& player, RoomType type);
   void ConsumeBenefits(EventPlayer& player, bool dragon, bool victory);
   void CompleteBattle();
+  void RecordBattleUpdate(const battle::BattleUpdate& update);
+  void MarkAssisted();
+  RunStatistics StableStatistics() const;
   std::uint64_t seed_;
   AdventureResources resources_;
   EventRun rooms_;
@@ -151,7 +165,7 @@ class AdventureRun {
   std::optional<std::uint64_t> retrySeed_;
   std::optional<AdventureCheckpoint> entrance_;
   std::optional<battle::BattleSetup> startedSetup_;
-
+  RunStatistics statistics_;
 };
 
 }  // namespace cts::content

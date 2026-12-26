@@ -325,12 +325,32 @@ struct CardChangedEvent {
   std::optional<DeckEntry> previous;
 };
 
+// Owner-only notices for committed hidden results. No previous face, instance,
+// zone, or position. Outcomes are sorted by face, not in mutation or pile order.
+// Network delivery keeps the same sequence, with only the recipient's outcomes.
+struct HiddenCardChange {
+  PlayerId player;
+  CardChangeKind kind;
+  DeckEntry result;
+};
+struct PrivateCardChangeEvent {
+  std::vector<HiddenCardChange> outcomes;
+};
+
+// The contributing seat's status-driven attack delta, before block and card
+// relic modifiers. Both amounts are nonnegative and at least one is positive.
+struct AllyAttackAssistEvent {
+  PlayerId player;
+  std::int32_t prevented, bonus;
+};
+
 using BattleEventData = std::variant<
   CardPlayedEvent, CardDrawnEvent, CardMovedEvent, PileReshuffledEvent,
   DamageAppliedEvent, StatusChangedEvent, EnemyIntentChangedEvent, EnemyDiedEvent,
   ReadyChangedEvent, PhaseChangedEvent, ChoiceRequestedEvent,
   PlayerDiedEvent, PlayerRevivedEvent, BattleEndedEvent,
-  EnergyGainedEvent, HpHealedEvent, EnemyPhaseChangedEvent, CardChangedEvent
+  EnergyGainedEvent, HpHealedEvent, EnemyPhaseChangedEvent, CardChangedEvent, PrivateCardChangeEvent,
+  AllyAttackAssistEvent
 >;
 
 /***************************************************************************

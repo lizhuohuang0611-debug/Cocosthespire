@@ -142,30 +142,30 @@ class InfectHandAction final : public GameAction {
   PlayerId player_;
 };
 
-class InfectionLossAction final : public GameAction {
+class InfectionPlayAction final : public GameAction {
  public:
-  InfectionLossAction(PlayerId player, HandInfection infection)
+  InfectionPlayAction(PlayerId player, HandInfection infection)
       : player_(player), infection_(infection) {}
 
   StepResult advance(ActionContext& context, const ResumeInput& input) override {
     auto& state = context.state();
     auto* player = state.findPlayer(player_);
     if (!player || infection_.layers < 0) return ActionFault{ActionFaultCode::StateInvariant};
-    if (!player->isAlive()) return StepCancelChain{};
-    // Use the existing health/lifecycle and LostHp hooks; pending hooks have not
-    // run when we spread to the neighbors captured before the hand changed.
-    DamageAction loss(std::nullopt, player->entity, infection_.layers, DamageKind::HpLoss);
-    const auto result = loss.advance(context, input);
-    if (!std::holds_alternative<StepCompleted>(result)) return result;
-    for (const auto id : infection_.neighbors) {
-      const auto& hand = player->piles.hand;
+    if (!player->isAlive() || BattleLifecycle::IsClosed(state)) return StepCancelChain{};
+    // 传播与实损无关：只更新出牌前捕获、现在仍在手中的原实例。
+    std::array<CardInstance*, 2> neighbors{};
+    const auto& hand = player->piles.hand;
+    for (std::size_t i = 0; i < infection_.neighbors.size(); ++i) {
+      const auto id = infection_.neighbors[i];
       if (id == CardInstanceId{} || std::find(hand.begin(), hand.end(), id) == hand.end()) continue;
       auto* card = FindCard(state, player_, id);
-      if (!card || card->infection < 0 || card->infection == std::numeric_limits<std::int32_t>::max())
-        return ActionFault{ActionFaultCode::StateInvariant};
-      ++card->infection;
+      if (!card || card->infection < 0 || card->infection == std::numeric_limits<std::int32_t>::max() ||
+          (i == 1 && neighbors[0] == card)) return ActionFault{ActionFaultCode::StateInvariant};
+      neighbors[i] = card;
     }
-    return StepCompleted{};
+    for (auto* card : neighbors) if (card) ++card->infection;
+    DamageAction hit(std::nullopt, player->entity, infection_.layers, DamageKind::NonAttack);
+    return hit.advance(context, input);
   }
 
  private:
@@ -206,7 +206,7 @@ HandInfection CaptureInfection(const BattleState& state, const PlayerState& play
 }
 
 void ScheduleInfection(ActionContext& context, PlayerId player, HandInfection infection) {
-  if (infection.layers != 0) context.scheduleFollowUp(std::make_unique<InfectionLossAction>(player, infection));
+  if (infection.layers != 0) context.scheduleFollowUp(std::make_unique<InfectionPlayAction>(player, infection));
 }
 
 }  // namespace cts::battle::EnemyCards

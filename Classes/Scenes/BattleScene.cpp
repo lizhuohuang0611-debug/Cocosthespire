@@ -26,6 +26,7 @@
 #include "UI/CardView.h"
 #include "UI/HandLayout.h"
 #include "UI/RelicBar.h"
+#include "UI/RunRecap.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
 
@@ -247,6 +248,10 @@ bool BattleScene::init()
         {
             OnEndTurn();
         }
+        else if (code == EventKeyboard::KeyCode::KEY_F8)
+        {
+            ShowRunRecap();
+        }
         else if (code == EventKeyboard::KeyCode::KEY_TAB)
         {
             if (log_view_ != nullptr)
@@ -417,9 +422,15 @@ void BattleScene::BuildTopBar()
     addChild(title, 21);
 
     turn_label_ = theme::MakeLabel("第 1 回合", 18.0f, theme::kGold);
-    turn_label_->setPosition(kDesignWidth * 0.5f, 690.0f);
+    turn_label_->setPosition(boss_test_session_ ? kDesignWidth * 0.5f : 600.0f, 690.0f);
     addChild(turn_label_, 21);
 
+    if (!boss_test_session_)
+    {
+        auto* recap = FlatButton::Create("复盘 F8", Size(112, 42), [this]() { ShowRunRecap(); });
+        recap->setPosition(727.0f, 690.0f);
+        addChild(recap, 21);
+    }
     auto* map = FlatButton::Create("地图", Size(92, 42), [this]() { ShowBattleMap(); });
     map->setPosition(840.0f, 690.0f);
     addChild(map, 21);
@@ -1199,8 +1210,18 @@ void BattleScene::CloseInspection()
 {
     if (inspection_panel_ != nullptr)
     {
-        DeferRemoveNode(inspection_panel_);
+        auto* panel = inspection_panel_;
         inspection_panel_ = nullptr;
+        if (recap_panel_ != nullptr)
+        {
+            auto* recap = recap_panel_;
+            recap_panel_ = nullptr;
+            recap->Close();
+        }
+        else
+        {
+            DeferRemoveNode(panel);
+        }
         pile_cards_ = nullptr;
         pile_page_label_ = nullptr;
         pile_prev_ = nullptr;
@@ -1514,6 +1535,42 @@ void BattleScene::ShowBattleMap()
     }
 }
 
+void BattleScene::ShowRunRecap()
+{
+    if (boss_test_session_ || choice_overlay_ || !CanInspectBattle()) return;
+
+    std::optional<cts::content::RunStatistics> statistics;
+    if (online_)
+    {
+        auto& lobby = OnlineGame::Get().lobby();
+        if (online_host_)
+        {
+            if (const auto* run = lobby.HostRun()) statistics = run->Statistics();
+        }
+        else if (lobby.GuestConnected())
+        {
+            statistics = lobby.AdventureView().statistics;
+        }
+    }
+    else if (const auto* run = local_session_->run())
+    {
+        statistics = run->Statistics();
+    }
+    if (!statistics)
+    {
+        Toast::Show(this, "暂无可查看的冒险复盘数据");
+        return;
+    }
+
+    recap_panel_ = RunRecap::Open(this, std::move(*statistics), [this]() { CloseInspection(); });
+    if (recap_panel_ != nullptr)
+    {
+        inspection_panel_ = recap_panel_;
+        RefreshCombatInput();
+        RefreshPotionButton();
+    }
+}
+
 void BattleScene::ShowPermanentDeck()
 {
     if (!CanInspectBattle()) return;
@@ -1762,7 +1819,8 @@ void BattleScene::TrySubmitQueuedPlay(const BattleViewState& state)
     }
     // Never ask the core to advance two action chains at once. Only the next
     // authoritative snapshot with no pending choice can release the local intent.
-    if (state.pending_choice.active || inspection_panel_ || potion_panel_) return;
+    // The recap is read-only; do not delay an already queued play until it expires.
+    if (state.pending_choice.active || (inspection_panel_ && !recap_panel_) || potion_panel_) return;
     const int instance_id = queued_play_->instance_id;
     const int target_id = queued_play_->target_id;
     CancelQueuedPlay(); // Single attempt, even if the host rejects a later race.
@@ -2002,32 +2060,36 @@ float BattleScene::ApplyEvent(const BattleEvent& event)
 
 float BattleScene::ShowCardChanges(const BattleEvent& first)
 {
-    // 同一结算连续产生的提示一起展示，不因大量造牌让战斗长时间停留。
-    constexpr std::size_t limit = 4;
+    // 每次展示一页，超出的结果留到下一次播放，不只写进战斗日志。
+    const bool paired = first.previous_card.has_value();
+    const bool transformed = paired || first.card_transformation;
+    const std::size_t page_size = paired ? 2 : 4;
     std::vector<const BattleEvent*> shown{&first};
     AddLog(first);
-    std::size_t total = 1;
-    while (pending_index_ < pending_events_.size() &&
-           pending_events_[pending_index_].type == BattleEventType::kCardChanged)
+    while (shown.size() < page_size && pending_index_ < pending_events_.size())
     {
-        const auto& next = pending_events_[pending_index_++];
-        if (shown.size() < limit) shown.push_back(&next);
+        const auto& next = pending_events_[pending_index_];
+        if (next.type != BattleEventType::kCardChanged || next.previous_card.has_value() != paired ||
+            (next.previous_card.has_value() || next.card_transformation) != transformed) break;
+        ++pending_index_;
+        shown.push_back(&next);
         AddLog(next);
-        ++total;
     }
+    const bool more = pending_index_ < pending_events_.size() &&
+        pending_events_[pending_index_].type == BattleEventType::kCardChanged;
     auto* panel = Node::create();
     panel->setPosition(kDesignWidth * 0.5f, 408.0f);
     panel->setCascadeOpacityEnabled(true);
     addChild(panel, 3000);
     auto* background = DrawNode::create();
-    const bool show_before = shown.size() == 1 && first.previous_card.has_value();
-    const float width = show_before ? 356.0f : std::max(220.0f, 148.0f * shown.size() + 28.0f);
+    const float spacing = paired ? 328.0f : 148.0f;
+    const float width = std::max(220.0f, spacing * shown.size() + 28.0f);
     theme::DrawPanel(background, Rect(-width * 0.5f, -112, width, 230), 10.0f,
                      Color4F(0.09f, 0.10f, 0.15f, 0.97f), theme::ToColor4F(theme::kGold, 0.65f));
     panel->addChild(background);
-    auto* title = theme::MakeLabel(total > limit ? "卡牌变化 · 另有 " + std::to_string(total - limit) + " 张" :
-                                  total == 1 ? (show_before ? "卡牌变化" : "获得卡牌") : "卡牌结算",
-                                  18.0f, theme::kGold);
+    std::string caption = transformed ? "卡牌变化" : "获得卡牌";
+    if (more) caption += " · 还有结果";
+    auto* title = theme::MakeLabel(caption, 18.0f, theme::kGold);
     title->setPosition(0, 98);
     panel->addChild(title);
     const auto show = [&](const CardViewData& data, float x) {
@@ -2037,28 +2099,23 @@ float BattleScene::ShowCardChanges(const BattleEvent& first)
         card->setPosition(x, -12);
         panel->addChild(card);
     };
-    if (show_before && first.card)
+    const float left = -spacing * 0.5f * (shown.size() - 1);
+    for (std::size_t i = 0; i < shown.size(); ++i)
     {
-        show(*first.previous_card, -84);
-        show(*first.card, 84);
-        auto* arrow = theme::MakeLabel("→", 22.0f, theme::kGold);
-        arrow->setPosition(0, -12);
-        panel->addChild(arrow);
-    }
-    else
-    {
-        const float left = -74.0f * (shown.size() - 1);
-        for (std::size_t i = 0; i < shown.size(); ++i)
+        const auto& event = *shown[i];
+        if (!event.card) continue;
+        const float x = left + spacing * i;
+        if (event.previous_card)
         {
-            if (!shown[i]->card) continue;
-            const float x = left + 148.0f * i;
-            show(*shown[i]->card, x);
-            if (shown.size() > 1)
-            {
-                auto* label = theme::MakeLabel(shown[i]->previous_card ? "变化" : "获得", 13.0f, theme::kGold);
-                label->setPosition(x, -102);
-                panel->addChild(label);
-            }
+            show(*event.previous_card, x - 77.0f);
+            show(*event.card, x + 77.0f);
+            auto* arrow = theme::MakeLabel("→", 22.0f, theme::kGold);
+            arrow->setPosition(x, -12);
+            panel->addChild(arrow);
+        }
+        else
+        {
+            show(*event.card, x);
         }
     }
     panel->setOpacity(0);

@@ -1167,6 +1167,34 @@ cts::battle::CardChangedEvent ToBattle(const protocol::CardChangedEvent& value)
             value.previous ? std::optional{ToBattle(*value.previous)} : std::nullopt};
 }
 
+static protocol::PrivateCardChangeEvent ToProtocol(const cts::battle::PrivateCardChangeEvent& value)
+{
+    protocol::PrivateCardChangeEvent result;
+    for (const auto& change : value.outcomes)
+        result.outcomes.push_back({ToProtocol(change.player),
+            static_cast<protocol::CardChangeKind>(change.kind), ToProtocol(change.result)});
+    return result;
+}
+
+static cts::battle::PrivateCardChangeEvent ToBattle(const protocol::PrivateCardChangeEvent& value)
+{
+    cts::battle::PrivateCardChangeEvent result;
+    for (const auto& change : value.outcomes)
+        result.outcomes.push_back({ToBattle(change.player),
+            static_cast<cts::battle::CardChangeKind>(change.kind), ToBattle(change.result)});
+    return result;
+}
+
+protocol::AllyAttackAssistEvent ToProtocol(const cts::battle::AllyAttackAssistEvent& value)
+{
+    return {ToProtocol(value.player), value.prevented, value.bonus};
+}
+
+cts::battle::AllyAttackAssistEvent ToBattle(const protocol::AllyAttackAssistEvent& value)
+{
+    return {ToBattle(value.player), value.prevented, value.bonus};
+}
+
 protocol::BattleEventData ToProtocol(const cts::battle::BattleEventData& value)
 {
     return std::visit([](const auto& event) -> protocol::BattleEventData
@@ -1230,7 +1258,9 @@ protocol::BattleEventData ToProtocol(const cts::battle::BattleEventData& value)
                           std::is_same_v<T, cts::battle::EnergyGainedEvent> ||
                           std::is_same_v<T, cts::battle::HpHealedEvent> ||
                           std::is_same_v<T, cts::battle::EnemyPhaseChangedEvent> ||
-                          std::is_same_v<T, cts::battle::CardChangedEvent>, "unhandled event");
+                          std::is_same_v<T, cts::battle::CardChangedEvent> ||
+                          std::is_same_v<T, cts::battle::PrivateCardChangeEvent> ||
+                          std::is_same_v<T, cts::battle::AllyAttackAssistEvent>, "unhandled event");
             return ToProtocol(event);
         }
     }, value);
@@ -1299,7 +1329,9 @@ cts::battle::BattleEventData ToBattle(const protocol::BattleEventData& value)
                           std::is_same_v<T, protocol::EnergyGainedEvent> ||
                           std::is_same_v<T, protocol::HpHealedEvent> ||
                           std::is_same_v<T, protocol::EnemyPhaseChangedEvent> ||
-                          std::is_same_v<T, protocol::CardChangedEvent>, "unhandled event");
+                          std::is_same_v<T, protocol::CardChangedEvent> ||
+                          std::is_same_v<T, protocol::PrivateCardChangeEvent> ||
+                          std::is_same_v<T, protocol::AllyAttackAssistEvent>, "unhandled event");
             return ToBattle(event);
         }
     }, value);

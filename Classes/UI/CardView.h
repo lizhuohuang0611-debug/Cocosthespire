@@ -63,8 +63,10 @@ private:
     std::optional<int> attack_preview_;
     cocos2d::DrawNode* body_ = nullptr;
     cocos2d::DrawNode* cost_badge_ = nullptr;
+    cocos2d::DrawNode* infection_badge_ = nullptr;
     cocos2d::Label* name_label_ = nullptr;
     cocos2d::Label* cost_label_ = nullptr;
+    cocos2d::Label* infection_label_ = nullptr;
     cocos2d::Label* type_label_ = nullptr;
     cocos2d::Label* instance_label_ = nullptr;
     cocos2d::Label* instance_extra_label_ = nullptr;

@@ -71,6 +71,9 @@ public:
     bool HostBattleStarted() const;
     std::optional<protocol::BattleId> HostActiveBattle() const;
     OnlineAdventureView AdventureView();
+    // Keep the local display cursor with the room, not with an individual map scene.
+    std::size_t PresentedCardNoticeCount() const;
+    void MarkCardNoticePresented(std::size_t index);
     bool SubmitAdventureAction(OnlineAdventureAction action);
     bool FinishAdventureBattle();
     bool RestartAdventureBattle();
@@ -107,6 +110,7 @@ public:
 private:
     static bool ParseJoinRejected(protocol::JoinRejectReason reason, std::string& message);
     void ProcessHostAdventure();
+    void RefreshHostBattleStatistics();
     void BroadcastHostAdventureState();
     bool StartPendingHostBattle();
     bool ApplySetupAction(int seat, const OnlineAdventureAction& action);
@@ -151,6 +155,8 @@ private:
     bool guestReadyOnJoin_ = false;
     bool guestDisconnected_ = false;
 
+    std::size_t presentedHostCardNotices_ = 0;
+    std::size_t presentedGuestCardNotices_ = 0;
     std::string lastError_;
 };
 

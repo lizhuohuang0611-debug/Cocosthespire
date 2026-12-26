@@ -25,6 +25,7 @@ using battle::ApplyStatusAction;
 using battle::ApplyStatusSpec;
 using battle::BattlePhase;
 using battle::BattleState;
+using battle::BossMechanic;
 using battle::DealDamageSpec;
 using battle::DecayTimedStatusesAction;
 using battle::EffectResolver;
@@ -49,8 +50,13 @@ using battle::StatusResult;
 using battle::StatusSystem;
 using battle::StatusTypeId;
 using battle::TargetBinding;
+using battle::kArtifactStatus;
+using battle::kFocusStatus;
 using battle::kPoisonStatus;
+using battle::kRendStatus;
+using battle::kSleepingStatus;
 using battle::kStrengthStatus;
+using battle::kTemporaryStrengthStatus;
 using battle::kVulnerableStatus;
 using battle::kWeakStatus;
 
@@ -204,6 +210,87 @@ bool runStatusTests() {
                        StatusSystem::Stacks(state, kEnemy, kVulnerableStatus) == 0 &&
                        state.enemies[0].statuses.empty(),
                    "Status: timed zero removes record") && passed;
+  }
+  {
+    auto state = MakeBattle();
+    StatusSystem::Apply(state, EntityId{999}, kEnemy, kWeakStatus, 1);
+    StatusSystem::Apply(state, kActor, kEnemy, kWeakStatus, 2);
+    StatusSystem::Apply(state, kPartner, kEnemy, kWeakStatus, 2);
+    const auto aid = [&](EntityId defender) {
+      return StatusSystem::TeammateAttackAid(state, kEnemy, defender, 20, 1);
+    };
+    passed = check(!aid(kActor) && !aid(kPartner),
+                   "Attack aid: unknown oldest Weak layer gives neither seat credit") && passed;
+    StatusSystem::Decay(state, kEnemy, kWeakStatus);
+    const auto first = aid(kPartner);
+    passed = check(first && first->player == kA && first->prevented == 5 && !aid(kActor),
+                   "Attack aid: oldest Weak layer wins over refreshes without self-credit") && passed;
+    StatusSystem::Remove(state, kEnemy, kWeakStatus, 2);
+    const auto second = aid(kActor);
+    passed = check(second && second->player == kB && second->prevented == 5 && !aid(kPartner),
+                   "Attack aid: consuming older Weak layers transfers ownership") && passed;
+    StatusSystem::Remove(state, kEnemy, kWeakStatus, std::nullopt);
+    passed = check(!aid(kActor) && !aid(kPartner), "Attack aid: cleared Weak gives no credit") && passed;
+  }
+  {
+    auto state = MakeBattle();
+    state.enemies[0].mechanic = BossMechanic::Giant;
+    state.players[0].block = 100;
+    StatusSystem::Apply(state, kEnemy, kActor, kVulnerableStatus, 1);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kArtifactStatus, 2);
+    StatusSystem::Apply(state, kPartner, kEnemy, kWeakStatus, 1);
+    StatusSystem::Apply(state, kPartner, kEnemy, kStrengthStatus, -3);
+    const auto aid = [&] { return StatusSystem::TeammateAttackAid(state, kEnemy, kActor, 20, 1); };
+    passed = check(!aid(), "Attack aid: Artifact-blocked effects do not enter provenance") && passed;
+    StatusSystem::Apply(state, kPartner, kEnemy, kWeakStatus, 1);
+    StatusSystem::Apply(state, kPartner, kEnemy, kStrengthStatus, -3);
+    StatusSystem::Apply(state, kPartner, kEnemy, kTemporaryStrengthStatus, -2);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kSleepingStatus, 1);
+    passed = check(!aid(), "Attack aid: sleeping Giant's suppressed debuffs give no credit") && passed;
+    StatusSystem::Remove(state, kEnemy, kSleepingStatus, std::nullopt);
+    const auto awake = aid();
+    passed = check(awake && awake->player == kB && awake->prevented == 14 && awake->bonus == 0,
+                   "Attack aid: jointly compare Weak and both Strength types before Block") && passed;
+  }
+  {
+    auto state = MakeBattle();
+    StatusSystem::Apply(state, kEnemy, kEnemy, kStrengthStatus, 5);
+    StatusSystem::Apply(state, kPartner, kEnemy, kStrengthStatus, -3);
+    StatusSystem::Apply(state, kActor, kEnemy, kStrengthStatus, -1);
+    StatusSystem::Apply(state, kPartner, kEnemy, kTemporaryStrengthStatus, 2);
+    const auto aid = StatusSystem::TeammateAttackAid(state, kEnemy, kActor, 20, 1);
+    passed = check(aid && aid->player == kB && aid->prevented == 3,
+                   "Attack aid: negative Strength reduces an enemy's positive net Strength") && passed;
+    StatusSystem::Apply(state, kPartner, kEnemy, kStrengthStatus, 3);
+    passed = check(!StatusSystem::TeammateAttackAid(state, kEnemy, kActor, 20, 1),
+                   "Attack aid: opposite applications by one source cancel") && passed;
+  }
+  {
+    auto state = MakeBattle();
+    StatusSystem::Apply(state, kPartner, kActor, kTemporaryStrengthStatus, 3);
+    StatusSystem::Apply(state, kActor, kActor, kTemporaryStrengthStatus, -3);
+    passed = check(state.players[0].statuses.empty(),
+                   "Attack aid: exactly offset sources do not expose a zero status") && passed;
+    StatusSystem::Apply(state, kPartner, kActor, kStrengthStatus, 1);
+    StatusSystem::Apply(state, kActor, kActor, kStrengthStatus, 4);
+    StatusSystem::Apply(state, kActor, kActor, kFocusStatus, 1);
+    StatusSystem::Apply(state, kActor, kEnemy, kRendStatus, 1);
+    StatusSystem::Apply(state, kActor, kEnemy, kVulnerableStatus, 1);
+    state.players[1].hp = 0;
+    auto staged = state;
+    state.players[0].statuses.clear();
+    const auto aid = [&] { return StatusSystem::TeammateAttackAid(state, kActor, kEnemy, 4, 3); };
+    passed = check(!aid(), "Attack aid: clearing a collection also clears attribution") && passed;
+    state.players[0].statuses.swap(staged.players[0].statuses);
+    const auto before = aid();
+    passed = check(before && before->player == kB && before->bonus == 6 && before->prevented == 0,
+                   "Attack aid: zero-net offsets and dead teammate buffs survive copy and swap") && passed;
+    StatusSystem::Remove(state, kActor, kTemporaryStrengthStatus, std::nullopt);
+    const auto after = aid();
+    passed = check(after && after->bonus == 1,
+                   "Attack aid: expiry drops zero-net temporary Strength, not permanent Strength") && passed;
+    StatusSystem::Remove(state, kActor, kStrengthStatus, 1);
+    passed = check(!aid(), "Attack aid: partial removal consumes the oldest same-sign source first") && passed;
   }
   {
     auto state = MakeBattle();

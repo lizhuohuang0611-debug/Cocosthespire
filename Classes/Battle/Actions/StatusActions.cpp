@@ -154,6 +154,12 @@ StepResult StatusDamageAction::advance(ActionContext& context,
   if (!amount) {
     return Fault();
   }
+  // Measure the status contribution per attack segment, before block and card
+  // relic modifiers. CardAttackDamage mutates one-shot relic state; call it only once.
+  if (const auto aid = StatusSystem::TeammateAttackAid(state, actor_, target_, base_, focus_multiplier_);
+      aid && (aid->prevented > 0 || aid->bonus > 0)) {
+    context.events().Record(AllyAttackAssistEvent{aid->player, aid->prevented, aid->bonus});
+  }
   const auto damage = card_attack_ ? EventRelicRuntime::CardAttackDamage(state, actor_, target_, *amount) : *amount;
   context.scheduleFollowUp(std::make_unique<DamageAction>(actor_, target_, damage));
   return StepCompleted{};

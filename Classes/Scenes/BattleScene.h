@@ -21,6 +21,7 @@ namespace cocosthespire {
 class HandLayout;
 class FlatButton;
 class RelicBar;
+class RunRecap;
 
 class BattleScene : public cocos2d::Layer
 {
@@ -70,6 +71,7 @@ private:
     void ToggleChoice(int index);
     void ConfirmChoice();
     void ShowBattleMap();
+    void ShowRunRecap();
     void ShowPermanentDeck();
     void ShowPile(PileKind kind);
     bool CanInspectBattle() const;
@@ -166,6 +168,7 @@ private:
     std::vector<int> choice_selection_;
 
     cocos2d::Node* inspection_panel_ = nullptr;
+    RunRecap* recap_panel_ = nullptr;
     cocos2d::Node* pile_cards_ = nullptr;
     cocos2d::Label* pile_page_label_ = nullptr;
     FlatButton* pile_prev_ = nullptr;

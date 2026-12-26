@@ -234,6 +234,7 @@ bool GameSession::SaveSnapshot(const std::string& path,
     writer.Str(random_state);
     const std::string blob =
         cts::content::EncodeAdventure(checkpoint);
+    if (blob.empty()) return false;
     writer.U32(static_cast<std::uint32_t>(blob.size()));
     writer.data.append(blob);
 

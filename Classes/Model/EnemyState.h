@@ -24,7 +24,7 @@ namespace cts::battle
         bool isAlive() const noexcept { return hp > 0; }
 
   // 本实体的状态记录；由 StatusSystem 统一维护。
-  std::vector<StatusEffect> statuses;
+  StatusEffects statuses;
 
   // 已公布意图的内部数据；P5 负责快照及变更事件。
   std::optional<EnemyIntent> intent{};

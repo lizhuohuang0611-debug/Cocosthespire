@@ -9,6 +9,7 @@
 #include "Common/SceneRouter.h"
 #include "Scenes/Scenes.h"
 #include "Scenes/TutorialDemos.h"
+#include "UI/RunRecap.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
 
@@ -78,6 +79,14 @@ public:
                                             [this]() { ShowTutorial(); });
         tutorial->setPosition(kDesignWidth - 304.0f, 660.0f);
         menu_->addChild(tutorial);
+        auto* history = FlatButton::Create("冒险历史", Size(150, 44), [this]() {
+            if (history_ == nullptr)
+            {
+                history_ = RunRecap::OpenHistory(this, [this]() { history_ = nullptr; });
+            }
+        });
+        history->setPosition(kDesignWidth - 476.0f, 660.0f);
+        menu_->addChild(history);
 
         const bool has_save = HasSaveFile();
         float button_y = 438.0f;
@@ -235,6 +244,7 @@ private:
     }
 
     Node* menu_ = nullptr;
+    RunRecap* history_ = nullptr;
     Node* tutorial_ = nullptr;
     Node* tutorial_demo_ = nullptr;
     FlatButton* previous_page_ = nullptr;

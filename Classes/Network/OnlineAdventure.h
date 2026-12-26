@@ -9,6 +9,7 @@
 #ifndef COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_ADVENTURE_H_
 #define COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_ADVENTURE_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -19,6 +20,7 @@
 #include <vector>
 
 #include "Content/AdventureRun.h"
+#include "Content/RunStatistics.h"
 #include "Protocol/WireTypes.h"
 
 namespace cts::network
@@ -117,11 +119,22 @@ struct OnlineAncientChoiceView
     int starterCount = 0;
 };
 
+enum class OnlineCardNoticeSource : std::uint8_t
+{
+    Event,
+    Ancient,
+    BossRelic,
+    ShopRelic
+};
+
 struct OnlineEventCardNotice
 {
     OnlineCardRef card;
     std::optional<OnlineCardRef> previous;
+    OnlineCardNoticeSource source = OnlineCardNoticeSource::Event;
 };
+
+using OnlineCardNoticeHistory = std::array<std::vector<OnlineEventCardNotice>, 2>;
 
 struct OnlinePlayerAdventureView
 {
@@ -159,7 +172,8 @@ struct OnlinePlayerAdventureView
     std::vector<int> shopRelicCopyTargets;
     std::vector<cts::battle::RelicDefinitionId> eventTradeCandidates;
     int rewardCardGroup = 0;
-    std::vector<OnlineEventCardNotice> eventCardNotices;
+    // Append-only for this run, so a skipped snapshot or a recreated scene cannot lose a receipt.
+    std::vector<OnlineEventCardNotice> cardNotices;
     std::vector<std::size_t> bossStampTargets;
     // Exact positions in this player's permanent deck, sent by the authority.
     int eventTargetOption = -1; // -1 means no deck-target prompt for this seat.
@@ -200,7 +214,7 @@ struct OnlineAdventureView
     int eventGroup = 0; // EventCards reward group, or 1 for the T23 rematch ballot in Event.
     int drawChosen = -1;
     bool eventTrade = false;
-    std::uint64_t eventCardNoticeId = 0;
+    std::optional<cts::content::RunStatistics> statistics;
 };
 
 std::vector<std::uint8_t> EncodeOnlineAdventureAction(const OnlineAdventureAction& action);
@@ -215,14 +229,15 @@ class OnlineAdventureFlow
 public:
     OnlineAdventureFlow(cts::content::AdventureRun& run, std::uint64_t seed);
 
-    void Initialize();
+    void Initialize(OnlineCardNoticeHistory startingNotices = {});
     bool Apply(cts::battle::PlayerId player, const OnlineAdventureAction& action);
     bool CompleteRouteDraw();
     protocol::BattleId RestartBattle();
     bool OnBattleFinished(std::optional<cts::content::BattleSettlement> settlement);
     bool OnBattleStartFailed();
 
-    OnlineAdventureView View();
+    void ObserveBattleFrame(std::optional<cts::battle::BattleViewStamp> stamp);
+    OnlineAdventureView View() const;
     OnlineAdventureAction ParseAction(const std::vector<std::uint8_t>& bytes,
                                       std::uint64_t requestId);
     std::optional<protocol::BattleId> TakePendingBattle();
@@ -290,6 +305,7 @@ private:
     cts::content::AdventureRun& run_;
     std::uint64_t seed_ = 0;
     std::uint64_t revision_ = 0;
+    std::optional<cts::battle::BattleViewStamp> battleFrame_;
     std::uint64_t nextBattleId_ = 1;
     OnlineAdventurePhase phase_ = OnlineAdventurePhase::Map;
     std::string message_;
@@ -323,8 +339,7 @@ private:
     std::optional<int> eventTradeSelections_[2];
     // An engaged empty selection is a confirmed optional skip, not a pending choice.
     std::optional<std::vector<std::size_t>> eventTargetSelections_[2];
-    std::uint64_t eventCardNoticeId_ = 0;
-    std::vector<OnlineEventCardNotice> eventCardNotices_[2];
+    OnlineCardNoticeHistory cardNotices_;
     std::size_t eventGroup_ = 0;
     std::vector<OnlineCardRef> eventCards_[2];
     bool eventHasOffer_[2] = {false, false};

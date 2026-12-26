@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -69,7 +70,11 @@ void BattleEventDispatcher::Enable(const ContentRegistry& content) {
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
 void BattleEventDispatcher::Record(BattleEventData data) {
-  if (content_) pending_.push_back(std::move(data));
+  if (content_) pending_.push_back({std::move(data)});
+}
+
+void BattleEventDispatcher::RecordCardChange(CardChangedEvent data, bool reportHidden) {
+  if (content_) pending_.push_back({std::move(data), reportHidden});
 }
 
 /***************************************************************************
@@ -134,24 +139,71 @@ void BattleEventDispatcher::RecordCardPlayed(const BattleState& state,
   Record(CardPlayedEvent{owner, card});
 }
 
-void BattleEventDispatcher::FilterHiddenCardChanges(const BattleState& state) {
+void BattleEventDispatcher::FinalizeCardChanges(const BattleState& state) {
   if (std::none_of(pending_.begin(), pending_.end(), [](const auto& event) {
-        return std::holds_alternative<CardChangedEvent>(event);
+        return std::holds_alternative<CardChangedEvent>(event.data);
       })) return;
+  const bool reportHidden = std::any_of(pending_.begin(), pending_.end(), [](const auto& event) {
+    return event.reportHiddenCardChange;
+  });
 
-  // Index visible instances once; enemy replacement effects can change a whole pile.
-  std::unordered_map<CardInstanceId, PlayerId> visible;
+  // Index the final zones once; never iterate a pile in order to publish its faces.
+  std::unordered_map<CardInstanceId, std::pair<PlayerId, CardZone>> zones;
   for (const auto& player : state.players) {
-    for (const auto* pile : {&player.piles.hand, &player.piles.discard, &player.piles.exhaust}) {
-      for (const auto id : *pile) visible.emplace(id, player.player);
-    }
+    const auto index = [&](const auto& pile, CardZone zone) {
+      for (const auto id : pile) zones.emplace(id, std::pair{player.player, zone});
+    };
+    index(player.piles.hand, CardZone::Hand);
+    index(player.piles.discard, CardZone::Discard);
+    index(player.piles.exhaust, CardZone::Exhaust);
+    if (reportHidden) index(player.piles.draw, CardZone::Draw);
   }
+  // A generated card that leaves Draw before commit is now safe to identify.
+  for (auto& event : pending_) {
+    auto* changed = std::get_if<CardChangedEvent>(&event.data);
+    if (!changed || changed->zone != CardZone::Draw) continue;
+    const auto it = zones.find(changed->card.id);
+    if (it != zones.end() && it->second.first == changed->player) changed->zone = it->second.second;
+  }
+  PrivateCardChangeEvent summary;
+  std::unordered_multimap<CardInstanceId, DeckEntry> hidden;
   pending_.erase(std::remove_if(pending_.begin(), pending_.end(), [&](const auto& event) {
-    const auto* changed = std::get_if<CardChangedEvent>(&event);
+    const auto* changed = std::get_if<CardChangedEvent>(&event.data);
     if (!changed) return false;
-    const auto it = visible.find(changed->card.id);
-    return it == visible.end() || it->second != changed->player;
+    const auto it = zones.find(changed->card.id);
+    if (it == zones.end() || it->second.first != changed->player) return true;
+    if (it->second.second != CardZone::Draw) return false;
+    if (event.reportHiddenCardChange) {
+      const DeckEntry result{changed->card.definition, changed->card.upgraded};
+      hidden.emplace(changed->card.id, result);
+      summary.outcomes.push_back({changed->player, changed->kind, result});
+    }
+    return true;
   }), pending_.end());
+  if (summary.outcomes.empty()) return;
+
+  // A same-frame move/draw of an opted-in instance must not put its hidden
+  // face and ID back on the public stream. Unrelated moves/draws are unchanged.
+  const auto hiddenFace = [&](const CardView& card) {
+    const auto [begin, end] = hidden.equal_range(card.id);
+    return std::any_of(begin, end, [&](const auto& entry) {
+      return entry.second.definition == card.definition && entry.second.upgraded == card.upgraded;
+    });
+  };
+  pending_.erase(std::remove_if(pending_.begin(), pending_.end(), [&](const auto& event) {
+    if (const auto* moved = std::get_if<CardMovedEvent>(&event.data))
+      return hiddenFace(moved->card);
+    if (const auto* drawn = std::get_if<CardDrawnEvent>(&event.data))
+      return hiddenFace(drawn->card);
+    return false;
+  }), pending_.end());
+  const auto key = [](const auto& change) {
+    return std::tie(change.player, change.kind, change.result.definition, change.result.upgraded);
+  };
+  std::sort(summary.outcomes.begin(), summary.outcomes.end(), [&](const auto& lhs, const auto& rhs) {
+    return key(lhs) < key(rhs);
+  });
+  Record(std::move(summary));
 }
 
 /***************************************************************************
@@ -168,8 +220,8 @@ std::vector<BattleEvent> BattleEventDispatcher::BuildBatch(BattleViewStamp stamp
   std::vector<BattleEvent> batch;
   batch.reserve(pending_.size());
   auto sequence = last_published_;
-  for (const auto& data : pending_) {
-    batch.push_back({stamp.battle, stamp.version, ++sequence, data});
+  for (const auto& event : pending_) {
+    batch.push_back({stamp.battle, stamp.version, ++sequence, event.data});
   }
   return batch;
 }

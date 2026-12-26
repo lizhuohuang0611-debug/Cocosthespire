@@ -178,7 +178,7 @@ constexpr StatusText kStatuses[] = {
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Mirror)}, "分担伤害", "分担剑士实际失血的25%，向下取整、无视自身格挡，最多分担当时生命。", false},
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Pendulum)}, "钟摆", "从第二轮起按固定循环改变玩家的基础能量。", false},
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Shatter)}, "洗牌映射", "玩家实际洗牌时触发映射，并给骑士带来力量和破碎。", false},
-    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Infection)}, "传染源", "正常补牌后给手牌施加感染；医生死亡后不再主动感染。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Infection)}, "传染源", "正常补牌后给手牌施加感染。打出感染牌时每层受到1点可格挡的非攻击伤害，原相邻手牌各加1层。医生死亡后不再主动感染。", false},
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Enrage)}, "断角反应", "第一次降至半血或以下且仍存活时变为连续挥斧，此后每次挥斧再获得1力量。", false},
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Pride)}, "自负", "自身回合开始结算伤害后若满血，增加永久力量。", false},
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Escort)}, "仪仗护卫", "护卫的招式可保护金冠使者。", false},

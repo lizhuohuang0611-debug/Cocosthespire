@@ -24,6 +24,11 @@ struct BattleState;
  ***************************************************************************/
 enum class StatusResult { Changed, Skipped, Fault };
 
+struct AttackAid {
+  PlayerId player;
+  std::int32_t prevented = 0, bonus = 0;
+};
+
 /***************************************************************************
   类型名称：StatusSystem
   功    能：统一管理单个实体上的状态记录。
@@ -116,6 +121,13 @@ class StatusSystem {
   static std::optional<std::int32_t> AttackAmount(
       const BattleState& state, EntityId actor, EntityId target,
       std::int32_t base, int focus_multiplier = 1);
+
+  // The other seat's marginal contribution to an attack, before Block.
+  // Enemy -> ally: first active Weak layer and negative Strength together.
+  // Ally -> enemy: positive Strength. Returns nullopt if there is no delta.
+  static std::optional<AttackAid> TeammateAttackAid(
+      const BattleState& state, EntityId actor, EntityId target,
+      std::int32_t base, int focus_multiplier);
 };
 
 }  // namespace cts::battle

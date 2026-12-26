@@ -80,7 +80,7 @@ namespace cts::battle
         std::optional<DamageReadResult> lastDamage;
 
   // 本实体的状态记录；由 StatusSystem 统一维护。
-  std::vector<StatusEffect> statuses;
+  StatusEffects statuses;
   // 本次出牌上下文；追加字段保持现有聚合初始化兼容。
   std::optional<std::size_t> resolvingHandIndex;
   std::optional<CardSelectionRecord> lastSelection;

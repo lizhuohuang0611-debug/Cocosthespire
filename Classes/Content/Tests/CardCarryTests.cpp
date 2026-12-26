@@ -140,13 +140,18 @@ void CheckCarry(bool up, bool roninLast) {
   Check(run.Resources().Players()[0].maxHp == maxHp && run.Resources().Players()[1].maxHp == 75 &&
         run.Resources().Players()[0].deck.size() == 17 && run.Snapshot().players[0].combatant.maxHp == 80,
         "狂宴次数、选牌后上限、席位或终局快照错误");
-  const auto data = EncodeAdventure(run.Checkpoint().value());
-  const auto version = data.size() - 6 * sizeof(std::uint32_t) - 2;  // 版本及两席的能量、抽牌。
-  const auto legacy = DecodeAdventure(data.substr(0, version));
-  auto unknown = data;
+  auto checkpoint = run.Checkpoint().value();
+  const auto data = EncodeAdventure(checkpoint);
+  // 从没有统计扩展的同一检查点构造旧档，不能用新档尾端推算旧扩展的位置。
+  checkpoint.statistics.reset();
+  const auto beforeStatistics = EncodeAdventure(checkpoint);
+  const auto version = beforeStatistics.size() - 6 * sizeof(std::uint32_t) - 2;
+  const auto legacy = DecodeAdventure(beforeStatistics.substr(0, version));
+  auto unknown = beforeStatistics;
   unknown[version] = 2;
-  Check(legacy && !legacy->resources.Assets(ronin)->nextBattleEnergy &&
+  Check(legacy && !legacy->statistics && !legacy->resources.Assets(ronin)->nextBattleEnergy &&
         !legacy->resources.Assets(ronin)->nextBattleDraw && !DecodeAdventure(unknown) &&
+        !DecodeAdventure(beforeStatistics.substr(0, beforeStatistics.size() - 1)) &&
         !DecodeAdventure(data.substr(0, data.size() - 1)), "旧档默认值错误或接受了损坏的扩展");
   AdventureRun loaded(DecodeAdventure(data).value());
   Check(loaded.Enter(1).has_value(), "读档后无法推进");

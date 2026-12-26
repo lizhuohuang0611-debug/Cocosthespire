@@ -32,7 +32,8 @@ namespace cts::battle
    ***************************************************************************/
   EffectResolution EffectResolver::Resolve(
       const std::vector<EffectSpec> &effects, EntityId actor,
-      const std::vector<EntityId> &command_targets, bool card_modifier, bool card_attack)
+      const std::vector<EntityId> &command_targets, bool card_modifier, bool card_attack,
+      std::optional<EntityId> actor_status_source)
   {
     std::vector<std::unique_ptr<GameAction>> actions;
     for (const auto &effect : effects)
@@ -124,8 +125,10 @@ namespace cts::battle
       } else if (primitive->targets != TargetBinding::Actor) {
         return ActionFault{ActionFaultCode::InvalidEffect};
       }
+      const auto source = primitive->targets == TargetBinding::Actor
+          ? actor_status_source.value_or(actor) : actor;
       actions.push_back(std::make_unique<ApplyStatusAction>(
-          actor, target, status->status, status->stacks));
+          source, target, status->status, status->stacks));
     }
       else if (const auto* energy = std::get_if<GainEnergySpec>(&primitive->effect)) {
         if (primitive->targets != TargetBinding::Actor || energy->amount < 0) {

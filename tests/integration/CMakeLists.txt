@@ -62,6 +62,7 @@ set_tests_properties(cts_online_lobby_tests PROPERTIES TIMEOUT 60)
 if(CTS_BUILD_GAME AND WIN32 AND MSVC)
     add_executable(cts_solo_room_save_tests
         SoloRoomSaveTests.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/RunHistory.cpp
         ${CMAKE_SOURCE_DIR}/Classes/Common/AdventureSave.cpp
         ${CMAKE_SOURCE_DIR}/Classes/Common/BattleFacadeAdapter.cpp
         ${CMAKE_SOURCE_DIR}/Classes/Common/GameSession.cpp

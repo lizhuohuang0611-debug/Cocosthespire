@@ -140,7 +140,7 @@ const std::vector<MonsterInfo>& Monsters() {
           {3, "行刑", {Strike(18)}}, {4, "磨斧", {Guard(10), Strength(3)}}}, {{1, 2, 3, 4}}},
 
       // E04～E06。感染不是中毒，医生和试药鼠均不施加毒层。
-      {221, "钟楼守卫", 147, {0, 1}, Ability::Pendulum, {
+      {221, "钟楼守卫", 147, {}, Ability::Pendulum, {
           {1, "敲钟", {Strike(20), Apply(kWeakStatus, 2)}},
           {2, "短鸣", {Strike(12), Guard(10), Strength(2)}},
           {3, "长鸣", {Strike(5), Strike(5), Strike(5), Strength(2)}}}, {{1, 2, 2, 3}}},

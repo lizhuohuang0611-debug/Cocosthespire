@@ -109,6 +109,11 @@ StepResult Revive(BattleState& state, EnemyState& enemy) {
     if (linked && type == kStrengthStatus) continue;
     if (StatusSystem::Remove(state, enemy.entity, type, std::nullopt) != StatusResult::Changed) return Fault();
   }
+  // Opposing sources can leave Strength provenance with no visible net stacks.
+  if ((!linked && StatusSystem::Remove(state, enemy.entity, kStrengthStatus, std::nullopt) == StatusResult::Fault) ||
+      StatusSystem::Remove(state, enemy.entity, kTemporaryStrengthStatus, std::nullopt) == StatusResult::Fault) {
+    return Fault();
+  }
   return StepCompleted{};
 }
 

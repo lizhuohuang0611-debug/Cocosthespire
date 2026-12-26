@@ -19,7 +19,7 @@
 namespace cts::protocol
 {
 
-inline constexpr std::uint16_t kProtocolVersion = 20;  // 联机先古与牌组目标由房主按席同步。
+inline constexpr std::uint16_t kProtocolVersion = 24;  // 房主同步有界战斗复盘。
 inline constexpr std::size_t kFrameHeaderBytes = 12;
 
 enum class MessageType : std::uint16_t

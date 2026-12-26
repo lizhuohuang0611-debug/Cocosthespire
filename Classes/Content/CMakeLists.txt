@@ -1,4 +1,5 @@
 add_library(cts_content STATIC
+    RunStatistics.cpp
     CardCatalog.h CardCatalog.cpp CardRewards.h CardRewards.cpp
     CardDescriptions.h CardDescriptions.cpp
     Maps/StageMap.h Maps/StageMap.cpp Maps/Encounters.h Maps/Encounters.cpp
@@ -83,6 +84,8 @@ if(BUILD_TESTING)
         cts_content_test(cts_enemy_gold_tests EnemyGoldTests.cpp)
         cts_content_test(cts_adventure_content_tests AdventureContentTests.cpp)
         cts_content_test(cts_adventure_save_tests AdventureSaveTests.cpp)
+        cts_content_test(cts_run_statistics_tests RunStatisticsTests.cpp)
+        cts_content_test(cts_run_statistics_codec_tests RunStatisticsCodecTests.cpp)
         cts_content_test(cts_potion_battle_tests PotionBattleTests.cpp)
         cts_content_test(cts_missing_colorless_tests MissingColorlessTests.cpp)
         target_link_libraries(cts_missing_colorless_tests PRIVATE cts_network)
