@@ -1,5 +1,7 @@
 #include "Common/GameSession.h"
 
+#include "Common/RunHistory.h"
+
 #include <algorithm>
 #include <exception>
 #include <set>
@@ -648,8 +650,23 @@ bool GameSession::FinishBattle()
         ClearRoomEntry();
         event_victory_unsaved_ = true;
     }
+    if (settlement->outcome == battle::BattleOutcome::Defeat || run_->Won())
+        ArchiveTerminalStatistics();
     RefreshCaches();
     return true;
+}
+
+void GameSession::ArchiveTerminalStatistics() const noexcept
+{
+    if (!run_ || IsTutorial()) return;
+    try
+    {
+        (void)ArchiveTerminalRun(run_->Statistics());
+    }
+    catch (const std::exception&)
+    {
+        // History is supplementary; never undo the true terminal settlement.
+    }
 }
 
 std::optional<std::size_t> GameSession::PendingCardRewardGroup() const
@@ -943,6 +960,8 @@ bool GameSession::SettleEvent()
     {
         return false;
     }
+    if (const auto* event = current_event(); event && event->phase == cts::content::EventPhase::Defeat)
+        ArchiveTerminalStatistics();
     RefreshCaches();
     return true;
 }
@@ -985,6 +1004,8 @@ bool GameSession::SettleEventWithTargets(const cts::content::EventTargets& targe
     {
         return false;
     }
+    if (const auto* event = current_event(); event && event->phase == cts::content::EventPhase::Defeat)
+        ArchiveTerminalStatistics();
     RefreshCaches();
     return true;
 }

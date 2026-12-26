@@ -130,6 +130,11 @@ void RunFixture(const fs::path& directory)
     const auto recap = session.run()->Statistics();
     Check(recap.outcome == BattleOutcome::Defeat && recap.fights.size() == 2 &&
           recap.fights[1].replayAttempt, "no stable replay reference on genuine run defeat");
+    const auto archivedBeforeAnyScene = LoadRunHistory();
+    Check(archivedBeforeAnyScene.size() == 1 && archivedBeforeAnyScene[0].id == recap.id &&
+          archivedBeforeAnyScene[0].outcome == BattleOutcome::Defeat &&
+          archivedBeforeAnyScene[0].fights.at(1).replayAttempt == recap.fights[1].replayAttempt,
+          "GameSession did not archive its genuine defeat without a result scene");
     auto statsOnly = recap;
     for (auto& fight : statsOnly.fights) fight.replayAttempt = 0;
     Check(StoreRunHistory(statsOnly) && StoreRunHistory(recap),

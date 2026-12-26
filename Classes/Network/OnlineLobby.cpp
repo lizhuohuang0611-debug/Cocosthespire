@@ -243,7 +243,7 @@ bool OnlineLobby::StartAdventureHost(const std::string& roomName, const std::str
         return false;
     }
     runSeed_ = seed;
-    nextBattleId_ = 1;
+    lastSettledHostBattle_.reset();
     hostRun_.reset();
     hostAdventure_.reset();
     flow_.reset();
@@ -415,6 +415,7 @@ void OnlineLobby::ProcessHostAdventure()
         routeDrawPending_ = false;
     }
     StartPendingHostBattle();
+    TrySettleHostBattle();
     RefreshHostBattleStatistics();
     if ((joinedChanged && joined) || !hasBroadcastRevision_ ||
         CurrentAdventureRevision() != lastBroadcastRevision_)
@@ -796,10 +797,36 @@ void OnlineLobby::BroadcastHostAdventureState()
         return;
     }
     const OnlineAdventureView view = setupPhase_ ? BuildSetupView() : flow_->View();
-    const std::vector<std::uint8_t> payload = EncodeOnlineAdventureView(view);
-    host_->SendAdventureState(view.revision, payload);
-    lastBroadcastRevision_ = view.revision;
-    hasBroadcastRevision_ = true;
+    hasBroadcastRevision_ = !host_->GuestJoined() ||
+        host_->SendAdventureState(view.revision, EncodeOnlineAdventureView(view));
+    if (hasBroadcastRevision_)
+    {
+        lastBroadcastRevision_ = view.revision;
+    }
+    // The final battle frame and room update were already sent by HostSession.
+    // Archive the same stable projection, before encoding strips local replay keys.
+    PublishTerminalHistory(view);
+}
+
+void OnlineLobby::PublishTerminalHistory(const OnlineAdventureView& view)
+{
+    if (!terminalHistorySink_ || !view.statistics || view.statistics->id.empty() ||
+        view.statistics->active)
+    {
+        return;
+    }
+    using cts::battle::BattleOutcome;
+    const bool won = view.phase == OnlineAdventurePhase::Finished && view.won && !view.defeated &&
+                     view.statistics->outcome == BattleOutcome::Victory;
+    const bool defeated = view.phase == OnlineAdventurePhase::Defeat && view.defeated && !view.won &&
+                          view.statistics->outcome == BattleOutcome::Defeat;
+    // Mark before calling out so a repeat poll/reconnect cannot publish this run twice.
+    if ((won || defeated) && publishedTerminalRuns_.insert(view.statistics->id).second)
+    {
+        const auto sink = terminalHistorySink_;
+        const auto statistics = *view.statistics;
+        sink(statistics);
+    }
 }
 
 void OnlineLobby::StopHost()
@@ -839,7 +866,7 @@ void OnlineLobby::StopHost()
     hasBroadcastRevision_ = false;
     pendingGuestActions_.clear();
     runSeed_ = 0;
-    nextBattleId_ = 1;
+    lastSettledHostBattle_.reset();
     hostName_.clear();
     hostRoomName_.clear();
     hostRoomId_ = 0;
@@ -1008,22 +1035,69 @@ bool OnlineLobby::SubmitAdventureAction(OnlineAdventureAction action)
     return false;
 }
 
-bool OnlineLobby::FinishAdventureBattle()
+bool OnlineLobby::TrySettleHostBattle()
 {
-    if (!host_ || !hostAdventure_ || !flow_ || !adventureStarted_)
+    if (!host_ || !hostAdventure_ || !hostClient_ || !hostRun_ || !flow_ ||
+        flow_->Phase() != OnlineAdventurePhase::Battle || host_->BattleRunning() ||
+        host_->PendingRestoredBattle() || host_->CurrentRoom().phase != protocol::RoomPhase::Lobby)
     {
-        lastError_ = "尚未在联机冒险中";
         return false;
     }
-    const std::optional<cts::content::BattleSettlement> settlement = hostAdventure_->Finish();
-    if (!flow_->OnBattleFinished(settlement))
+    // Only a normal terminal dispatch leaves the current network setup in the
+    // lobby. Stops clear it; a reconnect may have installed a newer battle ID.
+    const auto& setup = host_->CurrentSetup();
+    const auto& started = hostRun_->StartedSetup();
+    if (!setup || !started || setup->battle != ToProtocol(started->battle) ||
+        setup->battle == lastSettledHostBattle_)
+    {
+        return false;
+    }
+    const auto published = hostClient_->latestSnapshot();
+    if (!published || published->stamp.battle != started->battle || !published->outcome)
+    {
+        return false;
+    }
+    // The display cache can still contain a superseded frame. Require a genuine
+    // outcome at the same authoritative version before committing the run.
+    using cts::battle::BattleOutcome;
+    using cts::battle::BattlePhase;
+    const auto terminal = hostRun_->Snapshot();
+    if (terminal.stamp.battle != started->battle || terminal.stamp.version != published->stamp.version ||
+        terminal.outcome != published->outcome ||
+        !((terminal.outcome == BattleOutcome::Victory && terminal.phase == BattlePhase::Victory) ||
+          (terminal.outcome == BattleOutcome::Defeat && terminal.phase == BattlePhase::Defeat)))
+    {
+        return false;
+    }
+    if (!flow_->OnBattleFinished(hostAdventure_->Finish()))
     {
         lastError_ = "战斗结算失败";
         return false;
     }
-    BroadcastHostAdventureState();
-    ProcessHostAdventure();
+    lastSettledHostBattle_ = setup->battle;
     lastError_.clear();
+    return true;
+}
+
+bool OnlineLobby::FinishAdventureBattle()
+{
+    if (!host_ || !flow_ || !adventureStarted_)
+    {
+        lastError_ = "尚未在联机冒险中";
+        return false;
+    }
+    if (const auto& setup = host_->CurrentSetup(); setup && setup->battle == lastSettledHostBattle_)
+    {
+        lastError_.clear();
+        return true;
+    }
+    if (!TrySettleHostBattle())
+    {
+        lastError_ = "战斗结算失败";
+        return false;
+    }
+    RefreshHostBattleStatistics();
+    BroadcastHostAdventureState();
     return true;
 }
 
@@ -1154,17 +1228,6 @@ void OnlineLobby::PollGuest()
         guestJoinedSeen_ = true;
         joinedNow = true;
     }
-    std::uint64_t revision = 0;
-    std::vector<std::uint8_t> payload;
-    while (session->TakeAdventureState(revision, payload))
-    {
-        OnlineAdventureView decoded;
-        if (DecodeOnlineAdventureView(payload, decoded))
-        {
-            guestView_ = std::move(decoded);
-            guestViewValid_ = true;
-        }
-    }
     if (!session->JoinAccepted())
     {
         const protocol::JoinRejectReason reason = session->JoinReason();
@@ -1178,14 +1241,26 @@ void OnlineLobby::PollGuest()
             return;
         }
     }
+    bool receivedView = false;
+    std::uint64_t revision = 0;
+    std::vector<std::uint8_t> payload;
+    while (session->JoinAccepted() && session->TakeAdventureState(revision, payload))
+    {
+        OnlineAdventureView decoded;
+        if (DecodeOnlineAdventureView(payload, decoded) && decoded.revision == revision)
+        {
+            guestView_ = std::move(decoded);
+            guestViewValid_ = true;
+            receivedView = true;
+        }
+    }
     if (guestJoinedSeen_ && !session->Connected())
     {
         guestDisconnected_ = true;
         guestReadyOnJoin_ = false;
         lastError_ = "与房主的连接已断开";
-        return;
     }
-    if (session->JoinAccepted())
+    else if (session->JoinAccepted())
     {
         guestDisconnected_ = false;
         lastError_.clear();
@@ -1194,6 +1269,12 @@ void OnlineLobby::PollGuest()
             guestReadyOnJoin_ = false;
             guest_->SendReady(true);
         }
+    }
+    // The settled view is sufficient, including after reconnect when there is
+    // no battle snapshot to inspect. A battle frame alone never archives a run.
+    if (receivedView)
+    {
+        PublishTerminalHistory(guestView_);
     }
 }
 
@@ -1412,6 +1493,11 @@ bool OnlineLobby::ReconnectGuest()
     guest_ = std::move(client);
     lastError_.clear();
     return true;
+}
+
+void OnlineLobby::SetTerminalHistorySink(std::function<void(const cts::content::RunStatistics&)> sink)
+{
+    terminalHistorySink_ = std::move(sink);
 }
 
 void OnlineLobby::Poll()

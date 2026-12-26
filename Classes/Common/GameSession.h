@@ -253,6 +253,7 @@ private:
     explicit GameSession(bool tutorial = false) : tutorial_(tutorial) {}
     bool BeginBattleWithSeed(std::uint64_t battle_seed);
     void RefreshCaches();
+    void ArchiveTerminalStatistics() const noexcept;
     bool CanSaveCompletedRoom() const;
     bool WriteLiveCheckpoint(const std::string& path, bool resume_room) const;
     bool SaveSnapshot(const std::string& path,

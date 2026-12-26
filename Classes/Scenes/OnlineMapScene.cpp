@@ -14,7 +14,6 @@
 #include "Common/GameTypes.h"
 #include "Common/OnlineGame.h"
 #include "Common/RelicInfo.h"
-#include "Common/RunHistory.h"
 #include "Common/SceneRouter.h"
 #include "Content/CardCatalog.h"
 #include "Content/Characters.h"
@@ -253,11 +252,6 @@ private:
         const bool host = lobby.Hosting();
         const cts::network::OnlineAdventureView view = lobby.AdventureView();
         const bool settledRecap = HasSettledRecap(view);
-        if (settledRecap && !recapHistoryAttempted_)
-        {
-            recapHistoryAttempted_ = true;
-            if (!view.statistics->assisted) (void)StoreRunHistory(*view.statistics);
-        }
         const bool wantDisconnected = !host && lobby.GuestAdventureStarted() &&
             (lobby.GuestDisconnected() || !lobby.GuestConnected());
         if (wantDisconnected)
@@ -2890,7 +2884,6 @@ private:
     Node* content_ = nullptr;
     RunRecap* recap_ = nullptr;
     bool recapAutoShown_ = false;
-    bool recapHistoryAttempted_ = false;
     Node* activeReceipt_ = nullptr;
     std::optional<PendingCardAction> pendingCard_;
     std::optional<PendingSetupAction> pendingSetup_;

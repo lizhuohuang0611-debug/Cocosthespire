@@ -907,7 +907,7 @@ void CheckOnlineReplayDisplay(bool upgraded) {
 bool DriveBattle(network::OnlineLobby& host, network::OnlineLobby& guest,
                  cocosthespire::IBattleFacade& host_facade,
                  cocosthespire::IBattleFacade& guest_facade,
-                 bool pass_only = false) {
+                 bool pass_only = false, bool poll_host_adventure = true) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(pass_only ? 10 : 90);
   auto act = [pass_only](cocosthespire::IBattleFacade& facade) {
     auto& state = facade.GetState();
@@ -946,7 +946,8 @@ bool DriveBattle(network::OnlineLobby& host, network::OnlineLobby& guest,
     return facade.EndTurn().ok();
   };
   while (std::chrono::steady_clock::now() < deadline) {
-    host.Poll();
+    if (poll_host_adventure) host.Poll();
+    else host.HostClient()->Poll();
     guest.Poll();
     host_facade.Poll();
     guest_facade.Poll();
@@ -1143,11 +1144,6 @@ void CheckOnlinePlayableBattleLoop() {
   Require(snapshot && snapshot->outcome.has_value(), "Battle outcome missing");
   Require(*snapshot->outcome == cts::battle::BattleOutcome::Victory,
           "Automated starter battle was not won");
-  Require(host.FinishAdventureBattle(), "Finish adventure battle failed");
-  Pump(host, guest, [&] {
-    return host.AdventureView().revision > guest.AdventureView().revision ||
-           host.AdventureView().phase != network::OnlineAdventurePhase::Battle;
-  });
   Pump(host, guest, [&] {
     return host.AdventureView().phase != network::OnlineAdventurePhase::Battle &&
            guest.AdventureView().phase == host.AdventureView().phase &&
@@ -1318,8 +1314,19 @@ void CheckOnlineDefeatStatistics() {
   const OnlineReplayDirectory directory;
   OnlineReplayTrace trace;
   unsigned factories = 0;
+  std::vector<cts::content::RunStatistics> host_history, guest_history;
   network::OnlineLobby host;
   network::OnlineLobby guest;
+  host.SetTerminalHistorySink([&](const auto& stats) {
+    Require(host.AdventureView().phase == network::OnlineAdventurePhase::Defeat,
+            "Host sink ran before the settled phase was visible");
+    host_history.push_back(stats);
+  });
+  guest.SetTerminalHistorySink([&](const auto& stats) {
+    Require(guest.AdventureView().phase == network::OnlineAdventurePhase::Defeat,
+            "Guest sink ran before accepting the terminal view");
+    guest_history.push_back(stats);
+  });
   host.SetReplayRecorderFactory([&] {
     ++factories;
     return std::make_unique<OnlineReplaySpy>(trace, directory.path);
@@ -1331,8 +1338,9 @@ void CheckOnlineDefeatStatistics() {
           "Host setup did not install the recorder for the TCP battle");
   guest.LeaveGuest();
   Pump(host, guest, [&] { return !host.Host()->GuestJoined() && host.Host()->PendingRestoredBattle(); });
-  Require(trace.aborts == 1 && trace.completes == 0 && host.HostRun()->Statistics().fights.empty(),
-          "Disconnect did not invalidate the old attempt");
+  Require(trace.aborts == 1 && trace.completes == 0 && host.HostRun()->Statistics().fights.empty() &&
+              !host.FinishAdventureBattle() && host_history.empty() && guest_history.empty(),
+          "Disconnect did not invalidate the old attempt, or it archived a withdrawal");
   Require(guest.JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()),
           "Could not reconnect to the same TCP room");
   Pump(host, guest, [&] { return guest.GuestJoined() && host.Host()->GuestJoined(); });
@@ -1352,15 +1360,31 @@ void CheckOnlineDefeatStatistics() {
   Pump(host, guest, [&] {
     return guest.GuestClient()->latestSnapshot()->stamp.version > guest_snapshot.stamp.version;
   });
+  auto inconsistent = host.AdventureView();
+  inconsistent.phase = network::OnlineAdventurePhase::Defeat;
+  inconsistent.defeated = true;
+  Require(host.Host()->SendAdventureState(inconsistent.revision, network::EncodeOnlineAdventureView(inconsistent)),
+          "Could not send the uncommitted terminal-phase fixture");
+  Pump(host, guest, [&] { return guest.AdventureView().phase == inconsistent.phase; });
+  Require(guest_history.empty(), "A terminal phase without settled statistics must not be archived");
+  // Restore the live view before driving the real defeat.
+  const auto live = host.AdventureView();
+  Require(host.Host()->SendAdventureState(live.revision, network::EncodeOnlineAdventureView(live)),
+          "Could not resend the live view");
+  Pump(host, guest, [&] { return guest.AdventureView().phase == live.phase; });
+
   cocosthespire::BattleFacadeAdapter host_facade(
       std::make_unique<cocosthespire::OnlineBattleView>(*host.HostClient()), PlayerId{1});
   cocosthespire::BattleFacadeAdapter guest_facade(
       std::make_unique<cocosthespire::OnlineBattleView>(*guest.GuestClient()), PlayerId{2});
-  Require(DriveBattle(host, guest, host_facade, guest_facade, true),
+  Require(DriveBattle(host, guest, host_facade, guest_facade, true, false),
           "Passing both turns in the seeded TCP battle must reach defeat");
   const auto final_frame = host.HostClient()->latestSnapshot().value();
-  Require(final_frame.outcome == BattleOutcome::Defeat && host.FinishAdventureBattle(),
-          "TCP defeat did not settle on the host");
+  Require(final_frame.outcome == BattleOutcome::Defeat &&
+              guest.GuestClient()->latestSnapshot()->outcome == BattleOutcome::Defeat &&
+              guest.AdventureView().phase == network::OnlineAdventurePhase::Battle &&
+              host_history.empty() && guest_history.empty() && trace.completes == 0,
+          "The battle frame must arrive before the adventure result and never archive by itself");
   Pump(host, guest, [&] {
     const auto remote = guest.AdventureView();
     return remote.phase == network::OnlineAdventurePhase::Defeat &&
@@ -1369,12 +1393,21 @@ void CheckOnlineDefeatStatistics() {
   const auto terminal = host.AdventureView();
   const auto remote = guest.AdventureView();
   RequireSharedStatistics(terminal, remote);
-  Require(trace.valid && trace.hostSeen && trace.guestSeen && trace.completes == 1 && trace.aborts == 1 &&
-              !host.FinishAdventureBattle() && terminal.statistics->fights.size() == 1 &&
-              remote.statistics->fights.size() == 1 && trace.attempt != 0 &&
-              terminal.statistics->fights[0].replayAttempt == trace.attempt &&
+  Require(host_history.size() == 1 && guest_history.size() == 1 &&
+              host_history[0].id == guest_history[0].id && host_history[0].seed == 0 &&
+              host_history[0].fights.at(0).id == final_frame.stamp.battle &&
+              host_history[0].fights.at(0).replayAttempt == trace.attempt &&
+              guest_history[0].fights.at(0).replayAttempt == 0 &&
+              cts::content::EncodeRunStatistics(host_history[0], cts::content::RunStatisticsEncoding::OnlineProjection) ==
+                  cts::content::EncodeRunStatistics(guest_history[0], cts::content::RunStatisticsEncoding::OnlineProjection),
+          "The TCP sinks must receive the same stable run, with the replay key only on the host");
+  Require(host.FinishAdventureBattle() && host.FinishAdventureBattle() &&
+              host.AdventureView().revision == terminal.revision && host_history.size() == 1 &&
+              trace.valid && trace.hostSeen && trace.guestSeen && trace.completes == 1 && trace.aborts == 1 &&
+              terminal.statistics->fights.size() == 1 && remote.statistics->fights.size() == 1 &&
+              trace.attempt != 0 && terminal.statistics->fights[0].replayAttempt == trace.attempt &&
               remote.statistics->fights[0].replayAttempt == 0,
-          "Only the host may index the complete TCP recording; both seats must have been observed");
+          "Compatibility calls must acknowledge the result without recording again");
   cts::records::FlushReplayWrites();
   const auto replay = cts::records::LoadReplay(directory.path, terminal.statistics->id,
                                               final_frame.stamp.battle, trace.attempt);
@@ -1418,7 +1451,61 @@ void CheckOnlineDefeatStatistics() {
                 terminal.statistics->seats[i].totals.taken == contribution.taken,
             "Terminal recap is missing a defeated seat's actual HP loss or down");
   }
+  // A fresh connection has no prior battle snapshot yet must get the settled
+  // view. The original lobby already delivered this run, even if it rejoins.
+  guest.LeaveGuest();
+  Pump(host, guest, [&] { return !host.Host()->GuestJoined(); });
+  Require(guest.JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()),
+          "Could not rejoin after the defeat");
+  Pump(host, guest, [&] { return guest.GuestJoined() && guest.GuestAdventureStarted(); });
+  Require(!guest.GuestClient()->latestSnapshot() && guest.AdventureView().phase == remote.phase &&
+              host_history.size() == 1 && guest_history.size() == 1 && trace.completes == 1,
+          "Rejoining must replay the terminal view without re-archiving it or requiring a battle frame");
+
+  guest.LeaveGuest();
+  Pump(host, guest, [&] { return !host.Host()->GuestJoined(); });
+  network::OnlineLobby late_guest;
+  unsigned late_history = 0;
+  late_guest.SetTerminalHistorySink([&](const auto& stats) {
+    Require(stats.id == terminal.statistics->id && stats.fights.at(0).replayAttempt == 0,
+            "The first receipt after a fresh connection must use the guest projection");
+    ++late_history;
+  });
+  Require(late_guest.JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()),
+          "Could not connect a fresh client to the settled room");
+  Pump(host, late_guest, [&] { return late_guest.GuestAdventureStarted(); });
+  Require(!late_guest.GuestClient()->latestSnapshot() && late_history == 1,
+          "A settled terminal view with no battle frame must still reach a new guest's sink");
   std::cout << "[PASS] OnlineLobby: settled defeat with both recap seats over TCP\n";
+}
+
+void CheckStoppedAdventureDoesNotSettle() {
+  network::OnlineLobby host;
+  network::OnlineLobby guest;
+  unsigned published = 0;
+  host.SetTerminalHistorySink([&](const auto&) { ++published; });
+  guest.SetTerminalHistorySink([&](const auto&) { ++published; });
+  StartOnlineAdventure(host, guest, 20261220);
+  EnterFirstOnlineBattle(host, guest);
+  protocol::BattleUpdate stopped;
+  stopped.stopped = protocol::BattleStopReason::InternalFault;
+  host.Host()->InjectLocalUpdate(stopped);
+  Pump(host, guest, [&] { return !guest.GuestClient()->ActiveBattle(); });
+
+  // A stopped match cannot be revived by a delayed terminal-looking frame.
+  protocol::BattleUpdate late;
+  late.frame.emplace();
+  late.frame->snapshot = network::ToProtocol(host.HostRun()->Snapshot());
+  late.frame->snapshot.phase = protocol::BattlePhase::Defeat;
+  late.frame->snapshot.outcome = protocol::BattleOutcome::Defeat;
+  host.Host()->InjectLocalUpdate(late);
+  host.Poll();
+  guest.Poll();
+  const auto view = host.AdventureView();
+  Require(view.phase == network::OnlineAdventurePhase::Battle && view.statistics &&
+              view.statistics->fights.empty() && !view.statistics->outcome &&
+              !host.FinishAdventureBattle() && published == 0,
+          "Technical stop or stale terminal-looking frame incorrectly settled an adventure");
 }
 
 namespace battle = cts::battle;
@@ -3073,6 +3160,11 @@ int main() {
   try { CheckOnlineDefeatStatistics(); }
   catch (const std::exception& e) {
     std::cerr << "[FAIL] OnlineLobby terminal statistics: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckStoppedAdventureDoesNotSettle(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineLobby technical stop: " << e.what() << '\n';
     ok = false;
   }
   try { CheckOnlineGeneralBossTargets(); }

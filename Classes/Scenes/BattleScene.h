@@ -191,6 +191,7 @@ private:
     size_t pending_index_ = 0;
     bool resolving_ = false;
     bool battle_finished_ = false;
+    std::optional<bool> local_terminal_settled_;
     bool paused_ = false;
     bool leaving_boss_test_ = false;
     bool online_ = false;

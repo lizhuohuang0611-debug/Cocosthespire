@@ -11,7 +11,6 @@
 #include "Common/AdventureSave.h"
 #include "Common/GameSession.h"
 #include "Common/RelicInfo.h"
-#include "Common/RunHistory.h"
 #include "Common/SceneRouter.h"
 #include "Common/TutorialRunContext.h"
 #include "Common/TutorialScenario.h"
@@ -1564,7 +1563,6 @@ private:
                 auto statistics = run->Statistics();
                 if (statistics.outcome == battle::BattleOutcome::Defeat)
                 {
-                    if (!tutorial_ && !statistics.assisted) (void)StoreRunHistory(statistics);
                     // Keep the pre-event save and restore the existing recovery action after the recap.
                     CloseModal();
                     const auto recover = [this]() {
