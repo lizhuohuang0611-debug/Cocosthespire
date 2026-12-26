@@ -120,6 +120,8 @@ add_executable(CocosTheSpire WIN32
     Classes/UI/CardLibraryData.h
     Classes/UI/CardView.cpp
     Classes/UI/CardView.h
+    Classes/UI/CustomDeckBuilder.cpp
+    Classes/UI/CustomDeckBuilder.h
     Classes/UI/EnergyOrb.cpp
     Classes/UI/EnergyOrb.h
     Classes/UI/HandLayout.cpp

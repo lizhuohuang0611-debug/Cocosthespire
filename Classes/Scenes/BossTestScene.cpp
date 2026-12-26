@@ -8,6 +8,8 @@
 #include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 #include "Common/SceneRouter.h"
+#include "Content/CardCatalog.h"
+#include "UI/CustomDeckBuilder.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
 #include "ui/UIEditBox/UIEditBox.h"
@@ -45,9 +47,13 @@ public:
 
         AddLabel("构筑", 20, Vec2(245, 256), theme::kText);
         original_ = AddButton("原始构筑", Size(170, 44), Vec2(450, 256),
-            [this]() { config_.practice = false; Refresh(); });
+            [this]() { config_.practice = false; config_.custom = false; Refresh(); });
         practice_ = AddButton("练习构筑", Size(170, 44), Vec2(640, 256),
-            [this]() { config_.practice = true; Refresh(); });
+            [this]() { config_.practice = true; config_.custom = false; Refresh(); });
+        custom_ = AddButton("自定义构筑", Size(170, 44), Vec2(830, 256),
+            [this]() { SelectCustomBuild(); });
+        edit_deck_ = AddButton("编辑卡组", Size(170, 44), Vec2(1020, 256),
+            [this]() { EditCustomDeck(); });
         build_hint_ = AddLabel("", 15, Vec2(640, 215), theme::kTextDim);
 
         AddLabel("种子", 20, Vec2(245, 163), theme::kText);
@@ -197,6 +203,76 @@ private:
                      "最终巨龙有两条生命；击破第一条后，战斗仍会继续。", Size(250, 44), Vec2(640, 414));
     }
 
+    void SelectCustomBuild()
+    {
+        if (!config_.custom)
+        {
+            config_.custom = true;
+            config_.practice = false;
+            if (config_.custom_deck.empty())
+            {
+                if (const auto* hero = cts::content::FindCharacterInfo(config_.character))
+                {
+                    config_.custom_deck = cts::content::StarterDeck(hero->pool);
+                }
+            }
+        }
+        Refresh();
+    }
+
+    void EditCustomDeck()
+    {
+        if (!config_.custom)
+        {
+            config_.custom = true;
+            config_.practice = false;
+            if (config_.custom_deck.empty())
+            {
+                if (const auto* hero = cts::content::FindCharacterInfo(config_.character))
+                {
+                    config_.custom_deck = cts::content::StarterDeck(hero->pool);
+                }
+            }
+        }
+        Refresh();
+        OpenDeckBuilder();
+    }
+
+    void OpenDeckBuilder()
+    {
+        if (builder_ != nullptr)
+        {
+            return;
+        }
+        const auto* hero = cts::content::FindCharacterInfo(config_.character);
+        if (hero == nullptr)
+        {
+            return;
+        }
+        if (seed_ != nullptr)
+        {
+            seed_->setVisible(false);
+        }
+        builder_ = CreateCustomDeckBuilder(
+            config_.custom_deck, cts::content::StarterDeck(hero->pool), [this]() {
+                builder_ = nullptr;
+                if (seed_ != nullptr)
+                {
+                    seed_->setVisible(true);
+                }
+                Refresh();
+            });
+        if (builder_ != nullptr)
+        {
+            builder_->setLocalZOrder(6000);
+            addChild(builder_);
+        }
+        else if (seed_ != nullptr)
+        {
+            seed_->setVisible(true);
+        }
+    }
+
     void Refresh()
     {
         for (std::size_t page = 0; page < options_.size(); ++page)
@@ -217,9 +293,24 @@ private:
         {
             character_buttons_[i]->SetAccent(config_.character == heroes[i].id);
         }
-        original_->SetAccent(!config_.practice);
-        practice_->SetAccent(config_.practice);
-        if (!config_.practice)
+        original_->SetAccent(!config_.practice && !config_.custom);
+        practice_->SetAccent(config_.practice && !config_.custom);
+        custom_->SetAccent(config_.custom);
+        edit_deck_->SetAccent(config_.custom);
+        if (config_.custom)
+        {
+            if (config_.custom_deck.empty())
+            {
+                build_hint_->setString("自定义卡组为空，请点击「编辑卡组」加入卡牌。");
+            }
+            else
+            {
+                build_hint_->setString(
+                    "自定义卡组：" + std::to_string(config_.custom_deck.size()) + " 张（最多 " +
+                    std::to_string(kCustomDeckLimit) + " 张）；基础生命与起始遗物，不配发药水。");
+            }
+        }
+        else if (!config_.practice)
         {
             build_hint_->setString("正式初始牌组、生命与起始遗物；不配发药水。");
         }
@@ -234,6 +325,17 @@ private:
     void Start()
     {
         if (leaving_) return;
+        if (config_.custom && config_.custom_deck.empty())
+        {
+            Toast::Show(this, "自定义卡组不能为空，请点击「编辑卡组」加入卡牌");
+            return;
+        }
+        if (config_.custom &&
+            config_.custom_deck.size() > static_cast<std::size_t>(kCustomDeckLimit))
+        {
+            Toast::Show(this, "自定义卡组超过上限，请减少卡牌");
+            return;
+        }
         const std::string seed = seed_->getText();
         std::uint64_t value = 0;
         const auto end = seed.data() + seed.size();
@@ -257,6 +359,9 @@ private:
     std::array<FlatButton*, 3> character_buttons_{};
     FlatButton* original_ = nullptr;
     FlatButton* practice_ = nullptr;
+    FlatButton* custom_ = nullptr;
+    FlatButton* edit_deck_ = nullptr;
+    Node* builder_ = nullptr;
     ui::EditBox* seed_ = nullptr;
     Label* hint_ = nullptr;
     Label* build_hint_ = nullptr;
