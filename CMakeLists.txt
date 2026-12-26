@@ -104,6 +104,8 @@ add_executable(CocosTheSpire WIN32
     Classes/UI/HealthBar.h
     Classes/UI/RelicBar.cpp
     Classes/UI/RelicBar.h
+    Classes/UI/PotionBar.cpp
+    Classes/UI/PotionBar.h
     Classes/UI/IntentBadge.cpp
     Classes/UI/IntentBadge.h
     Classes/UI/StatusRow.cpp

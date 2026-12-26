@@ -9,9 +9,9 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
-constexpr float kBadgeWidth = 46.0f;
+constexpr float kBadgeWidth = 52.0f;
 constexpr float kBadgeHeight = 22.0f;
-constexpr float kBadgeGap = 50.0f;
+constexpr float kBadgeGap = 56.0f;
 
 Color3B ColorOf(StatusType type)
 {
@@ -123,10 +123,15 @@ void StatusRow::Rebuild()
         badge->setPosition(index * kBadgeGap, 0);
         const Color3B color = ColorOf(status.type);
         Rect rect(-kBadgeWidth * 0.5f, -kBadgeHeight * 0.5f, kBadgeWidth, kBadgeHeight);
-        theme::FillRoundRect(badge, rect, 7.0f, theme::ToColor4F(color, 0.9f));
+        theme::FillRoundRect(badge, Rect(rect.origin.x + 1.0f, rect.origin.y - 2.0f,
+                                        rect.size.width, rect.size.height), 7.0f,
+                             Color4F(0, 0, 0, 0.22f));
+        theme::FillRoundRect(badge, rect, 7.0f, theme::ToColor4F(color, 0.92f));
         theme::StrokeRoundRect(
             badge, rect, 7.0f,
             theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.3f)), 1.0f);
+        badge->drawSolidCircle(Vec2(-17.0f, 0.0f), 4.0f, 0, 12,
+                               theme::ToColor4F(Color3B(255, 255, 255), 0.24f));
         container_->addChild(badge);
 
         auto* label =

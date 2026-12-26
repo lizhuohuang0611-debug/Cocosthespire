@@ -17,6 +17,7 @@ namespace cocosthespire {
 
 class HandLayout;
 class FlatButton;
+class PotionBar;
 class RelicBar;
 
 class BattleScene : public cocos2d::Layer
@@ -86,6 +87,7 @@ private:
     cocos2d::Label* discard_label_ = nullptr;
     cocos2d::Label* turn_label_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
+    PotionBar* potion_bar_ = nullptr;
     RelicBar* relic_bar_ = nullptr;
     BattleLogView* log_view_ = nullptr;
     cocos2d::Node* pause_overlay_ = nullptr;

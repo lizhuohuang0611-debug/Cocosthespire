@@ -104,16 +104,24 @@ void HealthBar::Redraw()
     bar_->clear();
 
     const Rect outer(0, 0, width_, kBarHeight);
-    theme::FillRoundRect(bar_, outer, 6.0f, theme::ToColor4F(Color3B(28, 31, 42)));
-    theme::StrokeRoundRect(bar_, outer, 6.0f, theme::ToColor4F(Color3B(64, 70, 90)), 1.0f);
+    theme::FillRoundRect(bar_, outer, 6.0f, theme::ToColor4F(Color3B(22, 25, 35)));
+    theme::StrokeRoundRect(bar_, outer, 6.0f, theme::ToColor4F(theme::kOutline), 1.0f);
+    for (int i = 1; i < 4; ++i)
+    {
+        const float x = width_ * static_cast<float>(i) / 4.0f;
+        bar_->drawSegment(Vec2(x, 3.0f), Vec2(x, kBarHeight - 3.0f), 1.0f,
+                          theme::ToColor4F(Color3B(255, 255, 255), 0.08f));
+    }
 
     const float ratio = std::max(0.0f, std::min(1.0f, displayed_hp_ / max_hp_));
     if (ratio > 0.0f)
     {
         Rect fill(1.5f, 1.5f, (width_ - 3.0f) * ratio, kBarHeight - 3.0f);
         theme::FillRoundRect(bar_, fill, 4.5f, theme::ToColor4F(theme::kHp));
-        Rect gloss(1.5f, kBarHeight * 0.55f, (width_ - 3.0f) * ratio, kBarHeight * 0.3f);
+        Rect gloss(1.5f, kBarHeight * 0.58f, (width_ - 3.0f) * ratio, kBarHeight * 0.24f);
         theme::FillRoundRect(bar_, gloss, 3.0f, Color4F(1.0f, 1.0f, 1.0f, 0.10f));
+        bar_->drawSegment(Vec2(2.0f, 2.0f), Vec2((width_ - 3.0f) * ratio, 2.0f), 1.0f,
+                          theme::ToColor4F(Color3B(255, 245, 230), 0.24f));
     }
 
     if (show_text_)
@@ -126,9 +134,10 @@ void HealthBar::Redraw()
     block_text_->setVisible(block_ > 0);
     if (block_ > 0)
     {
-        block_badge_->drawSolidCircle(Vec2(0, 0), 13.0f, 0, 24, theme::ToColor4F(theme::kBlock));
-        block_badge_->drawCircle(Vec2(0, 0), 13.0f, 0, 24, false,
-                                 theme::ToColor4F(Color3B(220, 236, 255), 0.7f));
+        Vec2 shield[6] = {Vec2(0, 14), Vec2(11, 7), Vec2(9, -7), Vec2(0, -14),
+                          Vec2(-9, -7), Vec2(-11, 7)};
+        block_badge_->drawPolygon(shield, 6, theme::ToColor4F(theme::kBlock), 1.0f,
+                                  theme::ToColor4F(Color3B(220, 236, 255), 0.7f));
         block_text_->setString(std::to_string(block_));
     }
 }

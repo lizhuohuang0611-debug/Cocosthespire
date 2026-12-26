@@ -12,6 +12,7 @@
 #include "Common/UiRandom.h"
 #include "Content/AdventureBattleClient.h"
 #include "Content/AdventureRun.h"
+#include "Content/Potions/PotionCatalog.h"
 
 namespace cocosthespire {
 
@@ -74,6 +75,18 @@ public:
     {
         return relics_;
     }
+    const std::vector<cts::content::PotionId>& potions() const
+    {
+        return potions_;
+    }
+    std::size_t potion_capacity() const
+    {
+        return potion_capacity_;
+    }
+    std::optional<cts::content::PotionId> pending_potion() const
+    {
+        return pending_potion_;
+    }
 
     int hp() const;
     int max_hp() const;
@@ -129,6 +142,9 @@ public:
     bool AdvanceStage();
     bool Camp(cts::content::CampAction action,
               std::optional<std::size_t> target = std::nullopt);
+    bool UsePotionOutsideBattle(std::size_t slot);
+    bool ResolvePendingPotion(bool take, std::optional<std::size_t> replacement = std::nullopt);
+    std::optional<cts::content::PotionId> RevealPotion();
 
     bool Vote(std::size_t option);
     bool SettleEvent();
@@ -189,6 +205,9 @@ private:
     RunMap map_;
     std::vector<CardData> deck_;
     std::vector<std::string> relics_;
+    std::vector<cts::content::PotionId> potions_;
+    std::size_t potion_capacity_ = 3;
+    std::optional<cts::content::PotionId> pending_potion_;
     unsigned seed_ = 0;
     int current_node_ = -1;
     std::uint64_t next_battle_id_ = 1;

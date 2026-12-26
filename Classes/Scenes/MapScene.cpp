@@ -13,6 +13,7 @@
 #include "Scenes/Scenes.h"
 #include "UI/CardView.h"
 #include "UI/HealthBar.h"
+#include "UI/PotionBar.h"
 #include "UI/RelicBar.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
@@ -607,6 +608,11 @@ private:
         relic_bar_->setPosition(770.0f, 690.0f);
         addChild(relic_bar_, 21);
 
+        potion_bar_ = PotionBar::Create();
+        potion_bar_->setPosition(900.0f, 620.0f);
+        potion_bar_->SetUseHandler([this](std::size_t slot) { UsePotion(slot); });
+        addChild(potion_bar_, 22);
+
         auto* deck_button =
             FlatButton::Create("查看牌组", Size(130, 44), [this]() { ToggleDeck(); });
         deck_button->setPosition(1080.0f, 690.0f);
@@ -640,6 +646,23 @@ private:
         {
             relic_bar_->SetRelics(session.relics());
         }
+        if (potion_bar_ != nullptr)
+        {
+            potion_bar_->SetPotions(session.potions(), session.potion_capacity(), false);
+        }
+    }
+
+    void UsePotion(std::size_t slot)
+    {
+        auto& session = GameSession::Get();
+        const int before = session.hp();
+        if (!session.UsePotionOutsideBattle(slot))
+        {
+            Toast::Show(this, "这瓶药水只能在战斗中使用，或当前无法使用");
+            return;
+        }
+        Toast::Show(this, "药水生效：恢复 " + std::to_string(session.hp() - before) + " 点生命");
+        RefreshHeader();
     }
 
     void SetScroll(float value)
@@ -955,6 +978,7 @@ private:
     int deck_page_ = 0;
     int deck_page_count_ = 1;
     RelicBar* relic_bar_ = nullptr;
+    PotionBar* potion_bar_ = nullptr;
     Node* modal_ = nullptr;
     std::vector<ModalOption> modal_options_;
     float content_height_ = 580.0f;

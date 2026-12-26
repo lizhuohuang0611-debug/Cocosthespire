@@ -23,6 +23,8 @@ extern const cocos2d::Color3B kDisabled;
 extern const cocos2d::Color3B kAttackColor;
 extern const cocos2d::Color3B kSkillColor;
 extern const cocos2d::Color3B kPowerColor;
+extern const cocos2d::Color3B kSurface;
+extern const cocos2d::Color3B kOutline;
 
 extern const cocos2d::Color4F kPanelFill;
 extern const cocos2d::Color4F kPanelBorder;
@@ -45,6 +47,9 @@ void DrawPanel(cocos2d::DrawNode* node, const cocos2d::Rect& rect, float radius,
                const cocos2d::Color4F& fill, const cocos2d::Color4F& border);
 
 cocos2d::Color3B CardColor(CardType type);
+cocos2d::Color3B CardRarityColor(CardRarity rarity);
+
+void DrawCharacterPortrait(cocos2d::DrawNode* node, CharacterId character, float scale = 1.0f);
 
 /// 深色渐变背景 + 缓慢上浮的菱形装饰（不依赖图片资源）。
 void AddBackground(cocos2d::Node* parent);
