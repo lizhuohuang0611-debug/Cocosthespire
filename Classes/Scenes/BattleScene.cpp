@@ -428,7 +428,7 @@ void BattleScene::BuildTopBar()
 
     if (!boss_test_session_)
     {
-        auto* recap = FlatButton::Create("复盘 F8", Size(112, 42), [this]() { ShowRunRecap(); });
+        auto* recap = FlatButton::Create("复盘", Size(112, 42), [this]() { ShowRunRecap(); });
         recap->setPosition(727.0f, 690.0f);
         addChild(recap, 21);
     }
