@@ -68,12 +68,12 @@ const CardDefinition* RegisterDefinition(BattleState& state, const ContentRegist
 
 void RecordCardChange(BattleState& staged, const PlayerState& player,
                       const CardInstance& card, const CardForm& form, CardZone zone,
-                      std::optional<DeckEntry> previous = std::nullopt) {
-  if (zone != CardZone::Hand && zone != CardZone::Discard && zone != CardZone::Exhaust) return;
+                      bool reportHidden, std::optional<DeckEntry> previous = std::nullopt) {
+  if (zone == CardZone::Draw && !reportHidden) return;
   if (previous && previous->definition == card.definition && previous->upgraded == card.upgraded) return;
   const auto kind = previous ? CardChangeKind::Transformed : CardChangeKind::Acquired;
   const auto view = CardCostSystem::Project(card, form, CardCostSystem::Quote(player, card, form, &staged));
-  staged.events.Record(CardChangedEvent{player.player, kind, view, zone, previous});
+  staged.events.RecordCardChange({player.player, kind, view, zone, previous}, reportHidden);
 }
 
 CardZone PublicZone(const CardPiles& piles, CardInstanceId id) {
@@ -88,14 +88,14 @@ CardZone PublicZone(const CardPiles& piles, CardInstanceId id) {
 }
 
 void ReplaceInstance(BattleState& staged, const PlayerState& player, CardInstance& card,
-                     const CardDefinition& replacement, bool upgraded) {
+                     const CardDefinition& replacement, bool upgraded, bool targeted) {
+  const auto zone = PublicZone(player.piles, card.id);
   const DeckEntry previous{card.definition, card.upgraded};
   // Preserve infection and instance identity, not other modifiers of the old form.
   const auto infection = card.infection;
   card = CardInstance{card.id, replacement.id, card.owner, upgraded};
   card.infection = infection;
-  RecordCardChange(staged, player, card, Form(replacement, upgraded),
-                   PublicZone(player.piles, card.id), previous);
+  RecordCardChange(staged, player, card, Form(replacement, upgraded), zone, targeted, previous);
 }
 
 /***************************************************************************
@@ -150,7 +150,8 @@ bool ReadCards(const BattleState& state, const ContentRegistry& registry,
  ***************************************************************************/
 bool AddInstance(BattleState& state, PlayerState& player, const CardDefinition& definition,
                  bool upgraded, CardZone zone, bool randomPosition, bool inky,
-                 CardMutationSystem::GeneratedModifier modifier = CardMutationSystem::GeneratedModifier::None) {
+                 CardMutationSystem::GeneratedModifier modifier = CardMutationSystem::GeneratedModifier::None,
+                 bool reportHidden = false) {
   if (state.cardInstances.size() >= CardMutationSystem::kMaxInstances ||
       state.nextCardInstanceId == 0 ||
       state.nextCardInstanceId == std::numeric_limits<std::uint64_t>::max() ||
@@ -179,7 +180,7 @@ bool AddInstance(BattleState& state, PlayerState& player, const CardDefinition& 
     destination.push_back(id);
   }
   ++state.nextCardInstanceId;
-  RecordCardChange(state, player, card, Form(definition, upgraded), zone);
+  RecordCardChange(state, player, card, Form(definition, upgraded), zone, reportHidden);
   return true;
 }
 
@@ -351,7 +352,8 @@ bool CardMutationSystem::Generate(BattleState& state,
                                                             spec.pool.size())];
       const auto* def = RegisterDefinition(staged, registry, entry);
       if (!def || !AddInstance(staged, *player, *def, entry.upgraded, spec.destination,
-                               spec.randomPosition, spec.inky, modifier)) return false;
+                               spec.randomPosition, spec.inky, modifier,
+                               spec.pool.size() > 1 || spec.randomPosition)) return false;
     }
   }
   Commit(state, staged);
@@ -434,7 +436,7 @@ bool CardMutationSystem::Transform(BattleState& state,
   if (!replacement || !card_detail::FreezeHistory(staged, *target, registry)) return false;
   for (auto& card : staged.cardInstances) {
     if (std::find(changeable.begin(), changeable.end(), card.id) != changeable.end()) {
-      ReplaceInstance(staged, *target, card, *replacement, spec.replacement.upgraded);
+      ReplaceInstance(staged, *target, card, *replacement, spec.replacement.upgraded, true);
     }
   }
   Commit(state, staged);
@@ -482,7 +484,7 @@ bool CardMutationSystem::ReplaceInPiles(BattleState& state, const ContentRegistr
   cards.erase(std::remove_if(cards.begin(), cards.end(), [&](const auto& card) { return removed.count(card.id) > 0; }),
               cards.end());
   for (auto& card : cards) {
-    if (matches.count(card.id)) ReplaceInstance(staged, *seat, card, *registered, false);
+    if (matches.count(card.id)) ReplaceInstance(staged, *seat, card, *registered, false, false);
   }
   Commit(state, staged);
   return true;

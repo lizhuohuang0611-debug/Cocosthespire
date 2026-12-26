@@ -107,7 +107,7 @@ bool IsDebuff(StatusTypeId type, std::int32_t stacks) {
                          type == kPetrifyStatus || Timed(type)));
 }
 
-bool Valid(const std::vector<StatusEffect>& records) {
+bool Valid(const StatusEffects& records) {
   for (auto it = records.begin(); it != records.end(); ++it) {
     if (!StatusSystem::CanApply(it->type, it->stacks) || it->stacks == 0 ||
         it->remainingTurns != Duration(it->type, it->stacks)) {
@@ -119,6 +119,48 @@ bool Valid(const std::vector<StatusEffect>& records) {
     }
   }
   return true;
+}
+
+// Sources net their own applications within each Strength type. Different
+// sources never cancel each other's ledger entries, even at zero net stacks.
+// New buckets go last; explicit partial removal consumes same-sign buckets in
+// their creation order, while a full clear discards all buckets of that type.
+bool AddStrength(std::vector<StatusContribution>& ledger,
+                 std::optional<EntityId> source, std::int32_t stacks) {
+  const auto it = std::find_if(ledger.begin(), ledger.end(),
+                               [source](const auto& e) { return e.source == source; });
+  if (it == ledger.end()) {
+    ledger.push_back({source, stacks});
+    return true;
+  }
+  if ((stacks > 0 && it->stacks > std::numeric_limits<std::int64_t>::max() - stacks) ||
+      (stacks < 0 && it->stacks < std::numeric_limits<std::int64_t>::min() - stacks)) {
+    return false;
+  }
+  it->stacks += stacks;
+  if (it->stacks == 0) ledger.erase(it);
+  return true;
+}
+
+void RemoveContributions(std::vector<StatusContribution>& ledger,
+                         std::int64_t removed, bool from_negative) {
+  for (auto it = ledger.begin(); it != ledger.end() && removed > 0;) {
+    if ((it->stacks < 0) != from_negative) {
+      ++it;
+      continue;
+    }
+    if (from_negative) {
+      const auto take = std::min(removed, -std::max(it->stacks, -removed));
+      it->stacks += take;
+      removed -= take;
+    } else {
+      const auto take = std::min(removed, it->stacks);
+      it->stacks -= take;
+      removed -= take;
+    }
+    if (it->stacks == 0) it = ledger.erase(it);
+    else ++it;
+  }
 }
 
 }  // namespace
@@ -229,10 +271,11 @@ StatusResult StatusSystem::Apply(BattleState& state,
   if (!found.alive) {
     return StatusResult::Skipped;
   }
-  auto& records = *found.records;
-  if (!Valid(records)) {
+  auto& statuses = *found.records;
+  if (!Valid(statuses)) {
     return StatusResult::Fault;
   }
+  auto& records = statuses.records_;
   if (stacks == 0) {
     return StatusResult::Skipped;
   }
@@ -248,27 +291,36 @@ StatusResult StatusSystem::Apply(BattleState& state,
       return StatusResult::Changed;
     }
   }
-  for (auto it = records.begin(); it != records.end(); ++it) {
-    if (it->type != type) continue;
-    const auto next = static_cast<std::int64_t>(it->stacks) + stacks;
-    if (next > std::numeric_limits<std::int32_t>::max() ||
-        next < std::numeric_limits<std::int32_t>::min()) {
-      return StatusResult::Fault;
-    }
-    const auto value = static_cast<std::int32_t>(next);
-    if (value == 0) {
-      records.erase(it);
-    } else {
-      it->stacks = value;
-      it->remainingTurns = Duration(type, value);
-      it->source = source;
-    }
-    state.events.Record(StatusChangedEvent{target, type, value});
-    if (debuffApplied) *debuffApplied = debuff;
-    return StatusResult::Changed;
+  const auto it = std::find_if(records.begin(), records.end(),
+                               [type](const auto& e) { return e.type == type; });
+  const auto next = static_cast<std::int64_t>(it == records.end() ? 0 : it->stacks) + stacks;
+  if (next > std::numeric_limits<std::int32_t>::max() ||
+      next < std::numeric_limits<std::int32_t>::min()) {
+    return StatusResult::Fault;
   }
-  records.push_back({type, stacks, Duration(type, stacks), source});
-  state.events.Record(StatusChangedEvent{target, type, stacks});
+  if (type == kStrengthStatus || type == kTemporaryStrengthStatus || type == kWeakStatus) {
+    // An unrecognized ID never becomes attribution just because a later entity has that ID.
+    const auto known = source && Find(state, *source).records ? source : std::nullopt;
+    if (type == kWeakStatus) {
+      auto& layers = statuses.weakLayers_;
+      if (!layers.empty() && layers.back().source == known) layers.back().stacks += stacks;
+      else layers.push_back({known, stacks});
+    } else {
+      auto& ledger = type == kStrengthStatus ? statuses.strength_ : statuses.temporaryStrength_;
+      if (!AddStrength(ledger, known, stacks)) return StatusResult::Fault;
+    }
+  }
+  const auto value = static_cast<std::int32_t>(next);
+  if (it == records.end()) {
+    records.push_back({type, value, Duration(type, value), source});
+  } else if (value == 0) {
+    records.erase(it);
+  } else {
+    it->stacks = value;
+    it->remainingTurns = Duration(type, value);
+    it->source = source;
+  }
+  state.events.Record(StatusChangedEvent{target, type, value});
   if (debuffApplied) *debuffApplied = debuff;
   return StatusResult::Changed;
 }
@@ -298,8 +350,12 @@ StatusResult StatusSystem::Remove(BattleState& state, EntityId target,
   auto found = Find(state, target);
   if (!found.records || !IsSupported(type)) return StatusResult::Fault;
   if (!found.alive) return StatusResult::Skipped;
-  auto& records = *found.records;
-  if (!Valid(records)) return StatusResult::Fault;
+  auto& statuses = *found.records;
+  if (!Valid(statuses)) return StatusResult::Fault;
+  auto& records = statuses.records_;
+  auto* contributions = type == kStrengthStatus ? &statuses.strength_ :
+      type == kTemporaryStrengthStatus ? &statuses.temporaryStrength_ :
+      type == kWeakStatus ? &statuses.weakLayers_ : nullptr;
   for (auto it = records.begin(); it != records.end(); ++it) {
     if (it->type != type) continue;
     const std::int64_t value = it->stacks;
@@ -310,39 +366,60 @@ StatusResult StatusSystem::Remove(BattleState& state, EntityId target,
     const auto remaining = static_cast<std::int32_t>(
         value < 0 ? value + removed : value - removed);
     if (remaining == 0) {
+      if (contributions) contributions->clear();
       records.erase(it);
     } else {
+      if (contributions) RemoveContributions(*contributions, removed, value < 0);
       it->stacks = remaining;
       it->remainingTurns = Duration(type, remaining);
     }
     state.events.Record(StatusChangedEvent{target, type, remaining});
     return StatusResult::Changed;
   }
+  // Turn expiry and explicit clears also remove offsetting modifiers at net zero.
+  if (!count && contributions) contributions->clear();
   return StatusResult::Skipped;
 }
 
-/***************************************************************************
-  函数名称：StatusSystem::AttackAmount
-  功    能：按攻击者和受击者实时状态计算普通攻击。
-  输入参数：state：战斗；actor：来源；target：目标；base：原伤害。
-  返 回 值：非负 int32_t 或 nullopt。
-  说    明：仅普通 Attack 使用；中毒与 HP 消耗直接走旧伤害链。
- ***************************************************************************/
-std::optional<std::int32_t> StatusSystem::AttackAmount(
+namespace {
+
+struct AttackExclusions {
+  std::int64_t strength = 0;
+  std::int64_t temporary = 0;
+  bool weak = false;
+};
+
+std::optional<std::int32_t> ComputeAttackAmount(
     const BattleState& state, EntityId actor, EntityId target,
-    std::int32_t base, int focus_multiplier) {
-  const auto strength = EffectiveStacks(state, actor, kStrengthStatus);
-  const auto weak = EffectiveStacks(state, actor, kWeakStatus);
-  const auto vulnerable = EffectiveStacks(state, target, kVulnerableStatus);
-  const auto temporary = EffectiveStacks(state, actor, kTemporaryStrengthStatus);
-  const auto focus = Stacks(state, actor, kFocusStatus);
-  const auto rend = EffectiveStacks(state, target, kRendStatus);
+    std::int32_t base, int focus_multiplier, AttackExclusions exclude = {}) {
+  const auto strength = StatusSystem::EffectiveStacks(state, actor, kStrengthStatus);
+  const auto weak = StatusSystem::EffectiveStacks(state, actor, kWeakStatus);
+  const auto vulnerable = StatusSystem::EffectiveStacks(state, target, kVulnerableStatus);
+  const auto temporary = StatusSystem::EffectiveStacks(state, actor, kTemporaryStrengthStatus);
+  const auto focus = StatusSystem::Stacks(state, actor, kFocusStatus);
+  const auto rend = StatusSystem::EffectiveStacks(state, target, kRendStatus);
   if (base < 0 || focus_multiplier < 1 || focus_multiplier > 4 || !strength || !weak || !vulnerable || !temporary || !focus || !rend) {
     return std::nullopt;
   }
-  std::int64_t numerator = std::max<std::int64_t>(0,
-      static_cast<std::int64_t>(base) + *strength + *temporary +
-      static_cast<std::int64_t>(*focus) * focus_multiplier * (*rend > 0 ? 2 : 1));
+  std::int64_t numerator = static_cast<std::int64_t>(base) + *strength + *temporary +
+      static_cast<std::int64_t>(*focus) * focus_multiplier * (*rend > 0 ? 2 : 1);
+  // Nonzero exclusions have the same sign. Underflow from removing a positive
+  // modifier will clamp to zero; overflow from removing a negative one is invalid.
+  for (const auto removed : {exclude.strength, exclude.temporary}) {
+    if (removed < 0 && numerator > std::numeric_limits<std::int64_t>::max() + removed)
+      return std::nullopt;
+    if (removed > 0 && numerator < std::numeric_limits<std::int64_t>::min() + removed) {
+      numerator = 0;
+      break;
+    }
+    numerator -= removed;
+  }
+  numerator = std::max<std::int64_t>(0, numerator);
+  const auto multiply = [&numerator](std::int64_t factor) {
+    if (numerator > std::numeric_limits<std::int64_t>::max() / factor) return false;
+    numerator *= factor;
+    return true;
+  };
   std::int64_t denominator = 1;
   const auto round = state.stamp.round;
   const PlayerState* attacker = nullptr;
@@ -351,9 +428,10 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
     if (player.entity == actor) attacker = &player;
     if (player.entity == target) defender = &player;
   }
-  if (attacker && round && attacker->attackBoostRound == round) numerator *= 2;
-  if (*weak > 0) {
-    numerator *= 3;
+  if (attacker && round && attacker->attackBoostRound == round && !multiply(2))
+    return std::nullopt;
+  if (!exclude.weak && *weak > 0) {
+    if (!multiply(3)) return std::nullopt;
     denominator *= 4;
   }
 
@@ -363,12 +441,11 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
     if (attacker->crueltyPercent < 0) return std::nullopt;
     vulnerablePercent += attacker->crueltyPercent;
     if (attacker->weakTargetAttackBonus > 0) {
-      const auto target_weak = EffectiveStacks(state, target, kWeakStatus);
+      const auto target_weak = StatusSystem::EffectiveStacks(state, target, kWeakStatus);
       if (!target_weak) return std::nullopt;
       if (*target_weak > 0) {
         const auto multiplier = 100LL + attacker->weakTargetAttackBonus;
-        if (numerator > std::numeric_limits<std::int64_t>::max() / multiplier) return std::nullopt;
-        numerator *= multiplier;
+        if (!multiply(multiplier)) return std::nullopt;
         denominator *= 100;
       }
     }
@@ -376,18 +453,18 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
       if (!ally.isAlive() || ally.entity == actor) continue;
       const auto& marked = ally.flankedEnemies;
       if (std::find(marked.begin(), marked.end(), target) != marked.end()) {
-        numerator *= 2;
+        if (!multiply(2)) return std::nullopt;
         break;
       }
     }
   } else if (defender && !attacker) {
     if (round && defender->colossusRound == round) {
-      const auto exposed = EffectiveStacks(state, actor, kVulnerableStatus);
+      const auto exposed = StatusSystem::EffectiveStacks(state, actor, kVulnerableStatus);
       if (!exposed) return std::nullopt;
       if (*exposed > 0) denominator *= 2;
     }
     if (defender->bodyguard && defender->isAlive()) {
-      numerator *= 3;
+      if (!multiply(3)) return std::nullopt;
       denominator *= 2;
     }
     if (std::any_of(state.players.begin(), state.players.end(), [&](const auto& ally) {
@@ -398,28 +475,24 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
   if (!defender) {
     const auto* enemy = state.findEnemy(target);
     if (enemy && enemy->mechanic == BossMechanic::Minotaur) {
-      const auto staggered = Stacks(state, target, kStaggeredStatus);
+      const auto staggered = StatusSystem::Stacks(state, target, kStaggeredStatus);
       if (!staggered) return std::nullopt;
       if (*staggered > 0) {
-        numerator *= 3;
+        if (!multiply(3)) return std::nullopt;
         denominator *= 2;
       }
     }
   }
-  // 固定倍率及属性加值在双人上限内均适合 int64_t。残酷可叠加，乘前单独检查；
   // 所有乘区合并后才做唯一一次除法，不能在虚弱、易伤或减伤之间取整。
   if (*vulnerable > 0) {
-    if (numerator > std::numeric_limits<std::int64_t>::max() / vulnerablePercent)
-      return std::nullopt;
-    numerator *= vulnerablePercent;
+    if (!multiply(vulnerablePercent)) return std::nullopt;
     denominator *= 100;
   }
-  const auto shatter = EffectiveStacks(state, target, kShatterStatus);
+  const auto shatter = StatusSystem::EffectiveStacks(state, target, kShatterStatus);
   if (!shatter) return std::nullopt;
   if (*shatter > 0) {
     const auto factor = static_cast<std::int64_t>(*shatter) + 2;
-    if (numerator > std::numeric_limits<std::int64_t>::max() / factor) return std::nullopt;
-    numerator *= factor;
+    if (!multiply(factor)) return std::nullopt;
     denominator *= 2;
   }
   const auto damage = numerator / denominator;
@@ -427,6 +500,58 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
     return std::nullopt;
   }
   return static_cast<std::int32_t>(damage);
+}
+
+}  // namespace
+
+std::optional<std::int32_t> StatusSystem::AttackAmount(
+    const BattleState& state, EntityId actor, EntityId target,
+    std::int32_t base, int focus_multiplier) {
+  return ComputeAttackAmount(state, actor, target, base, focus_multiplier);
+}
+
+std::optional<AttackAid> StatusSystem::TeammateAttackAid(
+    const BattleState& state, EntityId actor, EntityId target,
+    std::int32_t base, int focus_multiplier) {
+  if (state.players.size() != 2) return std::nullopt;
+  const auto& first = state.players[0];
+  const auto& second = state.players[1];
+  if (first.entity == second.entity || first.player == second.player) return std::nullopt;
+  const auto actor_status = Find(state, actor);
+  const auto target_status = Find(state, target);
+  if (!actor_status.alive || !target_status.alive) return std::nullopt;
+
+  const auto on_team = [&](EntityId id) { return id == first.entity || id == second.entity; };
+  const bool outgoing = on_team(actor);
+  if (outgoing == on_team(target)) return std::nullopt;
+  const auto& teammate = (outgoing ? actor : target) == first.entity ? second : first;
+  if (!Find(state, teammate.entity).records) return std::nullopt;
+
+  const auto& statuses = *actor_status.records;
+  const auto strength_from_teammate = [&](StatusTypeId type, const auto& ledger) -> std::int64_t {
+    const auto it = std::find_if(ledger.begin(), ledger.end(), [&](const auto& entry) {
+      return entry.source == teammate.entity;
+    });
+    if (it == ledger.end() || (outgoing ? it->stacks <= 0 : it->stacks >= 0)) return 0;
+    // Judge sleep suppression using the same per-type aggregate as the actual
+    // attack. A negative raw aggregate ignored by Giant contributes nothing.
+    if (EffectiveStacks(state, actor, type) != Stacks(state, actor, type)) return 0;
+    return it->stacks;
+  };
+  const AttackExclusions exclude{
+      strength_from_teammate(kStrengthStatus, statuses.strength_),
+      strength_from_teammate(kTemporaryStrengthStatus, statuses.temporaryStrength_),
+      !outgoing && !statuses.weakLayers_.empty() &&
+          statuses.weakLayers_.front().source == teammate.entity &&
+          EffectiveStacks(state, actor, kWeakStatus).value_or(0) > 0};
+  if (exclude.strength == 0 && exclude.temporary == 0 && !exclude.weak) return std::nullopt;
+
+  const auto actual = AttackAmount(state, actor, target, base, focus_multiplier);
+  const auto without = ComputeAttackAmount(state, actor, target, base, focus_multiplier, exclude);
+  if (!actual || !without) return std::nullopt;
+  if (outgoing && *actual > *without) return AttackAid{teammate.player, 0, *actual - *without};
+  if (!outgoing && *without > *actual) return AttackAid{teammate.player, *without - *actual, 0};
+  return std::nullopt;
 }
 
 }  // namespace cts::battle

@@ -1,10 +1,13 @@
 #include "Common/Constants.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "Common/GameSession.h"
+#include "Common/RunHistory.h"
 #include "Common/SceneRouter.h"
 #include "Scenes/Scenes.h"
+#include "UI/RunRecap.h"
 #include "UI/Theme.h"
 
 USING_NS_CC;
@@ -88,8 +91,37 @@ public:
             FlatButton::Create("返回主菜单", Size(230, 58), []() { SceneRouter::GoToMainMenu(); });
         menu->setPosition(kDesignWidth * 0.5f + 130.0f, 170.0f);
         addChild(menu);
+
+        if (const auto* run = session.run())
+        {
+            auto statistics = run->Statistics();
+            if (statistics.outcome)
+            {
+                if (!statistics.assisted) (void)StoreRunHistory(statistics);
+                auto* recap = FlatButton::Create("查看冒险复盘", Size(190, 42), [this]() {
+                    if (const auto* current = GameSession::Get().run())
+                    {
+                        ShowRecap(current->Statistics());
+                    }
+                });
+                recap->setPosition(kDesignWidth * 0.5f, 90.0f);
+                addChild(recap);
+                ShowRecap(std::move(statistics));
+            }
+        }
         return true;
     }
+
+private:
+    void ShowRecap(cts::content::RunStatistics statistics)
+    {
+        if (recap_ == nullptr)
+        {
+            recap_ = RunRecap::Open(this, std::move(statistics), [this]() { recap_ = nullptr; });
+        }
+    }
+
+    RunRecap* recap_ = nullptr;
 };
 
 }  // namespace

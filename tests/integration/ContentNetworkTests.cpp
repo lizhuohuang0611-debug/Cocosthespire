@@ -26,6 +26,7 @@
 #include "Content/CardDescriptions.h"
 #include "Content/Dragon.h"
 #include "Content/Monsters.h"
+#include "Content/Relics/RelicCatalog.h"
 #include "Content/StageBoss.h"
 #include "Core/Contracts/GameState.h"
 #include "Core/Contracts/LocalBattleClient.h"
@@ -949,7 +950,7 @@ class OnlinePair {
   }
 
   battle::BattleSnapshot Start(const std::vector<battle::EnemyDefinitionId>& encounter) {
-    Require(protocol::kProtocolVersion == 20, "Review integration coverage for new wire version");
+    Require(protocol::kProtocolVersion == 24, "Review integration coverage for new wire version");
     Pump([&] { return host_->GuestJoined() && guest_->JoinAccepted(); });
     Require(guest_->SendReady(true) && host_client_->SetLocalReady(true), "Lobby ready failed");
     Pump([&] {
@@ -1624,7 +1625,39 @@ void CheckOnlineDragon() {
               pair.CountHostEvents<battle::EnemyDiedEvent>() == 1 &&
               pair.CountHostEvents<battle::BattleEndedEvent>() == 1,
           "Second dragon life must finish exactly once");
-  std::cout << "[PASS] TCP v20: duo dragon stagger, same entity, replay and victory\n";
+  std::cout << "[PASS] TCP v24: duo dragon stagger, same entity, replay and victory\n";
+}
+
+void CheckOnlineTeammateAid() {
+  using namespace battle;
+  constexpr auto blaze = content::CardId(content::CardPool::Ironclad, 402);
+  constexpr auto blind = content::CardId(content::CardPool::Colorless, 20);
+  auto host = std::get<PlayerSetup>(content::NewPlayer(kHost, content::kIroncladCharacter));
+  auto guest = std::get<PlayerSetup>(content::NewPlayer(kGuest, content::kIroncladCharacter));
+  host.permanentDeck = {{blaze, false}, {blind, false}};
+  guest.permanentDeck = {{kStrike, false}};
+  OnlinePair pair(content::BattleContent(), {host, guest});
+  const auto opening = pair.Start(content::BossDefinition(content::StageBoss::Medusa, 2)->id);
+  const auto ally = FindPlayer(opening, kGuest).combatant.id;
+  const auto enemy = opening.enemies.front().combatant.id;
+  pair.Send(kHost, PlayCardCommand{FindCard(opening, kHost, blaze).id, {ally}});
+  pair.Send(kGuest, PlayCardCommand{FindCard(pair.Snapshot(), kGuest, kStrike).id, {enemy}});
+  const auto aid = [&](bool offensive) {
+    std::int64_t sum = 0;
+    for (const auto& event : pair.Events()) {
+      if (const auto* change = std::get_if<AllyAttackAssistEvent>(&event.data)) {
+        Require(change->player == kHost, "TCP contribution must belong to the supporting seat");
+        sum += offensive ? change->bonus : change->prevented;
+      }
+    }
+    return sum;
+  };
+  Require(aid(true) == 5, "Shipped Blaze grants exactly five pre-block teammate attack damage over TCP");
+  pair.Send(kHost, PlayCardCommand{FindCard(pair.Snapshot(), kHost, blind).id, {enemy}});
+  pair.Send(kHost, EndTurnCommand{});
+  pair.Send(kGuest, EndTurnCommand{});
+  Require(aid(false) == 4, "Blind prevents two points on each hit aimed at the other seat, not self");
+  std::cout << "[PASS] TCP: true teammate attack aid from Blaze and Blind\n";
 }
 
 void CheckOnlineDragonCoins() {
@@ -1650,7 +1683,7 @@ void CheckOnlineDragonCoins() {
   Require(after.energy == before.energy - 2 && after.piles.exhaust == before.piles.exhaust + 1 &&
           after.piles.discard == before.piles.discard && pair.CountHostEvents<battle::EnergyGainedEvent>() == 0,
           "Playing a Coin must spend 2 Energy and exhaust, not grant or create another Coin");
-  std::cout << "[PASS] TCP v20: Coin draw Energy and paid exhaust" << std::endl;
+  std::cout << "[PASS] TCP v24: Coin draw Energy and paid exhaust" << std::endl;
 }
 
 void CheckOnlineMonsterCards() {
@@ -1659,11 +1692,13 @@ void CheckOnlineMonsterCards() {
   host.hp = host.maxHp = guest.hp = guest.maxHp = 1000;
   host.permanentDeck.assign(3, {kDefend, false});
   guest.permanentDeck.assign(1, {kDefend, false});
+  auto shielded = host;
+  shielded.relics.push_back(content::CommonRelic(1));
   const auto* doctor = content::FindMonster(223);
   const auto* knight = content::FindMonster(222);
   Require(doctor && knight, "Missing official E05/E06 content");
   {
-    OnlinePair pair(content::BattleContent(), {host, guest});
+    OnlinePair pair(content::BattleContent(), {shielded, guest});
     const auto initial = pair.Start(doctor->duo.id);
     const auto player = FindPlayer(initial, kHost);
     const auto partner = FindPlayer(initial, kGuest);
@@ -1678,8 +1713,9 @@ void CheckOnlineMonsterCards() {
     const auto position = static_cast<std::size_t>(picked - player.hand.begin());
     const auto played = pair.Send(kHost, battle::PlayCardCommand{picked->id, {}});
     const auto after = FindPlayer(played, kHost);
-    Require(after.combatant.hp == player.combatant.hp - 1 && after.hand.size() == 2,
-            "Infection must apply a single HP loss before the infected Defend settles");
+    Require(player.combatant.block == 10 && after.combatant.hp == player.combatant.hp &&
+                after.combatant.block == player.combatant.block - 1 + 5 && after.hand.size() == 2,
+            "Opening block absorbs one infection damage before the infected Defend settles");
     for (std::size_t i = 0, j = 0; i < player.hand.size(); ++i) {
       if (i == position) continue;
       const bool neighbor = i + 1 == position || i == position + 1;
@@ -1691,8 +1727,12 @@ void CheckOnlineMonsterCards() {
     Require(FindPlayer(played, kGuest).hand[0].infection == 1 &&
                 std::any_of(pair.Events().begin(), pair.Events().end(), [](const auto& event) {
                   const auto* hit = std::get_if<battle::DamageAppliedEvent>(&event.data);
-                  return hit && hit->kind == battle::DamageKind::HpLoss && hit->hpLost == 1 && hit->blockAbsorbed == 0;
-                }), "TCP frame must carry HpLoss and leave the other seat alone");
+                  return hit && hit->kind == battle::DamageKind::NonAttack && hit->hpLost == 0 && hit->blockAbsorbed == 1;
+                }), "TCP frame must carry blockable damage and leave the other seat alone");
+    const auto guestPlayed = pair.Play(kGuest, kDefend, false);
+    const auto guestAfter = FindPlayer(guestPlayed, kGuest);
+    Require(guestAfter.combatant.hp == partner.combatant.hp - 1 && guestAfter.combatant.block == 5 &&
+                guestAfter.hand.empty(), "Unblocked infection deals damage before the guest gains block");
   }
   {
     host.permanentDeck.assign(5, {kDefend, false});
@@ -1846,6 +1886,8 @@ int main() {
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP dragon: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineDragonCoins(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP dragon Coins: " << e.what() << std::endl; ok = false; }
+  try { CheckOnlineTeammateAid(); }
+  catch (const std::exception& e) { std::cerr << "[FAIL] TCP teammate attack aid: " << e.what() << std::endl; ok = false; }
   try { CheckOnlineMonsterCards(); }
   catch (const std::exception& e) { std::cerr << "[FAIL] TCP monster cards: " << e.what() << '\n'; ok = false; }
   try { CheckOnlineSummonNames(); }

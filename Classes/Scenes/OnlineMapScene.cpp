@@ -14,6 +14,7 @@
 #include "Common/GameTypes.h"
 #include "Common/OnlineGame.h"
 #include "Common/RelicInfo.h"
+#include "Common/RunHistory.h"
 #include "Common/SceneRouter.h"
 #include "Content/CardCatalog.h"
 #include "Content/Characters.h"
@@ -26,6 +27,7 @@
 #include "Scenes/Scenes.h"
 #include "UI/CardReceipt.h"
 #include "UI/CardView.h"
+#include "UI/RunRecap.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
 
@@ -165,6 +167,11 @@ public:
         theme::AddBackground(this);
         content_ = Node::create();
         addChild(content_);
+        auto* keyboard = EventListenerKeyboard::create();
+        keyboard->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
+            if (code == EventKeyboard::KeyCode::KEY_F8) ShowCurrentRecap();
+        };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(keyboard, this);
         Tick();
         schedule([this](float) { Tick(); }, 0.1f, "online_map_poll");
         return true;
@@ -193,6 +200,7 @@ private:
         int index;
         int group;
         std::size_t deckSize;
+        std::size_t noticeCount;
         CardRef offer;
         Clock::time_point deadline;
     };
@@ -244,15 +252,23 @@ private:
         }
         const bool host = lobby.Hosting();
         const cts::network::OnlineAdventureView view = lobby.AdventureView();
+        const bool settledRecap = HasSettledRecap(view);
+        if (settledRecap && !recapHistoryAttempted_)
+        {
+            recapHistoryAttempted_ = true;
+            if (!view.statistics->assisted) (void)StoreRunHistory(*view.statistics);
+        }
         const bool wantDisconnected = !host && lobby.GuestAdventureStarted() &&
             (lobby.GuestDisconnected() || !lobby.GuestConnected());
         if (wantDisconnected)
         {
             if (!disconnected_)
             {
+                if (recap_ != nullptr) recap_->Close();
                 pendingCard_.reset();
                 pendingSetup_.reset();
                 cardReceipts_.clear();
+                hasUnreadNotices_ = false;
                 if (activeReceipt_ != nullptr)
                 {
                     activeReceipt_->removeFromParent();
@@ -277,17 +293,23 @@ private:
         }
 
         const auto localSeat = static_cast<std::size_t>(host ? 0 : 1);
-        if (localSeat < view.players.size())
+        const auto* me = localSeat < view.players.size() ? &view.players[localSeat] : nullptr;
+        if (me != nullptr)
         {
-            ReadCardConfirmations(view, view.players[localSeat]);
-            ReadSetupConfirmation(view, view.players[localSeat]);
+            ReadCardConfirmations(view, *me);
+            ReadSetupConfirmation(view, *me);
         }
         if (cardPickerLocked_ && !CardActionPending())
         {
             cardPickerLocked_ = false;
             dirty_ = true;
         }
-        ShowNextCardReceipt();
+        if (recap_ != nullptr && (!cardReceipts_.empty() ||
+            (me != nullptr && lobby.PresentedCardNoticeCount() < me->cardNotices.size())))
+        {
+            recap_->Close();
+        }
+        ShowNextCardReceipt(lobby, me);
         if (!HasCardReceipt() && (host ? lobby.HostBattleStarted() : lobby.GuestBattleStarted()))
         {
             EnterBattle();
@@ -317,12 +339,15 @@ private:
             shownAnimStep_ = step;
             Rebuild(view);
         }
+        if (settledRecap && !recapAutoShown_ && OpenRecap(*view.statistics))
+        {
+            recapAutoShown_ = true;
+        }
     }
 
     void ReadCardConfirmations(const cts::network::OnlineAdventureView& view,
                                const cts::network::OnlinePlayerAdventureView& me)
     {
-        const bool newEventNotice = view.eventCardNoticeId > lastEventCardNotice_;
         if (pendingCard_)
         {
             const auto& pending = *pendingCard_;
@@ -344,9 +369,11 @@ private:
                     (pending.phase == Phase::RewardCards ? me.rewardCardGroup : view.eventGroup) != pending.group);
                 // The guest has no dedicated action ACK. Only a newer committed deck and
                 // the corresponding finished reward group / sold slot can confirm this click.
-                const auto extra = newEventNotice ? static_cast<std::size_t>(std::count_if(
-                    me.eventCardNotices.begin(), me.eventCardNotices.end(),
-                    [](const auto& notice) { return !notice.previous; })) : 0;
+                const auto firstNew = std::min(pending.noticeCount, me.cardNotices.size());
+                const auto extra = static_cast<std::size_t>(std::count_if(
+                    me.cardNotices.begin() + firstNew, me.cardNotices.end(), [](const auto& notice) {
+                        return notice.source == cts::network::OnlineCardNoticeSource::Event && !notice.previous;
+                    }));
                 // The last battle choice can also settle an event in this same published view.
                 // Event additions are appended later and get their own authoritative receipts.
                 if (pending.index >= 0 && (sold || rewardDone) &&
@@ -364,38 +391,92 @@ private:
             }
         }
 
-        if (newEventNotice)
-        {
-            lastEventCardNotice_ = view.eventCardNoticeId;
-            for (const auto& notice : me.eventCardNotices)
-            {
-                cardReceipts_.push_back({notice.card, notice.previous, notice.previous
-                    ? "事件所得 · 卡牌已转换" : "事件所得 · 已加入牌组"});
-            }
-        }
     }
 
-    void ShowNextCardReceipt()
+    void ShowReceipt(const CardReceipt& receipt)
     {
+        const auto before = receipt.previous ? std::optional<CardData>{
+            GameSession::BuildCardData(Entry(*receipt.previous))} : std::nullopt;
+        activeReceipt_ = ShowCardReceipt(this, GameSession::BuildCardData(Entry(receipt.card)),
+            receipt.title, [this]() { activeReceipt_ = nullptr; }, before ? &*before : nullptr);
+    }
+
+    void ShowNextCardReceipt(cts::network::OnlineLobby& lobby,
+                             const cts::network::OnlinePlayerAdventureView* me)
+    {
+        const auto next = lobby.PresentedCardNoticeCount();
+        hasUnreadNotices_ = me != nullptr && next < me->cardNotices.size();
         while (activeReceipt_ == nullptr && !cardReceipts_.empty())
         {
-            const auto receipt = cardReceipts_.front();
+            ShowReceipt(cardReceipts_.front());
             cardReceipts_.pop_front();
-            const auto before = receipt.previous ? std::optional<CardData>{
-                GameSession::BuildCardData(Entry(*receipt.previous))} : std::nullopt;
-            activeReceipt_ = ShowCardReceipt(this, GameSession::BuildCardData(Entry(receipt.card)),
-                receipt.title, [this]() { activeReceipt_ = nullptr; }, before ? &*before : nullptr);
+        }
+        if (activeReceipt_ != nullptr || !hasUnreadNotices_) return;
+
+        const auto& notice = me->cardNotices[next];
+        using Source = cts::network::OnlineCardNoticeSource;
+        const char* title = notice.previous ? "事件所得 · 卡牌已转换" : "事件所得 · 已加入牌组";
+        switch (notice.source)
+        {
+            case Source::Ancient:
+                title = notice.previous ? "先古遗物 · 卡牌已转换" : "先古馈赠 · 已加入牌组";
+                break;
+            case Source::BossRelic:
+                title = notice.previous ? "首领遗物 · 卡牌已转换" : "首领遗物 · 已加入牌组";
+                break;
+            case Source::ShopRelic:
+                title = "商店遗物 · 已加入牌组";
+                break;
+            case Source::Event:
+                break;
+        }
+        ShowReceipt({notice.card, notice.previous, title});
+        if (activeReceipt_ != nullptr)
+        {
+            lobby.MarkCardNoticePresented(next);
+            hasUnreadNotices_ = next + 1 < me->cardNotices.size();
         }
     }
 
     bool HasCardReceipt() const
     {
-        return activeReceipt_ != nullptr || !cardReceipts_.empty();
+        return activeReceipt_ != nullptr || hasUnreadNotices_ || !cardReceipts_.empty();
+    }
+
+    static bool HasSettledRecap(const cts::network::OnlineAdventureView& view)
+    {
+        if (!view.statistics || !view.statistics->outcome) return false;
+        const auto outcome = *view.statistics->outcome;
+        return (view.phase == Phase::Finished && outcome == battle::BattleOutcome::Victory) ||
+               (view.phase == Phase::Defeat && outcome == battle::BattleOutcome::Defeat);
+    }
+
+    bool OpenRecap(const cts::content::RunStatistics& statistics)
+    {
+        if (ContentInputBlocked() || disconnected_ || shopMirrorPicker_) return false;
+        recap_ = RunRecap::Open(this, statistics, [this]() { recap_ = nullptr; });
+        return recap_ != nullptr;
+    }
+
+    void ShowCurrentRecap()
+    {
+        if (ContentInputBlocked() || disconnected_ || shopMirrorPicker_) return;
+        const auto view = OnlineGame::Get().lobby().AdventureView();
+        if (view.statistics && ((view.phase != Phase::Finished && view.phase != Phase::Defeat) ||
+                                HasSettledRecap(view)))
+        {
+            if (OpenRecap(*view.statistics) && HasSettledRecap(view)) recapAutoShown_ = true;
+        }
+        else
+        {
+            Toast::Show(this, "房主尚未同步复盘数据");
+        }
     }
 
     bool ContentInputBlocked() const
     {
-        return leaving_ || HasCardReceipt() || deckPanel_ != nullptr || infoPanel_ != nullptr;
+        return leaving_ || recap_ != nullptr || HasCardReceipt() ||
+               deckPanel_ != nullptr || infoPanel_ != nullptr;
     }
 
     void EnterBattle()
@@ -443,7 +524,8 @@ private:
             // Track skips to suppress a double click, but never attach a card to them.
             const auto offer = shop ? me.shopCards[index].card : action.arg >= 0 ? me.cards[index] : CardRef{};
             pending = PendingCardAction{phase, view.revision, view.stage, view.current, me.player,
-                action.arg, group, me.deckCards.size(), offer, Clock::now() + std::chrono::seconds(2)};
+                action.arg, group, me.deckCards.size(), me.cardNotices.size(),
+                offer, Clock::now() + std::chrono::seconds(2)};
         }
         if (lobby.SubmitAdventureAction(action))
         {
@@ -1016,6 +1098,10 @@ private:
         AddButton("遗物/药水", Size(130, 44), Vec2(900.0f, 690.0f), [this]() {
             OpenInfoPanel();
         }, !disconnected_);
+        const bool terminal = view.phase == Phase::Finished || view.phase == Phase::Defeat;
+        AddButton("复盘 F8", Size(130, 44), Vec2(750.0f, 690.0f), [this]() {
+            ShowCurrentRecap();
+        }, !disconnected_ && (terminal ? HasSettledRecap(view) : view.statistics.has_value()));
 
         const char* seatNames[2] = {"房主", "访客"};
         std::string players;
@@ -1157,6 +1243,8 @@ private:
         shownEventTargetNode_ = view.current;
         if (phaseChanged)
         {
+            if (recap_ != nullptr) recap_->Close();
+            if (view.phase != Phase::Shop) shopMirrorPicker_.reset();
             CloseDeckPanel();
             CloseInfoPanel();
         }
@@ -2610,13 +2698,16 @@ private:
     }
 
     Node* content_ = nullptr;
+    RunRecap* recap_ = nullptr;
+    bool recapAutoShown_ = false;
+    bool recapHistoryAttempted_ = false;
     Node* activeReceipt_ = nullptr;
     std::optional<PendingCardAction> pendingCard_;
     std::optional<PendingSetupAction> pendingSetup_;
     bool cardPickerLocked_ = false;
     std::size_t ancientGroup_ = 0;
     std::deque<CardReceipt> cardReceipts_;
-    std::uint64_t lastEventCardNotice_ = 0;
+    bool hasUnreadNotices_ = false;
     Node* deckPanel_ = nullptr;
     Node* deckCards_ = nullptr;
     Label* deckTitle_ = nullptr;

@@ -218,15 +218,15 @@ void CheckInfection() {
           player.hp == 50 && game.Card(b).infection == 2, "Unaffordable play cannot infect or cost HP");
   player.energy = 3;
   Require(game.Play(b, {kEnemy}) == PlayCardResult::Resolved &&
-          player.hp == 48 && player.block == 20 && player.energy == 2 &&
+          player.hp == 50 && player.block == 18 && player.energy == 2 &&
           game.Card(a).infection == 1 && game.Card(c).infection == 2 && game.Card(b).infection == 0 &&
           game.Card(other).infection == 0 && game.Events<CardPlayedEvent>().size() == 2 &&
-          player.roundHistory.hpLossCount == 1,
-          "[0,2,1] -> [1,2]; one HP loss, both neighbors, replay without reinfection");
-  const auto hpLoss = game.Events<DamageAppliedEvent>();
-  Require(std::count_if(hpLoss.begin(), hpLoss.end(), [](const auto& hit) {
-            return hit.kind == DamageKind::HpLoss && hit.hpLost == 2 && hit.blockAbsorbed == 0;
-          }) == 1, "Infection loss is one bypass-block event, never Poison or Attack");
+          player.roundHistory.hpLossCount == 0,
+          "[0,2,1] -> [1,2]; full block, both neighbors, replay without reinfection");
+  const auto damage = game.Events<DamageAppliedEvent>();
+  Require(std::count_if(damage.begin(), damage.end(), [](const auto& hit) {
+            return hit.kind == DamageKind::NonAttack && hit.hpLost == 0 && hit.blockAbsorbed == 2;
+          }) == 1, "Infection damage is one blockable non-attack hit");
 
   const auto fresh = game.Add(player.piles.hand);
   game.Run(EnemyCards::AfterNormalDraw(f::kA));
@@ -257,11 +257,12 @@ void CheckEdgeAndFatalInfection() {
   const auto first = guarded.Add(player.piles.hand);
   const auto second = guarded.Add(player.piles.hand);
   const auto last = guarded.Add(player.piles.hand);
-  guarded.Card(first).infection = 2;
-  Require(StatusSystem::Apply(guarded.state, kActor, kActor, kIntangibleStatus, 1) == StatusResult::Changed &&
-          guarded.Play(first, {kEnemy}) == PlayCardResult::Resolved && player.hp == 49 &&
+  guarded.Card(first).infection = 3;
+  player.block = 1;
+  Require(StatusSystem::Apply(guarded.state, kActor, kActor, kCardIntangibleStatus, 1) == StatusResult::Changed &&
+          guarded.Play(first, {kEnemy}) == PlayCardResult::Resolved && player.hp == 49 && player.block == 0 &&
           guarded.Card(second).infection == 1 && guarded.Card(last).infection == 0,
-          "Existing Intangible caps the loss; neighbor spread never wraps and persists after source death");
+          "Ghost Form caps unblocked infection damage; edge spread never wraps even after the Doctor dies");
 
   Game fatal(MonsterMechanic::Infection, true);
   auto& dying = fatal.state.players.front();

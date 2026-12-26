@@ -617,7 +617,7 @@ struct BattleSystem::Session {
     }
     auto next = MakeSnapshot(state, cards, executor.pendingChoice());
     ++next.stamp.version;
-    state.events.FilterHiddenCardChanges(state);
+    state.events.FinalizeCardChanges(state);
     auto events = state.events.BuildBatch(next.stamp);
     if (!events.empty()) next.lastEvent = events.back().sequence;
     // 所有可分配内存的复制均在提交公开版本之前完成。

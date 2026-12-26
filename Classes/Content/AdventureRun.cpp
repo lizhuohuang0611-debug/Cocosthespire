@@ -1,7 +1,9 @@
 #include "Content/AdventureRun.h"
 
 #include <algorithm>
+#include <chrono>
 #include <limits>
+#include <random>
 #include <stdexcept>
 #include <variant>
 
@@ -9,6 +11,79 @@
 
 namespace cts::content {
 using namespace cts::battle;
+namespace {
+
+RunStatistics NewStatistics(std::uint64_t seed, const AdventureResources& resources,
+                            bool partial, bool assisted) {
+  RunStatistics result;
+  constexpr char hex[] = "0123456789abcdef";
+  std::uniform_int_distribution<std::uint32_t> word;
+  std::random_device random;
+  result.id.reserve(32);
+  for (int i = 0; i < 4; ++i) {
+    const auto value = word(random);
+    for (int shift = 28; shift >= 0; shift -= 4) {
+      result.id.push_back(hex[(value >> shift) & 0xf]);
+    }
+  }
+  result.startedAt = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count());
+  result.seed = seed;
+  result.partial = partial;
+  result.assisted = assisted;
+  for (const auto& player : resources.Players()) {
+    const auto* assets = resources.Assets(player.player);
+    if (!assets) throw std::invalid_argument("冒险统计缺少席位资源");
+    SeatStatistics seat;
+    seat.player = player.player;
+    seat.character = assets->character;
+    result.seats.push_back(std::move(seat));
+  }
+  return result;
+}
+
+bool MatchesResources(const RunStatistics& statistics, std::uint64_t seed,
+                      const AdventureResources& resources) {
+  const auto& players = resources.Players();
+  return !statistics.id.empty() && !statistics.active && statistics.seed == seed &&
+      statistics.seats.size() == players.size() &&
+      std::equal(statistics.seats.begin(), statistics.seats.end(), players.begin(),
+                 [&](const auto& seat, const auto& player) {
+                   const auto* assets = resources.Assets(player.player);
+                   return assets && seat.player == player.player && seat.character == assets->character;
+                 });
+}
+
+void AddContribution(Contribution& total, const Contribution& change) {
+  total.damage += change.damage;
+  total.enemyBlock += change.enemyBlock;
+  total.block += change.block;
+  total.taken += change.taken;
+  total.healing += change.healing;
+  total.plays += change.plays;
+  total.downs += change.downs;
+  total.allyPrevented += change.allyPrevented;
+  total.allyBonus += change.allyBonus;
+}
+
+void AddCardUsage(std::vector<CardUsage>& cards, DeckEntry card, std::uint64_t plays) {
+  const auto found = std::find_if(cards.begin(), cards.end(), [&](const auto& usage) {
+    return usage.card.definition == card.definition && usage.card.upgraded == card.upgraded;
+  });
+  if (found == cards.end()) cards.push_back({card, plays});
+  else found->plays += plays;
+}
+
+}  // namespace
+
+void AdventureRun::AttemptStatistics::AddTo(RunStatistics& run) const {
+  run.unattributed += fight.unattributed;
+  for (std::size_t i = 0; i < run.seats.size(); ++i) {
+    auto& seat = run.seats[i];
+    AddContribution(seat.totals, fight.seats[i]);
+    for (const auto& usage : cards[i]) AddCardUsage(seat.cards, usage.card, usage.plays);
+  }
+}
 
 AdventureRun::Session::Session(std::vector<PlayerSetup> players, BattleSystem& core,
     BattleId battle, RoomType room, bool enemyHitsAllPlayers)
@@ -31,26 +106,66 @@ AdventureRun::AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map
     throw std::invalid_argument("冒险经济参数越界");
   }
   resources_.EnterMap(rooms_.Rooms().Map().stage);
+  statistics_ = NewStatistics(seed_, resources_, false, mode_ == AdventureMode::BattleTest);
 }
 
 AdventureRun::AdventureRun(AdventureCheckpoint saved)
     : seed_(saved.seed), resources_(std::move(saved.resources)), rooms_(std::move(saved.rooms)),
       battleCleared_(saved.battleCleared), won_(saved.won), balance_(saved.balance),
-      usedBattles_(std::move(saved.usedBattles)), retrySeed_(saved.retrySeed) {}
+      usedBattles_(std::move(saved.usedBattles)), retrySeed_(saved.retrySeed) {
+  if (saved.statistics && MatchesResources(*saved.statistics, seed_, resources_)) {
+    statistics_ = std::move(*saved.statistics);
+  } else {
+    statistics_ = NewStatistics(seed_, resources_, true, saved.statistics && saved.statistics->assisted);
+    const auto& players = resources_.Players();
+    if (won_) statistics_.outcome = BattleOutcome::Victory;
+    else if (!players.empty() && std::none_of(players.begin(), players.end(), [](const auto& player) {
+               return player.hp > 0;
+             })) statistics_.outcome = BattleOutcome::Defeat;
+  }
+}
+
+RunStatistics AdventureRun::StableStatistics() const {
+  auto result = statistics_;
+  for (std::size_t i = 0; i < result.seats.size(); ++i) {
+    result.seats[i].deck = resources_.Players()[i].deck;
+  }
+  return result;
+}
+
+RunStatistics AdventureRun::Statistics() const {
+  auto result = StableStatistics();
+  if (session_ && session_->statistics) {
+    const auto& attempt = *session_->statistics;
+    attempt.AddTo(result);
+    result.active = attempt.fight;
+  }
+  return result;
+}
 
 std::optional<AdventureCheckpoint> AdventureRun::Checkpoint() const {
   if (mode_ == AdventureMode::BattleTest) return std::nullopt;
   if (session_) return session_->finished ? std::nullopt : entrance_;
-  return AdventureCheckpoint{seed_, resources_, rooms_, balance_, usedBattles_, battleCleared_, won_, retrySeed_};
+  return AdventureCheckpoint{seed_, resources_, rooms_, balance_, usedBattles_, battleCleared_, won_,
+      retrySeed_, StableStatistics()};
 }
 
 std::vector<CardView> AdventureRun::PileCards(PlayerId player, CardZone zone) const {
   return core_.pileCards(player, zone);
 }
 
+void AdventureRun::MarkAssisted() {
+  statistics_.assisted = true;
+  // Rollback drops the attempt, not the fact that this run used debug tools.
+  if (entrance_ && entrance_->statistics) entrance_->statistics->assisted = true;
+}
+
 battle::BattleUpdate AdventureRun::DebugWin(battle::BattleId id) {
   if (!session_ || session_->id != id) return {};
-  return core_.debugWin(id);
+  auto update = core_.debugWin(id);
+  if (update.frame || update.stopped) MarkAssisted();
+  RecordBattleUpdate(update);
+  return update;
 }
 
 bool AdventureRun::DebugAddGold(int amount) {
@@ -60,6 +175,7 @@ bool AdventureRun::DebugAddGold(int amount) {
   const int added = std::min(amount, std::numeric_limits<int>::max() - player.gold);
   if (session_ && !session_->finished) core_.debugAddGold(session_->id, player.player, added);
   player.gold += added;
+  MarkAssisted();
   return true;
 }
 
@@ -170,7 +286,11 @@ bool AdventureRun::Vote(PlayerId player, std::size_t option) {
 }
 
 bool AdventureRun::SettleEvent(const EventTargets& targets, const EventRelicTargets& tradeIns) {
-  return !session_ && resources_.SettleEvent(rooms_, targets, tradeIns);
+  if (session_ || !resources_.SettleEvent(rooms_, targets, tradeIns)) return false;
+  if (const auto* event = rooms_.Current(); event && event->phase == EventPhase::Defeat) {
+    statistics_.outcome = BattleOutcome::Defeat;
+  }
+  return true;
 }
 
 bool AdventureRun::ChooseEventCard(EventId event, PlayerId player, std::size_t group,
@@ -307,12 +427,88 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
       checkpoint->usedBattles.insert(id);
       entrance_ = std::move(checkpoint);
     }
+    auto& attempt = session_->statistics.emplace();
+    attempt.fight.id = id;
+    attempt.fight.stage = rooms.Map().stage;
+    attempt.fight.floor = rooms.Map().nodes[*rooms.Current()].floor;
+    attempt.fight.room = room.type;
+    attempt.fight.seats.resize(statistics_.seats.size());
+    attempt.cards.resize(statistics_.seats.size());
+    RecordBattleUpdate(result.update);
   }
   return result;
 }
 
 BattleUpdate AdventureRun::Submit(PlayerId player, const CommandEnvelope& command) {
-  return core_.submit(player, command);
+  auto update = core_.submit(player, command);
+  RecordBattleUpdate(update);
+  return update;
+}
+
+void AdventureRun::RecordBattleUpdate(const BattleUpdate& update) {
+  if (!session_ || !session_->statistics) return;
+  if (update.stopped) {
+    session_->statistics.reset();
+    return;
+  }
+  if (!update.frame || update.frame->snapshot.stamp.battle != session_->id) return;
+  auto& attempt = *session_->statistics;
+  auto& fight = attempt.fight;
+  const auto& frame = *update.frame;
+  fight.rounds = std::max(fight.rounds, frame.snapshot.stamp.round);
+  const auto seatForPlayer = [&](PlayerId player) -> std::optional<std::size_t> {
+    for (std::size_t i = 0; i < statistics_.seats.size(); ++i) {
+      if (statistics_.seats[i].player == player) return i;
+    }
+    return std::nullopt;
+  };
+  const auto seatForEntity = [&](EntityId entity) -> std::optional<std::size_t> {
+    for (const auto& player : frame.snapshot.players) {
+      if (player.combatant.id == entity) return seatForPlayer(player.player);
+    }
+    return std::nullopt;
+  };
+  // The authority publishes events in increasing sequence order per battle.
+  for (const auto& event : frame.events) {
+    if (event.battle != fight.id || event.sequence <= attempt.lastEvent) continue;
+    attempt.lastEvent = event.sequence;
+    if (const auto* damage = std::get_if<DamageAppliedEvent>(&event.data)) {
+      const auto hpLost = static_cast<std::uint64_t>(std::max(0, damage->hpLost));
+      const auto absorbed = static_cast<std::uint64_t>(std::max(0, damage->blockAbsorbed));
+      if (const auto target = seatForEntity(damage->target)) {
+        fight.seats[*target].taken += hpLost;
+        fight.seats[*target].block += absorbed;
+      } else if (std::any_of(frame.snapshot.enemies.begin(), frame.snapshot.enemies.end(),
+                             [&](const auto& enemy) { return enemy.combatant.id == damage->target; })) {
+        const auto source = damage->source ? seatForEntity(*damage->source) : std::nullopt;
+        if (source) {
+          fight.seats[*source].damage += hpLost;
+          fight.seats[*source].enemyBlock += absorbed;
+        } else {
+          // The core does not attach a player source to poison ticks.
+          fight.unattributed += hpLost;
+        }
+      }
+    } else if (const auto* aid = std::get_if<AllyAttackAssistEvent>(&event.data)) {
+      if (const auto seat = seatForPlayer(aid->player)) {
+        fight.seats[*seat].allyPrevented += static_cast<std::uint64_t>(std::max(0, aid->prevented));
+        fight.seats[*seat].allyBonus += static_cast<std::uint64_t>(std::max(0, aid->bonus));
+      }
+    } else if (const auto* played = std::get_if<CardPlayedEvent>(&event.data)) {
+      if (const auto seat = seatForPlayer(played->player)) {
+        ++fight.seats[*seat].plays;
+        AddCardUsage(attempt.cards[*seat], {played->card.definition, played->card.upgraded}, 1);
+      }
+    } else if (const auto* healed = std::get_if<HpHealedEvent>(&event.data)) {
+      if (const auto seat = seatForPlayer(healed->player)) {
+        fight.seats[*seat].healing += static_cast<std::uint64_t>(std::max(0, healed->amount));
+      }
+    } else if (const auto* down = std::get_if<PlayerDiedEvent>(&event.data)) {
+      if (const auto seat = seatForPlayer(down->player)) ++fight.seats[*seat].downs;
+    } else if (const auto* ended = std::get_if<BattleEndedEvent>(&event.data)) {
+      fight.outcome = ended->outcome;
+    }
+  }
 }
 
 /***************************************************************************
@@ -386,7 +582,15 @@ std::optional<BattleSettlement> AdventureRun::Finish() {
     }
     if (session_->content.PendingCardRewardGroup(p.player)) session_->awaitingCards.insert(p.player);
   }
+  auto attempt = std::move(session_->statistics);
+  session_->statistics.reset();
   if (session_->awaitingCards.empty()) CompleteBattle();
+  if (attempt) {
+    attempt->fight.outcome = result->outcome;
+    attempt->AddTo(statistics_);
+    statistics_.fights.push_back(std::move(attempt->fight));
+  }
+  if (!victory || dragon) statistics_.outcome = result->outcome;
   return result;
 }
 

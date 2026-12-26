@@ -838,6 +838,46 @@ CardChangedEvent ReadCardChangedEvent(BinaryReader& reader)
     return value;
 }
 
+void Write(BinaryWriter& writer, const PrivateCardChangeEvent& value)
+{
+    WriteVector(writer, value.outcomes, [&](const HiddenCardChange& change)
+    {
+        WriteId(writer, change.player);
+        WriteEnum(writer, change.kind);
+        Write(writer, change.result);
+    });
+}
+
+PrivateCardChangeEvent ReadPrivateCardChangeEvent(BinaryReader& reader)
+{
+    return {ReadVector<HiddenCardChange>(reader, [&]()
+    {
+        HiddenCardChange change;
+        change.player = ReadId<PlayerId>(reader);
+        change.kind = ReadEnum(reader, CardChangeKind::Transformed);
+        change.result = ReadDeckEntry(reader);
+        return change;
+    })};
+}
+
+void Write(BinaryWriter& writer, const AllyAttackAssistEvent& value)
+{
+    WriteId(writer, value.player);
+    writer.I32(value.prevented);
+    writer.I32(value.bonus);
+}
+
+AllyAttackAssistEvent ReadAllyAttackAssistEvent(BinaryReader& reader)
+{
+    AllyAttackAssistEvent value;
+    value.player = ReadId<PlayerId>(reader);
+    value.prevented = reader.I32();
+    value.bonus = reader.I32();
+    if (value.prevented < 0 || value.bonus < 0 || (value.prevented == 0 && value.bonus == 0))
+        reader.Fail();
+    return value;
+}
+
 void Write(BinaryWriter& writer, const BattleEvent& value)
 {
     WriteId(writer, value.battle);
@@ -918,6 +958,14 @@ void Write(BinaryWriter& writer, const BattleEvent& value)
         {
             writer.U8(18);
         }
+        else if constexpr (std::is_same_v<T, PrivateCardChangeEvent>)
+        {
+            writer.U8(19);
+        }
+        else if constexpr (std::is_same_v<T, AllyAttackAssistEvent>)
+        {
+            writer.U8(20);
+        }
         Write(writer, event);
     }, value.data);
 }
@@ -984,6 +1032,12 @@ BattleEvent ReadBattleEvent(BinaryReader& reader)
         break;
     case 18:
         value.data = ReadCardChangedEvent(reader);
+        break;
+    case 19:
+        value.data = ReadPrivateCardChangeEvent(reader);
+        break;
+    case 20:
+        value.data = ReadAllyAttackAssistEvent(reader);
         break;
     default:
         reader.Fail();

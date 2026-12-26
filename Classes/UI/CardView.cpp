@@ -161,6 +161,12 @@ bool CardView::Init(const CardViewData& data)
     cost_label_->setPosition(-58, 78);
     addChild(cost_label_, 4);
 
+    infection_badge_ = DrawNode::create();
+    addChild(infection_badge_, 3);
+    infection_label_ = theme::MakeLabel("", 10.0f, theme::kText);
+    infection_label_->setPosition(-55, 54);
+    addChild(infection_label_, 4);
+
     type_label_ = theme::MakeLabel(TypeAndRarity(data), 12.0f, theme::kTextDim);
     type_label_->setPosition(0, -90);
     addChild(type_label_, 2);
@@ -243,7 +249,7 @@ void CardView::BuildDescriptionText()
     description_text_->setWrapMode(ui::RichText::WrapMode::WRAP_PER_CHAR);
     description_text_->setHorizontalAlignment(ui::RichText::HorizontalAlignment::CENTER);
     description_text_->setAnchorPoint(Vec2(0.5f, 1.0f));
-    const float badge_offset = data_.InstanceTags().size() > 3 ? 12.0f : 0.0f;
+    const float badge_offset = data_.InstanceTags(false).size() > 3 ? 12.0f : 0.0f;
     description_text_->setPosition(Vec2(0.0f, 40.0f - badge_offset));
 
     const auto add_span = [this](const std::string& text, const Color3B& color) {
@@ -353,7 +359,18 @@ void CardView::Redraw()
     FitLabel(name_label_, 98.0f, 30.0f);
     FitLabel(cost_label_, 26.0f, 22.0f);
 
-    const auto tags = data_.InstanceTags();
+    // 手牌重叠时仍能看见左沿的感染计数，不把它混在易被遮住的中间关键词里。
+    const bool infected = data_.infection > 0;
+    infection_badge_->clear();
+    infection_label_->setVisible(infected);
+    if (infected)
+    {
+        theme::FillRoundRect(infection_badge_, Rect(-73, 46, 36, 16), 7.0f,
+                             theme::ToColor4F(Color3B(81, 43, 113), 0.97f));
+        infection_label_->setString("感染" + std::to_string(data_.infection));
+        FitLabel(infection_label_, 32.0f, 12.0f);
+    }
+    const auto tags = data_.InstanceTags(false);
     const auto split = tags.size() > 3 ? (tags.size() + 1) / 2 : tags.size();
     const auto set_tags = [&](Label* label, std::size_t start, std::size_t end) {
         std::string text;
@@ -366,7 +383,8 @@ void CardView::Redraw()
         if (!text.empty())
         {
             label->setString(text);
-            FitLabel(label, 122.0f, 13.0f);
+            label->setPositionX(infected ? 13.0f : 0.0f);
+            FitLabel(label, infected ? 96.0f : 122.0f, 13.0f);
         }
     };
     set_tags(instance_label_, 0, split);

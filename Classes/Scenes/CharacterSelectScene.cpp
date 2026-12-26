@@ -17,6 +17,7 @@
 #include "Content/Characters.h"
 #include "Content/Relics/AncientRelics.h"
 #include "Scenes/Scenes.h"
+#include "UI/CardReceipt.h"
 #include "UI/CardView.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
@@ -226,8 +227,9 @@ public:
         hint->setPosition(kDesignWidth * 0.5f, 600.0f);
         addChild(hint);
 
-        auto* back =
-            FlatButton::Create("← 返回", Size(120, 44), []() { SceneRouter::GoToMainMenu(); });
+        auto* back = FlatButton::Create("← 返回", Size(120, 44), [this]() {
+            if (!run_started_) SceneRouter::GoToMainMenu();
+        });
         back->setPosition(90.0f, 660.0f);
         addChild(back);
         CreateMusicToggleButton(this, Vec2(kDesignWidth - 132.0f, 660.0f));
@@ -333,7 +335,7 @@ private:
 
     void StartRun()
     {
-        if (selected_ >= panels_.size())
+        if (run_started_ || selected_ >= panels_.size())
         {
             return;
         }
@@ -361,6 +363,7 @@ private:
             GameSession::Get().StartNewRun(selected_character_, run_seed_, std::nullopt);
             if (GameSession::Get().HasRun())
             {
+                run_started_ = true;
                 SceneRouter::GoToMap();
             }
             else
@@ -479,27 +482,13 @@ private:
         }
     }
 
-    void DeferRemove(Node* node)
-    {
-        if (node == nullptr)
-        {
-            return;
-        }
-        node->retain();
-        node->runAction(Sequence::create(
-            DelayTime::create(0.0f),
-            CallFunc::create([node]() {
-                node->removeFromParent();
-                node->release();
-            }),
-            nullptr));
-    }
-
     void CloseAncientModal()
     {
         if (ancient_modal_ != nullptr)
         {
-            DeferRemove(ancient_modal_);
+            // The old button may still be running its touch callback.
+            ancient_modal_->setVisible(false);
+            ancient_modal_->runAction(RemoveSelf::create());
             ancient_modal_ = nullptr;
         }
     }
@@ -518,7 +507,7 @@ private:
         modal->addChild(veil);
         auto* swallow = EventListenerTouchOneByOne::create();
         swallow->setSwallowTouches(true);
-        swallow->onTouchBegan = [](Touch*, Event*) { return true; };
+        swallow->onTouchBegan = [modal](Touch*, Event*) { return modal->isVisible(); };
         veil->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
 
         const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
@@ -762,12 +751,14 @@ private:
 
             auto* listener = EventListenerTouchOneByOne::create();
             listener->setSwallowTouches(true);
-            listener->onTouchBegan = [card_view](Touch* touch, Event*) {
-                return Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
-                    .containsPoint(card_view->convertToNodeSpace(touch->getLocation()));
+            listener->onTouchBegan = [card_view, modal](Touch* touch, Event*) {
+                return modal->isVisible() &&
+                    Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+                        .containsPoint(card_view->convertToNodeSpace(touch->getLocation()));
             };
-            listener->onTouchEnded = [this, card_view, group_index, i](Touch* touch, Event*) {
-                if (Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+            listener->onTouchEnded = [this, card_view, modal, group_index, i](Touch* touch, Event*) {
+                if (modal->isVisible() &&
+                    Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
                         .containsPoint(card_view->convertToNodeSpace(touch->getLocation())))
                 {
                     OnPickClicked(group_index, i);
@@ -829,9 +820,52 @@ private:
         ConfirmAncient();
     }
 
+    std::vector<CardReceiptEntry> AncientCardResults(const cts::content::AncientChoice& choice,
+                                                      bool chose_a) const
+    {
+        using namespace cts::content::ancient;
+        const auto& original = selected_character_.starting_deck;
+        const auto& committed = GameSession::Get().deck();
+        std::vector<CardReceiptEntry> entries;
+        if (choice.id == B02 || choice.id == B04)
+        {
+            for (const auto index : choice.starters)
+            {
+                if (index < original.size() && index < committed.size())
+                    entries.push_back({committed[index], original[index]});
+            }
+        }
+        else if (choice.id == B05 && choice.starters.size() == 2)
+        {
+            const auto removed = choice.starters[0];
+            const auto changed = choice.starters[1];
+            // The deleted card only shifts slots after it; the original comes from the old slot.
+            const auto index = changed - (removed < changed ? 1u : 0u);
+            if (changed < original.size() && index < committed.size())
+                entries.push_back({committed[index], original[changed]});
+        }
+        else if (chose_a)
+        {
+            // Fixed gifts and accepted picks are appended. Skipped groups add nothing.
+            for (std::size_t i = original.size(); i < committed.size(); ++i)
+                entries.push_back({committed[i], std::nullopt});
+            if (choice.id == A02 && committed.size() >= original.size())
+            {
+                // The regular relic pickup can also upgrade existing starters.
+                for (std::size_t i = 0; i < original.size(); ++i)
+                {
+                    if (original[i].definition_id != committed[i].definition_id ||
+                        original[i].upgraded != committed[i].upgraded)
+                        entries.push_back({committed[i], original[i]});
+                }
+            }
+        }
+        return entries;
+    }
+
     void ConfirmAncient()
     {
-        if (!ancient_offer_ || pending_ancient_ < 0 || pending_ancient_ >= 3)
+        if (run_started_ || !ancient_offer_ || pending_ancient_ < 0 || pending_ancient_ >= 3)
         {
             return;
         }
@@ -857,20 +891,33 @@ private:
             ShowAncientModal();
             return;
         }
-        GameSession::Get().StartNewRun(selected_character_, run_seed_, std::move(*result));
-        if (!GameSession::Get().HasRun())
+        const bool chose_a = pending_ancient_ == 0;
+        const std::string name(candidate.name);
+        auto& session = GameSession::Get();
+        session.StartNewRun(selected_character_, run_seed_, std::move(*result));
+        const bool ancient_committed = session.HasRun();
+        if (!ancient_committed)
         {
             // 先古组合若因资源越界被正式规则拒绝，退回该角色的默认正式开局。
-            GameSession::Get().StartNewRun(selected_character_, run_seed_, std::nullopt);
+            session.StartNewRun(selected_character_, run_seed_, std::nullopt);
         }
-        if (GameSession::Get().HasRun())
-        {
-            SceneRouter::GoToMap();
-        }
-        else
+        ancient_offer_.reset();
+        CloseAncientModal();
+        if (!session.HasRun())
         {
             Toast::Show(this, "冒险初始化失败");
+            return;
         }
+        run_started_ = true;
+        if (!ancient_committed)
+        {
+            SceneRouter::GoToMap();
+            return;
+        }
+        auto entries = AncientCardResults(choice, chose_a);
+        ShowCardReceipts(this, std::move(entries), name + " · 牌组结果", []() {
+            SceneRouter::GoToMap();
+        });
     }
 
     std::vector<CharacterPanel*> panels_;
@@ -879,6 +926,7 @@ private:
     Label* seed_label_ = nullptr;
     FlatButton* seed_input_button_ = nullptr;
     bool seed_input_active_ = false;
+    bool run_started_ = false;
     std::string seed_input_text_;
     size_t selected_ = 999;
     CharacterData selected_character_;

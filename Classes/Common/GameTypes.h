@@ -180,7 +180,7 @@ struct CardViewData
     bool added_sly = false;
     int replay = 0;
 
-    std::vector<std::string> InstanceTags() const
+    std::vector<std::string> InstanceTags(bool include_infection = true) const
     {
         std::vector<std::string> tags;
         if (replay > 0) tags.push_back("重放×" + std::to_string(replay));
@@ -188,7 +188,7 @@ struct CardViewData
         if (added_exhaust) tags.emplace_back("消耗");
         if (added_retain) tags.emplace_back("保留");
         if (added_sly) tags.emplace_back("奇巧");
-        if (infection > 0) tags.push_back("感染×" + std::to_string(infection));
+        if (include_infection && infection > 0) tags.push_back("感染×" + std::to_string(infection));
         if (inky) tags.emplace_back("墨影");
         return tags;
     }

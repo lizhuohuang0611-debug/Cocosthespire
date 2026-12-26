@@ -179,8 +179,10 @@ PlayCardResult PotionSystem::TryUse(ActionExecutor& executor, PlayerId player_id
   if (player->sacredBark && !Amplify(effective)) return PlayCardResult::InvalidContent;
   const auto& resolvedTargets = definition.canAid ? std::vector<EntityId>{} : targets;
   if (definition.canAid) effective.canAid = false;  // 受益者已被校验并绑定为效果主体。
+  // Keep the recipient as the effect actor for resource changes, but attribute
+  // Actor-bound status applications to the player actually using the potion.
   auto resolution = RuntimeEffectSystem::Resolve(effective.effects, recipient, resolvedTargets,
-                                                  registry, std::nullopt, true, false, false);
+                                                  registry, std::nullopt, true, false, false, player->entity);
   auto* effects = std::get_if<std::vector<std::unique_ptr<GameAction>>>(&resolution);
   if (!effects) return PlayCardResult::InvalidContent;
   std::unique_ptr<GameAction> extra;

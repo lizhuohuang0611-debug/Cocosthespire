@@ -328,25 +328,57 @@ void CheckGroupRandom() {
 void CheckCommittedVisibility() {
   f::Registry registry;
   Configure(registry);
-  // One of two discard acquisitions is drawn before the frame; the other is hidden
-  // by the intervening reshuffle. The direct Draw generation is never announced.
+  // One discard acquisition is drawn before commit; the other is hidden by
+  // the reshuffle. Also generate directly into Draw, and hide a targeted transform.
+  using b::CardZone;
+  constexpr auto actor = b::TargetBinding::Actor;
+  const auto select = [](b::CardDefinitionId id, std::optional<CardZone> destination) {
+    return b::AutomaticCardSelectionSpec{b::TargetDomain::OwnHand, b::CardSelectionMode::All,
+                                         destination, std::vector{id}};
+  };
   AddCard(registry, kMissing, {
-      b::PrimitiveEffectSpec{b::TargetBinding::Actor,
-          b::GenerateCardsSpec{{{kGenerated, true}}, 2, b::CardZone::Discard}},
-      b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::DrawCardsSpec{1}},
-      b::PrimitiveEffectSpec{b::TargetBinding::Actor,
-          b::GenerateCardsSpec{{{kGenerated, false}}, 1, b::CardZone::Draw, true}}});
+      b::PrimitiveEffectSpec{actor, b::GenerateCardsSpec{
+          {{kGenerated, false}, {kGenerated, true}}, 2, CardZone::Discard}},
+      b::PrimitiveEffectSpec{actor, b::DrawCardsSpec{1}},
+      b::PrimitiveEffectSpec{actor, b::GenerateCardsSpec{
+          {{kGenerated, false}, {kGenerated, true}}, 2, CardZone::Draw, true}},
+      b::PrimitiveEffectSpec{actor, b::GenerateCardsSpec{{{kGenerator, false}}, 1, CardZone::Draw}},
+      b::PrimitiveEffectSpec{actor, select(f::kStrike, std::nullopt)},
+      b::PrimitiveEffectSpec{actor, b::TransformSelectedCardsSpec{{kCopy, true}}},
+      b::PrimitiveEffectSpec{actor, select(kCopy, CardZone::Draw)}});
   b::BattleSystem core(registry);
-  const auto before = Start(core, f::Setup({{kMissing, false}}));
-  const auto frame = WireRoundTrip(Submit(core, 1, b::PlayCardCommand{before.players[0].hand[0].id, {}}));
+  const auto before = Start(core, f::Setup({{kMissing, false}, {f::kStrike, false}}));
+  const auto input = FindHand(before.players[0], kMissing);
+  const auto source = FindHand(before.players[0], f::kStrike);
+  const auto frame = WireRoundTrip(Submit(core, 1, b::PlayCardCommand{input.id, {}}));
   const auto changes = Changes(frame.events);
-  Require(frame.snapshot.players[0].piles.draw == 2 && frame.snapshot.players[0].hand.size() == 1 &&
+  const auto& seat = frame.snapshot.players[0];
+  Require(seat.piles.draw == 5 && seat.hand.size() == 1 &&
       CountEvents<b::CardDrawnEvent>(frame) == 1 && CountEvents<b::PileReshuffledEvent>(frame) == 1 &&
-      changes.size() == 1 && changes[0].card.id == frame.snapshot.players[0].hand[0].id &&
-      changes[0].card.upgraded && changes[0].zone == b::CardZone::Discard,
-      "only the still-visible discard acquisition is announced, without hiding ordinary events");
+      changes.size() == 1 && changes[0].card.id == seat.hand[0].id && changes[0].zone == CardZone::Discard,
+      "public acquisition and ordinary draw survive; hidden mappings do not");
+  Require(CountEvents<b::PrivateCardChangeEvent>(frame) == 1, "hidden notices share one event");
+  const auto& summary = std::get<b::PrivateCardChangeEvent>(frame.events.back().data);
+  const auto actual = core.pileCards(f::kA, CardZone::Draw);
+  std::vector<bool> expectedForms, summaryForms;
+  for (const auto& card : actual) if (card.definition == kGenerated) expectedForms.push_back(card.upgraded);
+  for (const auto& change : summary.outcomes) {
+    Require(change.player == f::kA, "all outcomes attributed to their owner");
+    if (change.kind == b::CardChangeKind::Acquired) {
+      Require(change.result.definition == kGenerated, "fixed Draw effect stays out of the summary");
+      summaryForms.push_back(change.result.upgraded);
+    }
+  }
+  Require(summary.outcomes.size() == 4 && expectedForms.size() == 3 && summaryForms == expectedForms &&
+      summary.outcomes.back().kind == b::CardChangeKind::Transformed &&
+      summary.outcomes.back().result.definition == kCopy && summary.outcomes.back().result.upgraded,
+      "sorted hidden faces match three actual gains and the targeted replacement");
   auto sequence = before.lastEvent;
-  for (const auto& event : frame.events) Require(event.sequence == ++sequence, "filtered events leave no sequence gap");
+  for (const auto& event : frame.events) {
+    Require(event.sequence == ++sequence, "filtered events leave no sequence gap");
+    if (const auto* moved = std::get_if<b::CardMovedEvent>(&event.data))
+      Require(moved->card.id != source.id, "same-frame move cannot expose the hidden replacement or position");
+  }
   Require(sequence == frame.snapshot.lastEvent, "snapshot acknowledges only the published event batch");
 }
 
@@ -487,8 +519,14 @@ void CheckOtherTransformZones() {
   player.lastSelection = b::CardSelectionRecord{b::CardZone::Draw, std::nullopt, {draw}};
   Require(b::CardMutationSystem::Transform(state, registry, f::kA, {{f::kStrike, false}}) &&
       b::CardMutationSystem::Copy(state, registry, f::kA, {b::CardCopySource::LastSelection, 1, b::CardZone::Draw}) &&
-      player.piles.draw.size() == 2 && state.events.BuildBatch(state.stamp).empty(),
-      "transform and copy into hidden draw remain unannounced");
+      player.piles.draw.size() == 2, "targeted transform and fixed copy into Draw succeed");
+  state.events.FinalizeCardChanges(state);
+  const auto hidden = state.events.BuildBatch(state.stamp);
+  const auto* summary = hidden.size() == 1 ? std::get_if<b::PrivateCardChangeEvent>(&hidden.front().data) : nullptr;
+  Require(summary && summary->outcomes.size() == 1 &&
+      summary->outcomes.front().kind == b::CardChangeKind::Transformed &&
+      summary->outcomes.front().result.definition == f::kStrike && !summary->outcomes.front().result.upgraded,
+      "only the targeted hidden transform has a private face; the fixed copy remains unannounced");
 }
 }  // namespace
 

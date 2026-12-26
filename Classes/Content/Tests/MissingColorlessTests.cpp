@@ -47,6 +47,10 @@ struct Registry final : CardRegistry, IEnemyPolicy {
       {kIroncladCharacter, 100, 15, 10, {}, {}}, {kSilentCharacter, 100, 15, 10, {}, {}}}};
   EnemyDefinition first{kEnemy, 500, EnemyPolicyId{1}, {}};
   EnemyDefinition second{kOtherEnemy, 500, EnemyPolicyId{1}, {}};
+  std::optional<CardDefinition> testCard;
+  const CardDefinition* findCard(CardDefinitionId id) const override {
+    return testCard && testCard->id == id ? &*testCard : CardRegistry::findCard(id);
+  }
   const CharacterDefinition* findCharacter(CharacterDefinitionId id) const override {
     for (const auto& hero : heroes) if (hero.id == id) return &hero;
     return nullptr;
@@ -194,15 +198,29 @@ void DiscoveryTcp() {
   namespace protocol = cts::protocol;
   constexpr protocol::RoomId room{303};
   Registry registry;
+  constexpr CardDefinitionId trigger{65000};
+  constexpr auto actor = TargetBinding::Actor;
+  const auto select = [](std::vector<CardDefinitionId> definitions, std::optional<CardZone> destination) {
+    std::sort(definitions.begin(), definitions.end());
+    return AutomaticCardSelectionSpec{TargetDomain::OwnHand, CardSelectionMode::All,
+                                      destination, std::move(definitions)};
+  };
+  CardForm form;
+  form.effects = {
+      PrimitiveEffectSpec{actor, GenerateCardsSpec{{{C(7), false}, {C(7), true}}, 2, CardZone::Draw, true}},
+      PrimitiveEffectSpec{actor, select({I(2), S(1)}, std::nullopt)},
+      PrimitiveEffectSpec{actor, TransformSelectedCardsSpec{{C(21), true}}},
+      PrimitiveEffectSpec{actor, select({C(21)}, CardZone::Draw)}};
+  registry.testCard = CardDefinition{trigger, "Hidden outcomes fixture", form};
   net::HostAdventure adventure(registry, protocol::RunId{1}, {
-      {kA, kIroncladCharacter, 100, 100, {{I(2)}}, {}},
-      {kB, kSilentCharacter, 100, 100, {{C(2)}, {S(1)}}, {}}});
+      {kA, kIroncladCharacter, 100, 100, {{I(2)}, {trigger}}, {}},
+      {kB, kSilentCharacter, 100, 100, {{C(2)}, {S(1)}, {trigger}}, {}}});
   auto listener = net::TcpSocket::Listen("127.0.0.1", 0, 8, nullptr);
   Check(listener.IsValid(), "TCP listen failed");
   net::HostSession host(std::move(listener), room, "Host", std::make_unique<net::BattleCoreAdapter>(registry));
   net::HostBattleClient local(host);
   net::GuestBattleClient guest("127.0.0.1", host.Port(), room, "Guest");
-  Check(protocol::kProtocolVersion == 20 && guest.Valid() && guest.StartJoin(), "TCP v20 join failed");
+  Check(protocol::kProtocolVersion == 24 && guest.Valid() && guest.StartJoin(), "TCP v24 join failed");
   std::vector<BattleUpdate> hostUpdates, guestUpdates;
   const auto pump = [&](const auto& done) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
@@ -306,6 +324,65 @@ void DiscoveryTcp() {
   };
   checkAcquisition(hostUpdates);
   checkAcquisition(guestUpdates);
+
+  const auto verifyHidden = [&](IBattleClient& client, std::size_t seat, CardDefinitionId beforeFace) {
+    const auto before = sameSnapshot();
+    const auto find = [&](CardDefinitionId id) {
+      const auto& cards = before.players[seat].hand;
+      const auto card = std::find_if(cards.begin(), cards.end(), [&](const auto& c) { return c.definition == id; });
+      Check(card != cards.end(), "missing TCP hidden-outcome fixture card");
+      return card->id;
+    };
+    const auto transformed = find(beforeFace);
+    const auto after = command(client, PlayCardCommand{find(trigger), {}}, CommandState::Resolved);
+    Check(after.players[seat].piles.draw == 3 && !after.pendingChoice,
+          "two random gains and the replacement belong to the owner's hidden pile");
+    const auto inspect = [&](const std::vector<BattleUpdate>& updates, bool owned) {
+      std::vector<bool> forms;
+      std::size_t summaries = 0;
+      auto sequence = before.lastEvent;
+      for (const auto& update : updates) if (update.frame) for (const auto& event : update.frame->events) {
+        Check(event.sequence == ++sequence, "private TCP notices must not produce sync gaps");
+        Check(!std::holds_alternative<CardChangedEvent>(event.data) &&
+              !std::holds_alternative<CardDrawnEvent>(event.data), "hidden results must not publish an instance");
+        if (const auto* moved = std::get_if<CardMovedEvent>(&event.data))
+          Check(moved->card.id != transformed, "same-frame TCP move exposed the hidden mapping");
+        if (const auto* changes = std::get_if<PrivateCardChangeEvent>(&event.data)) {
+          ++summaries;
+          Check(changes->outcomes.size() == (owned ? 3 : 0), "other seat must get a neutral placeholder");
+          if (!owned) continue;
+          for (const auto& change : changes->outcomes) {
+            Check(change.player == before.players[seat].player, "private TCP outcome had wrong owner");
+            if (change.kind == CardChangeKind::Acquired) {
+              Check(change.result.definition == C(7), "wrong generated face");
+              forms.push_back(change.result.upgraded);
+            } else {
+              Check(change.kind == CardChangeKind::Transformed && change.result.definition == C(21) &&
+                    change.result.upgraded, "wrong replacement face/form");
+            }
+          }
+        }
+      }
+      Check(summaries == 1 && sequence == after.lastEvent, "both seats acknowledge the same private event sequence");
+      Check(forms.size() == (owned ? 2 : 0) && std::is_sorted(forms.begin(), forms.end()),
+            "private gains are sorted by face, not mutation order");
+      return forms;
+    };
+    const auto hostForms = inspect(hostUpdates, seat == 0);
+    const auto guestForms = inspect(guestUpdates, seat == 1);
+    return seat == 0 ? hostForms : guestForms;
+  };
+  const auto guestForms = verifyHidden(guest, 1, S(1));
+  const auto hostForms = verifyHidden(local, 0, I(2));
+  command(local, EndTurnCommand{}, CommandState::Resolved);
+  const auto next = command(guest, EndTurnCommand{}, CommandState::Resolved);
+  for (std::size_t seat = 0; seat < 2; ++seat) {
+    std::vector<bool> drawnForms;
+    for (const auto& card : next.players[seat].hand)
+      if (card.definition == C(7)) drawnForms.push_back(card.upgraded);
+    std::sort(drawnForms.begin(), drawnForms.end());
+    Check(drawnForms == (seat == 0 ? hostForms : guestForms), "private TCP results must match subsequent legal draws");
+  }
 }
 
 void ColorlessPoolAndReplacement() {
@@ -422,6 +499,42 @@ void AttackPools() {
         "each real replayed attack must proc Calamity exactly once");
 }
 
+void CalamityAutoplayReshuffle() {
+  // Three real powers: two C013 autoplay triggers, plus Calamity. The first
+  // autoplay spends the last Draw card and overflows its generated attack.
+  // The second shuffles it into Draw while refilling from an otherwise empty pile.
+  Deck deck(14, {I(1)});
+  deck[0] = deck[1] = {C(13)};
+  deck[2] = {C(59), true};
+  for (std::uint64_t seed = 0; seed < 32; ++seed) {
+    Fight game;
+    game.Start(deck, {}, seed);
+    const auto& opening = game.Seat().hand;
+    if (std::count_if(opening.begin(), opening.end(), [](const auto& card) { return card.definition == C(13); }) != 2 ||
+        std::none_of(opening.begin(), opening.end(), [](const auto& card) { return card.definition == C(59); })) continue;
+    game.Play(C(13));
+    game.Play(C(13));
+    game.Play(C(59));
+    game.Send(kA, EndTurnCommand{});
+    for (const auto& event : game.frame.events) {
+      const auto* hidden = std::get_if<PrivateCardChangeEvent>(&event.data);
+      if (!hidden) continue;
+      const auto draw = game.battle.pileCards(kA, CardZone::Draw);
+      Check(hidden->outcomes.size() == 1 && draw.size() == 1 &&
+            hidden->outcomes.front().player == kA && hidden->outcomes.front().kind == CardChangeKind::Acquired &&
+            hidden->outcomes.front().result.definition == draw.front().definition &&
+            !hidden->outcomes.front().result.upgraded,
+            "Calamity's shuffled acquisition must be reported only as a private face");
+      for (const auto& other : game.frame.events) {
+        if (const auto* change = std::get_if<CardChangedEvent>(&other.data))
+          Check(change->card.id != draw.front().id, "Calamity's hidden instance must not appear in public changes");
+      }
+      return;
+    }
+  }
+  Check(false, "could not reproduce Calamity's hidden reshuffled acquisition");
+}
+
 void Entropy() {
   const auto& registry = BattleContent();
   using Kind = ColorlessPool;
@@ -448,6 +561,16 @@ void Entropy() {
         FindCardInfo(after->definition)->pool == CardPool::Ironclad &&
         FindCardInfo(after->definition)->IsCharacterReward(false) && game.Find(Special(4)).id == status.id &&
         !game.Events<CardDrawnEvent>(), "Entropy must transform only the selected original instance");
+  Check(game.Events<CardChangedEvent>() == 1 && !game.Events<PrivateCardChangeEvent>(),
+        "an ordinary visible Entropy result uses the existing public notice");
+  for (const auto& event : game.frame.events) {
+    if (const auto* change = std::get_if<CardChangedEvent>(&event.data)) {
+      Check(change->player == kA && change->kind == CardChangeKind::Transformed && change->previous &&
+            change->previous->definition == upgraded.definition && change->previous->upgraded &&
+            change->card.id == upgraded.id && change->card.definition == after->definition,
+            "public Entropy notice includes the actual before and after forms");
+    }
+  }
 
   Fight skip;
   skip.Start({{C(60)}, {Special(7)}, {Special(8)}, {Special(2)}});
@@ -503,7 +626,8 @@ int main() {
   const std::pair<const char*, void (*)()> tests[] = {
       {"Discovery", Discovery}, {"DiscoveryTcp", DiscoveryTcp},
       {"RandomColorless and Magnetism", ColorlessPoolAndReplacement}, {"DamageBlock", DamageBlock},
-      {"Calamity and Jackpot", AttackPools}, {"Entropy", Entropy}, {"FullReturn", FullReturn}};
+      {"Calamity and Jackpot", AttackPools}, {"Calamity autoplay reshuffle", CalamityAutoplayReshuffle},
+      {"Entropy", Entropy}, {"FullReturn", FullReturn}};
   bool passed = true;
   for (const auto& [name, test] : tests) {
     try {

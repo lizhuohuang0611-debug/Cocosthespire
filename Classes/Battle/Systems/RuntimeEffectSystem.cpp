@@ -408,7 +408,8 @@ class GeneratePotionAction final : public GameAction {
 EffectResolution RuntimeEffectSystem::Resolve(
     const std::vector<EffectSpec>& effects, EntityId actor,
     const std::vector<EntityId>& targets, const ContentRegistry* registry,
-    std::optional<HookPoint> hook, bool allow_choice, bool card_attack, bool card_modifier) {
+    std::optional<HookPoint> hook, bool allow_choice, bool card_attack, bool card_modifier,
+    std::optional<EntityId> actor_status_source) {
   std::vector<std::unique_ptr<GameAction>> actions;
   for (std::size_t i = 0; i < effects.size(); ++i) {
     const auto& effect = effects[i];
@@ -557,7 +558,8 @@ EffectResolution RuntimeEffectSystem::Resolve(
       if (hook && !SafeHookPrimitive(*primitive, *hook)) {
         return ActionFault{ActionFaultCode::InvalidEffect};
       }
-      auto resolved = EffectResolver::Resolve({effect}, actor, targets, !hook.has_value() && card_modifier, card_attack);
+      auto resolved = EffectResolver::Resolve({effect}, actor, targets, !hook.has_value() && card_modifier,
+                                              card_attack, actor_status_source);
       auto* batch = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
           &resolved);
       if (!batch) {

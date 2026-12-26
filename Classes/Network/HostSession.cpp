@@ -1,5 +1,6 @@
 #include "Network/HostSession.h"
 
+#include <algorithm>
 #include <type_traits>
 #include <utility>
 
@@ -7,6 +8,22 @@
 
 namespace cts::network
 {
+namespace
+{
+void LimitCardChangesToSeat(protocol::BattleFrame& frame, protocol::PlayerId seat)
+{
+    for (auto& event : frame.events)
+    {
+        auto* changes = std::get_if<protocol::PrivateCardChangeEvent>(&event.data);
+        if (!changes) continue;
+        auto& outcomes = changes->outcomes;
+        outcomes.erase(std::remove_if(outcomes.begin(), outcomes.end(), [&](const auto& change)
+        {
+            return change.player != seat;
+        }), outcomes.end());
+    }
+}
+}
 
 HostSession::HostSession(TcpSocket listener, protocol::RoomId room, std::string hostName,
                          std::unique_ptr<IBattleCore> core)
@@ -479,10 +496,12 @@ void HostSession::Dispatch(const protocol::BattleUpdate& update,
     if (update.frame.has_value())
     {
         local.frame = update.frame;
+        LimitCardChangesToSeat(*local.frame, protocol::kHostPlayer);
         if (guestJoined_ && guest_.has_value())
         {
             protocol::BattleFrameMessage message;
             message.frame = *update.frame;
+            LimitCardChangesToSeat(message.frame, protocol::kGuestPlayer);
             guest_->Send(protocol::Message{message});
         }
     }

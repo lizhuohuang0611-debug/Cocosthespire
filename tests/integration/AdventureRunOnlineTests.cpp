@@ -87,14 +87,14 @@ bool SameSnapshot(const battle::BattleSnapshot& a, const battle::BattleSnapshot&
              });
 }
 
-// The unchanged join payload must still reject a v19 peer before seating it.
-void CheckV19JoinRejected(network::HostSession& host) {
-  static_assert(protocol::kProtocolVersion == 20);
+// The unchanged join payload must still reject a v23 peer before seating it.
+void CheckV23JoinRejected(network::HostSession& host) {
+  static_assert(protocol::kProtocolVersion == 24);
   std::string error;
   auto oldGuest = network::TcpSocket::Connect("127.0.0.1", host.Port(), 1000, &error);
-  Require(oldGuest.IsValid(), "Cannot connect v19 test guest");
-  auto bytes = protocol::EncodeMessage(protocol::JoinRoomRequest{kRoom, true, "V19Guest"});
-  bytes[4] = 19;
+  Require(oldGuest.IsValid(), "Cannot connect v23 test guest");
+  auto bytes = protocol::EncodeMessage(protocol::JoinRoomRequest{kRoom, true, "V23Guest"});
+  bytes[4] = 23;
   bytes[5] = 0;
   std::size_t written = 0;
   while (written < bytes.size()) {
@@ -124,7 +124,7 @@ class OnlineRunPair {
     host_ = std::make_unique<network::HostSession>(std::move(listener), kRoom, "Host",
         std::make_unique<network::AdventureRunBattleCore>(run_));
     hostClient_ = std::make_unique<network::HostBattleClient>(*host_);
-    if (checkOldVersion) CheckV19JoinRejected(*host_);
+    if (checkOldVersion) CheckV23JoinRejected(*host_);
     ConnectGuest("Guest");
   }
 

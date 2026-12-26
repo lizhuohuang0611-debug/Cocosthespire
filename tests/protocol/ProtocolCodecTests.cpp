@@ -537,8 +537,8 @@ bool RunProtocolCodecTests()
     }
 
     // 边界：不支持的协议版本。
-    static_assert(kProtocolVersion == 20);
-    for (const std::uint8_t oldVersion : {9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19})
+    static_assert(kProtocolVersion == 24);
+    for (const std::uint8_t oldVersion : {9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23})
     {
         std::vector<std::uint8_t> bytes = EncodeMessage(Message{PingMessage{1}});
         bytes[4] = oldVersion;
@@ -893,6 +893,27 @@ bool RunProtocolCodecTests()
             passed &= Check(DecodeMessage(frameType, payload.data(), size, output) ==
                             DecodeStatus::InvalidPayload, "Codec: replay count above 32 rejected");
         }
+    }
+
+    // One assist event carries the contributing seat, not an entity or target ID.
+    {
+        BattleFrame frame{MakeSnapshot(), {{BattleId{7}, 12, 42, AllyAttackAssistEvent{kGuestPlayer, 5, 0}}}};
+        constexpr auto type = static_cast<std::uint16_t>(MessageType::BattleFrame);
+        const auto verify = [&](AllyAttackAssistEvent event, bool valid) {
+            frame.events.front().data = event;
+            const auto payload = EncodePayload(Message{BattleFrameMessage{frame}}, nullptr);
+            Message output;
+            const auto status = DecodeMessage(type, payload.data(), payload.size(), output);
+            if (!valid) return status == DecodeStatus::InvalidPayload;
+            if (status != DecodeStatus::Ok) return false;
+            const auto& events = std::get<BattleFrameMessage>(output).frame.events;
+            const auto* aid = events.size() == 1 ? std::get_if<AllyAttackAssistEvent>(&events.front().data) : nullptr;
+            return aid && aid->player == event.player && aid->prevented == event.prevented && aid->bonus == event.bonus;
+        };
+        passed &= Check(verify({kGuestPlayer, 5, 0}, true) && verify({kHostPlayer, 0, 9}, true),
+                        "Codec: battle assist preserves the seat and each type of contribution");
+        passed &= Check(verify({kGuestPlayer, -1, 5}, false) && verify({kHostPlayer, 5, -1}, false) &&
+                        verify({kHostPlayer, 0, 0}, false), "Codec: negative and empty battle assists rejected");
     }
 
     // Recovery carries the complete ordered inventory, not just a count or an event delta.

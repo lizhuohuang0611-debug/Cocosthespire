@@ -404,6 +404,26 @@ struct CardChangedEvent
     std::optional<DeckEntry> previous;
 };
 
+// Event tag 19. Each seat gets only its own outcomes at the same sequence.
+struct HiddenCardChange
+{
+    PlayerId player{};
+    CardChangeKind kind = CardChangeKind::Acquired;
+    DeckEntry result;
+};
+struct PrivateCardChangeEvent
+{
+    std::vector<HiddenCardChange> outcomes;
+};
+
+// Event tag 20. Status-driven attack aid, before block and card relic modifiers.
+struct AllyAttackAssistEvent
+{
+    PlayerId player{};
+    std::int32_t prevented = 0;
+    std::int32_t bonus = 0;
+};
+
 using BattleEventData = std::variant<
     CardPlayedEvent,
     CardDrawnEvent,
@@ -422,7 +442,9 @@ using BattleEventData = std::variant<
     EnergyGainedEvent,
     HpHealedEvent,
     EnemyPhaseChangedEvent,
-    CardChangedEvent>;
+    CardChangedEvent,
+    PrivateCardChangeEvent,
+    AllyAttackAssistEvent>;
 
 struct BattleEvent
 {

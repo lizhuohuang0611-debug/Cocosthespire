@@ -25,6 +25,10 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
+constexpr auto kCallingBell = cts::content::GeneralBossRelicId(11);
+constexpr auto kAstrolabe = cts::content::GeneralBossRelicId(12);
+constexpr auto kPandorasBox = cts::content::GeneralBossRelicId(15);
+
 std::string DeckEntryName(const cts::battle::DeckEntry& entry)
 {
     const auto* info = cts::content::FindCardInfo(entry.definition);
@@ -337,7 +341,7 @@ private:
         relic_modal_->addChild(veil);
         auto* swallow = EventListenerTouchOneByOne::create();
         swallow->setSwallowTouches(true);
-        swallow->onTouchBegan = [](Touch*, Event*) { return true; };
+        swallow->onTouchBegan = [modal = relic_modal_](Touch*, Event*) { return modal->isVisible(); };
         veil->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
 
         const float width = 660.0f;
@@ -467,7 +471,7 @@ private:
 
     int BossTargetCount(cts::battle::RelicDefinitionId id) const
     {
-        if (id == cts::content::GeneralBossRelicId(12))
+        if (id == kAstrolabe)
         {
             return 3;
         }
@@ -484,22 +488,60 @@ private:
 
     void ConfirmBossRelic(cts::battle::RelicDefinitionId id)
     {
-        auto& session = GameSession::Get();
-        const int need = BossTargetCount(id);
-        if (need > 0)
+        if (BossTargetCount(id) > 0)
         {
             ShowBossTargetModal(id, 0);
             return;
         }
-        if (session.ChooseBossRelic(id, {}))
+        CommitBossRelic(id, {}, "选择首领遗物失败");
+    }
+
+    void CommitBossRelic(cts::battle::RelicDefinitionId id,
+                         const std::vector<std::size_t>& targets, const char* failure_message)
+    {
+        if (boss_relic_committed_)
         {
-            session.AdvanceStage();
+            return;
+        }
+        auto& session = GameSession::Get();
+        const bool has_card_effect = id == kAstrolabe || id == kPandorasBox || id == kCallingBell;
+        const std::vector<CardData> before = has_card_effect ? session.deck() : std::vector<CardData>{};
+        if (!session.ChooseBossRelic(id, targets))
+        {
+            Toast::Show(this, failure_message);
+            return;
+        }
+        boss_relic_committed_ = true;
+        pending_boss_relic_ = cts::battle::RelicDefinitionId{};
+        boss_targets_.clear();
+        CloseRelicModal();
+
+        std::vector<CardReceiptEntry> entries;
+        const auto& after = session.deck();
+        if (id == kAstrolabe && before.size() == after.size())
+        {
+            // Target slots remain stable and contain the actual upgraded transformations.
+            for (const auto slot : targets)
+            {
+                if (slot < after.size()) entries.push_back({after[slot], before[slot]});
+            }
+        }
+        else if ((id == kPandorasBox && before.size() == after.size()) ||
+                 (id == kCallingBell && after.size() == before.size() + 1))
+        {
+            // The box transforms in place. The bell appends its curse and can upgrade other cards.
+            for (std::size_t i = 0; i < before.size(); ++i)
+            {
+                if (before[i].definition_id != after[i].definition_id ||
+                    before[i].upgraded != after[i].upgraded)
+                    entries.push_back({after[i], before[i]});
+            }
+            if (id == kCallingBell) entries.push_back({after.back(), std::nullopt});
+        }
+        ShowCardReceipts(this, std::move(entries), RelicName(id) + " · 牌组结果", []() {
+            GameSession::Get().AdvanceStage();
             SceneRouter::GoToMap();
-        }
-        else
-        {
-            Toast::Show(this, "选择首领遗物失败");
-        }
+        });
     }
 
     void ShowBossTargetModal(cts::battle::RelicDefinitionId id, int page)
@@ -627,18 +669,7 @@ private:
             }
             std::vector<std::size_t> targets = boss_targets_;
             std::sort(targets.begin(), targets.end());
-            auto& current = GameSession::Get();
-            if (current.ChooseBossRelic(id, targets))
-            {
-                pending_boss_relic_ = cts::battle::RelicDefinitionId{};
-                boss_targets_.clear();
-                current.AdvanceStage();
-                SceneRouter::GoToMap();
-            }
-            else
-            {
-                Toast::Show(this, "这些目标无法选择，请重新选择");
-            }
+            CommitBossRelic(id, targets, "这些目标无法选择，请重新选择");
         });
         confirm->SetAccent(true);
         confirm->SetEnabled(static_cast<int>(boss_targets_.size()) == need);
@@ -684,7 +715,7 @@ private:
             desc->setPosition(kDesignWidth * 0.5f, y - 28.0f);
             relic_modal_->addChild(desc);
         }
-        auto* hint = theme::MakeLabel("选择后进入下一阶段", 13.0f, theme::kTextDim);
+        auto* hint = theme::MakeLabel("选择遗物；随机牌组变更会先展示结果", 13.0f, theme::kTextDim);
         hint->setPosition(kDesignWidth * 0.5f, 166.0f);
         relic_modal_->addChild(hint);
     }
@@ -698,6 +729,7 @@ private:
     int selected_ = -1;
     std::optional<std::size_t> group_;
     Node* relic_modal_ = nullptr;
+    bool boss_relic_committed_ = false;
     cts::battle::RelicDefinitionId pending_boss_relic_{};
     std::vector<std::size_t> boss_targets_;
 };

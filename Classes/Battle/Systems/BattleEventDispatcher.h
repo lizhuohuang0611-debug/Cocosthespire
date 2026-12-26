@@ -39,6 +39,7 @@ class BattleEventDispatcher {
     说    明：默认禁用时不保存；不在此处分配公开版本或序号。
    ***************************************************************************/
   void Record(BattleEventData data);
+  void RecordCardChange(CardChangedEvent data, bool reportHidden);
 
   /***************************************************************************
     函数名称：RecordCardMove / RecordCardPlayed
@@ -61,8 +62,8 @@ class BattleEventDispatcher {
   void RecordCardPlayed(const BattleState& state, PlayerId owner,
                         CardInstanceId id, int cost);
 
-  // At publication, suppress card changes for instances that became hidden or were removed.
-  void FilterHiddenCardChanges(const BattleState& state);
+  // Before numbering: preserve public changes and summarize opted-in hidden results.
+  void FinalizeCardChanges(const BattleState& state);
 
   /***************************************************************************
     函数名称：BuildBatch
@@ -95,7 +96,11 @@ class BattleEventDispatcher {
  private:
   const ContentRegistry* content_ = nullptr;
   EventSequence last_published_ = 0;
-  std::vector<BattleEventData> pending_;
+  struct PendingEvent {
+    BattleEventData data;
+    bool reportHiddenCardChange = false;
+  };
+  std::vector<PendingEvent> pending_;
 };
 
 /***************************************************************************

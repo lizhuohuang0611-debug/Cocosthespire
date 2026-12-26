@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.2)
-project(CocosTheSpire VERSION 0.2.0 LANGUAGES C CXX)
+project(CocosTheSpire VERSION 0.2.5 LANGUAGES C CXX)
 set(CTS_VERSION_LABEL "v${CocosTheSpire_VERSION}")
 
 # Core and test configuration
@@ -79,6 +79,8 @@ add_executable(CocosTheSpire WIN32
     Classes/Common/OnlineGame.cpp
     Classes/Common/OnlineGame.h
     Classes/Common/RelicInfo.h
+    Classes/Common/RunHistory.cpp
+    Classes/Common/RunHistory.h
     Classes/Common/SceneRouter.cpp
     Classes/Common/SceneRouter.h
     Classes/Common/UiRandom.h
@@ -125,6 +127,8 @@ add_executable(CocosTheSpire WIN32
     Classes/UI/RelicBar.h
     Classes/UI/IntentBadge.cpp
     Classes/UI/IntentBadge.h
+    Classes/UI/RunRecap.cpp
+    Classes/UI/RunRecap.h
     Classes/UI/StatusRow.cpp
     Classes/UI/StatusRow.h
     Classes/UI/Theme.cpp
