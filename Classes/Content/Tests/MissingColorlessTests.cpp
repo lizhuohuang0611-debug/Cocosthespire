@@ -220,7 +220,7 @@ void DiscoveryTcp() {
   net::HostSession host(std::move(listener), room, "Host", std::make_unique<net::BattleCoreAdapter>(registry));
   net::HostBattleClient local(host);
   net::GuestBattleClient guest("127.0.0.1", host.Port(), room, "Guest");
-  Check(protocol::kProtocolVersion == 24 && guest.Valid() && guest.StartJoin(), "TCP v24 join failed");
+  Check(guest.Valid() && guest.StartJoin(), "TCP guest join failed");
   std::vector<BattleUpdate> hostUpdates, guestUpdates;
   const auto pump = [&](const auto& done) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
@@ -246,9 +246,16 @@ void DiscoveryTcp() {
   };
   const auto sameSnapshot = [&] {
     const auto a = local.latestSnapshot(), b = guest.latestSnapshot();
-    Check(a && b && protocol::EncodeMessage(protocol::SnapshotResponseMessage{net::ToProtocol(*a)}) ==
-                    protocol::EncodeMessage(protocol::SnapshotResponseMessage{net::ToProtocol(*b)}),
-          "TCP clients received different public snapshots");
+    Check(a && b, "TCP clients did not both receive a snapshot");
+    const bool guestChoice = b->pendingChoice && b->pendingChoice->owner == kB;
+    auto expectedPublic = net::ToProtocol(guestChoice ? *b : *a);
+    if (expectedPublic.pendingChoice) {
+      expectedPublic.pendingChoice->options.clear();
+      expectedPublic.pendingChoice->cardOptions.clear();
+    }
+    Check(protocol::EncodeMessage(protocol::SnapshotResponseMessage{std::move(expectedPublic)}) ==
+          protocol::EncodeMessage(protocol::SnapshotResponseMessage{net::ToProtocol(guestChoice ? *a : *b)}),
+          "TCP public snapshots differ or reveal the other seat's private card choice");
     return *b;
   };
   const auto command = [&](IBattleClient& client, BattleCommand message, CommandState expected) {

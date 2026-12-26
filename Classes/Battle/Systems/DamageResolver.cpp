@@ -26,8 +26,8 @@ DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
   }
 
   DamageResult result;
-  // 目标可能在前一个行为中死亡。此时跳过，而不是再次扣血。
-  if (hp == 0) {
+  // 死亡或处于换阶段保护的目标都不结算伤害，但后者仍然存活、可以行动。
+  if (hp == 0 || (enemy && enemy->dragonTransitionGuard)) {
     result.skipped = true;
     return result;
   }
@@ -48,7 +48,7 @@ DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
   if (enemy) result.hp_lost = EnemyReactions::LimitHpLoss(*enemy, result.hp_lost);
   if (enemy && enemy->monster == MonsterMechanic::Swordsman && result.hp_lost >= 4) {
     for (auto& mirror : state.enemies) {
-      if (mirror.monster != MonsterMechanic::Mirror || !mirror.isAlive() ||
+      if (mirror.monster != MonsterMechanic::Mirror || !mirror.isAlive() || mirror.dragonTransitionGuard ||
           EnemyReactions::MirrorLeader(state, mirror) != enemy) continue;
       if (mirror.hp > mirror.maxHp || mirror.block < 0) return ActionFault{ActionFaultCode::StateInvariant};
       // 分伤以剑士扣盾、减伤及当前生命上限后的实际失血为基数；不再应用倒影的防御。

@@ -215,6 +215,17 @@ bool OnlineLobby::StartHost(const std::string& roomName, const std::string& host
     return true;
 }
 
+void OnlineLobby::SetReplayRecorderFactory(std::function<std::unique_ptr<cts::content::ReplayCapture>()> factory)
+{
+    replayRecorderFactory_ = std::move(factory);
+}
+
+std::uint64_t OnlineLobby::RollAdventureSeed()
+{
+    std::random_device entropy;
+    return std::uniform_int_distribution<std::uint64_t>{}(entropy);
+}
+
 bool OnlineLobby::StartAdventureHost(const std::string& roomName, const std::string& hostName,
                                      std::uint64_t seed, protocol::RoomId room,
                                      const RoomDiscoveryConfig& config)
@@ -249,6 +260,34 @@ bool OnlineLobby::StartAdventureHost(const std::string& roomName, const std::str
         {
             pendingGuestActions_.push_back(payload);
         });
+    lastError_.clear();
+    return true;
+}
+
+std::optional<std::uint64_t> OnlineLobby::HostAdventureSeed() const
+{
+    return host_ && adventureCore_ ? std::optional<std::uint64_t>{runSeed_} : std::nullopt;
+}
+
+bool OnlineLobby::RerollAdventureSeed()
+{
+    if (!HostAdventureSeed() || adventureStarted_)
+    {
+        lastError_ = "只能在冒险开始前重掷种子";
+        return false;
+    }
+    // A manual reroll must visibly change the pending seed.
+    try
+    {
+        auto next = RollAdventureSeed();
+        if (next == runSeed_) next ^= 1;
+        runSeed_ = next;
+    }
+    catch (const std::exception&)
+    {
+        lastError_ = "无法生成随机种子";
+        return false;
+    }
     lastError_.clear();
     return true;
 }
@@ -599,6 +638,17 @@ bool OnlineLobby::TryFinishSetup()
             seats, std::move(*stageMap), runSeed_, std::set<cts::content::EventId>{},
             cts::content::AdventureBalance{}, cts::content::AdventureMode::Campaign,
             std::nullopt, true);
+        if (replayRecorderFactory_)
+        {
+            try
+            {
+                run->SetReplayCapture(replayRecorderFactory_());
+            }
+            catch (...)
+            {
+                // Recording is optional; a factory failure cannot stop play.
+            }
+        }
         hostRun_ = std::move(run);
         hostAdventure_ = std::make_unique<AdventureRunHost>(*hostRun_);
         if (adventureCore_ != nullptr)

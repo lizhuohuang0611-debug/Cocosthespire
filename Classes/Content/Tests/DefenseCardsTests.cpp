@@ -270,10 +270,15 @@ void CheckPoison(bool up) {
   f.Play(S(313));
   const auto enemy = f.Enemy().id;
   Check(f.PoisonHits(enemy) == (up ? std::vector<int>{9, 8, 7, 6} : std::vector<int>{9, 8, 7}) &&
-        Stacks(f.Enemy(), kPoisonStatus) == (up ? 5 : 6), "主动结毒须合计双方的触媒并逐次扣层");
+        Stacks(f.Enemy(), kPoisonStatus) == (up ? 5 : 6) &&
+        Stacks(f.Enemy(), kPoisonDamagePreviewViewStatus) == (up ? 14 : 15),
+        "主动结毒与下一次预览须合计双方触媒并逐次扣层");
   f.Next();
   Check(f.PoisonHits(enemy) == (up ? std::vector<int>{5, 4, 3, 2} : std::vector<int>{6, 5, 4}) &&
-        f.Hero().hp == 98 && f.Hero(1).hp == 98, "触媒只追加敌人毒伤，不得倍增玩家毒伤");
+        f.Hero().hp == 98 && f.Hero(1).hp == 98 &&
+        Stacks(f.Hero(), kPoisonDamagePreviewViewStatus) == 1 &&
+        Stacks(f.Hero(1), kPoisonDamagePreviewViewStatus) == 1,
+        "触媒只追加敌人毒伤，不得倍增玩家的结算或预览");
   f.Next();
   Check(f.Damage() == 45 && !Stacks(f.Enemy(), kPoisonStatus) && f.PoisonHits(enemy).size() == (up ? 1u : 3u),
         "敌人毒层耗尽时应停止后续触媒");

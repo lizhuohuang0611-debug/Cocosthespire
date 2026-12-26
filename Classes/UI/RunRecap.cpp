@@ -12,9 +12,11 @@
 #include <vector>
 
 #include "Common/Constants.h"
+#include "Common/ReplayLocal.h"
 #include "Common/RunHistory.h"
 #include "Content/CardCatalog.h"
 #include "Content/Characters.h"
+#include "UI/ReplayPlayer.h"
 #include "UI/Theme.h"
 
 USING_NS_CC;
@@ -169,6 +171,7 @@ struct RunRecap::Model
     std::vector<RunStatistics> history;
     std::optional<std::size_t> history_selection;
     std::optional<std::size_t> fight;
+    std::string replay_notice;
     Tab tab = Tab::Totals;
     std::size_t page = 0;
     std::size_t history_page = 0;
@@ -226,12 +229,14 @@ bool RunRecap::Init(std::unique_ptr<Model> model, OnClose on_close)
     model_ = std::move(model);
     on_close_ = std::move(on_close);
 
+    chrome_ = Node::create();
+    addChild(chrome_);
     auto* veil = DrawNode::create();
     veil->drawSolidRect(Vec2::ZERO, Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.66f));
-    addChild(veil);
+    chrome_->addChild(veil);
     auto* swallow = EventListenerTouchOneByOne::create();
     swallow->setSwallowTouches(true);
-    swallow->onTouchBegan = [this](Touch*, Event*) { return !closed_; };
+    swallow->onTouchBegan = [this](Touch*, Event*) { return !closed_ && !replay_open_; };
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
     auto* wheel = EventListenerMouse::create();
     wheel->onMouseScroll = [this](Event* event) {
@@ -240,7 +245,7 @@ bool RunRecap::Init(std::unique_ptr<Model> model, OnClose on_close)
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(wheel, veil);
     auto* keyboard = EventListenerKeyboard::create();
     keyboard->onKeyPressed = [this](EventKeyboard::KeyCode key, Event* event) {
-        if (closed_ || key != EventKeyboard::KeyCode::KEY_ESCAPE) return;
+        if (closed_ || replay_open_ || key != EventKeyboard::KeyCode::KEY_ESCAPE) return;
         event->stopPropagation();
         Close();
     };
@@ -250,10 +255,10 @@ bool RunRecap::Init(std::unique_ptr<Model> model, OnClose on_close)
     theme::DrawPanel(panel, Rect(kLeft - 22.0f, 45.0f, kRight - kLeft + 44.0f, 630.0f),
                      12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
                      theme::ToColor4F(theme::kGold, 0.65f));
-    addChild(panel);
-    ButtonAt(this, "关闭 (Esc)", kRight - 68.0f, 641.0f, 136.0f, [this]() { Close(); });
+    chrome_->addChild(panel);
+    ButtonAt(chrome_, "关闭 (Esc)", kRight - 68.0f, 641.0f, 136.0f, [this]() { Close(); });
     body_ = Node::create();
-    addChild(body_);
+    chrome_->addChild(body_);
     Render();
     return true;
 }
@@ -276,6 +281,40 @@ void RunRecap::RequestRender()
         // Page controls are themselves part of the replaced body.
         scheduleOnce([this](float) { if (!closed_) Render(); }, 0.0f, "run_recap_render");
     }
+}
+
+void RunRecap::OpenFightReplay()
+{
+    using cts::records::ReplayStatus;
+    auto& m = *model_;
+    const auto* run = m.Selected();
+    if (closed_ || replay_open_ || !m.history_selection || !run || !m.fight || *m.fight >= run->fights.size()) return;
+    const auto& fight = run->fights[*m.fight];
+    if (!fight.outcome || !fight.replayAttempt) return;
+
+    auto replay = LoadLocalReplay(run->id, fight.id, fight.replayAttempt);
+    switch (replay.status)
+    {
+        case ReplayStatus::Ready:
+            if (replay.record && ReplayPlayer::Open(this, std::move(*replay.record), [this]() {
+                replay_open_ = false;
+                chrome_->setVisible(true);
+                RequestRender();
+            }))
+            {
+                m.replay_notice.clear();
+                replay_open_ = true;
+                chrome_->setVisible(false);
+                return;
+            }
+            m.replay_notice = "无法打开此战回放。";
+            break;
+        case ReplayStatus::Missing: m.replay_notice = "本机找不到此战回放；文件可能已被清理。"; break;
+        case ReplayStatus::Unsupported: m.replay_notice = "此战回放与当前版本不兼容。"; break;
+        case ReplayStatus::Invalid: m.replay_notice = "此战回放记录不完整或已损坏。"; break;
+        case ReplayStatus::IoError: m.replay_notice = "暂时无法读取此战回放，请稍后重试。"; break;
+    }
+    RequestRender();
 }
 
 void RunRecap::Render()
@@ -379,6 +418,21 @@ void RunRecap::Render()
             const bool active = *m.fight == run->fights.size();
             fight = active ? (run->active ? &*run->active : nullptr) : &run->fights[*m.fight];
             if (fight) LabelAt(body_, FightName(*m.fight, *fight, active), kCenter, 489.0f, 21.0f, theme::kGold);
+            if (m.history_selection && !active && fight && fight->outcome)
+            {
+                if (fight->replayAttempt)
+                {
+                    ButtonAt(body_, "观看战斗回放", kRight - 92.0f, 85.0f, 184.0f,
+                             [this]() { OpenFightReplay(); }, true, true);
+                    if (!m.replay_notice.empty())
+                        LabelAt(body_, m.replay_notice, kRight - 205.0f, 129.0f, 15.0f, theme::kTextDim, false, 405.0f);
+                }
+                else
+                {
+                    LabelAt(body_, "本机没有此战回放（旧记录或访客）", kRight - 167.0f, 85.0f,
+                            15.0f, theme::kTextDim, false, 328.0f);
+                }
+            }
             ButtonAt(body_, "返回战斗索引", kCenter, 85.0f, 180.0f, [this]() {
                 model_->fight.reset();
                 RequestRender();
@@ -448,7 +502,7 @@ void RunRecap::Render()
             const bool active = i == run->fights.size();
             const auto& fight = active ? *run->active : run->fights[i];
             ButtonAt(body_, FightName(i, fight, active), kCenter, 490.0f - (i - start) * 48.0f,
-                     926.0f, [this, i]() { model_->fight = i; RequestRender(); }, true, active);
+                     926.0f, [this, i]() { model_->fight = i; model_->replay_notice.clear(); RequestRender(); }, true, active);
         }
         return;
     }

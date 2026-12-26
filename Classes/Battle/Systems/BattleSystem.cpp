@@ -18,6 +18,7 @@
 
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/ActionExecutor.h"
+#include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/BossMechanics.h"
 #include "Battle/Systems/EnemyReactions.h"
@@ -341,10 +342,15 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
   result.outcome = state.outcome;
   result.lastEvent = state.events.lastPublished();
   const auto index = IndexCards(state);
+  const auto appendPoisonPreview = [&](CombatantView& unit) {
+    if (const int damage = PreviewPoisonDamage(state, unit.id); damage > 0)
+      unit.statuses.push_back({kPoisonDamagePreviewViewStatus, damage, std::nullopt});
+  };
   for (const auto& player : state.players) {
     PlayerView view{};
     view.player = player.player;
     view.combatant = Combatant(player);
+    appendPoisonPreview(view.combatant);
     AppendPlayerAbilities(state, player, view.combatant);
     view.energy = player.energy;
     view.ready = player.ready;
@@ -360,6 +366,9 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
   }
   for (const auto& enemy : state.enemies) {
     auto combatant = Combatant(enemy);
+    appendPoisonPreview(combatant);
+    if (enemy.isAlive() && enemy.dragonTransitionGuard)
+      combatant.statuses.push_back({kDragonTransitionGuardViewStatus, 1, std::nullopt});
     if (EnemyDefeat::IsFeigning(enemy)) combatant.statuses.push_back({kFeigningViewStatus, 1, std::nullopt});
     if (enemy.monsterEscaped) combatant.statuses.push_back({kEscapedViewStatus, 1, std::nullopt});
     if (enemy.isAlive() && (enemy.monster == MonsterMechanic::Mirror ||

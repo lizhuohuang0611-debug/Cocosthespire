@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "Common/BattleFacadeAdapter.h"
+#include "Core/Contracts/StatusIds.h"
 #include "EventTestRegistry.h"
 #include "Network/BattleCoreAdapter.h"
 #include "Network/ClientSession.h"
@@ -136,31 +138,15 @@ bool SameSnapshot(const battle::BattleSnapshot& left, const battle::BattleSnapsh
     {
         const battle::ChoiceView& a = *left.pendingChoice;
         const battle::ChoiceView& b = *right.pendingChoice;
+        const auto entities = [](const auto& choice) {
+            std::vector<battle::EntityId> result;
+            for (const auto& option : choice.options)
+                if (const auto* entity = std::get_if<battle::EntityId>(&option)) result.push_back(*entity);
+            return result;
+        };
         if (a.request != b.request || a.owner != b.owner || a.rule.domain != b.rule.domain ||
             a.rule.minCount != b.rule.minCount || a.rule.maxCount != b.rule.maxCount ||
-            a.options.size() != b.options.size())
-        {
-            return false;
-        }
-        for (std::size_t i = 0; i < a.options.size(); ++i)
-        {
-            if (a.options[i].index() != b.options[i].index())
-            {
-                return false;
-            }
-            if (std::holds_alternative<battle::EntityId>(a.options[i]))
-            {
-                if (std::get<battle::EntityId>(a.options[i]) != std::get<battle::EntityId>(b.options[i]))
-                {
-                    return false;
-                }
-            }
-            else if (std::get<battle::CardInstanceId>(a.options[i]) !=
-                     std::get<battle::CardInstanceId>(b.options[i]))
-            {
-                return false;
-            }
-        }
+            entities(a) != entities(b)) return false;
     }
     if (left.players.size() != right.players.size() || left.enemies.size() != right.enemies.size())
     {
@@ -472,6 +458,173 @@ bool Test1StartIndependentHands()
     return ok;
 }
 
+bool TestPrivatePilesAndMixedSeatReceipts()
+{
+    OnlinePair pair;
+    pair.InitAdventure(BattleDeck({kStrike, kStrike, kStrike, kStrike, kStrike, kStrike, kStrike}),
+                       BattleDeck({kDraw, kDraw, kDraw, kDraw, kDraw, kDraw, kDraw}));
+    if (!pair.JoinAndStart(protocol::BattleId{105})) return false;
+    const auto hostCards = pair.hostClient->PileCards(battle::CardZone::Draw);
+    const auto guestCards = pair.guest->PileCards(battle::CardZone::Draw);
+    const auto faces = [](const auto& cards, battle::CardDefinitionId definition, std::size_t count) {
+        if (cards.size() != count) return false;
+        for (const auto& card : cards)
+            if (card.definition != definition || card.id != battle::CardInstanceId{}) return false;
+        return true;
+    };
+    if (!faces(hostCards, kStrike, 2) || !faces(guestCards, kDraw, 2)) return false;
+    const auto initial = pair.hostClient->latestSnapshot();
+    const auto* card = FindCard(*initial, kHostSeat, kStrike);
+    const auto play = pair.HostSubmit(initial->stamp,
+        battle::PlayCardCommand{card->id, {initial->enemies.front().combatant.id}});
+    if (!pair.Pump([&]() { return FindResult(pair.hostUpdates, play) && pair.BothSynced(protocol::BattleId{105}); }) ||
+        !faces(pair.hostClient->PileCards(battle::CardZone::Discard), kStrike, 1) ||
+        !pair.guest->PileCards(battle::CardZone::Discard).empty()) return false;
+    const auto hostMark = pair.hostUpdates.size();
+    const auto guestMark = pair.guestUpdates.size();
+    protocol::BattleUpdate mixed;
+    protocol::CommandResult receipt;
+    receipt.key = {protocol::BattleId{105}, protocol::kHostPlayer, protocol::CommandId{500}};
+    receipt.state = protocol::CommandState::Resolved;
+    receipt.version = pair.hostClient->latestSnapshot()->stamp.version;
+    mixed.results.push_back(receipt);
+    receipt.key.player = protocol::kGuestPlayer;
+    mixed.results.push_back(receipt);
+    pair.host->InjectLocalUpdate(mixed);
+    const auto id = battle::CommandId{500};
+    if (!pair.Pump([&]() { return FindResult(pair.hostUpdates, id, hostMark) &&
+                                   FindResult(pair.guestUpdates, id, guestMark); })) return false;
+    return FindResult(pair.hostUpdates, id, hostMark)->key.player == kHostSeat &&
+           FindResult(pair.guestUpdates, id, guestMark)->key.player == kGuestSeat &&
+           pair.hostUpdates.back().results.size() == 1 && pair.guestUpdates.back().results.size() == 1;
+}
+
+class ScriptedBattleClient final : public cocosthespire::IBattleViewClient
+{
+public:
+    battle::CommandId submit(battle::BattleViewStamp, battle::BattleCommand command) override
+    {
+        commands.push_back(std::move(command));
+        return battle::CommandId{commands.size()};
+    }
+    std::optional<battle::BattleSnapshot> latestSnapshot() const override { return snapshot; }
+    std::vector<battle::BattleUpdate> pollUpdates() override { return std::exchange(updates, {}); }
+    const cocosthespire::CardData* FindCard(battle::CardDefinitionId) const override { return &face; }
+    std::string EnemyName(battle::EntityId) const override { return "Enemy"; }
+
+    void Receipt(battle::BattleId battleId, battle::PlayerId player, battle::CommandId id,
+                 battle::CommandState state, battle::BattleVersion version)
+    {
+        battle::BattleUpdate update;
+        battle::CommandResult result{};
+        result.key = {battleId, player, id};
+        result.state = state;
+        result.version = version;
+        update.results.push_back(result);
+        updates.push_back(std::move(update));
+    }
+    void Frame(battle::BattleVersion version, std::uint64_t choice = 0)
+    {
+        snapshot.stamp.version = version;
+        if (choice != 0)
+        {
+            snapshot.pendingChoice = battle::ChoiceView{battle::ChoiceRequestId{choice}, kGuestSeat,
+                {battle::TargetDomain::OwnHand, 0, 1}, {}, {}};
+        }
+        else snapshot.pendingChoice.reset();
+        battle::BattleUpdate update;
+        update.frame = battle::BattleFrame{snapshot, {}};
+        updates.push_back(std::move(update));
+    }
+    battle::BattleSnapshot snapshot{};
+    cocosthespire::CardData face;
+    std::vector<battle::BattleCommand> commands;
+    std::vector<battle::BattleUpdate> updates;
+};
+
+bool TestFacadeConfirmsOnlyMatchingTerminalReceiptAndVersion()
+{
+    auto client = std::make_unique<ScriptedBattleClient>();
+    auto* script = client.get();
+    const battle::BattleId battleId{106};
+    script->snapshot.stamp = {battleId, 1, 1};
+    script->snapshot.phase = battle::BattlePhase::PlayerAction;
+    auto& local = script->snapshot.players.emplace_back();
+    local.player = kGuestSeat;
+    local.combatant.hp = 50;
+    local.energy = 3;
+    local.hand.push_back({battle::CardInstanceId{1}, battle::CardDefinitionId{90001}, false, 1});
+    local.hand.push_back({battle::CardInstanceId{2}, battle::CardDefinitionId{90001}, false, 1});
+    cocosthespire::BattleFacadeAdapter facade(std::move(client), kGuestSeat);
+    if (!facade.PlayCard(0, -1).ok() || !facade.CombatActionPending() ||
+        facade.GetState().player.energy != 3 || facade.EndTurn().ok() || script->commands.size() != 1) return false;
+    const auto initial = battle::CommandId{1};
+    script->Receipt(battleId, kGuestSeat, initial, battle::CommandState::WaitingForInput, 2);
+    script->Frame(2, 1);
+    facade.Poll();
+    if (!facade.GetState().pending_choice.active || !facade.CombatActionPending() || !facade.ChooseCards({}).ok())
+        return false;
+    script->Receipt(battleId, kGuestSeat, initial, battle::CommandState::WaitingForInput, 3);
+    script->Frame(3, 2);
+    facade.Poll();
+    if (facade.GetState().pending_choice.request_id != 2 || !facade.CombatActionPending() || !facade.ChooseCards({}).ok())
+        return false;
+    script->Receipt(battleId, kHostSeat, initial, battle::CommandState::Resolved, 3);
+    script->Receipt(battle::BattleId{999}, kGuestSeat, initial, battle::CommandState::Resolved, 3);
+    script->Receipt(battleId, kGuestSeat, battle::CommandId{3}, battle::CommandState::Resolved, 3);
+    facade.Poll();
+    if (!facade.CombatActionPending()) return false;
+    script->Receipt(battleId, kGuestSeat, initial, battle::CommandState::Resolved, 4);
+    facade.Poll();
+    if (!facade.CombatActionPending() || facade.GetState().player.energy != 3) return false;
+    local.energy = 2;
+    local.hand.erase(local.hand.begin());
+    script->Frame(4);
+    facade.Poll();
+    if (facade.CombatActionPending() || facade.GetState().player.energy != 2 || !facade.PlayCard(0, -1).ok()) return false;
+    script->Frame(5);
+    facade.Poll();
+    if (!facade.CombatActionPending()) return false;
+    script->Receipt(battleId, kGuestSeat, battle::CommandId{4}, battle::CommandState::Resolved, 5);
+    facade.Poll();
+    return !facade.CombatActionPending() && facade.EndTurn().ok() && facade.CombatActionPending() &&
+           !facade.EndTurn().ok() && script->commands.size() == 5 &&
+           std::holds_alternative<battle::EndTurnCommand>(script->commands.back());
+}
+
+bool TestGuardedDragonKeepsHudButCannotBeAimed()
+{
+    auto client = std::make_unique<ScriptedBattleClient>();
+    auto* script = client.get();
+    script->snapshot.stamp = {battle::BattleId{107}, 1, 1};
+    script->snapshot.phase = battle::BattlePhase::PlayerAction;
+    auto& local = script->snapshot.players.emplace_back();
+    local.player = kGuestSeat;
+    local.combatant.hp = 20;
+    local.combatant.statuses.push_back({battle::kPoisonDamagePreviewViewStatus, 5});
+    local.energy = 3;
+    local.hand.push_back({battle::CardInstanceId{1}, battle::CardDefinitionId{90001}, false, 1});
+    script->face.target = cocosthespire::TargetType::kSingleEnemy;
+    script->face.damage = 8;
+    auto& dragon = script->snapshot.enemies.emplace_back();
+    dragon.combatant.id = battle::EntityId{90};
+    dragon.combatant.hp = dragon.combatant.maxHp = 150;
+    dragon.combatant.statuses = {{battle::kPoisonStatus, 9}, {battle::kPoisonDamagePreviewViewStatus, 4},
+                                {battle::kDragonTransitionGuardViewStatus, 1}};
+    dragon.intent.emplace();
+    cocosthespire::BattleFacadeAdapter facade(std::move(client), kGuestSeat);
+    const auto& view = facade.GetState();
+    if (view.player.poison_preview != 5 || !view.player.statuses.empty() ||
+        view.enemies[0].hp != 150 || !view.enemies[0].has_intent || !view.enemies[0].transition_guard ||
+        view.enemies[0].poison_preview != 4 || view.enemies[0].statuses.size() != 1 ||
+        facade.PreviewAttackDamage(1, 90) || facade.PlayCard(0, 90).ok() || !script->commands.empty()) return false;
+    dragon.combatant.statuses.resize(1);
+    script->Frame(2);
+    facade.Poll();
+    return !facade.GetState().enemies[0].transition_guard && facade.GetState().enemies[0].poison_preview == 0 &&
+           facade.PreviewAttackDamage(1, 90) == 8 && facade.PlayCard(0, 90).ok();
+}
+
 bool Test2InterleavedPlays()
 {
     bool ok = true;
@@ -713,8 +866,10 @@ bool Test5ChoiceInvalidAndRecovery()
     ok = ok && SameSnapshot(snap, guestSnap) && snap.pendingChoice.has_value() &&
          snap.pendingChoice->owner == kGuestSeat &&
          snap.pendingChoice->rule.domain == battle::TargetDomain::OwnHand &&
-         snap.pendingChoice->options.size() == 1 &&
-         std::holds_alternative<battle::CardInstanceId>(snap.pendingChoice->options[0]);
+         snap.pendingChoice->options.empty() && snap.pendingChoice->cardOptions.empty() &&
+         guestSnap.pendingChoice && guestSnap.pendingChoice->options.size() == 1 &&
+         guestSnap.pendingChoice->cardOptions.size() == 1 &&
+         std::holds_alternative<battle::CardInstanceId>(guestSnap.pendingChoice->options[0]);
     const battle::CommandResult* playResult = FindResult(pair.guestUpdates, playId);
     ok = ok && playResult != nullptr &&
          playResult->state == battle::CommandState::WaitingForInput &&
@@ -730,7 +885,7 @@ bool Test5ChoiceInvalidAndRecovery()
     }
     ok = ok && !hostSawGuestReceipt;
 
-    const battle::ChoiceView pending = *snap.pendingChoice;
+    const battle::ChoiceView pending = *guestSnap.pendingChoice;
     const battle::BattleVersion waitingVersion = snap.stamp.version;
     const battle::EventSequence waitingEvent = snap.lastEvent;
     const battle::ClientSequence seqBeforeInvalid = pair.guest->Session()->NextClientSequence();
@@ -793,6 +948,9 @@ bool Test5ChoiceInvalidAndRecovery()
             }
         }
     }
+    const auto* initiatingResult = FindResult(pair.guestUpdates, playId, replyMark);
+    ok = ok && initiatingResult && initiatingResult->state == battle::CommandState::Resolved &&
+         initiatingResult->version == snap.stamp.version;
     ok = ok && hasStrength && snap.phase == battle::BattlePhase::PlayerAction &&
          snap.stamp.round == 1;
     return ok;
@@ -1163,6 +1321,12 @@ bool RunRealCoreIntegrationTests()
 {
     Check(Test1StartIndependentHands(),
           "real integration 1: two-player start with independent hands, energy and intents");
+    Check(TestPrivatePilesAndMixedSeatReceipts(),
+          "real TCP: seat-private pile faces and per-receipt routing in mixed-seat update");
+    Check(TestFacadeConfirmsOnlyMatchingTerminalReceiptAndVersion(),
+          "battle facade: multiple choices wait for owning receipt and snapshot, with one action in flight");
+    Check(TestGuardedDragonKeepsHudButCannotBeAimed(),
+          "battle facade: guarded Dragon retains health and intent but cannot be aimed; poison is not duplicated");
     Check(Test2InterleavedPlays(),
           "real integration 2: host and guest interleaved plays share one authoritative state");
     Check(Test3DuplicateCommand(),

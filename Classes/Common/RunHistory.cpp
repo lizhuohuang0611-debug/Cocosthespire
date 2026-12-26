@@ -193,9 +193,28 @@ bool StoreRunHistory(const RunStatistics& statistics)
         const std::lock_guard<std::mutex> lock(historyMutex);
         auto history = ReadHistory(path);
         if (!history) return false;
-        for (const auto& record : *history)
+        for (auto& record : *history)
         {
-            if (record.statistics.id == statistics.id) return true;
+            if (record.statistics.id != statistics.id) continue;
+            // A same-machine guest can save the public record before the host. Add only
+            // missing local references if both histories describe the exact same result.
+            using Encoding = cts::content::RunStatisticsEncoding;
+            if (EncodeRunStatistics(record.statistics, Encoding::OnlineProjection) !=
+                EncodeRunStatistics(statistics, Encoding::OnlineProjection)) return true;
+            bool changed = false;
+            for (std::size_t i = 0; i < record.statistics.fights.size(); ++i)
+            {
+                auto& key = record.statistics.fights[i].replayAttempt;
+                const auto local = statistics.fights[i].replayAttempt;
+                if (!key && local)
+                {
+                    key = local;
+                    changed = true;
+                }
+            }
+            if (!changed) return true;
+            record.bytes = EncodeRunStatistics(record.statistics);
+            return !record.bytes.empty() && WriteHistory(path, *history);
         }
         if (history->size() == kMaxEntries) history->pop_back();
         history->insert(history->begin(), {statistics, std::move(bytes)});

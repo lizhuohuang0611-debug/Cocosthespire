@@ -2,6 +2,7 @@
 #include "Common/Constants.h"
 
 #include <cstdint>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -150,15 +151,33 @@ public:
                 return;
             }
             host_ready_ = false;
-            if (!lobby_.StartAdventureHost("联机房间", "房主"))
+            try
             {
-                Toast::Show(this, lobby_.LastError());
+                const auto seed = cts::network::OnlineLobby::RollAdventureSeed();
+                if (!lobby_.StartAdventureHost("联机房间", "房主", seed))
+                {
+                    Toast::Show(this, lobby_.LastError());
+                }
+            }
+            catch (const std::exception&)
+            {
+                Toast::Show(this, "无法生成随机种子");
             }
             RefreshUi();
         });
         host_create_->SetAccent(true);
-        host_create_->setPosition(330.0f, 394.0f);
+        host_create_->setPosition(200.0f, 394.0f);
         addChild(host_create_);
+
+        seed_label_ = theme::MakeLabel("", 16.0f, theme::kGold);
+        seed_label_->setPosition(330.0f, 443.0f);
+        addChild(seed_label_);
+        seed_roll_ = FlatButton::Create("重掷种子", Size(168, 46), [this]() {
+            if (!lobby_.RerollAdventureSeed()) Toast::Show(this, lobby_.LastError());
+            RefreshUi();
+        });
+        seed_roll_->setPosition(462.0f, 394.0f);
+        addChild(seed_roll_);
 
         host_ready_button_ = FlatButton::Create("准备", Size(220, 50), [this]() {
             if (!lobby_.Hosting())
@@ -427,6 +446,9 @@ private:
             host_stop_->SetEnabled(true);
         }
         host_status_->setString(host_text);
+        const auto seed = lobby_.HostAdventureSeed();
+        seed_label_->setString(seed ? "冒险种子：" + std::to_string(*seed) : "建房时生成随机冒险种子");
+        seed_roll_->SetEnabled(seed.has_value() && !lobby_.HostAdventureStarted());
 
         RefreshGuestUi();
         RefreshRoomButtons();
@@ -556,6 +578,8 @@ private:
     std::vector<cts::network::DiscoveredRoom> shown_rooms_;
     std::vector<FlatButton*> room_buttons_;
     Label* host_status_ = nullptr;
+    Label* seed_label_ = nullptr;
+    FlatButton* seed_roll_ = nullptr;
     Label* guest_status_ = nullptr;
     Label* direct_hint_ = nullptr;
     Label* direct_input_ = nullptr;

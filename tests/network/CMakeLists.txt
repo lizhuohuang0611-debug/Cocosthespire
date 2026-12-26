@@ -14,6 +14,7 @@ target_link_libraries(cts_network_tests PRIVATE cts_network)
 add_test(NAME cts_network_tests COMMAND cts_network_tests)
 
 add_executable(cts_real_network_tests
+    ${CMAKE_SOURCE_DIR}/Classes/Common/BattleFacadeAdapter.cpp
     RealCoreTestMain.cpp
     TestSupport.h
     RealCoreIntegrationTests.cpp

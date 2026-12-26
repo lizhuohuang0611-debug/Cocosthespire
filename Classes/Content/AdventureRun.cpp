@@ -106,7 +106,7 @@ AdventureRun::AdventureRun(const std::vector<AdventureSeat>& seats, StageMap map
     throw std::invalid_argument("冒险经济参数越界");
   }
   resources_.EnterMap(rooms_.Rooms().Map().stage);
-  statistics_ = NewStatistics(seed_, resources_, false, mode_ == AdventureMode::BattleTest);
+  statistics_ = NewStatistics(seed_, resources_, false, mode_ != AdventureMode::Campaign);
 }
 
 AdventureRun::AdventureRun(AdventureCheckpoint saved)
@@ -123,6 +123,19 @@ AdventureRun::AdventureRun(AdventureCheckpoint saved)
                return player.hp > 0;
              })) statistics_.outcome = BattleOutcome::Defeat;
   }
+}
+
+AdventureRun::~AdventureRun() { AbortReplay(); }
+
+void AdventureRun::SetReplayCapture(std::unique_ptr<ReplayCapture> capture) noexcept {
+  AbortReplay();
+  replayCapture_ = std::move(capture);
+}
+
+void AdventureRun::AbortReplay() noexcept {
+  if (!replayActive_) return;
+  replayActive_ = false;
+  replayCapture_->Abort();
 }
 
 RunStatistics AdventureRun::StableStatistics() const {
@@ -155,13 +168,18 @@ std::vector<CardView> AdventureRun::PileCards(PlayerId player, CardZone zone) co
 }
 
 void AdventureRun::MarkAssisted() {
-  statistics_.assisted = true;
+  AbortReplay();
+  const auto mark = [](RunStatistics& stats) {
+    stats.assisted = true;
+    for (auto& fight : stats.fights) fight.replayAttempt = 0;
+  };
+  mark(statistics_);
   // Rollback drops the attempt, not the fact that this run used debug tools.
-  if (entrance_ && entrance_->statistics) entrance_->statistics->assisted = true;
+  if (entrance_ && entrance_->statistics) mark(*entrance_->statistics);
 }
 
 battle::BattleUpdate AdventureRun::DebugWin(battle::BattleId id) {
-  if (!session_ || session_->id != id) return {};
+  if (mode_ == AdventureMode::Tutorial || !session_ || session_->id != id) return {};
   auto update = core_.debugWin(id);
   if (update.frame || update.stopped) MarkAssisted();
   RecordBattleUpdate(update);
@@ -169,7 +187,7 @@ battle::BattleUpdate AdventureRun::DebugWin(battle::BattleId id) {
 }
 
 bool AdventureRun::DebugAddGold(int amount) {
-  if (mode_ == AdventureMode::BattleTest || amount <= 0 || !resources_.Ready() ||
+  if (mode_ != AdventureMode::Campaign || amount <= 0 || !resources_.Ready() ||
       resources_.Players().empty()) return false;
   auto& player = resources_.players_.front();
   const int added = std::min(amount, std::numeric_limits<int>::max() - player.gold);
@@ -220,6 +238,15 @@ bool AdventureRun::CanLeave() const {
 }
 
 std::optional<RoomResult> AdventureRun::Enter(MapNodeId node) {
+  return EnterRoom(node, std::nullopt);
+}
+
+std::optional<RoomResult> AdventureRun::EnterTutorialEvent(MapNodeId node, EventId event) {
+  if (mode_ != AdventureMode::Tutorial) return std::nullopt;
+  return EnterRoom(node, event);
+}
+
+std::optional<RoomResult> AdventureRun::EnterRoom(MapNodeId node, std::optional<EventId> fixedEvent) {
   if (rooms_.Rooms().Current() == node) return rooms_.Rooms().Visited(node);
   if (!CanLeave()) return std::nullopt;
   auto next = rooms_;
@@ -239,7 +266,7 @@ std::optional<RoomResult> AdventureRun::Enter(MapNodeId node) {
     }
   }
   resources.RefreshEventRelics(map.stage, target.floor);
-  const auto room = next.Enter(node, resources.Players(), testEncounter_);
+  const auto room = next.Enter(node, resources.Players(), testEncounter_, fixedEvent);
   if (!room || (room->type == RoomType::Campfire && !resources.ArriveCampfire(next))) {
     return std::nullopt;
   }
@@ -408,7 +435,7 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
       if (BattleContent().findRelic(relic)) seat.relics.push_back(relic);
     }
     // 预检首领的三个实际候选池，不提前登记已见，也不消耗正式奖励的随机数。
-    if (boss && mode_ == AdventureMode::Campaign) {
+    if (boss && mode_ != AdventureMode::BattleTest) {
       auto preview = assets;
       if (!IssueBossOffer(p, preview, *rooms.Map().boss)) return {SetupError::InvalidContent, {}};
     }
@@ -449,22 +476,44 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
     attempt.fight.seats.resize(statistics_.seats.size());
     attempt.cards.resize(statistics_.seats.size());
     RecordBattleUpdate(result.update);
+    if (replayCapture_ && startedSetup_ && mode_ == AdventureMode::Campaign && !statistics_.assisted) {
+      replayActive_ = true;
+      replayCapture_->Begin(statistics_.id, attempt.fight, *startedSetup_);
+      replayCapture_->Observe(*result.update.frame, nullptr);
+    }
   }
   return result;
 }
 
-BattleUpdate AdventureRun::Submit(PlayerId player, const CommandEnvelope& command) {
+BattleUpdate AdventureRun::Submit(PlayerId player, const CommandEnvelope& command) try {
   auto update = core_.submit(player, command);
   RecordBattleUpdate(update);
+  if (replayActive_ && update.frame) {
+    // An input reply can also update the original command's receipt. Record only
+    // the envelope whose own receipt accepted it, and never a receipt-only retry.
+    const auto& stamp = update.frame->snapshot.stamp;
+    const auto accepted = session_ && stamp.battle == session_->id && stamp.battle == command.observed.battle &&
+        std::any_of(update.results.begin(), update.results.end(), [&](const auto& receipt) {
+          return receipt.key.battle == stamp.battle && receipt.key.player == player &&
+                 receipt.key.id == command.id && (receipt.state == CommandState::Resolved ||
+                                                 receipt.state == CommandState::WaitingForInput);
+        });
+    if (accepted) replayCapture_->Observe(*update.frame, &command);
+    else AbortReplay();  // Do not index a recording with an unexplained authoritative frame.
+  }
   return update;
+} catch (...) {
+  AbortReplay();
+  throw;
 }
 
 void AdventureRun::RecordBattleUpdate(const BattleUpdate& update) {
-  if (!session_ || !session_->statistics) return;
   if (update.stopped) {
-    session_->statistics.reset();
+    AbortReplay();
+    if (session_) session_->statistics.reset();
     return;
   }
+  if (!session_ || !session_->statistics) return;
   if (!update.frame || update.frame->snapshot.stamp.battle != session_->id) return;
   auto& attempt = *session_->statistics;
   auto& fight = attempt.fight;
@@ -538,6 +587,7 @@ bool AdventureRun::Cancel(BattleId id, BattleUpdate* update) {
       ? session_->content.CancelEvent(rooms_, id, update)
       : session_->content.Cancel(id, update);
   if (canceled) {
+    AbortReplay();
     session_.reset();
     entrance_.reset();
     startedSetup_.reset();
@@ -545,7 +595,7 @@ bool AdventureRun::Cancel(BattleId id, BattleUpdate* update) {
   return canceled;
 }
 
-std::optional<BattleSettlement> AdventureRun::Finish() {
+std::optional<BattleSettlement> AdventureRun::Finish() try {
   if (mode_ == AdventureMode::BattleTest || !session_ || session_->finished) return std::nullopt;
   auto result = session_->content.Finish();
   if (!result) return std::nullopt;
@@ -600,12 +650,21 @@ std::optional<BattleSettlement> AdventureRun::Finish() {
   session_->statistics.reset();
   if (session_->awaitingCards.empty()) CompleteBattle();
   if (attempt) {
+    const bool observedTerminal = attempt->fight.outcome == result->outcome;
     attempt->fight.outcome = result->outcome;
     attempt->AddTo(statistics_);
-    statistics_.fights.push_back(std::move(attempt->fight));
+    auto& fight = statistics_.fights.emplace_back(std::move(attempt->fight));
+    if (replayActive_ && observedTerminal) {
+      replayActive_ = false;
+      fight.replayAttempt = replayCapture_->Complete(result->outcome);
+    }
   }
+  AbortReplay();
   if (!victory || dragon) statistics_.outcome = result->outcome;
   return result;
+} catch (...) {
+  AbortReplay();
+  throw;
 }
 
 void AdventureRun::CompleteBattle() {

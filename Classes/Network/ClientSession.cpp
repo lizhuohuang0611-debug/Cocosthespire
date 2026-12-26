@@ -52,6 +52,10 @@ ConnectionPollStatus ClientSession::Poll()
     {
         lastError_ = connection_.LastError();
         currentBattleMap_.reset();
+        currentSetup_.reset();
+        activeBattle_.reset();
+        sync_.Reset();
+        pending_.clear();
     }
     return status;
 }
@@ -75,9 +79,6 @@ protocol::CommandId ClientSession::Submit(const protocol::BattleViewStamp& obser
     envelope.id = nextCommandId_;
     envelope.clientSequence = nextSequence_;
     envelope.command = command;
-    nextCommandId_ = protocol::CommandId{static_cast<std::uint64_t>(nextCommandId_) + 1};
-    ++nextSequence_;
-    pending_[static_cast<std::uint64_t>(envelope.id)] = envelope;
     protocol::CommandEnvelopeMessage message;
     message.envelope = envelope;
     if (!connection_.Send(protocol::Message{message}))
@@ -85,6 +86,9 @@ protocol::CommandId ClientSession::Submit(const protocol::BattleViewStamp& obser
         lastError_ = connection_.LastError();
         return protocol::CommandId{0};
     }
+    nextCommandId_ = protocol::CommandId{static_cast<std::uint64_t>(nextCommandId_) + 1};
+    ++nextSequence_;
+    pending_[static_cast<std::uint64_t>(envelope.id)] = envelope;
     return envelope.id;
 }
 
@@ -162,11 +166,12 @@ void ClientSession::HandleMessage(const protocol::Message& message)
         }
         else if constexpr (std::is_same_v<T, protocol::CommandResultMessage>)
         {
-            if (value.routedTo != self_)
-            {
-                return;
-            }
+            if (value.routedTo != self_ || value.result.key.player != self_) return;
             const auto found = pending_.find(static_cast<std::uint64_t>(value.result.key.id));
+            // An explicitly submitted old-battle envelope can get WrongBattle. Ignore
+            // unsolicited old results and never match a reset ID from a different battle.
+            if (found != pending_.end() ? found->second.observed.battle != value.result.key.battle
+                                        : activeBattle_ != value.result.key.battle) return;
             if (found != pending_.end())
             {
                 // 只有针对当前待回执命令的回执才调整序号；重发得到的旧回执不改变本地序号。
@@ -205,6 +210,8 @@ void ClientSession::HandleMessage(const protocol::Message& message)
         }
         else if constexpr (std::is_same_v<T, protocol::BattleFrameMessage>)
         {
+            if (!joinAccepted_ || value.frame.snapshot.stamp.battle != activeBattle_ ||
+                (value.frame.snapshot.privatePiles && value.frame.snapshot.privatePiles->owner != self_)) return;
             const SyncOutcome outcome = sync_.ApplyFrame(value.frame);
             if (outcome.gapDetected && !sync_.SnapshotRequestOutstanding() &&
                 sync_.CurrentBattle().has_value())
@@ -226,6 +233,8 @@ void ClientSession::HandleMessage(const protocol::Message& message)
         }
         else if constexpr (std::is_same_v<T, protocol::SnapshotResponseMessage>)
         {
+            if (!joinAccepted_ || value.snapshot.stamp.battle != activeBattle_ ||
+                (value.snapshot.privatePiles && value.snapshot.privatePiles->owner != self_)) return;
             const SyncOutcome outcome = sync_.ApplySnapshot(value.snapshot);
             if (!outcome.accepted && sync_.NeedsResync() && !sync_.SnapshotRequestOutstanding() &&
                 sync_.CurrentBattle().has_value())

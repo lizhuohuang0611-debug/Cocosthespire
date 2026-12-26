@@ -80,8 +80,9 @@ struct Fight {
 
   Fight(const Deck& hand, const Deck& rest = {}, int energy = 10, std::size_t enemies = 1,
         std::vector<EffectSpec> actions = {}, int enemyHp = 500, int hp = 100,
-        int secondPhaseHp = 0) {
+        int secondPhaseHp = 0, MonsterMechanic monster = MonsterMechanic::None) {
     if (secondPhaseHp) registry.enemy.secondPhaseHp = secondPhaseHp;
+    registry.enemy.monster = monster;
     registry.hero.baseEnergy = energy;
     registry.hero.drawPerTurn = static_cast<std::uint32_t>(hand.size());
     registry.enemy.maxHp = enemyHp;

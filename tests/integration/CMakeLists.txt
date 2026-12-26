@@ -65,7 +65,7 @@ add_executable(cts_online_lobby_tests
     ${CMAKE_SOURCE_DIR}/Classes/Integration/OnlineBattleView.cpp
 )
 target_include_directories(cts_online_lobby_tests PRIVATE ${CMAKE_SOURCE_DIR}/Classes)
-target_link_libraries(cts_online_lobby_tests PRIVATE cts_network cts_content cts_core cts_protocol)
+target_link_libraries(cts_online_lobby_tests PRIVATE cts_network cts_content cts_core cts_protocol cts_replays)
 target_compile_features(cts_online_lobby_tests PRIVATE cxx_std_17)
 set_target_properties(cts_online_lobby_tests PROPERTIES CXX_EXTENSIONS OFF)
 if(MSVC)
@@ -80,12 +80,13 @@ if(CTS_BUILD_GAME AND WIN32 AND MSVC)
     add_executable(cts_solo_room_save_tests
         SoloRoomSaveTests.cpp
         ${CMAKE_SOURCE_DIR}/Classes/Common/RunHistory.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/ReplayLocal.cpp
         ${CMAKE_SOURCE_DIR}/Classes/Common/AdventureSave.cpp
         ${CMAKE_SOURCE_DIR}/Classes/Common/BattleFacadeAdapter.cpp
         ${CMAKE_SOURCE_DIR}/Classes/Common/GameSession.cpp
     )
-    target_include_directories(cts_solo_room_save_tests PRIVATE ${CMAKE_SOURCE_DIR}/Classes)
-    target_link_libraries(cts_solo_room_save_tests PRIVATE cts_content cocos2d)
+    target_include_directories(cts_solo_room_save_tests PRIVATE ${CMAKE_SOURCE_DIR}/Classes "${CMAKE_BINARY_DIR}/generated")
+    target_link_libraries(cts_solo_room_save_tests PRIVATE cts_content cts_replays cocos2d)
     target_compile_features(cts_solo_room_save_tests PRIVATE cxx_std_17)
     target_compile_options(cts_solo_room_save_tests PRIVATE /utf-8)
     add_dependencies(cts_solo_room_save_tests CocosTheSpire)
@@ -93,4 +94,49 @@ if(CTS_BUILD_GAME AND WIN32 AND MSVC)
              COMMAND cts_solo_room_save_tests "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(cts_solo_room_save_tests PROPERTIES TIMEOUT 60
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:CocosTheSpire>")
+    add_executable(cts_tutorial_run_tests
+        TutorialRunTests.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/RunHistory.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/ReplayLocal.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/AdventureSave.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/BattleFacadeAdapter.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/GameSession.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/TutorialController.cpp
+    )
+    target_include_directories(cts_tutorial_run_tests PRIVATE ${CMAKE_SOURCE_DIR}/Classes "${CMAKE_BINARY_DIR}/generated")
+    target_link_libraries(cts_tutorial_run_tests PRIVATE cts_content cts_replays cocos2d)
+    target_compile_features(cts_tutorial_run_tests PRIVATE cxx_std_17)
+    target_compile_options(cts_tutorial_run_tests PRIVATE /utf-8)
+    add_dependencies(cts_tutorial_run_tests CocosTheSpire)
+    add_test(NAME cts_tutorial_run_tests COMMAND cts_tutorial_run_tests "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(cts_tutorial_run_tests PROPERTIES TIMEOUT 60
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:CocosTheSpire>")
+    add_executable(cts_replay_history_tests
+        ReplayHistoryTests.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/RunHistory.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/ReplayLocal.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/AdventureSave.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/BattleFacadeAdapter.cpp
+        ${CMAKE_SOURCE_DIR}/Classes/Common/GameSession.cpp
+    )
+    target_include_directories(cts_replay_history_tests PRIVATE ${CMAKE_SOURCE_DIR}/Classes "${CMAKE_BINARY_DIR}/generated")
+    target_link_libraries(cts_replay_history_tests PRIVATE cts_replays cocos2d)
+    target_compile_options(cts_replay_history_tests PRIVATE /utf-8)
+    add_dependencies(cts_replay_history_tests CocosTheSpire)
+    add_test(NAME cts_replay_history_tests COMMAND cts_replay_history_tests "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(cts_replay_history_tests PROPERTIES TIMEOUT 60
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:CocosTheSpire>")
 endif()
+
+foreach(name IN ITEMS ReplayAuthority ReplayRecords ReplayController)
+    string(REPLACE "Replay" "Replay_" test_suffix "${name}")
+    string(TOLOWER "${test_suffix}" test_suffix)
+    set(test_target "cts_${test_suffix}_tests")
+    add_executable(${test_target} "${name}Tests.cpp")
+    target_link_libraries(${test_target} PRIVATE cts_replays)
+    if(MSVC)
+        target_compile_options(${test_target} PRIVATE /utf-8)
+    endif()
+    add_test(NAME ${test_target} COMMAND ${test_target})
+    set_tests_properties(${test_target} PROPERTIES TIMEOUT 60)
+endforeach()

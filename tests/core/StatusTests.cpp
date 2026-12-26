@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Battle/Actions/ActionExecutor.h"
+#include "Battle/Actions/DamageAction.h"
 #include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/EffectResolver.h"
 #include "Battle/Systems/HookSystem.h"
@@ -132,6 +133,83 @@ RegisteredHook Hook(EntityId owner, int priority, int amount) {
  ***************************************************************************/
 bool runStatusTests() {
   bool passed = true;
+  {
+    using namespace battle;
+    auto state = MakeBattle();
+    auto& swordsman = state.enemies[0];
+    auto& mirror = state.enemies[1];
+    swordsman.monster = MonsterMechanic::Swordsman;
+    mirror.monster = MonsterMechanic::Mirror;
+    mirror.hp = 3;
+    state.players[0].extraPoisonTicks = 2;
+    state.players[1].extraPoisonTicks = 10;
+    state.players[1].hp = 0;
+    StatusSystem::Apply(state, kActor, kEnemy, kPoisonStatus, 8);
+    const auto rng = state.enemyDecisionRandom;
+    const int preview = PreviewPoisonDamage(state, kEnemy);
+    passed = check(preview == 18 && PreviewPoisonDamage(state, kEnemy) == preview &&
+                       swordsman.hp == 40 && mirror.hp == 3 && state.enemyDecisionRandom == rng &&
+                       StatusSystem::Stacks(state, kEnemy, kPoisonStatus) == 8,
+                   "Poison forecast uses living catalysts, decrement and mirror HP without changing state") && passed;
+    passed = check(Run(state, std::make_unique<PoisonTickAction>(kEnemy)) == ExecutorState::Idle &&
+                       swordsman.hp == 40 - preview && !mirror.hp &&
+                       StatusSystem::Stacks(state, kEnemy, kPoisonStatus) == 5,
+                   "Real poison loss matches the mirror-aware forecast") && passed;
+  }
+  {
+    using namespace battle;
+    auto state = MakeBattle();
+    auto& enemy = state.enemies[0];
+    state.players[0].extraPoisonTicks = 2;
+    StatusSystem::Apply(state, kActor, kEnemy, kPoisonStatus, 30);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kIntangibleStatus, 1);
+    StatusSystem::Apply(state, kEnemy, kActor, kPoisonStatus, 10);
+    StatusSystem::Apply(state, kActor, kActor, kCardIntangibleStatus, 1);
+    passed = check(PreviewPoisonDamage(state, kEnemy) == 3 && PreviewPoisonDamage(state, kActor) == 1,
+                   "Per-hit intangible caps apply to forecast; player poison ignores catalysts") && passed;
+    enemy.dragonTransitionGuard = true;
+    passed = check(PreviewPoisonDamage(state, kEnemy) == 0 &&
+                       Run(state, std::make_unique<DamageAction>(kActor, kEnemy, 20, DamageKind::HpLoss)) ==
+                           ExecutorState::Idle && enemy.hp == 40 && enemy.isAlive(),
+                   "Phase guard stops damage and poison without changing liveness") && passed;
+    enemy.dragonTransitionGuard = false;
+    StatusSystem::Remove(state, kEnemy, kIntangibleStatus, std::nullopt);
+    enemy.monster = MonsterMechanic::Champion;
+    enemy.monsterChampionPending = true;
+    passed = check(PreviewPoisonDamage(state, kEnemy) == 0,
+                   "Champion pending threshold also suppresses poison forecast") && passed;
+    enemy.monster = MonsterMechanic::None;
+    enemy.mechanic = BossMechanic::Giant;
+    StatusSystem::Apply(state, kEnemy, kEnemy, kSleepingStatus, 1);
+    passed = check(PreviewPoisonDamage(state, kEnemy) == 0,
+                   "Sleeping Giant shows no effective poison damage") && passed;
+  }
+  {
+    using namespace battle;
+    auto state = MakeBattle();
+    auto& dragon = state.enemies[0];
+    dragon.mechanic = BossMechanic::Dragon;
+    StatusSystem::Apply(state, kEnemy, kEnemy, kStrengthStatus, 9);
+    StatusSystem::Apply(state, kActor, kEnemy, kStrengthStatus, -4);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kDexterityStatus, 3);
+    StatusSystem::Apply(state, kActor, kEnemy, kDexterityStatus, -3);
+    StatusSystem::Apply(state, kActor, kEnemy, kTemporaryStrengthStatus, -4);
+    StatusSystem::Apply(state, kActor, kEnemy, kShatterStatus, 2);
+    StatusSystem::Apply(state, kActor, kEnemy, kWeakStatus, 1);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kRegenerationStatus, 1);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kArtifactStatus, 2);
+    dragon.dragonTransitionGuard = true;
+    passed = check(StatusSystem::CleanseDragon(state, kEnemy) == StatusResult::Changed &&
+                       StatusSystem::Stacks(state, kEnemy, kStrengthStatus) == 9 &&
+                       StatusSystem::Stacks(state, kEnemy, kDexterityStatus) == 3 &&
+                       StatusSystem::Stacks(state, kEnemy, kTemporaryStrengthStatus) == 0 &&
+                       StatusSystem::Stacks(state, kEnemy, kShatterStatus) == 0 &&
+                       StatusSystem::Stacks(state, kEnemy, kWeakStatus) == 0 &&
+                       StatusSystem::Stacks(state, kEnemy, kRegenerationStatus) == 1 &&
+                       StatusSystem::Apply(state, kActor, kEnemy, kPoisonStatus, 10) == StatusResult::Skipped &&
+                       StatusSystem::Stacks(state, kEnemy, kArtifactStatus) == 2,
+                   "Dragon cleanse restores positive contributions and guard does not spend Artifact") && passed;
+  }
   {
     auto state = MakeBattle();
     passed = check(Run(state, std::make_unique<ApplyStatusAction>(

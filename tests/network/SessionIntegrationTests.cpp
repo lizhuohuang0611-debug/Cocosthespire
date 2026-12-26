@@ -870,8 +870,13 @@ void TestRawPeerEnforcement()
     Check(host->StartBattleLocal(MakeSetup(kBattle), MakeCheckpoint(), MakeRestoreFactory()), "raw: battle started");
     ok = PumpUntil([&]() { host->Poll(); raw.Poll(); }, [&]() { return raw.Last<BattleFrameMessage>() != nullptr; });
     Check(ok, "raw: initial battle frame received");
-    Check(raw.Last<StartBattleMessage>() != nullptr && raw.Last<StartBattleMessage>()->setup.battle == kBattle,
-          "raw: start battle message received");
+    const auto* launch = raw.Last<StartBattleMessage>();
+    Check(launch && launch->setup.battle == kBattle && launch->setup.seed == 0 &&
+          launch->setup.players.size() == 2 && launch->setup.players[0].permanentDeck.empty() &&
+          !launch->setup.players[1].permanentDeck.empty() &&
+          host->CurrentSetup() && host->CurrentSetup()->seed == MakeSetup(kBattle).seed &&
+          !host->CurrentSetup()->players[0].permanentDeck.empty(),
+          "raw: start setup hides seed and the other seat's deck without changing the host setup");
     Check(raw.Last<BattleFrameMessage>() != nullptr &&
           raw.Last<BattleFrameMessage>()->frame.snapshot.stamp.version == 1, "raw: initial frame version 1");
     const BattleSnapshot start = raw.Last<BattleFrameMessage>()->frame.snapshot;
@@ -909,8 +914,8 @@ void TestRawPeerEnforcement()
     Check(WaitForResults(), "raw: spoof receipt received");
     const CommandResultMessage* spoof = raw.Last<CommandResultMessage>();
     Check(spoof != nullptr && spoof->routedTo == kGuestPlayer, "raw: spoof receipt routed to sending seat");
-    Check(spoof != nullptr && spoof->result.key.player == kHostPlayer && spoof->result.key.id == CommandId{1},
-          "raw: spoof receipt echoes claimed key");
+    Check(spoof != nullptr && spoof->result.key.player == kGuestPlayer && spoof->result.key.id == CommandId{1},
+          "raw: spoof rejection key uses authenticated sender");
     Check(spoof != nullptr && spoof->result.state == CommandState::Rejected &&
           spoof->result.error == CommandError::WrongPlayer, "raw: spoofed seat rejected WrongPlayer");
     Check(spoof != nullptr && !spoof->result.order.has_value() && spoof->result.nextExpectedSequence == 0 &&
@@ -1900,6 +1905,8 @@ void TestDisconnectDuringChoiceAndRestore()
     const BattleSnapshot freshSnapshot = *battle.guest->LatestSnapshot();
     Check(freshSnapshot.stamp.battle == kRestoredBattle && freshSnapshot.stamp.version == 1 &&
           freshSnapshot.stamp.round == 1 && freshSnapshot.lastEvent == 11 &&
+          freshSnapshot.privatePiles && freshSnapshot.privatePiles->owner == kGuestPlayer &&
+          battle.guest->CurrentSetup()->seed == 0 && battle.guest->CurrentSetup()->players[0].permanentDeck.empty() &&
           !freshSnapshot.pendingChoice.has_value() && freshSnapshot.enemies[0].combatant.hp == 30,
           "restore: fresh battle snapshot starts clean");
     const int freshApplied = battle.Core().AppliedCount();
@@ -2093,6 +2100,7 @@ void TestScriptedHostGapFill()
     // 服务端返回完整快照：客户端用 lastEvent 重建基准。
     SnapshotResponseMessage snapshotResponse;
     snapshotResponse.snapshot = ScriptSnapshot(kBattle, 5, 20, 2);
+    snapshotResponse.snapshot.privatePiles = PrivatePileView{kGuestPlayer, {{CardDefinitionId{4}, true, 2}}, {}, {}};
     Check(server.Send(Message{snapshotResponse}), "syncwire: snapshot response sent");
     Check(PumpUntil([&]() { server.Poll(); client.Poll(); },
                     [&]() { return client.Sync().AppliedVersion() == 5 && client.HasPendingUpdates(); }),
@@ -2102,11 +2110,14 @@ void TestScriptedHostGapFill()
     const UpdateSummary snapshotSummary = Summarize(client.PollUpdates());
     Check(snapshotSummary.frames.size() == 1 && snapshotSummary.frames[0].frame->events.empty() &&
           snapshotSummary.frames[0].frame->snapshot.lastEvent == 20 &&
-          snapshotSummary.frames[0].frame->snapshot.stamp.round == 2,
-          "syncwire: snapshot rebuild pushes refreshed snapshot");
+          snapshotSummary.frames[0].frame->snapshot.stamp.round == 2 &&
+          client.LatestSnapshot()->privatePiles && client.LatestSnapshot()->privatePiles->draw.size() == 1 &&
+          client.LatestSnapshot()->privatePiles->draw[0].definition == CardDefinitionId{4},
+          "syncwire: snapshot recovery also restores the authenticated seat's pile faces");
 
     // 新基准之后的事件继续推进。
     BattleFrame nextFrame = ScriptFrame(kBattle, 6, 22, 2, {21, 22});
+    nextFrame.snapshot.privatePiles = PrivatePileView{kGuestPlayer, {}, {{CardDefinitionId{4}, true, 2}}, {}};
     Check(server.Send(Message{BattleFrameMessage{nextFrame}}), "syncwire: post-snapshot frame sent");
     Check(PumpUntil([&]() { server.Poll(); client.Poll(); },
                     [&]() { return client.Sync().AppliedVersion() == 6 && client.HasPendingUpdates(); }),
@@ -2120,12 +2131,18 @@ void TestScriptedHostGapFill()
 
     // 旧版本帧被忽略，不产生更新。
     BattleFrame staleFrame = ScriptFrame(kBattle, 4, 18, 1, {19, 20});
+    staleFrame.snapshot.privatePiles = PrivatePileView{kGuestPlayer, {{CardDefinitionId{99}, false, 1}}, {}, {}};
     Check(server.Send(Message{BattleFrameMessage{staleFrame}}), "syncwire: stale frame sent");
+    auto wrongOwner = ScriptSnapshot(kBattle, 7, 25, 2);
+    wrongOwner.privatePiles = PrivatePileView{kHostPlayer, {{CardDefinitionId{99}, false, 1}}, {}, {}};
+    Check(server.Send(Message{SnapshotResponseMessage{wrongOwner}}), "syncwire: wrong-seat snapshot sent");
     Check(server.Send(Message{PingMessage{55}}), "syncwire: ping sent after stale frame");
     Check(PumpUntil([&]() { server.Poll(); client.Poll(); }, [&]() { return server.Count<PongMessage>() == 1; }),
           "syncwire: client answers ping");
-    Check(client.Sync().AppliedVersion() == 6 && client.Sync().LastAppliedEvent() == 22,
-          "syncwire: stale frame ignored by client");
+    Check(client.Sync().AppliedVersion() == 6 && client.Sync().LastAppliedEvent() == 22 &&
+          client.LatestSnapshot()->privatePiles && client.LatestSnapshot()->privatePiles->draw.empty() &&
+          client.LatestSnapshot()->privatePiles->discard.size() == 1,
+          "syncwire: stale and wrong-seat pile data cannot overwrite the current snapshot");
     Check(!client.HasPendingUpdates(), "syncwire: stale frame produces no update");
 }
 

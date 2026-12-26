@@ -13,6 +13,7 @@ public:
 
     void SetValue(int hp, int max_hp, bool animate);
     void SetBlock(int block);
+    void SetPoisonPreview(int damage);
 
     void update(float delta) override;
 
@@ -30,6 +31,7 @@ private:
     int hp_ = 1;
     int max_hp_ = 1;
     int block_ = 0;
+    int poison_preview_ = 0;
     float displayed_hp_ = 1.0f;
 };
 

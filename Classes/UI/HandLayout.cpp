@@ -1,9 +1,9 @@
 #include "UI/HandLayout.h"
 
 #include <algorithm>
-#include <cmath>
 
 #include "Common/Constants.h"
+#include "UI/BattleArt.h"
 #include "UI/Theme.h"
 
 USING_NS_CC;
@@ -11,12 +11,6 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
-constexpr float kHandCenterX = 640.0f;
-constexpr float kHandBaseY = 118.0f;
-constexpr float kMaxSpacing = 158.0f;
-constexpr float kHandSpan = 660.0f;
-constexpr float kHandFanDegrees = 6.0f;
-constexpr float kHandArcHeight = 22.0f;
 constexpr float kDrawPileX = 54.0f;
 constexpr float kDrawPileY = 52.0f;
 constexpr float kDiscardPileX = 1226.0f;
@@ -70,7 +64,6 @@ void HandLayout::Reconcile(const std::vector<CardViewData>& cards, bool add_miss
     // the held one, or change its displayed damage/cost without changing its gesture.
     auto* pressed = pressed_index_ >= 0 ? cards_[pressed_index_] : nullptr;
     auto* hovered = hovered_index_ >= 0 ? cards_[hovered_index_] : nullptr;
-    const std::vector<CardView*> old_cards = cards_;
 
     std::vector<CardView*> next;
     next.reserve(cards.size());
@@ -141,30 +134,14 @@ void HandLayout::Reconcile(const std::vector<CardViewData>& cards, bool add_miss
         ++discard_index;
     }
 
-    std::vector<CardView*> old_survivors;
-    std::vector<CardView*> next_survivors;
-    for (auto* card : old_cards)
-    {
-        if (std::find(next.begin(), next.end(), card) != next.end())
-        {
-            old_survivors.push_back(card);
-        }
-    }
-    for (auto* card : next)
-    {
-        if (std::find(old_cards.begin(), old_cards.end(), card) != old_cards.end())
-        {
-            next_survivors.push_back(card);
-        }
-    }
-    const bool reordered = old_survivors != next_survivors;
-
+    // Data-only snapshots must not restart card motion, hover, or rejection actions.
+    const bool layout_changed = cards_ != next;
     cards_.swap(next);
     pressed_index_ = pressed_next;
     dragging_index_ = dragging_ ? pressed_next : -1;
     hovered_index_ = hovered_next;
 
-    if (!appearing.empty() || !removed.empty() || reordered)
+    if (layout_changed)
     {
         Layout(true, appearing);
     }
@@ -181,30 +158,20 @@ void HandLayout::Layout(bool animated, const std::vector<CardView*>& appearing)
     {
         return;
     }
-    const float spacing =
-        count <= 1 ? 0.0f : std::min(kMaxSpacing, kHandSpan / static_cast<float>(count - 1));
-    const float total = spacing * static_cast<float>(count - 1);
-    const float start_x = kHandCenterX - total * 0.5f;
-    const float center = (static_cast<float>(count) - 1.0f) * 0.5f;
     int appearing_index = 0;
-
     for (int i = 0; i < count; ++i)
     {
         CardView* card = cards_[i];
-        const float normalized = center <= 0.0f ? 0.0f : (static_cast<float>(i) - center) / center;
-        const float y = kHandBaseY + (1.0f - std::abs(normalized)) * kHandArcHeight;
-        const Vec2 target(start_x + spacing * i, y);
-        // 手牌以屏幕下方为扇心：左侧向左倾、右侧向右倾，中间略高。
-        const float rotation = normalized * kHandFanDegrees;
+        const auto pose = battle_art::HandPose(i, count);
         if (std::find(appearing.begin(), appearing.end(), card) != appearing.end())
         {
-            card->PlayDrawAnimation(target, rotation,
+            card->PlayDrawAnimation(pose.position, pose.rotation,
                                     static_cast<float>(appearing_index) * kDrawStagger);
             ++appearing_index;
         }
         else
         {
-            card->SetBasePosition(target, rotation, animated);
+            card->SetBasePosition(pose.position, pose.rotation, animated);
         }
         if (i != dragging_index_ && i != hovered_index_)
         {
@@ -315,6 +282,9 @@ void HandLayout::RejectCard(int instance_id)
     {
         if (i != pressed_index_ && cards_[i]->data().instance_id == instance_id)
         {
+            // The shake replaces any draw/return action and finishes where it starts.
+            const auto pose = battle_art::HandPose(i, cards_.size());
+            cards_[i]->SetBasePosition(pose.position, pose.rotation, false);
             cards_[i]->ShakeReject();
             break;
         }

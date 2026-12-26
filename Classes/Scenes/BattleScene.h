@@ -2,6 +2,7 @@
 #ifndef COCOSTHESPIRE_SCENES_BATTLE_SCENE_H_
 #define COCOSTHESPIRE_SCENES_BATTLE_SCENE_H_
 
+#include <deque>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -22,11 +23,13 @@ class HandLayout;
 class FlatButton;
 class RelicBar;
 class RunRecap;
+class TutorialOverlay;
+struct TutorialRunContext;
 
 class BattleScene : public cocos2d::Layer
 {
 public:
-    static BattleScene* Create();
+    static BattleScene* Create(std::shared_ptr<TutorialRunContext> tutorial = {});
     static BattleScene* CreateOnline();
     static BattleScene* CreateBossTest(const BossTestConfig& config);
     bool init() override;
@@ -65,6 +68,7 @@ private:
     void RefreshBars();
     void RefreshHand();
     void RefreshCombatInput();
+    void RefreshTutorial();
     void RefreshChoicePanel();
     void RebuildChoicePanel();
     void ChangeChoicePage(int delta);
@@ -96,7 +100,7 @@ private:
         std::uint64_t battle_id = 0;
         int round = 0;
         int instance_id = 0;
-        std::string card_name;
+        std::uint32_t definition_id = 0;
         bool upgraded = false;
         TargetType targeting = TargetType::kNone;
         int target_id = -1;
@@ -105,7 +109,8 @@ private:
     bool CanAimCards(const BattleViewState& state) const;
     void RefreshPlayNotice();
     std::optional<int> ValidateQueuedPlay(const BattleViewState& state, const QueuedPlay& play) const;
-    void CancelQueuedPlay(bool notify = false);
+    void CancelQueuedPlay();
+    void FinishQueuedAction(const std::optional<PlayResult>& failure);
     void TrySubmitQueuedPlay(const BattleViewState& state);
     void OnPlayRequested(const CardViewData& released, int target_id, bool dragged);
     void SubmitPlay(int hand_index, int instance_id, int target_id);
@@ -131,6 +136,9 @@ private:
     int HitTestEnemy(const cocos2d::Vec2& point) const;
     void TogglePause();
 
+    std::shared_ptr<TutorialRunContext> tutorial_;
+    TutorialOverlay* tutorial_overlay_ = nullptr;
+    cocos2d::DrawNode* tutorial_focus_ = nullptr;
     BossTestConfig boss_test_config_;
     std::unique_ptr<GameSession> boss_test_session_;
     GameSession* local_session_ = nullptr;
@@ -174,6 +182,8 @@ private:
     FlatButton* pile_prev_ = nullptr;
     FlatButton* pile_next_ = nullptr;
     std::vector<CardViewData> inspection_cards_;
+    std::optional<PileKind> inspection_pile_;
+    std::uint64_t inspection_pile_version_ = 0;
     int pile_page_ = 0;
     int pile_page_count_ = 1;
 
@@ -189,7 +199,13 @@ private:
     std::uint64_t online_battle_id_ = 0;
     std::uint64_t hand_battle_id_ = 0;
     int hand_round_ = 0;
-    std::optional<QueuedPlay> queued_play_;
+    std::deque<QueuedPlay> queued_plays_;
+    std::optional<QueuedPlay> play_in_flight_;
+    std::optional<std::uint64_t> wait_for_choice_after_;
+    bool queued_end_turn_ = false;
+    bool end_turn_in_flight_ = false;
+    std::uint64_t end_turn_battle_ = 0;
+    int end_turn_round_ = 0;
 };
 
 }  // namespace cocosthespire

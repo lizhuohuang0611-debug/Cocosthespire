@@ -29,7 +29,7 @@ void Codec() {
   recap.seats[1].totals.allyBonus = 7;
   recap.active->seats[0].allyPrevented = 3;
 
-  const auto online = EncodeRunStatistics(recap);
+  const auto online = EncodeRunStatistics(recap, RunStatisticsEncoding::OnlineProjection);
   const auto decoded = DecodeRunStatistics(online);
   Check(decoded && EncodeRunStatistics(*decoded) == online && decoded->partial && decoded->active &&
         decoded->active->seats[1].damage == 2 && decoded->seats[0].deck[0].upgraded &&
@@ -47,8 +47,28 @@ void Codec() {
   Check(EncodeRunStatistics(recap).empty(), "terminal recap cannot contain a live fight");
   recap.active.reset();
   const auto stable = EncodeRunStatistics(recap);
-  Check(!stable.empty() && DecodeRunStatistics(stable)->outcome == BattleOutcome::Defeat,
-        "terminal and checkpoint records have no active projection");
+  const auto oldStable = DecodeRunStatistics(stable);
+  Check(stable.compare(0, 7, "CTSREC2") == 0 && oldStable &&
+        oldStable->outcome == BattleOutcome::Defeat && oldStable->fights[0].replayAttempt == 0,
+        "old terminal records have no local recording reference");
+  recap.fights[0].replayAttempt = 0xfedcba9876543210ULL;
+  const auto local = EncodeRunStatistics(recap);
+  const auto localValue = DecodeRunStatistics(local);
+  Check(local.compare(0, 7, "CTSREC3") == 0 && localValue &&
+        localValue->fights[0].replayAttempt == recap.fights[0].replayAttempt &&
+        EncodeRunStatistics(*localValue) == local,
+        "local records must retain the exact 64-bit attempt key");
+  Check(EncodeRunStatistics(recap, RunStatisticsEncoding::OnlineProjection) == stable &&
+        DecodeRunStatistics(stable, RunStatisticsEncoding::OnlineProjection).has_value() &&
+        !DecodeRunStatistics(local, RunStatisticsEncoding::OnlineProjection),
+        "wire projection must preserve CTSREC2 and treat recording references as local-only");
+  for (std::size_t i = 0; i < local.size(); ++i)
+    Check(!DecodeRunStatistics(local.substr(0, i)), "truncated local recording reference accepted");
+  recap.outcome.reset();
+  recap.active = *decoded->active;
+  recap.active->replayAttempt = 1;
+  Check(EncodeRunStatistics(recap).empty(), "active fights cannot acquire persistent references");
+  recap.active.reset();
   recap.seats[1].player = recap.seats[0].player;
   Check(EncodeRunStatistics(recap).empty(), "duplicate seat IDs are rejected");
   recap.seats.resize(1);

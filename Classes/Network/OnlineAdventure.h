@@ -42,7 +42,8 @@ enum class OnlineAdventurePhase : std::uint8_t
     Defeat,
     CharacterSelect,
     AncientSelect,
-    RouteDraw
+    RouteDraw,
+    RewardPotion
 };
 
 enum class OnlineAdventureActionType : std::uint8_t
@@ -66,7 +67,10 @@ enum class OnlineAdventureActionType : std::uint8_t
     SelectAncientStarter,
     SelectAncientCard,
     ConfirmEventTargets,
-    ConfirmBossRelicTargets
+    ConfirmBossRelicTargets,
+    ChoosePotionReward,
+    UseAdventurePotion,
+    DiscardAdventurePotion
 };
 
 struct OnlineAdventureAction
@@ -80,6 +84,9 @@ struct OnlineAdventureAction
     int arg2 = -1;
     std::uint64_t requestId = 0;
     std::vector<std::size_t> targets{};
+    // Seat/room-bound inventory token. Use/discard: arg = slot, arg2 = expected ID.
+    // Reward: arg = -2 skip, -1 take, or the slot to replace; arg2 = -1.
+    std::uint64_t potionToken = 0;
 };
 
 struct OnlineCardRef
@@ -162,6 +169,10 @@ struct OnlinePlayerAdventureView
     std::vector<std::uint64_t> relics;
     std::vector<std::uint32_t> potions;
     int potionCapacity = 0;
+    bool canGainPotion = false;
+    std::uint64_t potionToken = 0;
+    std::uint32_t potionReward = 0; // 0 = no offer for this seat.
+    std::optional<cts::content::PotionRewardSource> potionRewardSource;
     std::vector<OnlineCardRef> cards;
     std::vector<OnlineCardRef> deckCards;
     std::vector<OnlineRelicChoiceView> relicChoices;
@@ -278,9 +289,15 @@ private:
     void AfterEventSettled();
     void LoadEventGroup(std::size_t fromGroup);
     void AfterCardsComplete();
-    void AfterRelicComplete();
+    void ContinueAfterBattleRewards();
+    void BeginPotionRewards(cts::content::PotionRewardSource source);
+    void FinishPotionRewards(cts::content::PotionRewardSource source);
+    bool ApplyPotionReward(int seat, int selection);
+    bool ApplyInventoryPotion(int seat, const OnlineAdventureAction& action);
+    bool CanManagePotions(int seat) const;
+    void RotatePotionToken(int seat);
     void AdvanceToNextStage();
-    void BeginRewardCards(std::optional<cts::battle::BattleId> battle);
+    void BeginRewardCards();
     void BeginBossRelics();
     void OpenNextBattleCardGroup(int seat);
     bool ApplyMapVote(int seat, int node);
@@ -297,7 +314,7 @@ private:
     bool ApplyEventCard(int seat, std::optional<std::size_t> selected);
     bool ApplyShopBuyRelic(int seat, int slot, int copyTarget);
     bool ApplyShopBuyCard(int seat, int slot);
-    bool ApplyShopBuyPotion(int seat, int slot, std::optional<std::size_t> replace);
+    bool ApplyShopBuyPotion(int seat, int slot);
     bool ApplyShopRemoveCard(int seat, int deckIndex);
     bool ApplyLeaveRoom(int seat);
     void RequestBattle();
@@ -323,6 +340,10 @@ private:
     int rewardCardGroup_[2] = {0, 0};
     bool rewardPending_[2] = {false, false};
     bool rewardDone_[2] = {false, false};
+    std::uint64_t nextPotionToken_ = 1;
+    std::uint64_t potionTokens_[2] = {0, 0};
+    std::optional<cts::content::PotionId> potionRewards_[2];
+    cts::content::PotionRewardSource potionRewardSource_ = cts::content::PotionRewardSource::Battle;
     std::vector<OnlineRelicChoiceView> relicChoices_[2];
     bool relicDone_[2] = {false, false};
     std::vector<OnlineRelicChoiceView> bossChoices_[2];
