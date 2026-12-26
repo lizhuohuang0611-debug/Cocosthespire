@@ -1,3 +1,4 @@
+#include "UI/ArtCatalog.h"
 #include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
@@ -707,10 +708,6 @@ private:
         auto* heading = theme::MakeLabel("本场战利品", 24.0f, theme::kGold);
         heading->setPosition(kDesignWidth * 0.5f, 545.0f);
         cards_panel_->addChild(heading);
-        auto* hint = theme::MakeLabel("可以按任意顺序领取，全部处理完后继续。", 15.0f,
-                                      theme::kTextDim);
-        hint->setPosition(kDesignWidth * 0.5f, 515.0f);
-        cards_panel_->addChild(hint);
 
         float y = 475.0f;
         if (has_relic)
@@ -834,9 +831,11 @@ private:
             y -= 28.0f;
             const auto* info = cts::content::FindPotionInfo(*potion);
             const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
-            auto* button = FlatButton::Create("药水 · " + name, Size(560, 44), [this, id = *potion]() {
+            auto* button = FlatButton::Create(name, Size(560, 44), [this, id = *potion]() {
                 ShowPotionDrop(id);
             });
+            if (auto* bottle = art::Flask(button, name, 40))
+                bottle->setPosition(-176, 0);
             button->SetFontSize(19.0f);
             button->setPosition(kDesignWidth * 0.5f, y);
             cards_panel_->addChild(button);
@@ -1607,9 +1606,6 @@ private:
             desc->setPosition(kDesignWidth * 0.5f, y - 28.0f);
             relic_modal_->addChild(desc);
         }
-        auto* hint = theme::MakeLabel("选择遗物；随机牌组变更会先展示结果", 13.0f, theme::kTextDim);
-        hint->setPosition(kDesignWidth * 0.5f, 166.0f);
-        relic_modal_->addChild(hint);
     }
 
     const std::shared_ptr<TutorialRunContext> tutorial_;

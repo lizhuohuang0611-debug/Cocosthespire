@@ -1,7 +1,7 @@
 #include <array>
 #include <string>
 
-#include "App/ProjectVersion.h"
+#include "UI/Art.h"
 #include "Audio/MusicManager.h"
 #include "Common/AdventureSave.h"
 #include "Common/Constants.h"
@@ -55,29 +55,20 @@ public:
         {
             return false;
         }
-        theme::AddBackground(this);
+        art::Background(this, "overture", 255);
         MusicManager::Get().PlayMainMenu();
         menu_ = Node::create();
         addChild(menu_);
 
-        auto* title = theme::MakeLabel("COCOS THE SPIRE", 62.0f, theme::kGold);
+        auto* title = theme::MakeLabel("尖塔回响", 78.0f, theme::kGold);
         title->enableShadow(Color4B(0, 0, 0, 160), Size(3, -3));
-        title->setPosition(kDesignWidth * 0.5f, 580.0f);
+        title->setPosition(236, 565);
         menu_->addChild(title);
 
-        auto* subtitle = theme::MakeLabel("尖塔回响 · 卡组构筑冒险", 22.0f, theme::kTextDim);
-        subtitle->setPosition(kDesignWidth * 0.5f, 534.0f);
-        menu_->addChild(subtitle);
-
-        auto* divider = DrawNode::create();
-        divider->drawSegment(Vec2(500, 506), Vec2(780, 506), 1.0f,
-                             theme::ToColor4F(theme::kGold, 0.35f));
-        menu_->addChild(divider);
-
-        CreateMusicToggleButton(menu_, Vec2(kDesignWidth - 132.0f, 660.0f));
+        CreateMusicToggleButton(menu_, Vec2(634, 665));
         auto* tutorial = FlatButton::Create("新手教程", Size(150, 44),
                                             [this]() { ShowTutorialIntro(); });
-        tutorial->setPosition(kDesignWidth - 304.0f, 660.0f);
+        tutorial->setPosition(466, 665);
         menu_->addChild(tutorial);
         auto* history = FlatButton::Create("冒险历史", Size(150, 44), [this]() {
             if (history_ == nullptr)
@@ -85,12 +76,12 @@ public:
                 history_ = RunRecap::OpenHistory(this, [this]() { history_ = nullptr; });
             }
         });
-        history->setPosition(kDesignWidth - 476.0f, 660.0f);
+        history->setPosition(298, 665);
         menu_->addChild(history);
         auto* library = FlatButton::Create("卡牌图鉴", Size(160, 44),
                                            []() { SceneRouter::GoToCardLibrary(); });
         library->SetAccent(true);
-        library->setPosition(632.0f, 660.0f);
+        library->setPosition(130, 665);
         menu_->addChild(library);
 
         const bool has_save = HasSaveFile();
@@ -108,7 +99,7 @@ public:
                 }
             });
             cont->SetAccent(true);
-            cont->setPosition(kDesignWidth * 0.5f, button_y);
+            cont->setPosition(236, button_y);
             menu_->addChild(cont);
             button_y -= 76.0f;
         }
@@ -119,37 +110,26 @@ public:
         {
             start->SetAccent(true);
         }
-        start->setPosition(kDesignWidth * 0.5f, button_y);
+        start->setPosition(236, button_y);
         menu_->addChild(start);
         button_y -= 76.0f;
 
         auto* online = FlatButton::Create("联机合作", Size(320, 62),
                                           []() { SceneRouter::GoToOnline(); });
-        online->setPosition(kDesignWidth * 0.5f, button_y);
+        online->setPosition(236, button_y);
         menu_->addChild(online);
         button_y -= 76.0f;
 
         auto* monster_test = FlatButton::Create("全怪物测试", Size(320, 62),
                                                 []() { SceneRouter::GoToBossTest(); });
-        monster_test->setPosition(kDesignWidth * 0.5f, button_y);
+        monster_test->setPosition(236, button_y);
         menu_->addChild(monster_test);
         button_y -= 76.0f;
 
         auto* quit =
             FlatButton::Create("退出游戏", Size(320, 62), []() { Director::getInstance()->end(); });
-        quit->setPosition(kDesignWidth * 0.5f, button_y);
+        quit->setPosition(236, button_y);
         menu_->addChild(quit);
-
-        auto* hint = theme::MakeLabel("鼠标拖拽手牌出牌 · 空格结束回合 · Tab 查看战斗历史 · F11 全屏",
-                                      15.0f, theme::kTextDim);
-        hint->setPosition(kDesignWidth * 0.5f, 88.0f);
-        menu_->addChild(hint);
-
-        auto* footer = theme::MakeLabel(
-            std::string("程序设计范式 2026 · 选题三 · 卡组构筑冒险 · ") + kProjectVersionLabel,
-            14.0f, theme::kTextDim);
-        footer->setPosition(kDesignWidth * 0.5f, 36.0f);
-        menu_->addChild(footer);
 
         auto* keyboard = EventListenerKeyboard::create();
         keyboard->onKeyReleased = [this](EventKeyboard::KeyCode key, Event*) {

@@ -87,6 +87,7 @@ void HandLayout::Reconcile(const std::vector<CardViewData>& cards, bool add_miss
             card = CardView::Create(data);
             if (card != nullptr)
             {
+                card->UseHandHover();
                 addChild(card);
                 // 新牌从抽牌堆飞出；多张牌按顺序错开。
                 card->setPosition(Vec2(kDrawPileX, kDrawPileY));

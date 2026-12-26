@@ -38,6 +38,7 @@ private:
     std::vector<cocos2d::Vec2> centers_;
     cocos2d::Node* tooltip_ = nullptr;
     int hovered_ = -1;
+    int pressed_ = -1;
     cocos2d::EventListenerMouse* mouse_listener_ = nullptr;
     cocos2d::EventListenerTouchOneByOne* touch_listener_ = nullptr;
     std::function<void(std::size_t)> use_handler_;

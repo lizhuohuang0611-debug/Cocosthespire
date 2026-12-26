@@ -5,6 +5,7 @@
 #include <cstddef>
 
 #include "UI/Theme.h"
+#include "UI/ArtCatalog.h"
 
 namespace cocosthespire::battle_art {
 
@@ -43,33 +44,82 @@ inline cocos2d::Color3B HeroColor(CharacterId character)
 inline void DrawHero(cocos2d::DrawNode* body, const cocos2d::Color3B& color, bool ally)
 {
     using namespace cocos2d;
-    const float radius = ally ? 52.0f : 62.0f;
-    const float eye_x = ally ? 17.0f : 20.0f;
-    const float eye_y = ally ? 13.0f : 16.0f;
-    const float eye_radius = ally ? 4.5f : 5.0f;
-    const Color4F eye(0.95f, 0.95f, 0.98f, 0.9f);
-    body->drawSolidCircle(Vec2(0, ally ? -58.0f : -70.0f), ally ? 44.0f : 52.0f,
-                          0, 32, Color4F(0, 0, 0, 0.22f));
-    body->drawSolidCircle(Vec2::ZERO, radius, 0, 40, theme::ToColor4F(color));
-    body->drawCircle(Vec2::ZERO, radius, 0, 40, false,
-                     theme::ToColor4F(theme::LerpColor(color, Color3B::WHITE, 0.35f)));
-    body->drawSolidCircle(Vec2(-eye_x, eye_y), eye_radius, 0, 12, eye);
-    body->drawSolidCircle(Vec2(eye_x, eye_y), eye_radius, 0, 12, eye);
+    body->setName("fighter");
+    body->setCascadeOpacityEnabled(true);
+    const int row = color == HeroColor(CharacterId::kSilent) ? 1 :
+                    color == HeroColor(CharacterId::kRonin) ? 2 : 0;
+    static const Rect poses[] = {
+        {0, 0, 345, 386}, {389, 24, 529, 356}, {921, 9, 311, 371},
+        {6, 390, 327, 395}, {367, 397, 554, 388}, {923, 414, 322, 371},
+        {0, 790, 345, 450}, {350, 832, 566, 408}, {919, 836, 333, 404},
+    };
+    const float height = ally ? 143 : 171;
+    const float scale = height / poses[row * 3].size.height;
+    for (int pose = 0; pose < 3; ++pose)
+    {
+        auto* image = Sprite::create("Art/actors.png", poses[row * 3 + pose]);
+        if (!image) continue;
+        image->setAnchorPoint(Vec2(0.5f, 0));
+        image->setPosition(0, -height * 0.5f);
+        image->setScale(scale);
+        image->setVisible(pose == 0);
+        body->addChild(image, 0, 100 + pose);
+    }
 }
 
-inline void DrawEnemy(cocos2d::DrawNode* body, bool boss, std::size_t index)
+inline void DrawEnemy(cocos2d::DrawNode* body, bool boss, std::size_t index,
+                      std::string_view name = {})
 {
     using namespace cocos2d;
-    const float radius = EnemyRadius(boss);
-    const auto color = boss ? Color3B(140, 62, 74)
-         : index % 2 == 0 ? Color3B(72, 96, 108) : Color3B(96, 84, 110);
-    const Color4F eye(0.96f, 0.94f, 0.9f, 0.92f);
-    body->drawSolidCircle(Vec2(0, -radius), radius * 0.8f, 0, 32, Color4F(0, 0, 0, 0.22f));
-    body->drawSolidCircle(Vec2::ZERO, radius, 0, 40, theme::ToColor4F(color));
-    body->drawCircle(Vec2::ZERO, radius, 0, 40, false,
-                     theme::ToColor4F(theme::LerpColor(color, Color3B::WHITE, 0.3f)));
-    body->drawSolidCircle(Vec2(-radius * 0.3f, radius * 0.22f), 6.0f, 0, 14, eye);
-    body->drawSolidCircle(Vec2(radius * 0.3f, radius * 0.22f), 6.0f, 0, 14, eye);
+    body->setName("fighter");
+    body->setCascadeOpacityEnabled(true);
+    const int slot = name.empty() ? (boss ? 51 : static_cast<int>(index % 45)) : art::EnemySlot(name, boss);
+    const float size = EnemyRadius(boss) * 2 + 22;
+    const auto sheet = std::to_string(slot / 16);
+    if (auto* idle = art::Tile(body, "foe" + sheet, slot % 16, 4, 4, size, size))
+        idle->setTag(100);
+    if (auto* strike = art::Tile(body, "strike" + sheet, slot % 16, 4, 4, size, size))
+    {
+        strike->setTag(101);
+        strike->setVisible(false);
+    }
+}
+
+inline void Pose(cocos2d::Node* body, int pose)
+{
+    if (!body->getChildByTag(100 + pose)) pose = 0;
+    for (int index = 0; index < 3; ++index)
+        if (auto* image = body->getChildByTag(100 + index)) image->setVisible(index == pose);
+}
+
+inline void Recoil(cocos2d::Node* root)
+{
+    using namespace cocos2d;
+    auto* body = root ? root->getChildByName("fighter") : nullptr;
+    if (!body) return;
+    body->stopAllActions();
+    Pose(body, body->getChildByTag(102) ? 2 : 0);
+    body->runAction(Sequence::create(
+        MoveTo::create(0.04f, Vec2(-7, 0)), MoveTo::create(0.04f, Vec2(7, 0)),
+        MoveTo::create(0.04f, Vec2(-4, 0)), MoveTo::create(0.05f, Vec2::ZERO),
+        CallFunc::create([body]() { Pose(body, 0); }), nullptr));
+}
+
+inline void Act(cocos2d::Node* root, int pose, float reach)
+{
+    using namespace cocos2d;
+    auto* body = root ? root->getChildByName("fighter") : nullptr;
+    if (!body) return;
+    body->stopAllActions();
+    body->setPosition(Vec2::ZERO);
+    Pose(body, 0);
+    body->runAction(Sequence::create(
+        MoveTo::create(0.06f, Vec2(-reach * 0.15f, -4)),
+        CallFunc::create([body, pose]() { Pose(body, pose); }),
+        EaseSineOut::create(MoveTo::create(0.09f, Vec2(reach, 3))),
+        DelayTime::create(0.08f),
+        EaseSineInOut::create(MoveTo::create(0.15f, Vec2::ZERO)),
+        CallFunc::create([body]() { Pose(body, 0); }), nullptr));
 }
 
 struct CardPose {
@@ -95,10 +145,8 @@ inline CardPose HandPose(std::size_t index, std::size_t count, float base_y = kH
 inline void DrawEnergyOrb(cocos2d::DrawNode* orb)
 {
     using namespace cocos2d;
-    orb->drawSolidCircle(Vec2::ZERO, 36.0f, 0, 32, theme::ToColor4F(Color3B(30, 33, 44)));
-    orb->drawCircle(Vec2::ZERO, 36.0f, 0, 32, false, theme::ToColor4F(theme::kGold));
-    orb->drawCircle(Vec2::ZERO, 33.0f, 0, 32, false, theme::ToColor4F(Color3B(120, 100, 55)));
-    orb->drawSolidCircle(Vec2(0, 18.0f), 22.0f, 0, 24, Color4F(1.0f, 1.0f, 1.0f, 0.05f));
+    orb->removeAllChildren();
+    art::Icon(orb, 11, 80);
 }
 
 } // namespace cocosthespire::battle_art

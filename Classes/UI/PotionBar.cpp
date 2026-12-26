@@ -1,3 +1,4 @@
+#include "UI/ArtCatalog.h"
 #include "UI/PotionBar.h"
 
 #include <algorithm>
@@ -34,17 +35,6 @@ Color3B PotionColor(const cts::content::PotionInfo* info)
     }
 }
 
-std::string FirstGlyph(const std::string& text)
-{
-    if (text.empty())
-    {
-        return "?";
-    }
-    const unsigned char first = static_cast<unsigned char>(text[0]);
-    const std::size_t size = first < 0x80 ? 1 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
-    return text.substr(0, std::min(size, text.size()));
-}
-
 }  // namespace
 
 PotionBar* PotionBar::Create()
@@ -74,7 +64,7 @@ void PotionBar::SetPotions(const std::vector<cts::content::PotionId>& potions,
                            std::size_t capacity, bool in_battle)
 {
     const std::size_t next_capacity = std::max<std::size_t>(1, capacity);
-    if (potions_ == potions && capacity_ == next_capacity && in_battle_ == in_battle)
+    if (!centers_.empty() && potions_ == potions && capacity_ == next_capacity && in_battle_ == in_battle)
     {
         return;
     }
@@ -88,6 +78,7 @@ void PotionBar::Rebuild()
 {
     removeAllChildren();
     centers_.clear();
+    pressed_ = -1;
     tooltip_ = nullptr;
     hovered_ = -1;
     setContentSize(Size(kSlotGap * static_cast<float>(capacity_), 56.0f));
@@ -110,47 +101,13 @@ void PotionBar::Rebuild()
                                theme::ToColor4F(filled ? color : Color3B(70, 78, 98),
                                                 filled ? 0.95f : 0.7f),
                                filled ? 2.0f : 1.0f);
-        if (filled)
-        {
-            slot->drawSolidRect(Vec2(-4.0f, 9.0f), Vec2(4.0f, 16.0f),
-                                theme::ToColor4F(color, 0.95f));
-            slot->drawSolidCircle(Vec2(0.0f, 2.0f), 11.0f, 0.0f, 20,
-                                  theme::ToColor4F(color, 0.76f));
-            slot->drawSolidCircle(Vec2(-4.0f, 7.0f), 3.0f, 0.0f, 12,
-                                  Color4F(1.0f, 1.0f, 1.0f, 0.34f));
-        }
-        else
-        {
-            slot->drawSegment(Vec2(-9.0f, 0.0f), Vec2(9.0f, 0.0f), 1.0f,
-                              theme::ToColor4F(Color3B(90, 98, 118), 0.55f));
-        }
         addChild(slot);
-
-        auto* index_label = theme::MakeLabel(std::to_string(i + 1), 10.0f,
-                                             filled ? theme::kTextDim : Color3B(90, 98, 118));
-        index_label->setPosition(x + 13.0f, -13.0f);
-        addChild(index_label, 2);
-
-        if (filled)
+        if (info)
         {
-            auto* glyph = theme::MakeLabel(FirstGlyph(std::string(info->name)), 12.0f,
-                                           Color3B(248, 244, 230));
-            glyph->setPosition(x, 1.0f);
-            addChild(glyph, 3);
+            if (auto* bottle = art::Flask(slot, info->name, 39))
+                bottle->runAction(RepeatForever::create(Sequence::create(
+                    MoveBy::create(1.2f, Vec2(0, 1.5f)), MoveBy::create(1.2f, Vec2(0, -1.5f)), nullptr)));
         }
-    }
-
-    auto* title = theme::MakeLabel("药水", 12.0f, theme::kTextDim);
-    title->setAnchorPoint(Vec2(0.0f, 0.5f));
-    title->setPosition(0.0f, 30.0f);
-    addChild(title, 3);
-
-    if (in_battle_)
-    {
-        auto* tag = theme::MakeLabel("战斗中", 10.0f, Color3B(190, 154, 110));
-        tag->setAnchorPoint(Vec2(1.0f, 0.5f));
-        tag->setPosition(kSlotGap * static_cast<float>(capacity_), 30.0f);
-        addChild(tag, 3);
     }
 }
 
@@ -204,9 +161,8 @@ void PotionBar::ShowTooltip(int index)
     }
     tooltip_ = Node::create();
     tooltip_->setLocalZOrder(5000);
-    const std::string action = in_battle_ ? "战斗内使用接口尚未接入" : "点击药水瓶使用";
-    const std::string text = std::string(info->name) + "\n" + std::string(info->effect) + "\n" + action;
-    auto* label = theme::MakeWrappedLabel(text, 13.0f, 248.0f, theme::kText);
+    const std::string text = std::string(info->name) + "\n" + std::string(info->effect);
+    auto* label = theme::MakeWrappedLabel(text, 16.0f, 248.0f, theme::kText);
     label->setAnchorPoint(Vec2(0.0f, 1.0f));
     const float width = 272.0f;
     const float height = std::max(74.0f, label->getContentSize().height + 20.0f);
@@ -218,8 +174,9 @@ void PotionBar::ShowTooltip(int index)
     label->setPosition(12.0f, -10.0f);
     tooltip_->addChild(label);
     float x = centers_[static_cast<std::size_t>(index)].x - 12.0f;
-    x = std::min(x, kDesignWidth - width - 12.0f);
-    tooltip_->setPosition(x, 28.0f);
+    const float origin = convertToWorldSpace(Vec2::ZERO).x;
+    x = std::clamp(x, 12.0f - origin, kDesignWidth - width - 12.0f - origin);
+    tooltip_->setPosition(x, in_battle_ ? height + 32 : -28);
     addChild(tooltip_, 5000);
 }
 
@@ -246,17 +203,22 @@ void PotionBar::onEnter()
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(mouse_listener_, this);
 
     touch_listener_ = EventListenerTouchOneByOne::create();
-    touch_listener_->setSwallowTouches(false);
+    touch_listener_->setSwallowTouches(true);
     touch_listener_->onTouchBegan = [this](Touch* touch, Event*) {
         int index = -1;
-        return !in_battle_ && HitTest(convertToNodeSpace(touch->getLocation()), &index) &&
-               index >= 0 && index < static_cast<int>(potions_.size());
+        for (auto* node = static_cast<Node*>(this); node; node = node->getParent())
+            if (!node->isVisible()) return false;
+        pressed_ = -1;
+        if (!HitTest(convertToNodeSpace(touch->getLocation()), &index) || index < 0 || index >= static_cast<int>(potions_.size())) return false;
+        pressed_ = index;
+        return true;
     };
     touch_listener_->onTouchEnded = [this](Touch* touch, Event*) {
         int index = -1;
-        if (!in_battle_ && HitTest(convertToNodeSpace(touch->getLocation()), &index) &&
-            index >= 0 && use_handler_)
+        if (HitTest(convertToNodeSpace(touch->getLocation()), &index) &&
+            index == pressed_ && index >= 0 && use_handler_)
         {
+            HideTooltip();
             use_handler_(static_cast<std::size_t>(index));
         }
     };

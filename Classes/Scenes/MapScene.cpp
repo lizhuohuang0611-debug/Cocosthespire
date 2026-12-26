@@ -1,3 +1,4 @@
+#include "UI/ArtCatalog.h"
 #include "Common/Constants.h"
 
 #include <algorithm>
@@ -44,30 +45,6 @@ namespace {
 constexpr float kNodeRadius = 21.0f;
 constexpr float kEventOptionWidth = 540.0f;
 constexpr float kEventOptionLabelWidth = 516.0f;
-
-const char* NodeGlyph(NodeType type)
-{
-    switch (type)
-    {
-        case NodeType::kBattle:
-            return "战";
-        case NodeType::kElite:
-            return "精";
-        case NodeType::kRest:
-            return "火";
-        case NodeType::kTreasure:
-            return "宝";
-        case NodeType::kBoss:
-            return "首";
-        case NodeType::kShop:
-            return "商";
-        case NodeType::kEvent:
-            return "事";
-        case NodeType::kDragon:
-            return "龙";
-    }
-    return "?";
-}
 
 Color3B NodeColor(NodeType type)
 {
@@ -124,7 +101,7 @@ public:
         {
             return false;
         }
-        theme::AddBackground(this);
+        art::Background(this, "map", 215);
         MusicManager::Get().PlayMap();
         if (tutorial_)
         {
@@ -2495,10 +2472,12 @@ private:
         hp_bar_ = HealthBar::Create(180.0f, true);
         hp_bar_->setPosition(320.0f, 682.0f);
         top_bar_->addChild(hp_bar_, 21);
+        if (auto* heart = art::Icon(top_bar_, 12, 29, 21)) heart->setPosition(289, 690);
 
         gold_label_ = theme::MakeLabel("", 18.0f, theme::kGold);
         gold_label_->setAnchorPoint(Vec2(0, 0.5f));
-        gold_label_->setPosition(520.0f, 690.0f);
+        gold_label_->setPosition(550.0f, 690.0f);
+        if (auto* coin = art::Icon(top_bar_, 13, 29, 21)) coin->setPosition(516, 690);
         top_bar_->addChild(gold_label_, 21);
 
         deck_label_ = theme::MakeLabel("", 18.0f, theme::kTextDim);
@@ -2621,7 +2600,7 @@ private:
         }
         hp_bar_->SetValue(session.hp(), session.max_hp(), false);
         hp_bar_->SetBlock(0);
-        gold_label_->setString("金币 " + std::to_string(session.gold()));
+        gold_label_->setString(std::to_string(session.gold()));
         deck_label_->setString("牌组 " + std::to_string(session.deck().size()) + " 张");
         if (seed_label_ != nullptr)
         {
@@ -2747,9 +2726,7 @@ private:
                                           current ? 0.95f : 0.5f));
         root->addChild(body);
 
-        auto* icon = theme::MakeLabel(node.cleared ? "✓" : NodeGlyph(node.type),
-                                      node.cleared ? 18.0f : 17.0f);
-        root->addChild(icon, 2);
+        art::Room(root, node.type, 42, node.cleared);
 
         if (tutorial_ && available)
         {
