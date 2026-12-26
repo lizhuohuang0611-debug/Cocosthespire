@@ -21,6 +21,8 @@ const Color3B kDisabled(110, 115, 130);
 const Color3B kAttackColor(214, 120, 110);
 const Color3B kSkillColor(110, 180, 220);
 const Color3B kPowerColor(170, 140, 220);
+const Color3B kSurface(24, 28, 40);
+const Color3B kOutline(79, 88, 116);
 
 const Color4F kPanelFill(0.117f, 0.133f, 0.188f, 1.0f);
 const Color4F kPanelBorder(0.227f, 0.259f, 0.337f, 1.0f);
@@ -142,6 +144,95 @@ Color3B CardColor(CardType type)
     return Color3B(60, 64, 76);
 }
 
+Color3B CardRarityColor(CardRarity rarity)
+{
+    switch (rarity)
+    {
+        case CardRarity::kBasic:
+            return Color3B(144, 151, 168);
+        case CardRarity::kCommon:
+            return Color3B(178, 185, 201);
+        case CardRarity::kUncommon:
+            return Color3B(92, 164, 220);
+        case CardRarity::kRare:
+            return kGold;
+    }
+    return kOutline;
+}
+
+void DrawCharacterPortrait(DrawNode* node, CharacterId character, float scale)
+{
+    if (node == nullptr)
+    {
+        return;
+    }
+    const auto point = [scale](float x, float y) { return Vec2(x * scale, y * scale); };
+    const float unit = scale;
+    Color3B cloak(122, 62, 62);
+    if (character == CharacterId::kSilent)
+    {
+        cloak = Color3B(54, 112, 94);
+    }
+    else if (character == CharacterId::kRonin)
+    {
+        cloak = Color3B(92, 76, 142);
+    }
+    node->drawSolidCircle(point(0, -52), 46.0f * unit, 0, 32,
+                          ToColor4F(Color3B(7, 9, 15), 0.34f));
+    node->drawSolidCircle(point(0, -8), 48.0f * unit, 0, 36, ToColor4F(cloak));
+    node->drawCircle(point(0, -8), 48.0f * unit, 0, 36, false,
+                     ToColor4F(LerpColor(cloak, Color3B(255, 255, 255), 0.35f), 0.9f));
+
+    if (character == CharacterId::kIronclad)
+    {
+        node->drawSolidCircle(point(0, 28), 28.0f * unit, 0, 28,
+                              ToColor4F(Color3B(172, 176, 190)));
+        node->drawSolidRect(point(-30, 30), point(30, 44), ToColor4F(Color3B(94, 98, 114)));
+        node->drawSolidCircle(point(-21, 42), 11.0f * unit, 0, 18,
+                              ToColor4F(Color3B(94, 98, 114)));
+        node->drawSolidCircle(point(21, 42), 11.0f * unit, 0, 18,
+                              ToColor4F(Color3B(94, 98, 114)));
+        node->drawSolidCircle(point(-10, 30), 3.0f * unit, 0, 12,
+                              ToColor4F(Color3B(24, 28, 36)));
+        node->drawSolidCircle(point(10, 30), 3.0f * unit, 0, 12,
+                              ToColor4F(Color3B(24, 28, 36)));
+        node->drawSolidRect(point(-68, -10), point(-48, 34), ToColor4F(Color3B(206, 166, 74)));
+        node->drawSolidCircle(point(-58, 12), 16.0f * unit, 0, 24,
+                              ToColor4F(Color3B(222, 187, 90)));
+    }
+    else if (character == CharacterId::kSilent)
+    {
+        node->drawSolidCircle(point(0, 28), 27.0f * unit, 0, 28,
+                              ToColor4F(Color3B(44, 55, 66)));
+        Vec2 hood[3] = {point(-28, 40), point(0, 72), point(28, 40)};
+        node->drawPolygon(hood, 3, ToColor4F(Color3B(36, 45, 57)), 0.0f,
+                          ToColor4F(Color3B(36, 45, 57)));
+        node->drawSolidCircle(point(-10, 29), 3.0f * unit, 0, 12,
+                              ToColor4F(Color3B(208, 232, 190)));
+        node->drawSolidCircle(point(10, 29), 3.0f * unit, 0, 12,
+                              ToColor4F(Color3B(208, 232, 190)));
+        node->drawSegment(point(-52, -15), point(-80, 26), 3.0f * unit,
+                          ToColor4F(Color3B(170, 220, 176)));
+        node->drawSegment(point(52, -15), point(80, 26), 3.0f * unit,
+                          ToColor4F(Color3B(170, 220, 176)));
+    }
+    else
+    {
+        node->drawSolidCircle(point(0, 28), 26.0f * unit, 0, 28,
+                              ToColor4F(Color3B(210, 183, 148)));
+        node->drawSolidRect(point(-28, 42), point(28, 50), ToColor4F(Color3B(52, 42, 70)));
+        node->drawSolidRect(point(-18, 50), point(18, 56), ToColor4F(Color3B(52, 42, 70)));
+        node->drawSolidCircle(point(-10, 29), 3.0f * unit, 0, 12,
+                              ToColor4F(Color3B(36, 28, 50)));
+        node->drawSolidCircle(point(10, 29), 3.0f * unit, 0, 12,
+                              ToColor4F(Color3B(36, 28, 50)));
+        node->drawSegment(point(50, -10), point(76, 50), 3.0f * unit,
+                          ToColor4F(Color3B(226, 213, 182)));
+        node->drawSegment(point(76, 50), point(87, 72), 1.5f * unit,
+                          ToColor4F(Color3B(226, 213, 182)));
+    }
+}
+
 void AddBackground(Node* parent)
 {
     auto* gradient = DrawNode::create();
@@ -173,6 +264,14 @@ void AddBackground(Node* parent)
         diamond->runAction(RepeatForever::create(Sequence::create(
             MoveBy::create(duration, Vec2(0, 60)), MoveBy::create(0, Vec2(0, -60)), nullptr)));
     }
+
+    auto* horizon = DrawNode::create();
+    horizon->drawSegment(Vec2(90, 142), Vec2(kDesignWidth - 90, 142), 1.0f,
+                         ToColor4F(kGold, 0.12f));
+    horizon->drawSegment(Vec2(190, 146), Vec2(kDesignWidth - 190, 146), 1.0f,
+                         ToColor4F(Color3B(122, 156, 206), 0.08f));
+    horizon->setLocalZOrder(-80);
+    parent->addChild(horizon);
 }
 
 }  // namespace theme
@@ -254,6 +353,10 @@ void FlatButton::Redraw()
     }
     background_->clear();
 
+    background_->drawSolidRect(Vec2(local_rect_.origin.x + 2.0f, local_rect_.origin.y - 4.0f),
+                               Vec2(local_rect_.getMaxX() + 2.0f, local_rect_.getMaxY() - 1.0f),
+                               Color4F(0.0f, 0.0f, 0.0f, enabled_ ? 0.24f : 0.16f));
+
     Color4F fill = theme::kPanelFillLight;
     Color4F border = theme::kPanelBorder;
     Color3B text_color = theme::kText;
@@ -289,6 +392,9 @@ void FlatButton::Redraw()
     }
 
     theme::DrawPanel(background_, local_rect_, 8.0f, fill, border);
+    background_->drawSegment(Vec2(local_rect_.origin.x + 12.0f, local_rect_.getMaxY() - 2.0f),
+                             Vec2(local_rect_.getMaxX() - 12.0f, local_rect_.getMaxY() - 2.0f),
+                             1.0f, theme::ToColor4F(Color3B(255, 255, 255), 0.12f));
     if (label_ != nullptr)
     {
         theme::SetLabelColor(label_, text_color);

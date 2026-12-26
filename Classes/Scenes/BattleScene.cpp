@@ -11,6 +11,7 @@
 #include "Mock/MockBattleClient.h"
 #include "Scenes/Scenes.h"
 #include "UI/HandLayout.h"
+#include "UI/PotionBar.h"
 #include "UI/RelicBar.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
@@ -32,6 +33,72 @@ Color3B EnemyColor(bool boss, size_t index)
         return Color3B(140, 62, 74);
     }
     return index % 2 == 0 ? Color3B(72, 96, 108) : Color3B(96, 84, 110);
+}
+
+void DrawEnemyPortrait(DrawNode* body, const std::string& name, bool boss, size_t index,
+                       float radius)
+{
+    const Color3B color = EnemyColor(boss, index);
+    body->drawSolidCircle(Vec2(0, -radius), radius * 0.8f, 0, 32,
+                          Color4F(0, 0, 0, 0.22f));
+    body->drawSolidCircle(Vec2::ZERO, radius, 0, 40, theme::ToColor4F(color));
+    body->drawCircle(Vec2::ZERO, radius, 0, 40, false,
+                     theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.3f)));
+
+    const bool dragon = name.find("龙") != std::string::npos;
+    const bool serpent = name.find("蛇") != std::string::npos || name.find("美杜莎") != std::string::npos;
+    if (boss || dragon)
+    {
+        Vec2 horns[3] = {Vec2(-radius * 0.72f, radius * 0.48f), Vec2(-radius * 0.45f, radius * 1.18f),
+                         Vec2(-radius * 0.10f, radius * 0.62f)};
+        body->drawPolygon(horns, 3, theme::ToColor4F(Color3B(208, 156, 82), 0.92f), 1.0f,
+                          theme::ToColor4F(Color3B(248, 218, 140)));
+        Vec2 horn_right[3] = {Vec2(radius * 0.72f, radius * 0.48f),
+                              Vec2(radius * 0.45f, radius * 1.18f), Vec2(radius * 0.10f, radius * 0.62f)};
+        body->drawPolygon(horn_right, 3, theme::ToColor4F(Color3B(208, 156, 82), 0.92f), 1.0f,
+                          theme::ToColor4F(Color3B(248, 218, 140)));
+        body->drawSolidCircle(Vec2(-radius * 0.28f, radius * 0.22f), radius * 0.09f, 0, 14,
+                              Color4F(1.0f, 0.84f, 0.42f, 0.95f));
+        body->drawSolidCircle(Vec2(radius * 0.28f, radius * 0.22f), radius * 0.09f, 0, 14,
+                              Color4F(1.0f, 0.84f, 0.42f, 0.95f));
+        body->drawSegment(Vec2(-radius * 0.32f, -radius * 0.22f),
+                          Vec2(radius * 0.32f, -radius * 0.22f), 3.0f,
+                          theme::ToColor4F(Color3B(34, 21, 25), 0.9f));
+        return;
+    }
+    if (serpent)
+    {
+        body->drawSolidCircle(Vec2(0, radius * 0.35f), radius * 0.58f, 0, 30,
+                              theme::ToColor4F(Color3B(68, 118, 88), 0.9f));
+        body->drawSegment(Vec2(-radius * 0.72f, radius * 0.34f),
+                          Vec2(-radius * 1.03f, radius * 0.82f), 4.0f,
+                          theme::ToColor4F(Color3B(180, 196, 120), 0.85f));
+        body->drawSegment(Vec2(radius * 0.72f, radius * 0.34f),
+                          Vec2(radius * 1.03f, radius * 0.82f), 4.0f,
+                          theme::ToColor4F(Color3B(180, 196, 120), 0.85f));
+    }
+    else if (index % 3 == 0)
+    {
+        body->drawSolidRect(Vec2(-radius * 0.54f, radius * 0.58f),
+                            Vec2(radius * 0.54f, radius * 0.86f),
+                            theme::ToColor4F(Color3B(52, 56, 68), 0.9f));
+        body->drawSegment(Vec2(-radius * 0.7f, -radius * 0.1f),
+                          Vec2(-radius * 1.08f, radius * 0.5f), 4.0f,
+                          theme::ToColor4F(Color3B(184, 148, 102), 0.9f));
+        body->drawSegment(Vec2(radius * 0.7f, -radius * 0.1f),
+                          Vec2(radius * 1.08f, radius * 0.5f), 4.0f,
+                          theme::ToColor4F(Color3B(184, 148, 102), 0.9f));
+    }
+    else
+    {
+        body->drawSolidCircle(Vec2(-radius * 0.3f, radius * 0.22f), radius * 0.09f, 0, 14,
+                              Color4F(0.96f, 0.94f, 0.9f, 0.92f));
+        body->drawSolidCircle(Vec2(radius * 0.3f, radius * 0.22f), radius * 0.09f, 0, 14,
+                              Color4F(0.96f, 0.94f, 0.9f, 0.92f));
+        body->drawSegment(Vec2(-radius * 0.35f, -radius * 0.28f),
+                          Vec2(radius * 0.35f, -radius * 0.28f), 2.0f,
+                          theme::ToColor4F(Color3B(30, 34, 44), 0.8f));
+    }
 }
 
 }  // namespace
@@ -165,15 +232,9 @@ void BattleScene::BuildPlayerArea()
     addChild(player_body_, 10);
 
     auto* body = DrawNode::create();
-    const Color3B color = session.character().id == CharacterId::kSilent ? Color3B(62, 104, 96)
-                           : session.character().id == CharacterId::kRonin ? Color3B(88, 78, 132)
-                                                                           : Color3B(122, 62, 62);
-    body->drawSolidCircle(Vec2(0, -70), 52.0f, 0, 32, Color4F(0, 0, 0, 0.22f));
-    body->drawSolidCircle(Vec2::ZERO, 62.0f, 0, 40, theme::ToColor4F(color));
-    body->drawCircle(Vec2::ZERO, 62.0f, 0, 40, false,
-                     theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.35f)));
-    body->drawSolidCircle(Vec2(-20, 16), 5.0f, 0, 12, Color4F(0.95f, 0.95f, 0.98f, 0.9f));
-    body->drawSolidCircle(Vec2(20, 16), 5.0f, 0, 12, Color4F(0.95f, 0.95f, 0.98f, 0.9f));
+    theme::DrawCharacterPortrait(body, session.character().id, 1.24f);
+    body->drawCircle(Vec2::ZERO, 82.0f, 0, 40,
+                     false, theme::ToColor4F(theme::kGold, 0.32f));
     player_body_->addChild(body);
 
     auto* name = theme::MakeLabel(session.character().name, 18.0f);
@@ -218,16 +279,7 @@ void BattleScene::BuildEnemies()
         widget.root = root;
 
         auto* body = DrawNode::create();
-        body->drawSolidCircle(Vec2(0, -widget.radius), widget.radius * 0.8f, 0, 32,
-                              Color4F(0, 0, 0, 0.22f));
-        const Color3B color = EnemyColor(enemy.is_boss, static_cast<size_t>(i));
-        body->drawSolidCircle(Vec2::ZERO, widget.radius, 0, 40, theme::ToColor4F(color));
-        body->drawCircle(Vec2::ZERO, widget.radius, 0, 40, false,
-                         theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.3f)));
-        body->drawSolidCircle(Vec2(-widget.radius * 0.3f, widget.radius * 0.22f), 6.0f, 0, 14,
-                              Color4F(0.96f, 0.94f, 0.9f, 0.92f));
-        body->drawSolidCircle(Vec2(widget.radius * 0.3f, widget.radius * 0.22f), 6.0f, 0, 14,
-                              Color4F(0.96f, 0.94f, 0.9f, 0.92f));
+        DrawEnemyPortrait(body, enemy.name, enemy.is_boss, static_cast<size_t>(i), widget.radius);
         root->addChild(body);
 
         auto* name = theme::MakeLabel(enemy.name, 17.0f);
@@ -292,6 +344,11 @@ void BattleScene::BuildBottomBar()
     auto* hint = theme::MakeLabel("空格结束回合 · Tab 查看日志", 12.0f, theme::kTextDim);
     hint->setPosition(1150.0f, 86.0f);
     addChild(hint, 30);
+
+    potion_bar_ = PotionBar::Create();
+    potion_bar_->setPosition(112.0f, 62.0f);
+    potion_bar_->SetPotions(GameSession::Get().potions(), GameSession::Get().potion_capacity(), true);
+    addChild(potion_bar_, 31);
 
     log_view_ = BattleLogView::Create();
     log_view_->setPosition(kDesignWidth, 168.0f);
@@ -363,6 +420,11 @@ void BattleScene::RefreshBars()
 
     draw_label_->setString("抽牌堆 " + std::to_string(state.draw_pile_size));
     discard_label_->setString("弃牌堆 " + std::to_string(state.discard_pile_size));
+    if (potion_bar_ != nullptr)
+    {
+        potion_bar_->SetPotions(GameSession::Get().potions(), GameSession::Get().potion_capacity(),
+                                true);
+    }
 }
 
 void BattleScene::RefreshHand()

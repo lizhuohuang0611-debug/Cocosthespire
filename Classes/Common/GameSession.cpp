@@ -449,6 +449,9 @@ void GameSession::Reset()
     map_.SetNodes({});
     deck_.clear();
     relics_.clear();
+    potions_.clear();
+    potion_capacity_ = 3;
+    pending_potion_.reset();
     seed_ = 0;
     current_node_ = -1;
     next_battle_id_ = 1;
@@ -465,6 +468,9 @@ void GameSession::RefreshCaches()
         map_.SetNodes({});
         deck_.clear();
         relics_.clear();
+        potions_.clear();
+        potion_capacity_ = 3;
+        pending_potion_.reset();
         return;
     }
 
@@ -492,6 +498,9 @@ void GameSession::RefreshCaches()
 
     deck_.clear();
     relics_.clear();
+    potions_.clear();
+    potion_capacity_ = 3;
+    pending_potion_.reset();
     const auto& players = run_->Resources().Players();
     if (!players.empty())
     {
@@ -513,6 +522,9 @@ void GameSession::RefreshCaches()
                 relics_.push_back(std::string(record->name));
             }
         }
+        potions_ = assets->potions.held();
+        potion_capacity_ = assets->potions.capacity();
+        pending_potion_ = assets->potions.pending();
     }
 }
 
@@ -794,6 +806,45 @@ bool GameSession::Camp(cts::content::CampAction action, std::optional<std::size_
     }
     RefreshCaches();
     return true;
+}
+
+bool GameSession::UsePotionOutsideBattle(std::size_t slot)
+{
+    if (!run_ || active_battle_)
+    {
+        return false;
+    }
+    if (!run_->UsePotionOutsideBattle(battle::PlayerId{1}, slot))
+    {
+        return false;
+    }
+    RefreshCaches();
+    return true;
+}
+
+bool GameSession::ResolvePendingPotion(bool take, std::optional<std::size_t> replacement)
+{
+    if (!run_ || active_battle_)
+    {
+        return false;
+    }
+    if (!run_->ResolvePotion(battle::PlayerId{1}, take, replacement))
+    {
+        return false;
+    }
+    RefreshCaches();
+    return true;
+}
+
+std::optional<cts::content::PotionId> GameSession::RevealPotion()
+{
+    if (!run_ || active_battle_)
+    {
+        return std::nullopt;
+    }
+    const auto potion = run_->RevealPotion(battle::PlayerId{1});
+    RefreshCaches();
+    return potion;
 }
 
 bool GameSession::Vote(std::size_t option)

@@ -8,9 +8,11 @@
 #include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
 #include "Content/Relics/BossRewards.h"
+#include "Content/Potions/PotionCatalog.h"
 #include "Content/StageBoss.h"
 #include "Scenes/Scenes.h"
 #include "UI/CardView.h"
+#include "UI/PotionBar.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
 
@@ -189,6 +191,143 @@ private:
 
     void AfterCards()
     {
+        if (ShowPotionReward())
+        {
+            return;
+        }
+        ContinueAfterPotion();
+    }
+
+    bool ShowPotionReward()
+    {
+        auto& session = GameSession::Get();
+        const auto potion = session.RevealPotion();
+        if (!potion)
+        {
+            return false;
+        }
+        const auto* info = cts::content::FindPotionInfo(*potion);
+        if (info == nullptr)
+        {
+            session.ResolvePendingPotion(false);
+            return false;
+        }
+
+        potion_modal_ = Node::create();
+        potion_modal_->setLocalZOrder(100);
+        addChild(potion_modal_);
+        auto* veil = DrawNode::create();
+        veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.64f));
+        potion_modal_->addChild(veil);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [](Touch*, Event*) { return true; };
+        veil->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+        const float height = session.potions().size() >= session.potion_capacity() ? 470.0f : 380.0f;
+        const Rect rect(kDesignWidth * 0.5f - 310.0f, kDesignHeight * 0.5f - height * 0.5f,
+                        620.0f, height);
+        auto* panel = DrawNode::create();
+        theme::DrawPanel(panel, rect, 14.0f, theme::ToColor4F(Color3B(22, 26, 37), 0.99f),
+                         theme::ToColor4F(theme::kGold, 0.72f));
+        potion_modal_->addChild(panel);
+
+        auto* title = theme::MakeLabel("发现药水", 26.0f, theme::kGold);
+        title->setPosition(rect.getMidX(), rect.getMaxY() - 42.0f);
+        potion_modal_->addChild(title);
+        auto* preview = PotionBar::Create();
+        preview->setPosition(rect.getMidX() - 25.0f, rect.getMaxY() - 108.0f);
+        preview->SetPotions({*potion}, 1, false);
+        potion_modal_->addChild(preview, 2);
+        auto* name = theme::MakeLabel(std::string(info->name), 20.0f, theme::kText);
+        name->setPosition(rect.getMidX() + 55.0f, rect.getMaxY() - 96.0f);
+        potion_modal_->addChild(name);
+        auto* description = theme::MakeWrappedLabel(std::string(info->effect), 14.0f, 320.0f,
+                                                   theme::kTextDim);
+        description->setPosition(rect.getMidX() + 55.0f, rect.getMaxY() - 116.0f);
+        potion_modal_->addChild(description);
+
+        const bool full = session.potions().size() >= session.potion_capacity();
+        if (full)
+        {
+            auto* hint = theme::MakeLabel("药水栏已满，选择一个槽位替换", 15.0f, theme::kTextDim);
+            hint->setPosition(rect.getMidX(), rect.getMidY() + 22.0f);
+            potion_modal_->addChild(hint);
+            for (std::size_t i = 0; i < session.potions().size(); ++i)
+            {
+                const auto* held = cts::content::FindPotionInfo(session.potions()[i]);
+                const std::string held_name = held == nullptr ? "未知药水" : std::string(held->name);
+                auto* replace = FlatButton::Create("替换 " + std::to_string(i + 1) + " · " + held_name,
+                                                  Size(360, 42), [this, i]() {
+                                                      if (GameSession::Get().ResolvePendingPotion(true, i))
+                                                      {
+                                                          FinishPotionReward();
+                                                      }
+                                                      else
+                                                      {
+                                                          Toast::Show(this, "替换药水失败");
+                                                      }
+                                                  });
+                replace->SetFontSize(14.0f);
+                replace->setPosition(rect.getMidX(), rect.getMidY() - 24.0f -
+                                                      static_cast<float>(i) * 48.0f);
+                potion_modal_->addChild(replace);
+            }
+        }
+        else
+        {
+            auto* take = FlatButton::Create("收入药水", Size(220, 50), [this]() {
+                if (GameSession::Get().ResolvePendingPotion(true))
+                {
+                    FinishPotionReward();
+                }
+                else
+                {
+                    Toast::Show(this, "收入药水失败");
+                }
+            });
+            take->SetAccent(true);
+            take->setPosition(rect.getMidX(), rect.getMidY() - 56.0f);
+            potion_modal_->addChild(take);
+        }
+        auto* skip = FlatButton::Create("放弃药水", Size(180, 44), [this]() {
+            if (GameSession::Get().ResolvePendingPotion(false))
+            {
+                FinishPotionReward();
+            }
+            else
+            {
+                Toast::Show(this, "放弃药水失败");
+            }
+        });
+        skip->setPosition(rect.getMidX(), rect.origin.y + 42.0f);
+        potion_modal_->addChild(skip);
+        return true;
+    }
+
+    void FinishPotionReward()
+    {
+        if (potion_modal_ != nullptr)
+        {
+            potion_modal_->retain();
+            potion_modal_->runAction(Sequence::create(
+                DelayTime::create(0.0f),
+                CallFunc::create([this]() {
+                    potion_modal_->removeFromParent();
+                    potion_modal_->release();
+                    potion_modal_ = nullptr;
+                    ContinueAfterPotion();
+                }),
+                nullptr));
+        }
+        else
+        {
+            ContinueAfterPotion();
+        }
+    }
+
+    void ContinueAfterPotion()
+    {
         auto& session = GameSession::Get();
         const NodeType type = session.current_node_type();
         if (type == NodeType::kEvent)
@@ -354,6 +493,7 @@ private:
     int selected_ = -1;
     bool flow_started_ = false;
     Node* relic_modal_ = nullptr;
+    Node* potion_modal_ = nullptr;
 };
 
 } // namespace
