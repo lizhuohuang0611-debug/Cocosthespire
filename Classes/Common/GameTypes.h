@@ -30,7 +30,9 @@ enum class CardRarity
     kBasic,
     kCommon,
     kUncommon,
-    kRare
+    kRare,
+    kAncient,
+    kSpecial
 };
 enum class TargetType
 {
@@ -155,6 +157,7 @@ struct CardViewData
     std::string name;
     std::string description;
     int cost = 0;
+    bool cost_missing = false;
     CardType type = CardType::kAttack;
     CardRarity rarity = CardRarity::kBasic;
     TargetType target = TargetType::kNone;
@@ -196,6 +199,7 @@ struct CardViewData
     std::string CostLabel() const
     {
         if (unplayable) return "禁打";
+        if (cost_missing) return "—";
         return x_cost ? "X" : std::to_string(cost);
     }
 

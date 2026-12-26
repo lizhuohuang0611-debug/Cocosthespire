@@ -14,6 +14,7 @@ class SceneRouter
 {
 public:
     static void GoToMainMenu();
+    static void GoToCardLibrary();
     static void GoToCharacterSelect();
     static void GoToMap();
     static void GoToBattle();

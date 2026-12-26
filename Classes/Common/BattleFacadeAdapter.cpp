@@ -53,9 +53,11 @@ CardRarity ToCardRarity(cts::content::Rarity rarity)
         case cts::content::Rarity::Uncommon:
             return CardRarity::kUncommon;
         case cts::content::Rarity::Rare:
-        case cts::content::Rarity::Ancient:
-        case cts::content::Rarity::Special:
             return CardRarity::kRare;
+        case cts::content::Rarity::Ancient:
+            return CardRarity::kAncient;
+        case cts::content::Rarity::Special:
+            return CardRarity::kSpecial;
     }
     return CardRarity::kCommon;
 }
