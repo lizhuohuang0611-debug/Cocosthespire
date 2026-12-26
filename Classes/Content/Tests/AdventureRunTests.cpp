@@ -307,7 +307,7 @@ void CheckEliteRelic() {
         !run.OpenRelics(a), "A02 的锚没有通过战斗注册表生效");
   FirstPick rng;
   Check(Play(run).outcome == BattleOutcome::Victory, "正式精英战没有获胜");
-  Check(run.Finish() && !run.OpenRelics(a) && run.OpenCards(first, a, rng) &&
+  Check(run.Finish() && run.OpenRelics(a) && run.OpenCards(first, a, rng) &&
         run.ChooseCard(first, a, std::nullopt), "精英战奖励顺序错误");
   const auto offer = run.OpenRelics(a).value();
   Check(offer.slots.size() == 1 && offer.slots[0].id != CommonRelic(1) &&

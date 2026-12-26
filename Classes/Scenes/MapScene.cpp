@@ -199,7 +199,7 @@ public:
         addChild(potion_button_, 21);
         RefreshPotionButton();
 
-        auto* recap = FlatButton::Create("冒险复盘 F8", Size(164, 40), [this]() { ShowRunRecap(); });
+        auto* recap = FlatButton::Create("冒险复盘", Size(164, 40), [this]() { ShowRunRecap(); });
         recap->setPosition(kDesignWidth - 104.0f, 38.0f);
         addChild(recap, 21);
 
@@ -322,7 +322,7 @@ private:
         addChild(room_exit_dialog_, 110);
     }
 
-    Node* BeginModal(const std::string& title, float height)
+    Node* BeginModal(const std::string& title, float height, float width = 620.0f)
     {
         CloseModal();
         auto& session = GameSession::Get();
@@ -358,7 +358,6 @@ private:
         };
         modal_->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
 
-        const float width = 620.0f;
         const Rect rect(kDesignWidth * 0.5f - width * 0.5f, kDesignHeight * 0.5f - height * 0.5f,
                         width, height);
         auto* panel = DrawNode::create();
@@ -773,34 +772,75 @@ private:
         const int pages = (static_cast<int>(legal.size()) + kPageSize - 1) / kPageSize;
         page = std::clamp(page, 0, pages - 1);
         const int end = std::min((page + 1) * kPageSize, static_cast<int>(legal.size()));
-        BeginModal("多利之镜 · 选择要复制的牌  " + std::to_string(price) + " 金币", 640.0f);
-        float y = 580.0f;
+        const float width = 1000.0f;
+        const float height = 660.0f;
+        BeginModal("多利之镜 · 选择要复制的牌  " + std::to_string(price) + " 金币", height, width);
+        constexpr int kColumns = 3;
+        const float card_scale = 0.95f;
+        const float card_width = kCardWidth * card_scale;
+        const float card_height = kCardHeight * card_scale;
+        const float spacing = 200.0f;
         for (int i = page * kPageSize; i < end; ++i)
         {
             const auto index = legal[static_cast<std::size_t>(i)];
             const auto& entry = player.deck[index];
-            AddModalOption(y, EntryName(entry) + (index == selected ? "  [已选]" : ""),
-                           [this, slot, index, page]() { ShowShopMirrorPicker(slot, page, index); },
-                           false, EntryDescription(entry));
-            y -= 70.0f;
+            const bool chosen = selected.has_value() && *selected == index;
+            const int column = (i - page * kPageSize) % kColumns;
+            const int row = (i - page * kPageSize) / kColumns;
+            const float x = kDesignWidth * 0.5f + (static_cast<float>(column) - 1.0f) * spacing;
+            const float y = 450.0f - static_cast<float>(row) * 200.0f;
+            if (chosen)
+            {
+                auto* highlight = DrawNode::create();
+                theme::DrawPanel(highlight,
+                                 Rect(x - card_width * 0.5f - 7.0f,
+                                      y - card_height * 0.5f - 7.0f,
+                                      card_width + 14.0f, card_height + 14.0f),
+                                 10.0f, theme::ToColor4F(theme::kGold, 0.22f),
+                                 theme::ToColor4F(theme::kGold, 0.95f));
+                modal_->addChild(highlight, 4);
+            }
+            auto* card = CardView::Create(
+                ToCardViewData(GameSession::BuildCardData(entry)));
+            card->setScale(card_scale);
+            card->setPosition(x, y);
+            modal_->addChild(card, 5);
+
+            auto* listener = EventListenerTouchOneByOne::create();
+            listener->setSwallowTouches(true);
+            listener->onTouchBegan = [modal = modal_, card](Touch* touch, Event*) {
+                return modal->isVisible() &&
+                    Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+                        .containsPoint(card->convertToNodeSpace(touch->getLocation()));
+            };
+            listener->onTouchEnded = [this, modal = modal_, card, slot, page, index](Touch* touch, Event*) {
+                if (!modal->isVisible() ||
+                    !Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+                         .containsPoint(card->convertToNodeSpace(touch->getLocation())))
+                {
+                    return;
+                }
+                ShowShopMirrorPicker(slot, page, index);
+            };
+            card->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, card);
         }
         const std::string summary = (selected ? "已选：" + EntryName(player.deck[*selected])
                                               : "请选择一张牌") +
                                     "  ·  " + std::to_string(page + 1) + " / " + std::to_string(pages);
         auto* selection_label = theme::MakeLabel(summary, 14.0f, theme::kTextDim);
-        selection_label->setPosition(kDesignWidth * 0.5f, 155.0f);
+        selection_label->setPosition(kDesignWidth * 0.5f, 125.0f);
         modal_->addChild(selection_label);
         if (pages > 1)
         {
-            AddPickerControl("上一页", -185.0f, 155.0f,
+            AddPickerControl("上一页", -300.0f, 125.0f,
                              [this, slot, page, selected]() { ShowShopMirrorPicker(slot, page - 1, selected); },
                              page > 0);
-            AddPickerControl("下一页", 185.0f, 155.0f,
+            AddPickerControl("下一页", 300.0f, 125.0f,
                              [this, slot, page, selected]() { ShowShopMirrorPicker(slot, page + 1, selected); },
                              page + 1 < pages);
         }
-        AddPickerControl("取消", -110.0f, 92.0f, [this]() { ShowShopRelics(); });
-        AddPickerControl("确认购买", 110.0f, 92.0f,
+        AddPickerControl("取消", -110.0f, 75.0f, [this]() { ShowShopRelics(); });
+        AddPickerControl("确认购买", 110.0f, 75.0f,
                          [this, slot, selected]() { if (selected) BuyShopRelic(slot, selected); },
                          selected.has_value(), true);
     }

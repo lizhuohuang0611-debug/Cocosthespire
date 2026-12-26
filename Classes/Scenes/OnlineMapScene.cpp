@@ -1099,7 +1099,7 @@ private:
             OpenInfoPanel();
         }, !disconnected_);
         const bool terminal = view.phase == Phase::Finished || view.phase == Phase::Defeat;
-        AddButton("复盘 F8", Size(130, 44), Vec2(750.0f, 690.0f), [this]() {
+        AddButton("复盘", Size(130, 44), Vec2(750.0f, 690.0f), [this]() {
             ShowCurrentRecap();
         }, !disconnected_ && (terminal ? HasSettledRecap(view) : view.statistics.has_value()));
 
@@ -1485,30 +1485,59 @@ private:
         const auto required = static_cast<std::size_t>(choice.starterCount);
         const auto& selected = me.ancientSelectedStarters;
         const auto& targets = me.ancientStarterTargets;
-        const bool full = selected.size() >= required;
-        std::string prompt = "点击牌位选择或取消　已选 " + std::to_string(selected.size()) + " / " +
+        std::string prompt = "点击牌选择或取消　已选 " + std::to_string(selected.size()) + " / " +
             std::to_string(required) + " 张";
         if (ordered)
         {
-            prompt = selected.empty() ? "第 1 步：选择要删除的初始牌" : selected.size() == 1 ?
-                "第 2 步：选择另一张要变化的初始牌" : "已选 2 / 2 张；取消删除会同时清除变化选择";
+            if (selected.empty())
+            {
+                prompt = "第 1 步：选择要删除的初始牌";
+            }
+            else if (selected.size() == 1)
+            {
+                const auto index = selected.front();
+                prompt = "第 2 步：选择要变化的初始牌（删除：" +
+                    (index < me.deckCards.size() ? CardName(me.deckCards[index]) : std::string("已选牌")) +
+                    "）";
+            }
+            else
+            {
+                const auto removed = selected.front();
+                const auto changed = selected[1];
+                prompt = "已选 2 / 2：删除 " +
+                    (removed < me.deckCards.size() ? CardName(me.deckCards[removed]) : std::string("已选牌")) +
+                    "，变化 " +
+                    (changed < me.deckCards.size() ? CardName(me.deckCards[changed]) : std::string("已选牌"));
+            }
         }
-        AddLabel(prompt, 17.0f, Vec2(640.0f, 488.0f), theme::kGold);
-        const int columns = targets.size() <= 12 ? 2 : 3;
-        for (std::size_t slot = 0; slot < targets.size(); ++slot)
+        AddLabel(prompt, 17.0f, Vec2(640.0f, 505.0f), theme::kGold);
+        constexpr int kColumns = 6;
+        const float scale = 0.75f;
+        const float spacing = 122.0f;
+        const int count = static_cast<int>(targets.size());
+        const int rows = std::max(1, (count + kColumns - 1) / kColumns);
+        const float card_y = rows == 1 ? 330.0f : 390.0f;
+        for (int slot = 0; slot < count; ++slot)
         {
-            const auto target = targets[slot];
+            const auto target = targets[static_cast<std::size_t>(slot)];
             if (target >= me.deckCards.size()) continue;
             const auto selectedIt = std::find(selected.begin(), selected.end(), target);
             const bool picked = selectedIt != selected.end();
-            auto text = "第 " + std::to_string(target + 1) + " 张 · " + CardName(me.deckCards[target]);
-            if (picked) text += ordered ? (selectedIt == selected.begin() ? "（删除）" : "（变化）") : "（已选）";
-            const float x = 640.0f + (static_cast<float>(slot % columns) - (columns - 1) * 0.5f) * 330.0f;
-            const float y = 443.0f - static_cast<float>(slot / columns) * 44.0f;
-            AddButton(text, Size(308, 37), Vec2(x, y),
-                      [this, target, option = me.ancientSelection]() {
-                          SubmitSetup(ActionType::SelectAncientStarter, static_cast<int>(target), option);
-                      }, !pendingSetup_ && (picked || !full), picked, 16.0f);
+            const int row = slot / kColumns;
+            const int rowStart = row * kColumns;
+            const int rowCount = std::min(kColumns, count - rowStart);
+            const int column = slot % kColumns;
+            const float x = 640.0f +
+                (static_cast<float>(column) - (rowCount - 1) * 0.5f) * spacing;
+            const float y = card_y - static_cast<float>(row) * 170.0f;
+            std::function<void()> onPick;
+            if (!pendingSetup_)
+            {
+                onPick = [this, target, option = me.ancientSelection]() {
+                    SubmitSetup(ActionType::SelectAncientStarter, static_cast<int>(target), option);
+                };
+            }
+            AddPickerCard(me.deckCards[target], Vec2(x, y), picked, scale, onPick);
         }
         if (targets.size() < required)
         {
@@ -2023,53 +2052,64 @@ private:
             return !std::binary_search(legal.begin(), legal.end(), index);
         }), selected.end());
         if (selected.size() > maximum) selected.clear();
-        BeginPanel(title, 820.0f, 540.0f);
+        BeginPanel(title, 1040.0f, 660.0f);
         constexpr std::size_t pageSize = 6;
         const auto pages = std::max<std::size_t>(1, (legal.size() + pageSize - 1) / pageSize);
         state->page = std::min(state->page, pages - 1);
         const auto start = state->page * pageSize;
+        constexpr int kColumns = 3;
+        const float card_scale = 0.95f;
+        const float spacing = 200.0f;
         for (auto i = start; i < std::min(start + pageSize, legal.size()); ++i)
         {
             const auto index = legal[i];
             if (index >= me.deckCards.size()) continue;
             const auto& card = me.deckCards[index];
-            auto text = "#" + std::to_string(index + 1) + "  " + CardName(card);
-            if (stamp)
-            {
-                const auto result = cts::content::BossStampForm({cts::battle::CardDefinitionId{card.definition}, card.upgraded});
-                if (result && (static_cast<std::uint32_t>(result->definition) != card.definition || result->upgraded != card.upgraded))
-                    text += "  →  " + CardName({static_cast<std::uint32_t>(result->definition), result->upgraded});
-            }
             const bool chosen = std::binary_search(selected.begin(), selected.end(), index);
-            if (chosen) text += "  [已选]";
-            AddButton(text, Size(500, 43), Vec2(640.0f, 518.0f - static_cast<float>(i - start) * 47.0f),
-                [this, state, index, maximum]() {
-                    auto& picks = state->selected;
-                    const auto it = std::lower_bound(picks.begin(), picks.end(), index);
-                    if (it != picks.end() && *it == index) picks.erase(it);
-                    else if (picks.size() < maximum) picks.insert(it, index);
-                    dirty_ = true;
-                }, chosen || selected.size() < maximum, chosen);
+            const int column = static_cast<int>((i - start) % kColumns);
+            const int row = static_cast<int>((i - start) / kColumns);
+            const float x = 640.0f + (static_cast<float>(column) - 1.0f) * spacing;
+            const float y = 450.0f - static_cast<float>(row) * 200.0f;
+            AddPickerCard(card, Vec2(x, y), chosen, card_scale, [this, state, index, maximum]() {
+                auto& picks = state->selected;
+                const auto it = std::lower_bound(picks.begin(), picks.end(), index);
+                if (it != picks.end() && *it == index) picks.erase(it);
+                else if (picks.size() < maximum) picks.insert(it, index);
+                dirty_ = true;
+            });
         }
         if (legal.empty()) AddLabel("没有可选的卡牌", 20.0f, Vec2(640.0f, 380.0f), theme::kTextDim);
         const auto page = state->page;
+        std::string summary = "已选 " + std::to_string(selected.size()) + " / " +
+            std::to_string(maximum) + (pages > 1 ? "　第 " + std::to_string(page + 1) + "/" +
+                                      std::to_string(pages) + " 页" : "");
+        if (stamp && !selected.empty() && selected.front() < me.deckCards.size())
+        {
+            const auto& card = me.deckCards[selected.front()];
+            const auto result = cts::content::BossStampForm(
+                {cts::battle::CardDefinitionId{card.definition}, card.upgraded});
+            if (result && (static_cast<std::uint32_t>(result->definition) != card.definition ||
+                           result->upgraded != card.upgraded))
+            {
+                summary += "　复制并升级为 " + CardName(
+                    {static_cast<std::uint32_t>(result->definition), result->upgraded});
+            }
+        }
+        AddLabel(summary, 15.0f, Vec2(640.0f, 125.0f), theme::kTextDim);
         if (pages > 1)
         {
-            AddButton("上一页", Size(132, 38), Vec2(480.0f, 225.0f), [this, state, page]() {
+            AddButton("上一页", Size(132, 38), Vec2(300.0f, 125.0f), [this, state, page]() {
                 if (page > 0) state->page = page - 1;
                 dirty_ = true;
             }, page > 0);
-            AddButton("下一页", Size(132, 38), Vec2(800.0f, 225.0f), [this, state, page, pages]() {
+            AddButton("下一页", Size(132, 38), Vec2(980.0f, 125.0f), [this, state, page, pages]() {
                 if (page + 1 < pages) state->page = page + 1;
                 dirty_ = true;
             }, page + 1 < pages);
         }
-        AddLabel("已选 " + std::to_string(selected.size()) + " / " + std::to_string(maximum) +
-                 (pages > 1 ? "   第 " + std::to_string(page + 1) + "/" + std::to_string(pages) + " 页" : ""),
-                 15.0f, Vec2(640.0f, 225.0f), theme::kTextDim);
-        AddButton("取消", Size(150, 42), Vec2(520.0f, 154.0f), cancel);
+        AddButton("取消", Size(150, 42), Vec2(520.0f, 75.0f), cancel);
         AddButton(minimum == 0 && selected.empty() ? "不选牌，确认继续" : "确认选择", Size(214, 42),
-                  Vec2(750.0f, 154.0f), [this, state, action, revision, option, token]() {
+                  Vec2(750.0f, 75.0f), [this, state, action, revision, option, token]() {
                       SubmitDeckTargets(action, revision, option, token, state->selected);
                   }, selected.size() >= minimum && selected.size() <= maximum, true);
     }
@@ -2642,47 +2682,53 @@ private:
             picker.selected = -1;
         }
         constexpr std::size_t kPageSize = 6;
-        const auto pages = (targets.size() + kPageSize - 1) / kPageSize;
+        const auto pages = std::max<std::size_t>(1, (targets.size() + kPageSize - 1) / kPageSize);
         picker.page = std::min(picker.page, pages - 1);
-        BeginPanel("多利之镜 · 选择要复制的牌（" + std::to_string(picker.price) + " 金）", 970.0f, 560.0f);
+        BeginPanel("多利之镜 · 选择要复制的牌（" + std::to_string(picker.price) + " 金）", 1000.0f, 660.0f);
         const auto start = picker.page * kPageSize;
         const auto end = std::min(targets.size(), start + kPageSize);
+        constexpr int kColumns = 3;
+        const float card_scale = 0.95f;
+        const float spacing = 200.0f;
         for (auto i = start; i < end; ++i)
         {
             const int index = targets[i];
+            if (index < 0 || static_cast<std::size_t>(index) >= me.deckCards.size()) continue;
             const auto& card = me.deckCards[static_cast<std::size_t>(index)];
             const bool selected = picker.selected == index;
-            const float y = 532.0f - static_cast<float>(i - start) * 52.0f;
-            AddButton("#" + std::to_string(index + 1) + "  " + CardName(card) + (selected ? "  [已选]" : ""),
-                      Size(350, 44), Vec2(380.0f, y), [this, index]() {
-                          if (shopMirrorPicker_) shopMirrorPicker_->selected = index;
-                          dirty_ = true;
-                      }, true, selected);
-            AddLabel(GameSession::BuildCardData(ToDeckEntry(card)).description, 14.0f,
-                     Vec2(875.0f, y), theme::kTextDim, 440.0f);
+            const int column = static_cast<int>((i - start) % kColumns);
+            const int row = static_cast<int>((i - start) / kColumns);
+            const float x = 640.0f + (static_cast<float>(column) - 1.0f) * spacing;
+            const float y = 450.0f - static_cast<float>(row) * 200.0f;
+            AddPickerCard(card, Vec2(x, y), selected, card_scale, [this, index]() {
+                if (shopMirrorPicker_) shopMirrorPicker_->selected = index;
+                dirty_ = true;
+            });
         }
-        const std::string summary = picker.selected < 0 ? "请选择一张牌"
+        const bool valid_selected = picker.selected >= 0 &&
+            static_cast<std::size_t>(picker.selected) < me.deckCards.size();
+        const std::string summary = !valid_selected ? "请选择一张牌"
             : "已选：#" + std::to_string(picker.selected + 1) + " " +
                 CardName(me.deckCards[static_cast<std::size_t>(picker.selected)]);
         AddLabel(summary + "  ·  " + std::to_string(picker.page + 1) + " / " + std::to_string(pages),
-                 15.0f, Vec2(640.0f, 205.0f), theme::kTextDim);
+                 15.0f, Vec2(640.0f, 125.0f), theme::kTextDim);
         if (pages > 1)
         {
-            AddButton("上一页", Size(145, 40), Vec2(400.0f, 205.0f), [this]() {
+            AddButton("上一页", Size(145, 40), Vec2(300.0f, 125.0f), [this]() {
                 if (shopMirrorPicker_ && shopMirrorPicker_->page > 0) --shopMirrorPicker_->page;
                 dirty_ = true;
             }, picker.page > 0);
-            AddButton("下一页", Size(145, 40), Vec2(880.0f, 205.0f), [this]() {
+            AddButton("下一页", Size(145, 40), Vec2(980.0f, 125.0f), [this]() {
                 if (shopMirrorPicker_) ++shopMirrorPicker_->page;
                 dirty_ = true;
             }, picker.page + 1 < pages);
         }
-        AddButton("取消", Size(160, 46), Vec2(530.0f, 135.0f), [this]() {
+        AddButton("取消", Size(160, 46), Vec2(530.0f, 75.0f), [this]() {
             shopMirrorPicker_.reset();
             dirty_ = true;
         });
-        AddButton("确认购买", Size(160, 46), Vec2(750.0f, 135.0f),
-                  [this]() { ConfirmShopMirror(); }, picker.selected >= 0, true);
+        AddButton("确认购买", Size(160, 46), Vec2(750.0f, 75.0f),
+                  [this]() { ConfirmShopMirror(); }, valid_selected, true);
     }
 
     void BuildResult(bool victory)
