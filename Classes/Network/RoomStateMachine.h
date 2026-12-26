@@ -33,6 +33,7 @@ enum class RoomError
 struct JoinOutcome
 {
     bool accepted = false;
+    bool resumed = false;
     protocol::JoinRejectReason reason = protocol::JoinRejectReason::None;
 };
 
@@ -43,14 +44,23 @@ public:
                      protocol::PlayerId hostPlayer = protocol::kHostPlayer,
                      protocol::PlayerId guestPlayer = protocol::kGuestPlayer);
 
-    // 访客加入：只允许在 Lobby 且访客席位为空时接受。
-    JoinOutcome JoinGuest(const std::string& displayName);
+    // 访客加入：只允许在 Lobby。空凭证为新加入；非空凭证用于重连已保留的席位。
+    JoinOutcome JoinGuest(const std::string& displayName, const std::string& credential = {},
+                          const std::string& issuedCredential = {});
+    // 断线或保存退出后保留席位但标记离线；凭证保持不变。
+    void ReserveGuest();
+    // 房主读档时直接恢复离线保留席位。
+    void RestoreGuest(const std::string& displayName, const std::string& credential);
+    void SetGuestConnected(bool connected);
     void LeaveGuest();
 
     // 席位准备；成功返回 RoomError::None。
     RoomError SetReady(protocol::PlayerId player, bool ready);
 
     bool HasGuest() const;
+    bool GuestConnected() const;
+    const std::string& GuestCredential() const;
+    const std::string& GuestDisplayName() const;
     bool CanStart() const;
 
     // Lobby -> Starting；要求双方在场且均已准备。
@@ -78,7 +88,9 @@ private:
     std::string guestName_;
     bool hostReady_;
     bool guestPresent_;
+    bool guestConnected_;
     bool guestReady_;
+    std::string guestCredential_;
     std::optional<protocol::BattleId> battle_;
     std::uint64_t revision_;
 };

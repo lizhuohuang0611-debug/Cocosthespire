@@ -35,6 +35,7 @@ namespace cts::network
 
 class AdventureRunHost;
 class AdventureRunBattleCore;
+struct OnlineGuestSave;
 struct HostSetupState;
 
 class OnlineLobby
@@ -109,6 +110,21 @@ public:
     bool GuestDisconnected() const;
     bool ReconnectGuest();
 
+    // ---------- 多人存档与断线重连 ----------
+    // 指定多人存档目录；为空时使用默认目录（见 OnlineSessionSave）。
+    void SetMultiplayerSaveDirectory(const std::string& directory);
+    const std::string& SaveDirectory() const;
+    // 房主保存并退出：写入房主存档，通知访客房间暂停后关闭房间。
+    bool SaveHostAndQuit();
+    // 房主重启后按存档恢复原房间，等待原访客凭证重连。
+    bool RestoreHostFromSave(const RoomDiscoveryConfig& config = {});
+    bool HasHostSave() const;
+    // 访客保存并退出：写入访客存档并通知房主保留席位。
+    bool SaveGuestAndQuit();
+    bool ForgetGuestSave();
+    bool HasGuestSave() const;
+    bool GuestRoomPaused() const;
+
     // ---------- 公共 ----------
     void Poll();
     void CloseAll();
@@ -116,6 +132,15 @@ public:
 
 private:
     static bool ParseJoinRejected(protocol::JoinRejectReason reason, std::string& message);
+    bool StartHostInternal(const std::string& roomName, const std::string& hostName,
+                           std::unique_ptr<IBattleCore> core, protocol::RoomId room,
+                           const RoomDiscoveryConfig& config, std::uint16_t listenPort,
+                           protocol::RunId runId);
+    void RollbackHostRoomToEntry();
+    bool ReadMatchingGuestSave(protocol::RoomId room, protocol::RunId runIdHint,
+                               OnlineGuestSave& out) const;
+    void PersistGuestSave();
+    void ResetGuestSession(bool notifyHost, bool forgetSave);
     void ProcessHostAdventure();
     void RefreshHostBattleStatistics();
     void BroadcastHostAdventureState();
@@ -149,6 +174,9 @@ private:
     bool lastGuestJoined_ = false;
     bool routeDrawPending_ = false;
     std::chrono::steady_clock::time_point routeDrawDeadline_;
+    std::uint64_t lastGuestFlowRequest_ = 0;
+    bool hostCompletionHandled_ = false;
+    std::string saveDirectory_;
 
     std::string guestDisplayName_;
     std::unique_ptr<RoomDiscoveryClient> discoveryClient_;
@@ -162,6 +190,14 @@ private:
     protocol::RoomId lastGuestRoom_ = 0;
     bool guestReadyOnJoin_ = false;
     bool guestDisconnected_ = false;
+    bool guestRoomPaused_ = false;
+    std::string guestCredential_;
+    protocol::RunId guestRunId_{};
+    std::string guestSaveRoomName_;
+    std::string guestSaveHostName_;
+    protocol::RunId pendingJoinRunId_{};
+    std::string pendingJoinRoomName_;
+    std::string pendingJoinHostName_;
 
     std::size_t presentedHostCardNotices_ = 0;
     std::size_t presentedGuestCardNotices_ = 0;

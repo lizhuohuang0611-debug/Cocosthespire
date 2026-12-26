@@ -202,6 +202,14 @@ void GuestBattleClient::Poll()
     }
 }
 
+void GuestBattleClient::SetCredential(const std::string& credential)
+{
+    if (session_)
+    {
+        session_->SetCredential(credential);
+    }
+}
+
 bool GuestBattleClient::StartJoin()
 {
     if (!session_)
@@ -210,6 +218,11 @@ bool GuestBattleClient::StartJoin()
     }
     session_->Start();
     return true;
+}
+
+bool GuestBattleClient::LeaveRoom(protocol::LeaveRoomReason reason)
+{
+    return session_ && session_->SendLeaveRoom(reason);
 }
 
 bool GuestBattleClient::SendReady(bool ready)
@@ -236,6 +249,37 @@ bool GuestBattleClient::Valid() const
 bool GuestBattleClient::JoinAccepted() const
 {
     return session_ && session_->JoinAccepted();
+}
+
+bool GuestBattleClient::JoinResumed() const
+{
+    return session_ && session_->JoinResumed();
+}
+
+const std::string& GuestBattleClient::IssuedCredential() const
+{
+    static const std::string empty;
+    return session_ ? session_->IssuedCredential() : empty;
+}
+
+protocol::RunId GuestBattleClient::JoinRunId() const
+{
+    return session_ ? session_->JoinRunId() : protocol::RunId{};
+}
+
+bool GuestBattleClient::LeaveAcked() const
+{
+    return session_ && session_->LeaveAcked();
+}
+
+bool GuestBattleClient::RoomPaused() const
+{
+    return session_ && session_->RoomPaused();
+}
+
+bool GuestBattleClient::TakeRoomPaused(protocol::RoomPausedNotice& notice)
+{
+    return session_ && session_->TakeRoomPaused(notice);
 }
 
 bool GuestBattleClient::Connected() const

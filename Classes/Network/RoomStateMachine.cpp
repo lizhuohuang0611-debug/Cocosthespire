@@ -1,5 +1,7 @@
 #include "Network/RoomStateMachine.h"
 
+#include "Network/ReconnectCredential.h"
+
 namespace cts::network
 {
 
@@ -13,13 +15,17 @@ RoomStateMachine::RoomStateMachine(protocol::RoomId room, const std::string& hos
       guestName_(),
       hostReady_(false),
       guestPresent_(false),
+      guestConnected_(false),
       guestReady_(false),
+      guestCredential_(),
       battle_(std::nullopt),
       revision_(1)
 {
 }
 
-JoinOutcome RoomStateMachine::JoinGuest(const std::string& displayName)
+JoinOutcome RoomStateMachine::JoinGuest(const std::string& displayName,
+                                        const std::string& credential,
+                                        const std::string& issuedCredential)
 {
     JoinOutcome outcome;
     if (phase_ != protocol::RoomPhase::Lobby)
@@ -29,7 +35,34 @@ JoinOutcome RoomStateMachine::JoinGuest(const std::string& displayName)
     }
     if (guestPresent_)
     {
-        outcome.reason = protocol::JoinRejectReason::RoomFull;
+        if (!credential.empty() && guestConnected_ &&
+            CredentialsEqual(credential, guestCredential_))
+        {
+            outcome.reason = protocol::JoinRejectReason::SeatOccupied;
+            return outcome;
+        }
+        if (!guestConnected_ && !credential.empty() &&
+            CredentialsEqual(credential, guestCredential_))
+        {
+            guestConnected_ = true;
+            guestReady_ = false;
+            ++revision_;
+            outcome.accepted = true;
+            outcome.resumed = true;
+            return outcome;
+        }
+        if (guestConnected_)
+        {
+            outcome.reason = protocol::JoinRejectReason::RoomFull;
+            return outcome;
+        }
+        outcome.reason = credential.empty() ? protocol::JoinRejectReason::SeatOccupied
+                                            : protocol::JoinRejectReason::InvalidCredential;
+        return outcome;
+    }
+    if (!credential.empty())
+    {
+        outcome.reason = protocol::JoinRejectReason::RoomExpired;
         return outcome;
     }
     if (displayName.empty())
@@ -39,10 +72,52 @@ JoinOutcome RoomStateMachine::JoinGuest(const std::string& displayName)
     }
     guestName_ = displayName;
     guestPresent_ = true;
+    guestConnected_ = true;
     guestReady_ = false;
+    guestCredential_ = issuedCredential;
     ++revision_;
     outcome.accepted = true;
     return outcome;
+}
+
+void RoomStateMachine::ReserveGuest()
+{
+    if (!guestPresent_ || !guestConnected_)
+    {
+        return;
+    }
+    guestConnected_ = false;
+    guestReady_ = false;
+    ++revision_;
+}
+
+void RoomStateMachine::RestoreGuest(const std::string& displayName,
+                                    const std::string& credential)
+{
+    if (displayName.empty() || !IsValidReconnectCredential(credential))
+    {
+        return;
+    }
+    if (guestPresent_)
+    {
+        return;
+    }
+    guestName_ = displayName;
+    guestPresent_ = true;
+    guestConnected_ = false;
+    guestReady_ = false;
+    guestCredential_ = credential;
+    ++revision_;
+}
+
+void RoomStateMachine::SetGuestConnected(bool connected)
+{
+    if (!guestPresent_ || guestConnected_ == connected)
+    {
+        return;
+    }
+    guestConnected_ = connected;
+    ++revision_;
 }
 
 void RoomStateMachine::LeaveGuest()
@@ -52,8 +127,10 @@ void RoomStateMachine::LeaveGuest()
         return;
     }
     guestPresent_ = false;
+    guestConnected_ = false;
     guestReady_ = false;
     guestName_.clear();
+    guestCredential_.clear();
     ++revision_;
 }
 
@@ -100,9 +177,25 @@ bool RoomStateMachine::HasGuest() const
     return guestPresent_;
 }
 
+bool RoomStateMachine::GuestConnected() const
+{
+    return guestPresent_ && guestConnected_;
+}
+
+const std::string& RoomStateMachine::GuestCredential() const
+{
+    return guestCredential_;
+}
+
+const std::string& RoomStateMachine::GuestDisplayName() const
+{
+    return guestName_;
+}
+
 bool RoomStateMachine::CanStart() const
 {
-    return phase_ == protocol::RoomPhase::Lobby && guestPresent_ && hostReady_ && guestReady_;
+    return phase_ == protocol::RoomPhase::Lobby && guestPresent_ && guestConnected_ &&
+           hostReady_ && guestReady_;
 }
 
 RoomError RoomStateMachine::BeginStart()
@@ -111,7 +204,7 @@ RoomError RoomStateMachine::BeginStart()
     {
         return RoomError::WrongPhase;
     }
-    if (!guestPresent_)
+    if (!guestPresent_ || !guestConnected_)
     {
         return RoomError::GuestMissing;
     }
@@ -149,7 +242,9 @@ RoomError RoomStateMachine::AbortBattle(bool keepGuest)
     if (!keepGuest)
     {
         guestPresent_ = false;
+        guestConnected_ = false;
         guestName_.clear();
+        guestCredential_.clear();
     }
     ++revision_;
     return RoomError::None;
@@ -203,6 +298,7 @@ protocol::RoomState RoomStateMachine::Snapshot() const
         guest.displayName = guestName_;
         guest.ready = guestReady_;
         guest.isHost = false;
+        guest.connected = guestConnected_;
         state.players.push_back(guest);
     }
     return state;
