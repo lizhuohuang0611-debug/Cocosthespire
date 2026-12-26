@@ -111,14 +111,10 @@ private:
         addChild(background_, -1);
 
         auto* portrait = DrawNode::create();
-        portrait->drawSolidCircle(Vec2(0, 128), 58.0f, 0, 40,
-                                  theme::ToColor4F(theme::CardColor(CardType::kPower), 0.85f));
-        portrait->drawCircle(Vec2(0, 128), 58.0f, 0, 40, false,
-                             theme::ToColor4F(theme::kGold, 0.55f));
-        portrait->drawSolidCircle(Vec2(0, 150), 22.0f, 0, 24,
-                                  theme::ToColor4F(Color3B(226, 232, 245), 0.85f));
-        portrait->drawSolidCircle(Vec2(0, 96), 34.0f, 0, 28,
-                                  theme::ToColor4F(Color3B(226, 232, 245), 0.7f));
+        portrait->setPosition(0.0f, 82.0f);
+        theme::DrawCharacterPortrait(portrait, data.id, 1.1f);
+        portrait->drawCircle(Vec2::ZERO, 78.0f, 0, 40, false,
+                             theme::ToColor4F(theme::CardRarityColor(CardRarity::kRare), 0.45f));
         addChild(portrait);
 
         auto* name = theme::MakeLabel(data.name, 28.0f);

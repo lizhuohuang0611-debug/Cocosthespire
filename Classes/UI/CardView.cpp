@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -309,13 +310,14 @@ void CardView::Redraw()
     const Color3B base = CardBaseColor(data_);
     const Color3B dark = theme::LerpColor(base, Color3B(12, 14, 20), 0.35f);
     const Color3B light = theme::LerpColor(base, Color3B(255, 255, 255), 0.08f);
+    const Color3B rarity_color = RarityColor(data_.rarity);
     const Rect rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight);
 
-    Color4F border = theme::ToColor4F(RarityColor(data_.rarity));
+    Color4F border = theme::ToColor4F(rarity_color);
     if (data_.upgraded)
     {
         border = theme::ToColor4F(
-            theme::LerpColor(RarityColor(data_.rarity), theme::kGold, 0.45f));
+            theme::LerpColor(rarity_color, theme::kGold, 0.45f));
     }
     if (dimmed_ || !data_.playable)
     {
@@ -333,6 +335,48 @@ void CardView::Redraw()
                                1.5f);
     }
 
+    const Rect art(-56.0f, -40.0f, 112.0f, 62.0f);
+    theme::FillRoundRect(body_, art, 7.0f,
+                         theme::ToColor4F(theme::LerpColor(base, Color3B(15, 18, 27), 0.55f),
+                                          0.95f));
+    theme::StrokeRoundRect(body_, art, 7.0f, theme::ToColor4F(rarity_color, 0.45f), 1.0f);
+    const Color4F icon_color = theme::ToColor4F(
+        theme::LerpColor(rarity_color, Color3B(255, 255, 255), 0.22f), 0.78f);
+    if (data_.type == CardType::kAttack)
+    {
+        body_->drawSolidCircle(Vec2(0, -9), 18.0f, 0, 24, icon_color);
+        body_->drawSegment(Vec2(-25, -28), Vec2(25, 10), 3.0f, icon_color);
+        body_->drawSegment(Vec2(-25, 10), Vec2(25, -28), 1.5f,
+                           theme::ToColor4F(theme::kGold, 0.7f));
+    }
+    else if (data_.type == CardType::kSkill)
+    {
+        body_->drawCircle(Vec2(0, -9), 19.0f, 0, 6, false, icon_color);
+        body_->drawCircle(Vec2(0, -9), 9.0f, 0, 6, false, icon_color);
+        for (int i = 0; i < 6; ++i)
+        {
+            const float angle = static_cast<float>(i) * 3.1415926f / 3.0f;
+            body_->drawSegment(Vec2(std::cos(angle) * 8.0f, -9.0f + std::sin(angle) * 8.0f),
+                               Vec2(std::cos(angle) * 20.0f, -9.0f + std::sin(angle) * 20.0f),
+                               1.5f, icon_color);
+        }
+    }
+    else if (data_.type == CardType::kPower)
+    {
+        Vec2 diamond[4] = {Vec2(0, 14), Vec2(18, -9), Vec2(0, -32), Vec2(-18, -9)};
+        body_->drawPolygon(diamond, 4, Color4F(icon_color.r, icon_color.g, icon_color.b, 0.22f),
+                           2.0f, icon_color);
+        body_->drawSolidCircle(Vec2(0, -9), 5.0f, 0, 18,
+                               theme::ToColor4F(theme::kGold, 0.8f));
+    }
+    else
+    {
+        body_->drawSolidCircle(Vec2(0, -9), 17.0f, 0, 6,
+                               theme::ToColor4F(Color3B(190, 195, 210), 0.22f));
+        body_->drawCircle(Vec2(0, -9), 17.0f, 0, 6, false, icon_color);
+        body_->drawSegment(Vec2(-10, -9), Vec2(10, -9), 2.0f, icon_color);
+    }
+
     Rect header(rect.origin.x + 2, 44.0f, rect.size.width - 4, 58.0f);
     theme::FillRoundRect(body_, header, 8.0f, theme::ToColor4F(light, 0.85f));
     body_->drawSolidRect(Vec2(rect.origin.x + 2, 46.0f), Vec2(rect.getMaxX() - 2, 48.0f),
@@ -348,9 +392,26 @@ void CardView::Redraw()
     }
 
     const Color3B cost_color = data_.playable ? theme::kGold : Color3B(190, 96, 90);
+    cost_badge_->drawSolidCircle(Vec2(-58, 78), 18.0f, 0, 24,
+                                 theme::ToColor4F(Color3B(12, 14, 20), 0.82f));
     cost_badge_->drawSolidCircle(Vec2(-58, 78), 16.0f, 0, 24, theme::ToColor4F(cost_color));
     cost_badge_->drawCircle(Vec2(-58, 78), 16.0f, 0, 24, false,
                             theme::ToColor4F(Color3B(255, 255, 255), 0.5f));
+
+    for (int i = 0; i < 3; ++i)
+    {
+        const float x = -20.0f + static_cast<float>(i) * 20.0f;
+        const bool active = i <= static_cast<int>(data_.rarity) - 1;
+        body_->drawSolidCircle(Vec2(x, -91.0f), 2.4f, 0, 10,
+                               theme::ToColor4F(active ? rarity_color : Color3B(70, 76, 92),
+                                                active ? 0.95f : 0.65f));
+    }
+    if (data_.upgraded)
+    {
+        Vec2 upgrade_mark[4] = {Vec2(50, 90), Vec2(56, 84), Vec2(50, 78), Vec2(44, 84)};
+        body_->drawPolygon(upgrade_mark, 4, theme::ToColor4F(theme::kGold, 0.95f), 1.0f,
+                           theme::ToColor4F(Color3B(255, 235, 150)));
+    }
 
     if (!data_.playable)
     {

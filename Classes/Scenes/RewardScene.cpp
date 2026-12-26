@@ -24,6 +24,7 @@
 #include "UI/CardReceipt.h"
 #include "UI/CardView.h"
 #include "UI/HealthBar.h"
+#include "UI/PotionBar.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
 #include "UI/TutorialOverlay.h"
@@ -1213,6 +1214,13 @@ private:
             15.0f, 550.0f, theme::kTextDim);
         hint->setPosition(kDesignWidth * 0.5f, top - 82.0f);
         relic_modal_->addChild(hint);
+        if (!replacing)
+        {
+            auto* preview = PotionBar::Create();
+            preview->setPosition(kDesignWidth * 0.5f - 25.0f, top - 130.0f);
+            preview->SetPotions(std::vector<cts::content::PotionId>{id}, 1, false);
+            relic_modal_->addChild(preview, 2);
+        }
         if (replacing)
         {
             float y = top - 133.0f;

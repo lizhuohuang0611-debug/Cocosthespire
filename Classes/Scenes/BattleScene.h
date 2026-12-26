@@ -21,6 +21,7 @@ namespace cocosthespire {
 
 class HandLayout;
 class FlatButton;
+class PotionBar;
 class RelicBar;
 class RunRecap;
 class TutorialOverlay;
@@ -166,6 +167,7 @@ private:
     cocos2d::Label* ally_state_label_ = nullptr;
     cocos2d::Label* play_notice_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
+    PotionBar* potion_bar_ = nullptr;
     FlatButton* potion_button_ = nullptr;
     cocos2d::Node* potion_panel_ = nullptr;
     std::vector<int> displayed_potions_;
