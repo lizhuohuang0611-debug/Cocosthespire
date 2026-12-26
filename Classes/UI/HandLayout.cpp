@@ -1,5 +1,7 @@
 #include "UI/HandLayout.h"
 
+#include "UI/BattleArt.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -11,10 +13,6 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
-constexpr float kHandCenterX = 640.0f;
-constexpr float kHandBaseY = 118.0f;
-constexpr float kMaxSpacing = 158.0f;
-constexpr float kHandSpan = 660.0f;
 constexpr float kPlayZoneY = 300.0f;
 constexpr float kDragThreshold = 8.0f;
 
@@ -107,18 +105,11 @@ void HandLayout::Layout(bool animated)
     {
         return;
     }
-    const float spacing =
-        count <= 1 ? 0.0f : std::min(kMaxSpacing, kHandSpan / static_cast<float>(count - 1));
-    const float total = spacing * static_cast<float>(count - 1);
-    const float start_x = kHandCenterX - total * 0.5f;
-    const float center = (static_cast<float>(count) - 1.0f) * 0.5f;
-
     for (int i = 0; i < count; ++i)
     {
         CardView* card = cards_[i];
-        const float normalized = center <= 0.0f ? 0.0f : (static_cast<float>(i) - center) / center;
-        const float y = kHandBaseY + (1.0f - std::abs(normalized)) * 22.0f;
-        card->SetBasePosition(Vec2(start_x + spacing * i, y), -normalized * 6.0f, animated);
+        const auto pose = battle_art::HandPose(i, count);
+        card->SetBasePosition(pose.position, pose.rotation, animated);
         if (i != dragging_index_ && i != hovered_index_)
         {
             card->setLocalZOrder(i);

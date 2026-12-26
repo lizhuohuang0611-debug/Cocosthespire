@@ -25,7 +25,7 @@ public:
     void Reset();
 
 private:
-    OnlineGame() = default;
+    OnlineGame();
 
     cts::network::OnlineLobby lobby_;
 };

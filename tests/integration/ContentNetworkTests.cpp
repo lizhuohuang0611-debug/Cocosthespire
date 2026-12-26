@@ -247,11 +247,32 @@ const battle::BattleFrame& OnlyFrame(const std::vector<battle::BattleUpdate>& up
   return *frame;
 }
 
+void PublicChoice(battle::ChoiceView& choice) {
+  choice.cardOptions.clear();
+  choice.options.erase(std::remove_if(choice.options.begin(), choice.options.end(), [](const auto& option) {
+    return std::holds_alternative<battle::CardInstanceId>(option);
+  }), choice.options.end());
+}
+
+battle::BattleSnapshot PublicSnapshot(battle::BattleSnapshot snapshot) {
+  if (snapshot.pendingChoice) PublicChoice(*snapshot.pendingChoice);
+  return snapshot;
+}
+
+battle::BattleFrame PublicFrame(battle::BattleFrame frame) {
+  frame.snapshot = PublicSnapshot(std::move(frame.snapshot));
+  for (auto& event : frame.events) {
+    if (auto* choice = std::get_if<battle::ChoiceRequestedEvent>(&event.data)) PublicChoice(choice->choice);
+  }
+  return frame;
+}
+
 void CheckFrames(const std::vector<battle::BattleUpdate>& host,
                  const std::vector<battle::BattleUpdate>& guest,
                  battle::EventSequence& last) {
   const auto& frame = OnlyFrame(host);
-  Require(EncodedFrame(frame) == EncodedFrame(OnlyFrame(guest)), "Host/guest frame bytes differ");
+  Require(EncodedFrame(PublicFrame(frame)) == EncodedFrame(PublicFrame(OnlyFrame(guest))),
+          "Host/guest public frame bytes differ");
   for (const auto& event : frame.events) {
     Require(event.sequence == ++last && event.battle == frame.snapshot.stamp.battle &&
                 event.version == frame.snapshot.stamp.version,
@@ -950,7 +971,7 @@ class OnlinePair {
   }
 
   battle::BattleSnapshot Start(const std::vector<battle::EnemyDefinitionId>& encounter) {
-    Require(protocol::kProtocolVersion == 24, "Review integration coverage for new wire version");
+    Require(protocol::kProtocolVersion == 25, "Review integration coverage for new wire version");
     Pump([&] { return host_->GuestJoined() && guest_->JoinAccepted(); });
     Require(guest_->SendReady(true) && host_client_->SetLocalReady(true), "Lobby ready failed");
     Pump([&] {
@@ -959,8 +980,8 @@ class OnlinePair {
     });
     std::vector<protocol::EnemyDefinitionId> wireEncounter;
     for (const auto definition : encounter) wireEncounter.push_back(network::ToProtocol(definition));
-    const protocol::BattleSetup expected{protocol::BattleId{100}, kSeed, adventure_.Players(),
-                                         std::move(wireEncounter)};
+    protocol::BattleSetup expected{protocol::BattleId{100}, kSeed, adventure_.Players(),
+                                   std::move(wireEncounter)};
     Require(adventure_.StartRoomBattle(*host_, expected.battle, protocol::AdventureRoomId{1},
                                        expected.seed, expected.encounter), "Online start failed");
     Pump([&] { return SyncedAfter(0); });
@@ -971,9 +992,13 @@ class OnlinePair {
                 !snap.enemies.empty() && snap.enemies.size() == encounter.size() &&
                 snap.enemies.front().intent, "Online initial snapshot invalid");
     const auto& setup = guest_->Session()->CurrentSetup();
+    expected.seed = 0;
+    for (auto& player : expected.players) {
+      if (player.player != network::ToProtocol(kGuest)) player.permanentDeck.clear();
+    }
     Require(setup && protocol::EncodeMessage(protocol::StartBattleMessage{*setup}) ==
                          protocol::EncodeMessage(protocol::StartBattleMessage{expected}),
-            "Guest received different seats, decks, relics or encounter");
+            "Guest did not receive the seat-scoped battle setup");
     return snap;
   }
 
@@ -985,8 +1010,28 @@ class OnlinePair {
   battle::BattleSnapshot Snapshot() const {
     const auto a = host_client_->latestSnapshot();
     const auto b = guest_->latestSnapshot();
-    Require(a && b && EncodedSnapshot(*a) == EncodedSnapshot(*b), "Latest TCP snapshots differ");
+    Require(a && b && EncodedSnapshot(PublicSnapshot(*a)) == EncodedSnapshot(PublicSnapshot(*b)),
+            "Latest public TCP snapshots differ");
+    if (b->pendingChoice && b->pendingChoice->owner == kGuest) return *b;
     return *a;
+  }
+
+  void RequireOtherSeatCannotSeeCards(battle::PlayerId owner, battle::ChoiceRequestId request) const {
+    const auto& client = owner == kHost ? static_cast<const battle::IBattleClient&>(*guest_)
+                                      : static_cast<const battle::IBattleClient&>(*host_client_);
+    const auto snapshot = client.latestSnapshot();
+    Require(snapshot && snapshot->pendingChoice && snapshot->pendingChoice->owner == owner &&
+                snapshot->pendingChoice->request == request && snapshot->pendingChoice->options.empty() &&
+                snapshot->pendingChoice->cardOptions.empty(), "Other seat saw private card choice candidates");
+    const auto& frame = OnlyFrame(owner == kHost ? guest_updates_ : host_updates_);
+    for (const auto& event : frame.events) {
+      const auto* requested = std::get_if<battle::ChoiceRequestedEvent>(&event.data);
+      if (!requested || requested->choice.request != request) continue;
+      Require(requested->choice.options.empty() && requested->choice.cardOptions.empty(),
+              "Choice event leaked private card candidates");
+      return;
+    }
+    throw std::runtime_error("Other seat did not receive the waiting event");
   }
 
   // 从最近的真实 TCP 快照建立两个界面，不借助出牌事件或两端共享的状态。
@@ -1054,7 +1099,8 @@ class OnlinePair {
   }
 
   battle::CommandResult Submit(battle::PlayerId player, battle::BattleCommand command,
-                               battle::CommandState state, bool resend = false) {
+                               battle::CommandState state, bool resend = false,
+                               battle::CommandError rejection = battle::CommandError::InvalidChoice) {
     const auto before = Snapshot();
     host_updates_.clear();
     guest_updates_.clear();
@@ -1074,7 +1120,7 @@ class OnlinePair {
     const auto result = Receipt(player, id, copies);
     const auto after = Snapshot();
     Require(result.version == after.stamp.version && result.state == state &&
-                result.error == (rejected ? battle::CommandError::InvalidChoice : battle::CommandError::None),
+                result.error == (rejected ? rejection : battle::CommandError::None),
             "Wrong command result or version");
     if (rejected) {
       CheckUnchanged(before);
@@ -1262,6 +1308,8 @@ void CheckOnlineRealCards() {
   Require(snap.enemies.at(0).combatant.hp == 10 && FindPlayer(snap, kGuest).energy == 2 &&
               std::any_of(statuses.begin(), statuses.end(), [](const auto& s) {
                 return s.type == battle::kPoisonStatus && s.stacks == 3;
+              }) && std::any_of(statuses.begin(), statuses.end(), [](const auto& s) {
+                return s.type == battle::kPoisonDamagePreviewViewStatus && s.stacks == 3;
               }) && pair.CountHostEvents<battle::StatusChangedEvent>() == 1,
           "Actual B poison card or network status mismatch");
   snap = pair.Play(kHost, kDefend, false);
@@ -1313,6 +1361,7 @@ battle::CardInstanceId CheckStarterChoice(OnlinePair& pair, battle::PlayerId own
               pair.CountHostEvents<battle::CardPlayedEvent>() == 1 &&
               pair.CountHostEvents<battle::ChoiceRequestedEvent>() == 1,
           "Starter play did not pause with the right cost, block and hand");
+  pair.RequireOtherSeatCannotSeeCards(owner, choice->request);
   for (std::size_t i = 0; i < actor.hand.size(); ++i) {
     const auto& option = choice->cardOptions[i];
     const auto& hand = actor.hand[i];
@@ -1538,8 +1587,8 @@ void CheckOnlineDrawSample() {
 /***************************************************************************
   函数名称：CheckOnlineDragon
   功    能：以正式卡牌在同场打穿双人巨龙两条生命；转阶段的访客命令重发一次。
-  说    明：仅此场使用定制永久牌组。七张绊倒叠 14 易伤，三张熔融之拳翻至
-            112，欺凌+ 单次造成 510 伤害；不替换敌人、策略或伤害数值。
+  说    明：仅此场使用定制永久牌组。首阶段用绊倒、熔融之拳和欺凌，
+            换阶段后必须重新叠易伤再用欺凌击杀；不替换敌人、策略或伤害数值。
  **************************************************************************/
 void CheckOnlineDragon() {
   constexpr auto trip = content::CardId(content::CardPool::Colorless, 28);
@@ -1550,8 +1599,8 @@ void CheckOnlineDragon() {
   Require(dragon && dragon->maxHp == 333 && dragon->secondPhaseHp == 333, "Wrong duo dragon definition");
   auto hunter = std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kSilentCharacter));
   auto warrior = std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kIroncladCharacter));
-  hunter.hp = hunter.maxHp = 90;
-  warrior.hp = warrior.maxHp = 100;
+  hunter.hp = hunter.maxHp = 490;
+  warrior.hp = warrior.maxHp = 500;
   hunter.permanentDeck.assign(7, {trip, false});
   warrior.permanentDeck = {{fist, true}, {fist, true}, {fist, true}, {bully, true}, {bully, true}};
   OnlinePair pair(content::BattleContent(), {hunter, warrior});
@@ -1561,7 +1610,7 @@ void CheckOnlineDragon() {
   Require(first.phase == 1 && first.combatant.hp == 333 && first.combatant.maxHp == 333 &&
               first.intent->moveId == static_cast<std::uint32_t>(content::DragonMove::G1),
           "Missing dragon first life or opening intent");
-  for (int i = 0; i < 7; ++i) pair.Play(kHost, trip, true);
+  for (int i = 0; i < 6; ++i) pair.Play(kHost, trip, true);
   for (int i = 0; i < 3; ++i) pair.Play(kGuest, fist, true);
   const auto before = pair.Snapshot();
   Require(before.enemies.front().combatant.hp == 270, "Wrong pre-transition damage");
@@ -1588,6 +1637,20 @@ void CheckOnlineDragon() {
     for (const auto& status : player.combatant.statuses) if (status.type == type) return status.stacks;
     return 0;
   };
+  Require(stacks(enemy, battle::kDragonTransitionGuardViewStatus) == 1 &&
+          stacks(enemy, battle::kVulnerableStatus) == 0,
+          "The public phase change must publish guard and cleanse Vulnerable");
+  for (const auto player : {kHost, kGuest}) {
+    const auto card = FindCard(second, player, player == kHost ? trip : bully);
+    pair.Submit(player, battle::PlayCardCommand{card.id, {first.combatant.id}},
+                battle::CommandState::Rejected, false, battle::CommandError::InvalidTarget);
+  }
+  const auto guarded = pair.Snapshot();
+  Require(stacks(guarded.enemies.front(), battle::kVulnerableStatus) == 0 &&
+          stacks(guarded.enemies.front(), battle::kDragonTransitionGuardViewStatus) == 1 &&
+          guarded.enemies.front().combatant.hp == 333 &&
+          !pair.CountHostEvents<battle::DamageAppliedEvent>(),
+          "Both seats must respect damage and hostile-status immunity during the transition round");
   const auto fresh = pair.Send(kHost, battle::EndTurnCommand{});
   for (const auto player : {kHost, kGuest}) {
     Require(stacks(FindPlayer(fresh, player), battle::kWeakStatus) == 0 &&
@@ -1597,7 +1660,8 @@ void CheckOnlineDragon() {
   const auto next = pair.Send(kGuest, battle::EndTurnCommand{});
   Require(next.stamp.round == 2 && next.enemies.front().intent &&
               next.enemies.front().intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W2) &&
-              FindPlayer(next, kHost).combatant.hp == 90 && FindPlayer(next, kGuest).combatant.hp == 100 &&
+              stacks(next.enemies.front(), battle::kDragonTransitionGuardViewStatus) == 0 &&
+              FindPlayer(next, kHost).combatant.hp == 490 && FindPlayer(next, kGuest).combatant.hp == 500 &&
               pair.CountHostEvents<battle::DamageAppliedEvent>() == 0,
           "W1 must stagger without attacking, then advance to W2");
   for (const auto player : {kHost, kGuest}) {
@@ -1609,7 +1673,7 @@ void CheckOnlineDragon() {
   const auto afterW2 = pair.Send(kGuest, battle::EndTurnCommand{});
   Require(afterW2.stamp.round == 3 && afterW2.enemies.front().intent &&
               afterW2.enemies.front().intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W3) &&
-              FindPlayer(afterW2, kHost).combatant.hp == 46 && FindPlayer(afterW2, kGuest).combatant.hp == 56 &&
+              FindPlayer(afterW2, kHost).combatant.hp == 446 && FindPlayer(afterW2, kGuest).combatant.hp == 456 &&
               pair.CountHostEvents<battle::DamageAppliedEvent>() == 4,
           "W2 did not deliver two hits to each seat before W3");
   for (const auto player : {kHost, kGuest}) {
@@ -1617,15 +1681,27 @@ void CheckOnlineDragon() {
     Require(std::count_if(hand.begin(), hand.end(), [&](const auto& card) { return card.definition == burn; }) == 2,
             "W2 burns missing from a seat's TCP hand snapshot");
   }
-  // 两轮后剩110易伤且战士仍虚弱，欺凌+ 的375伤害足以收尾第二条生命。
-  const auto end = pair.Play(kGuest, bully, true);
+  // 净化清掉原有易伤。两席按正常回合重新叠层并使用欺凌，直到第二条生命耗尽。
+  auto end = afterW2;
+  for (int round = 0; round < 12 && !end.outcome; ++round) {
+    const auto copies = [&](battle::PlayerId id, battle::CardDefinitionId definition) {
+      const auto& hand = FindPlayer(end, id).hand;
+      return std::count_if(hand.begin(), hand.end(), [&](const auto& card) { return card.definition == definition; });
+    };
+    for (auto count = copies(kHost, trip); count > 0 && !end.outcome; --count) end = pair.Play(kHost, trip, true);
+    for (auto count = copies(kGuest, bully); count > 0 && !end.outcome; --count) end = pair.Play(kGuest, bully, true);
+    if (!end.outcome) {
+      pair.Send(kHost, battle::EndTurnCommand{});
+      end = pair.Send(kGuest, battle::EndTurnCommand{});
+    }
+  }
   Require(end.outcome == battle::BattleOutcome::Victory && end.enemies.front().phase == 2 &&
               end.enemies.front().combatant.id == first.combatant.id && end.enemies.front().combatant.hp == 0 &&
               pair.CountHostEvents<battle::EnemyPhaseChangedEvent>() == 0 &&
               pair.CountHostEvents<battle::EnemyDiedEvent>() == 1 &&
               pair.CountHostEvents<battle::BattleEndedEvent>() == 1,
           "Second dragon life must finish exactly once");
-  std::cout << "[PASS] TCP v24: duo dragon stagger, same entity, replay and victory\n";
+  std::cout << "[PASS] TCP v25: duo dragon purification, guard, stagger, replay and victory\n";
 }
 
 void CheckOnlineTeammateAid() {

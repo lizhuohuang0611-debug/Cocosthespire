@@ -32,6 +32,7 @@ struct PlayerView
     int max_energy = 3;
     std::vector<StatusStack> statuses;
     bool alive = true;
+    int poison_preview = 0;
 };
 
 struct AllyView
@@ -44,6 +45,7 @@ struct AllyView
     bool ready = false;
     bool alive = true;
     std::vector<StatusStack> statuses;
+    int poison_preview = 0;
 };
 
 struct EnemyView
@@ -61,6 +63,8 @@ struct EnemyView
     unsigned phase = 1;
     bool feigning = false;
     bool escaped = false;
+    bool transition_guard = false;
+    int poison_preview = 0;
 };
 
 struct PendingChoiceView
@@ -95,6 +99,7 @@ struct BattleViewState
     int potion_capacity = 0;
     bool self_ready = false;
     std::uint64_t battle_id = 0;
+    std::uint64_t battle_version = 0;
 };
 
 enum class BattleEventType

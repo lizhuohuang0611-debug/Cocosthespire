@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.2)
-project(CocosTheSpire VERSION 0.2.5 LANGUAGES C CXX)
+project(CocosTheSpire VERSION 0.3.1 LANGUAGES C CXX)
 set(CTS_VERSION_LABEL "v${CocosTheSpire_VERSION}")
 
 # Core and test configuration
@@ -14,6 +14,7 @@ add_subdirectory(Classes/Core)
 add_subdirectory(Classes/Content)
 add_subdirectory(Classes/Protocol)
 add_subdirectory(Classes/Network)
+add_subdirectory(Classes/Records)
 
 if(BUILD_TESTING)
     add_subdirectory(tests/core)
@@ -79,10 +80,16 @@ add_executable(CocosTheSpire WIN32
     Classes/Common/OnlineGame.cpp
     Classes/Common/OnlineGame.h
     Classes/Common/RelicInfo.h
+    Classes/Common/ReplayLocal.cpp
+    Classes/Common/ReplayLocal.h
     Classes/Common/RunHistory.cpp
     Classes/Common/RunHistory.h
     Classes/Common/SceneRouter.cpp
     Classes/Common/SceneRouter.h
+    Classes/Common/TutorialController.cpp
+    Classes/Common/TutorialController.h
+    Classes/Common/TutorialRunContext.h
+    Classes/Common/TutorialScenario.h
     Classes/Common/UiRandom.h
     Classes/Integration/AdventureBattleView.cpp
     Classes/Integration/AdventureBattleView.h
@@ -111,6 +118,7 @@ add_executable(CocosTheSpire WIN32
     Classes/Scenes/TutorialDemos.h
     Classes/Scenes/TutorialCombatDemo.cpp
     Classes/Scenes/TutorialRouteDemo.cpp
+    Classes/UI/BattleArt.h
     Classes/UI/BattleLogView.cpp
     Classes/UI/BattleLogView.h
     Classes/UI/BattleMapPreview.cpp
@@ -127,6 +135,7 @@ add_executable(CocosTheSpire WIN32
     Classes/UI/RelicBar.h
     Classes/UI/IntentBadge.cpp
     Classes/UI/IntentBadge.h
+    Classes/UI/ReplayPlayer.cpp
     Classes/UI/RunRecap.cpp
     Classes/UI/RunRecap.h
     Classes/UI/StatusRow.cpp
@@ -135,6 +144,8 @@ add_executable(CocosTheSpire WIN32
     Classes/UI/Theme.h
     Classes/UI/Toast.cpp
     Classes/UI/Toast.h
+    Classes/UI/TutorialOverlay.cpp
+    Classes/UI/TutorialOverlay.h
     proj.win32/main.cpp
 )
 target_include_directories(CocosTheSpire PRIVATE Classes "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -144,6 +155,7 @@ target_link_libraries(CocosTheSpire
     cts_content
     cts_network
     cts_protocol
+    cts_replays
 )
 set_target_properties(CocosTheSpire PROPERTIES
     OUTPUT_NAME "${PROJECT_NAME}-${CTS_VERSION_LABEL}"

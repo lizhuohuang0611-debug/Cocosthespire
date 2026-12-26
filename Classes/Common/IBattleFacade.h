@@ -21,6 +21,7 @@ enum class PlayCardError
     kTargetDead,
     kCardNotInHand,
     kBattleOver,
+    kWaitingForChoice,
     kConditionNotMet
 };
 
@@ -28,6 +29,7 @@ struct PlayResult
 {
     PlayCardError error = PlayCardError::kOk;
     std::string message;
+    std::optional<std::uint64_t> wait_for_choice_after;
 
     bool ok() const
     {
@@ -93,6 +95,9 @@ public:
 
     virtual bool IsOver() const = 0;
 
+    // Play and EndTurn are confirmed by the matching receipt and its authoritative snapshot.
+    virtual bool CombatActionPending() const { return false; }
+    virtual std::optional<PlayResult> ConsumeCombatActionFailure() { return std::nullopt; }
     virtual void Poll() {}
     virtual std::uint64_t Revision() const
     {

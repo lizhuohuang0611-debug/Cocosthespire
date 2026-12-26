@@ -54,6 +54,9 @@ inline constexpr StatusTypeId kHearingStatus{35};
 inline constexpr StatusTypeId kUndyingViewStatus{36};
 inline constexpr StatusTypeId kAttackDexterityViewStatus{37};
 inline constexpr StatusTypeId kDragonGreedViewStatus{38};
+// 仅公开快照：预计的下一次毒伤总失血、巨龙换阶段当轮受到的保护。
+inline constexpr StatusTypeId kPoisonDamagePreviewViewStatus{39};
+inline constexpr StatusTypeId kDragonTransitionGuardViewStatus{40};
 // 仅用于公开快照中的固有能力标签，不是可施加的状态。
 inline constexpr std::uint32_t kMonsterAbilityStatusBase = 1000;
 inline constexpr std::uint32_t kBossAbilityStatusBase = 1100;

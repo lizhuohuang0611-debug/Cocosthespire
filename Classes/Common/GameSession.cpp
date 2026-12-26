@@ -6,6 +6,8 @@
 #include <string>
 #include <utility>
 
+#include "Common/ReplayLocal.h"
+#include "Common/TutorialScenario.h"
 #include "Content/BattleContent.h"
 #include "Content/CardDescriptions.h"
 #include "Content/Characters.h"
@@ -253,6 +255,19 @@ std::unique_ptr<GameSession> GameSession::CreateBossTest(const BossTestConfig& c
     }
 }
 
+std::unique_ptr<GameSession> GameSession::CreateTutorial(unsigned seed)
+{
+    if (seed != kTutorialSeed) return nullptr;
+    auto session = std::unique_ptr<GameSession>(new GameSession(true));
+    session->StartNewRun(BuildCharacterData(
+        static_cast<std::uint32_t>(cts::content::kIroncladCharacter)), seed);
+    if (!session->HasRun())
+    {
+        return nullptr;
+    }
+    return session;
+}
+
 CardData GameSession::BuildCardData(battle::DeckEntry entry)
 {
     const auto* info = cts::content::FindCardInfo(entry.definition);
@@ -278,6 +293,23 @@ void GameSession::StartNewRun(const CharacterData& character, unsigned seed,
     {
         return;
     }
+    if (IsTutorial())
+    {
+        using cts::content::RoomType;
+        const auto linked = [&](int from, int to) {
+            if (static_cast<std::size_t>(from) >= stage->nodes.size() ||
+                static_cast<std::size_t>(to) >= stage->nodes.size()) return false;
+            const auto& node = stage->nodes[from];
+            return stage->nodes[to].floor == node.floor + 1 &&
+                   std::find(node.next.begin(), node.next.end(), to) != node.next.end();
+        };
+        if (seed != kTutorialSeed || !linked(kTutorialNode, kTutorialRelicNode) ||
+            !linked(kTutorialRelicNode, kTutorialPotionNode) || !linked(kTutorialPotionNode, kTutorialFinalNode) ||
+            stage->nodes[kTutorialNode].floor != 1 || stage->nodes[kTutorialNode].type != RoomType::Monster ||
+            stage->nodes[kTutorialFinalNode].type != RoomType::Monster) return;
+        stage->nodes[kTutorialRelicNode].type = RoomType::Event;
+        stage->nodes[kTutorialPotionNode].type = RoomType::Event;
+    }
     try
     {
         cts::content::AdventureSeat seat;
@@ -285,7 +317,10 @@ void GameSession::StartNewRun(const CharacterData& character, unsigned seed,
         seat.character = static_cast<battle::CharacterDefinitionId>(character.definition_id);
         seat.ancient = std::move(ancient);
         run_ = std::make_unique<cts::content::AdventureRun>(
-            std::vector<cts::content::AdventureSeat>{seat}, std::move(*stage), seed);
+            std::vector<cts::content::AdventureSeat>{seat}, std::move(*stage), seed, std::set<cts::content::EventId>{},
+            cts::content::AdventureBalance{}, IsTutorial() ? cts::content::AdventureMode::Tutorial
+                                                           : cts::content::AdventureMode::Campaign);
+        if (!IsTutorial()) run_->SetReplayCapture(OpenLocalReplayRecorder());
         battle_client_ = std::make_unique<cts::content::AdventureBattleClient>(*run_,
                                                                               battle::PlayerId{1});
     }
@@ -462,10 +497,26 @@ std::optional<cts::content::RoomResult> GameSession::EnterNode(int id)
     {
         return std::nullopt;
     }
+    std::optional<cts::content::EventId> fixed_event;
+    if (IsTutorial())
+    {
+        const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
+        if (assets == nullptr) return std::nullopt;
+        if (id == kTutorialRelicNode && current_node_ == kTutorialNode)
+            fixed_event = kTutorialRelicEvent;
+        else if (id == kTutorialPotionNode && current_node_ == kTutorialRelicNode &&
+                 assets->relics.count(kTutorialRelic))
+            fixed_event = kTutorialPotionEvent;
+        else if (!((id == kTutorialNode && current_node_ == -1) ||
+                   (id == kTutorialFinalNode && current_node_ == kTutorialPotionNode &&
+                    assets->potions.held() == std::vector<cts::content::PotionId>{kTutorialPotion})))
+            return std::nullopt;
+    }
     std::optional<cts::content::RoomResult> room;
     try
     {
-        room = run_->Enter(static_cast<cts::content::MapNodeId>(id));
+        const auto node = static_cast<cts::content::MapNodeId>(id);
+        room = fixed_event ? run_->EnterTutorialEvent(node, *fixed_event) : run_->Enter(node);
     }
     catch (const std::exception&)
     {
@@ -486,7 +537,8 @@ std::optional<cts::content::RoomResult> GameSession::EnterNode(int id)
     }
     RefreshCaches();
     // 仅新入场（包括缺少续房标记的旧战斗存档）捕获快照。重开时不覆盖已存在的检查点。
-    if ((!same_room || (!room_entry_ && CurrentRoomNeedsResume())) && random_ != nullptr)
+    if (!IsTutorial() && (!same_room || (!room_entry_ && CurrentRoomNeedsResume())) &&
+        random_ != nullptr)
     {
         if (auto checkpoint = run_->Checkpoint())
         {
@@ -531,7 +583,7 @@ bool GameSession::BeginBattleWithSeed(std::uint64_t battle_seed)
 
 bool GameSession::DebugWinBattle()
 {
-    if (!battle_client_ || !active_battle_)
+    if (IsTutorial() || !battle_client_ || !active_battle_)
     {
         return false;
     }
@@ -540,7 +592,7 @@ bool GameSession::DebugWinBattle()
 
 bool GameSession::DebugAddGold(int amount)
 {
-    if (!run_ || !run_->DebugAddGold(amount))
+    if (IsTutorial() || !run_ || !run_->DebugAddGold(amount))
     {
         return false;
     }
@@ -855,7 +907,7 @@ bool GameSession::Camp(cts::content::CampAction action, std::optional<std::size_
 
 bool GameSession::Vote(std::size_t option)
 {
-    if (!run_ || event_victory_unsaved_)
+    if (!run_ || event_victory_unsaved_ || (IsTutorial() && option != kTutorialEventOption))
     {
         return false;
     }
@@ -873,6 +925,33 @@ bool GameSession::SettleEvent()
         return false;
     }
     RefreshCaches();
+    return true;
+}
+
+bool GameSession::CompleteTutorialEvent()
+{
+    using namespace cts::content;
+    if (!IsTutorial() || !run_ || !room_transaction_open_ || HasActiveBattle() ||
+        !current_event() || !CanSaveCompletedRoom() || !run_->Resources().Ready()) return false;
+
+    const auto* receipt = run_->Rooms().Receipt(static_cast<MapNodeId>(current_node_));
+    const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
+    if (!receipt || !assets || receipt->option != kTutorialEventOption || receipt->changes.size() != 1 ||
+        receipt->changes.front().player != battle::PlayerId{1}) return false;
+    const auto& change = receipt->changes.front();
+    if (current_node_ == kTutorialRelicNode)
+    {
+        if (receipt->id != kTutorialRelicEvent || change.eventRelic != kTutorialRelic ||
+            !assets->relics.count(kTutorialRelic)) return false;
+    }
+    else if (current_node_ == kTutorialPotionNode)
+    {
+        if (receipt->id != kTutorialPotionEvent || change.request != EventRequest::Potion ||
+            assets->potions.held() != std::vector<PotionId>{kTutorialPotion}) return false;
+    }
+    else return false;
+
+    room_transaction_open_ = false;
     return true;
 }
 

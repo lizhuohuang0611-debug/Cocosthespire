@@ -53,7 +53,7 @@ void CheckCatalog(bool up) {
   Check(DescribeCard(kMidnight, up).find("全队每消耗") != std::string::npos &&
         DescribeCard(kPhantom, up).find("第一张") != std::string::npos &&
         DescribeCard(kPhantom, up).find("保留") != std::string::npos &&
-        DescribeCard(kEcho, up).find("重复1次此群攻") != std::string::npos &&
+        DescribeCard(kEcho, up).find("食尸鬼进入假死，就重复1次此群攻。巨龙转阶段不触发") != std::string::npos &&
         DescribeCard(kCorruption, up).find("将其消耗") != std::string::npos,
         "正式卡面必须包含限制及附带机制");
 }
@@ -228,10 +228,31 @@ void CheckEcho(bool up) {
         game.Enemy(2).hp == 55 - 4 * (up ? 13 : 10) && !game.frame.snapshot.outcome &&
         game.Player().energy == 9, "每个新击杀加一次完整群攻，且不重复累计旧击杀或再次付费");
 
-  Fight phase({{kEcho, up}}, {}, 3, 1, {}, up ? 13 : 10, 100, 30);
+  const int slash = up ? 13 : 10;
+  Fight ghouls({{I(1), true}, {I(1), true}, {kEcho, up}}, {}, 3, 2, {},
+               2 * slash + 1, 100, 0, MonsterMechanic::FeignDeath);
+  ghouls.Play(I(1), 0);
+  ghouls.Play(I(1), 0);
+  ghouls.Play(kEcho);
+  Check(ghouls.Hits() == 3 && ghouls.Enemy(1).hp == 1 && ghouls.Enemy().hp == 0 &&
+        Stacks(ghouls.Enemy(), kFeigningViewStatus) == 1 &&
+        Stacks(ghouls.Enemy(), kUndyingViewStatus) == 1 &&
+        std::none_of(ghouls.frame.events.begin(), ghouls.frame.events.end(), [](const auto& event) {
+          return std::holds_alternative<EnemyDiedEvent>(event.data);
+        }), "亲手把食尸鬼打入假死须追加一次群攻，但不能算作通用击杀");
+
+  Fight alreadyFeigning({{I(202), true}, {kEcho, up}}, {}, 4, 2, {},
+                        2 * slash + 1, 100, 0, MonsterMechanic::FeignDeath);
+  alreadyFeigning.Play(I(202), 0);
+  alreadyFeigning.Play(kEcho);
+  Check(alreadyFeigning.Hits() == 1 && alreadyFeigning.Enemy(1).hp == slash + 1,
+        "并非此牌直接打入的食尸鬼假死不能触发回响");
+
+  Fight phase({{kEcho, up}}, {}, 3, 2, {}, slash, 100, 30);
   phase.Play(kEcho);
   Check(phase.frame.snapshot.enemies.at(0).phase == 2 && phase.Enemy().hp == 30 &&
-        phase.Hits() == 1 && !phase.frame.snapshot.outcome, "巨龙转阶段不能触发回响");
+        phase.frame.snapshot.enemies.at(1).phase == 2 && phase.Enemy(1).hp == 30 &&
+        phase.Hits() == 2 && !phase.frame.snapshot.outcome, "转阶段不能触发回响");
   Fight survive({{kEcho, up}}, {}, 3, 2);
   survive.Play(kEcho);
   Check(survive.Hits() == 2 && survive.Damage(0) == (up ? 13 : 10) &&

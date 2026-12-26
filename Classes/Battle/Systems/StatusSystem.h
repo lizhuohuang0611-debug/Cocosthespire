@@ -111,6 +111,9 @@ class StatusSystem {
   static StatusResult Decay(BattleState& state, EntityId target,
                             StatusTypeId type);
 
+  // Dragon phase change cleanses negative effects without consuming Artifact.
+  static StatusResult CleanseDragon(BattleState& state, EntityId target);
+
   /***************************************************************************
     函数名称：AttackAmount
     功    能：计算一次普通攻击进入 DamageAction 前的伤害。

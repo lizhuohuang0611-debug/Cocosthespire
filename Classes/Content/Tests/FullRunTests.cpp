@@ -219,6 +219,8 @@ std::optional<UsePotionCommand> StarterPotion(const BattleSnapshot& state, const
       case PotionId::BlessingOfTheForge: use = spend && state.stamp.round == 1; break;
       default: break;
     }
+    if ((aim || id == PotionId::ExplosivePotion || id == PotionId::DistilledChaos ||
+         id == PotionId::SoulbindPotion) && enemy::Stacks(target->combatant, kDragonTransitionGuardViewStatus)) continue;
     if (use) return UsePotionCommand{player.potions[i], aim ? std::vector<EntityId>{target->combatant.id}
                                                           : std::vector<EntityId>{},
                                      static_cast<std::uint32_t>(i)};
@@ -239,6 +241,18 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon
   });
   if (temptation != player.hand.end() && player.hand.size() <= 8) return PlayCardCommand{temptation->id, {}};
 
+  if (dragon && enemy::Stacks(enemy->combatant, kDragonTransitionGuardViewStatus)) {
+    // W1 does not attack. Use free energy/setup cards, but save attacks for next turn.
+    if (starter) {
+      for (const auto number : {223, 321, 117}) {
+        const auto card = std::find_if(player.hand.begin(), player.hand.end(), [&](const auto& entry) {
+          return entry.definition == CardId(CardPool::Ironclad, number) && entry.energyCost <= player.energy;
+        });
+        if (card != player.hand.end()) return PlayCardCommand{card->id, {}};
+      }
+    }
+    return EndTurnCommand{};
+  }
   if (starter) {
     enemy = std::max_element(enemy, state.enemies.end(), [](const auto& a, const auto& b) {
       return TargetPriority(a) < TargetPriority(b);
@@ -256,15 +270,14 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon
         if (unit.hp > 0 && unit.hp + unit.block <= hit) return PlayCardCommand{feast->id, {unit.id}};
       }
     }
-    // 恶魔之焰消耗整手牌，只用于收尾，或以多段伤害越过巨龙换阶段。
+    // 恶魔之焰消耗整手牌，保留到足以打完当前生命条时再用。
     for (const auto& card : player.hand) {
       if (card.definition != CardId(CardPool::Ironclad, 303) || card.energyCost > player.energy ||
           player.hand.size() < 4) continue;
       int damage = (card.upgraded ? 10 : 7) + enemy::Stacks(player.combatant, kStrengthStatus);
       if (enemy::Stacks(player.combatant, kWeakStatus)) damage = damage * 3 / 4;
       if (enemy::Stacks(enemy->combatant, kVulnerableStatus)) damage = damage * 3 / 2;
-      const bool firstPhase = dragon && enemy->phase == 1;
-      if (damage * static_cast<int>(player.hand.size() - (firstPhase ? 3 : 1)) >=
+      if (damage * static_cast<int>(player.hand.size() - 1) >=
           enemy->combatant.hp + enemy->combatant.block)
         return PlayCardCommand{card.id, {enemy->combatant.id}};
     }
@@ -335,7 +348,7 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
   const BattleId id{floor};
   auto seed = kSeed + floor;
   if (type == RoomType::Dragon) {
-    // 只调整巨龙洗牌；剪刀路线仍须在换阶段的同一帧对同一巨龙造成后续实伤。
+    // 只调整巨龙洗牌；两条正式路线都需经过换阶段的保护再打穿第二条生命。
     seed = starter ? 974 : 277;
   } else if (starter) {
     // 只固定开战洗牌，不改地图、先古与奖励流；之前受伤仍带进下一战。
@@ -371,7 +384,8 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
   }
 
   int transitions = 0, endings = 0;
-  bool phaseFollowUpDamage = false;
+  bool sawGuard = false, damagedSecondLife = false;
+  std::optional<std::uint32_t> transitionRound;
   ClientSequence sequence = 0;
   auto state = opening;
   while (!state.outcome) {
@@ -386,8 +400,9 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
     Check(update.frame && !update.stopped && !update.results.empty() &&
           update.results.front().state == CommandState::Resolved, "战斗命令未正常结算");
     state = update.frame->snapshot;
-    // 转阶段事件必须给足第二条生命。帧末快照还要逐段扣除同一命令中随后命中的伤害，
-    // 不把第一条生命的过量伤害或玩家受到的伤害带进第二阶段。
+    // 第二条生命在转阶段当轮保持满血，下一玩家轮才能受到实伤。
+    const auto& dragonState = state.enemies.front().combatant;
+    const bool guarded = dragon && enemy::Stacks(dragonState, kDragonTransitionGuardViewStatus) > 0;
     std::optional<int> phaseHp;
     for (const auto& event : update.frame->events) {
       if (const auto* change = std::get_if<EnemyPhaseChangedEvent>(&event.data)) {
@@ -398,17 +413,21 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
               enemy.phase == 2 && !state.outcome && !run.Won(),
               "巨龙第一条生命耗尽时未原地换阶段或提前通关");
         phaseHp = change->hp;
+        transitionRound = state.stamp.round;
         ++transitions;
       }
       const auto* damage = std::get_if<DamageAppliedEvent>(&event.data);
-      if (phaseHp && damage && damage->target == opening.enemies[0].combatant.id) {
-        Check(damage->hpLost >= 0 && damage->hpLost <= *phaseHp, "巨龙第二阶段实伤越界");
-        *phaseHp -= damage->hpLost;
-        phaseFollowUpDamage |= damage->hpLost > 0;
+      if (transitionRound && damage && damage->target == dragonState.id && damage->hpLost > 0) {
+        Check(state.stamp.round > *transitionRound, "巨龙第二条生命在转阶段当轮不应失血");
+        damagedSecondLife = true;
       }
       if (std::holds_alternative<BattleEndedEvent>(event.data)) ++endings;
     }
-    if (phaseHp) Check(state.enemies.at(0).combatant.hp == *phaseHp, "换阶段后续伤害与快照不符");
+    if (phaseHp) Check(dragonState.hp == *phaseHp && guarded, "换阶段快照应为满血且展示保护");
+    if (guarded) {
+      sawGuard = true;
+      Check(dragonState.hp == dragon->secondPhaseHp, "换阶段保护持续期间不应受到伤害");
+    }
   }
   if (state.outcome != BattleOutcome::Victory) {
     throw std::runtime_error("路线战败，第 " + std::to_string(state.stamp.round) + " 轮，敌方首位剩余生命=" +
@@ -417,7 +436,7 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
   Check(state.stamp.battle == id && state.outcome == BattleOutcome::Victory && endings == 1 &&
         transitions == (dragon ? 1 : 0) && !run.Won(), "战斗胜利、换阶段或终局次数错误");
   if (dragon) {
-    Check(!starter || phaseFollowUpDamage, "正式路线没有在巨龙换阶段同帧造成后续实伤");
+    Check(sawGuard && damagedSecondLife, "正式路线必须先经历换阶段保护，再于后续轮击伤第二条生命");
     const auto& enemy = state.enemies.at(0);
     Check(enemy.combatant.id == opening.enemies[0].combatant.id && enemy.phase == 2 &&
           enemy.combatant.hp == 0, "终局未击杀同一巨龙的第二条生命");

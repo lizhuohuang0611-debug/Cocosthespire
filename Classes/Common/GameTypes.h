@@ -179,6 +179,7 @@ struct CardViewData
     bool added_retain = false;
     bool added_sly = false;
     int replay = 0;
+    std::uint32_t definition_id = 0;
 
     std::vector<std::string> InstanceTags(bool include_infection = true) const
     {
@@ -211,6 +212,7 @@ inline CardViewData ToCardViewData(const CardData& card)
 {
     CardViewData data;
     data.name = card.name;
+    data.definition_id = card.definition_id;
     data.description = card.description;
     data.cost = card.cost;
     data.type = card.type;

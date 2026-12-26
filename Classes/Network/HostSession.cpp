@@ -1,6 +1,7 @@
 #include "Network/HostSession.h"
 
 #include <algorithm>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -10,18 +11,61 @@ namespace cts::network
 {
 namespace
 {
-void LimitCardChangesToSeat(protocol::BattleFrame& frame, protocol::PlayerId seat)
+void LimitChoiceToSeat(protocol::ChoiceView& choice, protocol::PlayerId seat)
 {
-    for (auto& event : frame.events)
+    if (choice.owner == seat) return;
+    choice.cardOptions.clear();
+    auto& options = choice.options;
+    options.erase(std::remove_if(options.begin(), options.end(), [](const auto& option) {
+        return std::holds_alternative<protocol::CardInstanceId>(option);
+    }), options.end());
+}
+
+protocol::BattleSnapshot SnapshotForSeat(protocol::BattleSnapshot snapshot, protocol::PlayerId seat,
+                                         const IBattleCore& core, bool current)
+{
+    if (snapshot.pendingChoice) LimitChoiceToSeat(*snapshot.pendingChoice, seat);
+    snapshot.privatePiles.reset();
+    if (!current || std::none_of(snapshot.players.begin(), snapshot.players.end(),
+        [seat](const auto& player) { return player.player == seat; })) return snapshot;
+    auto& view = snapshot.privatePiles.emplace();
+    view.owner = seat;
+    const auto project = [&](protocol::CardZone zone, auto& faces) {
+        const auto cards = core.PileCards(seat, zone);
+        faces.reserve(cards.size());
+        for (const auto& card : cards)
+            faces.push_back({card.definition, card.upgraded, card.energyCost, card.infection,
+                             card.inky, card.addedKeywords, card.replay});
+        // All ties are visually identical. Do not use an instance ID even as a tiebreaker.
+        const auto key = [](const auto& face) {
+            return std::tie(face.definition, face.upgraded, face.energyCost, face.infection,
+                            face.inky, face.addedKeywords, face.replay);
+        };
+        std::sort(faces.begin(), faces.end(), [&](const auto& l, const auto& r) { return key(l) < key(r); });
+    };
+    project(protocol::CardZone::Draw, view.draw);
+    project(protocol::CardZone::Discard, view.discard);
+    project(protocol::CardZone::Exhaust, view.exhaust);
+    return snapshot;
+}
+
+protocol::BattleFrame FrameForSeat(const protocol::BattleFrame& frame, protocol::PlayerId seat,
+                                   const IBattleCore& core, bool current)
+{
+    protocol::BattleFrame projected{SnapshotForSeat(frame.snapshot, seat, core, current), frame.events};
+    for (auto& event : projected.events)
     {
-        auto* changes = std::get_if<protocol::PrivateCardChangeEvent>(&event.data);
-        if (!changes) continue;
-        auto& outcomes = changes->outcomes;
-        outcomes.erase(std::remove_if(outcomes.begin(), outcomes.end(), [&](const auto& change)
+        if (auto* choice = std::get_if<protocol::ChoiceRequestedEvent>(&event.data))
+            LimitChoiceToSeat(choice->choice, seat);
+        if (auto* changes = std::get_if<protocol::PrivateCardChangeEvent>(&event.data))
         {
-            return change.player != seat;
-        }), outcomes.end());
+            auto& outcomes = changes->outcomes;
+            outcomes.erase(std::remove_if(outcomes.begin(), outcomes.end(), [&](const auto& change) {
+                return change.player != seat;
+            }), outcomes.end());
+        }
     }
+    return projected;
 }
 }
 
@@ -98,7 +142,8 @@ protocol::CommandId HostSession::SubmitLocal(const protocol::BattleViewStamp& ob
     const protocol::BattleUpdate update = core_->Submit(protocol::kHostPlayer, envelope);
     for (const protocol::CommandResult& result : update.results)
     {
-        if (result.key.id != envelope.id)
+        if (result.key.player != protocol::kHostPlayer || result.key.id != envelope.id ||
+            result.key.battle != envelope.observed.battle)
         {
             continue;
         }
@@ -112,7 +157,7 @@ protocol::CommandId HostSession::SubmitLocal(const protocol::BattleViewStamp& ob
             nextLocalSequence_ = envelope.clientSequence;
         }
     }
-    Dispatch(update, protocol::kHostPlayer);
+    Dispatch(update);
     return envelope.id;
 }
 
@@ -124,7 +169,7 @@ bool HostSession::ResendLocal(protocol::CommandId id)
         return false;
     }
     const protocol::BattleUpdate update = core_->Submit(protocol::kHostPlayer, found->second);
-    Dispatch(update, protocol::kHostPlayer);
+    Dispatch(update);
     return true;
 }
 
@@ -192,7 +237,7 @@ bool HostSession::RestartBattleLocal(const protocol::BattleSetup& setup,
 
 void HostSession::InjectLocalUpdate(const protocol::BattleUpdate& update)
 {
-    Dispatch(update, protocol::kHostPlayer);
+    Dispatch(update);
 }
 
 bool HostSession::LaunchBattle(const protocol::BattleSetup& setup)
@@ -226,6 +271,9 @@ bool HostSession::LaunchBattle(const protocol::BattleSetup& setup)
     {
         protocol::StartBattleMessage start;
         start.setup = effective;
+        start.setup.seed = 0;
+        for (auto& player : start.setup.players)
+            if (player.player != protocol::kGuestPlayer) player.permanentDeck.clear();
         start.map = core_->StartedMap();
         // A core may omit its display projection. Do not lose the setup if it returns malformed data.
         if (start.map && !protocol::IsValidBattleMap(*start.map))
@@ -379,23 +427,27 @@ void HostSession::HandleGuestMessage(const protocol::Message& message)
                 return;
             }
             const protocol::BattleUpdate update = core_->Submit(protocol::kGuestPlayer, value.envelope);
-            Dispatch(update, protocol::kGuestPlayer);
+            Dispatch(update);
         }
         else if constexpr (std::is_same_v<T, protocol::SnapshotRequestMessage>)
         {
-            if (battleRunning_ && activeBattle_.has_value() && value.battle == *activeBattle_)
+            if (!guestJoined_)
             {
-                protocol::SnapshotResponseMessage response;
-                response.snapshot = core_->Snapshot();
-                SendToGuest(protocol::Message{response});
+                SendToGuest(protocol::Message{protocol::ProtocolErrorMessage{401, "join room first"}});
+                return;
             }
-            else
+            if (battleRunning_ && activeBattle_ == value.battle)
             {
-                protocol::ProtocolErrorMessage error;
-                error.code = 404;
-                error.detail = "no matching active battle";
-                SendToGuest(protocol::Message{error});
+                const auto snapshot = core_->Snapshot();
+                if (snapshot.stamp.battle == value.battle)
+                {
+                    protocol::SnapshotResponseMessage response;
+                    response.snapshot = SnapshotForSeat(snapshot, protocol::kGuestPlayer, *core_, true);
+                    SendToGuest(protocol::Message{std::move(response)});
+                    return;
+                }
             }
+            SendToGuest(protocol::Message{protocol::ProtocolErrorMessage{404, "no matching active battle"}});
         }
         else if constexpr (std::is_same_v<T, protocol::AdventureActionMessage>)
         {
@@ -471,13 +523,12 @@ void HostSession::BroadcastRoomState()
     guest_->Send(protocol::Message{update});
 }
 
-void HostSession::Dispatch(const protocol::BattleUpdate& update,
-                           std::optional<protocol::PlayerId> resultSeat)
+void HostSession::Dispatch(const protocol::BattleUpdate& update)
 {
     protocol::BattleUpdate local;
     for (const protocol::CommandResult& result : update.results)
     {
-        const protocol::PlayerId seat = resultSeat.has_value() ? *resultSeat : result.key.player;
+        const protocol::PlayerId seat = result.key.player;
         if (seat == protocol::kHostPlayer)
         {
             local.results.push_back(result);
@@ -495,13 +546,14 @@ void HostSession::Dispatch(const protocol::BattleUpdate& update,
     }
     if (update.frame.has_value())
     {
-        local.frame = update.frame;
-        LimitCardChangesToSeat(*local.frame, protocol::kHostPlayer);
+        const auto& stamp = update.frame->snapshot.stamp;
+        const auto authority = core_->Snapshot().stamp;
+        const bool current = authority.battle == stamp.battle && authority.version == stamp.version;
+        local.frame = FrameForSeat(*update.frame, protocol::kHostPlayer, *core_, current);
         if (guestJoined_ && guest_.has_value())
         {
             protocol::BattleFrameMessage message;
-            message.frame = *update.frame;
-            LimitCardChangesToSeat(message.frame, protocol::kGuestPlayer);
+            message.frame = FrameForSeat(*update.frame, protocol::kGuestPlayer, *core_, current);
             guest_->Send(protocol::Message{message});
         }
     }

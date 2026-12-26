@@ -42,7 +42,7 @@ PlayCardResult CheckTargets(const BattleState& state, EntityId actor, const Targ
     return valid ? PlayCardResult::Resolved : PlayCardResult::InvalidTarget;
   }
   const auto* enemy = state.findEnemy(targets.front());
-  return enemy && enemy->isAlive() ? PlayCardResult::Resolved : PlayCardResult::InvalidTarget;
+  return enemy && enemy->canReceiveHostileTarget() ? PlayCardResult::Resolved : PlayCardResult::InvalidTarget;
 }
 
 // 手动和自动入口只在来源、免能量与指定消耗上不同；预检均在移牌、消费资格之前。
@@ -131,7 +131,7 @@ bool HasFan(const BattleState& state, EntityId actor, const CardForm& form) {
 // 小刀的底层规格仍需单体绑定。刀扇生效时固定用首名存活敌人占位，不消耗随机数；
 // 真正的全体范围由小刀攻击动作在执行时读取。
 std::vector<EntityId> FanBinding(const BattleState& state) {
-  for (const auto& enemy : state.enemies) if (enemy.isAlive()) return {enemy.entity};
+  for (const auto& enemy : state.enemies) if (enemy.canReceiveHostileTarget()) return {enemy.entity};
   return {};
 }
 
@@ -142,7 +142,7 @@ std::vector<EntityId> AutoTargets(const BattleState& state, EntityId actor,
   std::vector<EntityId> candidates;
   if (domain == TargetDomain::LivingEnemies) {
     for (const auto& enemy : state.enemies) {
-      if (enemy.isAlive()) candidates.push_back(enemy.entity);
+      if (enemy.canReceiveHostileTarget()) candidates.push_back(enemy.entity);
     }
   } else if (domain == TargetDomain::LivingPlayers || domain == TargetDomain::OtherLivingPlayers) {
     for (const auto& p : state.players) {
@@ -200,6 +200,12 @@ StepResult PlayCardSystem::QueueAutomatic(ActionContext& context, PlayerId owner
   if (HasFan(state, player->entity, form)) targets = FanBinding(state);
   else if (target) targets.push_back(*target);
   else targets = AutoTargets(state, player->entity, form.playTargets.domain, random);
+  // A temporary guard is not a failed draw or play: leave an auto-played
+  // single-target card in its zone when the guard is what prevents targeting.
+  if (form.playTargets.domain == TargetDomain::LivingEnemies && std::any_of(
+        state.enemies.begin(), state.enemies.end(), [&](const auto& enemy) {
+          return enemy.dragonTransitionGuard && (targets.empty() || enemy.entity == targets.front());
+        })) return StepCompleted{};
   auto prepared = Prepare(state, *player, *it, *definition, form, targets, &registry, source, force_exhaust);
   if (auto* action = std::get_if<std::unique_ptr<GameAction>>(&prepared)) {
     context.scheduleFollowUp(std::move(*action));

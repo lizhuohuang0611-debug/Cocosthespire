@@ -235,6 +235,26 @@ struct ChoiceView
     std::vector<CardView> cardOptions;
 };
 
+// Only rendered card faces. No instance identity or position is on the wire.
+struct PileCardFace
+{
+    CardDefinitionId definition{};
+    bool upgraded = false;
+    std::int32_t energyCost = 0;
+    std::int32_t infection = 0;
+    bool inky = false;
+    std::uint8_t addedKeywords = 0;
+    std::uint8_t replay = 0;
+};
+
+struct PrivatePileView
+{
+    PlayerId owner{};
+    std::vector<PileCardFace> draw;
+    std::vector<PileCardFace> discard;
+    std::vector<PileCardFace> exhaust;
+};
+
 struct BattleSnapshot
 {
     BattleViewStamp stamp;
@@ -244,6 +264,7 @@ struct BattleSnapshot
     std::optional<ChoiceView> pendingChoice;
     std::optional<BattleOutcome> outcome;
     EventSequence lastEvent = 0;
+    std::optional<PrivatePileView> privatePiles;
 };
 
 struct PlayCardCommand

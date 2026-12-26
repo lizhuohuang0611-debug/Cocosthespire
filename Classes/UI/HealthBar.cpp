@@ -11,6 +11,7 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 constexpr float kBarHeight = 18.0f;
+const Color3B kPoisonPreview(108, 154, 106);
 }
 
 HealthBar* HealthBar::Create(float width, bool show_text)
@@ -75,6 +76,16 @@ void HealthBar::SetBlock(int block)
     }
 }
 
+void HealthBar::SetPoisonPreview(int damage)
+{
+    damage = std::max(0, damage);
+    if (poison_preview_ != damage)
+    {
+        poison_preview_ = damage;
+        Redraw();
+    }
+}
+
 void HealthBar::update(float delta)
 {
     const float target = static_cast<float>(hp_);
@@ -110,10 +121,38 @@ void HealthBar::Redraw()
     const float ratio = std::max(0.0f, std::min(1.0f, displayed_hp_ / max_hp_));
     if (ratio > 0.0f)
     {
-        Rect fill(1.5f, 1.5f, (width_ - 3.0f) * ratio, kBarHeight - 3.0f);
-        theme::FillRoundRect(bar_, fill, 4.5f, theme::ToColor4F(theme::kHp));
-        Rect gloss(1.5f, kBarHeight * 0.55f, (width_ - 3.0f) * ratio, kBarHeight * 0.3f);
-        theme::FillRoundRect(bar_, gloss, 3.0f, Color4F(1.0f, 1.0f, 1.0f, 0.10f));
+        constexpr float inset = 1.5f;
+        const float inner_width = width_ - 2.0f * inset;
+        const auto draw_hp = [&](float left, float right) {
+            if (right <= left) return;
+            const Rect fill(inset + left, inset, right - left, kBarHeight - 2.0f * inset);
+            theme::FillRoundRect(bar_, fill, 4.5f, theme::ToColor4F(theme::kHp));
+            const Rect gloss(fill.getMinX(), kBarHeight * 0.55f, fill.size.width, kBarHeight * 0.3f);
+            theme::FillRoundRect(bar_, gloss, 3.0f, Color4F(1.0f, 1.0f, 1.0f, 0.10f));
+        };
+
+        // Keep the poison preview inside both the actual and animated HP ranges.
+        const float start = std::clamp(static_cast<float>(hp_ - poison_preview_) / max_hp_, 0.0f, ratio);
+        const float end = std::min(ratio, static_cast<float>(hp_) / max_hp_);
+        if (poison_preview_ > 0 && end > start)
+        {
+            const float left = inner_width * start;
+            const float right = inner_width * end;
+            const float width = right - left;
+            // Inset the green track at the top, bottom and tip; the red fill sits in front.
+            const float seam = std::min(3.0f, left);
+            const float tip = std::min(1.0f, width * 0.25f);
+            const Rect poison(inset + left - seam, 4.0f, width + seam - tip, kBarHeight - 8.0f);
+            theme::FillRoundRect(bar_, poison, 2.0f, theme::ToColor4F(kPoisonPreview));
+            const Rect gloss(poison.getMinX(), kBarHeight * 0.55f, poison.size.width, 2.0f);
+            theme::FillRoundRect(bar_, gloss, 1.0f, Color4F(1.0f, 1.0f, 1.0f, 0.05f));
+            draw_hp(0.0f, left);
+            draw_hp(right, inner_width * ratio);
+        }
+        else
+        {
+            draw_hp(0.0f, inner_width * ratio);
+        }
     }
 
     if (show_text_)

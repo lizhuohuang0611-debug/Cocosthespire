@@ -91,8 +91,10 @@ StepResult BattleLifecycle::AfterSingleDamage(BattleState& state, const DamageRe
         const auto* enemy = state.findEnemy(request.target);
         const bool switching = enemy && enemy->phase == 1 && enemy->secondPhaseHp;
         const bool killed = result.target_died && !switching && (!enemy || EnemyDefeat::IsTrueKill(state, *enemy));
+        const bool ghoulFeign = !shared && result.target_died && !switching && enemy &&
+            EnemyDefeat::WillGhoulFeign(state, *enemy);
         const DamageReadResult damage{request.target, request.kind,
-            result.block_absorbed, result.hp_lost, result.target_died, killed};
+            result.block_absorbed, result.hp_lost, result.target_died, killed, ghoulFeign};
         if (!shared) player.lastDamage = damage;
         if (enemy && player.resolvingCard && !player.piles.resolving.empty()) {
           player.playDamage.push_back(damage);
@@ -157,9 +159,20 @@ StepResult BattleLifecycle::AfterSingleDamage(BattleState& state, const DamageRe
     enemy.hp = enemy.maxHp = *enemy.secondPhaseHp;
     enemy.block = 0;
     enemy.phaseOpeningPending = true;
-    // 先恢复 HP，再用统一状态移除接口记录临时属性消失。永久力量及其他状态保留。
-    if (StatusSystem::Remove(state, enemy.entity, kTemporaryStrengthStatus, std::nullopt) == StatusResult::Fault ||
-        StatusSystem::Remove(state, enemy.entity, kTemporaryDexterityStatus, std::nullopt) == StatusResult::Fault) {
+    if (enemy.mechanic == BossMechanic::Dragon) {
+      enemy.dragonTransitionGuard = true;
+      if (StatusSystem::CleanseDragon(state, enemy.entity) == StatusResult::Fault)
+        return ActionFault{ActionFaultCode::StateInvariant};
+      for (auto& player : state.players) {
+        auto& flank = player.flankedEnemies;
+        flank.erase(std::remove(flank.begin(), flank.end(), enemy.entity), flank.end());
+        auto& triggers = player.triggers;
+        triggers.erase(std::remove_if(triggers.begin(), triggers.end(), [&](const auto& trigger) {
+          return trigger.boundTarget == enemy.entity && trigger.spec.response == CardResponse::BoundHpLoss;
+        }), triggers.end());
+      }
+    } else if (StatusSystem::Remove(state, enemy.entity, kTemporaryStrengthStatus, std::nullopt) == StatusResult::Fault ||
+               StatusSystem::Remove(state, enemy.entity, kTemporaryDexterityStatus, std::nullopt) == StatusResult::Fault) {
       return ActionFault{ActionFaultCode::StateInvariant};
     }
     enemy.intent.reset();

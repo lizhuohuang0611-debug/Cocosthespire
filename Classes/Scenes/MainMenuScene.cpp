@@ -76,7 +76,7 @@ public:
 
         CreateMusicToggleButton(menu_, Vec2(kDesignWidth - 132.0f, 660.0f));
         auto* tutorial = FlatButton::Create("新手教程", Size(150, 44),
-                                            [this]() { ShowTutorial(); });
+                                            [this]() { ShowTutorialIntro(); });
         tutorial->setPosition(kDesignWidth - 304.0f, 660.0f);
         menu_->addChild(tutorial);
         auto* history = FlatButton::Create("冒险历史", Size(150, 44), [this]() {
@@ -148,8 +148,13 @@ public:
 
         auto* keyboard = EventListenerKeyboard::create();
         keyboard->onKeyReleased = [this](EventKeyboard::KeyCode key, Event*) {
-            if (key == EventKeyboard::KeyCode::KEY_ESCAPE && tutorial_ != nullptr &&
-                tutorial_->isVisible())
+            if (key != EventKeyboard::KeyCode::KEY_ESCAPE) return;
+            if (tutorial_intro_ && tutorial_intro_->isVisible())
+            {
+                tutorial_intro_->setVisible(false);
+                menu_->setVisible(true);
+            }
+            else if (tutorial_ && tutorial_->isVisible())
             {
                 HideTutorial();
             }
@@ -159,6 +164,46 @@ public:
     }
 
 private:
+    void ShowTutorialIntro()
+    {
+        if (!tutorial_intro_)
+        {
+            tutorial_intro_ = Node::create();
+            addChild(tutorial_intro_);
+            auto* panel = DrawNode::create();
+            theme::DrawPanel(panel, Rect(250, 170, 780, 386), 12.0f, theme::kPanelFill, theme::kPanelBorder);
+            tutorial_intro_->addChild(panel);
+            auto* heading = theme::MakeLabel("新手教程 · 实战练习", 34.0f, theme::kGold);
+            heading->setPosition(640, 490);
+            tutorial_intro_->addChild(heading);
+            auto* text = theme::MakeWrappedLabel(
+                "扮演铁甲战士，亲手走地图、打赢一场战斗并处理奖励。"
+                "\n\n使用固定种子，每次都可从相同开局重试。练习不占用正式存档。",
+                20.0f, 602.0f, theme::kText);
+            text->setPosition(640, 429);
+            tutorial_intro_->addChild(text);
+            const auto add = [this](const char* label, float x, const std::function<void()>& action, bool accent) {
+                auto* button = FlatButton::Create(label, Size(195, 51), action);
+                button->SetAccent(accent);
+                button->setPosition(x, 248);
+                tutorial_intro_->addChild(button);
+            };
+            add("开始实战教程", 424, [this]() {
+                if (!SceneRouter::StartTutorial()) Toast::Show(this, "无法启动教程，请稍后重试");
+            }, true);
+            add("查看操作说明", 640, [this]() {
+                tutorial_intro_->setVisible(false);
+                ShowTutorial();
+            }, false);
+            add("返回", 856, [this]() {
+                tutorial_intro_->setVisible(false);
+                menu_->setVisible(true);
+            }, false);
+        }
+        menu_->setVisible(false);
+        tutorial_intro_->setVisible(true);
+    }
+
     void ShowTutorial()
     {
         if (tutorial_ == nullptr)
@@ -245,6 +290,7 @@ private:
 
     Node* menu_ = nullptr;
     RunRecap* history_ = nullptr;
+    Node* tutorial_intro_ = nullptr;
     Node* tutorial_ = nullptr;
     Node* tutorial_demo_ = nullptr;
     FlatButton* previous_page_ = nullptr;

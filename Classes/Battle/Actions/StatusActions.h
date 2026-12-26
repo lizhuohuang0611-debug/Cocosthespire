@@ -17,6 +17,11 @@
 
 namespace cts::battle {
 
+struct BattleState;
+
+// 估算按当前战况触发一次毒伤链时，目标当前生命条会失去的生命。
+int PreviewPoisonDamage(const BattleState& state, EntityId target);
+
 // 轮末实际结算时读取覆甲，先获非卡牌格挡，再衰减一层。
 void QueuePlating(ActionContext& context, EntityId target);
 

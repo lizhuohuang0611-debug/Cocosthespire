@@ -282,6 +282,7 @@ CardViewData ProjectCard(const IBattleViewClient& client, const battle::CardView
         data.blocked_reason = data.description;
     }
     data.instance_id = static_cast<int>(card.id);
+    data.definition_id = static_cast<std::uint32_t>(card.definition);
     data.upgraded = card.upgraded;
     // 包含减费、临时修饰及 X 费实付报价。X 只改变角标文字。
     data.cost = card.energyCost;
@@ -310,6 +311,14 @@ int StatusStacks(const std::vector<battle::StatusView>& statuses, battle::Status
         }
     }
     return 0;
+}
+
+bool IsTargetable(const battle::EnemyView& enemy)
+{
+    return enemy.combatant.hp > 0 &&
+        StatusStacks(enemy.combatant.statuses, battle::kDragonTransitionGuardViewStatus) <= 0 &&
+        StatusStacks(enemy.combatant.statuses, battle::kFeigningViewStatus) <= 0 &&
+        StatusStacks(enemy.combatant.statuses, battle::kEscapedViewStatus) <= 0;
 }
 
 int AttackPreviewAmount(const battle::BattleSnapshot& snapshot,
@@ -366,7 +375,7 @@ int PlayerCardAttackPreview(const battle::BattleSnapshot& snapshot,
     std::vector<const battle::EnemyView*> living;
     for (const auto& enemy : snapshot.enemies)
     {
-        if (enemy.combatant.hp > 0)
+        if (IsTargetable(enemy))
         {
             living.push_back(&enemy);
         }
@@ -818,6 +827,7 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
     view_.player.hp = player.combatant.hp;
     view_.player.max_hp = player.combatant.maxHp;
     view_.player.block = player.combatant.block;
+    view_.player.poison_preview = StatusStacks(player.combatant.statuses, battle::kPoisonDamagePreviewViewStatus);
     view_.player.energy = player.energy;
     view_.player.max_energy = 3;
     view_.player.alive = player.combatant.hp > 0;
@@ -832,7 +842,8 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
     }
     for (const auto& status : player.combatant.statuses)
     {
-        view_.player.statuses.push_back(ProjectStatus(status));
+        if (status.type != battle::kPoisonDamagePreviewViewStatus)
+            view_.player.statuses.push_back(ProjectStatus(status));
     }
     for (const auto& other : snapshot.players)
     {
@@ -845,11 +856,13 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         view_.ally.hp = other.combatant.hp;
         view_.ally.max_hp = other.combatant.maxHp;
         view_.ally.block = other.combatant.block;
+        view_.ally.poison_preview = StatusStacks(other.combatant.statuses, battle::kPoisonDamagePreviewViewStatus);
         view_.ally.ready = other.ready;
         view_.ally.alive = other.combatant.hp > 0;
         for (const auto& status : other.combatant.statuses)
         {
-            view_.ally.statuses.push_back(ProjectStatus(status));
+            if (status.type != battle::kPoisonDamagePreviewViewStatus)
+                view_.ally.statuses.push_back(ProjectStatus(status));
         }
         break;
     }
@@ -862,6 +875,8 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         view.hp = enemy.combatant.hp;
         view.max_hp = enemy.combatant.maxHp;
         view.block = enemy.combatant.block;
+        view.poison_preview = StatusStacks(enemy.combatant.statuses, battle::kPoisonDamagePreviewViewStatus);
+        view.transition_guard = StatusStacks(enemy.combatant.statuses, battle::kDragonTransitionGuardViewStatus) > 0;
         view.alive = enemy.combatant.hp > 0;
         for (const auto& status : enemy.combatant.statuses) {
             if (status.type == battle::kFeigningViewStatus) view.feigning = true;
@@ -871,6 +886,8 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         view.phase = enemy.phase;
         for (const auto& status : enemy.combatant.statuses)
         {
+            if (status.type == battle::kPoisonDamagePreviewViewStatus ||
+                status.type == battle::kDragonTransitionGuardViewStatus) continue;
             view.statuses.push_back(ProjectStatus(status,
                 battle::SuppressedByGiantSleep(status.type, status.stacks) &&
                     StatusStacks(enemy.combatant.statuses, battle::kSleepingStatus) > 0));
@@ -884,11 +901,11 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
     }
 
     const bool player_turn = snapshot.phase == battle::BattlePhase::PlayerAction &&
-                             !player.ready && !snapshot.outcome && !snapshot.pendingChoice;
+                             !player.ready && !snapshot.outcome;
     for (const auto& card : player.hand)
     {
         auto data = ProjectCard(*client_, card, &player);
-        data.playable = data.playable && player_turn && player.energy >= card.energyCost;
+        data.playable = data.playable && player_turn && !snapshot.pendingChoice && player.energy >= card.energyCost;
         data.damage = PlayerCardAttackPreview(snapshot, player, PositionedBaseDamage(player, card, data),
                                               data.target, data.focus_multiplier);
         data.damage_modified = data.damage != data.base_damage;
@@ -927,6 +944,9 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
             }
             else if (const auto* entity = std::get_if<battle::EntityId>(&option))
             {
+                if (std::any_of(snapshot.enemies.begin(), snapshot.enemies.end(), [&](const auto& enemy) {
+                    return enemy.combatant.id == *entity && !IsTargetable(enemy);
+                })) continue;
                 pending.option_ids.push_back(static_cast<int>(*entity));
                 pending.labels.push_back(TargetName(*entity));
             }
@@ -955,6 +975,7 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
     view_.phase = player_turn ? TurnPhase::kPlayerTurn : TurnPhase::kEnemyTurn;
     view_.self_ready = player.ready;
     view_.battle_id = static_cast<std::uint64_t>(snapshot.stamp.battle);
+    view_.battle_version = snapshot.stamp.version;
     view_.turn_number = static_cast<int>(snapshot.stamp.round);
     view_.battle_over = snapshot.outcome.has_value();
     view_.victory = snapshot.outcome && *snapshot.outcome == battle::BattleOutcome::Victory;
@@ -1217,10 +1238,48 @@ PlayResult PotionFailure(battle::CommandError error)
             return PlayResult::Fail(PlayCardError::kConditionNotMet, "这瓶药水现在无法使用");
     }
 }
+PlayResult CommandFailure(battle::CommandError error, bool playing)
+{
+    switch (error)
+    {
+        case battle::CommandError::InsufficientEnergy:
+            return PlayResult::Fail(PlayCardError::kNotEnoughEnergy, "能量不足");
+        case battle::CommandError::InvalidTarget:
+            return PlayResult::Fail(PlayCardError::kInvalidTarget, "目标已不可选，请重新瞄准");
+        case battle::CommandError::CardNotInHand:
+            return PlayResult::Fail(PlayCardError::kCardNotInHand, "这张牌不在手牌中");
+        case battle::CommandError::InvalidChoice:
+            return PlayResult::Fail(PlayCardError::kConditionNotMet,
+                                    playing ? "出牌条件不满足" : "选择无效，请重新选择");
+        case battle::CommandError::WaitingForChoice:
+            return PlayResult::Fail(PlayCardError::kWaitingForChoice, "请先完成当前选择");
+        case battle::CommandError::WrongPhase:
+        case battle::CommandError::AlreadyReady:
+        case battle::CommandError::PlayerDead:
+            return PlayResult::Fail(PlayCardError::kNotPlayerTurn, "现在无法行动");
+        case battle::CommandError::WrongRound:
+        case battle::CommandError::FutureVersion:
+        case battle::CommandError::SequenceGap:
+        case battle::CommandError::StaleSequence:
+            return PlayResult::Fail(PlayCardError::kConditionNotMet, "战斗状态已更新，请确认后重试");
+        default:
+            return PlayResult::Fail(PlayCardError::kBattleOver, "无法确认此行动");
+    }
+}
 } // namespace
 
+bool BattleFacadeAdapter::CombatActionPending() const
+{
+    return action_flight_.has_value();
+}
+
+std::optional<PlayResult> BattleFacadeAdapter::ConsumeCombatActionFailure()
+{
+    return std::exchange(action_failure_, std::nullopt);
+}
+
 void BattleFacadeAdapter::ApplyUpdates(std::vector<battle::BattleUpdate> updates,
-                                       std::optional<battle::CommandId> immediate_potion)
+                                       std::optional<battle::CommandId> immediate)
 {
     for (auto& update : updates)
     {
@@ -1231,6 +1290,8 @@ void BattleFacadeAdapter::ApplyUpdates(std::vector<battle::BattleUpdate> updates
             {
                 // 重置时丢弃旧战斗的待播事件，不丢弃新战斗的开场卡牌变化。
                 events_.clear();
+                if (action_flight_ && action_flight_->battle != battle_id) action_flight_.reset();
+                action_failure_.reset();
                 pending_potion_use_.reset();
                 pending_potion_version_.reset();
                 choice_source_.reset();
@@ -1244,13 +1305,21 @@ void BattleFacadeAdapter::ApplyUpdates(std::vector<battle::BattleUpdate> updates
         }
         for (const auto& result : update.results)
         {
-            if (result.key.player != local_player_ || pending_potion_use_ != result.key.id)
+            if (result.key.player == local_player_ && action_flight_ &&
+                result.key.battle == action_flight_->battle && result.key.id == action_flight_->id &&
+                result.state != battle::CommandState::WaitingForInput)
+            {
+                if (!action_flight_->terminal || result.version >= action_flight_->terminal->version)
+                    action_flight_->terminal = result;
+            }
+            if (result.key.player != local_player_ || pending_potion_use_ != result.key.id ||
+                event_battle_ != result.key.battle)
             {
                 continue;
             }
             if (result.state == battle::CommandState::Rejected)
             {
-                if (immediate_potion != result.key.id)
+                if (immediate != result.key.id)
                 {
                     events_.push_back({BattleEventType::kPotionRejected, -1, -1, 0,
                                        PotionFailure(result.error).message});
@@ -1263,6 +1332,12 @@ void BattleFacadeAdapter::ApplyUpdates(std::vector<battle::BattleUpdate> updates
                 // 访客的回执与库存帧分包到达；不要在旧库存上复用同一个下标。
                 pending_potion_version_ = result.version;
             }
+        }
+        if (update.stopped)
+        {
+            if (action_flight_ && immediate != action_flight_->id)
+                action_failure_ = CommandFailure(battle::CommandError::BattleClosed, action_flight_->playing);
+            action_flight_.reset();
         }
         if (update.stopped && pending_potion_use_)
         {
@@ -1283,6 +1358,21 @@ void BattleFacadeAdapter::ApplyUpdates(std::vector<battle::BattleUpdate> updates
         AppendBlockDiff(update.frame->snapshot);
         ConvertSnapshot(update.frame->snapshot);
     }
+    if (action_flight_ && action_flight_->terminal)
+    {
+        const auto latest = client_->latestSnapshot();
+        const auto& result = *action_flight_->terminal;
+        if (latest && latest->stamp.battle == result.key.battle && latest->stamp.version >= result.version)
+        {
+            if (result.state != battle::CommandState::Resolved && immediate != result.key.id)
+            {
+                action_failure_ = CommandFailure(result.error, action_flight_->playing);
+                if (result.error == battle::CommandError::WaitingForChoice)
+                    action_failure_->wait_for_choice_after = result.version;
+            }
+            action_flight_.reset();
+        }
+    }
     if (pending_potion_version_)
     {
         const auto latest = client_->latestSnapshot();
@@ -1302,6 +1392,9 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
         return PlayResult::Fail(PlayCardError::kBattleOver, "战斗尚未开始");
     }
     const bool playing = std::holds_alternative<battle::PlayCardCommand>(command);
+    const bool track_action = playing || std::holds_alternative<battle::EndTurnCommand>(command);
+    if (track_action && action_flight_)
+        return PlayResult::Fail(PlayCardError::kConditionNotMet, "上一项行动尚未确认");
     battle::CommandId id{};
     std::vector<battle::BattleUpdate> updates;
     const bool potion_command = std::holds_alternative<battle::UsePotionCommand>(command);
@@ -1312,6 +1405,8 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
         {
             pending_potion_use_ = id;
         }
+        if (track_action && id != battle::CommandId{})
+            action_flight_ = ActionFlight{snapshot->stamp.battle, id, playing, std::nullopt};
         updates = client_->pollUpdates();
     }
     catch (const std::exception&)
@@ -1322,55 +1417,33 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command)
             pending_potion_version_.reset();
             return PlayResult::Fail(PlayCardError::kConditionNotMet, "未能确认用药，请检查战斗状态");
         }
+        if (track_action) action_flight_.reset();
         return PlayResult::Fail(PlayCardError::kBattleOver, "战斗已经结束");
     }
 
-    PlayResult result = potion_command && id == battle::CommandId{} ?
-        PlayResult::Fail(PlayCardError::kConditionNotMet, "药水请求未发送，请检查联机状态") :
+    PlayResult result = id == battle::CommandId{} ?
+        PlayResult::Fail(PlayCardError::kConditionNotMet, "行动请求未发送，请检查联机状态") :
         PlayResult::Ok();
     for (const auto& update : updates)
     {
         for (const auto& command_result : update.results)
         {
             if (command_result.key.player != local_player_ || command_result.key.id != id ||
-                command_result.state != battle::CommandState::Rejected)
+                command_result.key.battle != snapshot->stamp.battle ||
+                (command_result.state != battle::CommandState::Rejected &&
+                 command_result.state != battle::CommandState::Interrupted))
             {
                 continue;
             }
-            if (potion_command)
-            {
-                result = PotionFailure(command_result.error);
-                continue;
-            }
-            switch (command_result.error)
-            {
-                case battle::CommandError::InsufficientEnergy:
-                    result = PlayResult::Fail(PlayCardError::kNotEnoughEnergy, "能量不足");
-                    break;
-                case battle::CommandError::InvalidTarget:
-                    result = PlayResult::Fail(PlayCardError::kInvalidTarget, "请选择一名敌人");
-                    break;
-                case battle::CommandError::CardNotInHand:
-                    result = PlayResult::Fail(PlayCardError::kCardNotInHand, "这张牌不在手牌中");
-                    break;
-                case battle::CommandError::InvalidChoice:
-                    result = PlayResult::Fail(PlayCardError::kConditionNotMet,
-                                              playing ? "出牌条件不满足" : "选择无效，请重新选择");
-                    break;
-                case battle::CommandError::WaitingForChoice:
-                    result = PlayResult::Fail(PlayCardError::kConditionNotMet, "请先完成当前选择");
-                    break;
-                case battle::CommandError::WrongPhase:
-                    result = PlayResult::Fail(PlayCardError::kNotPlayerTurn, "现在不是你的回合");
-                    break;
-                default:
-                    result = PlayResult::Fail(PlayCardError::kBattleOver, "战斗已经结束");
-                    break;
-            }
+            const auto latest = client_->latestSnapshot();
+            if (track_action && (!latest || latest->stamp.battle != command_result.key.battle ||
+                latest->stamp.version < command_result.version)) continue;
+            result = potion_command ? PotionFailure(command_result.error) : CommandFailure(command_result.error, playing);
+            if (command_result.error == battle::CommandError::WaitingForChoice)
+                result.wait_for_choice_after = command_result.version;
         }
     }
-
-    ApplyUpdates(std::move(updates), potion_command ? std::optional<battle::CommandId>{id} : std::nullopt);
+    ApplyUpdates(std::move(updates), result.ok() && track_action ? std::nullopt : std::optional<battle::CommandId>{id});
     return result;
 }
 
@@ -1423,7 +1496,12 @@ PlayResult BattleFacadeAdapter::PlayCard(int hand_index, int target_enemy_id)
     }
     if (target_enemy_id >= 0 && data.target == TargetType::kSingleEnemy)
     {
-        command.targets.push_back(EntityId{static_cast<std::uint64_t>(target_enemy_id)});
+        const auto enemy = std::find_if(snapshot->enemies.begin(), snapshot->enemies.end(),
+            [target_enemy_id](const auto& item) {
+                return static_cast<int>(item.combatant.id) == target_enemy_id && IsTargetable(item);
+            });
+        if (enemy == snapshot->enemies.end()) return CommandFailure(battle::CommandError::InvalidTarget, true);
+        command.targets.push_back(enemy->combatant.id);
     }
     return Submit(std::move(command));
 }
@@ -1447,7 +1525,7 @@ std::optional<int> BattleFacadeAdapter::PreviewAttackDamage(int card_instance_id
         return c.id == battle::CardInstanceId{static_cast<std::uint64_t>(card_instance_id)};
     });
     const auto enemy = std::find_if(snapshot->enemies.begin(), snapshot->enemies.end(), [enemy_id](const auto& e) {
-        return e.combatant.id == battle::EntityId{static_cast<std::uint64_t>(enemy_id)} && e.combatant.hp > 0;
+        return e.combatant.id == battle::EntityId{static_cast<std::uint64_t>(enemy_id)} && IsTargetable(e);
     });
     if (card == player->hand.end() || enemy == snapshot->enemies.end())
         return std::nullopt;
@@ -1497,7 +1575,7 @@ PlayResult BattleFacadeAdapter::UsePotion(std::size_t slot, int potion_id, std::
     {
         const auto enemy = std::find_if(snapshot->enemies.begin(), snapshot->enemies.end(),
             [target_id](const auto& candidate) {
-                return static_cast<int>(candidate.combatant.id) == *target_id && candidate.combatant.hp > 0;
+                return static_cast<int>(candidate.combatant.id) == *target_id && IsTargetable(candidate);
             });
         if (enemy == snapshot->enemies.end())
         {
@@ -1543,7 +1621,11 @@ PlayResult BattleFacadeAdapter::ChooseTargets(const std::vector<int>& entity_ids
     command.request = snapshot->pendingChoice->request;
     for (int id : entity_ids)
     {
-        command.targets.push_back(battle::EntityId{static_cast<std::uint64_t>(id)});
+        const auto target = battle::EntityId{static_cast<std::uint64_t>(id)};
+        if (std::any_of(snapshot->enemies.begin(), snapshot->enemies.end(), [&](const auto& enemy) {
+            return enemy.combatant.id == target && !IsTargetable(enemy);
+        })) return CommandFailure(battle::CommandError::InvalidTarget, false);
+        command.targets.push_back(target);
     }
     return Submit(std::move(command));
 }
@@ -1574,6 +1656,7 @@ std::vector<CardViewData> BattleFacadeAdapter::GetPileCards(PileKind pile) const
     for (const auto& card : client_->PileCards(zone))
     {
         result.push_back(ProjectCard(*client_, card));
+        result.back().instance_id = 0;
     }
     return result;
 }

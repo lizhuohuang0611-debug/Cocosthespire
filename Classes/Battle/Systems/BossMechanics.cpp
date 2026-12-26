@@ -193,6 +193,7 @@ bool RecordCardPlay(BattleState& state, CardClass type) {
 
 void BeginRound(BattleState& state) {
   for (auto& enemy : state.enemies) {
+    enemy.dragonTransitionGuard = false;
     enemy.crownHpLostThisRound = 0;
     if (enemy.mechanic == BossMechanic::Mirror &&
         (enemy.lastExecutedMove == 0 || enemy.lastExecutedMove == 404)) enemy.lastPlayedClass = CardClass::Other;
