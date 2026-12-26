@@ -32,13 +32,29 @@ class HostSession
 {
 public:
     HostSession(TcpSocket listener, protocol::RoomId room, std::string hostName,
-                std::unique_ptr<IBattleCore> core);
+                std::unique_ptr<IBattleCore> core, protocol::RunId runId = protocol::RunId{1});
     ~HostSession();
     HostSession(const HostSession&) = delete;
     HostSession& operator=(const HostSession&) = delete;
 
     protocol::RoomId Room() const;
+    protocol::RunId RunId() const;
     std::uint16_t Port() const;
+    // 存在离线的保留席位且房间尚未结束时，允许原访客凭证重连或发现列表展示为可恢复。
+    bool Resumable() const;
+    const std::string& GuestCredential() const;
+    // 读档恢复时写入离线保留席位。
+    void RestoreGuestSeat(const std::string& displayName, const std::string& credential);
+    // 读档恢复的战斗：在访客重连并准备后以新的 BattleId 重开。
+    bool ArmPendingRestoredBattle(const protocol::RoomCheckpoint& checkpoint,
+                                  RestoreBattleFactory restoreFactory,
+                                  protocol::BattleId fresh);
+    // 房主保存退出前通知访客并关闭连接。
+    void PauseAndCloseGuests(protocol::RoomPauseReason reason);
+    bool TakeGuestSavedQuit();
+    bool TakeGuestLeft();
+    void MarkCompleted();
+    bool Completed() const;
 
     void SetAdventureHandler(
         std::function<void(protocol::PlayerId, const std::vector<std::uint8_t>&)> handler);
@@ -81,6 +97,7 @@ public:
 private:
     void HandleGuestMessage(const protocol::Message& message);
     void HandleGuestDisconnected();
+    void AbortBattleForDeparture(bool keepReservedSeat);
     void SendToGuest(const protocol::Message& message);
     void BroadcastRoomState();
     void Dispatch(const protocol::BattleUpdate& update);
@@ -91,6 +108,10 @@ private:
     std::unique_ptr<IBattleCore> core_;
     RoomStateMachine room_;
     protocol::RoomId roomId_;
+    protocol::RunId runId_;
+    bool completed_ = false;
+    bool guestSavedQuit_ = false;
+    bool guestLeft_ = false;
     std::optional<FramedConnection> guest_;
     bool guestJoined_ = false;
     bool battleRunning_ = false;

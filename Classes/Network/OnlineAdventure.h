@@ -235,6 +235,22 @@ std::vector<std::uint8_t> EncodeOnlineAdventureView(const OnlineAdventureView& v
 bool DecodeOnlineAdventureView(const std::vector<std::uint8_t>& bytes,
                                OnlineAdventureView& view);
 
+// 房主多人存档所需的冒险进度快照；checkpoint 为 Content/AdventureSave 的字节输出。
+struct OnlineAdventureSavePoint
+{
+    bool atRoomEntry = false;
+    bool completed = false;
+    std::uint8_t savePhase = 0;
+    std::uint8_t roomType = 0;
+    std::uint64_t battleSeed = 0;
+    std::uint64_t nextBattleId = 1;
+    std::uint32_t randomDraws = 0;
+    std::vector<int> visited;
+    int current = -1;
+    int stage = 1;
+    std::vector<std::uint8_t> checkpoint;
+};
+
 class OnlineAdventureFlow
 {
 public:
@@ -246,6 +262,13 @@ public:
     protocol::BattleId RestartBattle();
     bool OnBattleFinished(std::optional<cts::content::BattleSettlement> settlement);
     bool OnBattleStartFailed();
+
+    // 保存并退出时抓取进度；选牌等不可安全中断的阶段返回 false。
+    bool CaptureSavePoint(OnlineAdventureSavePoint& out) const;
+    // 当前房间入口快照，用于访客离席后回滚到房间入口。
+    bool TakeRoomEntrySnapshot(OnlineAdventureSavePoint& out) const;
+    // 在读档重建的 flow 上恢复；atRoomEntry 的战斗会请求新的 BattleId。
+    void RestoreSavePoint(const OnlineAdventureSavePoint& point);
 
     void ObserveBattleFrame(std::optional<cts::battle::BattleViewStamp> stamp);
     OnlineAdventureView View() const;
@@ -318,6 +341,8 @@ private:
     bool ApplyShopRemoveCard(int seat, int deckIndex);
     bool ApplyLeaveRoom(int seat);
     void RequestBattle();
+    int NextRandomBit();
+    void RememberRoomEntry(cts::content::RoomType type);
 
     cts::content::AdventureRun& run_;
     std::uint64_t seed_ = 0;
@@ -327,6 +352,8 @@ private:
     OnlineAdventurePhase phase_ = OnlineAdventurePhase::Map;
     std::string message_;
     std::mt19937_64 routeRandom_;
+    std::uint32_t randomDraws_ = 0;
+    std::optional<OnlineAdventureSavePoint> roomEntry_;
     std::set<int> visited_;
     int current_ = -1;
     int stage_ = 1;

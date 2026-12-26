@@ -131,8 +131,17 @@ class OnlineRunPair {
   void ConnectGuest(const std::string& name) {
     guest_ = std::make_unique<network::GuestBattleClient>(
         "127.0.0.1", host_->Port(), kRoom, name);
+    const bool reconnecting = !guestCredential_.empty();
+    guest_->SetCredential(guestCredential_);
     Require(guest_->Valid() && guest_->StartJoin(), "Guest connection/join failed");
-    Pump([&] { return host_->GuestJoined() && guest_->JoinAccepted(); });
+    Pump([&] { return guest_->JoinAccepted() || !guest_->Connected(); });
+    Require(host_->GuestJoined() && guest_->JoinAccepted(), "Guest join rejected");
+    Require(guest_->JoinResumed() == reconnecting, "Unexpected guest seat recovery");
+    if (!reconnecting)
+    {
+      guestCredential_ = guest_->IssuedCredential();
+      Require(!guestCredential_.empty(), "Missing guest reconnect credential");
+    }
     Require(guest_->SendReady(true), "Guest ready failed");
     Require(hostClient_->SetLocalReady(true), "Host ready failed");
     Pump([&] {
@@ -238,6 +247,7 @@ class OnlineRunPair {
   std::unique_ptr<network::HostSession> host_;
   std::unique_ptr<network::HostBattleClient> hostClient_;
   std::unique_ptr<network::GuestBattleClient> guest_;
+  std::string guestCredential_;
   std::vector<battle::BattleUpdate> hostUpdates_;
   std::vector<battle::BattleUpdate> guestUpdates_;
 };

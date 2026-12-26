@@ -1,4 +1,5 @@
 #include "Network/OnlineAdventure.h"
+#include "Content/AdventureSave.h"
 
 #include <algorithm>
 #include <utility>
@@ -821,6 +822,13 @@ void OnlineAdventureFlow::Initialize(OnlineCardNoticeHistory startingNotices)
     stage_ = run_.Rooms().Rooms().Map().stage;
     phase_ = OnlineAdventurePhase::Map;
     message_.clear();
+    randomDraws_ = 0;
+    routeRandom_.seed(seed_ ^ 0x5A17C0DE12345678ULL);
+    roomEntry_.reset();
+    nextBattleId_ = 1;
+    battleSeeds_.clear();
+    pendingBattle_.reset();
+    activeBattle_.reset();
     ResetRoomState();
     BeginPotionRewards(cts::content::PotionRewardSource::Starting);
 }
@@ -909,6 +917,12 @@ void OnlineAdventureFlow::RequestBattle()
     ++nextBattleId_;
     pendingBattle_ = protocol::BattleId{static_cast<std::uint64_t>(id)};
     activeBattle_ = id;
+}
+
+int OnlineAdventureFlow::NextRandomBit()
+{
+    ++randomDraws_;
+    return std::uniform_int_distribution<int>(0, 1)(routeRandom_);
 }
 
 std::optional<protocol::BattleId> OnlineAdventureFlow::TakePendingBattle()
@@ -1063,9 +1077,7 @@ bool OnlineAdventureFlow::ApplyMapVote(int seat, int node)
     int chosen = mapVotes_[0];
     if (mapVotes_[0] != mapVotes_[1])
     {
-        chosen = std::uniform_int_distribution<int>(0, 1)(routeRandom_) == 0
-                     ? mapVotes_[0]
-                     : mapVotes_[1];
+        chosen = NextRandomBit() == 0 ? mapVotes_[0] : mapVotes_[1];
     }
     if (mapVotes_[0] != mapVotes_[1])
     {
@@ -1098,6 +1110,7 @@ bool OnlineAdventureFlow::EnterChosenRoute(int chosen)
     visited_.insert(chosen);
     current_ = chosen;
     message_.clear();
+    RememberRoomEntry(room->type);
     EnterRoom(room->type);
     Touch();
     return true;
@@ -1110,6 +1123,210 @@ bool OnlineAdventureFlow::CompleteRouteDraw()
         return false;
     }
     return EnterChosenRoute(drawChosen_);
+}
+
+void OnlineAdventureFlow::RememberRoomEntry(cts::content::RoomType type)
+{
+    roomEntry_.reset();
+    const auto checkpoint = run_.Checkpoint();
+    if (!checkpoint.has_value())
+    {
+        return;
+    }
+    const std::string bytes = cts::content::EncodeAdventure(*checkpoint);
+    if (bytes.empty())
+    {
+        return;
+    }
+    OnlineAdventureSavePoint point;
+    point.checkpoint.assign(bytes.begin(), bytes.end());
+    point.roomType = static_cast<std::uint8_t>(type);
+    point.randomDraws = randomDraws_;
+    point.visited.assign(visited_.begin(), visited_.end());
+    point.current = current_;
+    point.stage = stage_;
+    point.nextBattleId = nextBattleId_;
+    switch (type)
+    {
+        case RoomType::Monster:
+        case RoomType::Elite:
+        case RoomType::Boss:
+        case RoomType::Dragon:
+            point.atRoomEntry = true;
+            point.savePhase = static_cast<std::uint8_t>(OnlineAdventurePhase::Battle);
+            break;
+        case RoomType::Campfire:
+            point.savePhase = static_cast<std::uint8_t>(OnlineAdventurePhase::Campfire);
+            break;
+        case RoomType::Event:
+            point.savePhase = static_cast<std::uint8_t>(OnlineAdventurePhase::Event);
+            break;
+        case RoomType::Chest:
+            point.savePhase = static_cast<std::uint8_t>(OnlineAdventurePhase::Chest);
+            break;
+        case RoomType::Shop:
+            point.savePhase = static_cast<std::uint8_t>(OnlineAdventurePhase::Shop);
+            break;
+    }
+    roomEntry_ = std::move(point);
+}
+
+bool OnlineAdventureFlow::TakeRoomEntrySnapshot(OnlineAdventureSavePoint& out) const
+{
+    if (!roomEntry_.has_value())
+    {
+        return false;
+    }
+    out = *roomEntry_;
+    out.nextBattleId = nextBattleId_;
+    return true;
+}
+
+bool OnlineAdventureFlow::CaptureSavePoint(OnlineAdventureSavePoint& out) const
+{
+    out = OnlineAdventureSavePoint{};
+    if (!run_.Resources().Ready())
+    {
+        return false;
+    }
+    out.roomType = static_cast<std::uint8_t>(roomType_);
+    out.nextBattleId = nextBattleId_;
+    out.randomDraws = randomDraws_;
+    out.visited.assign(visited_.begin(), visited_.end());
+    out.current = current_;
+    out.stage = stage_;
+    if (phase_ == OnlineAdventurePhase::Finished || phase_ == OnlineAdventurePhase::Defeat)
+    {
+        out.completed = true;
+        out.savePhase = static_cast<std::uint8_t>(phase_);
+        return true;
+    }
+    if (phase_ == OnlineAdventurePhase::Battle)
+    {
+        std::optional<protocol::BattleId> battle;
+        if (activeBattle_.has_value())
+        {
+            battle = protocol::BattleId{static_cast<std::uint64_t>(*activeBattle_)};
+        }
+        else if (pendingBattle_.has_value())
+        {
+            battle = *pendingBattle_;
+        }
+        if (!battle.has_value())
+        {
+            return false;
+        }
+        const auto checkpoint = run_.Checkpoint();
+        if (!checkpoint.has_value())
+        {
+            return false;
+        }
+        const std::string bytes = cts::content::EncodeAdventure(*checkpoint);
+        if (bytes.empty())
+        {
+            return false;
+        }
+        out.checkpoint.assign(bytes.begin(), bytes.end());
+        out.atRoomEntry = true;
+        out.savePhase = static_cast<std::uint8_t>(OnlineAdventurePhase::Battle);
+        out.battleSeed = BattleSeed(*battle);
+        return true;
+    }
+    switch (phase_)
+    {
+        case OnlineAdventurePhase::Map:
+        case OnlineAdventurePhase::RouteDraw:
+        case OnlineAdventurePhase::Campfire:
+        case OnlineAdventurePhase::Event:
+        case OnlineAdventurePhase::Chest:
+        case OnlineAdventurePhase::Shop:
+            break;
+        default:
+            return false;
+    }
+    const auto checkpoint = run_.Checkpoint();
+    if (!checkpoint.has_value())
+    {
+        return false;
+    }
+    const std::string bytes = cts::content::EncodeAdventure(*checkpoint);
+    if (bytes.empty())
+    {
+        return false;
+    }
+    out.checkpoint.assign(bytes.begin(), bytes.end());
+    out.atRoomEntry = false;
+    out.savePhase = static_cast<std::uint8_t>(
+        phase_ == OnlineAdventurePhase::RouteDraw ? OnlineAdventurePhase::Map : phase_);
+    return true;
+}
+
+void OnlineAdventureFlow::RestoreSavePoint(const OnlineAdventureSavePoint& point)
+{
+    visited_.clear();
+    for (const int node : point.visited)
+    {
+        visited_.insert(node);
+    }
+    current_ = point.current;
+    stage_ = point.stage;
+    routeRandom_.seed(seed_ ^ 0x5A17C0DE12345678ULL);
+    for (std::uint32_t i = 0; i < point.randomDraws; ++i)
+    {
+        (void)std::uniform_int_distribution<int>(0, 1)(routeRandom_);
+    }
+    randomDraws_ = point.randomDraws;
+    nextBattleId_ = point.nextBattleId == 0 ? 1 : point.nextBattleId;
+    battleSeeds_.clear();
+    pendingBattle_.reset();
+    activeBattle_.reset();
+    cardNotices_ = {};
+    message_.clear();
+    eventId_.reset();
+    eventGroup_ = 0;
+    ResetRoomState();
+    roomType_ = static_cast<cts::content::RoomType>(point.roomType % 8);
+    phase_ = static_cast<OnlineAdventurePhase>(point.savePhase);
+    roomEntry_.reset();
+    if (point.atRoomEntry || phase_ == OnlineAdventurePhase::Battle)
+    {
+        phase_ = OnlineAdventurePhase::Battle;
+        const std::uint64_t id = nextBattleId_;
+        RequestBattle();
+        battleSeeds_[id] = point.battleSeed != 0
+                               ? point.battleSeed
+                               : BattleSeed(protocol::BattleId{id});
+    }
+    else if (phase_ == OnlineAdventurePhase::Shop)
+    {
+        RefreshRelicChoices();
+        RefreshShopView();
+    }
+    else if (phase_ == OnlineAdventurePhase::Chest)
+    {
+        RefreshRelicChoices();
+    }
+    else if (phase_ == OnlineAdventurePhase::Event)
+    {
+        if (const auto* room = run_.Rooms().Current())
+        {
+            eventId_ = room->id;
+        }
+    }
+    if (phase_ == OnlineAdventurePhase::Battle ||
+        phase_ == OnlineAdventurePhase::Campfire ||
+        phase_ == OnlineAdventurePhase::Event ||
+        phase_ == OnlineAdventurePhase::Chest ||
+        phase_ == OnlineAdventurePhase::Shop)
+    {
+        OnlineAdventureSavePoint entry = point;
+        entry.atRoomEntry = phase_ == OnlineAdventurePhase::Battle;
+        entry.battleSeed = 0;
+        entry.savePhase = static_cast<std::uint8_t>(phase_);
+        entry.nextBattleId = nextBattleId_;
+        roomEntry_ = std::move(entry);
+    }
+    Touch();
 }
 
 protocol::BattleId OnlineAdventureFlow::RestartBattle()
@@ -1636,7 +1853,7 @@ bool OnlineAdventureFlow::ApplyEventVote(int seat, int option, int target)
         cts::content::FindEvent(room->id) != nullptr &&
         cts::content::FindEvent(room->id)->decision != cts::content::EventDecision::Vote)
     {
-        const bool firstWins = std::uniform_int_distribution<int>(0, 1)(routeRandom_) == 0;
+        const bool firstWins = NextRandomBit() == 0;
         const cts::battle::PlayerId winner = firstWins ? SeatPlayer(0) : SeatPlayer(1);
         const cts::battle::PlayerId loser = firstWins ? SeatPlayer(1) : SeatPlayer(0);
         run_.Vote(loser, static_cast<std::size_t>(room->votes.at(winner)));

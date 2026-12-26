@@ -1269,6 +1269,7 @@ void Write(BinaryWriter& writer, const RoomPlayer& value)
     writer.String(value.displayName);
     writer.Bool(value.ready);
     writer.Bool(value.isHost);
+    writer.Bool(value.connected);
 }
 
 RoomPlayer ReadRoomPlayer(BinaryReader& reader)
@@ -1278,6 +1279,7 @@ RoomPlayer ReadRoomPlayer(BinaryReader& reader)
     value.displayName = reader.String();
     value.ready = reader.Bool();
     value.isHost = reader.Bool();
+    value.connected = reader.Bool();
     return value;
 }
 
@@ -1314,6 +1316,7 @@ void WritePayload(BinaryWriter& writer, const Message& message)
             writer.U64(value.room);
             writer.Bool(value.hasRoom);
             writer.String(value.displayName);
+            writer.String(value.credential);
         }
         else if constexpr (std::is_same_v<T, JoinRoomResponse>)
         {
@@ -1321,6 +1324,9 @@ void WritePayload(BinaryWriter& writer, const Message& message)
             WriteEnum(writer, value.reason);
             Write(writer, value.state);
             WriteId(writer, value.player);
+            WriteId(writer, value.runId);
+            writer.String(value.issuedCredential);
+            writer.Bool(value.resumed);
         }
         else if constexpr (std::is_same_v<T, RoomStateUpdate>)
         {
@@ -1386,6 +1392,20 @@ void WritePayload(BinaryWriter& writer, const Message& message)
             writer.U32(static_cast<std::uint32_t>(value.payload.size()));
             writer.Raw(value.payload.data(), value.payload.size());
         }
+        else if constexpr (std::is_same_v<T, LeaveRoomRequest>)
+        {
+            WriteEnum(writer, value.reason);
+        }
+        else if constexpr (std::is_same_v<T, LeaveRoomAck>)
+        {
+            writer.Bool(value.accepted);
+        }
+        else if constexpr (std::is_same_v<T, RoomPausedNotice>)
+        {
+            WriteEnum(writer, value.reason);
+            writer.U64(value.room);
+            WriteId(writer, value.runId);
+        }
     }, message);
 }
 
@@ -1407,14 +1427,35 @@ void ReadJoinRoomRequest(BinaryReader& reader, JoinRoomRequest& value)
     value.room = reader.U64();
     value.hasRoom = reader.Bool();
     value.displayName = reader.String();
+    value.credential = reader.String();
 }
 
 void ReadJoinRoomResponse(BinaryReader& reader, JoinRoomResponse& value)
 {
     value.accepted = reader.Bool();
-    value.reason = ReadEnum(reader, JoinRejectReason::InvalidName);
+    value.reason = ReadEnum(reader, JoinRejectReason::RoomCompleted);
     value.state = ReadRoomState(reader);
     value.player = ReadId<PlayerId>(reader);
+    value.runId = ReadId<RunId>(reader);
+    value.issuedCredential = reader.String();
+    value.resumed = reader.Bool();
+}
+
+void ReadLeaveRoomRequest(BinaryReader& reader, LeaveRoomRequest& value)
+{
+    value.reason = ReadEnum(reader, LeaveRoomReason::SavedAndQuit);
+}
+
+void ReadLeaveRoomAck(BinaryReader& reader, LeaveRoomAck& value)
+{
+    value.accepted = reader.Bool();
+}
+
+void ReadRoomPausedNotice(BinaryReader& reader, RoomPausedNotice& value)
+{
+    value.reason = ReadEnum(reader, RoomPauseReason::HostSavedAndQuit);
+    value.room = reader.U64();
+    value.runId = ReadId<RunId>(reader);
 }
 
 void ReadRoomStateUpdate(BinaryReader& reader, RoomStateUpdate& value)
@@ -1627,6 +1668,15 @@ DecodeStatus DecodeMessage(std::uint16_t type, const std::uint8_t* payload,
     case MessageType::AdventureState:
         ok = ReadInto(reader, out, ReadAdventureStateMessage);
         break;
+    case MessageType::LeaveRoomRequest:
+        ok = ReadInto(reader, out, ReadLeaveRoomRequest);
+        break;
+    case MessageType::LeaveRoomAck:
+        ok = ReadInto(reader, out, ReadLeaveRoomAck);
+        break;
+    case MessageType::RoomPausedNotice:
+        ok = ReadInto(reader, out, ReadRoomPausedNotice);
+        break;
     default:
         return DecodeStatus::UnknownType;
     }
@@ -1700,7 +1750,7 @@ FrameStatus FrameDecoder::Next(FrameHeader* header, std::vector<std::uint8_t>* p
     const std::uint16_t type = static_cast<std::uint16_t>(frame[6]) |
                                static_cast<std::uint16_t>(static_cast<std::uint16_t>(frame[7]) << 8);
     if (type < static_cast<std::uint16_t>(MessageType::JoinRoomRequest) ||
-        type > static_cast<std::uint16_t>(MessageType::AdventureState))
+        type > static_cast<std::uint16_t>(MessageType::RoomPausedNotice))
     {
         fatalStatus_ = FrameStatus::UnknownMessage;
         return fatalStatus_;
