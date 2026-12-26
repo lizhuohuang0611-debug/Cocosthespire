@@ -23,10 +23,21 @@ struct ReplayEnemy {
   std::uint32_t definition = 0;
   std::string name;
 };
+enum class ReplayActionKind { Card, Potion };
+struct ReplayAction {
+  ReplayActionKind kind;
+  protocol::PlayerId player;
+  protocol::CardInstanceId card{}; // Only for the viewer's play.
+  protocol::CardDefinitionId definition{};
+  bool upgraded = false;
+  protocol::PotionDefinitionId potion{};
+  std::optional<std::uint32_t> slot; // Confirmed pre-action slot, only for the viewer.
+};
 struct ReplayStep {
   protocol::BattleFrame frame;
   std::string action;
   std::vector<std::uint32_t> handCounts;
+  std::optional<ReplayAction> markedAction;
 };
 struct ReplayRecord {
   std::string runId;
@@ -39,6 +50,7 @@ struct ReplayRecord {
   std::vector<ReplaySeat> seats;
   std::vector<ReplayEnemy> enemies;
   std::vector<ReplayStep> steps;
+  bool legacy = false;
 };
 
 enum class ReplayStatus { Ready, Missing, Unsupported, Invalid, IoError };

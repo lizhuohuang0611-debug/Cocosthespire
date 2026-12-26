@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <optional>
+#include <string_view>
 #include <utility>
+#include <variant>
 
 #include "Records/Replay.h"
 
@@ -31,6 +34,44 @@ public:
         for (const auto& player : current->frame.snapshot.players)
             if (player.player == record_.viewer) return &player;
         return nullptr;
+    }
+
+    struct NextAction {
+        cts::records::ReplayAction action;
+        std::optional<std::size_t> hand_index;
+        std::string_view legacy_potion_name; // Borrows the v1 action text from record().
+    };
+
+    std::optional<NextAction> next_action() const {
+        namespace wire = cts::protocol;
+        using cts::records::ReplayActionKind;
+        if (at_end()) return std::nullopt;
+        const auto& snapshot = step()->frame.snapshot;
+        if (snapshot.outcome || snapshot.phase == wire::BattlePhase::Victory ||
+            snapshot.phase == wire::BattlePhase::Defeat) return std::nullopt;
+
+        const auto& next = record_.steps[index_ + 1];
+        std::optional<NextAction> result;
+        if (next.markedAction) result = NextAction{*next.markedAction, {}, {}};
+        else if (record_.legacy && snapshot.phase == wire::BattlePhase::PlayerAction && !snapshot.pendingChoice)
+            result = LegacyAction(next);
+        if (!result) return std::nullopt;
+
+        auto& action = result->action;
+        const auto* owner = action.player == record_.viewer ? hand_owner() : nullptr;
+        if (action.kind == ReplayActionKind::Card) {
+            if (owner && action.card != wire::CardInstanceId{}) {
+                const auto found = std::find_if(owner->hand.begin(), owner->hand.end(), [&](const auto& card) {
+                    return card.id == action.card;
+                });
+                if (found != owner->hand.end()) result->hand_index = static_cast<std::size_t>(found - owner->hand.begin());
+            }
+            if (!result->hand_index) action.card = {};
+        } else if (action.slot && (!owner || *action.slot >= owner->potionCapacity ||
+                   *action.slot >= owner->potions.size() || owner->potions[*action.slot] != action.potion)) {
+            action.slot.reset();
+        }
+        return result;
     }
 
     void SetSpeed(int speed) {
@@ -86,6 +127,54 @@ public:
     }
 
 private:
+    std::optional<NextAction> LegacyAction(const cts::records::ReplayStep& next) const {
+        namespace wire = cts::protocol;
+        using cts::records::ReplayActionKind;
+        auto text = std::string_view(next.action);
+        const auto take = [&text](std::string_view prefix) {
+            if (text.substr(0, prefix.size()) != prefix) return false;
+            text.remove_prefix(prefix.size());
+            return true;
+        };
+        // v1's recorder used fixed host/guest prefixes, not the roster's display order.
+        wire::PlayerId player;
+        if (take("席1：")) player = wire::kHostPlayer;
+        else if (take("席2：")) player = wire::kGuestPlayer;
+        else return std::nullopt;
+
+        text = text.substr(0, std::min(text.find(" → "), text.find(" · ")));
+        const auto is_command = [&text](std::string_view verb) {
+            return text == verb || (text.size() > verb.size() && text[verb.size()] == ' ' &&
+                                    text.substr(0, verb.size()) == verb);
+        };
+        constexpr std::string_view potion_verb = "使用药水";
+        if (is_command(potion_verb)) {
+            // Use the recorded public name only; v1 never supplies a slot.
+            if (text.size() > potion_verb.size()) text.remove_prefix(potion_verb.size() + 1);
+            else text = {};
+            cts::records::ReplayAction action{};
+            action.kind = ReplayActionKind::Potion;
+            action.player = player;
+            return NextAction{action, {}, text};
+        }
+        // CardPlayed also describes auto-play, repeats, and resolution after a choice.
+        // Require the v1 recorder's explicit manual command before reading its first play.
+        if (!is_command("出牌")) return std::nullopt;
+        for (const auto& event : next.frame.events) {
+            const auto* played = std::get_if<wire::CardPlayedEvent>(&event.data);
+            if (!played) continue;
+            if (played->player != player || played->card.definition == wire::CardDefinitionId{}) return std::nullopt;
+            cts::records::ReplayAction action{};
+            action.kind = ReplayActionKind::Card;
+            action.player = player;
+            if (player == record_.viewer) action.card = played->card.id;
+            action.definition = played->card.definition;
+            action.upgraded = played->card.upgraded;
+            return NextAction{action, {}, {}};
+        }
+        return std::nullopt;
+    }
+
     cts::records::ReplayRecord record_;
     std::size_t index_ = 0;
     int speed_ = 1;

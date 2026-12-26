@@ -104,14 +104,15 @@ struct BattleFixture {
   battle::BattleSetup setup{};
   content::FightStatistics fight{};
   std::vector<Beat> beats;
-  std::size_t hostReply = 0, guestWait = 0, guestReply = 0, guestPlay = 0, ready = 0, cancel = 0, potion = 0;
+  std::size_t hostReply = 0, guestWait = 0, guestReply = 0, guestPlay = 0, ready = 0, cancel = 0, guestPotion = 0;
+  std::size_t ownPotionExplicit = 0, ownPotionImplicit = 0;
 
   explicit BattleFixture(bool duo = true) {
     setup.battle = kBattle;
     setup.seed = 0x10db26feac921743ull;
-    setup.players.push_back({kHost, kHero, 50, 50, {{kSurvivor, false}, {kStrike, false}, {kDefend, false}}, {},
-                             0, {kFire}, 3});
-    if (duo) setup.players.push_back({kGuest, kHero, 50, 50, {{kSurvivor, false}, {kStrike, false}, {kDefend, false}}, {},
+    setup.players.push_back({kHost, kHero, 50, 50, {{kSurvivor, true}, {kStrike, false}, {kDefend, false}}, {},
+                             0, {kEnergy, kBlock, kFire, kBlock, kBlock}, 5});
+    if (duo) setup.players.push_back({kGuest, kHero, 50, 50, {{kSurvivor, false}, {kStrike, true}, {kDefend, false}}, {},
                                       0, {kBlock, kEnergy}, 3});
     setup.encounter.push_back(kEnemy);
     setup.enemyHitsAllPlayers = duo;
@@ -155,11 +156,13 @@ struct BattleFixture {
       guestWait = guestReply - 1;
       ready = submit(kHost, battle::EndTurnCommand{});
       cancel = submit(kHost, battle::CancelEndTurnCommand{});
-      potion = submit(kGuest, battle::UsePotionCommand{kBlock, {}, 0});
+      guestPotion = submit(kGuest, battle::UsePotionCommand{kBlock, {}, 0});
       guestPlay = submit(kGuest, battle::PlayCardCommand{card(kGuest, kStrike),
                          {beats.back().frame.snapshot.enemies.front().combatant.id}});
     }
-    submit(kHost, battle::UsePotionCommand{kFire, {beats.back().frame.snapshot.enemies.front().combatant.id}, 0});
+    ownPotionExplicit = submit(kHost, battle::UsePotionCommand{kBlock, {}, 3});
+    ownPotionImplicit = submit(kHost, battle::UsePotionCommand{kBlock, {}, std::nullopt});
+    submit(kHost, battle::UsePotionCommand{kFire, {beats.back().frame.snapshot.enemies.front().combatant.id}, 1});
     Check(beats.back().frame.snapshot.outcome == battle::BattleOutcome::Victory, "fixture did not reach victory");
   }
 
@@ -208,7 +211,8 @@ void RoundTrip(const fs::path& root, const BattleFixture& source) {
   auto load = records::LoadReplay(root, kRun, kBattle, attempt);
   Check(load.status == records::ReplayStatus::Ready && load.record, "could not load recorded battle");
   const auto& replay = *load.record;
-  Check(replay.gameVersion == "test-game" && replay.contentVersion == "9" && replay.stage == 2 && replay.floor == 7 &&
+  Check(!replay.legacy && replay.gameVersion == "test-game" && replay.contentVersion == "9" &&
+        replay.stage == 2 && replay.floor == 7 &&
         replay.viewer == wire::kHostPlayer && replay.seats.size() == 2 && replay.enemies.size() == 1,
         "replay metadata mismatch");
   Check(replay.steps.size() == fixture.beats.size(), "step count mismatch");
@@ -261,9 +265,36 @@ void RoundTrip(const fs::path& root, const BattleFixture& source) {
         replay.steps[fixture.guestReply].action == "席2：完成选择", "guest choice metadata is not private");
   Check(replay.steps[fixture.ready].action == "席1：准备结束回合" &&
         replay.steps[fixture.cancel].action == "席1：取消准备", "ready metadata mismatch");
-  Check(replay.steps[fixture.potion].action.find("格挡药水") != std::string::npos &&
+  Check(replay.steps[fixture.guestPotion].action.find("格挡药水") != std::string::npos &&
         replay.steps.back().action.find("火焰药水 → 敌人") != std::string::npos &&
         replay.steps.back().frame.snapshot.outcome == wire::BattleOutcome::Victory, "terminal potion metadata mismatch");
+
+  const auto checkCard = [&](std::size_t index, wire::PlayerId player, battle::CardDefinitionId definition) {
+    const auto& mark = replay.steps[index].markedAction;
+    const auto instance = std::get<battle::PlayCardCommand>(fixture.beats[index].envelope->command).card;
+    Check(mark && mark->kind == records::ReplayActionKind::Card && mark->player == player &&
+          mark->definition == net::ToProtocol(definition) && mark->upgraded &&
+          mark->card == (player == replay.viewer ? net::ToProtocol(instance) : wire::CardInstanceId{}) &&
+          mark->potion == wire::PotionDefinitionId{} && !mark->slot, "card marker lost face or exposed instance");
+  };
+  checkCard(fixture.hostReply - 1, wire::kHostPlayer, kSurvivor);
+  checkCard(fixture.guestPlay, wire::kGuestPlayer, kStrike);
+
+  const auto checkPotion = [&](std::size_t index, wire::PlayerId player, battle::PotionDefinitionId potion,
+                               std::optional<std::uint32_t> slot) {
+    const auto& mark = replay.steps[index].markedAction;
+    Check(mark && mark->kind == records::ReplayActionKind::Potion && mark->player == player &&
+          mark->potion == net::ToProtocol(potion) && mark->slot == slot && !mark->upgraded &&
+          mark->card == wire::CardInstanceId{} && mark->definition == wire::CardDefinitionId{},
+          "potion marker lost definition, chose the wrong slot, or exposed a guest slot");
+  };
+  checkPotion(fixture.guestPotion, wire::kGuestPlayer, kBlock, std::nullopt);
+  checkPotion(fixture.ownPotionExplicit, wire::kHostPlayer, kBlock, 3u);
+  checkPotion(fixture.ownPotionImplicit, wire::kHostPlayer, kBlock, 1u);
+  checkPotion(replay.steps.size() - 1, wire::kHostPlayer, kFire, 1u);
+  Check(!replay.steps.front().markedAction && !replay.steps[fixture.hostReply].markedAction &&
+        !replay.steps[fixture.guestReply].markedAction && !replay.steps[fixture.ready].markedAction &&
+        !replay.steps[fixture.cancel].markedAction, "non-play commands received an action marker");
 }
 
 Bytes ReadBytes(const fs::path& path) {
@@ -313,6 +344,60 @@ std::size_t FirstStep(const Bytes& bytes) {
   return pos + 4;
 }
 
+struct StepLayout {
+  std::size_t markerAt, lengthAt, next;
+};
+
+StepLayout V2Step(const Bytes& bytes, std::size_t start, std::size_t seats) {
+  const auto markerAt = start + 4 + Read32(bytes, start);
+  auto after = markerAt + 1;
+  switch (bytes.at(markerAt)) {
+    case 0: break;
+    case 1: after += 8 + 8 + 4 + 1; break;
+    case 2: after += 8 + 4 + 1 + (bytes.at(markerAt + 13) ? 4 : 0); break;
+    default: throw std::runtime_error("unexpected v2 marker tag");
+  }
+  const auto lengthAt = after + seats * 4;
+  return {markerAt, lengthAt, lengthAt + 4 + Read32(bytes, lengthAt)};
+}
+
+void LegacyFile(const fs::path& root, const BattleFixture& fixture) {
+  const auto attempt = Capture(root, fixture);
+  Check(attempt != 0, "legacy conversion fixture did not queue");
+  records::FlushReplayWrites();
+  const auto path = PublishedFile(root);
+  const auto v2 = ReadBytes(path);
+  const auto current = records::LoadReplay(root, kRun, kBattle, attempt);
+  Check(current.record && !current.record->legacy && v2[8] == 2 && v2[9] == 0, "expected local replay v2");
+
+  // V1 used the same metadata and network payloads, with no markers in the step prefix.
+  auto start = FirstStep(v2);
+  Bytes v1(v2.begin(), v2.begin() + start);
+  for (std::size_t i = 0; i < fixture.beats.size(); ++i) {
+    const auto layout = V2Step(v2, start, fixture.setup.players.size());
+    v1.insert(v1.end(), v2.begin() + start, v2.begin() + layout.markerAt);
+    v1.insert(v1.end(), v2.begin() + layout.lengthAt - fixture.setup.players.size() * 4, v2.begin() + layout.next);
+    start = layout.next;
+  }
+  Check(start == v2.size() - 4, "v2 step layout did not reach checksum");
+  v1[8] = 1;
+  v1.resize(v1.size() + 4);
+  Write32(v1, 12, static_cast<std::uint32_t>(v1.size() - 20));
+  Rechecksum(v1);
+  WriteBytes(path, v1);
+
+  const auto load = records::LoadReplay(root, kRun, kBattle, attempt);
+  Check(load.status == records::ReplayStatus::Ready && load.record && load.record->legacy &&
+        load.record->steps.size() == current.record->steps.size(), "v1 replay did not load as legacy");
+  for (std::size_t i = 0; i < load.record->steps.size(); ++i) {
+    const auto& old = load.record->steps[i];
+    const auto& step = current.record->steps[i];
+    Check(!old.markedAction && old.action == step.action && old.handCounts == step.handCounts &&
+          old.frame.snapshot.stamp.version == step.frame.snapshot.stamp.version &&
+          old.frame.events.size() == step.frame.events.size(), "legacy replay altered a step or guessed a marker");
+  }
+}
+
 void BadFiles(const fs::path& root, const BattleFixture& fixture) {
   const auto attempt = Capture(root, fixture);
   Check(attempt != 0, "file corruption fixture did not queue");
@@ -342,9 +427,30 @@ void BadFiles(const fs::path& root, const BattleFixture& fixture) {
   wrong = good; wrong[28 + std::string(kRun).size()] ^= 1; Rechecksum(wrong); expect(wrong); // Different attempt.
 
   const auto first = FirstStep(good);
-  const auto countLength = fixture.setup.players.size() * 4;
-  const auto lengthAt = first + 4 + Read32(good, first) + countLength;
+  const auto seatCount = fixture.setup.players.size();
+  const auto opening = V2Step(good, first, seatCount);
+  const auto lengthAt = opening.lengthAt;
   const auto firstLength = Read32(good, lengthAt);
+  wrong = good; wrong[opening.markerAt] = 0xff; Rechecksum(wrong); expect(wrong);
+
+  // Repair CRC after corrupting structured fields: markers cannot expose
+  // guest identifiers or contradict the authoritative frame/previous inventory.
+  const auto layoutAt = [&](std::size_t index) {
+    auto start = first;
+    for (std::size_t i = 0; i < index; ++i) start = V2Step(good, start, seatCount).next;
+    return V2Step(good, start, seatCount);
+  };
+  const auto guestCard = layoutAt(fixture.guestPlay).markerAt;
+  wrong = good; wrong[guestCard + 9] = 1; Rechecksum(wrong); expect(wrong); // Guest instance.
+  wrong = good; wrong[guestCard + 21] ^= 1; Rechecksum(wrong); expect(wrong); // Wrong upgrade.
+  const auto guestPotion = layoutAt(fixture.guestPotion).markerAt;
+  wrong = good; wrong[guestPotion + 13] = 1;
+  wrong.insert(wrong.begin() + guestPotion + 14, 4, 0); // Guest slot.
+  Write32(wrong, 12, static_cast<std::uint32_t>(wrong.size() - 20)); Rechecksum(wrong); expect(wrong);
+  const auto ownPotion = layoutAt(fixture.ownPotionExplicit).markerAt;
+  wrong = good; Write32(wrong, ownPotion + 14, 0); Rechecksum(wrong); expect(wrong); // Different bottle.
+  wrong = good; wrong[ownPotion + 13] = 2; Rechecksum(wrong); expect(wrong); // Malformed slot flag.
+
   wrong = good; Write32(wrong, lengthAt, 0xffffffffu); Rechecksum(wrong); expect(wrong);
   wrong = good; wrong[lengthAt + 4 + 8 + 4] = 2; Rechecksum(wrong); expect(wrong); // Snapshot version gap.
   wrong = good; Write32(wrong, first - 4, 1); wrong.erase(wrong.begin() + lengthAt + 4 + firstLength, wrong.end() - 4);
@@ -362,6 +468,29 @@ void BadFiles(const fs::path& root, const BattleFixture& fixture) {
   WriteBytes(path, good);
   Check(records::LoadReplay(root, kRun, kBattle, attempt).status == records::ReplayStatus::Ready,
         "valid fixture not restored after malformed inputs");
+}
+
+void UnknownActions(const fs::path& root, BattleFixture fixture) {
+  // Keep real frames but give the observer envelopes whose details it cannot confirm.
+  auto& play = std::get<battle::PlayCardCommand>(fixture.beats[fixture.guestPlay].envelope->command);
+  play.card = battle::CardInstanceId{0xdeadbeef};
+  auto& unknownPotion = std::get<battle::UsePotionCommand>(fixture.beats[fixture.guestPotion].envelope->command);
+  unknownPotion.potion = battle::PotionDefinitionId{0xdeadbeef};
+  auto& wrongSlot = std::get<battle::UsePotionCommand>(fixture.beats[fixture.ownPotionExplicit].envelope->command);
+  wrongSlot.slot = 0; // Wrong definition in that slot, while valid matches exist elsewhere.
+
+  const auto attempt = Capture(root, fixture);
+  records::FlushReplayWrites();
+  const auto load = records::LoadReplay(root, kRun, kBattle, attempt);
+  Check(attempt != 0 && load.record, "unconfirmed details should not discard a valid replay");
+  const auto& steps = load.record->steps;
+  Check(!steps[fixture.guestPlay].markedAction && steps[fixture.guestPlay].action.find("打击") == std::string::npos,
+        "unmatched play guessed a card from another event");
+  Check(!steps[fixture.guestPotion].markedAction && steps[fixture.guestPotion].action == "席2：使用药水",
+        "unknown potion got a public definition or name");
+  const auto& mark = steps[fixture.ownPotionExplicit].markedAction;
+  Check(mark && mark->potion == net::ToProtocol(kBlock) && !mark->slot,
+        "unconfirmed explicit slot fell back to an unrelated matching slot");
 }
 
 void IncompleteAndLimits(const fs::path& root, const BattleFixture& fixture) {
@@ -508,7 +637,11 @@ void OfficialElite(const fs::path& root) {
         loaded.record->steps[1].action.find("蒸馏混沌") != std::string::npos &&
         loaded.record->steps.back().frame.snapshot.outcome == wire::BattleOutcome::Victory,
         "official elite replay did not round-trip");
-  const auto& recorded = loaded.record->steps[1].frame.events;
+  const auto& potionStep = loaded.record->steps[1];
+  Check(potionStep.markedAction && potionStep.markedAction->kind == records::ReplayActionKind::Potion &&
+        potionStep.markedAction->potion == net::ToProtocol(chaos) && potionStep.markedAction->slot == 0u,
+        "automatic card plays replaced the triggering potion marker");
+  const auto& recorded = potionStep.frame.events;
   Check(recorded.size() == automatic.size() && std::count_if(recorded.begin(), recorded.end(), [](const auto& event) {
     return std::holds_alternative<wire::CardPlayedEvent>(event.data);
   }) == automaticPlays, "official automatic play events were not retained");
@@ -555,7 +688,9 @@ int main(int argc, char** argv) {
     const TempDirectory temp;
     const BattleFixture fixture;
     RoundTrip(temp.path / "roundtrip", fixture);
+    LegacyFile(temp.path / "legacy", fixture);
     BadFiles(temp.path / "malformed", fixture);
+    UnknownActions(temp.path / "unknown", fixture);
     IncompleteAndLimits(temp.path, fixture);
     Solo(temp.path / "solo");
     OfficialElite(temp.path / "official");

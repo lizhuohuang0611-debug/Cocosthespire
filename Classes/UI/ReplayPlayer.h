@@ -28,8 +28,8 @@ private:
     void RequestRender();
     enum class SidePanel { None, Events, Potions };
     void Render();
-    void RenderBattle(const cts::records::ReplayStep& step);
-    void RenderSidePanel(const cts::records::ReplayStep& step);
+    void RenderBattle(const cts::records::ReplayStep& step, const ReplayController::NextAction* next);
+    void RenderSidePanel(const cts::records::ReplayStep& step, const ReplayController::NextAction* next);
     void BuildTransport();
     void RefreshTransport();
     void ToggleSidePanel(SidePanel panel);

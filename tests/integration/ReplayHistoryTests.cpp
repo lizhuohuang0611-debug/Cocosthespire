@@ -16,7 +16,9 @@
 #include "Common/GameSession.h"
 #include "Common/ReplayLocal.h"
 #include "Common/RunHistory.h"
+#include "Content/CardCatalog.h"
 #include "Content/Characters.h"
+#include "Content/Potions/PotionCatalog.h"
 #include "UI/ReplayController.h"
 
 namespace {
@@ -56,7 +58,11 @@ void PlayBattle(GameSession& session, bool win)
         BattleCommand command = EndTurnCommand{};
         const auto enemy = std::find_if(state->enemies.begin(), state->enemies.end(),
             [](const auto& e) { return e.combatant.hp > 0; });
-        if (win && enemy != state->enemies.end())
+        if (win && actions == 0 && player.potions.size() == 2)
+        {
+            command = UsePotionCommand{player.potions[1], {}, 1};
+        }
+        else if (win && enemy != state->enemies.end())
         {
             int topDamage = 0;
             for (const auto& card : player.hand)
@@ -88,7 +94,17 @@ void RunFixture(const fs::path& directory)
     const auto save = SaveFilePath();
     Check(fs::u8path(save).parent_path() == directory, "save directory did not stay isolated");
     auto& session = GameSession::Get();
-    session.StartNewRun(GameSession::BuildCharacterData(static_cast<std::uint32_t>(kIroncladCharacter)), 236);
+    // Equip a fixture with one starting potion request and one map-entry request.
+    // Both bottles are still claimed through the actual reward and inventory authority.
+    AncientResult opening{ancient::C08, StarterDeck(CardPool::Ironclad), 80, 80};
+    opening.potionRequest = Rarity::Common;
+    session.StartNewRun(GameSession::BuildCharacterData(static_cast<std::uint32_t>(kIroncladCharacter)), 236,
+                        std::move(opening));
+    for (int i = 0; i < 2; ++i)
+    {
+        Check(session.run()->OfferPotion(PlayerId{1}, PotionId::BlockPotion) &&
+              session.run()->ResolvePotion(PlayerId{1}, true), "fixture could not stock duplicate potions");
+    }
     Check(session.EnterNode(0).has_value(), "could not enter the seed-236 ordinary room");
     PlayBattle(session, true);
     while (const auto group = session.PendingCardRewardGroup())
@@ -138,6 +154,18 @@ void RunFixture(const fs::path& directory)
         const auto& steps = replay.record->steps;
         Check(steps.front().frame.snapshot.stamp.version == 1 &&
               steps.back().frame.snapshot.outcome.has_value(), "loaded timeline lacks its authority endpoints");
+        if (fight.outcome == BattleOutcome::Victory)
+        {
+            const auto& mark = steps[1].markedAction;
+            Check(mark && mark->kind == cts::records::ReplayActionKind::Potion && mark->slot == 1 &&
+                  steps[0].frame.snapshot.players.front().potions.size() == 2 &&
+                  steps[1].frame.snapshot.players.front().potions.size() == 1,
+                  "authority did not mark the exact second same-kind potion on its result frame");
+            Check(steps.size() > 2 && steps[2].markedAction &&
+                  steps[2].markedAction->kind == cts::records::ReplayActionKind::Card &&
+                  steps[2].markedAction->card != cts::protocol::CardInstanceId{},
+                  "authority did not record the next exact card instance");
+        }
         ReplayController playback(std::move(*replay.record));
         playback.Seek(playback.count() - 1);
         const auto finish = fight.outcome == BattleOutcome::Victory

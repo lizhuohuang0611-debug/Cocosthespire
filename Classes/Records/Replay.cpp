@@ -45,12 +45,13 @@ namespace wire = cts::protocol;
 using Bytes = std::vector<std::uint8_t>;
 
 // File layout (little endian): magic[8], format(u16), payload codec(u16),
-// body bytes(u32), identity and metadata, frame count(u32), length-delimited
-// steps, CRC-32(u32, covers everything before it). Only BattleFrame payloads
-// follow the network codec. This is deliberately NOT derived from the current
-// network version: a codec update requires review and a file-format decision.
+// body bytes(u32), identity and metadata, frame count(u32), steps,
+// CRC-32(u32, covers everything before it). Each step holds action text,
+// a v2-only action marker, hand counts, and a length-delimited BattleFrame.
+// Only BattleFrame payloads follow the network codec. The file format is
+// deliberately independent of the network version.
 constexpr std::uint8_t kMagic[] = {'C', 'T', 'S', 'R', 'E', 'P', 'L', 'Y'};
-constexpr std::uint16_t kFileFormat = 1;
+constexpr std::uint16_t kLegacyFormat = 1, kFileFormat = 2;
 constexpr std::uint16_t kPayloadCodec = 25;
 constexpr std::uint16_t kFrameType = static_cast<std::uint16_t>(wire::MessageType::BattleFrame);
 constexpr std::size_t kHeaderBytes = 16, kCrcBytes = 4;
@@ -262,6 +263,87 @@ bool HasSeat(const ReplayRecord& record, wire::PlayerId player) {
   });
 }
 
+// Local v2 marker tags, followed by player(u64) for either marked kind.
+// Card: instance(u64), definition(u32), upgraded(bool).
+// Potion: definition(u32), hasSlot(bool), slot(u32) only if present.
+enum class ActionTag : std::uint8_t { None, Card, Potion };
+
+void WriteMarkedAction(wire::BinaryWriter& writer, const std::optional<ReplayAction>& action) {
+  if (!action) {
+    writer.U8(static_cast<std::uint8_t>(ActionTag::None));
+    return;
+  }
+  const bool card = action->kind == ReplayActionKind::Card;
+  writer.U8(static_cast<std::uint8_t>(card ? ActionTag::Card : ActionTag::Potion));
+  writer.U64(static_cast<std::uint64_t>(action->player));
+  if (card) {
+    writer.U64(static_cast<std::uint64_t>(action->card));
+    writer.U32(static_cast<std::uint32_t>(action->definition));
+    writer.Bool(action->upgraded);
+  } else {
+    writer.U32(static_cast<std::uint32_t>(action->potion));
+    writer.Bool(action->slot.has_value());
+    if (action->slot) writer.U32(*action->slot);
+  }
+}
+
+bool ReadMarkedAction(wire::BinaryReader& reader, std::optional<ReplayAction>& out) {
+  const auto tag = static_cast<ActionTag>(reader.U8());
+  if (tag == ActionTag::None) return reader.Ok();
+  if (tag != ActionTag::Card && tag != ActionTag::Potion) return false;
+  const auto player = static_cast<wire::PlayerId>(reader.U64());
+  auto& action = out.emplace();
+  action.player = player;
+  if (tag == ActionTag::Card) {
+    action.kind = ReplayActionKind::Card;
+    action.card = static_cast<wire::CardInstanceId>(reader.U64());
+    action.definition = static_cast<wire::CardDefinitionId>(reader.U32());
+    action.upgraded = reader.Bool();
+  } else {
+    action.kind = ReplayActionKind::Potion;
+    action.potion = static_cast<wire::PotionDefinitionId>(reader.U32());
+    if (reader.Bool()) action.slot = reader.U32();
+  }
+  return reader.Ok();
+}
+
+const std::vector<wire::PotionDefinitionId>& ViewerPotions(const wire::BattleSnapshot& snapshot) {
+  for (const auto& player : snapshot.players) {
+    if (player.player == kViewer && player.potionCapacity != 0) return player.potions;
+  }
+  static const std::vector<wire::PotionDefinitionId> empty;
+  return empty;
+}
+
+std::optional<std::uint32_t> ConfirmPotionSlot(const std::vector<wire::PotionDefinitionId>& before,
+                                              wire::PotionDefinitionId potion,
+                                              std::optional<std::uint32_t> slot) {
+  if (slot) {
+    return *slot < before.size() && before[*slot] == potion ? slot : std::nullopt;
+  }
+  // Match PotionSystem::TryUse: an omitted slot uses the first matching bottle.
+  const auto found = std::find(before.begin(), before.end(), potion);
+  if (found == before.end()) return std::nullopt;
+  return static_cast<std::uint32_t>(found - before.begin());
+}
+
+bool ValidMarkedAction(const ReplayRecord& record, const ReplayStep& step, const ReplayStep& previous) {
+  const auto& action = *step.markedAction;
+  if (!HasSeat(record, action.player)) return false;
+  if (action.kind == ReplayActionKind::Card) {
+    if ((action.card != wire::CardInstanceId{}) != (action.player == kViewer)) return false;
+    return std::any_of(step.frame.events.begin(), step.frame.events.end(), [&](const auto& event) {
+      const auto* played = std::get_if<wire::CardPlayedEvent>(&event.data);
+      return played && played->player == action.player && played->card.id == action.card &&
+          played->card.definition == action.definition && played->card.upgraded == action.upgraded;
+    });
+  }
+  if (action.potion == wire::PotionDefinitionId{}) return false;
+  if (!action.slot) return true;
+  return action.player == kViewer &&
+      ConfirmPotionSlot(ViewerPotions(previous.frame.snapshot), action.potion, action.slot).has_value();
+}
+
 bool HasEntity(const ReplayRecord& record, wire::EntityId id) {
   const auto number = static_cast<std::uint64_t>(id);
   return number > 0 && number <= record.seats.size() + record.enemies.size();
@@ -420,10 +502,17 @@ void AppendNames(std::string& action, const std::vector<std::string>& names) {
   }
 }
 
-std::string Describe(const ReplayRecord& record, const wire::BattleFrame& frame,
-                     const std::optional<wire::ChoiceView>& lastOwnChoice,
-                     const battle::CommandEnvelope* accepted) {
-  std::string action;
+struct ActionDescription {
+  std::string text;
+  std::optional<ReplayAction> marker;
+};
+
+ActionDescription Describe(const ReplayRecord& record, const wire::BattleFrame& frame,
+                           const std::optional<wire::ChoiceView>& lastOwnChoice,
+                           const std::vector<wire::PotionDefinitionId>& lastOwnPotions,
+                           const battle::CommandEnvelope* accepted) {
+  ActionDescription description;
+  auto& action = description.text;
   const auto appendTargets = [&](const auto& targets) {
     std::vector<std::string> names;
     for (const auto id : targets) names.push_back(EntityName(record, net::ToProtocol(id)));
@@ -436,9 +525,16 @@ std::string Describe(const ReplayRecord& record, const wire::BattleFrame& frame,
       using T = std::decay_t<decltype(command)>;
       if constexpr (std::is_same_v<T, battle::PlayCardCommand>) {
         action += "出牌";
+        const auto id = net::ToProtocol(command.card);
         for (const auto& event : frame.events) {
           const auto* played = std::get_if<wire::CardPlayedEvent>(&event.data);
-          if (!played || played->player != seat || played->card.id != net::ToProtocol(command.card)) continue;
+          if (!played || played->player != seat || played->card.id != id || id == wire::CardInstanceId{}) continue;
+          auto& marker = description.marker.emplace();
+          marker.kind = ReplayActionKind::Card;
+          marker.player = seat;
+          if (seat == kViewer) marker.card = played->card.id;
+          marker.definition = played->card.definition;
+          marker.upgraded = played->card.upgraded;
           const auto name = CardName(played->card);
           if (!name.empty()) action += " " + name;
           break;
@@ -446,7 +542,15 @@ std::string Describe(const ReplayRecord& record, const wire::BattleFrame& frame,
         appendTargets(command.targets);
       } else if constexpr (std::is_same_v<T, battle::UsePotionCommand>) {
         action += "使用药水";
-        if (const auto* potion = content::FindPotionInfo(static_cast<content::PotionId>(command.potion))) {
+        // Only an accepted envelope reaches here. The core does not emit a
+        // potion-used event; only a known battle potion gets a public face.
+        if (const auto* potion = content::FindPotionInfo(static_cast<content::PotionId>(command.potion));
+            potion && potion->CanUseInBattle()) {
+          auto& marker = description.marker.emplace();
+          marker.kind = ReplayActionKind::Potion;
+          marker.player = seat;
+          marker.potion = net::ToProtocol(command.potion);
+          if (seat == kViewer) marker.slot = ConfirmPotionSlot(lastOwnPotions, marker.potion, command.slot);
           action += " ";
           action += potion->name;
         }
@@ -482,7 +586,7 @@ std::string Describe(const ReplayRecord& record, const wire::BattleFrame& frame,
   if (frame.snapshot.outcome) {
     action += *frame.snapshot.outcome == wire::BattleOutcome::Victory ? " · 战斗胜利" : " · 战斗失败";
   }
-  return action;
+  return description;
 }
 
 // Filesystem work is confined to the consumer (or a caller explicitly loading
@@ -772,6 +876,7 @@ class Recorder final : public content::ReplayCapture {
     Bytes{}.swap(metadata_);
     progress_ = {};
     lastOwnChoice_.reset();
+    lastOwnPotions_.clear();
   }
 
  private:
@@ -781,7 +886,7 @@ class Recorder final : public content::ReplayCapture {
     if (progress_.version >= limits_.frames || source.events.size() > limits_.eventsPerFrame ||
         source.snapshot.players.size() != record_->seats.size() ||
         source.snapshot.enemies.size() != record_->enemies.size()) return false;
-    if (accepted && (!HasSeat(*record_, net::ToProtocol(accepted->claimedPlayer)) ||
+    if (accepted && (progress_.version == 0 || !HasSeat(*record_, net::ToProtocol(accepted->claimedPlayer)) ||
         accepted->observed.battle != source.snapshot.stamp.battle ||
         accepted->observed.version > progress_.version || accepted->observed.round != progress_.round)) return false;
     std::vector<std::uint32_t> counts;
@@ -790,12 +895,13 @@ class Recorder final : public content::ReplayCapture {
       counts.push_back(static_cast<std::uint32_t>(player.hand.size()));
     }
     auto frame = net::ToProtocol(source);
-    const auto action = Describe(*record_, frame, lastOwnChoice_, accepted);
+    const auto action = Describe(*record_, frame, lastOwnChoice_, lastOwnPotions_, accepted);
     LimitToViewer(frame);
     if (!Advance(*record_, frame, counts, progress_, limits_.eventsPerFrame, limits_.events) ||
-        !ValidText(action)) return false;
-    // Keep only the already-projected choice as context for the next action.
+        !ValidText(action.text)) return false;
+    // Keep only viewer-visible context for the next action.
     lastOwnChoice_ = frame.snapshot.pendingChoice;
+    lastOwnPotions_ = ViewerPotions(frame.snapshot);
     const auto payload = wire::EncodePayload(wire::BattleFrameMessage{std::move(frame)}, nullptr);
     if (payload.empty() || payload.size() > limits_.frameBytes) return false;
     // EncodePayload is not a validator. Refuse any malformed codec output
@@ -803,7 +909,8 @@ class Recorder final : public content::ReplayCapture {
     wire::Message verified;
     if (wire::DecodeMessage(kFrameType, payload.data(), payload.size(), verified) != wire::DecodeStatus::Ok) return false;
     wire::BinaryWriter prefix;
-    prefix.String(action);
+    prefix.String(action.text);
+    WriteMarkedAction(prefix, action.marker);
     for (const auto count : counts) prefix.U32(count);
     prefix.U32(static_cast<std::uint32_t>(payload.size()));
     const auto& head = prefix.Data();
@@ -825,6 +932,7 @@ class Recorder final : public content::ReplayCapture {
   Bytes metadata_, stepBytes_;
   Progress progress_;
   std::optional<wire::ChoiceView> lastOwnChoice_;
+  std::vector<wire::PotionDefinitionId> lastOwnPotions_;
 };
 
 ReplayLoad Parse(const Bytes& bytes, const std::string& runId, wire::BattleId battle, std::uint64_t attempt) {
@@ -834,7 +942,8 @@ ReplayLoad Parse(const Bytes& bytes, const std::string& runId, wire::BattleId ba
   wire::BinaryReader header(bytes.data() + sizeof kMagic, kHeaderBytes - sizeof kMagic);
   const auto format = header.U16();
   const auto codec = header.U16();
-  if (format != kFileFormat || codec != kPayloadCodec || wire::kProtocolVersion != kPayloadCodec) {
+  if ((format != kFileFormat && format != kLegacyFormat) || codec != kPayloadCodec ||
+      wire::kProtocolVersion != kPayloadCodec) {
     return {ReplayStatus::Unsupported, {}};
   }
   const auto length = header.U32();
@@ -848,8 +957,10 @@ ReplayLoad Parse(const Bytes& bytes, const std::string& runId, wire::BattleId ba
   if (!ReadMetadata(reader, record) || record.runId != runId || record.battle != battle || record.attempt != attempt) {
     return {ReplayStatus::Invalid, {}};
   }
+  record.legacy = format == kLegacyFormat;
   const auto frameCount = reader.U32();
-  if (frameCount == 0 || frameCount > kFrames || frameCount > reader.Remaining() / 13) {
+  const auto minStepBytes = record.legacy ? 13u : 14u;
+  if (frameCount == 0 || frameCount > kFrames || frameCount > reader.Remaining() / minStepBytes) {
     return {ReplayStatus::Invalid, {}};
   }
   record.steps.reserve(frameCount);
@@ -857,7 +968,9 @@ ReplayLoad Parse(const Bytes& bytes, const std::string& runId, wire::BattleId ba
   for (std::uint32_t i = 0; i < frameCount; ++i) {
     ReplayStep step;
     step.action = reader.String();
-    if (!reader.Ok() || !ValidText(step.action)) return {ReplayStatus::Invalid, {}};
+    if (!reader.Ok() || !ValidText(step.action) || (!record.legacy && !ReadMarkedAction(reader, step.markedAction))) {
+      return {ReplayStatus::Invalid, {}};
+    }
     for (std::size_t seat = 0; seat < record.seats.size(); ++seat) step.handCounts.push_back(reader.U32());
     const auto frameLength = reader.U32();
     if (!reader.Ok() || frameLength == 0 || frameLength > kFrameBytes || frameLength > reader.Remaining()) {
@@ -868,7 +981,8 @@ ReplayLoad Parse(const Bytes& bytes, const std::string& runId, wire::BattleId ba
     if (wire::DecodeMessage(kFrameType, bytes.data() + offset, frameLength, message) != wire::DecodeStatus::Ok ||
         !reader.Skip(frameLength)) return {ReplayStatus::Invalid, {}};
     step.frame = std::move(std::get<wire::BattleFrameMessage>(message).frame);
-    if (!Advance(record, step.frame, step.handCounts, progress, kEventsPerFrame, kEvents)) {
+    if (!Advance(record, step.frame, step.handCounts, progress, kEventsPerFrame, kEvents) ||
+        (step.markedAction && (record.steps.empty() || !ValidMarkedAction(record, step, record.steps.back())))) {
       return {ReplayStatus::Invalid, {}};
     }
     record.steps.push_back(std::move(step));

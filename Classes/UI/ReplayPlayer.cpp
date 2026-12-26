@@ -28,6 +28,7 @@ namespace {
 
 namespace wire = cts::protocol;
 namespace content = cts::content;
+using cts::records::ReplayActionKind;
 using cts::records::ReplayRecord;
 
 constexpr float kLogX = 807.0f;
@@ -514,6 +515,20 @@ CardViewData CardFace(const wire::CardView& card)
     return data;
 }
 
+void MarkNextCard(CardView* card)
+{
+    auto* marker = DrawNode::create();
+    const auto gold = theme::ToColor4F(theme::kGold);
+    theme::StrokeRoundRect(marker, Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight),
+                           10.0f, gold, 3.0f);
+    // Keep the badge visible beneath the side panel and on the exposed side of the fan.
+    const Rect badge(-61.0f, -98.0f, 68.0f, 24.0f);
+    theme::FillRoundRect(marker, badge, 6.0f, theme::ToColor4F(Color3B(32, 27, 22)));
+    theme::StrokeRoundRect(marker, badge, 6.0f, gold, 1.5f);
+    card->addChild(marker, 5);
+    Text(marker, "下一步", -27.0f, -86.0f, 64.0f, 17.0f, theme::kGold, true);
+}
+
 void DrawPile(Node* node, const std::string& name, std::uint32_t count, float x)
 {
     auto* art = DrawNode::create();
@@ -705,12 +720,13 @@ void ReplayPlayer::Render()
     hand_.clear();
     hovered_card_.reset();
     body_->removeAllChildren();
-    RenderBattle(*step);
-    RenderSidePanel(*step);
+    const auto next = controller_.next_action();
+    RenderBattle(*step, next ? &*next : nullptr);
+    RenderSidePanel(*step, next ? &*next : nullptr);
     RefreshTransport();
 }
 
-void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step)
+void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step, const ReplayController::NextAction* next)
 {
     using namespace cts::battle;
     const auto& record = controller_.record();
@@ -838,6 +854,38 @@ void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step)
     if (!any_visible) Text(field, "此帧此处没有在场敌人", battle_art::kEnemyFieldCenterX, battle_art::kEnemyCenterY,
                            400.0f, 18.0f, theme::kTextDim, true);
 
+    if (owner) hand_page_ = std::min(hand_page_, PageCount(owner->hand.size(), kCardsPerPage) - 1);
+    const bool next_own_potion = next && next->action.kind == ReplayActionKind::Potion &&
+                                 next->action.player == record.viewer;
+    if (next)
+    {
+        const auto& action = next->action;
+        auto label = "下一步 · " + SeatName(record, action.player);
+        if (action.kind == ReplayActionKind::Card)
+        {
+            label += " · 打出 " + CardName(action.definition, action.upgraded);
+            if (next->hand_index)
+            {
+                const auto page = *next->hand_index / kCardsPerPage;
+                if (page != hand_page_) label += " · 手牌第 " + std::to_string(page + 1) + " 页";
+            }
+        }
+        else
+        {
+            label += " · 使用药水";
+            if (action.potion != wire::PotionDefinitionId{}) label += " " + PotionName(action.potion);
+            else if (!next->legacy_potion_name.empty()) label += " " + std::string(next->legacy_potion_name);
+            if (action.slot) label += " · 第 " + std::to_string(*action.slot + 1) + " 槽";
+            else if (next_own_potion) label += " · 槽位未记录";
+        }
+        const Rect banner(340.0f, 575.0f, 375.0f, 34.0f);
+        auto* highlight = DrawNode::create();
+        theme::DrawPanel(highlight, banner, 8.0f, theme::ToColor4F(Color3B(43, 33, 23)),
+                         theme::ToColor4F(theme::kGold, 0.85f));
+        body_->addChild(highlight);
+        Text(body_, label, banner.getMinX() + 12.0f, 592.0f, banner.size.width - 24.0f, 16.0f, theme::kGold);
+    }
+
     if (!owner)
     {
         Text(body_, "此帧没有记录本席手牌", battle_art::kHandCenterX, 191.0f, 450.0f, 17.0f, theme::kTextDim, true);
@@ -857,8 +905,10 @@ void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step)
     DrawPile(body_, "弃牌堆", owner->piles.discard, 1226.0f);
 
     const auto held = std::count_if(owner->potions.begin(), owner->potions.end(), [](auto id) { return id != wire::PotionDefinitionId{}; });
-    Button(body_, "药水 " + std::to_string(held) + "/" + std::to_string(owner->potionCapacity), 90.0f, 592.0f,
-           130.0f, [this]() { ToggleSidePanel(SidePanel::Potions); }, true, side_panel_ == SidePanel::Potions, 42.0f);
+    auto potion_button = "药水 " + std::to_string(held) + "/" + std::to_string(owner->potionCapacity);
+    if (next_own_potion) potion_button += " · 下一步";
+    Button(body_, potion_button, 90.0f, 592.0f, 130.0f, [this]() { ToggleSidePanel(SidePanel::Potions); },
+           true, next_own_potion || side_panel_ == SidePanel::Potions, 42.0f);
     std::string names;
     for (const auto id : owner->potions)
     {
@@ -866,7 +916,7 @@ void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step)
         if (!names.empty()) names += " · ";
         names += PotionName(id);
     }
-    Text(body_, names.empty() ? "无药水" : names, 169.0f, 592.0f, 344.0f, 14.0f, theme::kTextDim);
+    Text(body_, names.empty() ? "无药水" : names, 169.0f, 592.0f, next ? 153.0f : 344.0f, 14.0f, theme::kTextDim);
 
     Pager(body_, hand_page_, owner->hand.size(), kCardsPerPage, 1142.0f, 209.0f, refresh);
     const auto first_card = hand_page_ * kCardsPerPage;
@@ -879,7 +929,11 @@ void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step)
         auto data = CardFace(recorded);
         data.playable = data.playable && owner->energy >= recorded.energyCost && !owner->ready &&
                         owner->combatant.hp > 0 && !snapshot.pendingChoice && snapshot.phase == wire::BattlePhase::PlayerAction;
-        if (auto* card = CardView::Create(data)) hand_.push_back(card);
+        if (auto* card = CardView::Create(data))
+        {
+            if (next && next->hand_index == first_card + i) MarkNextCard(card);
+            hand_.push_back(card);
+        }
     }
     for (std::size_t i = 0; i < hand_.size(); ++i)
     {
@@ -892,7 +946,7 @@ void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step)
     if (cards == 0) Text(body_, "此帧手牌为空", battle_art::kHandCenterX, 191.0f, 450.0f, 16.0f, theme::kTextDim, true);
 }
 
-void ReplayPlayer::RenderSidePanel(const cts::records::ReplayStep& step)
+void ReplayPlayer::RenderSidePanel(const cts::records::ReplayStep& step, const ReplayController::NextAction* next)
 {
     if (side_panel_ == SidePanel::None) return;
     auto* sidebar = Node::create();
@@ -927,8 +981,18 @@ void ReplayPlayer::RenderSidePanel(const cts::records::ReplayStep& step)
             const auto* info = content::FindPotionInfo(static_cast<content::PotionId>(id));
             const float y = 551.0f - i * 49.0f;
             const bool filled = id != wire::PotionDefinitionId{};
-            Text(sidebar, std::to_string(i + 1) + " · " + (filled ? PotionName(id) : "空槽"), left, y,
-                 width, 16.0f, filled ? theme::kGold : theme::kTextDim);
+            const bool marked = next && next->action.kind == ReplayActionKind::Potion &&
+                                next->action.player == owner->player && next->action.slot == i;
+            if (marked)
+            {
+                auto* marker = DrawNode::create();
+                theme::DrawPanel(marker, Rect(left - 8.0f, y - 29.0f, width + 16.0f, 45.0f), 7.0f,
+                                 theme::ToColor4F(Color3B(43, 33, 23)), theme::ToColor4F(theme::kGold));
+                sidebar->addChild(marker);
+            }
+            auto label = std::to_string(i + 1) + " · " + (filled ? PotionName(id) : "空槽");
+            if (marked) label += " · 下一步";
+            Text(sidebar, label, left, y, width, 16.0f, filled ? theme::kGold : theme::kTextDim);
             if (info) Text(sidebar, std::string(info->effect), left + 24.0f, y - 19.0f, width - 24.0f, 13.0f, theme::kTextDim);
         }
         return;
