@@ -32,6 +32,8 @@ public:
     }
 
     void SetBasePosition(const cocos2d::Vec2& position, float rotation, bool animated);
+    /// 从当前所在位置飞入手牌；delay 用于多张牌依次出现。
+    void PlayDrawAnimation(const cocos2d::Vec2& target, float rotation, float delay);
     cocos2d::Vec2 base_position() const
     {
         return base_position_;
@@ -51,7 +53,8 @@ public:
     }
 
     void ShakeReject();
-    void PlayToDiscard(const cocos2d::Vec2& target, const std::function<void()>& done);
+    void PlayToDiscard(const cocos2d::Vec2& target, const std::function<void()>& done,
+                       float delay = 0.0f);
 
 private:
     bool Init(const CardViewData& data);

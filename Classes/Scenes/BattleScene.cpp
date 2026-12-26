@@ -2032,10 +2032,16 @@ float BattleScene::ApplyEvent(const BattleEvent& event)
             break;
         case BattleEventType::kTurnStart:
             ShowBanner("你的回合", theme::kGold);
+            // 新回合开始：把下一手牌从抽牌堆摸进来。
+            RefreshHand();
             delay = 0.4f;
             break;
         case BattleEventType::kTurnEnd:
             ShowBanner("敌方回合", Color3B(200, 120, 110));
+            // 结束回合：先弃掉本回合不再保留的手牌，敌方行动期间不再留着旧牌。
+            hand_->ClearHover();
+            hand_->SetPlayerTurn(false);
+            hand_->DiscardToHand(facade_->GetState().hand);
             delay = 0.4f;
             break;
         case BattleEventType::kShuffle:

@@ -410,6 +410,31 @@ void CardView::SetBasePosition(const Vec2& position, float rotation, bool animat
     }
 }
 
+void CardView::PlayDrawAnimation(const Vec2& target, float rotation, float delay)
+{
+    base_position_ = target;
+    base_rotation_ = rotation;
+    if (dragging_ || targeting_)
+    {
+        ApplyTransform(false);
+        return;
+    }
+    stopAllActions();
+    constexpr float kDuration = 0.22f;
+    auto* motion = Spawn::create(
+        EaseOut::create(MoveTo::create(kDuration, target), 2.0f),
+        EaseOut::create(ScaleTo::create(kDuration, 1.0f), 2.0f),
+        RotateTo::create(kDuration, rotation), nullptr);
+    if (delay > 0.0f)
+    {
+        runAction(Sequence::create(DelayTime::create(delay), motion, nullptr));
+    }
+    else
+    {
+        runAction(motion);
+    }
+}
+
 void CardView::SetHovered(bool hovered)
 {
     if (hovered_ == hovered)
@@ -525,20 +550,28 @@ void CardView::ShakeReject()
         MoveTo::create(0.06f, origin), nullptr));
 }
 
-void CardView::PlayToDiscard(const Vec2& target, const std::function<void()>& done)
+void CardView::PlayToDiscard(const Vec2& target, const std::function<void()>& done, float delay)
 {
     stopAllActions();
     setLocalZOrder(1000);
-    runAction(
-        Sequence::create(Spawn::create(MoveTo::create(0.22f, target), ScaleTo::create(0.22f, 0.45f),
-                                       FadeOut::create(0.22f), nullptr),
-                         CallFunc::create([this, done]() {
-                             if (done)
-                             {
-                                 done();
-                             }
-                         }),
-                         RemoveSelf::create(), nullptr));
+    auto* finish = Sequence::create(
+        Spawn::create(MoveTo::create(0.22f, target), ScaleTo::create(0.22f, 0.45f),
+                      FadeOut::create(0.22f), nullptr),
+        CallFunc::create([this, done]() {
+            if (done)
+            {
+                done();
+            }
+        }),
+        RemoveSelf::create(), nullptr);
+    if (delay > 0.0f)
+    {
+        runAction(Sequence::create(DelayTime::create(delay), finish, nullptr));
+    }
+    else
+    {
+        runAction(finish);
+    }
 }
 
 }  // namespace cocosthespire
