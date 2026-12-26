@@ -1,3 +1,4 @@
+#include "UI/Art.h"
 #include "UI/StatusRow.h"
 
 #include <algorithm>
@@ -276,7 +277,7 @@ void StatusRow::Rebuild()
         else if (status.type != StatusType::kMinion && status.type != StatusType::kHearing &&
                  status.type != StatusType::kEnemyAbility) text += " " + std::to_string(status.amount);
         auto* label = theme::MakeLabel(text, 13.0f);
-        const float width = std::max(52.0f, label->getContentSize().width + 14.0f);
+        const float width = std::max(52.0f, label->getContentSize().width + 34.0f);
         if (max_width_ > 0.0f && cursor_x > 0.0f && cursor_x + width > max_width_)
         {
             cursor_x = 0.0f;
@@ -309,12 +310,14 @@ void StatusRow::Rebuild()
             theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.3f)), 1.0f);
         container_->addChild(badge);
 
-        label->setPosition(center_x, row_y);
+        if (auto* image = art::Badge(badge, static_cast<int>(status.type), 22))
+            image->setPosition(13 - width * 0.5f, 0);
+        label->setPosition(center_x + 10, row_y);
         container_->addChild(label, 2);
     }
     if (page_count_ > 1)
     {
-        auto* pager = theme::MakeLabel("滚轮翻页 " + std::to_string(page_ + 1) + "/" +
+        auto* pager = theme::MakeLabel(std::to_string(page_ + 1) + "/" +
                                       std::to_string(page_count_), 12.0f);
         pager->setAnchorPoint(Vec2(0.0f, 0.5f));
         pager->setPosition(0.0f, -48.0f);

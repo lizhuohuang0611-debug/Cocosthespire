@@ -49,14 +49,10 @@ void DrawPanel(cocos2d::DrawNode* node, const cocos2d::Rect& rect, float radius,
 cocos2d::Color3B CardColor(CardType type);
 cocos2d::Color3B CardRarityColor(CardRarity rarity);
 
-void DrawCharacterPortrait(cocos2d::DrawNode* node, CharacterId character, float scale = 1.0f);
-
-/// 深色渐变背景 + 缓慢上浮的菱形装饰（不依赖图片资源）。
 void AddBackground(cocos2d::Node* parent);
 
 }  // namespace theme
 
-/// 无贴图按钮：圆角矩形 + 文字，支持悬停/按下/禁用三态。
 class FlatButton : public cocos2d::Node
 {
 public:
@@ -89,7 +85,7 @@ private:
     void Redraw();
     bool HitTest(const cocos2d::Vec2& world_point) const;
 
-    cocos2d::DrawNode* background_ = nullptr;
+    cocos2d::Sprite* background_ = nullptr;
     cocos2d::Label* label_ = nullptr;
     cocos2d::Rect local_rect_;
     std::function<void()> on_click_;

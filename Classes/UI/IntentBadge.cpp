@@ -1,3 +1,4 @@
+#include "UI/Art.h"
 #include "UI/IntentBadge.h"
 
 #include <algorithm>
@@ -85,7 +86,7 @@ void IntentBadge::SetIntent(const IntentView& intent)
     label_->setAlignment(TextHAlignment::CENTER);
     follow_up_->setString(intent.follow_up);
 
-    constexpr float max_text_width = 204.0f;
+    constexpr float max_text_width = 174.0f;
     float width = 54.0f;
     float y = 5.0f;
     // 徽章从底边向上排版，不与下方敌名重叠。预告单独着色，区别于当前效果。
@@ -98,11 +99,14 @@ void IntentBadge::SetIntent(const IntentView& intent)
         const float scale = size.width > max_text_width ? max_text_width / size.width : 1.0f;
         row->setScale(scale);
         const float height = scale * size.height;
-        row->setPosition(0, y + height * 0.5f);
+        row->setPosition(13, y + height * 0.5f);
         y += height;
-        width = std::max(width, scale * size.width + 18.0f);
+        width = std::max(width, scale * size.width + 44.0f);
     }
     background_->clear();
+    background_->removeAllChildren();
+    if (auto* image = art::Badge(background_, 38 + static_cast<int>(intent.kind), 26))
+        image->setPosition(-width * 0.5f + 16, (y + 5) * 0.5f);
     const Rect rect(-width * 0.5f, 0, width, y + 5.0f);
     theme::FillRoundRect(background_, rect, 8.0f, theme::ToColor4F(style.color, 0.92f));
     theme::StrokeRoundRect(

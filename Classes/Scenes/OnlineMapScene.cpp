@@ -1,3 +1,4 @@
+#include "UI/ArtCatalog.h"
 #include "Common/Constants.h"
 
 #include <algorithm>
@@ -42,28 +43,28 @@ constexpr std::size_t kEventDeckLimit = 4096;
 constexpr auto kBossStampId = static_cast<std::uint64_t>(
     cts::content::BossRelicId(cts::content::StageBoss::Mirror, 3));
 
-const char* RoomGlyph(cts::content::RoomType type)
+NodeType RoomArt(cts::content::RoomType type)
 {
     switch (type)
     {
         case cts::content::RoomType::Monster:
-            return "战";
+            return NodeType::kBattle;
         case cts::content::RoomType::Elite:
-            return "精";
+            return NodeType::kElite;
         case cts::content::RoomType::Campfire:
-            return "火";
+            return NodeType::kRest;
         case cts::content::RoomType::Chest:
-            return "宝";
+            return NodeType::kTreasure;
         case cts::content::RoomType::Boss:
-            return "首";
+            return NodeType::kBoss;
         case cts::content::RoomType::Shop:
-            return "商";
+            return NodeType::kShop;
         case cts::content::RoomType::Event:
-            return "事";
+            return NodeType::kEvent;
         case cts::content::RoomType::Dragon:
-            return "龙";
+            return NodeType::kDragon;
     }
-    return "?";
+    return NodeType::kEvent;
 }
 
 Color3B RoomColor(cts::content::RoomType type)
@@ -164,7 +165,7 @@ public:
         {
             return false;
         }
-        theme::AddBackground(this);
+        art::Background(this, "map", 215);
         content_ = Node::create();
         addChild(content_);
         auto* keyboard = EventListenerKeyboard::create();
@@ -1319,7 +1320,9 @@ private:
             const auto id = me.potions[slot];
             const auto* info = cts::content::FindPotionInfo(static_cast<cts::content::PotionId>(id));
             const float y = 520.0f - 58.0f * static_cast<float>(slot);
-            label(std::to_string(slot + 1) + ". " + PotionLabel(id), 18.0f, 310.0f, y);
+            if (auto* image = art::Flask(potionPanel_, PotionLabel(id), 43))
+                image->setPosition(225, y);
+            label(PotionLabel(id), 18.0f, 310.0f, y);
             auto* desc = theme::MakeWrappedLabel(PotionDesc(id), 14.0f, 344.0f, theme::kTextDim);
             desc->setPosition(560.0f, y);
             potionPanel_->addChild(desc);
@@ -2269,9 +2272,7 @@ private:
                                                              : Color3B(210, 216, 230),
                                               displayCurrent ? 0.95f : 0.55f));
             root->addChild(body);
-            auto* glyph = theme::MakeLabel(node.visited ? "✓" : RoomGlyph(node.type),
-                                           node.visited ? 15.0f : 14.0f);
-            root->addChild(glyph, 2);
+            art::Room(root, RoomArt(node.type), 37, node.visited);
 
             for (std::size_t p = 0; p < view.players.size() && p < 2; ++p)
             {

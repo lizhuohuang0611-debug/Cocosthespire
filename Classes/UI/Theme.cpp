@@ -1,4 +1,5 @@
 #include "UI/Theme.h"
+#include "UI/Art.h"
 
 #include <algorithm>
 
@@ -25,7 +26,7 @@ bool IsVisibleInTree(const Node* node)
 
 } // namespace
 
-const char* const kFontName = "Microsoft YaHei";
+const char* const kFontName = "Art/WenKai.ttf";
 
 const Color3B kText(232, 234, 242);
 const Color3B kTextDim(140, 147, 168);
@@ -54,7 +55,8 @@ void SetLabelColor(Label* label, const Color3B& color)
 
 Label* MakeLabel(const std::string& text, float size, const Color3B& color)
 {
-    auto* label = Label::createWithSystemFont(text, kFontName, size);
+    auto* label = Label::createWithTTF(text, kFontName, size);
+    if (!label) label = Label::createWithSystemFont(text, "Microsoft YaHei", size);
     SetLabelColor(label, color);
     label->setAnchorPoint(Vec2(0.5f, 0.5f));
     return label;
@@ -62,8 +64,10 @@ Label* MakeLabel(const std::string& text, float size, const Color3B& color)
 
 Label* MakeWrappedLabel(const std::string& text, float size, float width, const Color3B& color)
 {
-    auto* label = Label::createWithSystemFont(text, kFontName, size, Size(width, 0),
-                                              TextHAlignment::LEFT, TextVAlignment::TOP);
+    auto* label = Label::createWithTTF(text, kFontName, size, Size(width, 0),
+                                       TextHAlignment::LEFT, TextVAlignment::TOP);
+    if (!label) label = Label::createWithSystemFont(text, "Microsoft YaHei", size, Size(width, 0),
+                                                    TextHAlignment::LEFT, TextVAlignment::TOP);
     SetLabelColor(label, color);
     label->setAnchorPoint(Vec2(0.5f, 1.0f));
     return label;
@@ -172,122 +176,17 @@ Color3B CardRarityColor(CardRarity rarity)
             return Color3B(92, 164, 220);
         case CardRarity::kRare:
             return kGold;
+        case CardRarity::kAncient:
+            return Color3B(235, 150, 70);
+        case CardRarity::kSpecial:
+            return Color3B(170, 120, 220);
     }
     return kOutline;
 }
 
-void DrawCharacterPortrait(DrawNode* node, CharacterId character, float scale)
-{
-    if (node == nullptr)
-    {
-        return;
-    }
-    const auto point = [scale](float x, float y) { return Vec2(x * scale, y * scale); };
-    const float unit = scale;
-    Color3B cloak(122, 62, 62);
-    if (character == CharacterId::kSilent)
-    {
-        cloak = Color3B(54, 112, 94);
-    }
-    else if (character == CharacterId::kRonin)
-    {
-        cloak = Color3B(92, 76, 142);
-    }
-    node->drawSolidCircle(point(0, -52), 46.0f * unit, 0, 32,
-                          ToColor4F(Color3B(7, 9, 15), 0.34f));
-    node->drawSolidCircle(point(0, -8), 48.0f * unit, 0, 36, ToColor4F(cloak));
-    node->drawCircle(point(0, -8), 48.0f * unit, 0, 36, false,
-                     ToColor4F(LerpColor(cloak, Color3B(255, 255, 255), 0.35f), 0.9f));
-
-    if (character == CharacterId::kIronclad)
-    {
-        node->drawSolidCircle(point(0, 28), 28.0f * unit, 0, 28,
-                              ToColor4F(Color3B(172, 176, 190)));
-        node->drawSolidRect(point(-30, 30), point(30, 44), ToColor4F(Color3B(94, 98, 114)));
-        node->drawSolidCircle(point(-21, 42), 11.0f * unit, 0, 18,
-                              ToColor4F(Color3B(94, 98, 114)));
-        node->drawSolidCircle(point(21, 42), 11.0f * unit, 0, 18,
-                              ToColor4F(Color3B(94, 98, 114)));
-        node->drawSolidCircle(point(-10, 30), 3.0f * unit, 0, 12,
-                              ToColor4F(Color3B(24, 28, 36)));
-        node->drawSolidCircle(point(10, 30), 3.0f * unit, 0, 12,
-                              ToColor4F(Color3B(24, 28, 36)));
-        node->drawSolidRect(point(-68, -10), point(-48, 34), ToColor4F(Color3B(206, 166, 74)));
-        node->drawSolidCircle(point(-58, 12), 16.0f * unit, 0, 24,
-                              ToColor4F(Color3B(222, 187, 90)));
-    }
-    else if (character == CharacterId::kSilent)
-    {
-        node->drawSolidCircle(point(0, 28), 27.0f * unit, 0, 28,
-                              ToColor4F(Color3B(44, 55, 66)));
-        Vec2 hood[3] = {point(-28, 40), point(0, 72), point(28, 40)};
-        node->drawPolygon(hood, 3, ToColor4F(Color3B(36, 45, 57)), 0.0f,
-                          ToColor4F(Color3B(36, 45, 57)));
-        node->drawSolidCircle(point(-10, 29), 3.0f * unit, 0, 12,
-                              ToColor4F(Color3B(208, 232, 190)));
-        node->drawSolidCircle(point(10, 29), 3.0f * unit, 0, 12,
-                              ToColor4F(Color3B(208, 232, 190)));
-        node->drawSegment(point(-52, -15), point(-80, 26), 3.0f * unit,
-                          ToColor4F(Color3B(170, 220, 176)));
-        node->drawSegment(point(52, -15), point(80, 26), 3.0f * unit,
-                          ToColor4F(Color3B(170, 220, 176)));
-    }
-    else
-    {
-        node->drawSolidCircle(point(0, 28), 26.0f * unit, 0, 28,
-                              ToColor4F(Color3B(210, 183, 148)));
-        node->drawSolidRect(point(-28, 42), point(28, 50), ToColor4F(Color3B(52, 42, 70)));
-        node->drawSolidRect(point(-18, 50), point(18, 56), ToColor4F(Color3B(52, 42, 70)));
-        node->drawSolidCircle(point(-10, 29), 3.0f * unit, 0, 12,
-                              ToColor4F(Color3B(36, 28, 50)));
-        node->drawSolidCircle(point(10, 29), 3.0f * unit, 0, 12,
-                              ToColor4F(Color3B(36, 28, 50)));
-        node->drawSegment(point(50, -10), point(76, 50), 3.0f * unit,
-                          ToColor4F(Color3B(226, 213, 182)));
-        node->drawSegment(point(76, 50), point(87, 72), 1.5f * unit,
-                          ToColor4F(Color3B(226, 213, 182)));
-    }
-}
-
 void AddBackground(Node* parent)
 {
-    auto* gradient = DrawNode::create();
-    constexpr int kBandCount = 40;
-    const float band_height = kDesignHeight / kBandCount;
-    for (int i = 0; i < kBandCount; ++i)
-    {
-        const float t = static_cast<float>(i) / (kBandCount - 1);
-        const Color3B color = LerpColor(Color3B(10, 12, 18), Color3B(30, 36, 54), t);
-        gradient->drawSolidRect(Vec2(0, i * band_height),
-                                Vec2(kDesignWidth, (i + 1) * band_height + 1), ToColor4F(color));
-    }
-    gradient->setLocalZOrder(-100);
-    parent->addChild(gradient);
-
-    for (int i = 0; i < 12; ++i)
-    {
-        auto* diamond = DrawNode::create();
-        const float size = 10.0f + static_cast<float>((i * 37) % 22);
-        Vec2 points[4] = {Vec2(0, size), Vec2(size * 0.55f, 0), Vec2(0, -size),
-                          Vec2(-size * 0.55f, 0)};
-        diamond->drawPolygon(points, 4, Color4F(0.95f, 0.83f, 0.45f, 0.05f), 0,
-                             Color4F(0, 0, 0, 0));
-        diamond->setPosition(60.0f + static_cast<float>((i * 173) % 1160),
-                             40.0f + static_cast<float>((i * 97) % 620));
-        diamond->setLocalZOrder(-90);
-        parent->addChild(diamond);
-        const float duration = 5.0f + (i % 5) * 1.3f;
-        diamond->runAction(RepeatForever::create(Sequence::create(
-            MoveBy::create(duration, Vec2(0, 60)), MoveBy::create(0, Vec2(0, -60)), nullptr)));
-    }
-
-    auto* horizon = DrawNode::create();
-    horizon->drawSegment(Vec2(90, 142), Vec2(kDesignWidth - 90, 142), 1.0f,
-                         ToColor4F(kGold, 0.12f));
-    horizon->drawSegment(Vec2(190, 146), Vec2(kDesignWidth - 190, 146), 1.0f,
-                         ToColor4F(Color3B(122, 156, 206), 0.08f));
-    horizon->setLocalZOrder(-80);
-    parent->addChild(horizon);
+    art::Background(parent, "arena", 82);
 }
 
 }  // namespace theme
@@ -319,8 +218,7 @@ bool FlatButton::Init(const std::string& text, const Size& size,
     local_rect_ = Rect(-size.width * 0.5f, -size.height * 0.5f, size.width, size.height);
     on_click_ = on_click;
 
-    background_ = DrawNode::create();
-    addChild(background_);
+    background_ = art::Plaque(this, size.width, size.height);
     label_ = theme::MakeLabel(text, font_size_);
     addChild(label_);
     Redraw();
@@ -357,7 +255,7 @@ void FlatButton::SetFontSize(float size)
     font_size_ = size;
     if (label_ != nullptr)
     {
-        label_->setSystemFontSize(size);
+        label_->setTTFConfig(TTFConfig(theme::kFontName, size));
     }
 }
 
@@ -367,55 +265,12 @@ void FlatButton::Redraw()
     {
         return;
     }
-    background_->clear();
-
-    background_->drawSolidRect(Vec2(local_rect_.origin.x + 2.0f, local_rect_.origin.y - 4.0f),
-                               Vec2(local_rect_.getMaxX() + 2.0f, local_rect_.getMaxY() - 1.0f),
-                               Color4F(0.0f, 0.0f, 0.0f, enabled_ ? 0.24f : 0.16f));
-
-    Color4F fill = theme::kPanelFillLight;
-    Color4F border = theme::kPanelBorder;
-    Color3B text_color = theme::kText;
-
-    if (!enabled_)
-    {
-        fill = theme::ToColor4F(Color3B(34, 38, 50));
-        border = theme::ToColor4F(Color3B(58, 63, 78));
-        text_color = theme::kDisabled;
-    }
-    else if (accent_)
-    {
-        fill = theme::ToColor4F(
-            theme::LerpColor(theme::kGold, Color3B(255, 225, 140), hovered_ ? 1.0f : 0.0f));
-        border = theme::ToColor4F(Color3B(255, 226, 150));
-        text_color = Color3B(20, 22, 30);
-        if (pressed_)
-        {
-            fill = theme::ToColor4F(Color3B(205, 160, 55));
-        }
-    }
-    else if (pressed_)
-    {
-        fill = theme::ToColor4F(Color3B(30, 35, 48));
-        border = theme::ToColor4F(theme::kGold);
-        text_color = theme::kGold;
-    }
-    else if (hovered_)
-    {
-        fill = theme::ToColor4F(Color3B(50, 57, 80));
-        border = theme::ToColor4F(theme::kGold);
-        text_color = theme::kGold;
-    }
-
-    theme::DrawPanel(background_, local_rect_, 8.0f, fill, border);
-    background_->drawSegment(Vec2(local_rect_.origin.x + 12.0f, local_rect_.getMaxY() - 2.0f),
-                             Vec2(local_rect_.getMaxX() - 12.0f, local_rect_.getMaxY() - 2.0f),
-                             1.0f, theme::ToColor4F(Color3B(255, 255, 255), 0.12f));
-    if (label_ != nullptr)
-    {
-        theme::SetLabelColor(label_, text_color);
-        label_->setPosition(0, 0);
-    }
+    background_->setColor(!enabled_ ? Color3B(105, 112, 130) :
+                          pressed_ ? Color3B(165, 154, 140) :
+                          hovered_ || accent_ ? Color3B::WHITE : Color3B(193, 200, 218));
+    theme::SetLabelColor(label_, !enabled_ ? theme::kDisabled :
+                         hovered_ || accent_ ? theme::kGold : theme::kText);
+    label_->setPosition(0, pressed_ ? -2.0f : 0.0f);
 }
 
 bool FlatButton::HitTest(const Vec2& world_point) const

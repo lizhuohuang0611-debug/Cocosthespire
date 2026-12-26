@@ -237,7 +237,6 @@ private:
             if (card == nullptr)
             {
                 card_slots_.push_back(nullptr);
-                card_badges_.push_back(nullptr);
                 continue;
             }
             const int row = slot / kColumns;
@@ -247,14 +246,6 @@ private:
             card->setVisible(false);
             addChild(card, 10);
             card_slots_.push_back(card);
-
-            auto* badge = theme::MakeLabel("", 10.0f, theme::kGold);
-            badge->setAnchorPoint(Vec2(1.0f, 0.5f));
-            badge->setPosition(42.0f, 94.0f);
-            badge->enableShadow(Color4B(0, 0, 0, 200), Size(1, -1));
-            badge->setVisible(false);
-            card->addChild(badge, 10);
-            card_badges_.push_back(badge);
 
             auto* listener = EventListenerTouchOneByOne::create();
             listener->setSwallowTouches(true);
@@ -311,11 +302,6 @@ private:
         next_button_->setPosition(780.0f, 45.0f);
         addChild(next_button_, 1);
 
-        auto* hint = theme::MakeLabel("点击卡牌查看详情 · 滚轮翻页 · ESC 返回", 13.0f,
-                                      theme::kTextDim);
-        hint->setAnchorPoint(Vec2(0.0f, 0.5f));
-        hint->setPosition(40.0f, 18.0f);
-        addChild(hint, 1);
     }
 
     void BuildListeners()
@@ -458,38 +444,9 @@ private:
             const std::size_t index = start + static_cast<std::size_t>(slot);
             const bool has_card = index < filtered_cards_.size();
             card->setVisible(has_card);
-            Label* badge = slot < static_cast<int>(card_badges_.size())
-                               ? card_badges_[static_cast<std::size_t>(slot)]
-                               : nullptr;
-            if (!has_card)
+            if (has_card)
             {
-                if (badge != nullptr)
-                {
-                    badge->setVisible(false);
-                }
-                continue;
-            }
-            const cts::content::CardInfo& info = *filtered_cards_[index];
-            card->SetData(MakeLibraryCardView(info, false));
-            if (badge != nullptr)
-            {
-                const bool pending = CardLibraryCardIsPending(info);
-                std::string text;
-                if (pending && info.multiplayerOnly)
-                {
-                    text = "联机 · 未实装";
-                }
-                else if (pending)
-                {
-                    text = "未实装";
-                }
-                else if (info.multiplayerOnly)
-                {
-                    text = "联机";
-                }
-                badge->setString(text);
-                badge->setColor(pending ? Color3B(255, 190, 120) : Color3B(150, 210, 255));
-                badge->setVisible(!text.empty());
+                card->SetData(MakeLibraryCardView(*filtered_cards_[index], false));
             }
         }
         if (empty_label_ != nullptr)
@@ -794,10 +751,6 @@ private:
             detail_panel_->addChild(note, 3);
         }
 
-        auto* hint = theme::MakeLabel("按 ESC 或点击关闭返回图鉴", 13.0f, theme::kTextDim);
-        hint->setAnchorPoint(Vec2(0.0f, 0.5f));
-        hint->setPosition(70.0f, 90.0f);
-        detail_panel_->addChild(hint, 3);
 
         auto* close = FlatButton::Create("关闭", Size(120, 44), [this]() { CloseDetail(); });
         close->setPosition(1150.0f, 90.0f);
@@ -840,7 +793,6 @@ private:
     std::size_t page_ = 0;
     std::size_t page_count_ = 1;
     std::vector<CardView*> card_slots_;
-    std::vector<Label*> card_badges_;
     std::vector<FlatButton*> tab_buttons_;
     std::vector<CardLibraryTab> tab_values_;
     FlatButton* type_button_ = nullptr;
