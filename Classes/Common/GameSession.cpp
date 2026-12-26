@@ -174,7 +174,26 @@ std::unique_ptr<GameSession> GameSession::CreateBossTest(const BossTestConfig& c
 
     AdventureSeat seat{player, config.character, std::nullopt};
     std::optional<PotionId> potion;
-    if (config.practice)
+    if (config.custom)
+    {
+        if (config.custom_deck.empty() ||
+            config.custom_deck.size() > static_cast<std::size_t>(kCustomDeckLimit))
+        {
+            return nullptr;
+        }
+        for (const auto& entry : config.custom_deck)
+        {
+            const auto* info = FindCardInfo(entry.definition);
+            if (info == nullptr || !info->CanPlayForm(entry.upgraded))
+            {
+                return nullptr;
+            }
+        }
+        const int hp = hero->definition->baseMaxHp;
+        AncientResult build{hero->starterRelic, config.custom_deck, hp, hp};
+        seat.ancient = std::move(build);
+    }
+    else if (config.practice)
     {
         // 复用正式已确认开局构筑的输入结构。起始遗物已持有，不再额外加先古遗物。
         const int hp = hero->definition->baseMaxHp + 60;

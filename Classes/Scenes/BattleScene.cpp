@@ -411,7 +411,8 @@ void BattleScene::BuildTopBar()
     const auto* test_info = test_group ? cts::content::FindMonsterEncounter(*test_group) : nullptr;
     const std::string title_text = boss_test_session_ ?
         (test_info ? std::string(test_info->tag) + " 测试 · " : "Boss 测试 · ") +
-            (boss_test_config_.practice ? "练习" : "原始") +
+            (boss_test_config_.custom ? "自定义" :
+                boss_test_config_.practice ? "练习" : "原始") +
             " · 种子 " + std::to_string(boss_test_config_.seed) :
         online_ ? OnlineBattleTitle() :
         "第 " + std::to_string(local_session_->floor_number()) + " 层 · " +
