@@ -146,8 +146,9 @@ void CheckAimedDamagePreview() {
     const auto definition = cts::content::CardId(cts::content::CardPool::Ronin, 203);
     source->attack = ToCardData(*cts::content::FindCardInfo(definition), upgraded);
     const int base = upgraded ? 8 : 6;
-    Require(source->attack.leftmost_damage && source->attack.damage == base,
-            "Public card data must recognize the real leftmost effect");
+    Require(source->attack.leftmost_damage && source->attack.damage == base &&
+            source->attack.description.find(std::to_string(base) + "点伤害") != std::string::npos,
+            "Public card data and damage-text anchor must match the real leftmost effect");
     auto& hand = snapshot.players[0].hand;
     hand = {{CardInstanceId{31}, CardDefinitionId{1}, upgraded, 1},
             {CardInstanceId{33}, CardDefinitionId{1}, upgraded, 1}};
@@ -162,7 +163,10 @@ void CheckAimedDamagePreview() {
             "Reordering must transfer the leftmost preview to the actual front instance");
   }
   snapshot.players[0].combatant.statuses.push_back({kAttackDexterityViewStatus, 3, std::nullopt});
-  source->skill.block = 5;
+  source->skill = ToCardData(*cts::content::FindCardInfo(
+      cts::content::CardId(cts::content::CardPool::Ironclad, 2)), false);
+  Require(source->skill.block == 5 && source->skill.description.find("5点格挡") != std::string::npos,
+          "Real reduced card text must retain its dynamic block anchor");
   source->attack.block = 6;
   snapshot.players[0].hand.push_back({CardInstanceId{32}, CardDefinitionId{2}, false, 1});
   Require(facade.GetState().hand.back().block == 8 && facade.GetState().hand.front().block == 6,

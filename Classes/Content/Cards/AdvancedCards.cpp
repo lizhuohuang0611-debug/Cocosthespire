@@ -76,12 +76,12 @@ Forms BuildForms(bool up) {
   };
   const auto feintText = [up](std::uint32_t count) {
     return "将" + to_string(count) + (up ? "张【佯攻+】" : "张【佯攻】") +
-           "加入手牌，手牌满时改放入弃牌堆。";
+           "加入手牌。";
   };
   {
     const int block = up ? 7 : 5, rend = up ? 3 : 2;
     add(R(117), Self(0, {Block(block), ThisTurn(Timing::Attacked, Response::RendSource, rend)}),
-        BlockText(block) + "本回合，每次敌方行动首次攻击你时，给予攻击者" + to_string(rend) + "层撕裂（完全格挡也触发）。");
+        BlockText(block) + "本回合，每次敌方行动中首次攻击你时，给予攻击者" + to_string(rend) + "层撕裂。全挡也触发。");
   }
   {
     const int energy = 1;
@@ -106,7 +106,7 @@ Forms BuildForms(bool up) {
   {
     const auto count = 2u;
     add(R(209), Self(0, {Actor(battle::AutoPlaySpec{count, false, true})}),
-        "依次自动打出抽牌堆顶的" + to_string(count) + "张牌，随机指定合法目标，结算后消耗这些牌。");
+        "依次自动打出抽牌堆顶的" + to_string(count) + "张牌，随机选目标，打出后消耗这些牌。");
   }
   {
     const int multiplier = up ? 3 : 2;
@@ -208,11 +208,11 @@ Forms BuildForms(bool up) {
         BlockText(block) + "随后" + to_string(turns) + "回合内不能从卡牌获得格挡。");
   }
   add(C(13), Self(0, {On(Timing::AfterDraw, Response::AutoPlay, 1)}),
-      "每回合开始时，常规抽牌结束后自动打出抽牌堆顶的1张牌，随机指定合法目标。");
+      "每回合完成起始抽牌后，自动打出抽牌堆顶的1张牌，随机选目标。");
   {
     CardTriggerSpec trigger{Timing::Played, Response::DamageAll, up ? 14 : 10};
     trigger.interval = 5;
-    add(C(16), Self(0, {Actor(trigger)}), "此后你在同一回合内每打出" + to_string(trigger.interval) +
+    add(C(16), Self(0, {Actor(trigger)}), "同一回合内每打出" + to_string(trigger.interval) +
         "张牌，对所有敌人" + DamageText(trigger.amount));
   }
   {
@@ -239,7 +239,7 @@ Forms BuildForms(bool up) {
   {
     CardTriggerSpec trigger{Timing::Drew, Response::Energy, 1};
     trigger.interval = 10;
-    add(C(36), Self(0, {Actor(trigger)}), "此后你每实际抽到" + to_string(trigger.interval) +
+    add(C(36), Self(0, {Actor(trigger)}), "你每抽到" + to_string(trigger.interval) +
         "张牌，获得" + to_string(trigger.amount) + "点能量。");
   }
   const auto keep = Once(Timing::TurnEnd, Response::KeepHand, 1);
@@ -271,27 +271,27 @@ Forms BuildForms(bool up) {
       "每次你的牌堆洗牌后，从抽牌堆选1张牌加入手牌。");
   const auto returningAttack = [&](CardDefinitionId id, int damage) {
     add(id, Enemy(0, {Hit(damage), Once(Timing::TurnStart, Response::ReturnCard, 1, 1)}),
-        DamageText(damage) + "下回合开始时，若本牌未被消耗，将其返回手牌；手牌满时进入弃牌堆。");
+        DamageText(damage) + "下回合开始时，若本牌未被消耗，则返回手牌。");
   };
   returningAttack(C(51), up ? 14 : 11);
   {
     const int damage = up ? 14 : 10;
     const RepeatedAttackSpec volley{RepeatSource::X, damage, 0, {}, {}};
     add(C(54), Self(0, {PrimitiveEffectSpec{TargetBinding::RandomLivingEnemy, volley}}),
-        "攻击X次，每次随机选择一名存活敌人，" + DamageText(damage));
+        "攻击X次，每次对随机敌人" + DamageText(damage));
   }
   returningAttack(C(58), up ? 4 : 3);
   {
     const int replay = up ? 3 : 2;
     add(C(63), Self(0, {Actor(battle::ModifyCardsSpec{
         CardSet::RandomDrawNoReplay, CardChange::Replay, ChangeDuration::Battle, replay})}),
-        "从抽牌堆中尚无重放的可打出牌中随机选1张，使其在本场战斗中获得" + to_string(replay) + "层重放。");
+        "随机选抽牌堆中1张可打出且尚无重放的牌，使其在本场战斗中获得" + to_string(replay) + "层重放。");
   }
   {
     CardTriggerSpec rock{Timing::TurnStart, Response::DamageAll, up ? 10 : 5};
     rock.growth = 5;
-    add(C(67), Self(0, {Actor(rock)}), "每回合开始时，对所有敌人造成伤害。首次" +
-        to_string(rock.amount) + "点，以后每次增加" + to_string(rock.growth) + "点。");
+    add(C(67), Self(0, {Actor(rock)}), "每回合开始时，对所有敌人" + DamageText(rock.amount) +
+        "此伤害每次比上次多" + to_string(rock.growth) + "点。");
   }
 
   // 巨龙的状态牌没有升级形态，伤害由回合结束的手牌检查逐张结算。

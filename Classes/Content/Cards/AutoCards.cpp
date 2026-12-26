@@ -37,15 +37,15 @@ Forms BuildForms(bool up) {
   };
   const auto sly = [&](CardDefinitionId id, CardForm form, std::string text) {
     form.sly = true;
-    add(id, std::move(form), "奇巧。" + text + "主动弃置此牌时，免费打出此牌。");
+    add(id, std::move(form), "奇巧。" + text + "主动弃置时免费打出。");
   };
   const int roar = up ? 24 : 18;
   auto fromExhaust = Self(0, {HitAll(roar)});
   fromExhaust.playFromExhaustAtEnd = true;
   add(I(207), std::move(fromExhaust), "对所有敌人造成" + to_string(roar) +
-      "点伤害。每回合结束时，若此牌在你的消耗堆中，自动打出此牌。");
+      "点伤害。每回合结束时，若本牌在消耗堆中，自动打出。");
   add(I(233), Self(0, {Trigger(CardTiming::TurnEnd, CardResponse::PlayRandomAttack)}),
-      "每回合结束时，从手牌中随机打出1张攻击牌，随机指定合法目标。");
+      "每回合结束时，随机打出手中1张攻击牌，目标也随机。");
   add(I(322), Self(0, {Trigger(CardTiming::Immediate, CardResponse::AutoPlayStrikes)}),
       "每当你抽到打击类牌，自动对随机敌人打出该牌。");
 
@@ -74,12 +74,11 @@ Forms BuildForms(bool up) {
   const int thorns = up ? 6 : 4;
   sly(S(317), Self(0, {Gain(battle::kDexterityStatus, 1),
       Trigger(CardTiming::Attacked, CardResponse::Retaliate, thorns)}),
-      "获得1点敏捷和" + to_string(thorns) + "点荆棘。每次受到攻击时，对攻击者造成" +
-      to_string(thorns) + "点伤害。");
+      "获得1点敏捷和" + to_string(thorns) + "点荆棘。");
   add(S(321), Self(0, {Trigger(CardTiming::Immediate, CardResponse::SlySkills)}),
-      "每当你打出技能牌，该牌在本场战斗中获得奇巧。主动弃置有奇巧的牌时，免费打出该牌。");
+      "每打出1张技能牌，该牌在本场战斗中获得奇巧。");
   add(kNostalgia, Self(0, {Trigger(CardTiming::Immediate, CardResponse::ReturnFirstCard)}),
-      "此后每回合，你打出的首张攻击牌或技能牌结算后，若未被消耗，将其放到抽牌堆顶。");
+      "每回合打出的首张攻击牌或技能牌结算后，若未被消耗，放到抽牌堆顶。");
   return forms;
 }
 

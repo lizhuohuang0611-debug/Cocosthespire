@@ -35,21 +35,21 @@ Forms BuildForms(bool up) {
   const int base = 10, growth = up ? 10 : 5;
   add(I(209), Enemy(0, {PrimitiveEffectSpec{TargetBinding::CommandTargets,
       battle::RepeatedAttackSpec{RepeatSource::Growing, base, growth, {}, {}}}}),
-      "造成" + to_string(base) + "点伤害。本场战斗中，每次打出这张牌后，其伤害增加" +
+      "造成" + to_string(base) + "点伤害。本场战斗中，每次打出后，此牌伤害增加" +
       to_string(growth) + "点。");
 
   const int midnight = up ? 72 : 60;
   auto form = Enemy(0, {Hit(midnight)});
   form.reduction = battle::CostReduction::TeamExhausted;
   add(I(404), std::move(form), "造成" + to_string(midnight) +
-      "点伤害。本场战斗中，全队每消耗1张牌，此牌费用降低1点，最低为0。");
+      "点伤害。本场战斗中，全队每消耗1张牌，此牌减1费。");
   add(I(502), Ability(CardResponse::Corruption, 1),
-      "你的非X费技能牌变为0费。每当你打出1张技能牌时，将其消耗。");
+      "你的非X费技能牌变为0费。每打出1张技能牌，将其消耗。");
 
   const int slash = up ? 13 : 10;
   add(S(203), Self(0, {PrimitiveEffectSpec{TargetBinding::AllLivingEnemies,
       battle::RepeatedAttackSpec{RepeatSource::EchoKills, slash, 0, {}, {}}}}),
-      "对所有敌人造成" + to_string(slash) + "点伤害。此牌每直接击杀1名敌人或使1名食尸鬼进入假死，就重复1次此群攻。巨龙转阶段不触发。");
+      "对所有敌人造成" + to_string(slash) + "点伤害。此牌每直接击杀1名敌人或使1名食尸鬼假死，就重复1次群攻。");
   const int bonus = up ? 6 : 4, first = up ? 12 : 9;
   add(S(230), Ability(CardResponse::ShivBonus, bonus),
       "你的【小刀】额外造成" + to_string(bonus) + "点伤害。");

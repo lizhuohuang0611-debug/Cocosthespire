@@ -33,10 +33,10 @@ Forms BuildForms(bool up) {
   };
   const int block = up ? 7 : 4;
   add(I(218), Self(0, {Block(block), Immediate(Response::Colossus)}),
-      "获得" + to_string(block) + "点格挡。本回合，有易伤的敌人对你的攻击伤害降低50%。");
+      "获得" + to_string(block) + "点格挡。本回合，易伤敌人对你的攻击伤害降低50%。");
   const int percent = up ? 50 : 25;
   add(I(227), Self(0, {Immediate(Response::Cruelty, percent)}),
-      "你攻击易伤敌人时，额外增加" + to_string(percent) + "%伤害，与易伤的50%加成相加。");
+      "攻击易伤敌人时，额外增伤" + to_string(percent) + "%，与易伤的50%加成相加。");
   const auto plating = [&](CardDefinitionId id, int stacks) {
     add(id, Self(0, {Gain(battle::kPlatingStatus, stacks)}), "获得" + to_string(stacks) + "层覆甲。");
   };
@@ -45,21 +45,21 @@ Forms BuildForms(bool up) {
   const int draw = up ? 2 : 1;
   add(I(235), Self(0, {PrimitiveEffectSpec{TargetBinding::Actor,
           CardTriggerSpec{Timing::AppliedVulnerable, Response::Draw, draw}}}),
-      "你每成功给予敌人一次易伤，就抽" + to_string(draw) + "张牌。");
+      "每成功给予敌人一次易伤，抽" + to_string(draw) + "张牌。");
   add(I(325), Self(0, {Immediate(Response::FirstCardBlock)}),
       "每回合你首次从卡牌获得的格挡翻倍。");
   add(I(405), Self(0, {Immediate(Response::Bodyguard)}),
-      "你受到的敌人攻击伤害增加50%，队友受到的敌人攻击伤害降低50%。");
+      "敌人对你的攻击伤害增加50%，对队友的降低50%。");
   const int dexterity = up ? 3 : 2;
   add(CardId(CardPool::Ronin, 112), Self(0, {Immediate(Response::AttackDexterity, dexterity), Draw(2)}),
-      "获得" + to_string(dexterity) + "点敏捷，在打出下一张攻击牌前失去这部分敏捷。抽2张牌。");
+      "获得" + to_string(dexterity) + "点敏捷（打出下一张攻击牌前失去）。抽2张牌。");
   add(CardId(CardPool::Silent, 404), Enemy(0, {PrimitiveEffectSpec{TargetBinding::CommandTargets,
           CardTriggerSpec{Timing::Immediate, Response::Flank, 1}}}),
-      "本回合，其他玩家对目标敌人造成的攻击伤害翻倍。");
+      "本回合，其他玩家对目标的攻击伤害翻倍。");
   const int damage = up ? 7 : 5;
   add(CardId(CardPool::Colorless, 33), Self(0, {PrimitiveEffectSpec{TargetBinding::Actor,
           CardTriggerSpec{Timing::AppliedDebuff, Response::DamageSource, damage}}}),
-      "你每成功给予敌人一次减益，就对该敌人造成" + to_string(damage) + "点伤害。");
+      "每成功给予敌人一次减益，对该敌人造成" + to_string(damage) + "点伤害。");
   return forms;
 }
 
