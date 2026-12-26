@@ -113,7 +113,18 @@ public:
                 return true;
             }
         }
-        ShowNextCardGroup();
+
+        // 教程保留固定引导顺序，事件战回地图继续原有事件阶段。
+        unified_rewards_ = !tutorial_ && Session().current_node_type() != NodeType::kEvent;
+        if (unified_rewards_)
+        {
+            // 没有待领战利品时会离开本场景，不能在场景创建中途切换。
+            OpenLootHubSoon();
+        }
+        else
+        {
+            ShowNextCardGroup();
+        }
         return true;
     }
 
@@ -239,6 +250,233 @@ private:
         }, true);
     }
 
+    void OpenLootHubSoon()
+    {
+        scheduleOnce([this](float) { ShowLootHub(); }, 0.0f, "loot_hub_refresh");
+    }
+
+    void OpenCardRewardSoon()
+    {
+        scheduleOnce([this](float) { ShowNextCardGroup(); }, 0.0f, "card_reward_refresh");
+    }
+
+    void FinishLoot()
+    {
+        auto& session = Session();
+        if (session.current_node_type() == NodeType::kBoss && boss_relic_taken_)
+        {
+            session.AdvanceStage();
+        }
+        SceneRouter::GoToMap();
+    }
+
+    // 战斗胜利后的统一战利品页：卡牌、遗物、药水可任意顺序领取。
+    void ShowLootHub()
+    {
+        auto& session = Session();
+        gold_label_->setString("当前金币 " + std::to_string(session.gold()));
+        CloseRelicModal();
+        if (cards_panel_ != nullptr)
+        {
+            cards_panel_->removeFromParent();
+            cards_panel_ = nullptr;
+        }
+        cards_.clear();
+        choices_.clear();
+        selected_ = -1;
+        confirm_ = nullptr;
+        skip_ = nullptr;
+        group_.reset();
+
+        const NodeType type = session.current_node_type();
+        const auto pending = session.PendingCardRewardGroup();
+        if (pending)
+        {
+            // 先锁定本组候选，避免首领遗物改变本场已经展示的选牌奖励。
+            session.OpenCardRewards(*pending);
+        }
+
+        std::optional<cts::content::RelicOffer> elite_offer;
+        std::optional<cts::content::BossRelicOffer> boss_offer;
+        if (type == NodeType::kElite)
+        {
+            elite_offer = session.OpenRelics();
+        }
+        else if (type == NodeType::kBoss)
+        {
+            boss_offer = session.OpenBossRelics();
+        }
+
+        std::optional<cts::content::PotionId> potion;
+        if (auto* run = session.run())
+        {
+            potion = run->RevealPotion(battle::PlayerId{1});
+        }
+
+        bool has_card = pending.has_value();
+        bool has_relic = false;
+        if (elite_offer && !elite_offer->closed)
+        {
+            has_relic = std::any_of(elite_offer->slots.begin(), elite_offer->slots.end(),
+                                    [](const auto& slot) { return !slot.taken; });
+        }
+        if (boss_offer && !boss_offer->selected)
+        {
+            has_relic = true;
+        }
+        const bool has_potion = potion.has_value();
+        if (!has_card && !has_relic && !has_potion)
+        {
+            FinishLoot();
+            return;
+        }
+
+        cards_panel_ = Node::create();
+        addChild(cards_panel_);
+        auto* heading = theme::MakeLabel("本场战利品", 24.0f, theme::kGold);
+        heading->setPosition(kDesignWidth * 0.5f, 510.0f);
+        cards_panel_->addChild(heading);
+        auto* hint = theme::MakeLabel("可以按任意顺序领取，全部处理完后继续。", 15.0f,
+                                      theme::kTextDim);
+        hint->setPosition(kDesignWidth * 0.5f, 482.0f);
+        cards_panel_->addChild(hint);
+
+        float y = 440.0f;
+        if (has_relic)
+        {
+            auto* relic_header = theme::MakeLabel("遗物", 18.0f, theme::kText);
+            relic_header->setPosition(kDesignWidth * 0.5f, y);
+            cards_panel_->addChild(relic_header);
+            y -= 28.0f;
+
+            struct RelicEntry
+            {
+                std::size_t slot = 0;
+                cts::battle::RelicDefinitionId id{};
+                bool boss = false;
+            };
+            std::vector<RelicEntry> entries;
+            if (elite_offer && !elite_offer->closed)
+            {
+                for (std::size_t i = 0; i < elite_offer->slots.size(); ++i)
+                {
+                    if (!elite_offer->slots[i].taken)
+                    {
+                        entries.push_back({i, elite_offer->slots[i].id, false});
+                    }
+                }
+            }
+            else if (boss_offer && !boss_offer->selected)
+            {
+                for (std::size_t i = 0; i < boss_offer->relics.size(); ++i)
+                {
+                    entries.push_back({i, boss_offer->relics[i], true});
+                }
+            }
+
+            const int count = static_cast<int>(entries.size());
+            const float button_width = count <= 1 ? 560.0f : count == 2 ? 380.0f : 340.0f;
+            const float spacing = count <= 1 ? 0.0f : count == 2 ? 400.0f : 380.0f;
+            const float font_size = count <= 1 ? 19.0f : count == 2 ? 17.0f : 16.0f;
+            const float desc_size = count <= 1 ? 13.0f : 12.0f;
+            const float desc_width = button_width - 20.0f;
+            float max_desc_height = 0.0f;
+            for (int i = 0; i < count; ++i)
+            {
+                const auto& entry = entries[static_cast<std::size_t>(i)];
+                const float x = kDesignWidth * 0.5f +
+                    (static_cast<float>(i) - (count - 1) * 0.5f) * spacing;
+                const std::string name = RelicName(entry.id);
+                auto* button = FlatButton::Create(
+                    (entry.boss ? "首领遗物 · " : "遗物 · ") + name,
+                    Size(button_width, 44.0f),
+                    [this, entry, name]() {
+                        if (entry.boss)
+                        {
+                            ConfirmBossRelic(entry.id);
+                            return;
+                        }
+                        if (Session().ChooseRelic(entry.slot))
+                        {
+                            Toast::Show(this, "已获得：" + name);
+                            OpenLootHubSoon();
+                        }
+                        else
+                        {
+                            Toast::Show(this, "领取遗物失败");
+                        }
+                    });
+                button->SetFontSize(font_size);
+                button->setPosition(x, y);
+                cards_panel_->addChild(button);
+
+                const std::string description = RelicDescription(name);
+                auto* desc = theme::MakeWrappedLabel(
+                    description.empty() ? "（暂无说明）" : description, desc_size, desc_width,
+                    theme::kTextDim);
+                desc->setPosition(x, y - 24.0f);
+                cards_panel_->addChild(desc);
+                max_desc_height = std::max(max_desc_height, desc->getContentSize().height);
+            }
+            y -= 24.0f + max_desc_height + 14.0f;
+        }
+
+        if (has_card)
+        {
+            const bool bonus = *pending != 0;
+            std::string title;
+            std::string description;
+            if (type == NodeType::kBoss)
+            {
+                title = "首领稀有牌奖励（点击选牌）";
+                description = "选择一张稀有牌加入牌组，或跳过本次奖励";
+            }
+            else if (bonus)
+            {
+                title = "狩猎斩杀追加奖励（第 " + std::to_string(*pending + 1) + " 组）";
+                description = "选择一张牌加入牌组，或跳过这一组";
+            }
+            else
+            {
+                title = "卡牌奖励（点击选牌）";
+                description = "选择一张牌加入牌组，或跳过本次奖励";
+            }
+            auto* button = FlatButton::Create(title, Size(560, 52), [this]() {
+                OpenCardRewardSoon();
+            });
+            button->SetAccent(true);
+            button->SetFontSize(19.0f);
+            button->setPosition(kDesignWidth * 0.5f, y);
+            cards_panel_->addChild(button);
+            auto* desc = theme::MakeLabel(description, 14.0f, theme::kTextDim);
+            desc->setPosition(kDesignWidth * 0.5f, y - 32.0f);
+            cards_panel_->addChild(desc);
+            y -= 78.0f;
+        }
+
+        if (has_potion)
+        {
+            auto* potion_header = theme::MakeLabel("药水", 18.0f, theme::kText);
+            potion_header->setPosition(kDesignWidth * 0.5f, y);
+            cards_panel_->addChild(potion_header);
+            y -= 28.0f;
+            const auto* info = cts::content::FindPotionInfo(*potion);
+            const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
+            auto* button = FlatButton::Create("药水 · " + name, Size(560, 44), [this, id = *potion]() {
+                ShowPotionDrop(id);
+            });
+            button->SetFontSize(19.0f);
+            button->setPosition(kDesignWidth * 0.5f, y);
+            cards_panel_->addChild(button);
+            const std::string description = info == nullptr ? std::string() : std::string(info->effect);
+            auto* desc = theme::MakeWrappedLabel(
+                description.empty() ? "（暂无说明）" : description, 13.0f, 620.0f,
+                theme::kTextDim);
+            desc->setPosition(kDesignWidth * 0.5f, y - 24.0f);
+            cards_panel_->addChild(desc);
+        }
+    }
+
     void ShowNextCardGroup()
     {
         auto& session = Session();
@@ -256,7 +494,14 @@ private:
         group_ = session.PendingCardRewardGroup();
         if (!group_)
         {
-            scheduleOnce([this](float) { AfterCards(); }, 0.0f, "finish_card_rewards");
+            if (unified_rewards_)
+            {
+                OpenLootHubSoon();
+            }
+            else
+            {
+                scheduleOnce([this](float) { AfterCards(); }, 0.0f, "finish_card_rewards");
+            }
             return;
         }
 
@@ -266,7 +511,9 @@ private:
         auto* hint = theme::MakeLabel(
             bonus ? "狩猎斩杀追加奖励：选择一张牌加入牌组，或跳过这一组"
                 : session.current_node_type() == NodeType::kBoss
-                    ? "阶段首领奖励：选择一张稀有牌加入牌组（可跳过），随后选择首领遗物"
+                    ? (unified_rewards_
+                           ? "阶段首领奖励：选择一张稀有牌加入牌组，或跳过本次奖励"
+                           : "阶段首领奖励：选择一张稀有牌加入牌组（可跳过），随后选择首领遗物")
                     : "选择一张牌加入牌组，或跳过本次奖励",
             16.0f, theme::kTextDim);
         hint->setPosition(kDesignWidth * 0.5f, tutorial_ ? 494.0f : 512.0f);
@@ -279,7 +526,19 @@ private:
             hint->setString(bonus ? "狩猎斩杀追加奖励：本组没有可选的牌" : "本次奖励没有可选的牌");
             skip_ = FlatButton::Create("确认跳过", Size(240, 58), [this]() { SkipCard(); });
             skip_->SetAccent(true);
-            skip_->setPosition(kDesignWidth * 0.5f, 120.0f);
+            if (unified_rewards_)
+            {
+                skip_->setPosition(kDesignWidth * 0.5f + 140.0f, 120.0f);
+                auto* back = FlatButton::Create("返回战利品", Size(240, 58), [this]() {
+                    OpenLootHubSoon();
+                });
+                back->setPosition(kDesignWidth * 0.5f - 140.0f, 120.0f);
+                cards_panel_->addChild(back);
+            }
+            else
+            {
+                skip_->setPosition(kDesignWidth * 0.5f, 120.0f);
+            }
             cards_panel_->addChild(skip_);
         }
         else
@@ -292,12 +551,23 @@ private:
             confirm_ = FlatButton::Create("加入牌组", Size(240, 58), [this]() { ConfirmCard(); });
             confirm_->SetAccent(true);
             confirm_->SetEnabled(false);
-            confirm_->setPosition(kDesignWidth * 0.5f - 140.0f, 120.0f);
+            confirm_->setPosition(kDesignWidth * 0.5f - (unified_rewards_ ? 260.0f : 140.0f),
+                                  120.0f);
             cards_panel_->addChild(confirm_);
+
+            if (unified_rewards_)
+            {
+                auto* back = FlatButton::Create("返回战利品", Size(240, 58), [this]() {
+                    OpenLootHubSoon();
+                });
+                back->setPosition(kDesignWidth * 0.5f, 120.0f);
+                cards_panel_->addChild(back);
+            }
 
             skip_ = FlatButton::Create(bonus ? "跳过此组" : "跳过奖励", Size(240, 58),
                                        [this]() { SkipCard(); });
-            skip_->setPosition(kDesignWidth * 0.5f + 140.0f, 120.0f);
+            skip_->setPosition(kDesignWidth * 0.5f + (unified_rewards_ ? 260.0f : 140.0f),
+                               120.0f);
             cards_panel_->addChild(skip_);
         }
     }
@@ -415,7 +685,14 @@ private:
             }
         }
         const auto advance = [this]() {
-            scheduleOnce([this](float) { ShowNextCardGroup(); }, 0.0f, "next_card_reward");
+            if (unified_rewards_)
+            {
+                OpenLootHubSoon();
+            }
+            else
+            {
+                scheduleOnce([this](float) { ShowNextCardGroup(); }, 0.0f, "next_card_reward");
+            }
         };
         if (committed == nullptr ||
             ShowCardReceipt(this, *committed, "已加入牌组", advance) == nullptr)
@@ -511,7 +788,7 @@ private:
         old->runAction(Sequence::create(DelayTime::create(0.0f), RemoveSelf::create(), nullptr));
     }
 
-    void BeginRelicModal(const std::string& title, float height)
+    void BeginRelicModal(const std::string& title, float height, float width = 660.0f)
     {
         CloseRelicModal();
         relic_modal_ = Node::create();
@@ -526,7 +803,6 @@ private:
         swallow->onTouchBegan = [modal = relic_modal_](Touch*, Event*) { return modal->isVisible(); };
         veil->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
 
-        const float width = 660.0f;
         const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
                         kDesignHeight * 0.5f - height * 0.5f, width, height);
         auto* panel = DrawNode::create();
@@ -555,7 +831,8 @@ private:
         const bool full = held.size() >= static_cast<std::size_t>(capacity);
         const auto* info = cts::content::FindPotionInfo(id);
         const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
-        const float height = replacing ? 180.0f + held.size() * 58.0f : 340.0f;
+        const float height = replacing ? 180.0f + held.size() * 58.0f
+                                       : (unified_rewards_ ? 390.0f : 340.0f);
         BeginRelicModal("战利品 · " + name, height);
         const float top = (kDesignHeight + height) * 0.5f;
         auto* hint = theme::MakeWrappedLabel(
@@ -591,6 +868,10 @@ private:
                             }, true);
         }
         AddPotionButton("跳过这瓶", top - 254.0f, [this]() { ResolvePotionDrop(false); });
+        if (unified_rewards_)
+        {
+            AddPotionButton("返回战利品", top - 314.0f, [this]() { OpenLootHubSoon(); });
+        }
     }
 
     void ResolvePotionDrop(bool take, std::optional<std::size_t> replacement = std::nullopt)
@@ -598,7 +879,14 @@ private:
         auto* run = Session().run();
         if (run != nullptr && run->ResolvePotion(battle::PlayerId{1}, take, replacement))
         {
-            AfterCards();
+            if (unified_rewards_)
+            {
+                OpenLootHubSoon();
+            }
+            else
+            {
+                AfterCards();
+            }
         }
         else
         {
@@ -694,6 +982,7 @@ private:
             return;
         }
         boss_relic_committed_ = true;
+        boss_relic_taken_ = true;
         pending_boss_relic_ = cts::battle::RelicDefinitionId{};
         boss_targets_.clear();
         CloseRelicModal();
@@ -721,6 +1010,11 @@ private:
             if (id == kCallingBell) entries.push_back({after.back(), std::nullopt});
         }
         ShowCardReceipts(this, std::move(entries), RelicName(id) + " · 牌组结果", [this]() {
+            if (unified_rewards_)
+            {
+                OpenLootHubSoon();
+                return;
+            }
             Session().AdvanceStage();
             SceneRouter::GoToMap();
         });
@@ -764,7 +1058,7 @@ private:
         if (static_cast<int>(legal.size()) < need)
         {
             Toast::Show(this, "可选择的牌不足");
-            ShowBossRelicModalIfAvailable();
+            OpenLootHubSoon();
             return;
         }
         constexpr int kPageSize = 6;
@@ -773,32 +1067,57 @@ private:
         page = std::max(0, std::min(page, pages - 1));
         const int count =
             std::min(kPageSize, static_cast<int>(legal.size()) - page * kPageSize);
-        const float height = 640.0f;
+        const float width = 1040.0f;
+        const float height = 680.0f;
         BeginRelicModal(stamp ? "仿制印章 · 选择要升级并复制的牌" :
-                        "选择 " + std::to_string(need) + " 张牌作为目标", height);
-        const float top = kDesignHeight * 0.5f + height * 0.5f;
-        float y = top - 100.0f;
+                        "选择 " + std::to_string(need) + " 张牌作为目标", height, width);
+        constexpr int kColumns = 3;
+        const float card_scale = 0.95f;
+        const float card_width = kCardWidth * card_scale;
+        const float card_height = kCardHeight * card_scale;
+        const float spacing = 200.0f;
         for (int i = 0; i < count; ++i)
         {
             const std::size_t index =
                 legal[static_cast<std::size_t>(page * kPageSize + i)];
             const bool chosen =
                 std::find(boss_targets_.begin(), boss_targets_.end(), index) != boss_targets_.end();
-            std::string text = DeckEntryName(deck[index]);
-            if (stamp)
-            {
-                text = "#" + std::to_string(index + 1) + "  " + text;
-                const auto result = cts::content::BossStampForm(deck[index]);
-                if (result && (result->definition != deck[index].definition || result->upgraded != deck[index].upgraded))
-                {
-                    text += "  →  " + DeckEntryName(*result);
-                }
-            }
+            const int column = i % kColumns;
+            const int row = i / kColumns;
+            const float x = kDesignWidth * 0.5f + (static_cast<float>(column) - 1.0f) * spacing;
+            const float y = 450.0f - static_cast<float>(row) * 200.0f;
             if (chosen)
             {
-                text += "  [已选]";
+                auto* highlight = DrawNode::create();
+                theme::DrawPanel(highlight,
+                                 Rect(x - card_width * 0.5f - 7.0f,
+                                      y - card_height * 0.5f - 7.0f,
+                                      card_width + 14.0f, card_height + 14.0f),
+                                 10.0f, theme::ToColor4F(theme::kGold, 0.22f),
+                                 theme::ToColor4F(theme::kGold, 0.95f));
+                relic_modal_->addChild(highlight, 4);
             }
-            auto* button = FlatButton::Create(text, Size(520, 46), [this, id, index, page]() {
+            auto* card = CardView::Create(
+                ToCardViewData(GameSession::BuildCardData(deck[index])));
+            card->setScale(card_scale);
+            card->setPosition(x, y);
+            relic_modal_->addChild(card, 5);
+
+            auto* listener = EventListenerTouchOneByOne::create();
+            listener->setSwallowTouches(true);
+            listener->onTouchBegan = [modal = relic_modal_, card](Touch* touch, Event*) {
+                return modal->isVisible() &&
+                    Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+                        .containsPoint(card->convertToNodeSpace(touch->getLocation()));
+            };
+            listener->onTouchEnded = [this, modal = relic_modal_, card, id, index, page](
+                                         Touch* touch, Event*) {
+                if (!modal->isVisible() ||
+                    !Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+                         .containsPoint(card->convertToNodeSpace(touch->getLocation())))
+                {
+                    return;
+                }
                 const auto it = std::find(boss_targets_.begin(), boss_targets_.end(), index);
                 if (it != boss_targets_.end())
                 {
@@ -813,15 +1132,22 @@ private:
                     Toast::Show(this, "已选满 " + std::to_string(BossTargetCount(id)) + " 张");
                 }
                 ShowBossTargetModal(id, page);
-            });
-            button->setPosition(kDesignWidth * 0.5f, y);
-            relic_modal_->addChild(button);
-            y -= 62.0f;
+            };
+            card->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, card);
         }
-        auto* count_label = theme::MakeLabel(
-            "已选 " + std::to_string(boss_targets_.size()) + " / " + std::to_string(need),
-            14.0f, theme::kTextDim);
-        count_label->setPosition(kDesignWidth * 0.5f, y - 6.0f);
+        std::string summary = "已选 " + std::to_string(boss_targets_.size()) + " / " +
+            std::to_string(need);
+        if (stamp && !boss_targets_.empty() && boss_targets_.front() < deck.size())
+        {
+            const auto result = cts::content::BossStampForm(deck[boss_targets_.front()]);
+            if (result && (result->definition != deck[boss_targets_.front()].definition ||
+                           result->upgraded != deck[boss_targets_.front()].upgraded))
+            {
+                summary += "　复制并升级为 " + DeckEntryName(*result);
+            }
+        }
+        auto* count_label = theme::MakeLabel(summary, 14.0f, theme::kTextDim);
+        count_label->setPosition(kDesignWidth * 0.5f, 610.0f);
         relic_modal_->addChild(count_label);
 
         if (pages > 1)
@@ -829,17 +1155,19 @@ private:
             auto* prev = FlatButton::Create("上一页", Size(160, 42), [this, id, page]() {
                 ShowBossTargetModal(id, page - 1);
             });
-            prev->setPosition(kDesignWidth * 0.5f - 110.0f, 190.0f);
+            prev->SetEnabled(page > 0);
+            prev->setPosition(kDesignWidth * 0.5f - 160.0f, 125.0f);
             relic_modal_->addChild(prev);
             auto* next = FlatButton::Create("下一页", Size(160, 42), [this, id, page]() {
                 ShowBossTargetModal(id, page + 1);
             });
-            next->setPosition(kDesignWidth * 0.5f + 110.0f, 190.0f);
+            next->SetEnabled(page + 1 < pages);
+            next->setPosition(kDesignWidth * 0.5f + 160.0f, 125.0f);
             relic_modal_->addChild(next);
             auto* page_label = theme::MakeLabel(
                 std::to_string(page + 1) + " / " + std::to_string(pages), 14.0f,
                 theme::kTextDim);
-            page_label->setPosition(kDesignWidth * 0.5f, 190.0f);
+            page_label->setPosition(kDesignWidth * 0.5f, 125.0f);
             relic_modal_->addChild(page_label);
         }
 
@@ -855,15 +1183,15 @@ private:
         });
         confirm->SetAccent(true);
         confirm->SetEnabled(static_cast<int>(boss_targets_.size()) == need);
-        confirm->setPosition(kDesignWidth * 0.5f - 120.0f, 120.0f);
+        confirm->setPosition(kDesignWidth * 0.5f - 120.0f, 75.0f);
         relic_modal_->addChild(confirm);
 
         auto* cancel = FlatButton::Create("取消", Size(200, 48), [this]() {
             pending_boss_relic_ = cts::battle::RelicDefinitionId{};
             boss_targets_.clear();
-            ShowBossRelicModalIfAvailable();
+            OpenLootHubSoon();
         });
-        cancel->setPosition(kDesignWidth * 0.5f + 120.0f, 120.0f);
+        cancel->setPosition(kDesignWidth * 0.5f + 120.0f, 75.0f);
         relic_modal_->addChild(cancel);
     }
 
@@ -916,7 +1244,9 @@ private:
     int selected_ = -1;
     std::optional<std::size_t> group_;
     Node* relic_modal_ = nullptr;
+    bool unified_rewards_ = false;
     bool boss_relic_committed_ = false;
+    bool boss_relic_taken_ = false;
     cts::battle::RelicDefinitionId pending_boss_relic_{};
     std::vector<std::size_t> boss_targets_;
 };

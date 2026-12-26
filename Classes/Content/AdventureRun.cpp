@@ -339,15 +339,20 @@ bool AdventureRun::OfferPotion(PlayerId player, PotionId id) {
 }
 
 bool AdventureRun::ResolvePotion(PlayerId player, bool take, std::optional<std::size_t> replacement) {
-  return !session_ && resources_.ResolvePotion(player, take, replacement);
+  return (!session_ || InVictoryRewardPhase()) && resources_.ResolvePotion(player, take, replacement);
 }
 
 std::optional<RelicOffer> AdventureRun::OpenRelics(PlayerId player) {
   const auto node = rooms_.Rooms().Current();
-  if (session_ || !resources_.Ready() || !node) return std::nullopt;
+  if (!node) return std::nullopt;
+  const bool reward_phase = InVictoryRewardPhase();
   const auto room = *rooms_.Rooms().Visited(*node);
+  const bool elite_cleared = !session_ && battleCleared_ && room.type == RoomType::Elite &&
+      resources_.Players().size() == 1;
+  if ((session_ && !reward_phase) ||
+      (!reward_phase && !elite_cleared && !resources_.Ready())) return std::nullopt;
   RelicRoom source;
-  if (room.type == RoomType::Elite && battleCleared_) source = RelicRoom::Elite;
+  if (room.type == RoomType::Elite && (battleCleared_ || reward_phase)) source = RelicRoom::Elite;
   else if (room.type == RoomType::Chest) source = RelicRoom::Chest;
   else if (room.type == RoomType::Shop) source = RelicRoom::Shop;
   else return std::nullopt;
@@ -358,8 +363,17 @@ std::optional<RelicOffer> AdventureRun::OpenRelics(PlayerId player) {
 
 bool AdventureRun::ChooseRelic(PlayerId player, int stage, MapNodeId node,
                                std::optional<std::size_t> slot, std::optional<std::size_t> copyTarget) {
-  if (session_ || !resources_.Ready() || rooms_.Rooms().Map().stage != stage ||
-      rooms_.Rooms().Current() != node) return false;
+  const bool reward_phase = InVictoryRewardPhase();
+  bool elite_cleared = false;
+  if (!session_ && battleCleared_ && rooms_.Rooms().Current() &&
+      resources_.Players().size() == 1)
+  {
+    const auto room = rooms_.Rooms().Visited(*rooms_.Rooms().Current());
+    elite_cleared = room && room->type == RoomType::Elite;
+  }
+  if ((session_ && !reward_phase) ||
+      (!reward_phase && !elite_cleared && !resources_.Ready()) ||
+      rooms_.Rooms().Map().stage != stage || rooms_.Rooms().Current() != node) return false;
   return resources_.ChooseRelic(player, {stage, node}, slot, copyTarget);
 }
 
@@ -661,6 +675,12 @@ void AdventureRun::CompleteBattle() {
   }
   session_.reset();
   startedSetup_.reset();
+}
+
+bool AdventureRun::InVictoryRewardPhase() const {
+  return session_ && session_->finished && session_->type != RoomType::Event &&
+         resources_.Players().size() == 1 &&
+         core_.snapshot().outcome == BattleOutcome::Victory;
 }
 
 std::optional<std::size_t> AdventureRun::PendingCardRewardGroup(PlayerId player) const {

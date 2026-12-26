@@ -15,6 +15,23 @@ endif()
 add_test(NAME cts_content_network_tests COMMAND cts_content_network_tests)
 set_tests_properties(cts_content_network_tests PROPERTIES TIMEOUT 60)
 
+# 卡牌图鉴只读数据层：标签并集、筛选和费用文本，不依赖 Cocos。
+add_executable(cts_card_library_tests
+    CardLibraryTests.cpp
+    ${CMAKE_SOURCE_DIR}/Classes/UI/CardLibraryData.cpp
+)
+target_include_directories(cts_card_library_tests PRIVATE ${CMAKE_SOURCE_DIR}/Classes)
+target_link_libraries(cts_card_library_tests PRIVATE cts_content cts_core)
+target_compile_features(cts_card_library_tests PRIVATE cxx_std_17)
+set_target_properties(cts_card_library_tests PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(cts_card_library_tests PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(cts_card_library_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME cts_card_library_tests COMMAND cts_card_library_tests)
+set_tests_properties(cts_card_library_tests PROPERTIES TIMEOUT 60)
+
 # P6-I3：正式冒险对象与单机 IBattleClient 的集成回归。
 add_executable(cts_adventure_client_tests AdventureBattleClientTests.cpp)
 target_link_libraries(cts_adventure_client_tests PRIVATE cts_content)

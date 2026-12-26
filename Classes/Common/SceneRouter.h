@@ -18,6 +18,7 @@ class SceneRouter
 {
 public:
     static void GoToMainMenu();
+    static void GoToCardLibrary();
     static void GoToCharacterSelect();
     static void GoToMap(std::shared_ptr<TutorialRunContext> tutorial = {});
     static void GoToBattle(std::shared_ptr<TutorialRunContext> tutorial = {});

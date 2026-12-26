@@ -443,7 +443,8 @@ void BattleScene::BuildTopBar()
     const auto* test_info = test_group ? cts::content::FindMonsterEncounter(*test_group) : nullptr;
     const std::string title_text = boss_test_session_ ?
         (test_info ? std::string(test_info->tag) + " 测试 · " : "Boss 测试 · ") +
-            (boss_test_config_.practice ? "练习" : "原始") +
+            (boss_test_config_.custom ? "自定义" :
+                boss_test_config_.practice ? "练习" : "原始") +
             " · 种子 " + std::to_string(boss_test_config_.seed) :
         online_ ? OnlineBattleTitle() :
         "第 " + std::to_string(local_session_->floor_number()) + " 层 · " +
@@ -459,7 +460,7 @@ void BattleScene::BuildTopBar()
 
     if (!boss_test_session_ && !tutorial_)
     {
-        auto* recap = FlatButton::Create("复盘 F8", Size(112, 42), [this]() { ShowRunRecap(); });
+        auto* recap = FlatButton::Create("复盘", Size(112, 42), [this]() { ShowRunRecap(); });
         recap->setPosition(727.0f, 690.0f);
         addChild(recap, 21);
     }
@@ -2189,10 +2190,19 @@ float BattleScene::ApplyEvent(const BattleEvent& event)
             break;
         case BattleEventType::kTurnStart:
             ShowBanner("你的回合", theme::kGold);
+            // 联机手牌已按最新权威快照更新，不回放旧的交互状态。
+            if (!online_) RefreshHand();
             delay = 0.4f;
             break;
         case BattleEventType::kTurnEnd:
             ShowBanner("敌方回合", Color3B(200, 120, 110));
+            // 单机按回合事件播弃牌；联机的动画不能取消下一轮的拖拽。
+            if (!online_)
+            {
+                hand_->ClearHover();
+                hand_->SetPlayerTurn(false);
+                hand_->DiscardToHand(facade_->GetState().hand);
+            }
             delay = 0.4f;
             break;
         case BattleEventType::kShuffle:

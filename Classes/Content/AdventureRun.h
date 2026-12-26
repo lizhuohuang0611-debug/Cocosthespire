@@ -158,6 +158,8 @@ class AdventureRun {
   void PayCombatLoot(EventPlayer& player, RoomType type);
   void ConsumeBenefits(EventPlayer& player, bool dragon, bool victory);
   void CompleteBattle();
+  // 战斗胜利后、选牌尚未完成时，卡牌/遗物/药水应按任意顺序领取。
+  bool InVictoryRewardPhase() const;
   void RecordBattleUpdate(const battle::BattleUpdate& update);
   void AbortReplay() noexcept;
   void MarkAssisted();

@@ -81,12 +81,15 @@ inline CardPose HandPose(std::size_t index, std::size_t count, float base_y = kH
 {
     constexpr float kMaxSpacing = 158.0f;
     constexpr float kHandSpan = 660.0f;
+    constexpr float kHandArcHeight = 22.0f;
+    constexpr float kHandFanDegrees = 6.0f;
     const float center = count > 0 ? static_cast<float>(count - 1) * 0.5f : 0.0f;
     const float offset = static_cast<float>(index) - center;
     const float spacing = count > 1 ? std::min(kMaxSpacing, kHandSpan / static_cast<float>(count - 1)) : 0.0f;
     const float normalized = center > 0.0f ? offset / center : 0.0f;
-    return {{kHandCenterX + offset * spacing, base_y + (1.0f - std::abs(normalized)) * 22.0f},
-            -normalized * 6.0f};
+    // Cocos2d-x rotates clockwise for positive angles: lean outward from a pivot below the hand.
+    return {{kHandCenterX + offset * spacing, base_y + (1.0f - std::abs(normalized)) * kHandArcHeight},
+            normalized * kHandFanDegrees};
 }
 
 inline void DrawEnergyOrb(cocos2d::DrawNode* orb)

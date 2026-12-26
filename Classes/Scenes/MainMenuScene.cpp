@@ -87,6 +87,11 @@ public:
         });
         history->setPosition(kDesignWidth - 476.0f, 660.0f);
         menu_->addChild(history);
+        auto* library = FlatButton::Create("卡牌图鉴", Size(160, 44),
+                                           []() { SceneRouter::GoToCardLibrary(); });
+        library->SetAccent(true);
+        library->setPosition(632.0f, 660.0f);
+        menu_->addChild(library);
 
         const bool has_save = HasSaveFile();
         float button_y = 438.0f;

@@ -29,6 +29,10 @@ void SceneRouter::GoToMainMenu()
 {
     Replace(CreateMainMenuScene());
 }
+void SceneRouter::GoToCardLibrary()
+{
+    Replace(CreateCardLibraryScene());
+}
 void SceneRouter::GoToCharacterSelect()
 {
     Replace(CreateCharacterSelectScene());

@@ -107,6 +107,7 @@ add_executable(CocosTheSpire WIN32
     Classes/Scenes/BattleScene.cpp
     Classes/Scenes/BattleScene.h
     Classes/Scenes/BossTestScene.cpp
+    Classes/Scenes/CardLibraryScene.cpp
     Classes/Scenes/CharacterSelectScene.cpp
     Classes/Scenes/MainMenuScene.cpp
     Classes/Scenes/MapScene.cpp
@@ -123,8 +124,12 @@ add_executable(CocosTheSpire WIN32
     Classes/UI/BattleLogView.h
     Classes/UI/BattleMapPreview.cpp
     Classes/UI/BattleMapPreview.h
+    Classes/UI/CardLibraryData.cpp
+    Classes/UI/CardLibraryData.h
     Classes/UI/CardView.cpp
     Classes/UI/CardView.h
+    Classes/UI/CustomDeckBuilder.cpp
+    Classes/UI/CustomDeckBuilder.h
     Classes/UI/EnergyOrb.cpp
     Classes/UI/EnergyOrb.h
     Classes/UI/HandLayout.cpp
