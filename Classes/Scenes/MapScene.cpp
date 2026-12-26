@@ -17,7 +17,9 @@
 #include "Content/Monsters.h"
 #include "Content/Potions/PotionCatalog.h"
 #include "Content/Relics/RelicPool.h"
+#include "Network/AdventureRunHost.h"
 #include "Scenes/Scenes.h"
+#include "UI/BattleMapPreview.h"
 #include "UI/CardReceipt.h"
 #include "UI/CardView.h"
 #include "UI/HealthBar.h"
@@ -780,7 +782,7 @@ private:
         page = std::clamp(page, 0, pages - 1);
         const int end = std::min((page + 1) * kPageSize, static_cast<int>(legal.size()));
         const float width = 1000.0f;
-        const float height = 660.0f;
+        const float height = 640.0f;
         BeginModal("多利之镜 · 选择要复制的牌  " + std::to_string(price) + " 金币", height, width);
         constexpr int kColumns = 3;
         const float card_scale = 0.95f;
@@ -1060,13 +1062,12 @@ private:
             AddModalOption(400.0f, "返回商店", [this]() { ShowShopModal(); }, true);
             return;
         }
-        constexpr int kPageSize = 6;
+        constexpr int kPageSize = 4;
         const int pages = (static_cast<int>(legal.size()) + kPageSize - 1) / kPageSize;
         page = std::max(0, std::min(page, pages - 1));
         const int count =
             std::min(kPageSize, static_cast<int>(legal.size()) - page * kPageSize);
-        const int extra_rows = pages > 1 ? 3 : 1;
-        const float height = 230.0f + count * 74.0f + extra_rows * 70.0f;
+        const float height = 580.0f;
         BeginModal("商店 · 删牌服务  " + std::to_string(*price) + " 金币", height);
         const float top = kDesignHeight * 0.5f + height * 0.5f;
         float y = top - 100.0f;
@@ -1941,7 +1942,7 @@ private:
             return;
         }
 
-        const int per_page = upgrade ? 4 : 6;
+        const int per_page = upgrade ? 3 : 6;
         const int page_count =
             std::max(1, (static_cast<int>(candidates.size()) + per_page - 1) / per_page);
         page = std::max(0, std::min(page, page_count - 1));
@@ -2149,6 +2150,10 @@ private:
         addChild(relic_bar_, 21);
 
         auto* deck_button = FlatButton::Create("查看牌组", Size(110, 44), [this]() {
+            if (map_preview_ != nullptr)
+            {
+                CloseMapPreview();
+            }
             if (menu_modal_open_)
             {
                 CloseModal();
@@ -2158,7 +2163,30 @@ private:
         deck_button->setPosition(1110.0f, 690.0f);
         top_bar_->addChild(deck_button, 21);
 
+        auto* map_button = FlatButton::Create("地图", Size(100, 44), [this]() {
+            if (map_preview_ != nullptr)
+            {
+                CloseMapPreview();
+                return;
+            }
+            if (deck_panel_ != nullptr)
+            {
+                ToggleDeck();
+            }
+            if (menu_modal_open_)
+            {
+                CloseModal();
+            }
+            ShowMapPreview();
+        });
+        map_button->setPosition(995.0f, 690.0f);
+        top_bar_->addChild(map_button, 21);
+
         auto* menu_button = FlatButton::Create("菜单", Size(110, 44), [this]() {
+            if (map_preview_ != nullptr)
+            {
+                CloseMapPreview();
+            }
             if (menu_modal_open_)
             {
                 CloseModal();
@@ -2420,6 +2448,66 @@ private:
         }
     }
 
+    void CloseMapPreview()
+    {
+        if (map_preview_ == nullptr)
+        {
+            return;
+        }
+        Node* old = map_preview_;
+        map_preview_ = nullptr;
+        old->setVisible(false);
+        old->runAction(Sequence::create(DelayTime::create(0.0f), RemoveSelf::create(), nullptr));
+    }
+
+    void ShowMapPreview()
+    {
+        CloseMapPreview();
+        map_preview_ = Node::create();
+        map_preview_->setLocalZOrder(190);
+        addChild(map_preview_);
+
+        auto* veil = DrawNode::create();
+        veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.6f));
+        map_preview_->addChild(veil);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [panel = map_preview_](Touch*, Event*) {
+            return panel->isVisible();
+        };
+        veil->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+        const Rect rect(kDesignWidth * 0.5f - 470.0f, 20.0f, 940.0f, 620.0f);
+        auto* panel = DrawNode::create();
+        theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+                         theme::ToColor4F(theme::kGold, 0.6f));
+        map_preview_->addChild(panel);
+        auto* title = theme::MakeLabel("地图 · 仅查看", 24.0f);
+        title->setPosition(rect.getMidX(), rect.getMaxY() - 32.0f);
+        map_preview_->addChild(title);
+
+        std::optional<cts::protocol::BattleMapView> map;
+        if (const auto* run = GameSession::Get().run())
+        {
+            map = cts::network::ProjectBattleMap(*run);
+        }
+        if (map)
+        {
+            auto* preview = CreateBattleMapPreview(*map);
+            preview->setPosition(kDesignWidth * 0.5f, 330.0f);
+            map_preview_->addChild(preview);
+        }
+        else
+        {
+            auto* label = theme::MakeLabel("当前没有可查看的地图", 22.0f, theme::kTextDim);
+            label->setPosition(kDesignWidth * 0.5f, 330.0f);
+            map_preview_->addChild(label);
+        }
+        auto* close = FlatButton::Create("关闭", Size(140, 46), [this]() { CloseMapPreview(); });
+        close->setPosition(kDesignWidth * 0.5f, 60.0f);
+        map_preview_->addChild(close);
+    }
+
     void ToggleDeck()
     {
         if (deck_panel_ != nullptr)
@@ -2454,11 +2542,11 @@ private:
 
         auto* title = theme::MakeLabel(
             "当前牌组（" + std::to_string(session.deck().size()) + " 张）", 22.0f);
-        title->setPosition(rect.getMidX(), rect.getMaxY() - 32.0f);
+        title->setPosition(rect.getMidX(), rect.getMaxY() - 75.0f);
         deck_panel_->addChild(title);
 
         deck_page_label_ = theme::MakeLabel("", 14.0f, theme::kTextDim);
-        deck_page_label_->setPosition(rect.getMidX(), rect.getMaxY() - 62.0f);
+        deck_page_label_->setPosition(rect.getMidX(), rect.getMaxY() - 105.0f);
         deck_panel_->addChild(deck_page_label_);
 
         deck_cards_ = Node::create();
@@ -2544,7 +2632,7 @@ private:
         const float card_height = kCardHeight * scale;
         const float gap_x = 24.0f;
         const float gap_y = 24.0f;
-        const float top = 620.0f;
+        const float top = 599.0f;
         for (int i = 0; i < count; ++i)
         {
             const int row = i / 4;
@@ -2580,6 +2668,7 @@ private:
     Node* room_exit_dialog_ = nullptr;
     Node* modal_ = nullptr;
     Node* top_bar_ = nullptr;
+    Node* map_preview_ = nullptr;
     bool menu_modal_open_ = false;
     bool card_receipt_open_ = false;
     std::vector<ModalOption> modal_options_;
