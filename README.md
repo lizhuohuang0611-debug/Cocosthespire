@@ -43,7 +43,7 @@ Windows 11 x64，目标平台为 Win32（x86）。安装 Visual Studio 2026 的�
 在 PowerShell 中运行以下命令。子模块固定 Cocos2d-x 4.0，初始化脚本下载并校验对应的预编译依赖。
 
 ```powershell
-git clone --branch develop https://github.com/lizhuohuang0611-debug/Cocosthespire.git
+git clone --branch main https://github.com/lizhuohuang0611-debug/Cocosthespire.git
 cd Cocosthespire
 git submodule update --init -- third_party/cocos2d-x
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/init-cocos-deps.ps1
