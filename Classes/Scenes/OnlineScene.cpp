@@ -10,6 +10,7 @@
 #include "Common/SceneRouter.h"
 #include "Network/OnlineLobby.h"
 #include "Scenes/Scenes.h"
+#include "UI/Art.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
 
@@ -136,16 +137,18 @@ public:
                          theme::kPanelFill, theme::kPanelBorder);
         addChild(panels, -1);
 
-        auto* host_title = theme::MakeLabel("创建房间（房主）", 24.0f, theme::kGold);
+        auto* host_title = theme::MakeLabel("房主", 24.0f, theme::kGold);
         host_title->setPosition(330.0f, 596.0f);
         addChild(host_title);
 
         host_status_ = theme::MakeWrappedLabel("尚未创建房间", 16.0f, 500.0f,
                                                Color3B(205, 210, 225));
-        host_status_->setPosition(330.0f, 508.0f);
+        host_status_->setAnchorPoint(Vec2::ANCHOR_MIDDLE);
+        host_status_->setAlignment(TextHAlignment::CENTER);
+        host_status_->setPosition(330, 518);
         addChild(host_status_);
 
-        host_create_ = FlatButton::Create("创建房间", Size(240, 52), [this]() {
+        host_create_ = FlatButton::Create("创建房间", Size(480, 50), [this]() {
             if (lobby_.Hosting())
             {
                 return;
@@ -166,17 +169,18 @@ public:
             RefreshUi();
         });
         host_create_->SetAccent(true);
-        host_create_->setPosition(200.0f, 394.0f);
+        host_create_->setPosition(330, 365);
         addChild(host_create_);
 
-        seed_label_ = theme::MakeLabel("", 16.0f, theme::kGold);
-        seed_label_->setPosition(330.0f, 443.0f);
+        if (auto* field = art::Plaque(this, 312, 48)) field->setPosition(238, 432);
+        seed_label_ = theme::MakeLabel("", 18.0f, theme::kGold);
+        seed_label_->setPosition(238, 432);
         addChild(seed_label_);
         seed_roll_ = FlatButton::Create("重掷种子", Size(168, 46), [this]() {
             if (!lobby_.RerollAdventureSeed()) Toast::Show(this, lobby_.LastError());
             RefreshUi();
         });
-        seed_roll_->setPosition(462.0f, 394.0f);
+        seed_roll_->setPosition(496, 432);
         addChild(seed_roll_);
 
         host_ready_button_ = FlatButton::Create("准备", Size(220, 50), [this]() {
@@ -191,14 +195,14 @@ public:
             }
             RefreshUi();
         });
-        host_ready_button_->setPosition(330.0f, 332.0f);
+        host_ready_button_->setPosition(200, 293);
         addChild(host_ready_button_);
 
         host_start_ = FlatButton::Create("开始冒险", Size(220, 50), [this]() {
             OnStartAdventureClick();
         });
         host_start_->SetAccent(true);
-        host_start_->setPosition(330.0f, 270.0f);
+        host_start_->setPosition(460, 293);
         addChild(host_start_);
 
         host_stop_ = FlatButton::Create("解散房间", Size(220, 46), [this]() {
@@ -206,7 +210,7 @@ public:
             host_ready_ = false;
             RefreshUi();
         });
-        host_stop_->setPosition(200.0f, 208.0f);
+        host_stop_->setPosition(200.0f, 214.0f);
         addChild(host_stop_);
 
         host_resume_ = FlatButton::Create("继续房主存档", Size(220, 46), [this]() {
@@ -218,10 +222,10 @@ public:
             }
             EnterOnlineMapScene();
         });
-        host_resume_->setPosition(460.0f, 208.0f);
+        host_resume_->setPosition(460.0f, 214.0f);
         addChild(host_resume_);
 
-        auto* guest_title = theme::MakeLabel("加入房间（访客）", 24.0f, theme::kGold);
+        auto* guest_title = theme::MakeLabel("访客", 24.0f, theme::kGold);
         guest_title->setPosition(950.0f, 596.0f);
         addChild(guest_title);
 
@@ -251,7 +255,9 @@ public:
 
         guest_status_ = theme::MakeWrappedLabel("点击搜索房间，或使用下方手动直连", 16.0f, 500.0f,
                                                 Color3B(205, 210, 225));
-        guest_status_->setPosition(950.0f, 478.0f);
+        guest_status_->setAnchorPoint(Vec2::ANCHOR_MIDDLE);
+        guest_status_->setAlignment(TextHAlignment::CENTER);
+        guest_status_->setPosition(950, 474);
         addChild(guest_status_);
 
         guest_ready_button_ = FlatButton::Create("准备", Size(220, 46), [this]() {
@@ -267,10 +273,10 @@ public:
             RefreshUi();
         });
         guest_ready_button_->SetAccent(true);
-        guest_ready_button_->setPosition(950.0f, 190.0f);
+        guest_ready_button_->setPosition(820, 191);
         addChild(guest_ready_button_);
 
-        guest_resume_ = FlatButton::Create("继续访客存档", Size(220, 42), [this]() {
+        guest_resume_ = FlatButton::Create("继续访客存档", Size(220, 46), [this]() {
             guest_ready_ = false;
             if (!lobby_.ResumeGuestFromSave())
             {
@@ -278,7 +284,7 @@ public:
             }
             RefreshUi();
         });
-        guest_resume_->setPosition(950.0f, 140.0f);
+        guest_resume_->setPosition(1080, 191);
         addChild(guest_resume_);
 
         direct_hint_ = theme::MakeLabel(
@@ -290,11 +296,6 @@ public:
         direct_input_ = theme::MakeLabel("输入：", 18.0f, theme::kGold);
         direct_input_->setPosition(kDesignWidth * 0.5f, 80.0f);
         addChild(direct_input_);
-
-        auto* footer = theme::MakeLabel("房主信息中的「TCP 端口」「房间号」填在斜杠后；仅支持数字、点和斜杠。",
-                                        13.0f, theme::kTextDim);
-        footer->setPosition(kDesignWidth * 0.5f, 28.0f);
-        addChild(footer);
 
         auto* keyboard = EventListenerKeyboard::create();
         keyboard->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
@@ -386,6 +387,7 @@ private:
     void RefreshDirectLabel()
     {
         direct_input_->setString("输入：" + (direct_text_.empty() ? "（等待键盘输入）" : direct_text_));
+        theme::FitLabelToBox(direct_input_, 850, 29);
     }
 
     void ConnectDirect()
@@ -437,7 +439,7 @@ private:
         std::string host_text;
         if (!lobby_.Hosting())
         {
-            host_text = "尚未创建房间。\n点击「创建房间」会在局域网发布房间并等待访客加入。";
+            host_text = "创建房间后，队友可在局域网中搜索加入。";
             host_create_->SetEnabled(true);
             host_ready_button_->SetEnabled(false);
             host_start_->SetEnabled(false);
@@ -452,17 +454,11 @@ private:
             {
                 guest_text = "访客已加入";
             }
-            host_text = "房间号：" + std::to_string(lobby_.HostRoomId()) +
-                        "    TCP 端口：" + std::to_string(lobby_.HostTcpPort()) +
-                        "\nUDP 发现端口：" + std::to_string(lobby_.HostDiscoveryPort()) +
-                        "    " + guest_text +
-                        "\n房主准备：" + (host_ready_ ? "是" : "否");
-            if (lobby_.BothReady())
-            {
-                host_text += "\n双方已准备，点击「开始冒险」。";
-            }
-            host_text += "\n手动直连填：127.0.0.1/" + std::to_string(lobby_.HostTcpPort()) + "/" +
-                         std::to_string(lobby_.HostRoomId());
+            host_text = "房间 " + std::to_string(lobby_.HostRoomId()) + "    " + guest_text +
+                        "\nTCP " + std::to_string(lobby_.HostTcpPort()) +
+                        "    UDP " + std::to_string(lobby_.HostDiscoveryPort()) +
+                        "\n" + (lobby_.BothReady() ? "双方已准备" :
+                                host_ready_ ? "房主已准备" : "房主未准备");
             host_create_->SetEnabled(false);
             host_ready_button_->SetEnabled(true);
             host_ready_button_->SetText(host_ready_ ? "取消准备" : "准备");
@@ -471,11 +467,14 @@ private:
             host_resume_->SetEnabled(false);
         }
         host_status_->setString(host_text);
+        theme::FitLabelToBox(host_status_, 500, 96);
         const auto seed = lobby_.HostAdventureSeed();
-        seed_label_->setString(seed ? "冒险种子：" + std::to_string(*seed) : "建房时生成随机冒险种子");
+        seed_label_->setString(seed ? "冒险种子：" + std::to_string(*seed) : "创建房间后生成种子");
+        theme::FitLabelToBox(seed_label_, 272, 30);
         seed_roll_->SetEnabled(seed.has_value() && !lobby_.HostAdventureStarted());
 
         RefreshGuestUi();
+        theme::FitLabelToBox(guest_status_, 500, 68);
         RefreshRoomButtons();
     }
 

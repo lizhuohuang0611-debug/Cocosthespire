@@ -1216,8 +1216,8 @@ private:
         if (!replacing)
         {
             auto* preview = PotionBar::Create();
-            preview->setPosition(kDesignWidth * 0.5f - 25.0f, top - 130.0f);
-            preview->SetPotions(std::vector<cts::content::PotionId>{id}, 1, false);
+            preview->setPosition(kDesignWidth * 0.5f - 25.0f, top - 158.0f);
+            preview->SetPotions(std::vector<cts::content::PotionId>{id}, 1);
             relic_modal_->addChild(preview, 2);
         }
         if (replacing)

@@ -55,27 +55,68 @@ public:
         {
             return false;
         }
-        art::Background(this, "overture", 245);
+        auto* cover = art::Tile(this, "overture", 0, 1, 1, kDesignWidth, kDesignHeight, -100);
+        cover->setPosition(kDesignWidth * 0.5f, kDesignHeight * 0.5f);
+        cover->setColor(Color3B(220, 220, 220));
+        cover->runAction(RepeatForever::create(Sequence::create(
+            EaseSineInOut::create(ScaleTo::create(22, 1.028f)),
+            EaseSineInOut::create(ScaleTo::create(22, 1.0f)), nullptr)));
+        auto* vignette = DrawNode::create();
+        vignette->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight),
+                                Color4F(0.018f, 0.014f, 0.014f, 0.25f));
+        addChild(vignette, -98);
         if (auto* mist = art::Tile(this, "mist", 0, 1, 1, 860, 178, -95))
         {
             mist->setPosition(836, 127);
-            mist->setOpacity(35);
+            mist->setOpacity(0);
             mist->runAction(RepeatForever::create(Sequence::create(
                 EaseSineInOut::create(MoveBy::create(12, Vec2(66, 9))),
                 EaseSineInOut::create(MoveBy::create(12, Vec2(-66, -9))), nullptr)));
             mist->runAction(RepeatForever::create(Sequence::create(
-                FadeTo::create(7, 90), FadeTo::create(7, 35), nullptr)));
+                DelayTime::create(1.5f), FadeTo::create(5, 66), DelayTime::create(4),
+                FadeTo::create(6, 0), DelayTime::create(7), nullptr)));
         }
         MusicManager::Get().PlayMainMenu();
         menu_ = Node::create();
         addChild(menu_);
 
-        auto* title = theme::MakeLabel("尖塔回响", 78.0f, theme::kGold);
-        title->enableShadow(Color4B(0, 0, 0, 160), Size(3, -3));
-        title->setPosition(236, 565);
+        constexpr auto game_name = "cocosthe spire";
+        auto* title = Label::createWithTTF(game_name, "Art/UnifrakturCook-Bold.ttf", 83.0f);
+        if (!title) title = theme::MakeLabel(game_name, 72.0f);
+        theme::SetLabelColor(title, Color3B::WHITE);
+        title->enableOutline(Color4B(12, 9, 9, 245), 2);
+        title->enableShadow(Color4B::BLACK, Size(3, -5));
+        theme::FitLabelToBox(title, 424, 116);
+        title->setPosition(236, 557);
+        title->setOpacity(0);
+        title->setScale(0.97f);
+        title->runAction(Spawn::create(EaseSineOut::create(FadeIn::create(1.5f)),
+                                      EaseBackOut::create(ScaleTo::create(1.8f, 1.0f)), nullptr));
+        title->runAction(Sequence::create(DelayTime::create(2.0f),
+            RepeatForever::create(Sequence::create(FadeTo::create(3.5f, 226),
+                FadeTo::create(4.5f, 255), nullptr)), nullptr));
         menu_->addChild(title);
 
         CreateMusicToggleButton(menu_, Vec2(634, 665));
+        if (auto* embers = art::Tile(this, "menu-embers", 0, 4, 2, 460, 230, -90))
+        {
+            embers->setPosition(780, 295);
+            embers->setOpacity(0);
+            embers->runAction(Sequence::create(DelayTime::create(0.8f),
+                FadeTo::create(1.1f, 135), nullptr));
+            auto* texture = embers->getTexture();
+            const auto size = texture->getContentSize();
+            Vector<SpriteFrame*> frames;
+            for (int i = 0; i < 8; ++i)
+            {
+                const float w = size.width / 4.0f;
+                const float h = size.height / 2.0f;
+                frames.pushBack(SpriteFrame::createWithTexture(texture,
+                    Rect(w * (i % 4) + 4, h * (i / 4) + 4, w - 8, h - 8)));
+            }
+            embers->runAction(RepeatForever::create(Animate::create(
+                Animation::createWithSpriteFrames(frames, 0.14f))));
+        }
         auto* tutorial = FlatButton::Create("新手教程", Size(150, 44),
                                             [this]() { ShowTutorialIntro(); });
         tutorial->setPosition(466, 665);
