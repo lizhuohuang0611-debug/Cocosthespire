@@ -487,7 +487,82 @@ private:
     bool ContentInputBlocked() const
     {
         return leaving_ || recap_ != nullptr || HasCardReceipt() ||
-               deckPanel_ != nullptr || infoPanel_ != nullptr || potionPanel_ != nullptr;
+               deckPanel_ != nullptr || infoPanel_ != nullptr || potionPanel_ != nullptr ||
+               menu_overlay_ != nullptr;
+    }
+
+    void CloseMenuOverlay()
+    {
+        if (menu_overlay_ == nullptr)
+        {
+            return;
+        }
+        menu_overlay_->setVisible(false);
+        menu_overlay_->runAction(RemoveSelf::create());
+        menu_overlay_ = nullptr;
+    }
+
+    void LeaveOnlineWithoutSaving()
+    {
+        CloseMenuOverlay();
+        leaving_ = true;
+        unschedule("online_map_poll");
+        OnlineGame::Get().Reset();
+        SceneRouter::GoToMainMenu();
+    }
+
+    void SaveAndQuitOnline()
+    {
+        auto& lobby = OnlineGame::Get().lobby();
+        const bool saved = lobby.Hosting() ? lobby.SaveHostAndQuit() : lobby.SaveGuestAndQuit();
+        if (!saved)
+        {
+            Toast::Show(this, lobby.LastError());
+            return;
+        }
+        LeaveOnlineWithoutSaving();
+    }
+
+    void ShowMenuOverlay()
+    {
+        if (menu_overlay_ != nullptr || leaving_ || ContentInputBlocked())
+        {
+            return;
+        }
+        menu_overlay_ = Node::create();
+        menu_overlay_->setLocalZOrder(1000);
+        addChild(menu_overlay_);
+
+        auto* veil = DrawNode::create();
+        veil->drawSolidRect(Vec2::ZERO, Vec2(kDesignWidth, kDesignHeight),
+                            Color4F(0.0f, 0.0f, 0.0f, 0.68f));
+        menu_overlay_->addChild(veil);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [this](Touch*, Event*) { return menu_overlay_ != nullptr; };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+        const Rect panel(kDesignWidth * 0.5f - 220.0f, kDesignHeight * 0.5f - 180.0f,
+                         440.0f, 360.0f);
+        auto* background = DrawNode::create();
+        theme::DrawPanel(background, panel, 12.0f, theme::kPanelFill,
+                         theme::ToColor4F(theme::kGold, 0.6f));
+        menu_overlay_->addChild(background);
+        auto* title = theme::MakeLabel("联机菜单", 28.0f, theme::kGold);
+        title->setPosition(panel.getMidX(), panel.getMaxY() - 44.0f);
+        menu_overlay_->addChild(title);
+
+        const auto add = [this, &panel](const std::string& text, float y,
+                                        const std::function<void()>& action, bool accent) {
+            auto* button = FlatButton::Create(text, Size(260.0f, 54.0f), action);
+            button->SetAccent(accent);
+            button->setPosition(panel.getMidX(), y);
+            menu_overlay_->addChild(button);
+        };
+        add("继续游戏", panel.getMidY() + 88.0f, [this]() { CloseMenuOverlay(); }, true);
+        add("保存并退出", panel.getMidY() + 18.0f, [this]() { SaveAndQuitOnline(); }, false);
+        add("放弃并返回主菜单", panel.getMidY() - 70.0f,
+            [this]() { LeaveOnlineWithoutSaving(); }, false);
     }
 
     void EnterBattle()
@@ -1492,10 +1567,8 @@ private:
         AddLabel(title, 24.0f, Vec2(24.0f, 694.0f), theme::kGold)->setAnchorPoint(
             Vec2(0.0f, 0.5f));
 
-        AddButton("退出到主菜单", Size(150, 44), Vec2(1175.0f, 690.0f), []() {
-            OnlineGame::Get().lobby().CloseAll();
-            OnlineGame::Get().Reset();
-            SceneRouter::GoToMainMenu();
+        AddButton("菜单", Size(150, 44), Vec2(1175.0f, 690.0f), [this]() {
+            ShowMenuOverlay();
         });
         AddButton("查看牌组", Size(130, 44), Vec2(1020.0f, 690.0f), [this, localSeat]() {
             OpenDeckPanel(localSeat);
@@ -3151,6 +3224,7 @@ private:
     }
 
     Node* content_ = nullptr;
+    Node* menu_overlay_ = nullptr;
     Node* pickerScrollContent_ = nullptr;
     DrawNode* pickerScrollbar_ = nullptr;
     float* pickerScroll_ = nullptr;

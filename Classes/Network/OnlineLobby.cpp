@@ -1835,6 +1835,30 @@ bool OnlineLobby::SaveGuestAndQuit()
     return true;
 }
 
+bool OnlineLobby::ResumeGuestFromSave()
+{
+    OnlineGuestSave save;
+    std::string error;
+    if (!ReadGuestSave(save, GuestSavePath(saveDirectory_), &error))
+    {
+        lastError_ = "没有可恢复的访客存档：" + error;
+        return false;
+    }
+    if (save.lastHostAddress.empty() || save.lastTcpPort == 0)
+    {
+        lastError_ = "访客存档缺少房主地址，无法重连";
+        return false;
+    }
+    pendingJoinRunId_ = save.runId;
+    pendingJoinRoomName_ = save.roomName;
+    pendingJoinHostName_ = save.hostName;
+    const bool joined = JoinDirect(save.lastHostAddress, save.lastTcpPort, save.room);
+    pendingJoinRunId_ = {};
+    pendingJoinRoomName_.clear();
+    pendingJoinHostName_.clear();
+    return joined;
+}
+
 bool OnlineLobby::ForgetGuestSave()
 {
     DeleteGuestSave(GuestSavePath(saveDirectory_));

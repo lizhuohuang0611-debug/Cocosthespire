@@ -206,8 +206,20 @@ public:
             host_ready_ = false;
             RefreshUi();
         });
-        host_stop_->setPosition(330.0f, 208.0f);
+        host_stop_->setPosition(200.0f, 208.0f);
         addChild(host_stop_);
+
+        host_resume_ = FlatButton::Create("继续房主存档", Size(220, 46), [this]() {
+            if (!lobby_.RestoreHostFromSave())
+            {
+                Toast::Show(this, lobby_.LastError());
+                RefreshUi();
+                return;
+            }
+            EnterOnlineMapScene();
+        });
+        host_resume_->setPosition(460.0f, 208.0f);
+        addChild(host_resume_);
 
         auto* guest_title = theme::MakeLabel("加入房间（访客）", 24.0f, theme::kGold);
         guest_title->setPosition(950.0f, 596.0f);
@@ -257,6 +269,17 @@ public:
         guest_ready_button_->SetAccent(true);
         guest_ready_button_->setPosition(950.0f, 190.0f);
         addChild(guest_ready_button_);
+
+        guest_resume_ = FlatButton::Create("继续访客存档", Size(220, 42), [this]() {
+            guest_ready_ = false;
+            if (!lobby_.ResumeGuestFromSave())
+            {
+                Toast::Show(this, lobby_.LastError());
+            }
+            RefreshUi();
+        });
+        guest_resume_->setPosition(950.0f, 140.0f);
+        addChild(guest_resume_);
 
         direct_hint_ = theme::MakeLabel(
             "手动直连：输入「房主IP/端口/房间号」，例如 127.0.0.1/26888/100001，按回车连接",
@@ -419,6 +442,7 @@ private:
             host_ready_button_->SetEnabled(false);
             host_start_->SetEnabled(false);
             host_stop_->SetEnabled(false);
+            host_resume_->SetEnabled(lobby_.HasHostSave());
         }
         else
         {
@@ -444,6 +468,7 @@ private:
             host_ready_button_->SetText(host_ready_ ? "取消准备" : "准备");
             host_start_->SetEnabled(lobby_.BothReady());
             host_stop_->SetEnabled(true);
+            host_resume_->SetEnabled(false);
         }
         host_status_->setString(host_text);
         const auto seed = lobby_.HostAdventureSeed();
@@ -496,6 +521,7 @@ private:
         }
         guest_ready_button_->SetEnabled(false);
         guest_ready_button_->SetText("准备");
+        guest_resume_->SetEnabled(lobby_.HasGuestSave() && lobby_.GuestClient() == nullptr);
         if (lobby_.GuestClient() != nullptr)
         {
             std::string text = "正在连接房主并加入房间...";
@@ -587,9 +613,11 @@ private:
     FlatButton* host_ready_button_ = nullptr;
     FlatButton* host_start_ = nullptr;
     FlatButton* host_stop_ = nullptr;
+    FlatButton* host_resume_ = nullptr;
     FlatButton* guest_refresh_ = nullptr;
     FlatButton* guest_leave_ = nullptr;
     FlatButton* guest_ready_button_ = nullptr;
+    FlatButton* guest_resume_ = nullptr;
 };
 
 }  // namespace
