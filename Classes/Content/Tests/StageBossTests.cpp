@@ -54,7 +54,7 @@ struct ThresholdRegistry : ContentRegistry {
     static const auto cards = [] {
       constexpr TargetRule enemy{TargetDomain::LivingEnemies, 1, 1};
       std::vector<CardDefinition> result;
-      for (int damage : {1, 2, 10, 20, 33, 47, 48, 58, 60, 266, 500}) {
+      for (int damage : {1, 2, 10, 20, 33, 48, 58, 60, 82, 94, 266, 500}) {
         result.push_back(FixtureCard(Hit(damage), CardClass::Attack, enemy,
             {PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{damage}}}));
       }
@@ -202,7 +202,8 @@ struct Fight {
 
 void CatalogAndOpening() {
   constexpr std::array solo{140, 135, 210, 195, 285, 270};
-  constexpr std::array duo{252, 243, 378, 351, 513, 486};
+  constexpr std::array legacyDuo{252, 243, 378, 351, 513, 486};
+  constexpr std::array multipliers{22, 22, 24, 24, 26, 26};
   constexpr std::array openingBlock{0, 10, 0, 12, 0, 0};
   constexpr std::array artifact{1, 0, 0, 2, 2, 3};
   std::set<EnemyDefinitionId> ids;
@@ -222,11 +223,13 @@ void CatalogAndOpening() {
       const auto& def = two ? boss.duo : boss.solo;
       Check(def.id == EnemyDefinitionId{(two ? 201u : 101u) + index} && ids.insert(def.id).second &&
             registry.findEnemy(def.id) == &def && registry.findEnemyPolicy(def.policy) &&
-            BossEnemyName(def.id) == boss.name, "身份及注册表不符");
+            def.maxHp == (two ? legacyDuo : solo).at(index) && BossEnemyName(def.id) == boss.name,
+            "身份、旧版生命或注册表不符");
       Fight f(boss.boss, two ? std::vector{Hero(), Hero(kB)} : std::vector{Hero()});
+      const auto scaled = [&](int base) { return (base * (two ? multipliers.at(index) : 10) + 9) / 10; };
       f.Move((index + 1) * 100 + 1);
-      Check(f.EnemyHp() == (two ? duo : solo).at(index) && f.Shield() == openingBlock.at(index) &&
-            f.Status(kArtifactStatus) == artifact.at(index), "单/双人初始生命、格挡或人工制品不符");
+      Check(f.EnemyHp() == scaled(solo.at(index)) && f.Shield() == scaled(openingBlock.at(index)) &&
+            f.Status(kArtifactStatus) == scaled(artifact.at(index)), "单/双人初始生命、格挡或人工制品不符");
       if (two) Check(f.Enemy().intent->targets == std::vector{f.Player().combatant.id, f.Player(1).combatant.id},
                      "首招未按开局席位顺序瞄准两人");
       const auto lineup = BossLineup(boss.boss, two ? 2 : 1);
@@ -235,9 +238,12 @@ void CatalogAndOpening() {
         Check(lineup.size() == 3, "三槽阵容未解析");
         for (std::size_t i = 1; i < 3; ++i) {
           const auto* add = registry.findEnemy(lineup[i]);
-          const int hp = boss.boss == StageBoss::Taotie ? 12 : two ? 87 : 48;
+          const bool ore = boss.boss == StageBoss::Taotie;
+          const int hp = ore ? 12 : two ? 87 : 48;
           Check(add && add->maxHp == hp && registry.findEnemyPolicy(add->policy) &&
-                !BossEnemyName(add->id).empty(), "随从定义或双人生命错误");
+                !BossEnemyName(add->id).empty(), "随从定义或旧版生命错误");
+          Check(f.Enemy(i).combatant.maxHp == scaled(ore ? 12 : 48) &&
+                f.EnemyHp(i) == (ore ? 0 : scaled(48)), "随从正式入场生命或待召唤状态错误");
         }
       } else {
         Check(lineup.size() == 1, "单体首领多带了随从");
@@ -261,7 +267,7 @@ void CatalogAndOpening() {
   Check(f.Drawn() == 5 && f.Drawn(1) == 7 && f.Player().energy == 3,
         "真实初始牌组无法开战，或蛇戒影响了别的席位");
   f.Play(kStrike, {f.Id()});
-  Check(f.EnemyHp() == 246, "正式牌定义未接通实际伤害");
+  Check(f.EnemyHp() == 308 - 6, "正式牌定义未接通实际伤害");
   f.Next();
   Check(f.Hp() == 70 && f.Hp(1) == 60 && f.Drawn(1) == 5, "全席首招或蛇戒开场回归");
 
@@ -512,7 +518,7 @@ void Mirror() {
   shared.Move(403);
   shared.Next();
   shared.Move(404);
-  Check(shared.Shield() == 18 && Stacks(shared.Player().combatant, kVulnerableStatus) == 1 &&
+  Check(shared.Shield() == 44 && Stacks(shared.Player().combatant, kVulnerableStatus) == 1 &&
         Stacks(shared.Player(1).combatant, kVulnerableStatus) == 1, "同一轮模仿锁招，技能分支自身格挡只结算一次");
   shared.Next();
   shared.Move(401);
@@ -584,7 +590,7 @@ void Minotaur() {
   Fight reselect(StageBoss::Minotaur, {Hero(kA, {{kBloodStrike}}, kIroncladCharacter, {}, 2), Hero(kB)});
   reselect.Play(kBloodStrike, {reselect.Id()});
   reselect.Move(501);
-  Check(!reselect.Hp() && reselect.EnemyHp() == 513 &&
+  Check(!reselect.Hp() && reselect.EnemyHp() == 741 &&
         reselect.Enemy().intent->targets == std::vector{reselect.Player(1).combatant.id},
         "首席自损退场应实时缩减目标，不推进招式或缩血");
   reselect.Next();
@@ -614,20 +620,20 @@ void Angel() {
         Stacks(guards.Player().combatant, kWeakStatus) == 1 && guards.Segments() == 4,
         "第二轮乙守护、甲干扰及审判初始段数错误");
 
-  Fight crowns(StageBoss::Angel, {Hero(kA, {{Hit(10)}, {Hit(48)}, {Hit(47)}, {Hit(2)}}),
+  Fight crowns(StageBoss::Angel, {Hero(kA, {{Hit(10)}, {Hit(94)}, {Hit(82)}, {Hit(2)}}),
                                  Hero(kB, {{Hit(10)}})}, kThresholds);
   crowns.Play(Hit(10), {crowns.Id()});
   Check(crowns.Status(kCrownStatus) == 3, "未满二十不得破冠");
   crowns.Play(Hit(10), {crowns.Id()}, 1);
   Check(crowns.Status(kCrownStatus) == 2, "双人共享破冠计数");
   crowns.Next();
-  Check(crowns.Shield() == 28 && crowns.Shield(1) == 16 && crowns.Shield(2) == 0 &&
-        crowns.Hp() == 376 && crowns.Hp(1) == 376, "双人守护不翻倍，压制攻击全席");
-  crowns.Play(Hit(48), {crowns.Id()});
+  Check(crowns.Shield() == 32 + 42 && crowns.Shield(1) == 42 && crowns.Shield(2) == 0 &&
+        crowns.Hp() == 376 && crowns.Hp(1) == 376, "双人守护按段缩放且只结算一次，压制攻击全席");
+  crowns.Play(Hit(94), {crowns.Id()});  // 扣掉两段缩放后的格挡，实际失血 20。
   crowns.Next();
   crowns.Move(603);
   Check(crowns.Segments() == 3, "两轮分别破冠后应预告三段");
-  crowns.Play(Hit(47), {crowns.Id()});  // 虚弱后 35，扣 16 盾后实际失血 19。
+  crowns.Play(Hit(82), {crowns.Id()});  // 虚弱后 61，扣 42 盾后实际失血 19。
   Check(crowns.Segments() == 3, "审判当轮累计失血 19 不破冠");
   crowns.Play(Hit(2), {crowns.Id()});    // 虚弱取整为 1，恰好破冠。
   crowns.Move(603);
@@ -638,8 +644,8 @@ void Angel() {
   Check(hp - crowns.Hp() == 28, "二段审判加乙攻击总伤害错误");
   crowns.Next();
   crowns.Move(601);
-  Check(crowns.Status(kCrownStatus) == 3 && crowns.Status(kArtifactStatus) == 5 &&
-        crowns.Status(kStrengthStatus) == 2, "加冕应回满三冠并提升力量和人工制品");
+  Check(crowns.Status(kCrownStatus) == 3 && crowns.Status(kArtifactStatus) == 8 + 6 &&
+        crowns.Status(kStrengthStatus) == 2, "加冕应回满三冠，提升力量并加入缩放后的人工制品");
   crowns.Next();
   crowns.Next();
   crowns.Move(603);

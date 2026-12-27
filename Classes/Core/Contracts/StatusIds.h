@@ -53,6 +53,7 @@ inline constexpr StatusTypeId kMinionViewStatus{34};
 inline constexpr StatusTypeId kHearingStatus{35};
 inline constexpr StatusTypeId kUndyingViewStatus{36};
 inline constexpr StatusTypeId kAttackDexterityViewStatus{37};
+// Greed block uses this numerator in tenths; 1 denotes the legacy unscaled value.
 inline constexpr StatusTypeId kDragonGreedViewStatus{38};
 // 仅公开快照：预计的下一次毒伤总失血、巨龙换阶段当轮受到的保护。
 inline constexpr StatusTypeId kPoisonDamagePreviewViewStatus{39};

@@ -203,7 +203,8 @@ bool ValidPlan(const BattleState& state, const EnemyState& enemy, const EnemyPla
     if (const auto* damage = std::get_if<DealDamageSpec>(&primitive->effect)) {
       if (!target || damage->amount < 0) return false;
     } else if (const auto* block = std::get_if<GainBlockSpec>(&primitive->effect)) {
-      if (!actor || block->amount < 0) return false;
+      if (!actor || block->amount < 0 ||
+          (block->fromMetallicize && enemy.monster != MonsterMechanic::Sleep)) return false;
     } else if (const auto* status = std::get_if<ApplyStatusSpec>(&primitive->effect)) {
       if ((!actor && !target) || !StatusSystem::CanApply(status->status, status->stacks)) return false;
     } else if (const auto* remove = std::get_if<RemoveStatusSpec>(&primitive->effect)) {
@@ -216,6 +217,25 @@ bool ValidPlan(const BattleState& state, const EnemyState& enemy, const EnemyPla
     }
   }
   return true;
+}
+
+// Normalize fresh plans once, before either publishing or executing them.
+void ScaleDefenses(EnemyPlan& plan, int multiplier) {
+  if (multiplier == kEnemyScalingDenominator) return;
+  plan.aid.block = ScaleEnemyValue(plan.aid.block, multiplier);
+  for (auto& effect : plan.effects) {
+    auto& primitive = std::get<PrimitiveEffectSpec>(effect);
+    if (primitive.targets != TargetBinding::Actor) continue;
+    if (auto* block = std::get_if<GainBlockSpec>(&primitive.effect)) {
+      if (!block->fromMetallicize) block->amount = ScaleEnemyValue(block->amount, multiplier);
+    } else if (auto* status = std::get_if<ApplyStatusSpec>(&primitive.effect)) {
+      if (status->status == kArtifactStatus || status->status == kMetallicizeStatus)
+        status->stacks = ScaleEnemyValue(status->stacks, multiplier);
+    } else if (auto* operation = std::get_if<EnemyOperationSpec>(&primitive.effect)) {
+      if (operation->operation == EnemyOperation::GuardParent)
+        operation->amount = ScaleEnemyValue(operation->amount, multiplier);
+    }
+  }
 }
 
 /***************************************************************************
@@ -394,6 +414,7 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
     const auto view = MakeView(state, enemy, reason);
     auto plan = policy.plan(view, random);
     if (!ValidPlan(state, enemy, plan)) return false;
+    ScaleDefenses(plan, state.enemyScalingMultiplier);
     std::vector<EntityId> targets;
     // 全体攻击不继承旧目标，纯减益也不继承上一招的全体攻击范围。
     if (force && !TargetsAllLiving(state, plan) &&

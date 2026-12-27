@@ -44,9 +44,12 @@ int ChampionThreshold(const EnemyState& enemy) {
 }
 
 int OpeningHp(const EnemyDefinition& definition, std::uint64_t seed, std::size_t slot,
-              std::size_t playerCount) {
+              std::size_t playerCount, int multiplier) {
   const bool bat = definition.monster == Rule::BatSwarm;
-  if (!bat && definition.monster != Rule::InfectionMinion) return definition.maxHp;
+  if (!bat && definition.monster != Rule::InfectionMinion) {
+    if (multiplier == kEnemyScalingDenominator) return definition.maxHp;
+    return ScaleEnemyValue(definition.soloMaxHp.value_or(definition.maxHp), multiplier);
+  }
   const int minimumHp = bat ? 13 : 21;
   // 用开战种子和站位独立抽取；单/双人用同一个单人值，重试不会推进其他随机流。
   std::seed_seq opening{static_cast<std::uint32_t>(seed), static_cast<std::uint32_t>(seed >> 32),
@@ -57,6 +60,7 @@ int OpeningHp(const EnemyDefinition& definition, std::uint64_t seed, std::size_t
   std::uint64_t roll;
   do { roll = random(); } while (roll == 0);
   const int hp = minimumHp + static_cast<int>(roll % 3);
+  if (multiplier != kEnemyScalingDenominator) return ScaleEnemyValue(hp, multiplier);
   return playerCount == 2 ? (hp * 9 + 4) / 5 : hp;
 }
 
@@ -143,7 +147,10 @@ MonsterFacts Facts(const BattleState& state, const EnemyState& enemy) {
   facts.reflectedLoss = enemy.monsterReflection;
   facts.enraged = enemy.monsterEnraged;
   facts.crossedThreshold = enemy.monsterChampionPending;
-  facts.shieldBeforeClear = enemy.monsterShieldBeforeClear;
+  if (enemy.monster == Rule::ShieldBash) {
+    facts.shieldBeforeClear = EnemyBaseValue(enemy.monsterShieldBeforeClear.value_or(enemy.block),
+                                            state.enemyScalingMultiplier);
+  }
   facts.firstRound = enemy.defeat.firstRound;
   facts.skipped = enemy.defeat.skipAction;
   if (enemy.monster == Rule::Barrel && enemy.defeat.fuseRound != 0) {
@@ -186,7 +193,8 @@ bool AfterDamage(BattleState& state, const DamageRequest& request, const DamageR
     if (source && source->isAlive() && !state.findEnemy(request.target)) {
       if (source->monster == Rule::Probe && source->lastExecutedMove % 10 == 1) source->monsterPreviousHit = true;
       if (source->monster == Rule::Drain && source->lastExecutedMove % 10 == 2) {
-        source->hp += std::min(4, source->maxHp - source->hp);
+        const auto healing = ScaleEnemyValue(4, state.enemyScalingMultiplier);
+        source->hp += std::min(healing, source->maxHp - source->hp);
       }
     }
   }

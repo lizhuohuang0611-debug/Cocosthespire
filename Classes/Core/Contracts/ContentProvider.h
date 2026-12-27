@@ -158,6 +158,8 @@ struct EnemyDefinition {
     int openingArtifact = 0;
     std::vector<ApplyStatusSpec> openingStatuses{};
     MonsterMechanic monster = MonsterMechanic::None;
+    // Multiplayer catalog IDs keep their legacy stats for unclassified setups.
+    std::optional<std::int32_t> soloMaxHp;
 };
 
 /***************************************************************************

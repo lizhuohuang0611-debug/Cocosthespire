@@ -141,7 +141,7 @@ constexpr StatusText kStatuses[] = {
     {kIntangibleStatus, "无实体", "每次受到的生命损失最多为1点。下一回合开始结算完中毒后减少1层。", false},
     {kCardIntangibleStatus, "幽魂", "每次伤害造成的生命损失最多1点，不限制直接流失或支付生命。下回合开始结算中毒后减少1层。", false},
     {kReplayStrikeStatus, "重放", "名称含「打击」的牌额外执行对应次数。本场战斗持续。", false},
-    {kRegenerationStatus, "再生", "行动结束时按层数恢复生命，随后减少1层。", false},
+    {kRegenerationStatus, "再生", "行动结束时按层数恢复生命，随后减少1层。双人战斗只提高敌方每次恢复量，不增加层数。", false},
     {kBarricadeStatus, "壁垒", "开始行动时不清除剩余格挡。", false},
     {kCrownStatus, "冠冕", "每层使最终审判增加1段。每个玩家回合本体首次实际失去20点生命时破1冠。", false},
     {kRageStatus, "怒气", "以整招为单位累计，最多3层；失控冲撞会清空。", false},
@@ -155,7 +155,7 @@ constexpr StatusText kStatuses[] = {
     {kEscapedViewStatus, "逃离", "已离开本场战斗，不计为击杀。", false},
     {kMinionViewStatus, "爪牙", "首领死亡后立即退场。这样退场不计为击杀。", false},
     {kHearingStatus, "循声", "任一玩家本轮打出第三张牌时，消耗循声，本轮改为扑击所有存活玩家。", false},
-    {kUndyingViewStatus, "不死", "尚可假死的次数。下一玩家回合结束时若还有敌人站立，生命上限增加4并回满。", false},
+    {kUndyingViewStatus, "不死", "尚可假死的次数。下一玩家回合结束时若还有敌人站立，生命上限增加4并回满；双人按章节倍率提高这4点。", false},
     {kAttackDexterityViewStatus, "调节气息", "这些敏捷可跨回合保留，在下一次打出攻击牌前失去。", true},
     {kDragonGreedViewStatus, "贪婪", "玩家回合结束时，每剩1能量使巨龙获得2永久力量，每剩1张手牌使巨龙获得2格挡。", false},
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Overload)}, "过载", "蓄力后，若格挡耗尽，下一次待执行的冲撞会变为过载冲撞。", false},
@@ -172,7 +172,7 @@ constexpr StatusText kStatuses[] = {
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Bell)}, "鸣钟", "鸣钟可唤醒沉睡的石像鬼。", false},
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Steal)}, "窃金", "偷走金币后试图逃跑；击倒可从战利品中拿回。", false},
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::ProtectThief)}, "护巢", "窃金鼠存活时保护它，之后改变行动。", false},
-    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::ShieldBash)}, "盾击", "盾牌猛击的基础伤害等于8加行动清盾前的剩余格挡。", false},
+    {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::ShieldBash)}, "盾击", "盾牌猛击造成8点基础伤害，另加行动清盾前的剩余格挡；双人先将剩余格挡按倍率折回单人等价值。", false},
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Drain)}, "吸血", "吸血撕咬每段造成实际失血时恢复生命。", false},
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Swordsman)}, "镜廊联动", "倒影存活时分担其实际生命损失；剑士死亡倒影会退场。", false},
     {StatusTypeId{kMonsterAbilityStatusBase + static_cast<std::uint32_t>(MonsterMechanic::Mirror)}, "分担伤害", "分担剑士实际失血的25%，向下取整、无视自身格挡，最多分担当时生命。", false},
@@ -567,6 +567,10 @@ std::string DescribeStatus(battle::StatusTypeId id, int amount,
   std::string text = status ? status->explanation : "未知状态";
   if (const auto marker = text.find('#'); marker != std::string::npos)
     text.replace(marker, 1, to_string(amount));
+  if (id == kDragonGreedViewStatus && amount > kEnemyScalingDenominator) {
+    text = "玩家回合结束时，每剩1能量使巨龙获得2永久力量。存活玩家的剩余手牌合计后，"
+           "按每张2点基础格挡，再乘双人倍率并向上取整。";
+  }
   if (IsPlayerAbilityStatus(id)) {
     if (const auto progress = PlayerAbilityUntilTrigger(id)) {
       const auto base = BasePlayerAbilityId(id);

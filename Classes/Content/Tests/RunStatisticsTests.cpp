@@ -83,7 +83,7 @@ void CheckLiveEventsAndRollback() {
   const AdventureSeat hunter{kHunter, kSilentCharacter,
       AncientResult{ancient::C01, {{kPoison, true}, {kBlock, true}}, 70, 70}};
   auto map = Route(1, {RoomType::Boss});
-  map.boss = StageBoss::Medusa;  // Starts with 10 block and no Artifact to prevent poison.
+  map.boss = StageBoss::Medusa;  // Starts with 22 block in co-op and no Artifact to prevent poison.
   AdventureRun run({warrior, hunter}, map, 4, {}, {}, AdventureMode::Campaign, std::nullopt, true);
   const auto initial = run.Statistics();
   Check(initial.id.size() == 32 && initial.startedAt != 0 && initial.seed == 4 && !initial.partial &&
@@ -125,7 +125,7 @@ void CheckLiveEventsAndRollback() {
         "plays must count each actual replay and separate forms and seats");
   const auto& warriorTotal = live.seats[0].totals;
   const auto& hunterTotal = live.seats[1].totals;
-  Check(warriorTotal.damage == 38 && warriorTotal.enemyBlock == 10 && warriorTotal.healing == 8 &&
+  Check(warriorTotal.damage == 26 && warriorTotal.enemyBlock == 22 && warriorTotal.healing == 8 &&
         warriorTotal.taken >= 3 && hunterTotal.damage == 0 && hunterTotal.enemyBlock == 0,
         "damage, enemy block, self damage, or actual healing is wrong");
   Check(std::count_if(hit.events.begin(), hit.events.end(), [](const auto& e) {
@@ -185,7 +185,7 @@ void CheckAttackAssists() {
   };
   for (const auto debuff : {blind, shackles}) {
     auto map = Route(1, {RoomType::Boss});
-    map.boss = StageBoss::Medusa;  // 10 opening block; two 5-damage attack segments per seat.
+    map.boss = StageBoss::Medusa;  // 22 opening block in co-op; two 5-damage segments per seat.
     const bool usePotion = debuff == shackles;
     const int bonusPerHit = usePotion ? 2 : 5;
     AdventureSeat ally{kHunter, kIroncladCharacter,
@@ -217,7 +217,7 @@ void CheckAttackAssists() {
     expectAssists(turn, 2, preventedPerHit, 0);  // Do not give the debuffer credit for protecting themselves.
     const auto live = run.Statistics();
     Check(live.active && live.seats[0].totals.allyBonus == 0 && live.seats[0].totals.allyPrevented == 0 &&
-          live.seats[0].totals.enemyBlock == 10 && live.seats[0].totals.damage == 2 * bonusPerHit &&
+          live.seats[0].totals.enemyBlock == 10 + 2 * bonusPerHit && live.seats[0].totals.damage == 0 &&
           live.seats[0].totals.taken == 2 * (5 - preventedPerHit) &&
           live.seats[1].totals.allyBonus == 2 * bonusPerHit && live.seats[1].totals.allyPrevented == 2 * preventedPerHit &&
           live.active->seats[1].allyBonus == 2 * bonusPerHit &&

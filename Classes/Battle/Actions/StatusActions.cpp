@@ -305,7 +305,9 @@ StepResult DecayTimedStatusesAction::advance(ActionContext& context,
   if (*regeneration > 0) {
     if (auto* enemy = state.findEnemy(target_)) {
       if (enemy->hp > enemy->maxHp) return Fault();
-      enemy->hp += std::min(*regeneration, enemy->maxHp - enemy->hp);
+      // Use base stacks for decay, and scale the current healing amount only.
+      const auto healing = ScaleEnemyValue(*regeneration, state.enemyScalingMultiplier);
+      enemy->hp += std::min(healing, enemy->maxHp - enemy->hp);
       if (StatusSystem::Decay(state, target_, kRegenerationStatus) == StatusResult::Fault) return Fault();
     } else {
       context.scheduleFollowUp(std::make_unique<HealAction>(target_, *regeneration));

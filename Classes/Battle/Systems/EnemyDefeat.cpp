@@ -90,13 +90,14 @@ StepResult Revive(BattleState& state, EnemyState& enemy) {
   if (enemy.isAlive() || enemy.defeat.retired) return Fault();
   const bool linked = enemy.monster == Monster::LifeLink;
   if (linked) {
-    if (enemy.maxHp < 15) return Fault();
-    enemy.hp = 15;
+    const int reviveHp = ScaleEnemyValue(15, state.enemyScalingMultiplier);
+    if (enemy.maxHp < reviveHp) return Fault();
+    enemy.hp = reviveHp;
   } else {
-    constexpr int kUndyingHpGain = 4;
+    const int growth = ScaleEnemyValue(4, state.enemyScalingMultiplier);
     if (state.stamp.round == kLastRound || enemy.maxHp <= 0 ||
-        enemy.maxHp > std::numeric_limits<int>::max() - kUndyingHpGain) return Fault();
-    enemy.maxHp += kUndyingHpGain;
+        enemy.maxHp > std::numeric_limits<int>::max() - growth) return Fault();
+    enemy.maxHp += growth;
     enemy.hp = enemy.maxHp;
     enemy.defeat.firstRound = state.stamp.round + 1;
   }
