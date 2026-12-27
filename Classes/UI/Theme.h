@@ -12,6 +12,7 @@ namespace cocosthespire {
 namespace theme {
 
 extern const char* const kFontName;
+extern const char* const kCardFont;
 
 extern const cocos2d::Color3B kText;
 extern const cocos2d::Color3B kTextDim;
@@ -31,6 +32,8 @@ extern const cocos2d::Color4F kPanelBorder;
 extern const cocos2d::Color4F kPanelFillLight;
 
 void FitLabelToBox(cocos2d::Label* label, float width, float height);
+cocos2d::Label* MakeCardLabel(const std::string& text, float size,
+                              const cocos2d::Color3B& color = kText);
 cocos2d::Label* MakeLabel(const std::string& text, float size,
                           const cocos2d::Color3B& color = kText);
 cocos2d::Label* MakeWrappedLabel(const std::string& text, float size, float width,
@@ -72,7 +75,7 @@ public:
     }
     void SetAccent(bool accent);
     void SetFontSize(float size);
-    void SetGothicMenuStyle();
+    void SetGothicMenuStyle(const std::string& caption = "");
     void SetOnDisabledClick(const std::function<void()>& callback)
     {
         on_disabled_click_ = callback;
@@ -99,7 +102,8 @@ private:
     bool pressed_ = false;
     bool accent_ = false;
     bool gothic_menu_ = false;
-    cocos2d::DrawNode* gothic_frame_ = nullptr;
+    cocos2d::Sprite* highlight_ = nullptr;
+    cocos2d::Label* caption_ = nullptr;
     float font_size_ = 22.0f;
 };
 

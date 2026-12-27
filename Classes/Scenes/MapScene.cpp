@@ -490,13 +490,12 @@ private:
         const float height = description.empty() ? 54.0f : 62.0f;
         const Rect rect(kDesignWidth * 0.5f - width * 0.5f, center_y - height * 0.5f, width,
                         height);
-        if (auto* background = art::Plaque(modal_, width, height))
-            background->setPosition(rect.getMidX(), center_y);
-        auto* label = theme::MakeLabel(text, 20.0f, accent ? theme::kGold : theme::kText);
-        if (label->getContentSize().width > width - 24.0f)
-        {
-            label->setScale((width - 24.0f) / label->getContentSize().width);
-        }
+        const bool ornate = description.empty() && text.size() <= 39;
+        auto* background = ornate ? art::Tile(modal_, "tracery", 0, 1, 1, width, height)
+                                  : art::Plaque(modal_, width, height);
+        if (background) background->setPosition(rect.getMidX(), center_y);
+        auto* label = theme::MakeLabel(text, ornate ? 24.0f : 20.0f, accent ? theme::kGold : theme::kText);
+        theme::FitLabelToBox(label, ornate ? width * 0.62f : width - 24.0f, height * 0.68f);
         label->setPosition(rect.getMidX(), description.empty() ? center_y : center_y + 14.0f);
         modal_->addChild(label);
         if (!description.empty())

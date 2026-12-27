@@ -1872,18 +1872,6 @@ private:
         return counts;
     }
 
-    static std::string PreviewNames(const PreviewCards& cards)
-    {
-        std::string text;
-        for (const auto& [card, count] : cards)
-        {
-            if (!text.empty()) text += "、";
-            text += CardName(card);
-            if (count > 1) text += " ×" + std::to_string(count);
-        }
-        return text;
-    }
-
     void BuildCardPreview(const PreviewCards& cards, float y, float scale)
     {
         if (cards.empty()) return;
@@ -1905,13 +1893,10 @@ private:
 
     void BuildCharacterSelect(const cts::network::OnlineAdventureView& view, int localSeat)
     {
-        AddLabel("双方各自选择并确定角色，可以选择同一角色。", 17.0f, Vec2(640.0f, 620.0f),
-                 theme::kTextDim);
         if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size())) return;
         const auto& me = view.players[static_cast<std::size_t>(localSeat)];
         const auto& all = cts::content::Characters();
         bool canConfirm = false;
-        float detailBottom = 534.0f;
         PreviewCards selectedDeck;
         for (std::size_t i = 0; i < all.size(); ++i)
         {
@@ -1921,49 +1906,30 @@ private:
             const bool playable = info.definition && info.startingGold;
             const float x = 640.0f + (static_cast<float>(i) -
                 (static_cast<float>(all.size()) - 1.0f) * 0.5f) * 374.0f;
-            AddButton(std::string(info.name) + (selected ? "（已选）" : ""), Size(340, 50), Vec2(x, 566.0f),
-                      [this, id]() { SubmitSetup(ActionType::ChooseCharacter, static_cast<int>(id)); },
-                      playable && !selected && !me.characterConfirmed && !pendingSetup_, selected, 23.0f);
-            if (!playable)
-            {
-                AddLabel("角色资料不可用", 16.0f, Vec2(x, 502.0f), theme::kTextDim);
-                continue;
-            }
-            const auto data = GameSession::BuildCharacterData(id);
-            const auto& def = *info.definition;
-            float detailY = 534.0f;
-            const auto addDetail = [&](const std::string& text, float size, const Color3B& color, float gap) {
-                auto* label = AddLabel(text, size, Vec2(x, detailY), color, 335.0f);
-                label->setAnchorPoint(Vec2(0.5f, 1.0f));
-                detailY -= label->getContentSize().height + gap;
-            };
-            addDetail("生命上限 " + std::to_string(def.baseMaxHp) + "  ·  金币 " + std::to_string(*info.startingGold) +
-                      "  ·  能量 " + std::to_string(def.baseEnergy) + "  ·  抽牌 " + std::to_string(def.drawPerTurn),
-                      15.0f, theme::kHp, 12.0f);
-            addDetail("角色特色：" + data.mechanic, 15.0f, theme::kTextDim, 12.0f);
-            addDetail("初始遗物：" + data.starting_relic, 15.0f, theme::kGold, 5.0f);
-            addDetail(RelicDesc(data.starting_relic), 14.0f, theme::kTextDim, 12.0f);
-            std::vector<CardRef> starterCards;
-            for (const auto& card : data.starting_deck) starterCards.push_back({card.definition_id, card.upgraded});
-            auto deck = SummarizeCards(starterCards);
-            addDetail("初始牌组（" + std::to_string(starterCards.size()) + " 张）：" + PreviewNames(deck),
-                      14.0f, theme::kTextDim, 0.0f);
-            detailBottom = std::min(detailBottom, detailY);
-            if (selected)
+            const auto data = playable ? GameSession::BuildCharacterData(id) : CharacterData{};
+            auto* choice = AddButton("", Size(324, 280), Vec2(x, 480),
+                [this, id]() { SubmitSetup(ActionType::ChooseCharacter, static_cast<int>(id)); },
+                playable && !selected && !me.characterConfirmed && !pendingSetup_);
+            auto* face = Node::create();
+            choice->addChild(face, 1);
+            if (auto* portrait = art::Portrait(face, data.id, 324, 280))
+                portrait->setColor(selected ? Color3B::WHITE : Color3B(167, 157, 148));
+            auto* name = theme::MakeLabel(playable ? std::string(info.name) : "角色资料不可用",
+                                          40, selected ? theme::kGold : theme::kText);
+            name->enableOutline(Color4B::BLACK, 2);
+            theme::FitLabelToBox(name, 296, 55);
+            name->setPosition(0, -98);
+            face->addChild(name);
+            if (selected && playable)
             {
                 canConfirm = true;
-                selectedDeck = std::move(deck);
+                std::vector<CardRef> cards;
+                for (const auto& card : data.starting_deck)
+                    cards.push_back({card.definition_id, card.upgraded});
+                selectedDeck = SummarizeCards(cards);
             }
         }
-
-        // Reserve the footer and copy counts; size previews to the actual tallest detail column.
-        constexpr float kPreviewBottom = 151.0f;
-        const float previewTop = detailBottom - 17.0f;
-        if (previewTop > kPreviewBottom)
-        {
-            const float scale = std::min(0.83f, (previewTop - kPreviewBottom) / kCardHeight);
-            BuildCardPreview(selectedDeck, (previewTop + kPreviewBottom) * 0.5f, scale);
-        }
+        BuildCardPreview(selectedDeck, 237, std::min(0.83f, 166.0f / kCardHeight));
         AddLabel(me.characterConfirmed ? "你已确定角色" : pendingSetup_ ? "等待房主同步…" :
                  canConfirm ? "已选择角色，确认后不可更改" : "点击角色查看初始牌组", 16.0f,
                  Vec2(298.0f, 108.0f), theme::kGold);
