@@ -74,7 +74,7 @@ HostSession::HostSession(TcpSocket listener, protocol::RoomId room, std::string 
                          std::unique_ptr<IBattleCore> core, protocol::RunId runId)
     : listener_(std::move(listener)),
       core_(std::move(core)),
-      room_(room, hostName, protocol::kHostPlayer, protocol::kGuestPlayer, 4),
+      room_(room, hostName),
       roomId_(room),
       runId_(runId)
 {
@@ -102,27 +102,12 @@ std::uint16_t HostSession::Port() const
 
 bool HostSession::Resumable() const
 {
-    if (completed_) return false;
-    const protocol::RoomState state = room_.Snapshot();
-    for (const auto& player : state.players)
-    {
-        if (player.isHost) continue;
-        if (room_.HasPlayer(player.player) && !room_.PlayerConnected(player.player))
-        {
-            return true;
-        }
-    }
-    return false;
+    return !completed_ && room_.HasGuest() && !room_.GuestConnected();
 }
 
 const std::string& HostSession::GuestCredential() const
 {
     return room_.GuestCredential();
-}
-
-const std::string& HostSession::PlayerCredential(protocol::PlayerId player) const
-{
-    return room_.PlayerCredential(player);
 }
 
 void HostSession::RestoreGuestSeat(const std::string& displayName,
@@ -131,27 +116,11 @@ void HostSession::RestoreGuestSeat(const std::string& displayName,
     room_.RestoreGuest(displayName, credential);
 }
 
-void HostSession::RestorePlayerSeat(protocol::PlayerId player, const std::string& displayName,
-                                    const std::string& credential)
-{
-    room_.RestorePlayer(player, displayName, credential);
-}
-
-void HostSession::LockJoins()
-{
-    joinsLocked_ = true;
-}
-
-bool HostSession::JoinsLocked() const
-{
-    return joinsLocked_;
-}
-
 bool HostSession::ArmPendingRestoredBattle(const protocol::RoomCheckpoint& checkpoint,
                                            RestoreBattleFactory restoreFactory,
                                            protocol::BattleId fresh)
 {
-    if (!restoreFactory || room_.Phase() != protocol::RoomPhase::Lobby || room_.PlayerCount() < 2)
+    if (!restoreFactory || room_.Phase() != protocol::RoomPhase::Lobby || !room_.HasGuest())
     {
         return false;
     }
@@ -164,62 +133,35 @@ bool HostSession::ArmPendingRestoredBattle(const protocol::RoomCheckpoint& check
 
 void HostSession::PauseAndCloseGuests(protocol::RoomPauseReason reason)
 {
-    for (auto& link : guests_)
+    if (guest_.has_value() && guestJoined_)
     {
-        if (link.connection.has_value() && link.joined)
-        {
-            protocol::RoomPausedNotice notice;
-            notice.reason = reason;
-            notice.room = roomId_;
-            notice.runId = runId_;
-            link.connection->Send(protocol::Message{notice});
-        }
-        if (link.connection.has_value()) link.connection->Close();
-        link.connection.reset();
-        link.joined = false;
-        link.player = protocol::PlayerId{};
+        protocol::RoomPausedNotice notice;
+        notice.reason = reason;
+        notice.room = roomId_;
+        notice.runId = runId_;
+        guest_->Send(protocol::Message{notice});
     }
-    guestSavedQuit_.fill(false);
-    guestLeft_.fill(false);
+    if (guest_.has_value())
+    {
+        guest_->Close();
+        guest_.reset();
+    }
+    guestJoined_ = false;
+    guestSavedQuit_ = false;
+    guestLeft_ = false;
 }
 
 bool HostSession::TakeGuestSavedQuit()
 {
-    bool value = false;
-    for (std::size_t i = 0; i < guestSavedQuit_.size(); ++i)
-    {
-        value = value || guestSavedQuit_[i];
-        guestSavedQuit_[i] = false;
-    }
-    return value;
-}
-
-bool HostSession::TakeGuestSavedQuit(protocol::PlayerId player)
-{
-    const auto id = static_cast<std::size_t>(static_cast<std::uint64_t>(player));
-    if (id >= guestSavedQuit_.size()) return false;
-    const bool value = guestSavedQuit_[id];
-    guestSavedQuit_[id] = false;
+    const bool value = guestSavedQuit_;
+    guestSavedQuit_ = false;
     return value;
 }
 
 bool HostSession::TakeGuestLeft()
 {
-    bool value = false;
-    for (std::size_t i = 0; i < guestLeft_.size(); ++i)
-    {
-        value = value || guestLeft_[i];
-        guestLeft_[i] = false;
-    }
-    return value;
-}
-
-bool HostSession::TakeGuestLeft(protocol::PlayerId player)
-{
-    const auto id = static_cast<std::size_t>(static_cast<std::uint64_t>(player));
-    if (id >= guestLeft_.size()) return false;
-    const bool value = guestLeft_[id];
-    guestLeft_[id] = false;
+    const bool value = guestLeft_;
+    guestLeft_ = false;
     return value;
 }
 
@@ -242,18 +184,14 @@ void HostSession::SetAdventureHandler(
 bool HostSession::SendAdventureState(std::uint64_t revision,
                                      const std::vector<std::uint8_t>& payload)
 {
+    if (!guestJoined_ || !guest_.has_value())
+    {
+        return false;
+    }
     protocol::AdventureStateMessage message;
     message.revision = revision;
     message.payload = payload;
-    bool any = false;
-    bool sent = true;
-    for (auto& link : guests_)
-    {
-        if (!link.joined || !link.connection.has_value()) continue;
-        any = true;
-        sent = link.connection->Send(protocol::Message{message}) && sent;
-    }
-    return any && sent;
+    return guest_->Send(protocol::Message{message});
 }
 
 bool HostSession::SetLocalReady(bool ready)
@@ -338,7 +276,7 @@ bool HostSession::StartAdventureBattleLocal(const protocol::BattleSetup& setup,
                                              const protocol::RoomCheckpoint& checkpoint,
                                              RestoreBattleFactory restoreFactory)
 {
-    if (room_.Phase() != protocol::RoomPhase::Lobby || room_.PlayerCount() < 2)
+    if (room_.Phase() != protocol::RoomPhase::Lobby || !room_.HasGuest())
     {
         return false;
     }
@@ -347,12 +285,10 @@ bool HostSession::StartAdventureBattleLocal(const protocol::BattleSetup& setup,
     {
         return false;
     }
-    for (std::uint64_t id = 2; id <= 4; ++id)
+    const RoomError guestReady = room_.SetReady(protocol::kGuestPlayer, true);
+    if (guestReady != RoomError::None && guestReady != RoomError::AlreadyReady)
     {
-        const protocol::PlayerId player{id};
-        if (!room_.HasPlayer(player)) continue;
-        const RoomError guestReady = room_.SetReady(player, true);
-        if (guestReady != RoomError::None && guestReady != RoomError::AlreadyReady) return false;
+        return false;
     }
     return StartBattleLocal(setup, checkpoint, std::move(restoreFactory));
 }
@@ -373,15 +309,10 @@ bool HostSession::RestartBattleLocal(const protocol::BattleSetup& setup,
         stopped.stopped = protocol::BattleStopReason::RoomAborted;
     }
     Dispatch(stopped);
-    if (room_.SetReady(protocol::kHostPlayer, true) != RoomError::None)
+    if (room_.SetReady(protocol::kHostPlayer, true) != RoomError::None ||
+        room_.SetReady(protocol::kGuestPlayer, true) != RoomError::None)
     {
         return false;
-    }
-    for (std::uint64_t id = 2; id <= 4; ++id)
-    {
-        const protocol::PlayerId player{id};
-        if (!room_.HasPlayer(player)) continue;
-        if (room_.SetReady(player, true) != RoomError::None) return false;
     }
     return StartBattleLocal(setup, checkpoint, std::move(restoreFactory));
 }
@@ -418,21 +349,20 @@ bool HostSession::LaunchBattle(const protocol::BattleSetup& setup)
     activeBattle_ = effective.battle;
     currentSetup_ = effective;
     battleRunning_ = true;
-    for (auto& link : guests_)
+    if (guestJoined_ && guest_.has_value())
     {
-        if (!link.joined || !link.connection.has_value()) continue;
         protocol::StartBattleMessage start;
         start.setup = effective;
         start.setup.seed = 0;
         for (auto& player : start.setup.players)
-            if (player.player != link.player) player.permanentDeck.clear();
+            if (player.player != protocol::kGuestPlayer) player.permanentDeck.clear();
         start.map = core_->StartedMap();
         // A core may omit its display projection. Do not lose the setup if it returns malformed data.
         if (start.map && !protocol::IsValidBattleMap(*start.map))
         {
             start.map.reset();
         }
-        link.connection->Send(protocol::Message{std::move(start)});
+        SendToGuest(protocol::Message{std::move(start)});
     }
     BroadcastRoomState();
     Dispatch(result.update);
@@ -455,83 +385,17 @@ void HostSession::TryLaunchPendingRestoredBattle()
     }
 }
 
-void HostSession::ClearLink(std::size_t slot)
-{
-    if (slot >= guests_.size()) return;
-    if (guests_[slot].connection.has_value()) guests_[slot].connection->Close();
-    guests_[slot].connection.reset();
-    guests_[slot].joined = false;
-    guests_[slot].player = protocol::PlayerId{};
-}
-
-HostSession::GuestLink* HostSession::FindLink(protocol::PlayerId player)
-{
-    if (static_cast<std::uint64_t>(player) < 2) return nullptr;
-    for (auto& link : guests_)
-    {
-        if (link.connection.has_value() && link.joined && link.player == player) return &link;
-    }
-    return nullptr;
-}
-
-const HostSession::GuestLink* HostSession::FindLink(protocol::PlayerId player) const
-{
-    if (static_cast<std::uint64_t>(player) < 2) return nullptr;
-    for (const auto& link : guests_)
-    {
-        if (link.connection.has_value() && link.joined && link.player == player) return &link;
-    }
-    return nullptr;
-}
-
-bool HostSession::IsGuestSeat(protocol::PlayerId player) const
-{
-    const auto id = static_cast<std::uint64_t>(player);
-    return id >= 2 && id <= 4;
-}
-
-void HostSession::SendToPlayer(protocol::PlayerId player, const protocol::Message& message)
-{
-    for (auto& link : guests_)
-    {
-        if (link.connection.has_value() && link.joined && link.player == player)
-        {
-            link.connection->Send(message);
-            return;
-        }
-    }
-}
-
-void HostSession::BroadcastToGuests(const protocol::Message& message)
-{
-    for (auto& link : guests_)
-    {
-        if (link.connection.has_value() && link.joined) link.connection->Send(message);
-    }
-}
-
 void HostSession::Poll()
 {
     TcpSocket incoming;
     while (listener_.Accept(incoming))
     {
-        std::size_t freeSlot = guests_.size();
-        for (std::size_t i = 0; i < guests_.size(); ++i)
+        FramedConnection connection(std::move(incoming));
+        if (guest_.has_value())
         {
-            if (!guests_[i].connection.has_value())
-            {
-                freeSlot = i;
-                break;
-            }
-        }
-        if (freeSlot == guests_.size())
-        {
-            FramedConnection connection(std::move(incoming));
             protocol::JoinRoomResponse response;
             response.accepted = false;
             response.reason = protocol::JoinRejectReason::RoomFull;
-            response.runId = runId_;
-            response.state = room_.Snapshot();
             connection.Send(protocol::Message{response});
             // 读出对端已发送的加入请求再关闭，避免带未读数据关闭触发 RST 导致拒绝回执丢失。
             std::vector<protocol::Message> discarded;
@@ -540,199 +404,131 @@ void HostSession::Poll()
         }
         else
         {
-            guests_[freeSlot].connection.emplace(std::move(incoming));
-            guests_[freeSlot].joined = false;
-            guests_[freeSlot].player = protocol::PlayerId{};
+            guest_ = std::move(connection);
+            guestJoined_ = false;
         }
         incoming = TcpSocket();
     }
 
-    for (std::size_t i = 0; i < guests_.size(); ++i)
+    if (guest_.has_value())
     {
-        if (!guests_[i].connection.has_value()) continue;
         std::vector<protocol::Message> messages;
-        const ConnectionPollStatus status = guests_[i].connection->Poll(messages);
+        const ConnectionPollStatus status = guest_->Poll(messages);
         for (const protocol::Message& message : messages)
         {
-            if (!guests_[i].connection.has_value()) break;
-            HandleGuestMessage(i, message);
+            if (!guest_.has_value())
+            {
+                break;
+            }
+            HandleGuestMessage(message);
         }
-        if (status != ConnectionPollStatus::Ok && guests_[i].connection.has_value())
+        if (status != ConnectionPollStatus::Ok && guest_.has_value())
         {
-            lastError_ = guests_[i].connection->LastError();
-            HandleGuestDisconnected(i);
+            lastError_ = guest_->LastError();
+            HandleGuestDisconnected();
         }
     }
     TryLaunchPendingRestoredBattle();
 }
 
-void HostSession::LostPlayer(protocol::PlayerId player, bool keepReservedSeat)
+void HostSession::HandleGuestMessage(const protocol::Message& message)
 {
-    if (!IsGuestSeat(player)) return;
-    const bool inBattle = battleRunning_ && activeBattle_.has_value() &&
-                          room_.Phase() == protocol::RoomPhase::InBattle;
-    if (inBattle)
-    {
-        const protocol::BattleId oldBattle = *activeBattle_;
-        protocol::BattleUpdate stopped = core_->Abort(oldBattle, protocol::BattleStopReason::RoomAborted);
-        if (!stopped.stopped.has_value()) stopped.stopped = protocol::BattleStopReason::RoomAborted;
-        Dispatch(stopped);
-        if (keepReservedSeat)
-        {
-            room_.ReservePlayer(player);
-            // Remaining connected guests should not have to re-ready manually
-            // just because a different seat dropped. The reconnecting seat is
-            // still required to send its own ready request.
-            for (std::uint64_t id = 2; id <= 4; ++id)
-            {
-                const protocol::PlayerId other{id};
-                if (other == player) continue;
-                if (room_.HasPlayer(other) && room_.PlayerConnected(other))
-                    room_.SetReady(other, true);
-            }
-            if (hasCheckpoint_ && restoreFactory_)
-            {
-                pendingRestoredSetup_ = restoreFactory_(checkpoint_, protocol::BattleId{
-                    static_cast<std::uint64_t>(oldBattle) + 1});
-            }
-        }
-        else
-        {
-            room_.LeavePlayer(player);
-            pendingRestoredSetup_.reset();
-        }
-        BroadcastRoomState();
-        return;
-    }
-    if (keepReservedSeat) room_.ReservePlayer(player);
-    else room_.LeavePlayer(player);
-    BroadcastRoomState();
-}
-
-void HostSession::HandleGuestDisconnected(std::size_t slot)
-{
-    if (slot >= guests_.size()) return;
-    const bool joined = guests_[slot].joined;
-    const protocol::PlayerId player = guests_[slot].player;
-    ClearLink(slot);
-    if (joined) LostPlayer(player, true);
-}
-
-void HostSession::HandleGuestMessage(std::size_t slot, const protocol::Message& message)
-{
-    if (slot >= guests_.size() || !guests_[slot].connection.has_value()) return;
-    auto send = [&](const protocol::Message& value) {
-        if (guests_[slot].connection.has_value()) guests_[slot].connection->Send(value);
-    };
-    std::visit([&](const auto& value)
+    std::visit([this](const auto& value)
     {
         using T = std::decay_t<decltype(value)>;
         if constexpr (std::is_same_v<T, protocol::JoinRoomRequest>)
         {
-            GuestLink& link = guests_[slot];
             protocol::JoinRoomResponse response;
-            response.runId = runId_;
-            response.state = room_.Snapshot();
             if (!value.hasRoom || value.room != roomId_)
             {
+                response.accepted = false;
                 response.reason = protocol::JoinRejectReason::RoomNotFound;
-                send(protocol::Message{response});
-                ClearLink(slot);
+                response.state = room_.Snapshot();
+                SendToGuest(protocol::Message{response});
+                if (guest_.has_value())
+                {
+                    guest_->Close();
+                    guest_.reset();
+                }
                 return;
             }
             if (completed_)
             {
+                response.accepted = false;
                 response.reason = protocol::JoinRejectReason::RoomCompleted;
-                send(protocol::Message{response});
-                ClearLink(slot);
+                response.state = room_.Snapshot();
+                SendToGuest(protocol::Message{response});
+                if (guest_.has_value())
+                {
+                    guest_->Close();
+                    guest_.reset();
+                }
                 return;
             }
-
-            const bool wasJoined = link.joined;
             const bool hasCredential = !value.credential.empty();
-            protocol::PlayerId target = wasJoined ? link.player : protocol::PlayerId{};
             std::string issued;
-            if (!wasJoined)
+            if (!hasCredential)
             {
-                if (hasCredential)
+                issued = GenerateReconnectCredential();
+                if (!IsValidReconnectCredential(issued))
                 {
-                    const auto found = room_.FindGuestByCredential(value.credential);
-                    if (!found.has_value())
+                    response.accepted = false;
+                    response.reason = protocol::JoinRejectReason::InvalidCredential;
+                    response.state = room_.Snapshot();
+                    SendToGuest(protocol::Message{response});
+                    if (guest_.has_value())
                     {
-                        bool anyGuest = false;
-                        for (const auto& player : room_.Snapshot().players)
-                            anyGuest = anyGuest || !player.isHost;
-                        response.reason = anyGuest ? protocol::JoinRejectReason::InvalidCredential
-                                                   : protocol::JoinRejectReason::RoomExpired;
-                        send(protocol::Message{response});
-                        ClearLink(slot);
-                        return;
+                        guest_->Close();
+                        guest_.reset();
                     }
-                    target = *found;
-                }
-                else
-                {
-                    if (joinsLocked_)
-                    {
-                        response.reason = protocol::JoinRejectReason::RoomInProgress;
-                        send(protocol::Message{response});
-                        ClearLink(slot);
-                        return;
-                    }
-                    target = room_.FirstFreeGuestSeat();
-                    if (target == protocol::PlayerId{0})
-                    {
-                        response.reason = protocol::JoinRejectReason::RoomFull;
-                        send(protocol::Message{response});
-                        ClearLink(slot);
-                        return;
-                    }
-                    issued = GenerateReconnectCredential();
-                    if (!IsValidReconnectCredential(issued))
-                    {
-                        response.reason = protocol::JoinRejectReason::InvalidCredential;
-                        send(protocol::Message{response});
-                        ClearLink(slot);
-                        return;
-                    }
+                    return;
                 }
             }
-
-            const JoinOutcome outcome = room_.JoinPlayer(
-                target, value.displayName, value.credential, hasCredential || wasJoined ? std::string{} : issued);
+            const JoinOutcome outcome =
+                room_.JoinGuest(value.displayName, value.credential, issued);
             response.accepted = outcome.accepted;
-            response.resumed = outcome.resumed;
             response.reason = outcome.reason;
             response.state = room_.Snapshot();
-            response.player = outcome.accepted ? target : protocol::PlayerId{};
-            response.issuedCredential = (outcome.accepted && !hasCredential && !wasJoined) ? issued : std::string{};
+            response.runId = runId_;
             if (outcome.accepted)
             {
-                link.player = target;
-                link.joined = true;
-                send(protocol::Message{response});
+                guestJoined_ = true;
+                response.player = protocol::kGuestPlayer;
+                response.resumed = outcome.resumed;
+                response.issuedCredential = hasCredential ? std::string{} : issued;
+                SendToGuest(protocol::Message{response});
                 BroadcastRoomState();
-                TryLaunchPendingRestoredBattle();
                 return;
             }
-            send(protocol::Message{response});
-            if (outcome.reason != protocol::JoinRejectReason::InvalidName)
+            SendToGuest(protocol::Message{response});
+            if (outcome.reason != protocol::JoinRejectReason::InvalidName && guest_.has_value())
             {
-                ClearLink(slot);
-                if (wasJoined) LostPlayer(target, true);
+                guest_->Close();
+                guest_.reset();
+                if (guestJoined_)
+                {
+                    // 已加入的访客重复发送加入请求视为断开连接，走统一的断线处理。
+                    HandleGuestDisconnected();
+                }
             }
         }
         else if constexpr (std::is_same_v<T, protocol::ReadyRequest>)
         {
-            if (!guests_[slot].joined)
+            if (!guestJoined_)
             {
-                send(protocol::Message{protocol::ProtocolErrorMessage{401, "join room first"}});
+                protocol::ProtocolErrorMessage error;
+                error.code = 401;
+                error.detail = "join room first";
+                SendToGuest(protocol::Message{error});
                 return;
             }
-            const RoomError roomError = room_.SetReady(guests_[slot].player, value.ready);
+            const RoomError roomError = room_.SetReady(protocol::kGuestPlayer, value.ready);
             if (roomError != RoomError::None)
             {
-                send(protocol::Message{protocol::ProtocolErrorMessage{409, "ready state rejected"}});
+                protocol::ProtocolErrorMessage error;
+                error.code = 409;
+                error.detail = "ready state rejected";
+                SendToGuest(protocol::Message{error});
                 return;
             }
             BroadcastRoomState();
@@ -740,37 +536,69 @@ void HostSession::HandleGuestMessage(std::size_t slot, const protocol::Message& 
         }
         else if constexpr (std::is_same_v<T, protocol::LeaveRoomRequest>)
         {
-            if (!guests_[slot].joined)
+            if (!guestJoined_)
             {
-                send(protocol::Message{protocol::ProtocolErrorMessage{401, "join room first"}});
+                protocol::ProtocolErrorMessage error;
+                error.code = 401;
+                error.detail = "join room first";
+                SendToGuest(protocol::Message{error});
                 return;
             }
             protocol::LeaveRoomAck ack;
             ack.accepted = true;
-            send(protocol::Message{ack});
-            const protocol::PlayerId player = guests_[slot].player;
-            const bool savedQuit = value.reason == protocol::LeaveRoomReason::SavedAndQuit;
-            const auto seat = static_cast<std::size_t>(static_cast<std::uint64_t>(player));
-            if (savedQuit) guestSavedQuit_[seat] = true;
-            else guestLeft_[seat] = true;
-            ClearLink(slot);
-            LostPlayer(player, savedQuit);
+            SendToGuest(protocol::Message{ack});
+            const bool inBattle =
+                battleRunning_ && activeBattle_.has_value() &&
+                room_.Phase() == protocol::RoomPhase::InBattle;
+            if (value.reason == protocol::LeaveRoomReason::SavedAndQuit)
+            {
+                guestSavedQuit_ = true;
+                if (inBattle)
+                {
+                    AbortBattleForDeparture(true);
+                }
+                else
+                {
+                    room_.ReserveGuest();
+                }
+            }
+            else
+            {
+                guestLeft_ = true;
+                if (inBattle)
+                {
+                    AbortBattleForDeparture(false);
+                }
+                else
+                {
+                    room_.LeaveGuest();
+                }
+            }
+            guestJoined_ = false;
+            if (guest_.has_value())
+            {
+                guest_->Close();
+                guest_.reset();
+            }
         }
         else if constexpr (std::is_same_v<T, protocol::CommandEnvelopeMessage>)
         {
-            if (!guests_[slot].joined)
+            if (!guestJoined_)
             {
-                send(protocol::Message{protocol::ProtocolErrorMessage{401, "join room first"}});
+                protocol::ProtocolErrorMessage error;
+                error.code = 401;
+                error.detail = "join room first";
+                SendToGuest(protocol::Message{error});
                 return;
             }
-            const protocol::BattleUpdate update = core_->Submit(guests_[slot].player, value.envelope);
+            const protocol::BattleUpdate update = core_->Submit(protocol::kGuestPlayer, value.envelope);
             Dispatch(update);
         }
         else if constexpr (std::is_same_v<T, protocol::SnapshotRequestMessage>)
         {
-            if (!guests_[slot].joined)
+            if (!guestJoined_)
             {
-                send(protocol::Message{protocol::ProtocolErrorMessage{401, "join room first"}});
+                SendToGuest(protocol::Message{protocol::ProtocolErrorMessage{401, "join room first"}});
                 return;
             }
             if (battleRunning_ && activeBattle_ == value.battle)
@@ -779,47 +607,112 @@ void HostSession::HandleGuestMessage(std::size_t slot, const protocol::Message& 
                 if (snapshot.stamp.battle == value.battle)
                 {
                     protocol::SnapshotResponseMessage response;
-                    response.snapshot = SnapshotForSeat(snapshot, guests_[slot].player, *core_, true);
-                    send(protocol::Message{std::move(response)});
+                    response.snapshot = SnapshotForSeat(snapshot, protocol::kGuestPlayer, *core_, true);
+                    SendToGuest(protocol::Message{std::move(response)});
                     return;
                 }
             }
-            send(protocol::Message{protocol::ProtocolErrorMessage{404, "no matching active battle"}});
+            SendToGuest(protocol::Message{protocol::ProtocolErrorMessage{404, "no matching active battle"}});
         }
         else if constexpr (std::is_same_v<T, protocol::AdventureActionMessage>)
         {
-            if (!guests_[slot].joined)
+            if (!guestJoined_)
             {
-                send(protocol::Message{protocol::ProtocolErrorMessage{401, "join room first"}});
+                protocol::ProtocolErrorMessage error;
+                error.code = 401;
+                error.detail = "join room first";
+                SendToGuest(protocol::Message{error});
                 return;
             }
-            if (adventureHandler_) adventureHandler_(guests_[slot].player, value.payload);
+            if (adventureHandler_)
+            {
+                adventureHandler_(protocol::kGuestPlayer, value.payload);
+            }
         }
         else if constexpr (std::is_same_v<T, protocol::PingMessage>)
         {
             protocol::PongMessage pong;
             pong.nonce = value.nonce;
-            send(protocol::Message{pong});
+            SendToGuest(protocol::Message{pong});
         }
         else
         {
-            send(protocol::Message{protocol::ProtocolErrorMessage{400, "unexpected message from guest"}});
+            protocol::ProtocolErrorMessage error;
+            error.code = 400;
+            error.detail = "unexpected message from guest";
+            SendToGuest(protocol::Message{error});
         }
     }, message);
 }
 
+void HostSession::HandleGuestDisconnected()
+{
+    guest_.reset();
+    if (!guestJoined_)
+    {
+        return;
+    }
+    guestJoined_ = false;
+    if (battleRunning_ && activeBattle_.has_value() && room_.Phase() == protocol::RoomPhase::InBattle)
+    {
+        const protocol::BattleId oldBattle = *activeBattle_;
+        const protocol::BattleUpdate stoppedUpdate = core_->Abort(oldBattle, protocol::BattleStopReason::RoomAborted);
+        battleRunning_ = false;
+        activeBattle_.reset();
+        Dispatch(stoppedUpdate);
+        room_.ReserveGuest();
+        if (hasCheckpoint_ && restoreFactory_)
+        {
+            const protocol::BattleId fresh{static_cast<std::uint64_t>(oldBattle) + 1};
+            pendingRestoredSetup_ = restoreFactory_(checkpoint_, fresh);
+        }
+    }
+    else
+    {
+        room_.ReserveGuest();
+    }
+}
+
+void HostSession::AbortBattleForDeparture(bool keepReservedSeat)
+{
+    const protocol::BattleId oldBattle = *activeBattle_;
+    const protocol::BattleUpdate stoppedUpdate =
+        core_->Abort(oldBattle, protocol::BattleStopReason::RoomAborted);
+    battleRunning_ = false;
+    activeBattle_.reset();
+    Dispatch(stoppedUpdate);
+    if (keepReservedSeat)
+    {
+        room_.ReserveGuest();
+        if (hasCheckpoint_ && restoreFactory_)
+        {
+            const protocol::BattleId fresh{static_cast<std::uint64_t>(oldBattle) + 1};
+            pendingRestoredSetup_ = restoreFactory_(checkpoint_, fresh);
+        }
+    }
+    else
+    {
+        room_.LeaveGuest();
+    }
+}
+
+void HostSession::SendToGuest(const protocol::Message& message)
+{
+    if (guest_.has_value())
+    {
+        guest_->Send(message);
+    }
+}
+
 void HostSession::BroadcastRoomState()
 {
+    if (!guestJoined_ || !guest_.has_value())
+    {
+        return;
+    }
     protocol::RoomStateUpdate update;
     update.state = room_.Snapshot();
-    bool anyGuest = false;
-    for (auto& link : guests_)
-    {
-        if (!link.joined || !link.connection.has_value()) continue;
-        anyGuest = true;
-        link.connection->Send(protocol::Message{update});
-    }
-    (void)anyGuest;
+    guest_->Send(protocol::Message{update});
 }
 
 void HostSession::Dispatch(const protocol::BattleUpdate& update)
@@ -831,14 +724,16 @@ void HostSession::Dispatch(const protocol::BattleUpdate& update)
         if (seat == protocol::kHostPlayer)
         {
             local.results.push_back(result);
-            continue;
         }
-        if (FindLink(seat) != nullptr)
+        else if (seat == protocol::kGuestPlayer)
         {
-            protocol::CommandResultMessage message;
-            message.routedTo = seat;
-            message.result = result;
-            SendToPlayer(seat, protocol::Message{message});
+            if (guestJoined_ && guest_.has_value())
+            {
+                protocol::CommandResultMessage message;
+                message.routedTo = protocol::kGuestPlayer;
+                message.result = result;
+                guest_->Send(protocol::Message{message});
+            }
         }
     }
     if (update.frame.has_value())
@@ -847,27 +742,22 @@ void HostSession::Dispatch(const protocol::BattleUpdate& update)
         const auto authority = core_->Snapshot().stamp;
         const bool current = authority.battle == stamp.battle && authority.version == stamp.version;
         local.frame = FrameForSeat(*update.frame, protocol::kHostPlayer, *core_, current);
-        for (auto& link : guests_)
+        if (guestJoined_ && guest_.has_value())
         {
-            if (!link.joined || !link.connection.has_value()) continue;
             protocol::BattleFrameMessage message;
-            message.frame = FrameForSeat(*update.frame, link.player, *core_, current);
-            link.connection->Send(protocol::Message{message});
+            message.frame = FrameForSeat(*update.frame, protocol::kGuestPlayer, *core_, current);
+            guest_->Send(protocol::Message{message});
         }
     }
     if (update.stopped.has_value())
     {
         local.stopped = update.stopped;
-        if (activeBattle_.has_value())
+        if (guestJoined_ && guest_.has_value() && activeBattle_.has_value())
         {
-            for (auto& link : guests_)
-            {
-                if (!link.joined || !link.connection.has_value()) continue;
-                protocol::BattleStoppedMessage message;
-                message.battle = *activeBattle_;
-                message.reason = *update.stopped;
-                link.connection->Send(protocol::Message{message});
-            }
+            protocol::BattleStoppedMessage message;
+            message.battle = *activeBattle_;
+            message.reason = *update.stopped;
+            guest_->Send(protocol::Message{message});
         }
         battleRunning_ = false;
         activeBattle_.reset();
@@ -916,38 +806,12 @@ protocol::RoomState HostSession::CurrentRoom() const
 
 bool HostSession::GuestConnected() const
 {
-    for (const auto& link : guests_)
-        if (link.connection.has_value()) return true;
-    return false;
+    return guest_.has_value();
 }
 
 bool HostSession::GuestJoined() const
 {
-    return GuestJoined(protocol::kGuestPlayer);
-}
-
-bool HostSession::GuestJoined(protocol::PlayerId player) const
-{
-    return FindLink(player) != nullptr;
-}
-
-std::size_t HostSession::GuestConnectionCount() const
-{
-    std::size_t count = 0;
-    for (const auto& link : guests_)
-        if (link.connection.has_value()) ++count;
-    return count;
-}
-
-bool HostSession::AllGuestsJoined() const
-{
-    if (room_.PlayerCount() < 2) return false;
-    for (std::uint64_t id = 2; id <= 4; ++id)
-    {
-        const protocol::PlayerId player{id};
-        if (room_.HasPlayer(player) && !room_.PlayerConnected(player)) return false;
-    }
-    return true;
+    return guestJoined_;
 }
 
 bool HostSession::BattleRunning() const
@@ -981,15 +845,12 @@ const std::string& HostSession::LastError() const
 
 void HostSession::Close()
 {
-    for (auto& link : guests_)
+    if (guest_.has_value())
     {
-        if (link.connection.has_value()) link.connection->Close();
-        link.connection.reset();
-        link.joined = false;
-        link.player = protocol::PlayerId{};
+        guest_->Close();
+        guest_.reset();
     }
-    guestSavedQuit_.fill(false);
-    guestLeft_.fill(false);
+    guestJoined_ = false;
     currentSetup_.reset();
     listener_.Close();
 }

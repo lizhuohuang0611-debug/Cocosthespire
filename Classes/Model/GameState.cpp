@@ -1,4 +1,4 @@
-/***************************************************************************
+﻿/***************************************************************************
   文件名称：GameState.cpp
   功    能：实现入场、终局提交、技术中止及一次性奖励写回。
   调用关系：GameState 公共接口；应用从 BattleSystem 取得真实终局。
@@ -35,7 +35,7 @@ bool ValidCard(const ContentRegistry& content, const DeckEntry& entry) {
  ***************************************************************************/
 GameState::GameState(const ContentRegistry& content, std::vector<PlayerSetup> players)
     : content_(content), players_(std::move(players)) {
-  if (players_.empty() || players_.size() > 4) throw std::invalid_argument("Invalid seats");
+  if (players_.empty() || players_.size() > 2) throw std::invalid_argument("Invalid seats");
   std::set<PlayerId> seen;
   for (const auto& player : players_) {
     const auto* character = content_.findCharacter(player.character);

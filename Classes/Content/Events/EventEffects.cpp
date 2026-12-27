@@ -298,7 +298,7 @@ bool EventRun::ValidOption(const EventRoom& room, std::size_t option,
                            const std::vector<EventPlayer>& players) const {
   const auto id = room.id;
   const auto* event = FindEvent(id);
-  const bool duo = players.size() > 1;
+  const bool duo = players.size() == 2;
   if (!event || option >= event->options.size()) return false;
   if (id == Id::T12 && option == 1 && rooms_.Current()) {
     const auto& map = rooms_.Map();
@@ -387,10 +387,10 @@ std::optional<EventResult> EventRun::ResolveEventEffects(const EventRoom& room,
     } else if (item != tradeIns.end()) return std::nullopt;
     const auto it = targets.find(p.player);
     const std::vector<std::size_t> empty;
-    if (!EditDeck(room, p, players.size() > 1, it == targets.end() ? empty : it->second,
+    if (!EditDeck(room, p, players.size() == 2, it == targets.end() ? empty : it->second,
                   random, change)) return std::nullopt;
     if (auto rule = OfferFor(room.id, change.option, p.character)) {
-      const auto pool = Choices(*rule, players.size() > 1);
+      const auto pool = Choices(*rule, players.size() == 2);
       for (int i = 0; i < rule->groups; ++i) {
         auto group = SampleDistinct(pool, 3, picks);
         if (!group) return std::nullopt;

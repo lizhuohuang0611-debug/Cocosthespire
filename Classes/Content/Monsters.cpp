@@ -205,7 +205,7 @@ const MonsterEncounter* FindMonsterEncounter(EncounterGroup group) {
 }
 
 std::optional<EnemyLineup> ResolveEncounter(EncounterGroup group, std::size_t playerCount) {
-  if (playerCount < 1 || playerCount > 4) return std::nullopt;
+  if (playerCount != 1 && playerCount != 2) return std::nullopt;
   const auto* info = FindMonsterEncounter(group);
   if (!info || info->lineup.empty()) return std::nullopt;
   EnemyLineup lineup;

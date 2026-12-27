@@ -276,7 +276,7 @@ bool MeetsRequirement(EventId id, const EventPlayer& player) {
 }
 
 bool Eligible(const EventInfo& event, int stage, int floor, const std::vector<EventPlayer>& players) {
-  if (players.empty() || players.size() > 4 ||
+  if (players.empty() || players.size() > 2 ||
       (event.decision == EventDecision::Solo && players.size() != 1)) return false;
   const int pool = static_cast<int>(event.id) / 100;
   if (stage == 4) return floor == 1 && pool == 4;
@@ -287,7 +287,7 @@ bool Eligible(const EventInfo& event, int stage, int floor, const std::vector<Ev
   if (event.decision == EventDecision::Individual) {
     for (const auto& player : players) {
       for (std::size_t i = 0; i + 1 < event.options.size(); ++i) {
-        if (CanTrade(event.id, i, player, players.size() > 1)) return true;
+        if (CanTrade(event.id, i, player, players.size() == 2)) return true;
       }
     }
     return false;

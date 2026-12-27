@@ -37,12 +37,8 @@ const EventRoom* EventRun::Current() const {
 }
 
 bool EventRun::SamePlayers(const std::vector<EventPlayer>& players) const {
-  if (players.empty() || players.size() > 4) return false;
-  for (std::size_t i = 0; i < players.size(); ++i) {
-    for (std::size_t j = 0; j < i; ++j) {
-      if (players[i].player == players[j].player) return false;
-    }
-  }
+  if (players.empty() || players.size() > 2 ||
+      (players.size() == 2 && players[0].player == players[1].player)) return false;
   if (!seats_.empty() && seats_.size() != players.size()) return false;
   for (std::size_t i = 0; i < players.size(); ++i) {
     const auto& p = players[i];
@@ -102,7 +98,7 @@ bool EventRun::CanChoose(battle::PlayerId voter, std::size_t option,
   if (FindEvent(room->id)->decision == EventDecision::Individual) {
     // 交易尚未提交前允许本人修改选择（包括目标校验失败后选择离开）。
     return (room->phase == EventPhase::Choosing || room->phase == EventPhase::Chosen) &&
-           CanTrade(room->id, option, *it, players.size() > 1);
+           CanTrade(room->id, option, *it, players.size() == 2);
   }
   // 已选但尚未付款时资源可能改变；仅原分支失效才可重新决定，已开战不得改选。
   const bool stale = room->phase == EventPhase::Chosen && room->choice &&
@@ -126,7 +122,7 @@ bool EventRun::Choose(battle::PlayerId voter, std::size_t option,
     room.votes[voter] = option;
     for (const auto& p : players) {
       const auto it = room.votes.find(p.player);
-      if (it != room.votes.end() && !CanTrade(room.id, it->second, p, players.size() > 1)) {
+      if (it != room.votes.end() && !CanTrade(room.id, it->second, p, players.size() == 2)) {
         room.votes.erase(it);
       }
     }
@@ -145,36 +141,10 @@ bool EventRun::Choose(battle::PlayerId voter, std::size_t option,
     else ++it;
   }
   if (room.votes.size() < seats_.size()) return true;
-  std::size_t selected = 0;
-  if (seats_.size() == 2) {
-    // Preserve the original two-player RNG order for deterministic seeds.
-    const auto first = room.votes.at(seats_.front());
-    const auto last = room.votes.at(seats_.back());
-    if (first != last && FindEvent(room.id)->decision != EventDecision::Vote) return true;
-    selected = first == last || random_.Below(2) == 0 ? first : last;
-  } else {
-    // 共同决定要求所有人一致；投票决定按多数，平票时在最高票选项之间随机。
-    std::map<std::size_t, int> tally;
-    for (const auto seat : seats_) ++tally[room.votes.at(seat)];
-    if (tally.size() == 1) {
-      selected = tally.begin()->first;
-    } else if (FindEvent(room.id)->decision != EventDecision::Vote) {
-      return true;
-    } else {
-      int best = 0;
-      std::vector<std::size_t> tied;
-      for (const auto& [option, count] : tally) {
-        if (count > best) {
-          best = count;
-          tied.assign(1, option);
-        } else if (count == best) {
-          tied.push_back(option);
-        }
-      }
-      selected = tied.size() == 1 ? tied.front()
-                                  : tied[static_cast<std::size_t>(random_.Below(static_cast<int>(tied.size())))];
-    }
-  }
+  const auto first = room.votes.at(seats_.front());
+  const auto last = room.votes.at(seats_.back());
+  if (first != last && FindEvent(room.id)->decision != EventDecision::Vote) return true;
+  const auto selected = first == last || random_.Below(2) == 0 ? first : last;
   if (room.phase == EventPhase::Rematch) {
     room.rematch = selected == 1;
     room.phase = room.rematch ? EventPhase::Chosen : EventPhase::Reward;
@@ -246,7 +216,7 @@ std::optional<EventResult> EventRun::Settle(const std::vector<EventPlayer>& play
   if (individual) {
     for (const auto& p : players) {
       const auto it = room->votes.find(p.player);
-      if (it == room->votes.end() || !CanTrade(room->id, it->second, p, players.size() > 1)) return std::nullopt;
+      if (it == room->votes.end() || !CanTrade(room->id, it->second, p, players.size() == 2)) return std::nullopt;
     }
   } else if (!room->choice || (!fighting && !ValidOption(*room, *room->choice, players))) {
     return std::nullopt;

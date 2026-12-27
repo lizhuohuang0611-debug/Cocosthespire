@@ -75,7 +75,7 @@ public:
     virtual PlayResult ChooseTargets(const std::vector<int>& entity_ids) = 0;
 
     /// 指定当前栏位及其药水定义，防止快照更新后误用其他药水。
-    /// target_id 为界面实体（0 自身，-1 起依次为队友，正数为敌人），空表示无显式目标。
+    /// target_id 为界面实体（0 自身，-1 队友，正数为敌人），空表示无显式目标。
     virtual PlayResult UsePotion(std::size_t slot, int potion_id, std::optional<int> target_id)
     {
         (void)slot;

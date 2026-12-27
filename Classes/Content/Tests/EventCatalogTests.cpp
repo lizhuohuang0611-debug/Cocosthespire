@@ -191,8 +191,7 @@ void CheckPools() {
               std::vector<Id>{Id::F01, Id::F03, Id::F04, Id::F05}, "最终地图池或已见过滤错误");
   Require(EventCandidates(4, 2, {poor}, {}).empty() && EventCandidates(4, 0, {poor}, {}).empty() &&
           EventCandidates(0, 2, {poor}, {}).empty() && EventCandidates(5, 2, {poor}, {}).empty() &&
-          EventCandidates(1, 2, {}, {}).empty() &&
-          EventCandidates(1, 2, {poor, poor, poor, poor, poor}, {}).empty() &&
+          EventCandidates(1, 2, {}, {}).empty() && EventCandidates(1, 2, {poor, poor, poor}, {}).empty() &&
           !EligibleEvent(static_cast<Id>(28), 1, 2, {poor}), "非法地图、队伍或事件编号未拒绝");
 }
 

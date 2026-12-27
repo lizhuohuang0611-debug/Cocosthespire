@@ -38,7 +38,6 @@ struct PlayerView
 struct AllyView
 {
     bool present = false;
-    int seat = 0; // protocol player id (host=1, guests=2..4)
     std::string name = "队友";
     int hp = 0;
     int max_hp = 0;
@@ -84,8 +83,7 @@ struct PendingChoiceView
 struct BattleViewState
 {
     PlayerView player;
-    AllyView ally; // first ally for backward compatibility
-    std::vector<AllyView> allies; // all non-local players, snapshot order
+    AllyView ally;
     std::vector<EnemyView> enemies;
     std::vector<CardViewData> hand;
     int draw_pile_size = 0;

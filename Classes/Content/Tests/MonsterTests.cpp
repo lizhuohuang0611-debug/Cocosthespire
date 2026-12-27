@@ -127,9 +127,7 @@ void CheckCatalog() {
       const EncounterGroup key{pool, 2, group};
       Check(!FindMonsterEncounter(key) && !ResolveEncounter(key, 2), "接受了非法组号");
     }
-    Check(!ResolveEncounter({pool, 1, 1}, 0) && !ResolveEncounter({pool, 1, 1}, 5), "接受了非法人数");
-    Check(ResolveEncounter({pool, 1, 1}, 3) && ResolveEncounter({pool, 1, 1}, 4),
-          "三人或四人遭遇被拒绝");
+    Check(!ResolveEncounter({pool, 1, 1}, 0) && !ResolveEncounter({pool, 1, 1}, 3), "接受了非法人数");
   }
 }
 
@@ -1263,9 +1261,7 @@ void CheckRooms() {
                     !bossLineup->empty() && bossLineup->front() == BossDefinition(*map.boss, players)->id,
                     "地图 Boss 身份、随从站位或按人数解析的阵容错误");
             }
-            Check(!CurrentEnemies(rooms, 0) && !CurrentEnemies(rooms, 5) &&
-                  CurrentEnemies(rooms, 3) && CurrentEnemies(rooms, 4),
-                  "地图 Boss 人数边界错误");
+            Check(!CurrentEnemies(rooms, 0) && !CurrentEnemies(rooms, 3), "地图 Boss 接受了非法人数");
           } else {
             Check(!lineup, "非战斗房间不应有敌人");
           }
@@ -1279,9 +1275,8 @@ void CheckRooms() {
     Check(final.Enter(start) && !CurrentEnemies(final, 1), "最终图准备房不能提前开战");
     const auto room = final.Enter(3);
     Check(room && room->type == RoomType::Dragon && !room->encounter && !final.Map().boss &&
-          !CurrentEnemies(final, 0) && !CurrentEnemies(final, 5) &&
-          CurrentEnemies(final, 3) && CurrentEnemies(final, 4), "巨龙分池或人数校验错误");
-    for (auto players : {1, 2, 3, 4}) {
+          !CurrentEnemies(final, 0) && !CurrentEnemies(final, 3), "巨龙分池或人数校验错误");
+    for (auto players : {1, 2}) {
       const auto* dragon = DragonDefinition(players);
       const auto lineup = CurrentEnemies(final, players);
       Check(dragon && lineup && *lineup == EnemyLineup{dragon->id} && !MonsterForDefinition(dragon->id) &&
