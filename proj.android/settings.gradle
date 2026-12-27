@@ -1,0 +1,10 @@
+// Java 层与原生构建使用同一份引擎，允许本机指定独立副本。
+def local = new Properties()
+def config = file('local.properties')
+if (config.isFile()) {
+    config.withInputStream { local.load(it) }
+}
+gradle.ext.cocosRoot = file(local.getProperty('cocos.dir', '../third_party/cocos2d-x'))
+rootProject.name = 'CocosTheSpire'
+include ':app', ':libcocos2dx'
+project(':libcocos2dx').projectDir = new File(gradle.ext.cocosRoot, 'cocos/platform/android/libcocos2dx')

@@ -1028,7 +1028,11 @@ private:
         pickerScrollbar_->setPosition(area.origin.x + area.size.width + 6.0f, area.origin.y);
         content_->addChild(pickerScrollbar_, 65);
         auto* scroll_hint = theme::MakeLabel(
+#if defined(__ANDROID__)
+            "上下滑动查看 · 共 " + std::to_string(slots.size()) + " 张", 13.0f,
+#else
             "滚轮或拖动上下滚动 · 共 " + std::to_string(slots.size()) + " 张", 13.0f,
+#endif
             theme::kTextDim);
         scroll_hint->setPosition(area.origin.x + area.size.width * 0.5f,
                                  area.origin.y - 32.0f);
@@ -1827,8 +1831,11 @@ private:
     void BuildDisconnected()
     {
         BeginPanel("连接已断开", 660.0f, 280.0f);
-        AddLabel("与房主的连接已断开", 22.0f, Vec2(640.0f, 430.0f), theme::kHp);
-        AddLabel("当前战斗与地图进度保留在房主处，重新连接即可恢复。", 15.0f,
+        const auto& error = OnlineGame::Get().lobby().LastError();
+        auto* status = AddLabel(error.empty() ? "与房主的连接已断开" : error,
+                                22.0f, Vec2(640.0f, 430.0f), theme::kHp);
+        theme::FitLabelToBox(status, 590, 34);
+        AddLabel("若地址变化，请返回大厅搜索原房间并重新加入。", 15.0f,
                  Vec2(640.0f, 380.0f), theme::kTextDim);
         AddButton("重新连接", Size(220, 54), Vec2(540.0f, 300.0f), [this]() {
             auto& lobby = OnlineGame::Get().lobby();

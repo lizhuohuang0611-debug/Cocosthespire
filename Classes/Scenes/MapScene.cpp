@@ -208,7 +208,11 @@ public:
         };
         getEventDispatcher()->addEventListenerWithSceneGraphPriority(keys, this);
 
+#if CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID
+        auto* scroll_hint = theme::MakeLabel("上下滑动查看路线 · 点击房间进入", 13.0f, theme::kTextDim);
+#else
         auto* scroll_hint = theme::MakeLabel("拖动地图或滚轮上下滚动", 13.0f, theme::kTextDim);
+#endif
         scroll_hint->setPosition(kDesignWidth * 0.5f, 38.0f);
         addChild(scroll_hint, 21);
 

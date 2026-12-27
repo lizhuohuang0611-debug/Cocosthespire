@@ -284,12 +284,60 @@ void CheckDiscoveryJoinAndReady() {
     ++polls;
   }
   guest.Poll();
-  Require(!guest.GuestConnected() && !guest.LastError().empty(),
+  Require(!guest.GuestConnected() && !guest.GuestJoined() && !guest.LastError().empty(),
           "Guest did not report host shutdown");
   std::cout << "[PASS] OnlineLobby: discovery, join, both ready and host shutdown\n";
 }
 
+// 验证手动输入边界及失败时输出不被部分覆盖。
+void CheckDirectInput() {
+  std::string address;
+  std::uint16_t port = 0;
+  protocol::RoomId room = 0;
+  Require(network::ParseDirectInput("192.168.0.10/65535/18446744073709551615",
+                                    address, port, room) &&
+              address == "192.168.0.10" && port == 65535 && room == UINT64_MAX,
+          "Valid direct endpoint rejected");
+  Require(network::ParseDirectInput("192。168．0。10/65535/18446744073709551615",
+                                    address, port, room) &&
+              address == "192.168.0.10" && port == 65535 && room == UINT64_MAX,
+          "IME punctuation should produce a canonical IPv4 address");
+  for (const char* input : {"0.0.0.0/1/1", "255.255.255.255/1/1", "1.2.3.256/1/1",
+                            "1.2.3/1/1", "1.2.3.04/1/1", "1.2.3.4/0/1",
+                            "1.2.3.4/65536/1", "1.2.3.4/1/0", "1.2.3.4/1/1/1",
+                            "1.2.3.4/1/18446744073709551616", "1.2.3.4/1/-2"}) {
+    Require(!network::ParseDirectInput(input, address, port, room) &&
+                address == "192.168.0.10" && port == 65535 && room == UINT64_MAX,
+            "Invalid direct endpoint accepted or output modified");
+  }
+}
+
+// 模拟另一个应用占用发现端口，确认手动直连和关闭监听仍然有效。
+void CheckDirectOnlyHost() {
+  TestLobby host;
+  TestLobby guest;
+  auto config = HostConfig();
+  std::string error;
+  auto occupied = network::UdpSocket::Bind(config.bindAddress, 0, false, &error);
+  Require(occupied.IsValid(), "Could not reserve the UDP port");
+  config.discoveryPort = occupied.LocalPort();
+  config.allowDirectOnly = true;
+  Require(host.StartHost("Direct", "Host", nullptr, 0, config) &&
+              host.HostDiscoveryPort() == 0 && host.HostTcpPort() != 0,
+          "TCP should remain available when discovery fails");
+  const auto port = host.HostTcpPort();
+  Require(guest.JoinDirect("127.0.0.1", port, host.HostRoomId()), "Direct-only join failed");
+  Pump(host, guest, [&] { return guest.GuestJoined() && host.Host()->GuestJoined(); });
+  guest.LeaveGuest();
+  host.StopHost();
+  Require(!network::TcpSocket::Connect("127.0.0.1", port, 1000, &error).IsValid(),
+          "Stopped host still accepts TCP connections");
+  Require(host.StartHost("Direct", "Host", nullptr, 0, config), "Host could not be recreated");
+}
+
 void CheckDirectJoinAndRejections() {
+  CheckDirectInput();
+  CheckDirectOnlyHost();
   TestLobby host;
   Require(host.StartHost("直连房间", "房主二", nullptr, protocol::RoomId{9999}, HostConfig()),
           "Second host failed to start");
@@ -314,7 +362,14 @@ void CheckDirectJoinAndRejections() {
     return wrongGuest.GuestRejectReason() == protocol::JoinRejectReason::RoomNotFound &&
            wrongGuest.LastError() == "房间不存在，可能已关闭";
   });
-  Require(!wrongGuest.GuestJoined(), "Wrong room accepted");
+  Require(!wrongGuest.GuestJoined() && wrongGuest.GuestDisconnected(), "Wrong room accepted");
+  wrongGuest.LeaveGuest();
+  Require(wrongGuest.JoinDirect("127.0.0.1", wrongRoomHost.HostTcpPort(),
+                                wrongRoomHost.HostRoomId()), "Retry after rejection failed");
+  Pump(wrongRoomHost, wrongGuest, [&] { return wrongGuest.GuestJoined(); });
+  wrongGuest.SetMultiplayerSaveDirectory((wrongGuest.SaveDirectory() + "/cts_multi_guest.dat"));
+  Require(!wrongGuest.SaveGuestAndQuit() && wrongGuest.GuestJoined(),
+          "Failed save should keep the connected guest in the room");
   std::cout << "[PASS] OnlineLobby: direct join and room-not-found feedback\n";
 }
 
@@ -1060,7 +1115,8 @@ int EnterFirstOnlineBattle(network::OnlineLobby& host, network::OnlineLobby& gue
   return chosen;
 }
 
-void CheckOnlinePlayableBattleLoop() {
+// 复用结算断言，分别验证房主重置和访客重连。
+void CheckOnlinePlayableBattleLoop(bool reconnect) {
   using namespace cts::battle;
   TestLobby host;
   TestLobby guest;
@@ -1131,7 +1187,23 @@ void CheckOnlinePlayableBattleLoop() {
               guest.AdventureView().revision == after_play.revision,
           "An unchanged frame must not publish another recap revision");
 
-  Require(host.RestartAdventureBattle(), "Host reset battle (SL) failed");
+  if (reconnect) {
+    // 释放传输连接，保留大厅中用于重连的房间地址和访客状态。
+    {
+      auto disconnected = std::move(*guest.GuestClient()->Session());
+      Require(disconnected.Connected(), "Guest was already disconnected");
+    }
+    Pump(host, guest, [&] {
+      return guest.GuestDisconnected() && !host.Host()->GuestJoined() &&
+             host.Host()->PendingRestoredBattle().has_value();
+    });
+    Require(guest.ReconnectGuest(), "Guest could not reconnect to the same lobby");
+    Pump(host, guest, [&] { return guest.GuestJoined() && host.Host()->GuestJoined(); });
+    Require(guest.GuestClient()->Self() == protocol::kGuestPlayer,
+            "Reconnected guest changed seats");
+  } else {
+    Require(host.RestartAdventureBattle(), "Host reset battle (SL) failed");
+  }
   Pump(host, guest, [&] {
     const auto host_snapshot = host.HostClient()->latestSnapshot();
     const auto guest_snapshot = guest.GuestClient()->latestSnapshot();
@@ -1151,6 +1223,12 @@ void CheckOnlinePlayableBattleLoop() {
               restarted_host->players[0].hand.size() == 5 &&
               restarted_guest->players[0].hand.size() == 5,
           "Restarted battle did not restore the opening snapshot");
+  if (reconnect) {
+    Require(restarted_host->stamp.battle == BattleId{static_cast<std::uint64_t>(old_battle) + 1},
+            "Reconnect did not advance the battle ID");
+    Require(!guest.GuestClient()->Session()->CurrentBattleMap()->nodes.empty(),
+            "Reconnect did not restore the battle map");
+  }
   const auto restart = host.AdventureView();
   RequireSharedStatistics(restart, guest.AdventureView());
   Require(restart.statistics->id == opening.statistics->id && restart.statistics->active &&
@@ -3207,9 +3285,14 @@ int main() {
     std::cerr << "[FAIL] OnlineLobby replay display: " << e.what() << '\n';
     ok = false;
   }
-  try { CheckOnlinePlayableBattleLoop(); }
+  try { CheckOnlinePlayableBattleLoop(false); }
   catch (const std::exception& e) {
     std::cerr << "[FAIL] OnlineLobby playable loop: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckOnlinePlayableBattleLoop(true); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineLobby reconnect: " << e.what() << '\n';
     ok = false;
   }
   try { CheckOnlineDefeatStatistics(); }
