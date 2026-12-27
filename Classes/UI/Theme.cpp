@@ -53,6 +53,13 @@ void SetLabelColor(Label* label, const Color3B& color)
     }
 }
 
+void FitLabelToBox(Label* label, float width, float height)
+{
+    const auto size = label->getContentSize();
+    label->setScale(std::min({1.f, width / std::max(1.f, size.width),
+                              height / std::max(1.f, size.height)}));
+}
+
 Label* MakeLabel(const std::string& text, float size, const Color3B& color)
 {
     auto* label = Label::createWithTTF(text, kFontName, size);
@@ -271,9 +278,7 @@ void FlatButton::Redraw()
                           pressed_ ? Color3B(150, 127, 92) :
                           hovered_ || accent_ ? Color3B(212, 194, 160) : Color3B(160, 150, 135));
     const auto box = getContentSize();
-    const auto text = label_->getContentSize();
-    label_->setScale(std::min({1.f, box.width * 0.88f / std::max(1.f, text.width),
-                              box.height * 0.78f / std::max(1.f, text.height)}));
+    theme::FitLabelToBox(label_, box.width * 0.88f, box.height * 0.78f);
     theme::SetLabelColor(label_, !enabled_ ? theme::kDisabled :
         hovered_ || accent_ ? Color3B(255, 224, 167) : Color3B(252, 246, 229));
     label_->setPosition(0, pressed_ ? -2.0f : 0.0f);

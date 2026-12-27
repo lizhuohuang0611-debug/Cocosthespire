@@ -55,7 +55,7 @@ public:
         {
             return false;
         }
-        art::Background(this, "overture", 245);
+        art::Background(this, "overture", 210);
         if (auto* mist = art::Tile(this, "mist", 0, 1, 1, 860, 178, -95))
         {
             mist->setPosition(836, 127);
@@ -70,9 +70,14 @@ public:
         menu_ = Node::create();
         addChild(menu_);
 
-        auto* title = theme::MakeLabel("尖塔回响", 78.0f, theme::kGold);
-        title->enableShadow(Color4B(0, 0, 0, 160), Size(3, -3));
-        title->setPosition(236, 565);
+        constexpr auto game_name = "cocosthe spire";
+        auto* title = Label::createWithTTF(game_name, "Art/UnifrakturCook-Bold.ttf", 83.0f);
+        if (!title) title = theme::MakeLabel(game_name, 72.0f);
+        theme::SetLabelColor(title, Color3B::WHITE);
+        title->enableOutline(Color4B(12, 9, 9, 245), 2);
+        title->enableShadow(Color4B::BLACK, Size(3, -5));
+        theme::FitLabelToBox(title, 424, 116);
+        title->setPosition(236, 557);
         menu_->addChild(title);
 
         CreateMusicToggleButton(menu_, Vec2(634, 665));

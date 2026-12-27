@@ -214,11 +214,6 @@ public:
 
         if (!tutorial_)
         {
-            potion_button_ = FlatButton::Create("药水", Size(130, 40), [this]() { ShowPotionModal(); });
-            potion_button_->setPosition(90.0f, 38.0f);
-            addChild(potion_button_, 21);
-            RefreshPotionButton();
-
             auto* recap = FlatButton::Create("冒险复盘", Size(164, 40), [this]() { ShowRunRecap(); });
             recap->setPosition(kDesignWidth - 104.0f, 38.0f);
             addChild(recap, 21);
@@ -226,7 +221,7 @@ public:
 
         seed_label_ = theme::MakeLabel("", 13.0f, theme::kTextDim);
         seed_label_->setAnchorPoint(Vec2(0, 0.5f));
-        seed_label_->setPosition(170.0f, 38.0f);
+        seed_label_->setPosition(810.0f, 38.0f);
         addChild(seed_label_, 21);
 
         room_exit_button_ = FlatButton::Create(tutorial_ ? "教程菜单" : "返回主菜单（不保存）", Size(220, 44),
@@ -1074,17 +1069,6 @@ private:
         }
         AddModalOption(y, "管理药水栏", [this]() { ShowPotionModal(true); });
         AddModalOption(y - 64.0f, "返回商店", [this]() { ShowShopModal(); }, true);
-    }
-
-    void RefreshPotionButton()
-    {
-        if (potion_button_ == nullptr)
-        {
-            return;
-        }
-        auto& session = Session();
-        potion_button_->SetText("药水 " + std::to_string(session.held_potions().size()) + "/" +
-                                std::to_string(session.potion_capacity()));
     }
 
     void ShowPotionModal(bool in_shop = false)
@@ -2547,8 +2531,8 @@ private:
             ToggleDeck();
         });
         potion_bar_ = PotionBar::Create();
-        potion_bar_->setPosition(900.0f, 642.0f);
-        potion_bar_->SetUseHandler([this](std::size_t slot) { UsePotion(slot); });
+        potion_bar_->setPosition(24.0f, 38.0f);
+        potion_bar_->SetUseHandler([this](std::size_t slot) { OpenPotionSlot(slot); });
         addChild(potion_bar_, 22);
         deck_button->setPosition(1110.0f, 690.0f);
         top_bar_->addChild(deck_button, 21);
@@ -2627,22 +2611,24 @@ private:
         }
         else if (session.IsFinalMap())
         {
-            floor_label_->setString("最终地图 · 第 " + std::to_string(session.floor_number()) +
-                                    " 层 / 共 2 层");
+            floor_label_->setString("最终地图 · " + std::to_string(session.floor_number()) + " / 2 层");
         }
         else
         {
             floor_label_->setString("第 " + std::to_string(session.act() + 1) +
-                                    " 阶段 · 第 " + std::to_string(session.floor_number()) +
-                                    " 层 / 共 11 层");
+                                    " 阶段 · " + std::to_string(session.floor_number()) + " / 11 层");
         }
+        theme::FitLabelToBox(floor_label_, 222, 32);
         hp_bar_->SetValue(session.hp(), session.max_hp(), false);
         hp_bar_->SetBlock(0);
         gold_label_->setString(std::to_string(session.gold()));
         deck_label_->setString("牌组 " + std::to_string(session.deck().size()) + " 张");
+        theme::FitLabelToBox(gold_label_, 90, 28);
+        theme::FitLabelToBox(deck_label_, 270, 28);
         if (seed_label_ != nullptr)
         {
             seed_label_->setString("种子 " + std::to_string(session.seed()));
+            theme::FitLabelToBox(seed_label_, 260, 26);
         }
         if (relic_bar_ != nullptr)
         {
@@ -2655,12 +2641,12 @@ private:
         if (potion_bar_ != nullptr)
         {
             potion_bar_->SetPotions(session.held_potions(),
-                                    static_cast<std::size_t>(session.potion_capacity()), false);
+                                    static_cast<std::size_t>(std::max(0, session.potion_capacity())));
+            potion_bar_->setVisible(session.potion_capacity() > 0);
         }
-        RefreshPotionButton();
     }
 
-    void UsePotion(std::size_t slot)
+    void OpenPotionSlot(std::size_t slot)
     {
         auto& session = Session();
         const auto held = session.held_potions();
@@ -2668,7 +2654,8 @@ private:
         {
             return;
         }
-        CommitPotionAction(slot, held[slot], false, false);
+        if (!modal_ && !deck_panel_ && !map_preview_ && !tutorial_)
+            ShowPotionActions(slot, held[slot], false);
     }
 
     void SetScroll(float value)
@@ -3270,7 +3257,6 @@ private:
     RelicBar* relic_bar_ = nullptr;
     PotionBar* potion_bar_ = nullptr;
     Label* shop_gold_label_ = nullptr;
-    FlatButton* potion_button_ = nullptr;
     FlatButton* room_exit_button_ = nullptr;
     Node* room_exit_dialog_ = nullptr;
     Node* modal_ = nullptr;
