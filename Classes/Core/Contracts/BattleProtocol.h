@@ -486,6 +486,8 @@ struct BattleSetup {
   std::vector<EnemyDefinitionId> encounter;
   // 旧调用方的入场元数据；实际敌方攻击规则由权威核心按开战席位数确定。
   bool enemyHitsAllPlayers = false;
+  // Trusted adventure classification; never sent on the wire. Unset retains legacy tuning.
+  std::optional<EnemyScalingProfile> enemyScaling;
 };
 
 /***************************************************************************

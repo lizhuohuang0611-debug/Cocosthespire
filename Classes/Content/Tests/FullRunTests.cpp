@@ -371,7 +371,12 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
   }
   const auto& opening = start.update.frame->snapshot;
   const auto& setup = run.StartedSetup();
-  Check(setup && setup->seed == seed, "战斗未沿用固定洗牌种子");
+  const int stage = run.Rooms().Rooms().Map().stage;
+  const auto profile = stage == 1 ? EnemyScalingProfile::Stage1 : stage == 2 ? EnemyScalingProfile::Stage2 :
+      stage == 4 ? EnemyScalingProfile::Dragon : type == RoomType::Boss ? EnemyScalingProfile::Stage3Boss :
+      EnemyScalingProfile::Stage3Mobs;
+  Check(setup && setup->seed == seed && setup->enemyScaling == profile,
+        "战斗未沿用固定洗牌种子或缺少对应阶段配置");
   if (type == RoomType::Boss) {
     Check(boss && setup->encounter == BossLineup(*boss, 1), "未进入固定路线的真实阶段首领");
   }

@@ -593,8 +593,8 @@ IntentView ProjectIntent(const battle::BattleSnapshot& snapshot, const battle::E
                 break;
         }
     }
-    if (snapshot.phase == battle::BattlePhase::PlayerAction &&
-        StatusStacks(enemy.combatant.statuses, battle::kDragonGreedViewStatus) > 0)
+    const int greed = StatusStacks(enemy.combatant.statuses, battle::kDragonGreedViewStatus);
+    if (snapshot.phase == battle::BattlePhase::PlayerAction && greed > 0)
     {
         std::int64_t energy = 0;
         std::size_t hand = 0;
@@ -604,8 +604,10 @@ IntentView ProjectIntent(const battle::BattleSnapshot& snapshot, const battle::E
             energy += std::max(0, seat.energy);
             hand += seat.hand.size();
         }
+        // Older frames use 1 as a presence marker; profiled fights carry tenths.
+        const auto block = (2 * hand * std::max(10, greed) + 9) / 10;
         view.follow_up = "回合结束：力量 +" + std::to_string(2 * energy) +
-                         " · 格挡 +" + std::to_string(2 * hand);
+                         " · 格挡 +" + std::to_string(block);
     }
     if (view.text.empty() && view.title.empty()) view.text = "特殊行动";
     return view;

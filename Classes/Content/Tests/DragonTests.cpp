@@ -115,10 +115,12 @@ struct Fight {
   std::map<PlayerId, ClientSequence> sequences;
   BattleFrame frame{};
 
-  explicit Fight(std::vector<PlayerSetup> players) {
+  explicit Fight(std::vector<PlayerSetup> players, bool scaled = false) {
     const auto* dragon = DragonDefinition(players.size());
     Check(dragon != nullptr, "缺少巨龙定义");
-    auto start = core.start({BattleId{41}, kSeed, std::move(players), {dragon->id}});
+    BattleSetup setup{BattleId{41}, kSeed, std::move(players), {dragon->id}};
+    if (scaled) setup.enemyScaling = EnemyScalingProfile::Dragon;
+    auto start = core.start(setup);
     if (start.error || start.update.stopped || !start.update.frame) {
       throw std::runtime_error("正式巨龙战开场失败，原因=" +
           std::to_string(start.error ? static_cast<int>(*start.error) : -1) + ", 停止=" +
@@ -126,8 +128,8 @@ struct Fight {
     }
     frame = std::move(*start.update.frame);
     Check(frame.snapshot.enemies.size() == 1 && Enemy().phase == 1 &&
-          Enemy().combatant.hp == dragon->maxHp && Status(kArtifactStatus) == 3,
-          "初始阶段、生命条或 3 层人工制品错误");
+          Enemy().combatant.hp == (scaled ? 933 : dragon->maxHp) &&
+          Status(kArtifactStatus) == (scaled ? 9 : 3), "初始阶段、生命条或人工制品错误");
     Expect(Move::G1);
   }
 
@@ -630,6 +632,38 @@ void PoisonOpening() {
         enemy::Stacks(player, kWeakStatus) == 99 && enemy::Stacks(player, kVulnerableStatus) == 99,
         "行动前毒伤换阶段必须当次执行 W1，而不是跳过或执行旧意图");
 }
+void ScaledDuoDragon() {
+  const auto strike = CardId(CardPool::Ironclad, 108);
+  auto killer = Warrior(kFirst, {strike, true});
+  // Perfected Strike counts the actual Strike cards in all piles. Both huge hits
+  // use the regular command and damage path; neither fixture writes enemy HP.
+  killer.permanentDeck.assign(700, {strike, true});
+  auto helper = Warrior(kSecond);
+  helper.permanentDeck.clear();
+  Fight f({std::move(killer), std::move(helper)}, true);
+  Check(f.Enemy().combatant.maxHp == 933 && f.Status(kDragonGreedViewStatus) == 28,
+        "双人巨龙应按 2.8 倍开战并发布实际贪婪倍率");
+  const auto& previews = f.Enemy().intent->previews;
+  Check(std::any_of(previews.begin(), previews.end(), [](const auto& preview) {
+    return preview.kind == IntentKind::Block && preview.amount == 84;
+  }), "双人 G1 应预告 84 格挡");
+  f.Next();
+  Check(f.Enemy().combatant.block == 112 && f.Status(kStrengthStatus) == 12,
+        "G1 实发 84 格挡和 28 贪婪盾，剩余能量仍只提供 12 力量");
+  f.Play(0, strike);
+  f.Expect(Move::W1);
+  Check(f.Enemy().phase == 2 && f.Enemy().combatant.hp == 933 &&
+        f.Enemy().combatant.maxHp == 933 && f.Status(kStrengthStatus) == 0 &&
+        f.Status(kDragonTransitionGuardViewStatus) == 1,
+        "第二条生命同样为 933，换阶段照常清力量并保护");
+  f.Next();
+  f.Expect(Move::W2);
+  Check(std::any_of(f.Enemy().intent->previews.begin(), f.Enemy().intent->previews.end(), [](const auto& preview) {
+    return preview.kind == IntentKind::Attack && preview.amount == 15;
+  }), "双人倍率不应放大 W2 的基础攻击");
+  f.Play(0, strike);
+  Check(f.frame.snapshot.outcome == BattleOutcome::Victory, "双人缩放后的第二条生命可正常击败");
+}
 }  // namespace
 
 int main() {
@@ -642,6 +676,7 @@ int main() {
     BurnOverflow();
     GreedPower();
     PoisonOpening();
+    ScaledDuoDragon();
     std::cout << "[PASS] 巨龙单双人双阶段、九招、沉睡、人工制品、金币转化、灼伤溢出与最终击杀\n";
     return 0;
   } catch (const std::exception& error) {

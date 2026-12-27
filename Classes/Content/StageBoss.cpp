@@ -24,9 +24,11 @@ const EnemyDefinition kCherubASolo{EnemyDefinitionId{109}, 48, EnemyPolicyId{109
 const EnemyDefinition kCherubBSolo{EnemyDefinitionId{110}, 48, EnemyPolicyId{110},
                                        std::nullopt, BossMechanic::CherubB};
 const EnemyDefinition kCherubADuo{EnemyDefinitionId{209}, 87, kCherubASolo.policy,
-                                      std::nullopt, BossMechanic::CherubA};
+                                std::nullopt, BossMechanic::CherubA, 0, 0, {},
+                                MonsterMechanic::None, kCherubASolo.maxHp};
 const EnemyDefinition kCherubBDuo{EnemyDefinitionId{210}, 87, kCherubBSolo.policy,
-                                      std::nullopt, BossMechanic::CherubB};
+                                std::nullopt, BossMechanic::CherubB, 0, 0, {},
+                                MonsterMechanic::None, kCherubBSolo.maxHp};
 constexpr const EnemyDefinition* kAdds[] = {
     &kHematite, &kObsidian, &kCherubASolo, &kCherubBSolo, &kCherubADuo, &kCherubBDuo};
 
@@ -37,7 +39,7 @@ StageBossInfo Boss(StageBoss boss, BossMechanic mechanic, std::string_view name,
   return {boss, static_cast<std::uint8_t>((number + 1) / 2), name, hint,
           {EnemyDefinitionId{100 + number}, soloHp, policy, std::nullopt, mechanic, block, artifact},
           {EnemyDefinitionId{200 + number}, (soloHp * 9 + 4) / 5, policy,
-           std::nullopt, mechanic, block, artifact}};
+           std::nullopt, mechanic, block, artifact, {}, MonsterMechanic::None, soloHp}};
 }
 
 std::uint32_t NextMove(BossMechanic mechanic, const EnemyDecisionView& view) {

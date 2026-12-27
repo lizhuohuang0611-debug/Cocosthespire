@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 #include "Content/AdventureRun.h"
 #include "Content/AdventureSave.h"
@@ -141,6 +142,21 @@ void CheckEventChoices() {
   const auto s = run.Snapshot();
   Check(s.players[0].piles.draw == 6 && s.players[1].hand.size() == 7 && s.players[1].piles.draw == 6,
         "事件选牌或蛇戒未带入混合双人开局");
+  const auto& setup = run.StartedSetup();
+  Check(setup && setup->enemyScaling == EnemyScalingProfile::Stage1 &&
+        setup->encounter.size() == s.enemies.size(), "双人普通战未携带第一阶段配置");
+  for (std::size_t i = 0; i < s.enemies.size(); ++i) {
+    const auto* monster = MonsterForDefinition(setup->encounter[i]);
+    Check(monster != nullptr, "双人开局怪物定义缺失");
+    const auto scaled = [](int solo) { return (solo * 22 + 9) / 10; };
+    const auto& unit = s.enemies[i].combatant;
+    const int soloHp = monster->solo.maxHp;
+    const bool rolled = monster->ability == MonsterMechanic::BatSwarm;
+    Check(unit.hp == unit.maxHp && unit.block == scaled(monster->opening.block) &&
+          (unit.maxHp == scaled(soloHp) || (rolled &&
+            (unit.maxHp == scaled(soloHp - 1) || unit.maxHp == scaled(soloHp - 2)))),
+          "双人普通战未从单人值缩放首轮生命与格挡");
+  }
 }
 
 void StartEventWithRetry(AdventureRun& run, BattleId canceled, BattleId retry, std::uint64_t seed,
@@ -158,16 +174,22 @@ void StartEventWithRetry(AdventureRun& run, BattleId canceled, BattleId retry, s
     Check(room.outcome == (specified ? QuestionOutcome::SpecifiedBattle : QuestionOutcome::NormalBattle) &&
           room.encounter.has_value() != specified.has_value() &&
           run.Rooms().Rooms().NormalBattles() == (specified ? 0 : 1), "事件房间的组记录或普通保护次数错误");
-    const auto expected = ResolveEncounter(specified ? *specified : *room.encounter, 1);
+    const auto group = specified ? *specified : *room.encounter;
+    const auto profile = group.stage == 1 ? EnemyScalingProfile::Stage1 :
+        group.stage == 2 ? EnemyScalingProfile::Stage2 : EnemyScalingProfile::Stage3Mobs;
+    const auto expected = ResolveEncounter(group, 1);
     const auto& s = result.update.frame->snapshot;
     Check(expected && !expected->empty() && setup->encounter == *expected && s.stamp.battle == id &&
-          s.enemies.size() == expected->size(), "事件首帧未记录实际有序阵容");
+          setup->enemyScaling == profile && s.enemies.size() == expected->size(),
+          "事件首帧未记录实际有序阵容或对应阶段配置");
+    std::vector<int> openingHp;
     for (std::size_t i = 0; i < expected->size(); ++i) {
       const auto* enemy = BattleContent().findEnemy(expected->at(i));
       const auto& unit = s.enemies[i].combatant;
       Check(enemy && unit.hp == unit.maxHp && (enemy->monster == MonsterMechanic::BatSwarm
             ? unit.maxHp >= 13 && unit.maxHp <= 15 : enemy->monster == MonsterMechanic::InfectionMinion
             ? unit.maxHp >= 21 && unit.maxHp <= 23 : unit.maxHp == enemy->maxHp), "事件开场配置与首帧敌人不符");
+      openingHp.push_back(unit.maxHp);
     }
     const auto& seat = setup->players.front();
     Check(seat.player == a && seat.character == kIroncladCharacter && seat.hp == before.hp &&
@@ -180,7 +202,7 @@ void StartEventWithRetry(AdventureRun& run, BattleId canceled, BattleId retry, s
     Check(entry && entry->retrySeed == seed && entry->usedBattles.count(canceled) && entry->usedBattles.count(id) &&
           entry->rooms.Current()->phase == EventPhase::Chosen && !run.Rooms().Receipt(node),
           "事件入场检查点丢失种子、场次或提前结算");
-    return setup->encounter;
+    return std::make_pair(setup->encounter, openingHp);
   };
   const auto original = start(canceled);
   Check(run.Cancel(canceled) && !run.StartedSetup() && !run.Rooms().Current()->battle &&
@@ -188,7 +210,7 @@ void StartEventWithRetry(AdventureRun& run, BattleId canceled, BattleId retry, s
         !run.StartBattle(retry, seed + 1).update.frame && !run.StartedSetup() &&
         run.Resources().Players()[0].gold == before.gold && run.Resources().Players()[0].hp == before.hp,
         "事件取消后残留配置、复用旧编号、更换种子或修改资源");
-  Check(start(retry) == original, "事件重试改变了实际阵容");
+  Check(start(retry) == original, "事件重试改变了实际阵容或敌人首轮生命");
 }
 
 void CheckEventFight() {

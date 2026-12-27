@@ -8,6 +8,16 @@
 
 namespace cts::content {
 using namespace cts::battle;
+namespace {
+std::optional<EnemyScalingProfile> StageScaling(int stage, bool boss = false) {
+  switch (stage) {
+    case 1: return EnemyScalingProfile::Stage1;
+    case 2: return EnemyScalingProfile::Stage2;
+    case 3: return boss ? EnemyScalingProfile::Stage3Boss : EnemyScalingProfile::Stage3Mobs;
+    default: return std::nullopt;
+  }
+}
+}  // namespace
 
 std::optional<std::size_t> AdventureContent::PendingCardRewardGroup(PlayerId player) const {
   const auto seat = rewards_.find(player);
@@ -32,18 +42,26 @@ BattleStartResult AdventureContent::Start(BattleId id, std::uint64_t seed, Battl
   if (std::holds_alternative<DragonEncounter>(encounter)) {
     const auto* def = DragonDefinition(count);
     if (!def) return {SetupError::InvalidEncounter, {}};
-    auto result = StartLineup(id, seed, {def->id}, std::nullopt, started);
+    auto result = StartLineup(id, seed, {def->id}, std::nullopt, EnemyScalingProfile::Dragon, started);
     if (result.update.frame && !result.error && !result.update.stopped) finalBattle_ = true;
     return result;
   }
   if (const auto* boss = std::get_if<StageBoss>(&encounter)) {
     const auto lineup = BossLineup(*boss, count);
     if (lineup.empty()) return {SetupError::InvalidEncounter, {}};
-    return StartLineup(id, seed, lineup, *boss, started);
+    const auto& bosses = StageBosses();
+    const auto info = std::find_if(bosses.begin(), bosses.end(), [&](const auto& entry) {
+      return entry.boss == *boss;
+    });
+    const auto scaling = info == bosses.end() ? std::nullopt : StageScaling(info->stage, true);
+    if (!scaling) return {SetupError::InvalidEncounter, {}};
+    return StartLineup(id, seed, lineup, *boss, *scaling, started);
   }
-  const auto group = ResolveEncounter(std::get<EncounterGroup>(encounter), count);
-  if (!group) return {SetupError::InvalidEncounter, {}};
-  return StartLineup(id, seed, *group, std::nullopt, started);
+  const auto& encounterGroup = std::get<EncounterGroup>(encounter);
+  const auto group = ResolveEncounter(encounterGroup, count);
+  const auto scaling = StageScaling(encounterGroup.stage);
+  if (!group || !scaling) return {SetupError::InvalidEncounter, {}};
+  return StartLineup(id, seed, *group, std::nullopt, *scaling, started);
 }
 
 BattleStartResult AdventureContent::StartEvent(EventRun& events, BattleId id, std::uint64_t seed,
@@ -58,6 +76,8 @@ BattleStartResult AdventureContent::StartEvent(EventRun& events, BattleId id, st
   auto pending = events;
   const auto fight = pending.BeginBattle(id);
   if (!fight) return {SetupError::InvalidEncounter, {}};
+  const auto scaling = StageScaling(fight->normal ? fight->normal->stage : pending.Rooms().Map().stage);
+  if (!scaling) return {SetupError::InvalidEncounter, {}};
   EnemyLineup lineup;
   if (fight->normal) {
     const auto group = ResolveEncounter(*fight->normal, players.size());
@@ -70,7 +90,7 @@ BattleStartResult AdventureContent::StartEvent(EventRun& events, BattleId id, st
       lineup.push_back(players.size() == 2 ? monster->duo.id : monster->solo.id);
     }
   }
-  auto result = StartLineup(id, seed, lineup, std::nullopt, started);
+  auto result = StartLineup(id, seed, lineup, std::nullopt, *scaling, started);
   if (!result.error && !result.update.stopped && result.update.frame) {
     event_ = EventBinding{id, pending.Current()->id, !fight->normal};
     events = std::move(pending);
@@ -79,7 +99,8 @@ BattleStartResult AdventureContent::StartEvent(EventRun& events, BattleId id, st
 }
 
 BattleStartResult AdventureContent::StartLineup(BattleId id, std::uint64_t seed,
-    const EnemyLineup& lineup, std::optional<StageBoss> boss, std::optional<BattleSetup>* started) {
+    const EnemyLineup& lineup, std::optional<StageBoss> boss, EnemyScalingProfile scaling,
+    std::optional<BattleSetup>* started) {
   if (active_ || event_ || !RewardsComplete()) return {SetupError::InvalidParticipants, {}};
   const auto players = game_.players();
   for (const auto& player : players) {
@@ -89,6 +110,7 @@ BattleStartResult AdventureContent::StartLineup(BattleId id, std::uint64_t seed,
   }
   auto setup = game_.beginBattle(id, seed, lineup, enemyHitsAllPlayers_);
   if (!setup) return {SetupError::InvalidParticipants, {}};
+  setup->enemyScaling = scaling;
   auto result = core_.start(*setup);
   if (result.error || result.update.stopped || !result.update.frame) {
     game_.cancelBattle(id);

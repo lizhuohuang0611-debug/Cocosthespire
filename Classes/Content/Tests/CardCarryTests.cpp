@@ -71,6 +71,17 @@ struct Fight {
     Send(1, EndTurnCommand{});
   }
 
+  // Account for scaled HP and block using the public snapshot; every strike still uses a real card.
+  void WeakenWithFeed(std::size_t target, int threshold) {
+    for (int attacks = 0; attacks < 20; ++attacks) {
+      const auto& unit = state.enemies.at(target).combatant;
+      if (!unit.hp || unit.hp + unit.block <= threshold) return;
+      if (!state.players[0].energy) NextRound();
+      Hit(0, target);
+    }
+    throw std::runtime_error("狂宴未在预算内削弱目标");
+  }
+
   void Finish() {
     Check(state.outcome == BattleOutcome::Victory && run.Finish() && !run.Finish() && !run.Checkpoint(),
           "终局未生效、重复结算或可回滚");
@@ -99,16 +110,8 @@ void CheckCarry(bool up, bool roninLast) {
     const int hit = up ? 12 : 10;
     fight.Hit(0, 1);
     Check(fight.state.enemies[1].combatant.hp == hp - hit, "狂宴伤害错误");
-    int attacks = 1;
-    while (fight.state.enemies[1].combatant.hp > 0 && attacks < 3) {
-      fight.Hit(0, 1);
-      ++attacks;
-    }
-    if (fight.state.enemies[2].combatant.hp > (up ? 25 : 20)) {
-      if (attacks == 3) fight.NextRound();
-      fight.Hit(0, 2);
-      if (!up && attacks != 3) ++attacks;
-    }
+    fight.WeakenWithFeed(1, 0);
+    fight.WeakenWithFeed(2, up ? 25 : 20);
     fight.Hit(1, 2);
     Check(!fight.state.enemies[1].combatant.hp && !fight.state.enemies[2].combatant.hp &&
           fight.state.players[0].piles.exhaust >= 2 && fight.state.players[1].piles.exhaust == 1 &&
@@ -120,17 +123,10 @@ void CheckCarry(bool up, bool roninLast) {
     }
     fight.NextRound();
     if (roninLast) {
-      if (fight.state.enemies[0].combatant.hp > (up ? 25 : 20) && fight.state.enemies[0].combatant.block == 0)
-        fight.Hit(0, 0);
-      if (fight.state.enemies[0].combatant.hp + fight.state.enemies[0].combatant.block > (up ? 25 : 20))
-        fight.Hit(0, 0);
+      fight.WeakenWithFeed(0, up ? 25 : 20);
       fight.Hit(1, 0);
     } else {
-      for (int i = 0; i < 3 && !fight.state.outcome; ++i) fight.Hit(0, 0);
-      if (!fight.state.outcome) {
-        fight.NextRound();
-        for (int i = 0; i < 3 && !fight.state.outcome; ++i) fight.Hit(0, 0);
-      }
+      fight.WeakenWithFeed(0, 0);
     }
     fight.Finish();
   }
@@ -174,8 +170,7 @@ void CheckCarry(bool up, bool roninLast) {
   Check(retry.state.stamp.round == 2 && retry.state.players[1].combatant.hp < roninHp &&
         retry.state.players[1].energy == 3 && retry.state.players[1].hand.size() == 5,
         "猎犬命中双人后，受伤浪人应只抽五张牌且不重复获得开局能量或额外抽牌");
-  retry.Hit(0, 0);
-  if (!up) retry.Hit(0, 0);
+  retry.WeakenWithFeed(0, 0);
   retry.Finish();
   Check(resumed.Enter(2).has_value(), "第三战不可达");
   Fight third(resumed, BattleId{5});
@@ -235,7 +230,9 @@ void CheckHuntGroups(bool upgraded) {
   StageMap route;
   route.stage = 1;
   route.nodes = {{1, 1, RoomType::Monster, {1}}, {1, 2, RoomType::Monster, {}}};
-  AncientResult a{ancient::C01, std::vector<DeckEntry>(5, {heavyHit, true}), 80, 80};
+  // 巨石+ 的 24 点伤害可让 29–33 生命的双人蝙蝠进入任一形态的狩猎斩杀线。
+  constexpr auto rock = CardId(CardPool::Special, 1);
+  AncientResult a{ancient::C01, std::vector<DeckEntry>(5, {rock, true}), 80, 80};
   AncientResult b{upgraded ? ancient::A02 : ancient::C06, std::vector<DeckEntry>(5, {hunt, upgraded}), 70, 70};
   if (upgraded) b.gainedRelic = UncommonRelic(8);  // 后续组不得覆盖攻击蛋升级的副本。
   AdventureRun run({{warrior, kIroncladCharacter, a}, {hunter, kSilentCharacter, b}}, route, RouteSeed());
@@ -246,7 +243,7 @@ void CheckHuntGroups(bool upgraded) {
           "狩猎测试需三只正式蝙蝠");
     HuntFight fight{start.update.frame->snapshot, [&](auto p, const auto& cmd) { return run.Submit(p, cmd); }};
     for (std::size_t target = 0; target < kills; ++target) {
-      fight.Hit(0, heavyHit, target);
+      fight.Hit(0, rock, target);
       const auto hp = fight.state.enemies[target].combatant.hp;
       Check(hp > 0 && hp <= (upgraded ? 15 : 10), "试验前的目标生命不在狩猎斩杀线内");
       fight.Hit(1, hunt, target);

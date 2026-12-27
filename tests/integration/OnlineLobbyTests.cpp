@@ -745,11 +745,14 @@ void CheckAdventureStartAndBattleSync() {
     const auto* monster = cts::content::MonsterForDefinition(definition);
     if (monster != nullptr)
     {
-      const int expectedHp = cts::battle::EnemyReactions::OpeningHp(
-          monster->duo, setup->seed, i, 2);
-      Require(host_snapshot->enemies[i].combatant.maxHp == expectedHp &&
-                  guest_snapshot->enemies[i].combatant.maxHp == expectedHp,
-              "Duo monster HP does not use the 1.8x multiplier");
+      const int soloHp = cts::battle::EnemyReactions::OpeningHp(monster->solo, setup->seed, i, 1);
+      const int expectedHp = (soloHp * 22 + 9) / 10;
+      const int expectedBlock = (monster->solo.openingBlock * 22 + 9) / 10;
+      const auto& enemy = host_snapshot->enemies[i].combatant;
+      const auto& remote = guest_snapshot->enemies[i].combatant;
+      Require(enemy.hp == expectedHp && enemy.maxHp == expectedHp && enemy.block == expectedBlock &&
+                  remote.hp == expectedHp && remote.maxHp == expectedHp && remote.block == expectedBlock,
+              "Both TCP seats must see the first chapter's 2.2x enemy HP and opening Block");
     }
     const auto& intent = host_snapshot->enemies[i].intent;
     Require(intent.has_value(), "Enemy intent missing at round start");
@@ -1575,6 +1578,7 @@ void CheckSavedBattleResumeAndCompletion() {
   const int room_entry = EnterFirstOnlineBattle(host, guest);
   const auto run = host.Host()->RunId();
   const auto first_battle = host.HostActiveBattle();
+  const auto first_frame = host.HostClient()->latestSnapshot().value();
   Require(guest.HasGuestSave() && host.SaveHostAndQuit() && host.HasHostSave(),
           "Saving during a battle did not retain both sides' resume state");
   Pump(host, guest, [&] { return guest.GuestDisconnected(); });
@@ -1606,6 +1610,13 @@ void CheckSavedBattleResumeAndCompletion() {
   auto& local = *host.HostClient();
   auto& remote = *guest.GuestClient();
   const auto opening = remote.latestSnapshot().value();
+  Require(opening.enemies.size() == first_frame.enemies.size(), "Restored enemy lineup changed");
+  for (std::size_t i = 0; i < opening.enemies.size(); ++i) {
+    const auto& before = first_frame.enemies[i].combatant;
+    const auto& after = opening.enemies[i].combatant;
+    Require(before.hp == after.hp && before.maxHp == after.maxHp && before.block == after.block,
+            "Restoring a saved fight must reproduce the same scaled opening HP and Block");
+  }
   std::optional<BattleFrame> guestFrame;
   const auto submit = [&](network::OnlineBattleClient& client, BattleCommand command) {
     const auto before = client.latestSnapshot().value();
@@ -2765,7 +2776,7 @@ void CheckT27TradeTargets() {
 }
 
 struct FlowStrongSeat {
-  cts::content::AdventureSeat Seat(cts::battle::PlayerId id) const {
+  cts::content::AdventureSeat Seat(cts::battle::PlayerId id, int hp = 200) const {
     const auto kBreak = cts::content::CardId(cts::content::CardPool::Ironclad, 501);
     const auto kSwift = cts::content::CardId(cts::content::CardPool::Colorless, 27);
     cts::content::AncientResult start{
@@ -2773,7 +2784,7 @@ struct FlowStrongSeat {
         {{kBreak, true}, {kBreak, true}, {kBreak, true}, {kBreak, true},
          {kBreak, true}, {kBreak, true}, {kBreak, true}, {kBreak, true},
          {kSwift, true}, {kSwift, true}},
-        200, 200};
+        hp, hp};
     return cts::content::AdventureSeat{id, cts::content::kIroncladCharacter, start};
   }
 };
@@ -3136,8 +3147,10 @@ void CheckFullOnlineAdventureFlow() {
   Require(map.has_value(), "Stage map generation failed");
   FlowStrongSeat strong;
   std::vector<cts::content::AdventureSeat> seats;
-  seats.push_back(strong.Seat(cts::battle::PlayerId{1}));
-  seats.push_back(strong.Seat(cts::battle::PlayerId{2}));
+  // This routing fixture does not play a defensive deck. Give the test seats
+  // enough endurance to exercise the longer scaled Dragon fight with real cards.
+  seats.push_back(strong.Seat(cts::battle::PlayerId{1}, 800));
+  seats.push_back(strong.Seat(cts::battle::PlayerId{2}, 800));
   cts::content::AdventureRun run(seats, std::move(*map), seed);
   network::OnlineAdventureFlow flow(run, seed);
   flow.Initialize();

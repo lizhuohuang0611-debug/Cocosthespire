@@ -14,7 +14,7 @@ struct DamageResult;
 
 namespace EnemyReactions {
 int OpeningHp(const EnemyDefinition& definition, std::uint64_t seed, std::size_t slot,
-              std::size_t playerCount);
+              std::size_t playerCount, int multiplier = kEnemyScalingDenominator);
 // 已扣格挡并应用无实体；只限制本段实际失血，不提前提交状态或改预告。
 int LimitHpLoss(const EnemyState& enemy, int hpLoss);
 // 倒影总是归属于站位在它之前的最近剑士，即使该剑士已死亡。
