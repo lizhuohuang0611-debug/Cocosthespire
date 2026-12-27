@@ -4,20 +4,41 @@
 
 ## 模块流程
 
-```text
-房主创建房间，监听 TCP 连接
-  ↑
-访客加入 ─┬─ UDP 搜索 → 选择房间
-          └─ 手动直连 → 输入地址、端口和房间号
-  ↓
-OnlineLobby · 绑定玩家席位 → 同步准备状态 → 房主开战
-  ↓
-访客操作 → 编码并通过 TCP 发送 ─┐
-房主操作 → 本地提交 ────────────┴→ 房主战斗核心统一校验和结算
-                                    ├─ 操作回执 → 发起者
-                                    └─ 快照与事件 → 双方界面
-  ↓
-战斗结束 → AdventureRunHost 写回结果和奖励
+```mermaid
+sequenceDiagram
+    participant G as 访客客户端
+    participant L as 房主大厅 OnlineLobby
+    participant H as 房主会话 HostSession
+    participant B as 战斗核心 BattleSystem
+    L->>L: 创建房间，监听 TCP 连接
+    alt 局域网发现
+        G->>L: UDP 广播查询
+        L-->>G: 单播返回房间信息
+    else 手动直连
+        G->>G: 输入房主地址、端口和房间号
+    end
+    G->>L: 建立 TCP 连接并申请加入
+    L->>H: 绑定连接与玩家席位
+    H-->>G: 同步房间与准备状态
+    G->>H: 提交准备状态
+    L->>H: 双方准备后，房主发起战斗
+    H->>B: 初始化战斗
+    B-->>H: 初始快照
+    H-->>G: 同步开战信息
+    loop 战斗期间
+        G->>H: 提交出牌或结束行动命令
+        H->>B: 按绑定席位提交命令
+        alt 操作合法
+            B-->>H: 回执、快照与事件
+            H-->>G: 返回回执并同步战斗帧
+            H-->>L: 更新房主本地视图
+        else 操作被拒绝
+            B-->>H: 拒绝原因
+            H-->>G: 返回拒绝回执
+        end
+    end
+    B-->>H: 战斗结果
+    H->>L: 交由房主冒险系统结算奖励
 ```
 
 源码入口：[OnlineLobby.cpp](Classes/Network/OnlineLobby.cpp) · [Codec.cpp](Classes/Protocol/Codec.cpp) · [AdventureRunHost.cpp](Classes/Network/AdventureRunHost.cpp)
