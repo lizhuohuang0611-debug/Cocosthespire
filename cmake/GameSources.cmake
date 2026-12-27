@@ -1,5 +1,5 @@
 # 两个平台共用的游戏版本和源码清单，平台入口由各自的目标声明。
-set(CTS_GAME_VERSION 0.3.9)
+set(CTS_GAME_VERSION 1.0.0)
 get_filename_component(CTS_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(CTS_GAME_SOURCES
     "${CTS_ROOT}/Classes/App/AppDelegate.cpp"
