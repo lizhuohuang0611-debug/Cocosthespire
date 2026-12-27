@@ -8,6 +8,19 @@ CocosTheSpire 是我们小组开发的一款基于 C++17 和 Cocos2d-x 4.0 的�
 
 玩家从战士、猎手和浪人中选择一名角色，在分岔地图上规划路线，通过战斗奖励、商店和事件调整牌组，挑战最终巨龙。双人模式下，两名玩家投票选择路线，各自管理手牌和能量，共同对抗敌人。
 
+## 团队分工
+
+| 成员姓名学号 | 主要职责 | 开发分支 |
+
+| 唐习之2551214| 核心架构、战斗规则、接口与集成测试 | [feature/a-core](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/a-core) |
+
+| 李卓桓2551213| 角色、卡牌、敌人、遗物和冒险内容 | [feature/b-content](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/b-content) |
+
+| 李欣桐2552744| 通信协议、局域网联机、断线重连、UI设计 | [feature/d-network](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/d-network) |
+
+| 高明轩2553466| 场景、界面、游戏交互和表现设计 | [feature/c-ui](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/c-ui) |
+
+
 ## 版本与运行
 
 当前源码版本为 **v1.0.0**，包含 Windows 和 Android 两个部分。Release也已发布在本仓库中。
@@ -98,15 +111,6 @@ cd ..
 ```
 
 更多配置见 [Android 构建与设备测试记录](docs/development/android-multiplayer-integration.md)。
-
-## 团队分工
-
-| 成员姓名学号 | 主要职责 | 开发分支 |
-
-| 唐习之2551214| 核心架构、战斗规则、接口与集成测试 | [feature/a-core](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/a-core) |
-| 李卓桓2551213| 角色、卡牌、敌人、遗物和冒险内容 | [feature/b-content](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/b-content) |
-| 李欣桐2552744| 通信协议、局域网联机、断线重连、UI设计 | [feature/d-network](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/d-network) |
-| 高明轩2553466| 场景、界面、游戏交互和表现设计 | [feature/c-ui](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/c-ui) |
 
 
 ## 资源与许可
