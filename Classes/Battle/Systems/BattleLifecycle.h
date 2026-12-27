@@ -42,7 +42,8 @@ class BattleLifecycle {
                                 const DamageResult& result);
 
  private:
-  static StepResult AfterSingleDamage(BattleState& state, const DamageRequest& request,
+  static StepResult AfterSingleDamage(BattleState& state,
+                                      const DamageRequest& request,
                                       const DamageResult& result, bool shared);
 };
 

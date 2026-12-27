@@ -40,8 +40,7 @@ class DrawCardsAction final : public GameAction {
     返 回 值：StepCompleted 或 ActionFault。
     说    明：只登记后续行为，不直接调用执行器或其他行为的 advance。
    ***************************************************************************/
-  StepResult advance(ActionContext& context,
-                     const ResumeInput& input) override;
+  StepResult advance(ActionContext& context, const ResumeInput& input) override;
 
  private:
   EntityId actor_;  // 施放者实体 ID，每次推进时重新查找玩家。

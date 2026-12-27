@@ -53,7 +53,8 @@ content::StageMap MonsterRoute() {
 std::unique_ptr<content::AdventureRun> MakeRun() {
   auto run = std::make_unique<content::AdventureRun>(
       std::vector<content::AdventureSeat>{
-          {kHost, content::kIroncladCharacter}, {kGuest, content::kIroncladCharacter}},
+          {kHost, content::kIroncladCharacter},
+          {kGuest, content::kIroncladCharacter}},
       MonsterRoute(), 20261220);
   Require(run->Enter(0).has_value(), "Cannot enter first monster room");
   return run;
@@ -67,61 +68,74 @@ class FirstPick final : public battle::DecisionRandom {
   }
 };
 
-battle::PlayerView FindPlayer(const battle::BattleSnapshot& snapshot, battle::PlayerId player) {
+battle::PlayerView FindPlayer(const battle::BattleSnapshot& snapshot,
+                              battle::PlayerId player) {
   for (const auto& view : snapshot.players) {
     if (view.player == player) return view;
   }
   throw std::runtime_error("Missing player in snapshot");
 }
 
-bool SameSnapshot(const battle::BattleSnapshot& a, const battle::BattleSnapshot& b) {
-  return a.stamp.battle == b.stamp.battle && a.stamp.version == b.stamp.version &&
-         a.stamp.round == b.stamp.round && a.phase == b.phase && a.outcome == b.outcome &&
+bool SameSnapshot(const battle::BattleSnapshot& a,
+                  const battle::BattleSnapshot& b) {
+  return a.stamp.battle == b.stamp.battle &&
+         a.stamp.version == b.stamp.version && a.stamp.round == b.stamp.round &&
+         a.phase == b.phase && a.outcome == b.outcome &&
          a.pendingChoice.has_value() == b.pendingChoice.has_value() &&
-         a.players.size() == b.players.size() && a.enemies.size() == b.enemies.size() &&
-         a.lastEvent == b.lastEvent &&
+         a.players.size() == b.players.size() &&
+         a.enemies.size() == b.enemies.size() && a.lastEvent == b.lastEvent &&
          std::equal(a.players.begin(), a.players.end(), b.players.begin(),
-             [](const auto& first, const auto& second) {
-               return first.player == second.player && first.combatant.hp == second.combatant.hp &&
-                      first.potions == second.potions && first.potionCapacity == second.potionCapacity;
-             });
+                    [](const auto& first, const auto& second) {
+                      return first.player == second.player &&
+                             first.combatant.hp == second.combatant.hp &&
+                             first.potions == second.potions &&
+                             first.potionCapacity == second.potionCapacity;
+                    });
 }
 
-// Reject the preceding wire version (even with a valid join payload) before seating it.
+// 旧协议即使携带合法加入数据，也应在分配席位前拒绝。
 void CheckPreviousVersionJoinRejected(network::HostSession& host) {
   constexpr auto previousVersion = protocol::kProtocolVersion - 1;
   std::string error;
-  auto oldGuest = network::TcpSocket::Connect("127.0.0.1", host.Port(), 1000, &error);
+  auto oldGuest =
+      network::TcpSocket::Connect("127.0.0.1", host.Port(), 1000, &error);
   Require(oldGuest.IsValid(), "Cannot connect previous-version test guest");
-  auto bytes = protocol::EncodeMessage(protocol::JoinRoomRequest{kRoom, true, "PreviousVersionGuest"});
+  auto bytes = protocol::EncodeMessage(
+      protocol::JoinRoomRequest{kRoom, true, "PreviousVersionGuest"});
   bytes[4] = static_cast<std::uint8_t>(previousVersion);
   bytes[5] = static_cast<std::uint8_t>(previousVersion >> 8);
   std::size_t written = 0;
   while (written < bytes.size()) {
-    Require(oldGuest.WaitWritable(1000), "Cannot send previous-version join frame");
-    const int sent = oldGuest.Send(bytes.data() + written, bytes.size() - written, nullptr);
+    Require(oldGuest.WaitWritable(1000),
+            "Cannot send previous-version join frame");
+    const int sent =
+        oldGuest.Send(bytes.data() + written, bytes.size() - written, nullptr);
     Require(sent > 0, "Cannot write previous-version join bytes");
     written += static_cast<std::size_t>(sent);
   }
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (host.LastError().empty() && std::chrono::steady_clock::now() < deadline) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (host.LastError().empty() &&
+         std::chrono::steady_clock::now() < deadline) {
     host.Poll();
-    if (host.LastError().empty()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    if (host.LastError().empty())
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
-  Require(host.LastError() == "unsupported protocol version" && !host.GuestJoined() &&
-              host.CurrentRoom().players.size() == 1,
+  Require(host.LastError() == "unsupported protocol version" &&
+              !host.GuestJoined() && host.CurrentRoom().players.size() == 1,
           "previous-version guest was not rejected before joining");
 }
 
 class OnlineRunPair {
  public:
-  explicit OnlineRunPair(content::AdventureRun& run, bool checkOldVersion = false)
-      : run_(run),
-        hostApi_(run, protocol::RunId{1}) {
+  explicit OnlineRunPair(content::AdventureRun& run,
+                         bool checkOldVersion = false)
+      : run_(run), hostApi_(run, protocol::RunId{1}) {
     std::string error;
     auto listener = network::TcpSocket::Listen("127.0.0.1", 0, 8, &error);
     Require(listener.IsValid(), "Loopback listener failed");
-    host_ = std::make_unique<network::HostSession>(std::move(listener), kRoom, "Host",
+    host_ = std::make_unique<network::HostSession>(
+        std::move(listener), kRoom, "Host",
         std::make_unique<network::AdventureRunBattleCore>(run_));
     hostClient_ = std::make_unique<network::HostBattleClient>(*host_);
     if (checkOldVersion) CheckPreviousVersionJoinRejected(*host_);
@@ -133,12 +147,14 @@ class OnlineRunPair {
         "127.0.0.1", host_->Port(), kRoom, name);
     const bool reconnecting = !guestCredential_.empty();
     guest_->SetCredential(guestCredential_);
-    Require(guest_->Valid() && guest_->StartJoin(), "Guest connection/join failed");
+    Require(guest_->Valid() && guest_->StartJoin(),
+            "Guest connection/join failed");
     Pump([&] { return guest_->JoinAccepted() || !guest_->Connected(); });
-    Require(host_->GuestJoined() && guest_->JoinAccepted(), "Guest join rejected");
-    Require(guest_->JoinResumed() == reconnecting, "Unexpected guest seat recovery");
-    if (!reconnecting)
-    {
+    Require(host_->GuestJoined() && guest_->JoinAccepted(),
+            "Guest join rejected");
+    Require(guest_->JoinResumed() == reconnecting,
+            "Unexpected guest seat recovery");
+    if (!reconnecting) {
       guestCredential_ = guest_->IssuedCredential();
       Require(!guestCredential_.empty(), "Missing guest reconnect credential");
     }
@@ -146,15 +162,17 @@ class OnlineRunPair {
     Require(hostClient_->SetLocalReady(true), "Host ready failed");
     Pump([&] {
       const auto room = host_->CurrentRoom();
-      return room.players.size() == 2 && room.players[0].ready && room.players[1].ready;
+      return room.players.size() == 2 && room.players[0].ready &&
+             room.players[1].ready;
     });
   }
 
   bool Start(protocol::BattleId battle, std::uint64_t seed) {
     if (!hostApi_.StartRoomBattle(*host_, battle, seed)) return false;
     Pump([&] { return Synced(network::ToBattle(battle)); });
-    Require(SameSnapshot(*hostClient_->latestSnapshot(), *guest_->latestSnapshot()),
-            "Host and guest snapshots differ after start");
+    Require(
+        SameSnapshot(*hostClient_->latestSnapshot(), *guest_->latestSnapshot()),
+        "Host and guest snapshots differ after start");
     return true;
   }
 
@@ -174,13 +192,16 @@ class OnlineRunPair {
 
   template <typename Predicate>
   void Pump(Predicate done) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
     do {
       hostClient_->Poll();
       if (guest_) guest_->Poll();
-      for (auto& update : hostClient_->pollUpdates()) hostUpdates_.push_back(std::move(update));
+      for (auto& update : hostClient_->pollUpdates())
+        hostUpdates_.push_back(std::move(update));
       if (guest_) {
-        for (auto& update : guest_->pollUpdates()) guestUpdates_.push_back(std::move(update));
+        for (auto& update : guest_->pollUpdates())
+          guestUpdates_.push_back(std::move(update));
       }
       if (done()) return;
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -194,15 +215,19 @@ class OnlineRunPair {
   bool Submit(battle::PlayerId player, battle::BattleViewStamp stamp,
               battle::BattleCommand command) {
     const auto before = Snapshot();
-    const auto id = player == kHost ? hostClient_->submit(stamp, std::move(command))
-                                     : guest_->submit(stamp, std::move(command));
+    const auto id = player == kHost
+                        ? hostClient_->submit(stamp, std::move(command))
+                        : guest_->submit(stamp, std::move(command));
     Require(id != battle::CommandId{0}, "Submit rejected locally");
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
     do {
       hostClient_->Poll();
       guest_->Poll();
-      for (auto& update : hostClient_->pollUpdates()) hostUpdates_.push_back(std::move(update));
-      for (auto& update : guest_->pollUpdates()) guestUpdates_.push_back(std::move(update));
+      for (auto& update : hostClient_->pollUpdates())
+        hostUpdates_.push_back(std::move(update));
+      for (auto& update : guest_->pollUpdates())
+        guestUpdates_.push_back(std::move(update));
       const auto now = hostClient_->latestSnapshot();
       const auto other = guest_->latestSnapshot();
       if (now && other && now->stamp.battle == before.stamp.battle &&
@@ -222,10 +247,12 @@ class OnlineRunPair {
       if (snap.outcome.has_value()) return;
       const bool hostReady = FindPlayer(snap, kHost).ready;
       const bool guestReady = FindPlayer(snap, kGuest).ready;
-      if (hostReady && guestReady) throw std::runtime_error("Both ready without advancing");
+      if (hostReady && guestReady)
+        throw std::runtime_error("Both ready without advancing");
       const battle::PlayerId actor = !hostReady ? kHost : kGuest;
       const auto player = FindPlayer(snap, actor);
-      const auto enemy = std::find_if(snap.enemies.begin(), snap.enemies.end(),
+      const auto enemy = std::find_if(
+          snap.enemies.begin(), snap.enemies.end(),
           [](const auto& value) { return value.combatant.hp > 0; });
       Require(enemy != snap.enemies.end(), "No living enemy before terminal");
       battle::BattleCommand command = battle::EndTurnCommand{};
@@ -237,7 +264,8 @@ class OnlineRunPair {
           break;
         }
       }
-      Require(Submit(actor, snap.stamp, std::move(command)), "Battle command failed");
+      Require(Submit(actor, snap.stamp, std::move(command)),
+              "Battle command failed");
     }
     throw std::runtime_error("Battle exceeded step budget");
   }
@@ -260,7 +288,8 @@ void CheckAuthorityRestoreAndStaleCommands() {
   const auto entryDeck = run.Resources().Players().at(0).deck;
   const int entryGold = run.Resources().Players().at(0).gold;
   OnlineRunPair pair(run);
-  Require(pair.Start(protocol::BattleId{100}, 777), "AdventureRun start failed");
+  Require(pair.Start(protocol::BattleId{100}, 777),
+          "AdventureRun start failed");
   const auto setup = run.StartedSetup();
   Require(setup.has_value() && setup->battle == battle::BattleId{100} &&
               setup->seed == 777 && setup->players.size() == 2 &&
@@ -271,10 +300,12 @@ void CheckAuthorityRestoreAndStaleCommands() {
   auto expectedGuestSetup = network::ToProtocol(*setup);
   expectedGuestSetup.seed = 0;
   expectedGuestSetup.players[0].permanentDeck.clear();
-  Require(guestSetup.has_value() &&
-              protocol::EncodeMessage(protocol::StartBattleMessage{*guestSetup}) ==
-              protocol::EncodeMessage(protocol::StartBattleMessage{expectedGuestSetup}),
-          "Guest did not receive the seat-scoped AdventureRun setup");
+  Require(
+      guestSetup.has_value() &&
+          protocol::EncodeMessage(protocol::StartBattleMessage{*guestSetup}) ==
+              protocol::EncodeMessage(
+                  protocol::StartBattleMessage{expectedGuestSetup}),
+      "Guest did not receive the seat-scoped AdventureRun setup");
   const auto checkGuestPiles = [&](protocol::BattleId battleId) {
     const auto wire = pair.guest_->Session()->LatestSnapshot();
     Require(wire && wire->stamp.battle == battleId && wire->privatePiles &&
@@ -282,11 +313,14 @@ void CheckAuthorityRestoreAndStaleCommands() {
             "Guest did not receive its private piles for the active battle");
     const auto compare = [&](battle::CardZone zone, const auto& faces) {
       const auto expected = run.PileCards(kGuest, zone);
-      Require(std::equal(faces.begin(), faces.end(), expected.begin(), expected.end(),
+      Require(std::equal(faces.begin(), faces.end(), expected.begin(),
+                         expected.end(),
                          [](const auto& face, const auto& card) {
-                           return face.definition == network::ToProtocol(card.definition) &&
+                           return face.definition ==
+                                      network::ToProtocol(card.definition) &&
                                   face.upgraded == card.upgraded;
-                         }), "Guest pile does not match its sorted authoritative card faces");
+                         }),
+              "Guest pile does not match its sorted authoritative card faces");
     };
     compare(battle::CardZone::Draw, wire->privatePiles->draw);
     compare(battle::CardZone::Discard, wire->privatePiles->discard);
@@ -294,19 +328,24 @@ void CheckAuthorityRestoreAndStaleCommands() {
   };
   checkGuestPiles(protocol::BattleId{100});
   auto snap = pair.Snapshot();
-  Require(snap.players.size() == 2 && FindPlayer(snap, kHost).hand.size() == 5 &&
-              FindPlayer(snap, kGuest).hand.size() == 5 && snap.stamp.battle == battle::BattleId{100},
+  Require(snap.players.size() == 2 &&
+              FindPlayer(snap, kHost).hand.size() == 5 &&
+              FindPlayer(snap, kGuest).hand.size() == 5 &&
+              snap.stamp.battle == battle::BattleId{100},
           "AdventureRun snapshot not synchronized");
   const auto guestHand = FindPlayer(snap, kGuest).hand;
   const auto defend = content::CardId(content::CardPool::Ironclad, 2);
   const auto strike = content::CardId(content::CardPool::Ironclad, 1);
-  const auto played = std::find_if(guestHand.begin(), guestHand.end(), [&](const auto& card) {
-    return card.definition == defend || card.definition == strike;
-  });
+  const auto played =
+      std::find_if(guestHand.begin(), guestHand.end(), [&](const auto& card) {
+        return card.definition == defend || card.definition == strike;
+      });
   Require(played != guestHand.end(), "Fixture lacks a playable starter card");
   std::vector<battle::EntityId> targets;
-  if (played->definition == strike) targets.push_back(snap.enemies.at(0).combatant.id);
-  Require(pair.Submit(kGuest, snap.stamp, battle::PlayCardCommand{played->id, targets}),
+  if (played->definition == strike)
+    targets.push_back(snap.enemies.at(0).combatant.id);
+  Require(pair.Submit(kGuest, snap.stamp,
+                      battle::PlayCardCommand{played->id, targets}),
           "Guest could not discard a real played card");
   Require(!run.PileCards(kGuest, battle::CardZone::Discard).empty() &&
               run.PileCards(kHost, battle::CardZone::Discard).empty(),
@@ -314,15 +353,20 @@ void CheckAuthorityRestoreAndStaleCommands() {
   checkGuestPiles(protocol::BattleId{100});
   snap = pair.Snapshot();
   const auto oldStamp = snap.stamp;
-  Require(pair.Submit(kHost, snap.stamp, battle::EndTurnCommand{}), "Host end turn failed");
+  Require(pair.Submit(kHost, snap.stamp, battle::EndTurnCommand{}),
+          "Host end turn failed");
   snap = pair.Snapshot();
-  Require(FindPlayer(snap, kHost).ready && snap.stamp.version > oldStamp.version,
-          "Battle did not advance before disconnect");
+  Require(
+      FindPlayer(snap, kHost).ready && snap.stamp.version > oldStamp.version,
+      "Battle did not advance before disconnect");
   const auto beforeDisconnect = snap;
   pair.guest_.reset();
-  pair.Pump([&] { return !pair.host_->BattleRunning() &&
-                         pair.host_->PendingRestoredBattle() == protocol::BattleId{101}; });
-  Require(!run.StartedSetup().has_value(), "Canceled battle leaked started setup");
+  pair.Pump([&] {
+    return !pair.host_->BattleRunning() &&
+           pair.host_->PendingRestoredBattle() == protocol::BattleId{101};
+  });
+  Require(!run.StartedSetup().has_value(),
+          "Canceled battle leaked started setup");
   Require(run.Resources().Players().at(0).deck.size() == entryDeck.size() &&
               run.Resources().Players().at(0).gold == entryGold,
           "Disconnect restore mutated permanent resources");
@@ -338,31 +382,37 @@ void CheckAuthorityRestoreAndStaleCommands() {
   pair.Pump([&] { return pair.Synced(battle::BattleId{101}); });
   checkGuestPiles(protocol::BattleId{101});
   const auto fresh = pair.Snapshot();
-  Require(fresh.stamp.battle == battle::BattleId{101} && fresh.stamp.version == 1 &&
-              fresh.stamp.round == 1 && !fresh.outcome &&
-              FindPlayer(fresh, kHost).hand.size() == 5 && FindPlayer(fresh, kGuest).hand.size() == 5,
+  Require(fresh.stamp.battle == battle::BattleId{101} &&
+              fresh.stamp.version == 1 && fresh.stamp.round == 1 &&
+              !fresh.outcome && FindPlayer(fresh, kHost).hand.size() == 5 &&
+              FindPlayer(fresh, kGuest).hand.size() == 5,
           "Fresh battle did not restore room entry state");
   const auto freshSetup = pair.guest_->Session()->CurrentSetup();
-  Require(freshSetup.has_value() && freshSetup->battle == protocol::BattleId{101} &&
+  Require(freshSetup.has_value() &&
+              freshSetup->battle == protocol::BattleId{101} &&
               freshSetup->seed == 0 && freshSetup->players.size() == 2 &&
               freshSetup->players[0].permanentDeck.empty() &&
-              std::equal(freshSetup->players[1].permanentDeck.begin(), freshSetup->players[1].permanentDeck.end(),
+              std::equal(freshSetup->players[1].permanentDeck.begin(),
+                         freshSetup->players[1].permanentDeck.end(),
                          expectedGuestSetup.players[1].permanentDeck.begin(),
                          expectedGuestSetup.players[1].permanentDeck.end(),
                          [](const auto& a, const auto& b) {
-                           return a.definition == b.definition && a.upgraded == b.upgraded;
+                           return a.definition == b.definition &&
+                                  a.upgraded == b.upgraded;
                          }),
           "Guest did not receive the restored setup scoped to its seat");
   Require(beforeDisconnect.outcome == std::nullopt, "Precondition mismatch");
 
   // 旧场次命令必须失败，且不推进新场次版本。
   pair.hostUpdates_.clear();
-  const auto staleId = pair.hostClient_->submit(oldStamp, battle::EndTurnCommand{});
+  const auto staleId =
+      pair.hostClient_->submit(oldStamp, battle::EndTurnCommand{});
   Require(staleId != battle::CommandId{0}, "Stale command not sent");
   pair.Pump([&] {
     for (const auto& update : pair.hostUpdates_) {
       for (const auto& result : update.results) {
-        if (result.key.id == staleId && result.state == battle::CommandState::Rejected &&
+        if (result.key.id == staleId &&
+            result.state == battle::CommandState::Rejected &&
             result.error == battle::CommandError::WrongBattle) {
           return true;
         }
@@ -370,19 +420,24 @@ void CheckAuthorityRestoreAndStaleCommands() {
     }
     return false;
   });
-  Require(pair.Snapshot().stamp.version == 1, "Stale command changed restored battle");
+  Require(pair.Snapshot().stamp.version == 1,
+          "Stale command changed restored battle");
   // 新场次使用全新命令序号，EndTurn 可正常推进。
   Require(pair.Submit(kHost, pair.Snapshot().stamp, battle::EndTurnCommand{}),
           "Valid command after restore failed");
-  Require(pair.Snapshot().stamp.version == 2 && FindPlayer(pair.Snapshot(), kHost).ready,
+  Require(pair.Snapshot().stamp.version == 2 &&
+              FindPlayer(pair.Snapshot(), kHost).ready,
           "Restored battle did not accept valid command");
-  std::cout << "[PASS] AdventureRun host: authoritative setup, disconnect restore and stale command\n";
+  std::cout
+      << "[PASS] AdventureRun host: authoritative setup, disconnect restore and stale command\n";
 }
 
 void CheckPotionsOverTcp() {
   using content::PotionId;
-  constexpr auto blood = static_cast<battle::PotionDefinitionId>(PotionId::BloodPotion);
-  constexpr auto block = static_cast<battle::PotionDefinitionId>(PotionId::BlockPotion);
+  constexpr auto blood =
+      static_cast<battle::PotionDefinitionId>(PotionId::BloodPotion);
+  constexpr auto block =
+      static_cast<battle::PotionDefinitionId>(PotionId::BlockPotion);
   const auto deck = content::StarterDeck(content::CardPool::Ironclad);
   content::AncientResult hostStart{content::ancient::C01, deck, 80, 80};
   content::AncientResult guestStart{content::ancient::C08, deck, 50, 80};
@@ -390,31 +445,36 @@ void CheckPotionsOverTcp() {
   guestStart.potionRequest = content::Rarity::Common;
   guestStart.extraPotionSlots = 1;
   content::AdventureRun run({{kHost, content::kIroncladCharacter, hostStart},
-                            {kGuest, content::kIroncladCharacter, guestStart}},
-                           MonsterRoute(), 20261220);
+                             {kGuest, content::kIroncladCharacter, guestStart}},
+                            MonsterRoute(), 20261220);
   const auto take = [&](battle::PlayerId player, PotionId potion) {
     Require(run.OfferPotion(player, potion) && run.ResolvePotion(player, true),
             "Cannot seed battle potion through official rewards");
   };
   take(kHost, PotionId::BloodPotion);
   take(kGuest, PotionId::BlockPotion);
-  take(kGuest, PotionId::BloodPotion);  // C08 grants one common potion on map entry.
+  take(kGuest, PotionId::BloodPotion);  // C08 在进入地图时发放一瓶普通药水。
   Require(run.Enter(0).has_value(), "Cannot enter potion test battle room");
 
   OnlineRunPair pair(run, true);
-  Require(pair.Start(protocol::BattleId{400}, 777), "Potion test battle failed to start");
+  Require(pair.Start(protocol::BattleId{400}, 777),
+          "Potion test battle failed to start");
   const auto initial = pair.Snapshot();
   const auto host = FindPlayer(initial, kHost);
   const auto guest = FindPlayer(initial, kGuest);
-  Require(host.potions == std::vector{blood} && host.potionCapacity == 3 &&
-              guest.potions == std::vector{block, blood} && guest.potionCapacity == 4 &&
-              guest.combatant.hp == 50,
-          "v8 opening frame did not publish each seat's ordered inventory and capacity");
+  Require(
+      host.potions == std::vector{blood} && host.potionCapacity == 3 &&
+          guest.potions == std::vector{block, blood} &&
+          guest.potionCapacity == 4 && guest.combatant.hp == 50,
+      "v8 opening frame did not publish each seat's ordered inventory and capacity");
 
   const auto sequence = pair.guest_->Session()->NextClientSequence();
-  Require(pair.guest_->submit(initial.stamp, battle::UsePotionCommand{blood, {}}) == battle::CommandId{0} &&
-              pair.guest_->Session()->NextClientSequence() == sequence && pair.guest_->Connected(),
-          "Slotless use potion should not send a command or advance the guest sequence");
+  Require(
+      pair.guest_->submit(initial.stamp, battle::UsePotionCommand{blood, {}}) ==
+              battle::CommandId{0} &&
+          pair.guest_->Session()->NextClientSequence() == sequence &&
+          pair.guest_->Connected(),
+      "Slotless use potion should not send a command or advance the guest sequence");
 
   const auto receipts = [&](battle::CommandId id) {
     std::vector<battle::CommandResult> found;
@@ -425,63 +485,87 @@ void CheckPotionsOverTcp() {
     }
     return found;
   };
-  const auto invalid = pair.guest_->submit(initial.stamp, battle::UsePotionCommand{blood, {}, 0});
-  Require(invalid == battle::CommandId{1}, "Slotless use potion consumed a guest command ID");
+  const auto invalid = pair.guest_->submit(
+      initial.stamp, battle::UsePotionCommand{blood, {}, 0});
+  Require(invalid == battle::CommandId{1},
+          "Slotless use potion consumed a guest command ID");
   pair.Pump([&] { return !receipts(invalid).empty(); });
   const auto refusal = receipts(invalid).front();
-  Require(refusal.state == battle::CommandState::Rejected && refusal.error == battle::CommandError::InvalidChoice &&
+  Require(refusal.state == battle::CommandState::Rejected &&
+              refusal.error == battle::CommandError::InvalidChoice &&
               SameSnapshot(pair.Snapshot(), initial),
           "Mismatched slot mutated the authoritative snapshot");
 
-  const auto wrongTarget = pair.guest_->submit(initial.stamp,
-      battle::UsePotionCommand{blood, {initial.enemies.front().combatant.id}, 1});
-  Require(wrongTarget != battle::CommandId{0}, "Invalid target must reach the authoritative core");
+  const auto wrongTarget = pair.guest_->submit(
+      initial.stamp, battle::UsePotionCommand{
+                         blood, {initial.enemies.front().combatant.id}, 1});
+  Require(wrongTarget != battle::CommandId{0},
+          "Invalid target must reach the authoritative core");
   pair.Pump([&] { return !receipts(wrongTarget).empty(); });
   const auto targetRefusal = receipts(wrongTarget).front();
   Require(targetRefusal.state == battle::CommandState::Rejected &&
-              targetRefusal.error == battle::CommandError::InvalidTarget && pair.host_->BattleRunning() &&
+              targetRefusal.error == battle::CommandError::InvalidTarget &&
+              pair.host_->BattleRunning() &&
               SameSnapshot(pair.Snapshot(), initial),
           "Invalid potion target stopped or mutated the authoritative battle");
 
   pair.hostUpdates_.clear();
   pair.guestUpdates_.clear();
-  const auto id = pair.guest_->submit(initial.stamp, battle::UsePotionCommand{blood, {}, 1});
-  Require(id != battle::CommandId{0} && pair.guest_->Resend(network::ToProtocol(id)),
+  const auto id = pair.guest_->submit(initial.stamp,
+                                      battle::UsePotionCommand{blood, {}, 1});
+  Require(id != battle::CommandId{0} &&
+              pair.guest_->Resend(network::ToProtocol(id)),
           "Could not submit and resend the guest's selected potion slot");
-  pair.Pump([&] { return pair.Synced(initial.stamp.battle) && receipts(id).size() == 2; });
+  pair.Pump([&] {
+    return pair.Synced(initial.stamp.battle) && receipts(id).size() == 2;
+  });
   for (const auto& result : receipts(id)) {
-    Require(result.state == battle::CommandState::Resolved && result.key.player == kGuest &&
+    Require(result.state == battle::CommandState::Resolved &&
+                result.key.player == kGuest &&
                 result.version == initial.stamp.version + 1,
             "Potion resend did not return the original resolved receipt");
   }
   const auto after = pair.Snapshot();
   const auto remaining = FindPlayer(after, kGuest);
-  Require(after.stamp.version == initial.stamp.version + 1 && remaining.potions == std::vector{block} &&
-              remaining.potionCapacity == guest.potionCapacity && remaining.combatant.hp == 66 &&
-              FindPlayer(after, kHost).potions == host.potions && SameSnapshot(after, run.Snapshot()),
-          "Potion slot and healing were not applied once and published to both seats");
+  Require(
+      after.stamp.version == initial.stamp.version + 1 &&
+          remaining.potions == std::vector{block} &&
+          remaining.potionCapacity == guest.potionCapacity &&
+          remaining.combatant.hp == 66 &&
+          FindPlayer(after, kHost).potions == host.potions &&
+          SameSnapshot(after, run.Snapshot()),
+      "Potion slot and healing were not applied once and published to both seats");
   Require(run.Resources().Assets(kGuest)->potions.held() ==
               std::vector{PotionId::BlockPotion, PotionId::BloodPotion},
           "Unfinished TCP battle wrote through to permanent inventory");
 
   pair.guest_.reset();
-  pair.Pump([&] { return pair.host_->PendingRestoredBattle() == protocol::BattleId{401}; });
+  pair.Pump([&] {
+    return pair.host_->PendingRestoredBattle() == protocol::BattleId{401};
+  });
   pair.ConnectGuest("GuestAfterPotion");
   pair.Pump([&] { return pair.Synced(battle::BattleId{401}); });
   const auto fresh = pair.Snapshot();
-  Require(fresh.stamp.version == 1 && FindPlayer(fresh, kGuest).potions == guest.potions &&
-              FindPlayer(fresh, kGuest).potionCapacity == guest.potionCapacity &&
-              FindPlayer(fresh, kGuest).combatant.hp == guest.combatant.hp &&
-              FindPlayer(fresh, kHost).potions == host.potions,
-          "Reopened v8 battle did not restore the full entrance inventory and HP");
-  Require(pair.Submit(kGuest, fresh.stamp, battle::UsePotionCommand{blood, {}, 1}),
-          "Could not use restored potion in the reopened battle");
+  Require(
+      fresh.stamp.version == 1 &&
+          FindPlayer(fresh, kGuest).potions == guest.potions &&
+          FindPlayer(fresh, kGuest).potionCapacity == guest.potionCapacity &&
+          FindPlayer(fresh, kGuest).combatant.hp == guest.combatant.hp &&
+          FindPlayer(fresh, kHost).potions == host.potions,
+      "Reopened v8 battle did not restore the full entrance inventory and HP");
+  Require(
+      pair.Submit(kGuest, fresh.stamp, battle::UsePotionCommand{blood, {}, 1}),
+      "Could not use restored potion in the reopened battle");
   pair.FinishBattle();
-  Require(pair.hostApi_.Finish().has_value() && !pair.hostApi_.Finish() &&
-              run.Resources().Assets(kGuest)->potions.held() == std::vector{PotionId::BlockPotion} &&
-              run.Resources().Assets(kHost)->potions.held() == std::vector{PotionId::BloodPotion},
-          "Finishing the reopened battle did not commit only the user's spent potion");
-  std::cout << "[PASS] AdventureRun host: previous-version rejected, potion authority, restore and settlement\n";
+  Require(
+      pair.hostApi_.Finish().has_value() && !pair.hostApi_.Finish() &&
+          run.Resources().Assets(kGuest)->potions.held() ==
+              std::vector{PotionId::BlockPotion} &&
+          run.Resources().Assets(kHost)->potions.held() ==
+              std::vector{PotionId::BloodPotion},
+      "Finishing the reopened battle did not commit only the user's spent potion");
+  std::cout
+      << "[PASS] AdventureRun host: previous-version rejected, potion authority, restore and settlement\n";
 }
 
 void CheckTerminalFinishAndRewards() {
@@ -489,12 +573,15 @@ void CheckTerminalFinishAndRewards() {
   auto& run = *ownedRun;
   const int initialGold = run.Resources().Players().at(0).gold;
   OnlineRunPair pair(run);
-  Require(pair.Start(protocol::BattleId{200}, 999), "Second AdventureRun start failed");
+  Require(pair.Start(protocol::BattleId{200}, 999),
+          "Second AdventureRun start failed");
   pair.FinishBattle();
   const auto end = pair.Snapshot();
-  Require(end.outcome == battle::BattleOutcome::Victory, "Official duo battle should be victory");
+  Require(end.outcome == battle::BattleOutcome::Victory,
+          "Official duo battle should be victory");
   const auto settled = pair.hostApi_.Finish();
-  Require(settled.has_value() && settled->outcome == battle::BattleOutcome::Victory &&
+  Require(settled.has_value() &&
+              settled->outcome == battle::BattleOutcome::Victory &&
               !pair.hostApi_.Finish(),
           "Finish did not settle exactly once");
   const auto afterFinish = run.Resources().Players();
@@ -502,18 +589,25 @@ void CheckTerminalFinishAndRewards() {
           "Permanent victory loot not written back");
   FirstPick rng;
   for (const battle::PlayerId player : {kHost, kGuest}) {
-    const std::size_t before = run.Resources().Players().at(player == kHost ? 0 : 1).deck.size();
-    const auto offer = pair.hostApi_.OpenCards(protocol::BattleId{200}, network::ToProtocol(player), rng);
-    Require(offer.has_value() && !offer->choices.empty(), "Missing formal reward offer");
-    Require(pair.hostApi_.ChooseCard(protocol::BattleId{200}, network::ToProtocol(player), 0) &&
-                !pair.hostApi_.ChooseCard(protocol::BattleId{200}, network::ToProtocol(player), 0),
+    const std::size_t before =
+        run.Resources().Players().at(player == kHost ? 0 : 1).deck.size();
+    const auto offer = pair.hostApi_.OpenCards(
+        protocol::BattleId{200}, network::ToProtocol(player), rng);
+    Require(offer.has_value() && !offer->choices.empty(),
+            "Missing formal reward offer");
+    Require(pair.hostApi_.ChooseCard(protocol::BattleId{200},
+                                     network::ToProtocol(player), 0) &&
+                !pair.hostApi_.ChooseCard(protocol::BattleId{200},
+                                          network::ToProtocol(player), 0),
             "Reward choice not exactly once");
-    Require(run.Resources().Players().at(player == kHost ? 0 : 1).deck.size() == before + 1,
+    Require(run.Resources().Players().at(player == kHost ? 0 : 1).deck.size() ==
+                before + 1,
             "Chosen reward missing from permanent deck");
   }
   Require(run.Checkpoint().has_value() && run.Checkpoint()->battleCleared,
           "Battle not marked cleared after rewards");
-  std::cout << "[PASS] AdventureRun host: real terminal settlement and both seats rewards\n";
+  std::cout
+      << "[PASS] AdventureRun host: real terminal settlement and both seats rewards\n";
 }
 
 void CheckThiefAfterReconnect() {
@@ -530,7 +624,9 @@ void CheckThiefAfterReconnect() {
   const auto heavy = content::CardId(content::CardPool::Ironclad, 202);
   content::AncientResult host{content::ancient::C01, {{heavy, true}}, 80, 80};
   auto guest = host;
-  guest.goldBonus = 4 - *content::FindCharacterInfo(content::kIroncladCharacter)->startingGold;
+  guest.goldBonus =
+      4 -
+      *content::FindCharacterInfo(content::kIroncladCharacter)->startingGold;
   content::AdventureRun run({{kHost, content::kIroncladCharacter, host},
                              {kGuest, content::kIroncladCharacter, guest}},
                             map, seed, {}, {15, 15, 35, 35, 0});
@@ -541,63 +637,83 @@ void CheckThiefAfterReconnect() {
     for (unsigned round = 1; round <= 3; ++round) {
       for (const auto player : {kHost, kGuest}) {
         const auto snapshot = pair.Snapshot();
-        Require(snapshot.stamp.round == round && pair.Submit(player, snapshot.stamp, battle::EndTurnCommand{}),
-                "Cannot advance W08 through escape");
+        Require(
+            snapshot.stamp.round == round &&
+                pair.Submit(player, snapshot.stamp, battle::EndTurnCommand{}),
+            "Cannot advance W08 through escape");
       }
     }
     const auto snapshot = pair.Snapshot();
     const auto guestSnapshot = pair.guest_->latestSnapshot();
     const auto escaped = [](const battle::EnemyView& enemy) {
       return enemy.combatant.hp == 0 &&
-             std::any_of(enemy.combatant.statuses.begin(), enemy.combatant.statuses.end(),
-                         [](const auto& status) { return status.type == battle::kEscapedViewStatus; });
+             std::any_of(enemy.combatant.statuses.begin(),
+                         enemy.combatant.statuses.end(),
+                         [](const auto& status) {
+                           return status.type == battle::kEscapedViewStatus;
+                         });
     };
-    Require(snapshot.stamp.round == 4 && escaped(snapshot.enemies.front()) && !snapshot.outcome &&
-                guestSnapshot && escaped(guestSnapshot->enemies.front()) &&
-                run.Resources().Players().at(0).gold == hostGold && run.Resources().Players().at(1).gold == 4,
-            "Escape did not synchronize or permanent coins changed before settlement");
+    Require(
+        snapshot.stamp.round == 4 && escaped(snapshot.enemies.front()) &&
+            !snapshot.outcome && guestSnapshot &&
+            escaped(guestSnapshot->enemies.front()) &&
+            run.Resources().Players().at(0).gold == hostGold &&
+            run.Resources().Players().at(1).gold == 4,
+        "Escape did not synchronize or permanent coins changed before settlement");
   };
   Require(pair.Start(protocol::BattleId{300}, 99), "W08 did not start online");
   auto privateSetup = *run.StartedSetup();
   const auto guestSetup = pair.guest_->Session()->CurrentSetup();
-  Require(guestSetup && privateSetup.players.at(0).gold == hostGold && privateSetup.players.at(1).gold == 4,
+  Require(guestSetup && privateSetup.players.at(0).gold == hostGold &&
+              privateSetup.players.at(1).gold == 4,
           "W08 wallet was not seeded on the host");
   privateSetup.players.at(0).gold = 0;
   privateSetup.players.at(1).gold = 0;
   privateSetup.seed = 0;
   privateSetup.players.at(0).permanentDeck.clear();
-  Require(protocol::EncodeMessage(protocol::StartBattleMessage{*guestSetup}) ==
-              protocol::EncodeMessage(protocol::StartBattleMessage{network::ToProtocol(privateSetup)}),
-          "W08 exposed wallet balances, seed, or the host deck in the guest setup");
+  Require(
+      protocol::EncodeMessage(protocol::StartBattleMessage{*guestSetup}) ==
+          protocol::EncodeMessage(
+              protocol::StartBattleMessage{network::ToProtocol(privateSetup)}),
+      "W08 exposed wallet balances, seed, or the host deck in the guest setup");
   letThiefEscape();
   pair.guest_.reset();
-  pair.Pump([&] { return !pair.host_->BattleRunning() &&
-                         pair.host_->PendingRestoredBattle() == protocol::BattleId{301}; });
-  Require(!pair.hostApi_.Finish() && run.Resources().Players().at(0).gold == hostGold &&
+  pair.Pump([&] {
+    return !pair.host_->BattleRunning() &&
+           pair.host_->PendingRestoredBattle() == protocol::BattleId{301};
+  });
+  Require(!pair.hostApi_.Finish() &&
+              run.Resources().Players().at(0).gold == hostGold &&
               run.Resources().Players().at(1).gold == 4,
           "Disconnect settled an unfinished W08 battle");
   pair.ConnectGuest("GuestAfterTheft");
   pair.Pump([&] { return pair.Synced(battle::BattleId{301}); });
-  Require(pair.Snapshot().enemies.front().combatant.hp > 0, "W08 retry carried over the escaped thief");
+  Require(pair.Snapshot().enemies.front().combatant.hp > 0,
+          "W08 retry carried over the escaped thief");
   letThiefEscape();
   pair.FinishBattle();
   const auto settled = pair.hostApi_.Finish();
-  // Both bite-and-steal moves target both living seats. The host can pay twice,
-  // but the guest only has four coins to lose before the fixed 15-gold reward.
-  Require(settled && settled->outcome == battle::BattleOutcome::Victory && !pair.hostApi_.Finish() &&
-              run.Resources().Players().at(0).gold == hostGold - 2 * 15 + 15 &&
-              run.Resources().Players().at(1).gold == 15,
-          "Authoritative retry did not apply each seat's actual loss exactly once, before normal loot");
-  std::cout << "[PASS] AdventureRun host: W08 escape, disconnect restore and one-time settlement\n";
+  // 两次撕咬偷窃均针对两个存活席位。房主足够支付两次，访客在固定奖励 15 金币到账前只有 4 金币可扣。
+  Require(
+      settled && settled->outcome == battle::BattleOutcome::Victory &&
+          !pair.hostApi_.Finish() &&
+          run.Resources().Players().at(0).gold == hostGold - 2 * 15 + 15 &&
+          run.Resources().Players().at(1).gold == 15,
+      "Authoritative retry did not apply each seat's actual loss exactly once, before normal loot");
+  std::cout
+      << "[PASS] AdventureRun host: W08 escape, disconnect restore and one-time settlement\n";
 }
 
-bool SameMap(const std::optional<protocol::BattleMapView>& map, const protocol::BattleMapView& expected) {
-  return map && protocol::EncodeMessage(protocol::StartBattleMessage{{}, *map}) ==
-                    protocol::EncodeMessage(protocol::StartBattleMessage{{}, expected});
+bool SameMap(const std::optional<protocol::BattleMapView>& map,
+             const protocol::BattleMapView& expected) {
+  return map &&
+         protocol::EncodeMessage(protocol::StartBattleMessage{{}, *map}) ==
+             protocol::EncodeMessage(
+                 protocol::StartBattleMessage{{}, expected});
 }
 
 void CheckBattleMapOverTcp() {
-  // Find a seed whose authored Event is revealed as a real monster battle.
+  // 查找能将预设事件节点揭示为真实怪物战斗的种子。
   std::unique_ptr<content::AdventureRun> run;
   for (std::uint64_t seed = 0; seed < 256 && !run; ++seed) {
     content::StageMap map;
@@ -610,30 +726,38 @@ void CheckBattleMapOverTcp() {
                  {4, 3, content::RoomType::Boss, {}}};
     auto candidate = std::make_unique<content::AdventureRun>(
         std::vector<content::AdventureSeat>{
-            {kHost, content::kIroncladCharacter}, {kGuest, content::kIroncladCharacter}},
+            {kHost, content::kIroncladCharacter},
+            {kGuest, content::kIroncladCharacter}},
         std::move(map), seed);
-    Require(!network::ProjectBattleMap(*candidate), "Map projected without a current room");
+    Require(!network::ProjectBattleMap(*candidate),
+            "Map projected without a current room");
     Require(candidate->Enter(0).has_value(), "Cannot enter branch start");
     const auto room = candidate->Enter(3);
-    if (room && room->type == content::RoomType::Monster) run = std::move(candidate);
+    if (room && room->type == content::RoomType::Monster)
+      run = std::move(candidate);
   }
   Require(run != nullptr, "Cannot find revealed monster event");
 
-  // Coordinates stay one-based, edges and current are node indices, and only real visits are marked.
+  // 坐标从 1 开始，边和当前位置使用节点下标，只标记实际访问。
   using protocol::RoomType;
-  const protocol::BattleMapView expected{2, 3, {
-      {1, 5, RoomType::Shop, true, {2, 3}},
-      {1, 2, RoomType::Monster, false, {2}},
-      {2, 3, RoomType::Event, false, {4}},
-      {2, 5, RoomType::Event, true, {4}},  // Revealed as Monster, still drawn as Event.
-      {3, 4, RoomType::Boss, false, {}}}};
-  Require(SameMap(network::ProjectBattleMap(*run), expected), "Wrong authoritative map projection");
+  const protocol::BattleMapView expected{
+      2,
+      3,
+      {{1, 5, RoomType::Shop, true, {2, 3}},
+       {1, 2, RoomType::Monster, false, {2}},
+       {2, 3, RoomType::Event, false, {4}},
+       {2, 5, RoomType::Event, true, {4}},  // 揭示为怪物，仍绘制为事件。
+       {3, 4, RoomType::Boss, false, {}}}};
+  Require(SameMap(network::ProjectBattleMap(*run), expected),
+          "Wrong authoritative map projection");
   const network::AdventureRunBattleCore reader(*run);
   Require(!reader.StartedMap(), "Started map exists before battle");
 
   OnlineRunPair pair(*run);
-  Require(!pair.guest_->Session()->CurrentBattleMap(), "Guest has map before battle");
-  Require(pair.Start(protocol::BattleId{400}, 4242), "Mapped battle did not start");
+  Require(!pair.guest_->Session()->CurrentBattleMap(),
+          "Guest has map before battle");
+  Require(pair.Start(protocol::BattleId{400}, 4242),
+          "Mapped battle did not start");
   Require(SameMap(reader.StartedMap(), expected) &&
               SameMap(pair.guest_->Session()->CurrentBattleMap(), expected),
           "TCP start did not deliver authoritative map");
@@ -641,50 +765,61 @@ void CheckBattleMapOverTcp() {
   const auto checkpoint = run->Checkpoint();
   Require(checkpoint.has_value(), "Missing mapped checkpoint");
   const content::AdventureRun recovered(*checkpoint);
-  Require(SameMap(network::ProjectBattleMap(recovered), expected), "Checkpoint recovery changed map history");
+  Require(SameMap(network::ProjectBattleMap(recovered), expected),
+          "Checkpoint recovery changed map history");
 
   pair.guest_.reset();
-  pair.Pump([&] { return !pair.host_->BattleRunning() &&
-                         pair.host_->PendingRestoredBattle() == protocol::BattleId{401}; });
+  pair.Pump([&] {
+    return !pair.host_->BattleRunning() &&
+           pair.host_->PendingRestoredBattle() == protocol::BattleId{401};
+  });
   Require(!reader.StartedMap(), "Canceled battle leaked a started map");
   pair.ConnectGuest("GuestMapAgain");
   pair.Pump([&] { return pair.Synced(battle::BattleId{401}); });
-  Require(pair.guest_->Session()->CurrentSetup()->battle == protocol::BattleId{401} &&
+  Require(pair.guest_->Session()->CurrentSetup()->battle ==
+                  protocol::BattleId{401} &&
               SameMap(pair.guest_->Session()->CurrentBattleMap(), expected),
           "Reconnect did not deliver recovered map");
 
   pair.host_->Close();
   pair.Pump([&] { return !pair.guest_->Connected(); });
-  Require(!pair.guest_->Session()->CurrentBattleMap(), "Closed connection retained battle map");
-  std::cout << "[PASS] AdventureRun host: battle map TCP delivery, reconnect and recovery\n";
+  Require(!pair.guest_->Session()->CurrentBattleMap(),
+          "Closed connection retained battle map");
+  std::cout
+      << "[PASS] AdventureRun host: battle map TCP delivery, reconnect and recovery\n";
 }
 
 }  // namespace
 
 int main() {
   bool ok = true;
-  try { CheckBattleMapOverTcp(); }
-  catch (const std::exception& e) {
+  try {
+    CheckBattleMapOverTcp();
+  } catch (const std::exception& e) {
     std::cerr << "[FAIL] AdventureRun battle map: " << e.what() << '\n';
     ok = false;
   }
-  try { CheckAuthorityRestoreAndStaleCommands(); }
-  catch (const std::exception& e) {
+  try {
+    CheckAuthorityRestoreAndStaleCommands();
+  } catch (const std::exception& e) {
     std::cerr << "[FAIL] AdventureRun restore: " << e.what() << '\n';
     ok = false;
   }
-  try { CheckPotionsOverTcp(); }
-  catch (const std::exception& e) {
+  try {
+    CheckPotionsOverTcp();
+  } catch (const std::exception& e) {
     std::cerr << "[FAIL] AdventureRun potions: " << e.what() << '\n';
     ok = false;
   }
-  try { CheckTerminalFinishAndRewards(); }
-  catch (const std::exception& e) {
+  try {
+    CheckTerminalFinishAndRewards();
+  } catch (const std::exception& e) {
     std::cerr << "[FAIL] AdventureRun terminal: " << e.what() << '\n';
     ok = false;
   }
-  try { CheckThiefAfterReconnect(); }
-  catch (const std::exception& e) {
+  try {
+    CheckThiefAfterReconnect();
+  } catch (const std::exception& e) {
     std::cerr << "[FAIL] AdventureRun W08: " << e.what() << '\n';
     ok = false;
   }

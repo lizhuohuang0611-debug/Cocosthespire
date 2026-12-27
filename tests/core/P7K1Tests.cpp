@@ -42,16 +42,19 @@ void Configure(f::Registry& registry, unsigned draw, unsigned extra = 0) {
   b::CardDefinition card{};
   card.id = kInnate;
   card.base.innate = true;
-  card.base.effects = {b::PrimitiveEffectSpec{
-      b::TargetBinding::Actor, b::GainBlockSpec{1}}};
+  card.base.effects = {
+      b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::GainBlockSpec{1}}};
   card.upgraded = card.base;
   registry.cards.push_back(card);
   card.id = kUpgradeInnate;
   card.base.innate = false;
   registry.cards.push_back(card);
   if (extra != 0) {
-    registry.character.hooks.push_back({b::HookPoint::BattleStarted, 0,
-        {b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::DrawCardsSpec{extra}}}});
+    registry.character.hooks.push_back(
+        {b::HookPoint::BattleStarted,
+         0,
+         {b::PrimitiveEffectSpec{b::TargetBinding::Actor,
+                                 b::DrawCardsSpec{extra}}}});
   }
 }
 
@@ -64,7 +67,7 @@ void Configure(f::Registry& registry, unsigned draw, unsigned extra = 0) {
  ***************************************************************************/
 bool IsInnate(const b::CardView& card) {
   return card.definition == kInnate ||
-      (card.definition == kUpgradeInnate && card.upgraded);
+         (card.definition == kUpgradeInnate && card.upgraded);
 }
 std::size_t CountInnate(const b::PlayerView& player) {
   return std::count_if(player.hand.begin(), player.hand.end(), IsInnate);
@@ -85,21 +88,25 @@ std::vector<b::CardInstanceId> HandIds(const b::PlayerView& player) {
 void CheckFormsAndNextRound() {
   f::Registry registry;
   Configure(registry, 2);
-  auto setup = f::Setup({{kUpgradeInnate, false}, {kInnate, false},
-                         {f::kStrike, false}, {kUpgradeInnate, true}});
+  auto setup = f::Setup({{kUpgradeInnate, false},
+                         {kInnate, false},
+                         {f::kStrike, false},
+                         {kUpgradeInnate, true}});
   b::BattleSystem core(registry);
   auto start = core.start(setup);
   Require(!start.error && !start.update.stopped && start.update.frame, "start");
   const auto first = core.snapshot();
-  Require(first.players[0].hand.size() == 2 && CountInnate(first.players[0]) == 2 &&
+  Require(first.players[0].hand.size() == 2 &&
+              CountInnate(first.players[0]) == 2 &&
               first.players[0].piles.draw == 2,
           "exactly two innate cards in first hand, no extra draw");
-  auto update = core.submit(f::kA, {first.stamp, f::kA, b::CommandId{1}, 1,
-                                  b::EndTurnCommand{}});
+  auto update = core.submit(
+      f::kA, {first.stamp, f::kA, b::CommandId{1}, 1, b::EndTurnCommand{}});
   Require(!update.stopped && update.frame, "advance second round");
   auto second = core.snapshot();
   Require(second.stamp.round == 2 && second.players[0].hand.size() == 2 &&
-              CountInnate(second.players[0]) == 0 && second.players[0].piles.draw == 0,
+              CountInnate(second.players[0]) == 0 &&
+              second.players[0].piles.draw == 0,
           "no forced draw from discarded innate cards next round");
 }
 
@@ -113,18 +120,23 @@ void CheckFormsAndNextRound() {
 void CheckOverflowAndSeed() {
   f::Registry registry;
   Configure(registry, 2);
-  const auto setup = f::Setup({{kInnate, false}, {kInnate, true},
-      {kInnate, false}, {kUpgradeInnate, true}, {f::kStrike, false}});
+  const auto setup = f::Setup({{kInnate, false},
+                               {kInnate, true},
+                               {kInnate, false},
+                               {kUpgradeInnate, true},
+                               {f::kStrike, false}});
   b::BattleSystem first(registry);
   b::BattleSystem replay(registry);
   auto a = first.start(setup);
   auto b = replay.start(setup);
-  Require(!a.error && !a.update.stopped && a.update.frame &&
-              !b.error && !b.update.stopped && b.update.frame, "start/replay");
+  Require(!a.error && !a.update.stopped && a.update.frame && !b.error &&
+              !b.update.stopped && b.update.frame,
+          "start/replay");
   const auto x = first.snapshot().players[0];
   const auto y = replay.snapshot().players[0];
   Require(x.hand.size() == 2 && CountInnate(x) == 2 && x.piles.draw == 3 &&
-              HandIds(x) == HandIds(y), "seeded overflow priority");
+              HandIds(x) == HandIds(y),
+          "seeded overflow priority");
 }
 
 /***************************************************************************
@@ -137,20 +149,35 @@ void CheckOverflowAndSeed() {
 void CheckExtraDrawAndSeats() {
   f::Registry registry;
   Configure(registry, 3, 2);
-  auto setup = f::Setup({{kInnate, false}, {kInnate, true},
-      {kUpgradeInnate, true}, {f::kStrike, false}, {f::kStrike, false},
-      {f::kDraw, false}, {f::kBurn, false}});
-  setup.players.push_back({f::kB, f::kCharacter, 50, 60,
-      {{kUpgradeInnate, true}, {kUpgradeInnate, false}, {f::kStrike, false},
-       {f::kStrike, false}, {f::kDraw, false}, {f::kDraw, false},
-       {f::kBurn, false}}, {}});
+  auto setup = f::Setup({{kInnate, false},
+                         {kInnate, true},
+                         {kUpgradeInnate, true},
+                         {f::kStrike, false},
+                         {f::kStrike, false},
+                         {f::kDraw, false},
+                         {f::kBurn, false}});
+  setup.players.push_back({f::kB,
+                           f::kCharacter,
+                           50,
+                           60,
+                           {{kUpgradeInnate, true},
+                            {kUpgradeInnate, false},
+                            {f::kStrike, false},
+                            {f::kStrike, false},
+                            {f::kDraw, false},
+                            {f::kDraw, false},
+                            {f::kBurn, false}},
+                           {}});
   b::BattleSystem core(registry);
   const auto start = core.start(setup);
-  Require(!start.error && !start.update.stopped && start.update.frame, "start two seats");
+  Require(!start.error && !start.update.stopped && start.update.frame,
+          "start two seats");
   const auto snap = core.snapshot();
   Require(snap.players[0].hand.size() == 5 && snap.players[0].piles.draw == 2 &&
-              CountInnate(snap.players[0]) == 3 && snap.players[1].hand.size() == 5 &&
-              snap.players[1].piles.draw == 2 && CountInnate(snap.players[1]) == 1,
+              CountInnate(snap.players[0]) == 3 &&
+              snap.players[1].hand.size() == 5 &&
+              snap.players[1].piles.draw == 2 &&
+              CountInnate(snap.players[1]) == 1,
           "normal + extra counts and seat isolation");
 }
 }  // namespace

@@ -23,8 +23,8 @@ namespace cts::battle {
   功    能：返回行为序列或解析故障。
   说    明：成功时调用方取得 unique_ptr 所有权；解析阶段不修改 BattleState。
  ***************************************************************************/
-using EffectResolution = std::variant<
-    std::vector<std::unique_ptr<GameAction>>, ActionFault>;
+using EffectResolution =
+    std::variant<std::vector<std::unique_ptr<GameAction>>, ActionFault>;
 
 /***************************************************************************
   类型名称：EffectResolver
@@ -42,8 +42,8 @@ class EffectResolver {
    ***************************************************************************/
   static EffectResolution Resolve(
       const std::vector<EffectSpec>& effects, EntityId actor,
-      const std::vector<EntityId>& command_targets,
-      bool card_modifier = true, bool card_attack = false,
+      const std::vector<EntityId>& command_targets, bool card_modifier = true,
+      bool card_attack = false,
       std::optional<EntityId> actor_status_source = std::nullopt);
 };
 

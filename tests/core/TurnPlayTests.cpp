@@ -90,8 +90,7 @@ TurnConfig MakeConfig() {
   CardDefinition burn;
   burn.id = kBurn;
   burn.base.energyCost = 1;
-  burn.base.effects = {
-      PrimitiveEffectSpec{TargetBinding::Actor, PayHpSpec{2}}};
+  burn.base.effects = {PrimitiveEffectSpec{TargetBinding::Actor, PayHpSpec{2}}};
   config.cards = {defend, burn};
   return config;
 }
@@ -110,35 +109,39 @@ bool runTurnPlayTests() {
     auto state = MakeBattle();
     ActionExecutor executor(state);
     TurnManager turns(executor, MakeConfig());
-    passed = check(turns.TryPlay(kA, kCardA, {}) == PlayCardResult::Resolved &&
-                       state.players[0].energy == 2 &&
-                       state.players[0].block == 5 &&
-                       state.players[0].piles.discard ==
-                           std::vector<CardInstanceId>{kCardA} &&
-                       state.stamp.round == 1,
-                   "TurnPlay: defend pays cost and gains block") && passed;
+    passed =
+        check(turns.TryPlay(kA, kCardA, {}) == PlayCardResult::Resolved &&
+                  state.players[0].energy == 2 && state.players[0].block == 5 &&
+                  state.players[0].piles.discard ==
+                      std::vector<CardInstanceId>{kCardA} &&
+                  state.stamp.round == 1,
+              "TurnPlay: defend pays cost and gains block") &&
+        passed;
     const auto ready = turns.EndTurn(kA);
-    passed = check(ready == TurnResult::Applied &&
-                       turns.TryPlay(kA, kCardA, {}) ==
-                           PlayCardResult::AlreadyReady,
-                   "TurnPlay: ready seat cannot play") && passed;
-    passed = check(turns.TryPlay(kB, kCardB, {}) == PlayCardResult::ActorDied &&
-                       state.players[1].hp == 0 &&
-                       state.players[0].hp == 49 &&
-                       state.players[0].block == 0 &&
-                       state.players[0].energy == 3 &&
-                       state.stamp.round == 2 &&
-                       state.phase == BattlePhase::PlayerAction,
-                   "TurnPlay: teammate death triggers ready gate automatically") && passed;
+    passed =
+        check(ready == TurnResult::Applied &&
+                  turns.TryPlay(kA, kCardA, {}) == PlayCardResult::AlreadyReady,
+              "TurnPlay: ready seat cannot play") &&
+        passed;
+    passed =
+        check(turns.TryPlay(kB, kCardB, {}) == PlayCardResult::ActorDied &&
+                  state.players[1].hp == 0 && state.players[0].hp == 49 &&
+                  state.players[0].block == 0 && state.players[0].energy == 3 &&
+                  state.stamp.round == 2 &&
+                  state.phase == BattlePhase::PlayerAction,
+              "TurnPlay: teammate death triggers ready gate automatically") &&
+        passed;
   }
   {
     auto state = MakeBattle();
     ActionExecutor executor(state);
     TurnManager turns(executor, MakeConfig());
-    passed = check(turns.TryPlay(kB, kCardA, {}) == PlayCardResult::WrongOwner &&
-                       state.players[0].energy == 3 &&
-                       state.players[1].hp == 2 && state.stamp.round == 1,
-                   "TurnPlay: wrong owner rejected before any transition") && passed;
+    passed =
+        check(turns.TryPlay(kB, kCardA, {}) == PlayCardResult::WrongOwner &&
+                  state.players[0].energy == 3 && state.players[1].hp == 2 &&
+                  state.stamp.round == 1,
+              "TurnPlay: wrong owner rejected before any transition") &&
+        passed;
   }
   return passed;
 }

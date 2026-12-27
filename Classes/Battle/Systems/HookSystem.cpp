@@ -43,9 +43,6 @@ std::optional<std::size_t> Seat(const BattleState& state, EntityId owner) {
   return result;
 }
 
-
-
-
 /***************************************************************************
   函数名称：Fault
   功    能：生成内部故障。
@@ -92,8 +89,8 @@ class RunHookAction final : public GameAction {
     }
     auto resolved = RuntimeEffectSystem::Resolve(
         hook_.hook.effects, hook_.owner, {}, hook_.registry, hook_.hook.point);
-    auto* actions = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
-        &resolved);
+    auto* actions =
+        std::get_if<std::vector<std::unique_ptr<GameAction>>>(&resolved);
     if (!actions) {
       return Fault();
     }
@@ -131,10 +128,9 @@ bool HookSystem::Valid(const BattleState& state,
       default:
         return false;
     }
-    if (std::holds_alternative<ActionFault>(
-            RuntimeEffectSystem::Resolve(registered.hook.effects,
-                registered.owner, {}, registered.registry,
-                registered.hook.point)) /* CTS_P48B_HOOKS */) {
+    if (std::holds_alternative<ActionFault>(RuntimeEffectSystem::Resolve(
+            registered.hook.effects, registered.owner, {}, registered.registry,
+            registered.hook.point)) /* CTS_P48B_HOOKS */) {
       return false;
     }
   }
@@ -178,15 +174,15 @@ StepResult HookDispatchAction::advance(ActionContext& context,
       indices.push_back(i);
     }
   }
-  std::stable_sort(indices.begin(), indices.end(), [&](std::size_t a,
-                                                       std::size_t b) {
-    const auto& lhs = (*hooks_)[a];
-    const auto& rhs = (*hooks_)[b];
-    if (lhs.hook.priority != rhs.hook.priority) {
-      return lhs.hook.priority < rhs.hook.priority;
-    }
-    return *Seat(state, lhs.owner) < *Seat(state, rhs.owner);
-  });
+  std::stable_sort(indices.begin(), indices.end(),
+                   [&](std::size_t a, std::size_t b) {
+                     const auto& lhs = (*hooks_)[a];
+                     const auto& rhs = (*hooks_)[b];
+                     if (lhs.hook.priority != rhs.hook.priority) {
+                       return lhs.hook.priority < rhs.hook.priority;
+                     }
+                     return *Seat(state, lhs.owner) < *Seat(state, rhs.owner);
+                   });
   for (const auto index : indices) {
     context.scheduleFollowUp(std::make_unique<RunHookAction>((*hooks_)[index]));
   }

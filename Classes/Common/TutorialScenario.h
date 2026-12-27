@@ -5,8 +5,7 @@
 
 namespace cocosthespire {
 
-// Preserve the generated first encounter and battle seed. The route follows
-// existing edges; only the two middle nodes change type in tutorial mode.
+// 保留首场遭遇和战斗种子，沿已有路线前进。教程只修改两个中间节点的类型。
 inline constexpr unsigned kTutorialSeed = 236;
 inline constexpr int kTutorialNode = 0;
 inline constexpr int kTutorialRelicNode = 1;
@@ -18,4 +17,4 @@ inline constexpr cts::battle::RelicDefinitionId kTutorialRelic{4003};
 inline constexpr auto kTutorialPotion = cts::content::PotionId::MutagenicOil;
 inline constexpr std::size_t kTutorialEventOption = 0;
 
-} // namespace cocosthespire
+}  // namespace cocosthespire

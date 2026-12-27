@@ -15,25 +15,23 @@
 #include <string>
 #include <vector>
 
-namespace cts::network
-{
+namespace cts::network {
 
 /***************************************************************************
   类型名称：UdpSocket
   功    能：管理 IPv4 UDP 套接字句柄的非阻塞收发与自动关闭。
   说    明：仅可移动不可复制；Windows 使用 Winsock2，POSIX 使用标准 BSD 套接字。
 ***************************************************************************/
-class UdpSocket
-{
-public:
-    UdpSocket();
-    ~UdpSocket();
-    UdpSocket(UdpSocket&& other) noexcept;
-    UdpSocket& operator=(UdpSocket&& other) noexcept;
-    UdpSocket(const UdpSocket&) = delete;
-    UdpSocket& operator=(const UdpSocket&) = delete;
+class UdpSocket {
+ public:
+  UdpSocket();
+  ~UdpSocket();
+  UdpSocket(UdpSocket&& other) noexcept;
+  UdpSocket& operator=(UdpSocket&& other) noexcept;
+  UdpSocket(const UdpSocket&) = delete;
+  UdpSocket& operator=(const UdpSocket&) = delete;
 
-    /***************************************************************************
+  /***************************************************************************
       函数名称：Bind
       功    能：创建并绑定 IPv4 UDP 套接字，设置为非阻塞模式。
       输入参数：bindAddress：IPv4 地址，空串表示 INADDR_ANY；port：端口，0 表示临时端口；
@@ -41,26 +39,26 @@ public:
       返 回 值：有效套接字对象；失败时对象 IsValid() 为 false。
       说    明：不设置 SO_REUSEADDR，固定端口冲突时会明确失败。
     ***************************************************************************/
-    static UdpSocket Bind(const std::string& bindAddress, std::uint16_t port,
-                          bool enableBroadcast, std::string* error);
+  static UdpSocket Bind(const std::string& bindAddress, std::uint16_t port,
+                        bool enableBroadcast, std::string* error);
 
-    bool IsValid() const;
-    std::uint16_t LocalPort() const;
-    void Close();
+  bool IsValid() const;
+  std::uint16_t LocalPort() const;
+  void Close();
 
-    /***************************************************************************
+  /***************************************************************************
       函数名称：SendTo
       功    能：向指定 IPv4 地址和端口发送一个 UDP 数据报。
       输入参数：address/port：目标端点；data/size 或 data：报文内容；wouldBlock：是否因缓冲区满未发送。
       返 回 值：实际发送字节数，-1 表示失败或 wouldBlock。
       说    明：地址非法、端口为 0、空报文或套接字无效时直接返回 -1。
     ***************************************************************************/
-    int SendTo(const std::string& address, std::uint16_t port, const std::uint8_t* data,
-               std::size_t size, bool* wouldBlock);
-    int SendTo(const std::string& address, std::uint16_t port,
-               const std::vector<std::uint8_t>& data, bool* wouldBlock);
+  int SendTo(const std::string& address, std::uint16_t port,
+             const std::uint8_t* data, std::size_t size, bool* wouldBlock);
+  int SendTo(const std::string& address, std::uint16_t port,
+             const std::vector<std::uint8_t>& data, bool* wouldBlock);
 
-    /***************************************************************************
+  /***************************************************************************
       函数名称：ReceiveFrom
       功    能：非阻塞接收一个数据报并返回实际来源 IPv4 地址与端口。
       输入参数：buffer/capacity：接收缓冲区；sourceAddress/sourcePort：来源输出；
@@ -68,13 +66,14 @@ public:
       返 回 值：非负为接收字节数（0 表示空数据报），-1 表示无数据或错误。
       说    明：wouldBlock 为 true 属正常轮询结果，不应视为错误。
     ***************************************************************************/
-    int ReceiveFrom(std::uint8_t* buffer, std::size_t capacity, std::string* sourceAddress,
-                    std::uint16_t* sourcePort, bool* wouldBlock);
+  int ReceiveFrom(std::uint8_t* buffer, std::size_t capacity,
+                  std::string* sourceAddress, std::uint16_t* sourcePort,
+                  bool* wouldBlock);
 
-private:
-    explicit UdpSocket(std::intptr_t handle);
+ private:
+  explicit UdpSocket(std::intptr_t handle);
 
-    std::intptr_t handle_;
+  std::intptr_t handle_;
 };
 
 /***************************************************************************
@@ -95,6 +94,6 @@ std::vector<std::string> ListLocalIPv4Addresses();
 ***************************************************************************/
 std::vector<std::string> ListIPv4BroadcastAddresses();
 
-} // namespace cts::network
+}  // namespace cts::network
 
-#endif // COCOSTHESPIRE_CLASSES_NETWORK_UDP_SOCKET_H_
+#endif  // COCOSTHESPIRE_CLASSES_NETWORK_UDP_SOCKET_H_

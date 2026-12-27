@@ -35,8 +35,8 @@ class RuntimeEffectSystem {
       const std::vector<EffectSpec>& effects, EntityId actor,
       const std::vector<EntityId>& targets,
       const ContentRegistry* registry = nullptr,
-      std::optional<HookPoint> hook = std::nullopt,
-      bool allow_choice = false, bool card_attack = false, bool card_modifier = true,
+      std::optional<HookPoint> hook = std::nullopt, bool allow_choice = false,
+      bool card_attack = false, bool card_modifier = true,
       std::optional<EntityId> actor_status_source = std::nullopt);
 };
 

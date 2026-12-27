@@ -28,7 +28,8 @@ AdventureBattleClient::AdventureBattleClient(AdventureRun& run,
     : run_(run), player_(player) {
   const auto& players = run_.Resources().Players();
   if (players.size() != 1 || players.front().player != player_) {
-    throw std::invalid_argument("AdventureBattleClient requires its sole local seat");
+    throw std::invalid_argument(
+        "AdventureBattleClient requires its sole local seat");
   }
 }
 
@@ -63,8 +64,8 @@ BattleStartResult AdventureBattleClient::start(BattleId id,
   返 回 值：分配的命令编号。
   说    明：Core 仍决定是否消费序号，旧场次拒绝不能导致序号跳跃。
  ***************************************************************************/
-battle::CommandId AdventureBattleClient::submit(battle::BattleViewStamp observed,
-                                                battle::BattleCommand command) {
+battle::CommandId AdventureBattleClient::submit(
+    battle::BattleViewStamp observed, battle::BattleCommand command) {
   if (!open_ || !battle_ || !latest_ || stopped_) {
     throw std::logic_error("Adventure battle not available");
   }
@@ -85,7 +86,8 @@ battle::CommandId AdventureBattleClient::submit(battle::BattleViewStamp observed
   返 回 值：公开值数据。
   说    明：没有开场首帧时返回空快照。
  ***************************************************************************/
-std::optional<battle::BattleSnapshot> AdventureBattleClient::latestSnapshot() const {
+std::optional<battle::BattleSnapshot> AdventureBattleClient::latestSnapshot()
+    const {
   return latest_;
 }
 
@@ -95,7 +97,8 @@ std::vector<BattleUpdate> AdventureBattleClient::pollUpdates() {
   return result;
 }
 
-std::vector<battle::CardView> AdventureBattleClient::pileCards(battle::CardZone zone) const {
+std::vector<battle::CardView> AdventureBattleClient::pileCards(
+    battle::CardZone zone) const {
   return run_.PileCards(player_, zone);
 }
 
@@ -138,7 +141,8 @@ bool AdventureBattleClient::cancel(BattleId id) {
 bool AdventureBattleClient::debugWin() {
   if (!open_ || stopped_ || !battle_) return false;
   auto update = run_.DebugWin(*battle_);
-  if (!update.frame || update.frame->snapshot.outcome != battle::BattleOutcome::Victory) {
+  if (!update.frame ||
+      update.frame->snapshot.outcome != battle::BattleOutcome::Victory) {
     return false;
   }
   AcceptUpdate(std::move(update));
@@ -155,12 +159,15 @@ bool AdventureBattleClient::debugWin() {
  ***************************************************************************/
 void AdventureBattleClient::AcceptUpdate(BattleUpdate update) {
   for (const auto& result : update.results) {
-    if (battle_ && result.key.battle == *battle_ && result.key.player == player_) {
+    if (battle_ && result.key.battle == *battle_ &&
+        result.key.player == player_) {
       next_sequence_ = std::max(next_sequence_, result.nextExpectedSequence);
     }
   }
-  if (update.frame && battle_ && update.frame->snapshot.stamp.battle == *battle_ &&
-      (!latest_ || update.frame->snapshot.stamp.version > latest_->stamp.version)) {
+  if (update.frame && battle_ &&
+      update.frame->snapshot.stamp.battle == *battle_ &&
+      (!latest_ ||
+       update.frame->snapshot.stamp.version > latest_->stamp.version)) {
     latest_ = update.frame->snapshot;
   }
   if (update.stopped) stopped_ = true;

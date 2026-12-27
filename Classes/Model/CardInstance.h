@@ -33,11 +33,11 @@ struct CardCostChange {
   说    明：owner 标识归属玩家；移动牌区时 id、definition、owner 均不改变。
  ***************************************************************************/
 struct CardInstance {
-  CardInstanceId id{};  // 本场唯一的实例 ID。
+  CardInstanceId id{};            // 本场唯一的实例 ID。
   CardDefinitionId definition{};  // 指向静态定义的 ID。
-  PlayerId owner{};  // 拥有该牌的玩家。
-  bool upgraded = false;  // 是否使用升级形态。
-  int replay = 0;  // 本场附加执行次数，非额外支付或复制。
+  PlayerId owner{};               // 拥有该牌的玩家。
+  bool upgraded = false;          // 是否使用升级形态。
+  int replay = 0;                 // 本场附加执行次数，非额外支付或复制。
   bool exhaustOnPlay = false;
   bool retainTurn = false;
   bool ethereal = false;

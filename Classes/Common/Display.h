@@ -8,4 +8,4 @@ namespace cocosthespire {
 bool IsFullscreen();
 bool ToggleFullscreen();
 
-} // namespace cocosthespire
+}  // namespace cocosthespire

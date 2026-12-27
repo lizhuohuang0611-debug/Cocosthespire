@@ -60,6 +60,7 @@ class RefreshEnemyPlansAction final : public GameAction {
     说    明：终局跳过。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput& input) override;
+
  private:
   std::shared_ptr<const TurnConfig> config_;
   DecisionReason reason_;
@@ -79,7 +80,8 @@ class ExecuteEnemyPlanAction final : public GameAction {
     返 回 值：无。
     说    明：不缓存实体地址。
    ***************************************************************************/
-  ExecuteEnemyPlanAction(EntityId enemy, std::shared_ptr<const TurnConfig> config);
+  ExecuteEnemyPlanAction(EntityId enemy,
+                         std::shared_ptr<const TurnConfig> config);
   /***************************************************************************
     函数名称：advance
     功    能：检查存活和意图，安排真实效果。
@@ -88,6 +90,7 @@ class ExecuteEnemyPlanAction final : public GameAction {
     说    明：未找到合法目标时只跳过目标效果；Actor 效果仍执行。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput& input) override;
+
  private:
   EntityId enemy_;
   std::shared_ptr<const TurnConfig> config_;

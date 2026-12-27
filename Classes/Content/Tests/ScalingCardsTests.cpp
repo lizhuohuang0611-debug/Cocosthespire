@@ -14,7 +14,8 @@ constexpr auto kRampage = I(209), kMidnight = I(404), kCorruption = I(502);
 constexpr auto kEcho = S(203), kAccuracy = S(230), kPhantom = S(234);
 
 CardView InHand(const PlayerView& seat, CardDefinitionId id) {
-  for (const auto& card : seat.hand) if (card.definition == id) return card;
+  for (const auto& card : seat.hand)
+    if (card.definition == id) return card;
   throw std::runtime_error("手牌中未找到预期定义");
 }
 
@@ -31,30 +32,41 @@ void CheckCatalog(bool up) {
        up ? "伤害增加10点" : "伤害增加5点"},
       {kMidnight, 12, CardClass::Attack, TargetDomain::LivingEnemies,
        up ? "72点伤害" : "60点伤害"},
-      {kCorruption, up ? 2 : 3, CardClass::Power, TargetDomain::None, "非X费技能牌变为0费"},
-      {kEcho, 1, CardClass::Attack, TargetDomain::None, up ? "13点伤害" : "10点伤害"},
-      {kAccuracy, 1, CardClass::Power, TargetDomain::None, up ? "6点伤害" : "4点伤害"},
-      {kPhantom, 1, CardClass::Power, TargetDomain::None, up ? "12点伤害" : "9点伤害"},
+      {kCorruption, up ? 2 : 3, CardClass::Power, TargetDomain::None,
+       "非X费技能牌变为0费"},
+      {kEcho, 1, CardClass::Attack, TargetDomain::None,
+       up ? "13点伤害" : "10点伤害"},
+      {kAccuracy, 1, CardClass::Power, TargetDomain::None,
+       up ? "6点伤害" : "4点伤害"},
+      {kPhantom, 1, CardClass::Power, TargetDomain::None,
+       up ? "12点伤害" : "9点伤害"},
   }};
   for (const auto& item : expected) {
     const auto* info = FindCardInfo(item.id);
     Check(info && info->CanPlayForm(up), "目录缺少正式形态");
     const auto& form = up ? *info->playable->upgraded : info->playable->base;
     const auto text = DescribeCard(item.id, up);
-    Check(form.energyCost == item.cost && !form.xCost && !form.exhaustOnPlay &&
-          !form.unplayable && form.cardClass == item.kind && form.playTargets.domain == item.domain &&
-          form.playTargets.minCount == (item.domain != TargetDomain::None) &&
-          form.playTargets.maxCount == form.playTargets.minCount &&
-          form.reduction == (item.id == kMidnight ? CostReduction::TeamExhausted : CostReduction::None) &&
-          info->multiplayerOnly == (item.id == kMidnight) && form.effects.size() == 1 &&
-          text.find(item.text) != std::string::npos && DescribeCardChoice(item.id, up).empty(),
-          std::string(info->name) + "：形态或文本不匹配：" + text);
+    Check(
+        form.energyCost == item.cost && !form.xCost && !form.exhaustOnPlay &&
+            !form.unplayable && form.cardClass == item.kind &&
+            form.playTargets.domain == item.domain &&
+            form.playTargets.minCount == (item.domain != TargetDomain::None) &&
+            form.playTargets.maxCount == form.playTargets.minCount &&
+            form.reduction == (item.id == kMidnight
+                                   ? CostReduction::TeamExhausted
+                                   : CostReduction::None) &&
+            info->multiplayerOnly == (item.id == kMidnight) &&
+            form.effects.size() == 1 &&
+            text.find(item.text) != std::string::npos &&
+            DescribeCardChoice(item.id, up).empty(),
+        std::string(info->name) + "：形态或文本不匹配：" + text);
   }
   Check(DescribeCard(kMidnight, up).find("全队每消耗") != std::string::npos &&
-        DescribeCard(kPhantom, up).find("第一张") != std::string::npos &&
-        DescribeCard(kPhantom, up).find("保留") != std::string::npos &&
-        DescribeCard(kEcho, up).find("食尸鬼假死，就重复1次群攻。") != std::string::npos &&
-        DescribeCard(kCorruption, up).find("将其消耗") != std::string::npos,
+            DescribeCard(kPhantom, up).find("第一张") != std::string::npos &&
+            DescribeCard(kPhantom, up).find("保留") != std::string::npos &&
+            DescribeCard(kEcho, up).find("食尸鬼假死，就重复1次群攻。") !=
+                std::string::npos &&
+            DescribeCard(kCorruption, up).find("将其消耗") != std::string::npos,
         "正式卡面必须包含限制及附带机制");
 }
 
@@ -63,17 +75,20 @@ void CheckRampage(bool up) {
   const auto first = game.Player().hand[0].id;
   const auto second = game.Player().hand[1].id;
   const auto enemy = game.Enemy().id;
-  game.Submit(PlayCardCommand{first, {}}, "暴走漏选目标", CommandState::Rejected);
+  game.Submit(PlayCardCommand{first, {}}, "暴走漏选目标",
+              CommandState::Rejected);
   game.Submit(PlayCardCommand{first, {enemy}}, "首次暴走");
   Check(game.Hits() == 1 && game.Damage() == 10 && game.Player().energy == 9,
         "非法尝试不能增长；首次暴走只命中一次");
   game.Submit(PlayCardCommand{second, {enemy}}, "另一副本的首次暴走");
   Check(game.Damage() == 20, "不同副本不能互相增长");
   game.Next();
-  Check(Has(game.Player().hand, first) && Has(game.Player().hand, second), "洗回原实例");
+  Check(Has(game.Player().hand, first) && Has(game.Player().hand, second),
+        "洗回原实例");
   const int growth = up ? 10 : 5;
   game.Submit(PlayCardCommand{first, {enemy}}, "洗回后再次暴走");
-  Check(game.Damage() == 30 + growth && game.Player().energy == 9, "增长须随实例跨轮，费用不变");
+  Check(game.Damage() == 30 + growth && game.Player().energy == 9,
+        "增长须随实例跨轮，费用不变");
   game.Next();
   game.Submit(PlayCardCommand{first, {enemy}}, "第三次暴走");
   game.Submit(PlayCardCommand{second, {enemy}}, "第二副本仍独立增长");
@@ -87,28 +102,41 @@ struct TeamFight {
   BattleFrame frame;
   std::array<ClientSequence, 2> sequences{};
 
-  TeamFight(const Deck& deck, const Deck& ally, int energy = 11, std::size_t draw = 10) {
+  TeamFight(const Deck& deck, const Deck& ally, int energy = 11,
+            std::size_t draw = 10) {
     registry.hero.baseEnergy = energy;
     registry.hero.drawPerTurn = static_cast<std::uint32_t>(draw);
-    auto start = battle.start({BattleId{1}, kSeed,
-        {{kPlayer, registry.hero.id, 100, 100, deck, {}},
-         {kAlly, registry.hero.id, 100, 100, ally, {}}}, {registry.enemy.id}});
-    Check(!start.error && !start.update.stopped && start.update.frame, "双席战斗装配失败");
+    auto start = battle.start({BattleId{1},
+                               kSeed,
+                               {{kPlayer, registry.hero.id, 100, 100, deck, {}},
+                                {kAlly, registry.hero.id, 100, 100, ally, {}}},
+                               {registry.enemy.id}});
+    Check(!start.error && !start.update.stopped && start.update.frame,
+          "双席战斗装配失败");
     frame = std::move(*start.update.frame);
   }
-  const PlayerView& Seat(std::size_t seat = 0) const { return frame.snapshot.players.at(seat); }
-  CardView Card(CardDefinitionId id, std::size_t seat = 0) const { return InHand(Seat(seat), id); }
-  void Submit(std::size_t seat, BattleCommand command, CommandError error = CommandError::None) {
+  const PlayerView& Seat(std::size_t seat = 0) const {
+    return frame.snapshot.players.at(seat);
+  }
+  CardView Card(CardDefinitionId id, std::size_t seat = 0) const {
+    return InHand(Seat(seat), id);
+  }
+  void Submit(std::size_t seat, BattleCommand command,
+              CommandError error = CommandError::None) {
     const auto actor = Seat(seat).player;
     const auto sequence = ++sequences.at(seat);
-    auto result = battle.submit(actor, {frame.snapshot.stamp, actor, CommandId{sequence}, sequence,
-                                       std::move(command)});
-    Check(!result.stopped && !result.results.empty() && result.results[0].error == error,
+    auto result =
+        battle.submit(actor, {frame.snapshot.stamp, actor, CommandId{sequence},
+                              sequence, std::move(command)});
+    Check(!result.stopped && !result.results.empty() &&
+              result.results[0].error == error,
           "双席命令回执错误");
     if (error != CommandError::None) {
-      Check(result.results[0].state == CommandState::Rejected && !result.frame, "拒绝须无损");
+      Check(result.results[0].state == CommandState::Rejected && !result.frame,
+            "拒绝须无损");
     } else {
-      Check(result.results[0].state == CommandState::Resolved && result.frame, "双席命令缺少帧");
+      Check(result.results[0].state == CommandState::Resolved && result.frame,
+            "双席命令缺少帧");
       frame = std::move(*result.frame);
     }
   }
@@ -141,19 +169,26 @@ void CheckMidnight(bool up) {
   game.Next();
   Check(game.Card(kMidnight).energyCost == 10, "全队消耗不随轮次清零");
   game.Play(0, kMidnight, true);
-  Check(game.Seat().energy == 1 && game.frame.snapshot.enemies[0].combatant.hp ==
-        500 - 8 - (up ? 72 : 60), "午夜必须按实时报价支付并使用对应伤害");
-  const auto paid = std::find_if(game.frame.events.begin(), game.frame.events.end(), [](const auto& event) {
-    const auto* play = std::get_if<CardPlayedEvent>(&event.data);
-    return play && play->card.definition == kMidnight && play->card.energyCost == 10;
-  });
+  Check(
+      game.Seat().energy == 1 && game.frame.snapshot.enemies[0].combatant.hp ==
+                                     500 - 8 - (up ? 72 : 60),
+      "午夜必须按实时报价支付并使用对应伤害");
+  const auto paid = std::find_if(
+      game.frame.events.begin(), game.frame.events.end(),
+      [](const auto& event) {
+        const auto* play = std::get_if<CardPlayedEvent>(&event.data);
+        return play && play->card.definition == kMidnight &&
+               play->card.energyCost == 10;
+      });
   Check(paid != game.frame.events.end(), "出牌事件保留支付费用");
 
   const auto enlightenment = CardId(CardPool::Colorless, 22);
-  TeamFight capped({{kMidnight, up}, {enlightenment, true}}, {{kBlade}, {kBlade}});
+  TeamFight capped({{kMidnight, up}, {enlightenment, true}},
+                   {{kBlade}, {kBlade}});
   capped.Play(1, kBlade, true);
   capped.Play(0, enlightenment);
-  Check(capped.Card(kMidnight).energyCost == 1, "封顶前的消耗不能从封顶价再减一次");
+  Check(capped.Card(kMidnight).energyCost == 1,
+        "封顶前的消耗不能从封顶价再减一次");
   capped.Next();
   Check(capped.Card(kMidnight).energyCost == 1, "本场封顶须保留全队消耗基线");
   capped.Play(1, kBlade, true);
@@ -174,26 +209,32 @@ void CheckCorruption(bool up) {
   Fight game({{kCorruption, up}, {I(2)}, {I(1)}, {S(311)}, {I(228)}},
              {{I(2), true}}, cost + 3);
   const auto block = game.Card(I(2)).id, x = game.Card(S(311)).id;
-  Check(game.Card(I(2)).energyCost == 1 && game.Card(kCorruption).energyCost == cost,
+  Check(game.Card(I(2)).energyCost == 1 &&
+            game.Card(kCorruption).energyCost == cost,
         "安装前费用不应被修改");
   game.Play(kCorruption);
   Check(game.Player().energy == 3 && game.Card(I(2)).energyCost == 0 &&
-        game.Card(I(1)).energyCost == 1 && game.Card(I(228)).energyCost == 1 &&
-        game.Card(S(311)).energyCost == 3 && !game.Player().piles.exhaust,
+            game.Card(I(1)).energyCost == 1 &&
+            game.Card(I(228)).energyCost == 1 &&
+            game.Card(S(311)).energyCost == 3 && !game.Player().piles.exhaust,
         "腐化只免除非X费技能费用，能力牌安装本身不算消耗");
   game.Play(I(228));
   game.Play(S(311), 0);
   Check(!game.Player().energy && Stacks(game.Enemy(), kWeakStatus) == 2 &&
-        Has(game.battle.pileCards(kPlayer, CardZone::Exhaust), x), "X仍等于支付前能量并正常支付");
+            Has(game.battle.pileCards(kPlayer, CardZone::Exhaust), x),
+        "X仍等于支付前能量并正常支付");
   game.Play(I(2));
-  Check(game.Hero().block == 11 && !game.Player().energy && game.Player().piles.exhaust == 2 &&
-        Has(game.battle.pileCards(kPlayer, CardZone::Exhaust), block),
+  Check(game.Hero().block == 11 && !game.Player().energy &&
+            game.Player().piles.exhaust == 2 &&
+            Has(game.battle.pileCards(kPlayer, CardZone::Exhaust), block),
         "腐化技能确实结算和消耗，且真正消耗会触发无惧疼痛");
   game.Next();
   const auto next = game.Card(I(2));
-  Check(next.id != block && next.upgraded && next.energyCost == 0, "后续抽入的技能仍受腐化");
+  Check(next.id != block && next.upgraded && next.energyCost == 0,
+        "后续抽入的技能仍受腐化");
   game.Play(I(2));
-  Check(game.Player().energy == cost + 3 && Has(game.battle.pileCards(kPlayer, CardZone::Exhaust), next.id),
+  Check(game.Player().energy == cost + 3 &&
+            Has(game.battle.pileCards(kPlayer, CardZone::Exhaust), next.id),
         "腐化应跨回合留存并使新技能消耗");
 
   TeamFight team({{kCorruption, up}, {I(2)}, {unplayable}}, {{I(2)}});
@@ -202,12 +243,19 @@ void CheckCorruption(bool up) {
   Check(team.Card(I(2)).energyCost == 0 && team.Card(I(2), 1).energyCost == 1,
         "腐化不能修改队友的牌");
   team.Play(1, I(2));
-  Check(team.Seat(1).piles.discard == 1 && !team.Seat(1).piles.exhaust, "队友也不应被强制消耗");
+  Check(team.Seat(1).piles.discard == 1 && !team.Seat(1).piles.exhaust,
+        "队友也不应被强制消耗");
 }
 
 void CheckEcho(bool up) {
-  Fight game({{kEcho, up}, {I(202), true}, {I(202), true}, {I(1), true}, {I(1), true},
-              {I(206), true}, {I(206), true}}, {}, 20, 4, {}, 55);
+  Fight game({{kEcho, up},
+              {I(202), true},
+              {I(202), true},
+              {I(1), true},
+              {I(1), true},
+              {I(206), true},
+              {I(206), true}},
+             {}, 20, 4, {}, 55);
   // 1、3 在首轮各被击杀；0 在第二轮被击杀，2 应总共受四段。
   for (int target : {1, 3}) {
     game.Play(I(202), target);
@@ -215,18 +263,20 @@ void CheckEcho(bool up) {
   }
   game.Play(I(206), 0);
   game.Play(I(206), 0);
-  game.Submit(PlayCardCommand{game.Card(kEcho).id, {game.Enemy(2).id}}, "群攻不能选单体",
-              CommandState::Rejected);
+  game.Submit(PlayCardCommand{game.Card(kEcho).id, {game.Enemy(2).id}},
+              "群攻不能选单体", CommandState::Rejected);
   game.Play(kEcho);
   std::vector<EntityId> order;
   for (const auto& event : game.frame.events) {
     const auto* hit = std::get_if<DamageAppliedEvent>(&event.data);
     if (hit && hit->kind == DamageKind::Attack) order.push_back(hit->target);
   }
-  const auto a = game.Enemy(0).id, b = game.Enemy(1).id, c = game.Enemy(2).id, d = game.Enemy(3).id;
+  const auto a = game.Enemy(0).id, b = game.Enemy(1).id, c = game.Enemy(2).id,
+             d = game.Enemy(3).id;
   Check(order == std::vector<EntityId>{a, b, c, d, a, c, c, c} &&
-        game.Enemy(2).hp == 55 - 4 * (up ? 13 : 10) && !game.frame.snapshot.outcome &&
-        game.Player().energy == 9, "每个新击杀加一次完整群攻，且不重复累计旧击杀或再次付费");
+            game.Enemy(2).hp == 55 - 4 * (up ? 13 : 10) &&
+            !game.frame.snapshot.outcome && game.Player().energy == 9,
+        "每个新击杀加一次完整群攻，且不重复累计旧击杀或再次付费");
 
   const int slash = up ? 13 : 10;
   Fight ghouls({{I(1), true}, {I(1), true}, {kEcho, up}}, {}, 3, 2, {},
@@ -234,12 +284,16 @@ void CheckEcho(bool up) {
   ghouls.Play(I(1), 0);
   ghouls.Play(I(1), 0);
   ghouls.Play(kEcho);
-  Check(ghouls.Hits() == 3 && ghouls.Enemy(1).hp == 1 && ghouls.Enemy().hp == 0 &&
-        Stacks(ghouls.Enemy(), kFeigningViewStatus) == 1 &&
-        Stacks(ghouls.Enemy(), kUndyingViewStatus) == 1 &&
-        std::none_of(ghouls.frame.events.begin(), ghouls.frame.events.end(), [](const auto& event) {
-          return std::holds_alternative<EnemyDiedEvent>(event.data);
-        }), "亲手把食尸鬼打入假死须追加一次群攻，但不能算作通用击杀");
+  Check(ghouls.Hits() == 3 && ghouls.Enemy(1).hp == 1 &&
+            ghouls.Enemy().hp == 0 &&
+            Stacks(ghouls.Enemy(), kFeigningViewStatus) == 1 &&
+            Stacks(ghouls.Enemy(), kUndyingViewStatus) == 1 &&
+            std::none_of(ghouls.frame.events.begin(), ghouls.frame.events.end(),
+                         [](const auto& event) {
+                           return std::holds_alternative<EnemyDiedEvent>(
+                               event.data);
+                         }),
+        "亲手把食尸鬼打入假死须追加一次群攻，但不能算作通用击杀");
 
   Fight alreadyFeigning({{I(202), true}, {kEcho, up}}, {}, 4, 2, {},
                         2 * slash + 1, 100, 0, MonsterMechanic::FeignDeath);
@@ -250,29 +304,42 @@ void CheckEcho(bool up) {
 
   Fight phase({{kEcho, up}}, {}, 3, 2, {}, slash, 100, 30);
   phase.Play(kEcho);
-  Check(phase.frame.snapshot.enemies.at(0).phase == 2 && phase.Enemy().hp == 30 &&
-        phase.frame.snapshot.enemies.at(1).phase == 2 && phase.Enemy(1).hp == 30 &&
-        phase.Hits() == 2 && !phase.frame.snapshot.outcome, "转阶段不能触发回响");
+  Check(phase.frame.snapshot.enemies.at(0).phase == 2 &&
+            phase.Enemy().hp == 30 &&
+            phase.frame.snapshot.enemies.at(1).phase == 2 &&
+            phase.Enemy(1).hp == 30 && phase.Hits() == 2 &&
+            !phase.frame.snapshot.outcome,
+        "转阶段不能触发回响");
   Fight survive({{kEcho, up}}, {}, 3, 2);
   survive.Play(kEcho);
   Check(survive.Hits() == 2 && survive.Damage(0) == (up ? 13 : 10) &&
-        survive.Damage(0) == survive.Damage(1), "无击杀时仅扫一次");
+            survive.Damage(0) == survive.Damage(1),
+        "无击杀时仅扫一次");
 }
 
 void CheckBlades(bool up) {
   const int bonus = up ? 6 : 4, first = up ? 12 : 9;
-  Fight game({{kBlade}, {kAccuracy, up}, {kAccuracy, up}, {kPhantom, up}, {kBlade, true},
-              {kBlade}, {I(1)}, {S(113)}}, Deck(8, {I(2)}));
+  Fight game({{kBlade},
+              {kAccuracy, up},
+              {kAccuracy, up},
+              {kPhantom, up},
+              {kBlade, true},
+              {kBlade},
+              {I(1)},
+              {S(113)}},
+             Deck(8, {I(2)}));
   game.Play(kBlade, 0);
   Check(game.Damage() == 4, "无能力时小刀按基础数值结算");
   game.Play(kAccuracy);
   game.Play(kAccuracy);
   game.Play(kPhantom);
   game.Play(kBlade, 0);
-  Check(game.Damage() == 4 + 6 + 2 * bonus, "精准可叠加；同轮后装幻影不能重给首刀增伤");
+  Check(game.Damage() == 4 + 6 + 2 * bonus,
+        "精准可叠加；同轮后装幻影不能重给首刀增伤");
   game.Play(I(1), 0);
-  Check(game.Damage() == 16 + 2 * bonus && !Stacks(game.Hero(), kStrengthStatus),
-        "精准不是力量、不提高其他攻击");
+  Check(
+      game.Damage() == 16 + 2 * bonus && !Stacks(game.Hero(), kStrengthStatus),
+      "精准不是力量、不提高其他攻击");
   const auto original = game.Card(kBlade).id;
   game.Play(S(113));
   CardInstanceId generated{};
@@ -284,11 +351,14 @@ void CheckBlades(bool up) {
   Check(Has(game.Player().hand, original) && Has(game.Player().hand, generated),
         "幻影应保留已有及安装后生成的小刀");
   const auto target = game.Enemy().id;
-  game.Submit(PlayCardCommand{generated, {game.Hero().id}}, "小刀错误目标", CommandState::Rejected);
+  game.Submit(PlayCardCommand{generated, {game.Hero().id}}, "小刀错误目标",
+              CommandState::Rejected);
   game.Submit(PlayCardCommand{generated, {target}}, "新一轮首次小刀");
-  Check(game.Damage() == 20 + 4 * bonus + first, "首刀加成每轮重置，非法命令不消耗资格");
+  Check(game.Damage() == 20 + 4 * bonus + first,
+        "首刀加成每轮重置，非法命令不消耗资格");
   game.Submit(PlayCardCommand{original, {target}}, "新一轮第二张小刀");
-  Check(game.Damage() == 24 + 6 * bonus + first && game.Player().piles.exhaust == 4,
+  Check(game.Damage() == 24 + 6 * bonus + first &&
+            game.Player().piles.exhaust == 4,
         "后续小刀仍受精准但不再吃首刀，且归宿仍是消耗");
 
   Fight noPhantom({{kAccuracy, up}, {kBlade}}, Deck(2, {I(2)}));
@@ -296,14 +366,16 @@ void CheckBlades(bool up) {
   noPhantom.Play(kAccuracy);
   noPhantom.Next();
   Check(!Has(noPhantom.Player().hand, unretained) &&
-        Has(noPhantom.battle.pileCards(kPlayer, CardZone::Discard), unretained),
+            Has(noPhantom.battle.pileCards(kPlayer, CardZone::Discard),
+                unretained),
         "精准本身不提供小刀保留");
 
   TeamFight ally({{kAccuracy, up}, {kPhantom, up}, {kBlade}}, {{kBlade}});
   ally.Play(0, kAccuracy);
   ally.Play(0, kPhantom);
   ally.Play(1, kBlade, true);
-  Check(ally.frame.snapshot.enemies[0].combatant.hp == 496, "小刀增益不能作用于队友");
+  Check(ally.frame.snapshot.enemies[0].combatant.hp == 496,
+        "小刀增益不能作用于队友");
   ally.Play(0, kBlade, true);
   Check(ally.frame.snapshot.enemies[0].combatant.hp == 492 - bonus - first,
         "队友出刀不能消耗本人的首次加成");
@@ -311,7 +383,11 @@ void CheckBlades(bool up) {
 
 void CheckShivInteractions(bool up) {
   const int bonus = up ? 6 : 4, first = up ? 12 : 9;
-  Fight trap({{kBlade}, {kAccuracy, up}, {kPhantom, up}, {S(310), up}, {kMidnight, up}});
+  Fight trap({{kBlade},
+              {kAccuracy, up},
+              {kPhantom, up},
+              {S(310), up},
+              {kMidnight, up}});
   const auto blade = trap.Card(kBlade).id;
   trap.Play(kBlade, 0);
   trap.Play(kAccuracy);
@@ -319,12 +395,14 @@ void CheckShivInteractions(bool up) {
   const int damage = (up ? 6 : 4) + bonus;
   trap.Play(S(310), 0);
   const auto exhaust = trap.battle.pileCards(kPlayer, CardZone::Exhaust);
-  Check(trap.Damage() == 4 + damage && exhaust.size() == 1 && exhaust[0].id == blade &&
-        exhaust[0].upgraded == up && trap.Card(kMidnight).energyCost == 10,
+  Check(trap.Damage() == 4 + damage && exhaust.size() == 1 &&
+            exhaust[0].id == blade && exhaust[0].upgraded == up &&
+            trap.Card(kMidnight).energyCost == 10,
         "刀刃陷阱同轮重打同一小刀，不重给首刀；重新消耗要计入午夜");
   trap.Next();
   trap.Play(S(310), 0);
-  Check(trap.Damage() == 4 + 2 * damage + first && trap.Card(kMidnight).energyCost == 9,
+  Check(trap.Damage() == 4 + 2 * damage + first &&
+            trap.Card(kMidnight).energyCost == 9,
         "次轮首次自动打出的小刀应得到首刀增伤");
 
   Fight fan({{kPhantom, up}, {kAccuracy, up}, {S(320), up}}, {}, 10, 2);
@@ -332,14 +410,16 @@ void CheckShivInteractions(bool up) {
   fan.Play(kAccuracy);
   fan.Play(S(320));
   Check(fan.Player().hand.size() == (up ? 5u : 4u), "刀扇立即生成对应数量小刀");
-  fan.Submit(PlayCardCommand{fan.Card(kBlade).id, {fan.Enemy(0).id}}, "刀扇后不得指定目标",
-             CommandState::Rejected);
+  fan.Submit(PlayCardCommand{fan.Card(kBlade).id, {fan.Enemy(0).id}},
+             "刀扇后不得指定目标", CommandState::Rejected);
   fan.Play(kBlade);
   Check(fan.Hits() == 2 && fan.Damage(0) == 4 + bonus + first &&
-        fan.Damage(0) == fan.Damage(1), "刀扇首刀整张获取一次加成，所有目标共享基础伤害");
+            fan.Damage(0) == fan.Damage(1),
+        "刀扇首刀整张获取一次加成，所有目标共享基础伤害");
   fan.Play(kBlade);
   Check(fan.Hits() == 2 && fan.Damage(0) == 8 + 2 * bonus + first &&
-        fan.Damage(0) == fan.Damage(1), "刀扇次刀同样群攻，但不再享受首刀加成");
+            fan.Damage(0) == fan.Damage(1),
+        "刀扇次刀同样群攻，但不再享受首刀加成");
 }
 
 void CheckInstanceModifiers() {
@@ -354,27 +434,38 @@ void CheckInstanceModifiers() {
   state.cardInstances = {{affected, I(2), kPlayer}, {native, S(120), kPlayer}};
   state.cardInstances[1].sly = true;
   player.piles.hand = {affected, native};
-  player.lastSelection = CardSelectionRecord{CardZone::Hand, std::nullopt, {affected}};
+  player.lastSelection =
+      CardSelectionRecord{CardZone::Hand, std::nullopt, {affected}};
   player.lastDrawn = {affected, affected};
   Registry registry;
   using Cost = CardCostSystem;
-  const ModifyCardsSpec sly{CardSet::LastSelection, CardChange::Sly, ChangeDuration::Turn};
+  const ModifyCardsSpec sly{CardSet::LastSelection, CardChange::Sly,
+                            ChangeDuration::Turn};
   Check(!Cost::Valid({CardSet::Hand, CardChange::Sly, ChangeDuration::Turn}) &&
-        !Cost::Valid({CardSet::LastSelection, CardChange::Sly, ChangeDuration::Battle}) &&
-        !Cost::Valid({CardSet::LastSelection, CardChange::Sly, ChangeDuration::Turn, 1}) &&
-        Cost::Modify(state, player.entity, sly, registry), "临时奇巧只允许最近实际选择、本轮、零参数");
-  Check(state.cardInstances[0].slyTurn && !state.cardInstances[0].sly && !state.cardInstances[1].slyTurn,
+            !Cost::Valid({CardSet::LastSelection, CardChange::Sly,
+                          ChangeDuration::Battle}) &&
+            !Cost::Valid({CardSet::LastSelection, CardChange::Sly,
+                          ChangeDuration::Turn, 1}) &&
+            Cost::Modify(state, player.entity, sly, registry),
+        "临时奇巧只允许最近实际选择、本轮、零参数");
+  Check(state.cardInstances[0].slyTurn && !state.cardInstances[0].sly &&
+            !state.cardInstances[1].slyTurn,
         "临时奇巧只作用选中实例，不写本场标记");
-  Check(Cost::Modify(state, player.entity,
-        {CardSet::LastDrawn, CardChange::CostReduce, ChangeDuration::Turn, 1}, registry) &&
-        state.cardInstances[0].costChanges.size() == 1 &&
-        player.lastDrawn == std::vector<CardInstanceId>{affected, affected} &&
-        player.lastDrawnBeforeMutation && player.lastDrawnBeforeMutation->size() == 2,
-        "同一抽牌链可重复抽到同实例，修饰只加一次但冻结历史仍保留两次");
+  Check(
+      Cost::Modify(
+          state, player.entity,
+          {CardSet::LastDrawn, CardChange::CostReduce, ChangeDuration::Turn, 1},
+          registry) &&
+          state.cardInstances[0].costChanges.size() == 1 &&
+          player.lastDrawn == std::vector<CardInstanceId>{affected, affected} &&
+          player.lastDrawnBeforeMutation &&
+          player.lastDrawnBeforeMutation->size() == 2,
+      "同一抽牌链可重复抽到同实例，修饰只加一次但冻结历史仍保留两次");
   CardInstance generated{};
   generated.costChanges.push_back({CardChange::CostFree, ChangeDuration::Turn});
   const auto& x = FindCardInfo(I(214))->playable->base;
-  Check(Cost::Quote(player, generated, x) == 0 && Cost::Quote(player, state.cardInstances[0], x) == 3,
+  Check(Cost::Quote(player, generated, x) == 0 &&
+            Cost::Quote(player, state.cardInstances[0], x) == 3,
         "X费仅认可生成实例显式的本轮免费，不接受普通减费");
   Cost::EndRound(state, kAlly);
   Check(state.cardInstances[0].slyTurn, "队友轮末不清除本人的临时标记");

@@ -13,7 +13,7 @@ struct BattleState;
 struct DamageRequest;
 struct PlayerState;
 
-// Captured on the original enemy attack. Only Reduce uses the stack count.
+// 在敌人原始攻击时记录。只有 Reduce 使用层数。
 struct EnemyAttackFocusLoss {
   enum class Mode { Protected, Reduce, Clear };
   Mode mode = Mode::Clear;
@@ -39,17 +39,17 @@ struct State {
 bool ValidTrigger(const CardTriggerSpec& spec, const ContentRegistry& registry);
 bool Install(PlayerState& player, const CardTriggerSpec& spec);
 
-// Called with the positive HP-bound remainder after block and all original-hit limits,
-// before clamping to current HP. Returns true when redirected to the end of the target's next turn.
+// 格挡和原始伤害限制生效后、按当前生命截断前传入正值余量。推迟到目标下回合结束时返回真。
 bool DeferEnemyAttack(const BattleState& state, PlayerState& player,
                       const DamageRequest& request, int amount);
 
-// Called after actual enemy attack HP loss and revival. False means an invalid status update.
+// 在敌方攻击实际扣血和复活后调用，返回假表示状态更新无效。
 bool ApplyEnemyAttackFocusLoss(BattleState& state, PlayerState& player,
                                const DamageRequest& request);
 
 std::unique_ptr<GameAction> BeforeTurnCleanup(PlayerId player);
-std::unique_ptr<GameAction> AfterNormalDraw(PlayerId player, const ContentRegistry* registry);
+std::unique_ptr<GameAction> AfterNormalDraw(PlayerId player,
+                                            const ContentRegistry* registry);
 
 }  // namespace RoninCardRuntime
 }  // namespace cts::battle

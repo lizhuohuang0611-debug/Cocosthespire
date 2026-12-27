@@ -1,41 +1,41 @@
 apply plugin: 'com.android.application'
 
 android {
-    compileSdkVersion PROP_COMPILE_SDK_VERSION.toInteger()
-    buildToolsVersion '27.0.3'
-    defaultConfig {
-        applicationId 'org.cocosthespire.game'
-        minSdkVersion PROP_MIN_SDK_VERSION.toInteger()
-        targetSdkVersion PROP_TARGET_SDK_VERSION.toInteger()
-        versionCode 2
-        versionName '1.0.0'
-        ndk { abiFilters PROP_APP_ABI }
-    }
-    // 仅在显式请求时隔离真机单机测试数据，避免覆盖已有冒险。
-    if (project.hasProperty('ctsSoloTest')) {
-        buildTypes.debug.applicationIdSuffix '.solotest'
-    }
-    // 联机验收使用独立包名，保留正式包和单机测试包的存档。
-    if (project.hasProperty('ctsNetTest')) {
-        buildTypes.debug.applicationIdSuffix '.nettest'
-    }
-    sourceSets.main {
-        java.srcDir 'src'
-        res.srcDir 'res'
-        manifest.srcFile 'AndroidManifest.xml'
-        // 直接映射资源根目录，保留 Audio/ 等相对路径。
-        assets.srcDir '../../Resources'
-    }
-    buildTypes.release {
-        proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-    }
+  compileSdkVersion PROP_COMPILE_SDK_VERSION.toInteger()
+  buildToolsVersion '27.0.3'
+  defaultConfig {
+    applicationId 'org.cocosthespire.game'
+    minSdkVersion PROP_MIN_SDK_VERSION.toInteger()
+    targetSdkVersion PROP_TARGET_SDK_VERSION.toInteger()
+    versionCode 2
+    versionName '1.0.0'
+    ndk { abiFilters PROP_APP_ABI }
+  }
+  // 仅在显式请求时隔离真机单机测试数据，避免覆盖已有冒险。
+  if (project.hasProperty('ctsSoloTest')) {
+    buildTypes.debug.applicationIdSuffix '.solotest'
+  }
+  // 联机验收使用独立包名，保留正式包和单机测试包的存档。
+  if (project.hasProperty('ctsNetTest')) {
+    buildTypes.debug.applicationIdSuffix '.nettest'
+  }
+  sourceSets.main {
+    java.srcDir 'src'
+    res.srcDir 'res'
+    manifest.srcFile 'AndroidManifest.xml'
+    // 直接映射资源根目录，保留 Audio/ 等相对路径。
+    assets.srcDir '../../Resources'
+  }
+  buildTypes.release {
+    proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+  }
 }
 
 // AGP 3.1 无法识别 r22b 的统一 sysroot。由 CMake 构建 JNI 库，Gradle 负责打包。
 def local = new Properties()
 def config = rootProject.file('local.properties')
 if (config.isFile()) {
-    config.withInputStream { local.load(it) }
+  config.withInputStream { local.load(it) }
 }
 def ndk = file(local.getProperty('cts.ndk.dir', "${android.sdkDirectory}/ndk/22.1.7171670"))
 def cmake = file(local.getProperty('cts.cmake.dir', "${android.sdkDirectory}/cmake/3.22.1"))
@@ -44,29 +44,29 @@ def cmakeExe = new File(cmake, "bin/cmake${suffix}")
 def ninjaExe = new File(cmake, "bin/ninja${suffix}")
 
 android.buildTypes.all { type ->
-    def variant = type.name
-    def nativeDir = file("$buildDir/native/$variant")
-    def jniDir = file("$buildDir/jni/$variant")
-    android.sourceSets.getByName(variant).jniLibs.srcDir jniDir
-    def configure = tasks.create("configureNative${variant.capitalize()}", Exec) {
-        commandLine cmakeExe, '-S', rootProject.projectDir, '-B', nativeDir, '-G', 'Ninja',
-                    "-DCMAKE_MAKE_PROGRAM=$ninjaExe",
-                    "-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake",
-                    "-DANDROID_ABI=$PROP_APP_ABI", "-DANDROID_PLATFORM=android-$PROP_MIN_SDK_VERSION",
-                    '-DANDROID_STL=c++_static', '-DBUILD_TESTING=OFF',
-                    "-DCMAKE_BUILD_TYPE=${variant.capitalize()}",
-                    "-DCOCOS2DX_ROOT_PATH=${gradle.ext.cocosRoot}",
-                    "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=$jniDir/$PROP_APP_ABI"
-    }
-    def build = tasks.create("buildNative${variant.capitalize()}", Exec) {
-        dependsOn configure
-        commandLine cmakeExe, '--build', nativeDir, '--target', 'cocosthespire', '--parallel', '8'
-    }
-    tasks.matching { it.name == "merge${variant.capitalize()}JniLibFolders" }.all {
-        dependsOn build
-    }
+  def variant = type.name
+  def nativeDir = file("$buildDir/native/$variant")
+  def jniDir = file("$buildDir/jni/$variant")
+  android.sourceSets.getByName(variant).jniLibs.srcDir jniDir
+  def configure = tasks.create("configureNative${variant.capitalize()}", Exec) {
+    commandLine cmakeExe, '-S', rootProject.projectDir, '-B', nativeDir, '-G', 'Ninja',
+                "-DCMAKE_MAKE_PROGRAM=$ninjaExe",
+                "-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake",
+                "-DANDROID_ABI=$PROP_APP_ABI", "-DANDROID_PLATFORM=android-$PROP_MIN_SDK_VERSION",
+                '-DANDROID_STL=c++_static', '-DBUILD_TESTING=OFF',
+                "-DCMAKE_BUILD_TYPE=${variant.capitalize()}",
+                "-DCOCOS2DX_ROOT_PATH=${gradle.ext.cocosRoot}",
+                "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=$jniDir/$PROP_APP_ABI"
+  }
+  def build = tasks.create("buildNative${variant.capitalize()}", Exec) {
+    dependsOn configure
+    commandLine cmakeExe, '--build', nativeDir, '--target', 'cocosthespire', '--parallel', '8'
+  }
+  tasks.matching { it.name == "merge${variant.capitalize()}JniLibFolders" }.all {
+    dependsOn build
+  }
 }
 
 dependencies {
-    implementation project(':libcocos2dx')
+  implementation project(':libcocos2dx')
 }

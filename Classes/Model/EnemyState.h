@@ -8,20 +8,18 @@
 #include "Model/StatusEffect.h"
 #include "Core/Contracts/ContentProvider.h"
 
-namespace cts::battle
-{
+namespace cts::battle {
 
-    // 存储所有参战玩家共享的一名敌人的战斗状态。
-    // 敌人 AI、行动意图和状态效果将在后续阶段加入。
-    struct EnemyState
-    {
-        EntityId entity{};
-        int hp = 0;
-        int maxHp = 0;
-        int block = 0;
+// 存储所有参战玩家共享的一名敌人的战斗状态。
+// 敌人 AI、行动意图和状态效果将在后续阶段加入。
+struct EnemyState {
+  EntityId entity{};
+  int hp = 0;
+  int maxHp = 0;
+  int block = 0;
 
-        // 假死者同样是零生命，不参与常规行动、选目标或存活计数。
-        bool isAlive() const noexcept { return hp > 0; }
+  // 假死者同样是零生命，不参与常规行动、选目标或存活计数。
+  bool isAlive() const noexcept { return hp > 0; }
 
   // 本实体的状态记录；由 StatusSystem 统一维护。
   StatusEffects statuses;
@@ -35,9 +33,11 @@ namespace cts::battle
   std::optional<std::int32_t> secondPhaseHp;
   std::uint32_t phase = 1;
   bool phaseOpeningPending = false;
-  // Independent of W1 and liveness; expires at the next round boundary.
+  // 独立于 W1 和存活状态，下一轮开始时失效。
   bool dragonTransitionGuard = false;
-  bool canReceiveHostileTarget() const noexcept { return isAlive() && !dragonTransitionGuard; }
+  bool canReceiveHostileTarget() const noexcept {
+    return isAlive() && !dragonTransitionGuard;
+  }
 
   BossMechanic mechanic = BossMechanic::None;
   const IEnemyPolicy* bossPolicy = nullptr;
@@ -65,6 +65,6 @@ namespace cts::battle
   EnemyDefeatState defeat;
 };
 
-} // namespace cts::battle
+}  // namespace cts::battle
 
-#endif // COCOSTHESPIRE_CLASSES_MODEL_ENEMY_STATE_H_
+#endif  // COCOSTHESPIRE_CLASSES_MODEL_ENEMY_STATE_H_

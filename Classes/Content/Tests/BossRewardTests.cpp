@@ -17,12 +17,15 @@ void Require(bool ok, const char* message) {
 }
 
 // 脚本同时验证每次抽取的池大小和抽取顺序，不用概率阈值判定测试结果。
-struct Draw { std::uint32_t count, index; };
+struct Draw {
+  std::uint32_t count, index;
+};
 class Script final : public DecisionRandom {
  public:
   Script(std::initializer_list<Draw> draws) : draws_(draws) {}
   std::uint32_t uniformIndex(std::uint32_t count) override {
-    Require(!Done() && count == draws_[next_].count, "抽取次数或候选池大小不符");
+    Require(!Done() && count == draws_[next_].count,
+            "抽取次数或候选池大小不符");
     return draws_[next_++].index;
   }
   bool Done() const { return next_ == draws_.size(); }
@@ -36,21 +39,26 @@ void CheckCatalog() {
   static_assert(BossRelicId(StageBoss::Minotaur, 2) == RelicDefinitionId{2052});
   static_assert(GeneralBossRelicId(19) == RelicDefinitionId{3019});
   for (const auto& relic : BossRelicCatalog()) {
-    Require(!relic.name.empty() && FindBossRelicInfo(relic.id) == &relic, "空名或重复编号");
+    Require(!relic.name.empty() && FindBossRelicInfo(relic.id) == &relic,
+            "空名或重复编号");
   }
   for (const auto& info : StageBosses()) {
     for (std::uint8_t slot = 1; slot <= 3; ++slot) {
       const auto* relic = FindBossRelicInfo(BossRelicId(info.boss, slot));
-      Require(relic && relic->pool == BossRelicPool::Exclusive && relic->boss == info.boss,
+      Require(relic && relic->pool == BossRelicPool::Exclusive &&
+                  relic->boss == info.boss,
               "专属遗物归属错误");
     }
   }
   for (std::uint8_t n = 1; n <= 19; ++n) {
     const auto* relic = FindBossRelicInfo(GeneralBossRelicId(n));
-    if (n == 7) Require(!relic, "BG07 不得复用");
-    else Require(relic && !relic->boss &&
-                 relic->pool == (n <= 11 ? BossRelicPool::Costly : BossRelicPool::Free),
-                 "通用遗物分池错误");
+    if (n == 7)
+      Require(!relic, "BG07 不得复用");
+    else
+      Require(relic && !relic->boss &&
+                  relic->pool ==
+                      (n <= 11 ? BossRelicPool::Costly : BossRelicPool::Free),
+              "通用遗物分池错误");
   }
 }
 
@@ -59,63 +67,82 @@ void CheckProgress() {
   const auto a = StageBoss::Taotie, b = StageBoss::Giant, c = StageBoss::Angel;
   BossRewards rewards;
   Script none{};
-  Require(!rewards.Open(StageBoss{7}, deck, none) && !rewards.Preview(StageBoss{}) &&
-          !rewards.Open(b, deck, none) && !rewards.Choose(a, GeneralBossRelicId(1)),
+  Require(!rewards.Open(StageBoss{7}, deck, none) &&
+              !rewards.Preview(StageBoss{}) && !rewards.Open(b, deck, none) &&
+              !rewards.Choose(a, GeneralBossRelicId(1)),
           "未知 Boss、跳阶段或未展示即确认");
   const auto preview = rewards.Preview(a);
   Require(preview && preview->gold == 50 && preview->rareCardChoices == 3 &&
-          preview->canSkipCard && preview->healToFull, "阶段奖励预览不符");
+              preview->canSkipCard && preview->healToFull,
+          "阶段奖励预览不符");
 
   Script first{{10, 3}, {8, 0}, {3, 0}};
   const auto* offer = rewards.Open(a, deck, first);
   Require(offer && first.Done() && offer->relics[0] == GeneralBossRelicId(4) &&
-          offer->relics[1] == GeneralBossRelicId(12), "首轮三栏错误");
-  for (auto id : offer->relics) Require(rewards.HasSeen(id), "未选择时也应立即移出");
-  Require(rewards.Open(a, {}, none) == offer && !rewards.Open(StageBoss::Medusa, deck, none) &&
-          !rewards.Open(b, deck, none), "重抽、同阶段换 Boss 或跳过必选项");
+              offer->relics[1] == GeneralBossRelicId(12),
+          "首轮三栏错误");
+  for (auto id : offer->relics)
+    Require(rewards.HasSeen(id), "未选择时也应立即移出");
+  Require(rewards.Open(a, {}, none) == offer &&
+              !rewards.Open(StageBoss::Medusa, deck, none) &&
+              !rewards.Open(b, deck, none),
+          "重抽、同阶段换 Boss 或跳过必选项");
   Require(!rewards.Choose(a, GeneralBossRelicId(3)) &&
-          !rewards.Choose(a, offer->relics[0], deck, 0), "接受了非法选择");
-  Require(rewards.Choose(a, offer->relics[0]) && !rewards.Choose(a, offer->relics[1]) &&
-          rewards.Open(a, {}, none) == offer && offer->selected == offer->relics[0], "重复领取");
+              !rewards.Choose(a, offer->relics[0], deck, 0),
+          "接受了非法选择");
+  Require(rewards.Choose(a, offer->relics[0]) &&
+              !rewards.Choose(a, offer->relics[1]) &&
+              rewards.Open(a, {}, none) == offer &&
+              offer->selected == offer->relics[0],
+          "重复领取");
   Require(rewards.Preview(a)->gold == 50 && rewards.Preview(b)->gold == 0,
           "灵体外质只影响后续奖励");
 
   BossRewards other;
   Script same{{10, 3}, {8, 0}, {3, 0}};
   const auto* independent = other.Open(a, deck, same);
-  Require(independent && independent->relics == offer->relics && !independent->selected,
+  Require(independent && independent->relics == offer->relics &&
+              !independent->selected,
           "两人不应共享已见或领取记录");
 
   Script later{{9, 0}, {7, 0}, {3, 1}, {7, 0}, {6, 0}, {3, 2}};
   const auto* second = rewards.Open(b, deck, later);
   Require(second && second->relics[1] == GeneralBossRelicId(13) &&
-          rewards.Choose(b, GeneralBossRelicId(1)), "未选星盘不应返回通用池");
+              rewards.Choose(b, GeneralBossRelicId(1)),
+          "未选星盘不应返回通用池");
   const auto finalPreview = rewards.Preview(c);
-  Require(finalPreview && finalPreview->rareCardChoices == 1 && finalPreview->gold == 0 &&
-          finalPreview->healToFull && rewards.Preview(b)->rareCardChoices == 3, "金冠预览错误");
+  Require(finalPreview && finalPreview->rareCardChoices == 1 &&
+              finalPreview->gold == 0 && finalPreview->healToFull &&
+              rewards.Preview(b)->rareCardChoices == 3,
+          "金冠预览错误");
   const auto* third = rewards.Open(c, deck, later);
   Require(third && later.Done() && rewards.Choose(c, third->relics[2]) &&
-          !rewards.Open(StageBoss::Minotaur, deck, none), "第三阶段仍应且只能选一次");
+              !rewards.Open(StageBoss::Minotaur, deck, none),
+          "第三阶段仍应且只能选一次");
 }
 
 void CheckAllBossPools() {
   const auto deck = StarterDeck(CardPool::Silent);
-  for (const auto& route : {std::array{StageBoss::Taotie, StageBoss::Giant, StageBoss::Minotaur},
-                            std::array{StageBoss::Medusa, StageBoss::Mirror, StageBoss::Angel}}) {
+  for (const auto& route :
+       {std::array{StageBoss::Taotie, StageBoss::Giant, StageBoss::Minotaur},
+        std::array{StageBoss::Medusa, StageBoss::Mirror, StageBoss::Angel}}) {
     for (std::uint8_t slot = 1; slot <= 3; ++slot) {
       BossRewards rewards;
       // 前两次留下 BG01、03、04、13 未见，以验证阶段过滤并非仅靠去重。
       const auto index = slot - 1u;
-      Script script{{10, 9}, {8, 7}, {3, index}, {8, 7}, {7, 6}, {3, index},
-                    {5, 0}, {5, 0}, {3, index}};
+      Script script{{10, 9},    {8, 7}, {3, index}, {8, 7},    {7, 6},
+                    {3, index}, {5, 0}, {5, 0},     {3, index}};
       for (auto boss : route) {
         const auto* offer = rewards.Open(boss, deck, script);
-        Require(offer && offer->relics[2] == BossRelicId(boss, slot), "专属池错误");
+        Require(offer && offer->relics[2] == BossRelicId(boss, slot),
+                "专属池错误");
         if (boss == route.back()) {
           Require(offer->relics[0] == GeneralBossRelicId(2) &&
-                  offer->relics[1] == GeneralBossRelicId(12), "第三阶段通用池错误");
+                      offer->relics[1] == GeneralBossRelicId(12),
+                  "第三阶段通用池错误");
         }
-        Require(rewards.Choose(boss, offer->relics[0]).has_value(), "通用选择失败");
+        Require(rewards.Choose(boss, offer->relics[0]).has_value(),
+                "通用选择失败");
       }
       Require(script.Done(), "未抽全三栏");
     }
@@ -128,7 +155,8 @@ void CheckPublishedMedusaPool() {
   for (const auto& relic : BossRelicCatalog()) {
     const auto* record = LookupRelic(relic.id);
     Require(record != nullptr, "首领遗物未进入统一目录");
-    if (record->support != RelicSupport::Battle && record->support != RelicSupport::Adventure) {
+    if (record->support != RelicSupport::Battle &&
+        record->support != RelicSupport::Adventure) {
       unavailable.push_back(relic.id);
     }
   }
@@ -136,12 +164,16 @@ void CheckPublishedMedusaPool() {
   for (std::uint32_t pick : {0u, 1u}) {
     BossRewards rewards;
     Script script{{8, 7}, {6, 0}, {2, pick}};
-    const auto* offer = rewards.Open(boss, StarterDeck(CardPool::Ironclad), script, unavailable);
+    const auto* offer = rewards.Open(boss, StarterDeck(CardPool::Ironclad),
+                                     script, unavailable);
     const auto id = BossRelicId(boss, static_cast<std::uint8_t>(pick + 1));
-    Require(offer && script.Done() && offer->relics[0] == GeneralBossRelicId(11) && offer->relics[2] == id &&
-            !rewards.HasSeen(BossRelicId(boss, 3)), "通用栏应含召唤铃铛，美杜莎专属栏只含蛇瞳、石化心脏");
+    Require(
+        offer && script.Done() && offer->relics[0] == GeneralBossRelicId(11) &&
+            offer->relics[2] == id && !rewards.HasSeen(BossRelicId(boss, 3)),
+        "通用栏应含召唤铃铛，美杜莎专属栏只含蛇瞳、石化心脏");
     const auto choice = rewards.Choose(boss, id);
-    Require(choice && !choice->upgradedCopy, "专属遗物领取时不能往永久牌组发牌");
+    Require(choice && !choice->upgradedCopy,
+            "专属遗物领取时不能往永久牌组发牌");
   }
 }
 
@@ -153,83 +185,105 @@ void CheckDeckAndStamp() {
   const auto trip = CardId(CardPool::Colorless, 28);
   const auto discovery = CardId(CardPool::Colorless, 2);
   const auto entropy = CardId(CardPool::Colorless, 60);
-  const auto noUpgrade = CardId(CardPool::Special, 7);  // 铃铛的诅咒只有基础形态。
+  const auto noUpgrade =
+      CardId(CardPool::Special, 7);  // 铃铛的诅咒只有基础形态。
   const auto unknown = CardId(CardPool::Colorless, 69);
   const auto* curse = FindCardInfo(noUpgrade);
   const auto* definition = CardRegistry{}.findCard(noUpgrade);
   Require(curse && curse->CanPlayForm(false) && !curse->CanPlayForm(true) &&
-          definition && !definition->upgraded && !FindCardInfo(unknown) && !CardRegistry{}.findCard(unknown),
+              definition && !definition->upgraded && !FindCardInfo(unknown) &&
+              !CardRegistry{}.findCard(unknown),
           "印章反例应覆盖非法升级和未知编号");
-  std::vector<DeckEntry> deck{{CardId(CardPool::Special, 1)}, {CardId(CardPool::Special, 5)},
-                              {CardId(CardPool::Special, 6)}, {noUpgrade, true},
-                              {CardDefinitionId{}}, {unknown}};
+  std::vector<DeckEntry> deck{
+      {CardId(CardPool::Special, 1)}, {CardId(CardPool::Special, 5)},
+      {CardId(CardPool::Special, 6)}, {noUpgrade, true},
+      {CardDefinitionId{}},           {unknown}};
   BossRewards rewards;
   Script script{{10, 0}, {5, 0}, {3, 0}};
   const auto* first = rewards.Open(StageBoss::Medusa, deck, script);
   Require(first && first->relics[1] == GeneralBossRelicId(13) &&
-          rewards.Choose(StageBoss::Medusa, first->relics[2]), "无效牌计入删牌或变化目标");
+              rewards.Choose(StageBoss::Medusa, first->relics[2]),
+          "无效牌计入删牌或变化目标");
 
   constexpr auto boss = StageBoss::Mirror;
   for (std::uint32_t index : {0u, 1u}) {
     auto noTarget = rewards;
     Script two{{8, 0}, {4, 0}, {2, index}};
     const auto* offer = noTarget.Open(boss, deck, two);
-    Require(offer && offer->relics[2] == BossRelicId(boss, static_cast<std::uint8_t>(index + 1)),
-            "无合法目标时应从剩余两件等概率抽取");
+    Require(
+        offer && offer->relics[2] ==
+                     BossRelicId(boss, static_cast<std::uint8_t>(index + 1)),
+        "无合法目标时应从剩余两件等概率抽取");
   }
   deck.push_back({basic});
   auto oneCard = rewards;
   Script cage{{8, 0}, {4, 0}, {3, 0}};
   const auto* cageOffer = oneCard.Open(boss, deck, cage);
-  Require(cageOffer && cageOffer->relics[1] == GeneralBossRelicId(16), "一张可删牌不足以允许空鸟笼");
+  Require(cageOffer && cageOffer->relics[1] == GeneralBossRelicId(16),
+          "一张可删牌不足以允许空鸟笼");
   deck.push_back({basic, true});  // 同 ID 的另一份必须有各自的下标及形态。
   auto withPair = rewards;
   Script twoForCage{{8, 0}, {5, 0}, {3, 0}};
   const auto* pairOffer = withPair.Open(boss, deck, twoForCage);
-  Require(pairOffer && pairOffer->relics[1] == GeneralBossRelicId(14), "两张可删牌应允许空鸟笼");
+  Require(pairOffer && pairOffer->relics[1] == GeneralBossRelicId(14),
+          "两张可删牌应允许空鸟笼");
   deck.push_back({colorless, true});
   deck.push_back({blind});
   deck.push_back({trip});
   deck.push_back({discovery});
   deck.push_back({entropy});
   deck.push_back({rare});  // 刚领取的阶段稀有牌
-  const auto eventId = [](std::uint16_t number) { return CardId(CardPool::Event, number); };
-  for (auto number : {11u, 12u, 13u, 21u, 22u, 23u}) deck.push_back({eventId(number)});
+  const auto eventId = [](std::uint16_t number) {
+    return CardId(CardPool::Event, number);
+  };
+  for (auto number : {11u, 12u, 13u, 21u, 22u, 23u})
+    deck.push_back({eventId(number)});
   deck.push_back({eventId(13), true});  // T21 不允许伪造布尔升级形态。
-  deck.push_back({noUpgrade});  // 即使是真实形态，永恒诅咒也不可选。
+  deck.push_back({noUpgrade});          // 即使是真实形态，永恒诅咒也不可选。
   auto fullDeck = deck;
   fullDeck.resize(4096, {basic});
   auto fullRewards = rewards;
   Script full{{8, 0}, {6, 0}, {2, 1}};
   const auto* fullOffer = fullRewards.Open(boss, fullDeck, full);
-  Require(fullOffer && fullOffer->relics[2] == BossRelicId(boss, 2), "满牌组不应展示印章");
+  Require(fullOffer && fullOffer->relics[2] == BossRelicId(boss, 2),
+          "满牌组不应展示印章");
 
   Script stamp{{8, 0}, {6, 0}, {3, 2}};
   const auto* offer = rewards.Open(boss, deck, stamp);
   const auto id = BossRelicId(boss, 3);
-  const std::vector<std::size_t> valid{6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19};
-  Require(offer && offer->relics[1] == GeneralBossRelicId(12) && offer->relics[2] == id &&
-          offer->ValidStampSlots(deck) == valid, "印章必须按实例下标发放可用目标");
+  const std::vector<std::size_t> valid{6,  7,  8,  9,  10, 11, 12,
+                                       13, 14, 15, 16, 17, 18, 19};
+  Require(offer && offer->relics[1] == GeneralBossRelicId(12) &&
+              offer->relics[2] == id && offer->ValidStampSlots(deck) == valid,
+          "印章必须按实例下标发放可用目标");
   auto stale = deck;
   std::swap(stale[6], stale[7]);  // 只变更形态，ID 不变。
-  stale.push_back({basic});  // 合法 ID 也不能在未发下标领取。
+  stale.push_back({basic});       // 合法 ID 也不能在未发下标领取。
   const auto refreshed = offer->ValidStampSlots(stale);
   Script noRoll{};
-  Require(rewards.Open(boss, stale, noRoll) == offer && refreshed.size() == valid.size() - 2 &&
-          refreshed.front() == 8 && refreshed.back() == 19 &&
-          !rewards.Choose(boss, id, deck) && !rewards.Choose(boss, id, deck, 0) &&
-          !rewards.Choose(boss, id, deck, 5) && !rewards.Choose(boss, id, deck, 20) &&
-          !rewards.Choose(boss, id, deck, 21) && !rewards.Choose(boss, id, stale, 6) &&
-          !rewards.Choose(boss, id, stale, stale.size() - 1) && !rewards.Choose(boss, id, fullDeck, 6) &&
-          !offer->selected, "无效、未发、过期或超容量目标不能锁死奖励");
-  const std::vector<DeckEntry> expected{{basic, true}, {basic, true}, {colorless, true}, {blind, true},
-      {trip, true}, {discovery, true}, {entropy, true}, {rare, true},
-      {eventId(12)}, {eventId(13)}, {eventId(13)}, {eventId(22)}, {eventId(23)}, {eventId(23)}};
+  Require(rewards.Open(boss, stale, noRoll) == offer &&
+              refreshed.size() == valid.size() - 2 && refreshed.front() == 8 &&
+              refreshed.back() == 19 && !rewards.Choose(boss, id, deck) &&
+              !rewards.Choose(boss, id, deck, 0) &&
+              !rewards.Choose(boss, id, deck, 5) &&
+              !rewards.Choose(boss, id, deck, 20) &&
+              !rewards.Choose(boss, id, deck, 21) &&
+              !rewards.Choose(boss, id, stale, 6) &&
+              !rewards.Choose(boss, id, stale, stale.size() - 1) &&
+              !rewards.Choose(boss, id, fullDeck, 6) && !offer->selected,
+          "无效、未发、过期或超容量目标不能锁死奖励");
+  const std::vector<DeckEntry> expected{
+      {basic, true}, {basic, true},     {colorless, true}, {blind, true},
+      {trip, true},  {discovery, true}, {entropy, true},   {rare, true},
+      {eventId(12)}, {eventId(13)},     {eventId(13)},     {eventId(22)},
+      {eventId(23)}, {eventId(23)}};
   for (std::size_t i = 0; i < valid.size(); ++i) {
     auto copy = rewards;
     const auto chosen = copy.Choose(boss, id, deck, valid[i]);
-    Require(chosen && chosen->upgradedCopy && chosen->upgradedCopy->definition == expected[i].definition &&
-            chosen->upgradedCopy->upgraded == expected[i].upgraded && !copy.Choose(boss, id, deck, valid[i]),
+    Require(chosen && chosen->upgradedCopy &&
+                chosen->upgradedCopy->definition == expected[i].definition &&
+                chosen->upgradedCopy->upgraded == expected[i].upgraded &&
+                !copy.Choose(boss, id, deck, valid[i]),
             "必须得到本次指定实例的真实升级形态且拒绝重复领取");
   }
 }
@@ -238,12 +292,14 @@ void CheckExhaustion() {
   const auto boss = StageBoss::Taotie;
   BossRewards rewards;
   Script none{};
-  for (auto pool : {BossRelicPool::Costly, BossRelicPool::Free, BossRelicPool::Exclusive}) {
+  for (auto pool :
+       {BossRelicPool::Costly, BossRelicPool::Free, BossRelicPool::Exclusive}) {
     std::vector<RelicDefinitionId> excluded;
     for (const auto& relic : BossRelicCatalog()) {
       if (relic.pool == pool) excluded.push_back(relic.id);
     }
-    Require(!rewards.Open(boss, {}, none, excluded), "空栏不应生成占位或不完整奖励");
+    Require(!rewards.Open(boss, {}, none, excluded),
+            "空栏不应生成占位或不完整奖励");
   }
   Script retry{{10, 0}, {5, 0}, {3, 0}};
   Require(rewards.Open(boss, {}, retry) && retry.Done(), "失败后不应消耗候选");

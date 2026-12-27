@@ -53,7 +53,7 @@ inline constexpr StatusTypeId kMinionViewStatus{34};
 inline constexpr StatusTypeId kHearingStatus{35};
 inline constexpr StatusTypeId kUndyingViewStatus{36};
 inline constexpr StatusTypeId kAttackDexterityViewStatus{37};
-// Greed block uses this numerator in tenths; 1 denotes the legacy unscaled value.
+// 贪婪格挡按十分之一计算，1 表示沿用旧版原值。
 inline constexpr StatusTypeId kDragonGreedViewStatus{38};
 // 仅公开快照：预计的下一次毒伤总失血、巨龙换阶段当轮受到的保护。
 inline constexpr StatusTypeId kPoisonDamagePreviewViewStatus{39};
@@ -75,31 +75,108 @@ inline constexpr std::uint32_t kBossAbilityStatusBase = 1100;
 
 // 仅用于玩家公开快照，不参与 StatusSystem 数值结算。编号按序追加，不可重排。
 enum class PlayerAbility : std::uint32_t {
-  KeepBlock, KeepBlockNext, KeepHand, KeepHandThisTurn, NoDraw, FocusGuard,
-  NoCardBlock, DoubleBlock, AttackBoost, AttackBoostNext, Colossus,
-  FreeAttack, FreeSkill, ReplayAttack, ReplaySkill, ReplayFirstAttack,
-  SlySkills, Nostalgia, NostalgiaSpent, AutoStrikes, Corruption, Cruelty,
-  FirstBlock, FirstBlockSpent, Bodyguard, ShivBonus, FirstShiv, FirstShivSpent,
-  PoisonTicks, Tracking, Flank, RoninFeint, RoninFeintPlus, RoninFlow, RoninDelay,
-  DeferredHits, OpeningBlock, StoredBlock, OpeningEnergy, OpeningDraw, DrawPenalty,
-  OpeningStrength, OpeningDexterity, OpeningHpLoss, OpeningVulnerable,
-  OpeningPoison, OpeningShiv, Nightmare, GrowingDamage, FocusDraw, DiscardReturn,
-  ReturnAttack, ReturnCard, Magnetism, AfterDrawExtra, AfterDrawDiscard,
-  AfterDrawAutoPlay, Entropy, EndClearFocus, EndBomb, EndRandomAttack,
-  AttackBlock, PlayedBlock, DefendBlock, ThirdAttackCopy, AttackFocus, PlayedDamage,
-  EveryFifthDamage, Calamity, Thorns, RendAttacker, DrawFocus, DrawPoison,
-  EveryTenthDrawEnergy, DrawDamage, ExhaustBlock, ExhaustDraw, HpLossDamage,
-  HpLossStrength, FocusBlock, HitPoison, ShuffleFetch, GainBlockDamage,
-  DebuffDamage, VulnerableDraw, AllyAttackBlock, BoundHpLoss, WeakenOnAttack,
-  PoisonAllyTarget, ShuffleOnceDraw, PaidCardOnceEnergy, Count
+  KeepBlock,
+  KeepBlockNext,
+  KeepHand,
+  KeepHandThisTurn,
+  NoDraw,
+  FocusGuard,
+  NoCardBlock,
+  DoubleBlock,
+  AttackBoost,
+  AttackBoostNext,
+  Colossus,
+  FreeAttack,
+  FreeSkill,
+  ReplayAttack,
+  ReplaySkill,
+  ReplayFirstAttack,
+  SlySkills,
+  Nostalgia,
+  NostalgiaSpent,
+  AutoStrikes,
+  Corruption,
+  Cruelty,
+  FirstBlock,
+  FirstBlockSpent,
+  Bodyguard,
+  ShivBonus,
+  FirstShiv,
+  FirstShivSpent,
+  PoisonTicks,
+  Tracking,
+  Flank,
+  RoninFeint,
+  RoninFeintPlus,
+  RoninFlow,
+  RoninDelay,
+  DeferredHits,
+  OpeningBlock,
+  StoredBlock,
+  OpeningEnergy,
+  OpeningDraw,
+  DrawPenalty,
+  OpeningStrength,
+  OpeningDexterity,
+  OpeningHpLoss,
+  OpeningVulnerable,
+  OpeningPoison,
+  OpeningShiv,
+  Nightmare,
+  GrowingDamage,
+  FocusDraw,
+  DiscardReturn,
+  ReturnAttack,
+  ReturnCard,
+  Magnetism,
+  AfterDrawExtra,
+  AfterDrawDiscard,
+  AfterDrawAutoPlay,
+  Entropy,
+  EndClearFocus,
+  EndBomb,
+  EndRandomAttack,
+  AttackBlock,
+  PlayedBlock,
+  DefendBlock,
+  ThirdAttackCopy,
+  AttackFocus,
+  PlayedDamage,
+  EveryFifthDamage,
+  Calamity,
+  Thorns,
+  RendAttacker,
+  DrawFocus,
+  DrawPoison,
+  EveryTenthDrawEnergy,
+  DrawDamage,
+  ExhaustBlock,
+  ExhaustDraw,
+  HpLossDamage,
+  HpLossStrength,
+  FocusBlock,
+  HitPoison,
+  ShuffleFetch,
+  GainBlockDamage,
+  DebuffDamage,
+  VulnerableDraw,
+  AllyAttackBlock,
+  BoundHpLoss,
+  WeakenOnAttack,
+  PoisonAllyTarget,
+  ShuffleOnceDraw,
+  PaidCardOnceEnergy,
+  Count
 };
 inline constexpr std::uint32_t kPlayerAbilityStatusBase = 1200;
 static_assert(static_cast<std::uint32_t>(PlayerAbility::Count) < 100);
 
 // 只有计数触发器使用高位步进，记录距离下次触发的实际事件数。
 // stacks 仍是数值或次数，remainingTurns 仍是轮数；不增加协议字段。
-inline constexpr StatusTypeId PlayerAbilityId(PlayerAbility ability, std::uint32_t untilTrigger = 0) {
-  return StatusTypeId{kPlayerAbilityStatusBase + static_cast<std::uint32_t>(ability) + 100 * untilTrigger};
+inline constexpr StatusTypeId PlayerAbilityId(PlayerAbility ability,
+                                              std::uint32_t untilTrigger = 0) {
+  return StatusTypeId{kPlayerAbilityStatusBase +
+                      static_cast<std::uint32_t>(ability) + 100 * untilTrigger};
 }
 inline constexpr bool IsPlayerAbilityStatus(StatusTypeId id) {
   const auto value = static_cast<std::uint32_t>(id);
@@ -112,7 +189,9 @@ inline constexpr bool IsPlayerAbilityStatus(StatusTypeId id) {
          (ability == PlayerAbility::EveryTenthDrawEnergy && progress <= 10);
 }
 inline constexpr StatusTypeId BasePlayerAbilityId(StatusTypeId id) {
-  return StatusTypeId{kPlayerAbilityStatusBase + (static_cast<std::uint32_t>(id) - kPlayerAbilityStatusBase) % 100};
+  return StatusTypeId{
+      kPlayerAbilityStatusBase +
+      (static_cast<std::uint32_t>(id) - kPlayerAbilityStatusBase) % 100};
 }
 inline constexpr std::uint32_t PlayerAbilityUntilTrigger(StatusTypeId id) {
   return (static_cast<std::uint32_t>(id) - kPlayerAbilityStatusBase) / 100;
@@ -123,14 +202,16 @@ inline constexpr bool IsSleepStatus(StatusTypeId type) {
 }
 
 // 沉睡只暂停减益效果，不修改状态记录或施加规则。
-inline constexpr bool SuppressedBySleep(StatusTypeId type, std::int32_t stacks) {
+inline constexpr bool SuppressedBySleep(StatusTypeId type,
+                                        std::int32_t stacks) {
   if (stacks < 0) {
     return type == kStrengthStatus || type == kTemporaryStrengthStatus ||
            type == kDexterityStatus || type == kTemporaryDexterityStatus;
   }
   return stacks > 0 && (type == kPoisonStatus || type == kWeakStatus ||
-      type == kVulnerableStatus || type == kFrailStatus || type == kRendStatus ||
-      type == kPetrifyStatus || type == kShatterStatus || type == kRandomAimStatus);
+                        type == kVulnerableStatus || type == kFrailStatus ||
+                        type == kRendStatus || type == kPetrifyStatus ||
+                        type == kShatterStatus || type == kRandomAimStatus);
 }
 
 }  // namespace cts::battle

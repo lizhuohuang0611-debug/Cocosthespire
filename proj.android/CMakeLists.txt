@@ -4,7 +4,7 @@ include(../cmake/GameSources.cmake)
 project(CocosTheSpire VERSION ${CTS_GAME_VERSION} LANGUAGES C CXX)
 
 if(NOT ANDROID)
-    message(FATAL_ERROR "请通过 Android NDK 工具链构建此目标。")
+  message(FATAL_ERROR "请通过 Android NDK 工具链构建此目标。")
 endif()
 
 set(CTS_VERSION_LABEL "v${PROJECT_VERSION}")
@@ -28,7 +28,7 @@ add_library(cocosthespire SHARED ${CTS_GAME_SOURCES} app/jni/main.cpp)
 target_compile_options(cocosthespire PRIVATE -frtti -fexceptions -fsigned-char)
 target_include_directories(cocosthespire PRIVATE "${CTS_ROOT}/Classes" "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(cocosthespire
-    -Wl,--whole-archive cpp_android_spec -Wl,--no-whole-archive
-    cocos2d cts_core cts_content cts_network cts_protocol cts_replays
+  -Wl,--whole-archive cpp_android_spec -Wl,--no-whole-archive
+  cocos2d cts_core cts_content cts_network cts_protocol cts_replays
 )
 setup_cocos_app_config(cocosthespire)

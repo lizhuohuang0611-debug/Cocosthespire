@@ -89,11 +89,11 @@ CardDefinition MakeStrike() {
   card.id = kStrike;
   card.base.energyCost = 1;
   card.base.playTargets = {TargetDomain::LivingEnemies, 1, 1};
-  card.base.effects = {PrimitiveEffectSpec{
-      TargetBinding::CommandTargets, DealDamageSpec{6}}};
+  card.base.effects = {
+      PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{6}}};
   card.upgraded = card.base;
-  card.upgraded->effects = {PrimitiveEffectSpec{
-      TargetBinding::CommandTargets, DealDamageSpec{9}}};
+  card.upgraded->effects = {
+      PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{9}}};
   return card;
 }
 
@@ -106,9 +106,9 @@ CardDefinition MakeStrike() {
  ***************************************************************************/
 CardDefinition MakeBurnStrike(int amount) {
   auto card = MakeStrike();
-  card.base.effects.insert(card.base.effects.begin(),
-                           PrimitiveEffectSpec{TargetBinding::Actor,
-                                               PayHpSpec{amount}});
+  card.base.effects.insert(
+      card.base.effects.begin(),
+      PrimitiveEffectSpec{TargetBinding::Actor, PayHpSpec{amount}});
   return card;
 }
 
@@ -132,8 +132,10 @@ bool Unchanged(const BattleState& a, const BattleState& b) {
     if (x.player != y.player || x.entity != y.entity || x.hp != y.hp ||
         x.maxHp != y.maxHp || x.block != y.block || x.energy != y.energy ||
         x.ready != y.ready || x.piles.hand != y.piles.hand ||
-        x.piles.draw != y.piles.draw || x.piles.resolving != y.piles.resolving ||
-        x.piles.discard != y.piles.discard || x.piles.exhaust != y.piles.exhaust) {
+        x.piles.draw != y.piles.draw ||
+        x.piles.resolving != y.piles.resolving ||
+        x.piles.discard != y.piles.discard ||
+        x.piles.exhaust != y.piles.exhaust) {
       return false;
     }
   }
@@ -170,7 +172,8 @@ bool Rejects(BattleState state, PlayerId player, CardInstanceId card,
   const auto before = state;
   ActionExecutor executor(state);
   return PlayCardSystem::TryPlay(executor, player, card, definition, targets) ==
-             expected && Unchanged(before, state) && executor.canBegin();
+             expected &&
+         Unchanged(before, state) && executor.canBegin();
 }
 }  // namespace
 
@@ -187,34 +190,35 @@ bool runPlayCardTests() {
   {
     auto state = MakeBattle();
     ActionExecutor executor(state);
-    const auto result = PlayCardSystem::TryPlay(executor, kA, kCard, strike,
-                                                {kEnemy});
-    passed = check(result == PlayCardResult::Resolved &&
-                       state.players[0].energy == 2 &&
-                       state.enemies[0].hp == 37 &&
-                       state.enemies[0].block == 0 &&
-                       state.players[0].piles.hand.empty() &&
-                       state.players[0].piles.resolving.empty() &&
-                       state.players[0].piles.discard ==
-                           std::vector<CardInstanceId>{kCard} &&
-                       state.cardInstances.size() == 2 &&
-                       state.players[1].energy == 3 &&
-                       state.players[1].piles.hand ==
-                           std::vector<CardInstanceId>{kPartnerCard},
-                   "Play: full strike with cost, block, discard and isolation") &&
-             passed;
+    const auto result =
+        PlayCardSystem::TryPlay(executor, kA, kCard, strike, {kEnemy});
+    passed =
+        check(result == PlayCardResult::Resolved &&
+                  state.players[0].energy == 2 && state.enemies[0].hp == 37 &&
+                  state.enemies[0].block == 0 &&
+                  state.players[0].piles.hand.empty() &&
+                  state.players[0].piles.resolving.empty() &&
+                  state.players[0].piles.discard ==
+                      std::vector<CardInstanceId>{kCard} &&
+                  state.cardInstances.size() == 2 &&
+                  state.players[1].energy == 3 &&
+                  state.players[1].piles.hand ==
+                      std::vector<CardInstanceId>{kPartnerCard},
+              "Play: full strike with cost, block, discard and isolation") &&
+        passed;
     const auto before = state;
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kCard, strike,
-                                           {kEnemy}) ==
-                       PlayCardResult::CardNotInHand &&
-                       Unchanged(before, state),
-                   "Play: repeated use of discarded card rejected") && passed;
-    passed = check(PlayCardSystem::TryPlay(executor, kB, kPartnerCard, strike,
-                                           {kEnemy}) ==
-                       PlayCardResult::Resolved &&
-                       state.enemies[0].hp == 31 &&
-                       state.players[1].energy == 2,
-                   "Play: partner can attack shared enemy") && passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kA, kCard, strike, {kEnemy}) ==
+                      PlayCardResult::CardNotInHand &&
+                  Unchanged(before, state),
+              "Play: repeated use of discarded card rejected") &&
+        passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kB, kPartnerCard, strike,
+                                      {kEnemy}) == PlayCardResult::Resolved &&
+                  state.enemies[0].hp == 31 && state.players[1].energy == 2,
+              "Play: partner can attack shared enemy") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -222,24 +226,28 @@ bool runPlayCardTests() {
     auto card = strike;
     card.upgraded->exhaustOnPlay = true;
     ActionExecutor executor(state);
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kCard, card,
-                                           {kEnemy}) ==
-                       PlayCardResult::Resolved && state.enemies[0].hp == 34 &&
-                       state.players[0].piles.exhaust ==
-                           std::vector<CardInstanceId>{kCard} &&
-                       state.players[0].piles.discard.empty(),
-                   "Play: upgraded damage and exhaust") && passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kA, kCard, card, {kEnemy}) ==
+                      PlayCardResult::Resolved &&
+                  state.enemies[0].hp == 34 &&
+                  state.players[0].piles.exhaust ==
+                      std::vector<CardInstanceId>{kCard} &&
+                  state.players[0].piles.discard.empty(),
+              "Play: upgraded damage and exhaust") &&
+        passed;
   }
   {
     auto state = MakeBattle();
     state.players[0].energy = 0;
     passed = check(Rejects(state, kA, kCard, strike, {kEnemy},
                            PlayCardResult::InsufficientEnergy),
-                   "Reject: insufficient energy") && passed;
+                   "Reject: insufficient energy") &&
+             passed;
     state.players[0].energy = 3;
     state.players[0].ready = true;
     passed = check(Rejects(state, kA, kCard, strike, {kEnemy},
-                           PlayCardResult::AlreadyReady), "Reject: ready") &&
+                           PlayCardResult::AlreadyReady),
+                   "Reject: ready") &&
              passed;
     state.players[0].ready = false;
     state.phase = BattlePhase::EnemyAction;
@@ -283,12 +291,13 @@ bool runPlayCardTests() {
   {
     auto state = MakeBattle();
     auto bad = strike;
-    bad.base.effects.push_back(PrimitiveEffectSpec{TargetBinding::CommandTargets,
-                                                   GainBlockSpec{5}});
-    passed = check(Rejects(state, kA, kCard, bad, {kEnemy},
-                           PlayCardResult::InvalidContent),
-                   "Reject: invalid later effect binding has no side effects") &&
-             passed;
+    bad.base.effects.push_back(
+        PrimitiveEffectSpec{TargetBinding::CommandTargets, GainBlockSpec{5}});
+    passed =
+        check(Rejects(state, kA, kCard, bad, {kEnemy},
+                      PlayCardResult::InvalidContent),
+              "Reject: invalid later effect binding has no side effects") &&
+        passed;
     bad = strike;
     bad.id = CardDefinitionId{99};
     passed = check(Rejects(state, kA, kCard, bad, {kEnemy},
@@ -312,33 +321,34 @@ bool runPlayCardTests() {
                                            {kEnemy}) == PlayCardResult::Busy &&
                        Unchanged(before, state) &&
                        executor.runUntilBlocked() == ExecutorState::Idle,
-                   "Reject: busy does not replace pending root") && passed;
+                   "Reject: busy does not replace pending root") &&
+             passed;
   }
   {
     auto state = MakeBattle();
     state.players[0].piles.discard.push_back(kCard);  // 故意破坏唯一归属。
     ActionExecutor executor(state);
     const auto before = state;
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kCard, strike,
-                                           {kEnemy}) ==
-                       PlayCardResult::InternalFault &&
-                       Unchanged(before, state) &&
-                       executor.lastFault() == ActionFaultCode::StateInvariant,
-                   "Fault: corrupt membership stops executor before cost") &&
-             passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kA, kCard, strike, {kEnemy}) ==
+                      PlayCardResult::InternalFault &&
+                  Unchanged(before, state) &&
+                  executor.lastFault() == ActionFaultCode::StateInvariant,
+              "Fault: corrupt membership stops executor before cost") &&
+        passed;
   }
   {
     auto state = MakeBattle();
     state.players[0].block = 10;
     ActionExecutor executor(state);
     const auto burn = MakeBurnStrike(2);
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kCard, burn,
-                                           {kEnemy}) ==
-                       PlayCardResult::Resolved && state.players[0].hp == 48 &&
-                       state.players[0].block == 10 &&
-                       state.enemies[0].hp == 37,
-                   "Play: nonlethal HP cost bypasses block before attack") &&
-             passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kA, kCard, burn, {kEnemy}) ==
+                      PlayCardResult::Resolved &&
+                  state.players[0].hp == 48 && state.players[0].block == 10 &&
+                  state.enemies[0].hp == 37,
+              "Play: nonlethal HP cost bypasses block before attack") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -347,25 +357,25 @@ bool runPlayCardTests() {
     state.cardInstances.push_back({CardInstanceId{12}, kStrike, kA, false});
     ActionExecutor executor(state);
     const auto burn = MakeBurnStrike(2);
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kCard, burn,
-                                           {kEnemy}) ==
-                       PlayCardResult::ActorDied && state.players[0].hp == 0 &&
-                       state.players[0].ready &&
-                       state.players[0].piles.hand.empty() &&
-                       state.players[0].piles.draw.empty() &&
-                       state.players[0].piles.resolving.empty() &&
-                       state.cardInstances.size() == 1 &&
-                       state.enemies[0].hp == 40 &&
-                       state.enemies[0].block == 3 &&
-                       state.phase == BattlePhase::PlayerAction &&
-                       !executor.lastFault(),
-                   "Death: caster death clears own cards and cancels attack") &&
-             passed;
-    passed = check(PlayCardSystem::TryPlay(executor, kB, kPartnerCard, strike,
-                                           {kEnemy}) ==
-                       PlayCardResult::Resolved &&
-                       state.enemies[0].hp == 37,
-                   "Death: surviving teammate still plays") && passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kA, kCard, burn, {kEnemy}) ==
+                      PlayCardResult::ActorDied &&
+                  state.players[0].hp == 0 && state.players[0].ready &&
+                  state.players[0].piles.hand.empty() &&
+                  state.players[0].piles.draw.empty() &&
+                  state.players[0].piles.resolving.empty() &&
+                  state.cardInstances.size() == 1 &&
+                  state.enemies[0].hp == 40 && state.enemies[0].block == 3 &&
+                  state.phase == BattlePhase::PlayerAction &&
+                  !executor.lastFault(),
+              "Death: caster death clears own cards and cancels attack") &&
+        passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kB, kPartnerCard, strike,
+                                      {kEnemy}) == PlayCardResult::Resolved &&
+                  state.enemies[0].hp == 37,
+              "Death: surviving teammate still plays") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -374,41 +384,40 @@ bool runPlayCardTests() {
     state.cardInstances.pop_back();
     ActionExecutor executor(state);
     const auto burn = MakeBurnStrike(2);
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kCard, burn,
-                                           {kEnemy}) ==
-                       PlayCardResult::Defeat &&
-                       state.phase == BattlePhase::Defeat &&
-                       state.outcome == BattleOutcome::Defeat &&
-                       state.enemies[0].hp == 40 &&
-                       state.cardInstances.empty() &&
-                       !executor.lastFault(),
-                   "Death: all players dead locks defeat") &&
-             passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kA, kCard, burn, {kEnemy}) ==
+                      PlayCardResult::Defeat &&
+                  state.phase == BattlePhase::Defeat &&
+                  state.outcome == BattleOutcome::Defeat &&
+                  state.enemies[0].hp == 40 && state.cardInstances.empty() &&
+                  !executor.lastFault(),
+              "Death: all players dead locks defeat") &&
+        passed;
   }
   {
     auto state = MakeBattle();
     state.enemies[0].hp = 2;
     auto card = strike;
     // 第二个效果是烧血；胜利锁定后它必须被丢弃，不能继续扣玩家血。
-    card.base.effects.push_back(PrimitiveEffectSpec{TargetBinding::Actor,
-                                                    PayHpSpec{10}});
+    card.base.effects.push_back(
+        PrimitiveEffectSpec{TargetBinding::Actor, PayHpSpec{10}});
     ActionExecutor executor(state);
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kCard, card,
-                                           {kEnemy}) ==
-                       PlayCardResult::VictoryLocked &&
-                       state.enemies[0].hp == 0 &&
-                       state.players[0].hp == 50 && !state.outcome &&
-                       state.phase == BattlePhase::VictorySettlement &&
-                       state.players[0].piles.resolving.empty() &&
-                       state.players[0].piles.discard ==
-                       std::vector<CardInstanceId>{kCard} &&
-                       !executor.lastFault(),
-                   "Victory: cancels later effect, only terminal card cleanup") &&
-             passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kA, kCard, card, {kEnemy}) ==
+                      PlayCardResult::VictoryLocked &&
+                  state.enemies[0].hp == 0 && state.players[0].hp == 50 &&
+                  !state.outcome &&
+                  state.phase == BattlePhase::VictorySettlement &&
+                  state.players[0].piles.resolving.empty() &&
+                  state.players[0].piles.discard ==
+                      std::vector<CardInstanceId>{kCard} &&
+                  !executor.lastFault(),
+              "Victory: cancels later effect, only terminal card cleanup") &&
+        passed;
     const auto before = state;
     passed = check(PlayCardSystem::TryPlay(executor, kB, kPartnerCard, strike,
                                            {kEnemy}) ==
-                       PlayCardResult::BattleClosed &&
+                           PlayCardResult::BattleClosed &&
                        Unchanged(before, state),
                    "Victory: new play rejected") &&
              passed;
@@ -421,30 +430,32 @@ bool runPlayCardTests() {
     other.hp = 40;
     state.enemies.push_back(other);
     auto card = strike;
-    card.base.effects.push_back(PrimitiveEffectSpec{TargetBinding::Actor,
-                                                    PayHpSpec{2}});
+    card.base.effects.push_back(
+        PrimitiveEffectSpec{TargetBinding::Actor, PayHpSpec{2}});
     ActionExecutor executor(state);
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kCard, card,
-                                           {kEnemy}) ==
-                       PlayCardResult::Resolved && state.enemies[0].hp == 0 &&
-                       state.enemies[1].hp == 40 && state.players[0].hp == 48 &&
-                       state.phase == BattlePhase::PlayerAction,
-                   "Death: nonfinal enemy death preserves remaining effects") &&
-             passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kA, kCard, card, {kEnemy}) ==
+                      PlayCardResult::Resolved &&
+                  state.enemies[0].hp == 0 && state.enemies[1].hp == 40 &&
+                  state.players[0].hp == 48 &&
+                  state.phase == BattlePhase::PlayerAction,
+              "Death: nonfinal enemy death preserves remaining effects") &&
+        passed;
   }
   {
     auto state = MakeBattle();
     auto card = strike;
     card.base.energyCost = 0;
     card.base.playTargets = {TargetDomain::None, 0, 0};
-    card.base.effects = {PrimitiveEffectSpec{TargetBinding::Actor,
-                                            PayHpSpec{2}}};
+    card.base.effects = {
+        PrimitiveEffectSpec{TargetBinding::Actor, PayHpSpec{2}}};
     ActionExecutor executor(state);
     passed = check(PlayCardSystem::TryPlay(executor, kA, kCard, card, {}) ==
-                       PlayCardResult::Resolved &&
+                           PlayCardResult::Resolved &&
                        state.players[0].energy == 3 &&
                        state.players[0].hp == 48 && state.enemies[0].hp == 40,
-                   "Play: zero-cost self effect needs no target") && passed;
+                   "Play: zero-cost self effect needs no target") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -456,24 +467,26 @@ bool runPlayCardTests() {
     state.cardInstances.pop_back();
     ActionExecutor executor(state);
     const auto burn = MakeBurnStrike(2);
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kCard, burn,
-                                           {kEnemy}) ==
-                       PlayCardResult::Defeat &&
-                       state.outcome == BattleOutcome::Defeat &&
-                       state.enemies[0].hp == 40 && state.cardInstances.empty(),
-                   "Death: last living player in coop locks defeat") && passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kA, kCard, burn, {kEnemy}) ==
+                      PlayCardResult::Defeat &&
+                  state.outcome == BattleOutcome::Defeat &&
+                  state.enemies[0].hp == 40 && state.cardInstances.empty(),
+              "Death: last living player in coop locks defeat") &&
+        passed;
   }
   {
     auto state = MakeBattle();
     state.cardInstances.push_back(state.cardInstances.front());
     const auto before = state;
     ActionExecutor executor(state);
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kCard, strike,
-                                           {kEnemy}) ==
-                       PlayCardResult::InternalFault &&
-                       Unchanged(before, state) &&
-                       executor.lastFault() == ActionFaultCode::StateInvariant,
-                   "Fault: duplicate instance stops before enqueue") && passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kA, kCard, strike, {kEnemy}) ==
+                      PlayCardResult::InternalFault &&
+                  Unchanged(before, state) &&
+                  executor.lastFault() == ActionFaultCode::StateInvariant,
+              "Fault: duplicate instance stops before enqueue") &&
+        passed;
   }
   return passed;
 }

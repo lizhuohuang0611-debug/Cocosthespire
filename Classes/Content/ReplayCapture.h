@@ -8,7 +8,7 @@
 
 namespace cts::content {
 
-// Implemented by the application. Observation must never affect the authority.
+// 由应用层实现，观察过程不得改变权威状态。
 class ReplayCapture {
  public:
   virtual ~ReplayCapture() = default;
@@ -16,10 +16,10 @@ class ReplayCapture {
                      const battle::BattleSetup& setup) noexcept = 0;
   virtual void Observe(const battle::BattleFrame& frame,
                        const battle::CommandEnvelope* accepted) noexcept = 0;
-  // Returns an attempt key only when a complete recording was queued for storage.
+  // 完整录像进入存储队列后才返回尝试标识。
   virtual std::uint64_t Complete(battle::BattleOutcome outcome) noexcept = 0;
-  // Seals the observed gameplay frames without a battle outcome, if supported.
-  // Do not pass an administrative stop frame to Observe.
+  // 若支持，封存已观察到的游戏帧，不附带战斗结果。
+  // 管理性停止帧不得传入 Observe。
   virtual std::uint64_t CompleteAbandoned() noexcept { return 0; }
   virtual void Abort() noexcept = 0;
 };

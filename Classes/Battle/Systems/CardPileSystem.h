@@ -22,8 +22,15 @@ struct CardInstance;
   说    明：这是内部牌区操作结果，不是公共 CommandResult。
  ***************************************************************************/
 enum class CardMoveResult {
-  Moved, UnknownPlayer, UnknownCard, WrongOwner, InvalidZone,
-  NotInSource, DuplicateMembership, HandFull, CannotExhaust
+  Moved,
+  UnknownPlayer,
+  UnknownCard,
+  WrongOwner,
+  InvalidZone,
+  NotInSource,
+  DuplicateMembership,
+  HandFull,
+  CannotExhaust
 };
 
 /***************************************************************************
@@ -42,7 +49,8 @@ class CardPileSystem {
     说    明：同区移动视为错误，手牌上限为 10；不允许跨玩家移动。
    ***************************************************************************/
   static CardMoveResult Move(BattleState& state, PlayerId owner,
-                             CardInstanceId card, CardZone from, CardZone to, bool draw_event = true);
+                             CardInstanceId card, CardZone from, CardZone to,
+                             bool draw_event = true);
 };
 
 }  // namespace cts::battle

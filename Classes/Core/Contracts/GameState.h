@@ -44,7 +44,8 @@ class GameState {
     返 回 值：可选 BattleSetup；非法场次、全灭后或活跃战斗时为空。
     说    明：调用者随后执行 core.start；开场失败须调用 cancelBattle。
    ***************************************************************************/
-  std::optional<BattleSetup> beginBattle(BattleId battle, std::uint64_t seed,
+  std::optional<BattleSetup> beginBattle(
+      BattleId battle, std::uint64_t seed,
       const std::vector<EnemyDefinitionId>& encounter,
       bool enemyHitsAllPlayers = false);
 
@@ -78,9 +79,11 @@ class GameState {
               每个已授权的奖励组至多一次；旧入口对应第 0 组，新战斗使旧奖励失效。
    ***************************************************************************/
   bool chooseCardReward(BattleId battle, PlayerId player,
-      const std::vector<DeckEntry>& offers, std::optional<std::size_t> selected);
+                        const std::vector<DeckEntry>& offers,
+                        std::optional<std::size_t> selected);
   bool chooseCardReward(BattleId battle, PlayerId player, std::size_t group,
-      const std::vector<DeckEntry>& offers, std::optional<std::size_t> selected);
+                        const std::vector<DeckEntry>& offers,
+                        std::optional<std::size_t> selected);
 
   /***************************************************************************
     函数名称：players

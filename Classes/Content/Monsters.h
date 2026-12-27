@@ -47,20 +47,24 @@ struct MonsterInfo final : battle::IEnemyPolicy {
   // 每行是一个同种实例的循环，元素为该定义的局部招式号。死亡不重排实例。
   std::vector<std::vector<unsigned>> rotations;
 
-  MonsterInfo(std::uint32_t code, std::string_view name, int hp, MonsterOpening opening,
-              MonsterAbility ability, std::vector<MonsterMove> moves,
-              std::vector<std::vector<unsigned>> rotations, std::optional<int> duoHp = std::nullopt);
+  MonsterInfo(std::uint32_t code, std::string_view name, int hp,
+              MonsterOpening opening, MonsterAbility ability,
+              std::vector<MonsterMove> moves,
+              std::vector<std::vector<unsigned>> rotations,
+              std::optional<int> duoHp = std::nullopt);
   const MonsterMove* FindMove(std::uint32_t moveId) const;
-  battle::EnemyPlan Decide(const battle::EnemyDecisionView& view, battle::DecisionRandom& random,
+  battle::EnemyPlan Decide(const battle::EnemyDecisionView& view,
+                           battle::DecisionRandom& random,
                            const MonsterFacts& facts) const;
-  battle::EnemyPlan plan(const battle::EnemyDecisionView& view, battle::DecisionRandom& random) const override;
+  battle::EnemyPlan plan(const battle::EnemyDecisionView& view,
+                         battle::DecisionRandom& random) const override;
 };
 
 struct MonsterEncounter {
   EncounterGroup key;
   std::string_view name;
   std::vector<std::uint32_t> lineup;  // 从左至右，每一项创建单独的实体。
-  std::string_view tag;              // 设计编号 W01～W12、S01～S12、E01～E09。
+  std::string_view tag;               // 设计编号 W01～W12、S01～S12、E01～E09。
 };
 
 const std::vector<MonsterInfo>& Monsters();
@@ -72,8 +76,10 @@ const MonsterEncounter* FindMonsterEncounter(EncounterGroup group);
 // ResolveEncounter 只解析普通和精英组；CurrentEnemies 还按房间解析阶段 Boss 和最终巨龙。
 // 不重新抽取。非战斗、未知组或无效人数返回空。
 using EnemyLineup = std::vector<battle::EnemyDefinitionId>;
-std::optional<EnemyLineup> ResolveEncounter(EncounterGroup group, std::size_t playerCount);
-std::optional<EnemyLineup> CurrentEnemies(const StageEncounters& rooms, std::size_t playerCount);
+std::optional<EnemyLineup> ResolveEncounter(EncounterGroup group,
+                                            std::size_t playerCount);
+std::optional<EnemyLineup> CurrentEnemies(const StageEncounters& rooms,
+                                          std::size_t playerCount);
 
 }  // namespace cts::content
 

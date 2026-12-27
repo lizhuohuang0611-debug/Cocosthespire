@@ -1,8 +1,7 @@
 #pragma once
 
-namespace cts::battle
-{
+namespace cts::battle {
 
-    int coreBuildProbe() noexcept;
+int coreBuildProbe() noexcept;
 
 }

@@ -12,13 +12,19 @@ namespace cts::content {
 
 // 高 16 位分池，低 16 位为稳定局部编号。无色 C004 的局部编号为 4，空号不复用。
 enum class CardPool : std::uint16_t {
-  Ironclad = 1, Silent = 2, Ronin = 3, Colorless = 4, Special = 5, Event = 6
+  Ironclad = 1,
+  Silent = 2,
+  Ronin = 3,
+  Colorless = 4,
+  Special = 5,
+  Event = 6
 };
 enum class CardKind { Attack, Skill, Power, Status, Curse };
 enum class Rarity { Basic, Common, Uncommon, Rare, Ancient, Special };
 
 constexpr battle::CardDefinitionId CardId(CardPool pool, std::uint16_t number) {
-  return battle::CardDefinitionId{(static_cast<std::uint32_t>(pool) << 16) | number};
+  return battle::CardDefinitionId{(static_cast<std::uint32_t>(pool) << 16) |
+                                  number};
 }
 
 // 只在设计目录中表示特殊费用，不会作为 CardForm::energyCost 传入核心。
@@ -52,15 +58,28 @@ std::vector<battle::DeckEntry> StarterDeck(CardPool pool);
 // 注册表本身必须比整场战斗活得更久。
 class CardRegistry : public battle::ContentRegistry {
  public:
-  const battle::CardDefinition* findCard(battle::CardDefinitionId id) const override;
-  std::vector<battle::CardGenerationEntry> colorlessPool(battle::ColorlessPool pool,
-      battle::CharacterDefinitionId character, bool multiplayer,
-      battle::CardDefinitionId original = {}) const override;
+  const battle::CardDefinition* findCard(
+      battle::CardDefinitionId id) const override;
+  std::vector<battle::CardGenerationEntry> colorlessPool(
+      battle::ColorlessPool pool, battle::CharacterDefinitionId character,
+      bool multiplayer, battle::CardDefinitionId original = {}) const override;
   const battle::IContentRule* findRule(battle::ContentRuleId id) const override;
-  const battle::CharacterDefinition* findCharacter(battle::CharacterDefinitionId) const override { return nullptr; }
-  const battle::RelicDefinition* findRelic(battle::RelicDefinitionId) const override { return nullptr; }
-  const battle::EnemyDefinition* findEnemy(battle::EnemyDefinitionId) const override { return nullptr; }
-  const battle::IEnemyPolicy* findEnemyPolicy(battle::EnemyPolicyId) const override { return nullptr; }
+  const battle::CharacterDefinition* findCharacter(
+      battle::CharacterDefinitionId) const override {
+    return nullptr;
+  }
+  const battle::RelicDefinition* findRelic(
+      battle::RelicDefinitionId) const override {
+    return nullptr;
+  }
+  const battle::EnemyDefinition* findEnemy(
+      battle::EnemyDefinitionId) const override {
+    return nullptr;
+  }
+  const battle::IEnemyPolicy* findEnemyPolicy(
+      battle::EnemyPolicyId) const override {
+    return nullptr;
+  }
 };
 
 }  // namespace cts::content

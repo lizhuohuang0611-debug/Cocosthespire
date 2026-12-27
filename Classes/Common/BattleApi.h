@@ -15,4 +15,4 @@ namespace cocosthespire {
 
 namespace battle = ::cts::battle;
 
-} // namespace cocosthespire
+}  // namespace cocosthespire

@@ -39,7 +39,8 @@ std::optional<std::uint64_t> RepeatCount(const BattleState& state,
       base = static_cast<std::uint64_t>(player.xValue);
       break;
     case RepeatSource::Focus: {
-      const auto focus = StatusSystem::Stacks(state, player.entity, kFocusStatus);
+      const auto focus =
+          StatusSystem::Stacks(state, player.entity, kFocusStatus);
       if (!focus) return std::nullopt;
       base = static_cast<std::uint64_t>(*focus);
       break;
@@ -68,15 +69,18 @@ std::optional<std::uint64_t> RepeatCount(const BattleState& state,
 }
 
 // 只修改本次动作持有的攻击副本。先锁定本次基础伤害，再更新下次执行要读的状态。
-bool ScaleHit(BattleState& state, PlayerState& owner, RepeatedAttackSpec& attack) {
+bool ScaleHit(BattleState& state, PlayerState& owner,
+              RepeatedAttackSpec& attack) {
   constexpr auto limit = std::numeric_limits<int>::max();
   if (attack.source == RepeatSource::Growing) {
     if (!owner.resolvingCard || owner.piles.resolving.empty() ||
-        owner.piles.resolving.back() != *owner.resolvingCard) return false;
+        owner.piles.resolving.back() != *owner.resolvingCard)
+      return false;
     for (auto& card : state.cardInstances) {
       if (card.id != *owner.resolvingCard) continue;
       if (card.owner != owner.player || card.attackGrowth < 0 ||
-          card.attackGrowth > limit - attack.damage || card.attackGrowth > limit - attack.extra)
+          card.attackGrowth > limit - attack.damage ||
+          card.attackGrowth > limit - attack.extra)
         return false;
       attack.damage += card.attackGrowth;
       card.attackGrowth += attack.extra;
@@ -86,10 +90,11 @@ bool ScaleHit(BattleState& state, PlayerState& owner, RepeatedAttackSpec& attack
   }
   if (attack.source == RepeatSource::Shiv) {
     const auto* instance = ResolvingAttackInstance(state, owner);
-    if (instance && instance->inky) attack.afterHit = ApplyStatusSpec{kWeakStatus, 1};
+    if (instance && instance->inky)
+      attack.afterHit = ApplyStatusSpec{kWeakStatus, 1};
     const bool first = owner.shivPlayedRound != state.stamp.round;
-    const auto damage = static_cast<std::int64_t>(attack.damage) + owner.shivBonus +
-                        (first ? owner.firstShivBonus : 0);
+    const auto damage = static_cast<std::int64_t>(attack.damage) +
+                        owner.shivBonus + (first ? owner.firstShivBonus : 0);
     if (damage < 0 || damage > limit) return false;
     attack.damage = static_cast<int>(damage);
     // 未安装能力也要记下首次打出，不能在同轮补装幻影之刃后重复领取。
@@ -102,7 +107,8 @@ bool ScaleHit(BattleState& state, PlayerState& owner, RepeatedAttackSpec& attack
 void ScheduleHit(ActionContext& context, EntityId actor, EntityId target,
                  const RepeatedAttackSpec* attack, bool card_attack) {
   if (!attack) {
-    context.scheduleFollowUp(std::make_unique<PoisonTickAction>(target, PoisonTickAction::Trigger::Extra));
+    context.scheduleFollowUp(std::make_unique<PoisonTickAction>(
+        target, PoisonTickAction::Trigger::Extra));
     return;
   }
   context.scheduleFollowUp(std::make_unique<StatusDamageAction>(
@@ -119,7 +125,10 @@ class AdvancedAttackAction final : public GameAction {
  public:
   AdvancedAttackAction(EntityId actor, EntityId command_target,
                        const PrimitiveEffectSpec& spec, bool card_attack)
-      : actor_(actor), command_target_(command_target), spec_(spec), card_attack_(card_attack) {}
+      : actor_(actor),
+        command_target_(command_target),
+        spec_(spec),
+        card_attack_(card_attack) {}
 
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -144,10 +153,13 @@ class AdvancedAttackAction final : public GameAction {
       auto* enemy = state.findEnemy(command_target_);
       if (!enemy) return ActionFault{ActionFaultCode::InvalidEffect};
       // 重放时原目标可能已经死亡；暴走仍完成本次成长，但不改选目标。
-      if (enemy->dragonTransitionGuard || (!enemy->isAlive() && (!attack || attack->source != RepeatSource::Growing)))
+      if (enemy->dragonTransitionGuard ||
+          (!enemy->isAlive() &&
+           (!attack || attack->source != RepeatSource::Growing)))
         return StepCompleted{};
       if (std::holds_alternative<ClearBlockSpec>(spec_.effect)) {
-        if (enemy->block < 0) return ActionFault{ActionFaultCode::StateInvariant};
+        if (enemy->block < 0)
+          return ActionFault{ActionFaultCode::StateInvariant};
         enemy->block = 0;
         return StepCompleted{};
       }
@@ -165,21 +177,26 @@ class AdvancedAttackAction final : public GameAction {
         const auto& hit = owner->playDamage[*echo_hit_];
         if (hit.target == echo_target_ && hit.kind == DamageKind::Attack &&
             (hit.killed || hit.causedGhoulFeign)) {
-          if (inside_sweep_) ++sweep_->kills;
-          else if (*remaining_ != std::numeric_limits<std::uint64_t>::max()) ++*remaining_;
+          if (inside_sweep_)
+            ++sweep_->kills;
+          else if (*remaining_ != std::numeric_limits<std::uint64_t>::max())
+            ++*remaining_;
         }
       }
       echo_hit_.reset();
     }
     if (!inside_sweep_ && sweep_) {
       if (!sweep_->hit) return StepCompleted{};
-      *remaining_ += std::min(sweep_->kills, std::numeric_limits<std::uint64_t>::max() - *remaining_);
+      *remaining_ +=
+          std::min(sweep_->kills,
+                   std::numeric_limits<std::uint64_t>::max() - *remaining_);
       sweep_.reset();
     }
     if (*remaining_ == 0) return StepCompleted{};
 
     // 链接者的复仇按一次站位扫击结算；扫击中的重查、每段触发和回响记录保持不变。
-    if (!inside_sweep_ && next_enemy_ == 0 && spec_.targets == TargetBinding::AllLivingEnemies &&
+    if (!inside_sweep_ && next_enemy_ == 0 &&
+        spec_.targets == TargetBinding::AllLivingEnemies &&
         EnemyDefeat::NeedsBatch(state)) {
       sweep_ = std::make_shared<SweepResult>();
       --*remaining_;
@@ -200,11 +217,13 @@ class AdvancedAttackAction final : public GameAction {
     std::vector<EntityId> candidates;
     for (std::size_t i = start; i < state.enemies.size(); ++i) {
       const auto& enemy = state.enemies[i];
-      if (!enemy.canReceiveHostileTarget() || (spec_.targets == TargetBinding::CommandTargets &&
-                              enemy.entity != command_target_)) continue;
+      if (!enemy.canReceiveHostileTarget() ||
+          (spec_.targets == TargetBinding::CommandTargets &&
+           enemy.entity != command_target_))
+        continue;
       if (attack && attack->requiredStatus) {
-        const auto stacks = StatusSystem::EffectiveStacks(state, enemy.entity,
-                                                           *attack->requiredStatus);
+        const auto stacks = StatusSystem::EffectiveStacks(
+            state, enemy.entity, *attack->requiredStatus);
         if (!stacks) return ActionFault{ActionFaultCode::StateInvariant};
         if (*stacks == 0) continue;
       }
@@ -214,7 +233,8 @@ class AdvancedAttackAction final : public GameAction {
       }
       target = enemy.entity;
       if (spec_.targets == TargetBinding::AllLivingEnemies &&
-          i + 1 < state.enemies.size()) next_enemy_ = i + 1;
+          i + 1 < state.enemies.size())
+        next_enemy_ = i + 1;
       break;
     }
     if (!candidates.empty()) {
@@ -264,10 +284,13 @@ bool ValidAdvancedAttack(const PrimitiveEffectSpec& spec) {
   const bool single = spec.targets == TargetBinding::CommandTargets;
   const bool all = spec.targets == TargetBinding::AllLivingEnemies;
   if (std::holds_alternative<ClearBlockSpec>(spec.effect)) return single;
-  if (std::holds_alternative<TriggerPoisonSpec>(spec.effect)) return single || all;
+  if (std::holds_alternative<TriggerPoisonSpec>(spec.effect))
+    return single || all;
   const auto* attack = std::get_if<RepeatedAttackSpec>(&spec.effect);
-  if (!attack || (!single && !all && spec.targets != TargetBinding::RandomLivingEnemy) ||
-      attack->damage < 0 || attack->extra < 0) return false;
+  if (!attack ||
+      (!single && !all && spec.targets != TargetBinding::RandomLivingEnemy) ||
+      attack->damage < 0 || attack->extra < 0)
+    return false;
   switch (attack->source) {
     case RepeatSource::Fixed:
     case RepeatSource::X:
@@ -283,16 +306,19 @@ bool ValidAdvancedAttack(const PrimitiveEffectSpec& spec) {
       if (!single || attack->extra) return false;
       break;
     case RepeatSource::ConsumeAttack:
-      return single && attack->extra == 2 && !attack->afterHit && !attack->requiredStatus;
+      return single && attack->extra == 2 && !attack->afterHit &&
+             !attack->requiredStatus;
     case RepeatSource::EchoKills:
       if (!all || attack->extra) return false;
       break;
     default:
       return false;
   }
-  return (!attack->requiredStatus || StatusSystem::IsSupported(*attack->requiredStatus)) &&
-         (!attack->afterHit || StatusSystem::CanApply(attack->afterHit->status,
-                                                      attack->afterHit->stacks));
+  return (!attack->requiredStatus ||
+          StatusSystem::IsSupported(*attack->requiredStatus)) &&
+         (!attack->afterHit ||
+          StatusSystem::CanApply(attack->afterHit->status,
+                                 attack->afterHit->stacks));
 }
 
 std::unique_ptr<GameAction> MakeAdvancedAttack(
@@ -307,7 +333,8 @@ std::unique_ptr<GameAction> MakeAdvancedAttack(
   const auto* attack = std::get_if<RepeatedAttackSpec>(&spec.effect);
   if (attack && attack->source == RepeatSource::ConsumeAttack)
     return MakeConsumeAttack(actor, target, attack->damage);
-  return std::make_unique<AdvancedAttackAction>(actor, target, spec, card_attack);
+  return std::make_unique<AdvancedAttackAction>(actor, target, spec,
+                                                card_attack);
 }
 
 }  // namespace cts::battle

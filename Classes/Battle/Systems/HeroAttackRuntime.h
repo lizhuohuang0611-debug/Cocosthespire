@@ -11,8 +11,10 @@ struct BattleState;
 struct CardInstance;
 struct PlayerState;
 
-CardInstance* ResolvingAttackInstance(BattleState& state, const PlayerState& owner);
-std::unique_ptr<GameAction> MakeConsumeAttack(EntityId actor, EntityId target, int damage);
+CardInstance* ResolvingAttackInstance(BattleState& state,
+                                      const PlayerState& owner);
+std::unique_ptr<GameAction> MakeConsumeAttack(EntityId actor, EntityId target,
+                                              int damage);
 }  // namespace cts::battle
 
 #endif  // COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_HEROATTACKRUNTIME_H_

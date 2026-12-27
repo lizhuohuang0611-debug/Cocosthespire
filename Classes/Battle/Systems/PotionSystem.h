@@ -34,11 +34,11 @@ class PotionSystem {
     返 回 值：PlayCardResult。
     说    明：拒绝在构造行为前返回；内部故障不自动回滚已生效状态。
    ***************************************************************************/
-  static PlayCardResult TryUse(ActionExecutor& executor, PlayerId player,
-                               const PotionDefinition& definition,
-                               const std::vector<EntityId>& targets,
-                               const ContentRegistry* registry,
-                               std::optional<std::uint32_t> slot = std::nullopt);
+  static PlayCardResult TryUse(
+      ActionExecutor& executor, PlayerId player,
+      const PotionDefinition& definition, const std::vector<EntityId>& targets,
+      const ContentRegistry* registry,
+      std::optional<std::uint32_t> slot = std::nullopt);
   static bool TryRevive(BattleState& state, PlayerState& player);
   static bool Generate(BattleState& state, PlayerState& player, bool wine);
 

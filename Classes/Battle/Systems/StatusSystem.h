@@ -82,13 +82,12 @@ class StatusSystem {
     说    明：死亡目标和未拥有的状态返回 0。
    ***************************************************************************/
   static std::optional<std::int32_t> Stacks(const BattleState& state,
-                                            EntityId target,
-                                            StatusTypeId type);
+                                            EntityId target, StatusTypeId type);
 
   // 用于伤害等实际效果；普通 Stacks 仍返回层数，供显示、施加和衰减使用。
   static std::optional<std::int32_t> EffectiveStacks(const BattleState& state,
-                                                    EntityId target,
-                                                    StatusTypeId type);
+                                                     EntityId target,
+                                                     StatusTypeId type);
 
   /***************************************************************************
     函数名称：Apply
@@ -111,7 +110,7 @@ class StatusSystem {
   static StatusResult Decay(BattleState& state, EntityId target,
                             StatusTypeId type);
 
-  // Dragon phase change cleanses negative effects without consuming Artifact.
+  // 巨龙转阶段时清除负面效果，不消耗人工制品。
   static StatusResult CleanseDragon(BattleState& state, EntityId target);
 
   /***************************************************************************
@@ -121,16 +120,20 @@ class StatusSystem {
     返 回 值：修正值；输入非法为 nullopt。
     说    明：先加力量、专注，再合并虚弱、易伤和双方能力倍率，最后统一向下取整。
    ***************************************************************************/
-  static std::optional<std::int32_t> AttackAmount(
-      const BattleState& state, EntityId actor, EntityId target,
-      std::int32_t base, int focus_multiplier = 1);
+  static std::optional<std::int32_t> AttackAmount(const BattleState& state,
+                                                  EntityId actor,
+                                                  EntityId target,
+                                                  std::int32_t base,
+                                                  int focus_multiplier = 1);
 
-  // The other seat's marginal contribution to an attack, before Block.
-  // Enemy -> ally: first active Weak layer and negative Strength together.
-  // Ally -> enemy: positive Strength. Returns nullopt if there is no delta.
-  static std::optional<AttackAid> TeammateAttackAid(
-      const BattleState& state, EntityId actor, EntityId target,
-      std::int32_t base, int focus_multiplier);
+  // 计算格挡前另一席位对本次攻击的边际贡献。
+  // 敌人攻击队友时，合计首层有效虚弱和负力量。
+  // 队友攻击敌人时计算正力量，无变化则返回 nullopt。
+  static std::optional<AttackAid> TeammateAttackAid(const BattleState& state,
+                                                    EntityId actor,
+                                                    EntityId target,
+                                                    std::int32_t base,
+                                                    int focus_multiplier);
 };
 
 }  // namespace cts::battle

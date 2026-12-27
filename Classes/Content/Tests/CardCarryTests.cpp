@@ -22,14 +22,18 @@ std::uint64_t RouteSeed() {
   for (std::uint64_t seed = 0; seed < 256; ++seed) {
     EncounterPools pool(1, seed);
     if (pool.DrawRoom(RoomType::Monster, 1)->encounter->group == 4 &&
-        pool.DrawRoom(RoomType::Monster, 2)->encounter->group == 1) return seed;
+        pool.DrawRoom(RoomType::Monster, 2)->encounter->group == 1)
+      return seed;
   }
   throw std::runtime_error("未找到蝙蝠、猎犬连续遭遇");
 }
 
 struct FirstPick final : DecisionRandom {
   std::size_t calls = 0;
-  std::uint32_t uniformIndex(std::uint32_t) override { ++calls; return 0; }
+  std::uint32_t uniformIndex(std::uint32_t) override {
+    ++calls;
+    return 0;
+  }
 };
 
 struct Fight {
@@ -37,33 +41,42 @@ struct Fight {
   BattleSnapshot state;
   ClientSequence seq[2]{};
 
-  Fight(AdventureRun& adventure, BattleId id, int energy = 0, unsigned draw = 0) : run(adventure) {
+  Fight(AdventureRun& adventure, BattleId id, int energy = 0, unsigned draw = 0)
+      : run(adventure) {
     const auto start = run.StartBattle(id, 19);
-    Check(!start.error && !start.update.stopped && start.update.frame, "开战失败");
+    Check(!start.error && !start.update.stopped && start.update.frame,
+          "开战失败");
     state = start.update.frame->snapshot;
     Check(state.players[0].energy == 3 && state.players[0].hand.size() == 5 &&
-          state.players[1].energy == 3 + energy && state.players[1].hand.size() == 5 + draw,
+              state.players[1].energy == 3 + energy &&
+              state.players[1].hand.size() == 5 + draw,
           "首轮能量或额外抽牌错误、串席或重复发放");
   }
 
   void Send(int seat, BattleCommand command) {
     const auto player = state.players.at(seat).player;
     const auto n = ++seq[seat];
-    const CommandEnvelope envelope{state.stamp, player, CommandId{n}, n, command};
+    const CommandEnvelope envelope{state.stamp, player, CommandId{n}, n,
+                                   command};
     const auto update = run.Submit(player, envelope);
-    Check(!update.stopped && update.frame && update.results.at(0).state == CommandState::Resolved,
+    Check(!update.stopped && update.frame &&
+              update.results.at(0).state == CommandState::Resolved,
           "核心未完成战斗命令");
     state = update.frame->snapshot;
-    if (state.outcome) Check(!run.Submit(player, envelope).frame, "末击重传再次推进战斗");
+    if (state.outcome)
+      Check(!run.Submit(player, envelope).frame, "末击重传再次推进战斗");
   }
 
   void Hit(int seat, std::size_t target) {
     const auto& hand = state.players.at(seat).hand;
-    const auto card = std::find_if(hand.begin(), hand.end(), [seat](const auto& c) {
-      return c.definition == (seat ? momentum : feed);
-    });
-    Check(card != hand.end() && card->energyCost == (seat ? 2 : 1), "斩杀牌或费用错误");
-    Send(seat, PlayCardCommand{card->id, {state.enemies.at(target).combatant.id}});
+    const auto card =
+        std::find_if(hand.begin(), hand.end(), [seat](const auto& c) {
+          return c.definition == (seat ? momentum : feed);
+        });
+    Check(card != hand.end() && card->energyCost == (seat ? 2 : 1),
+          "斩杀牌或费用错误");
+    Send(seat,
+         PlayCardCommand{card->id, {state.enemies.at(target).combatant.id}});
   }
 
   void NextRound() {
@@ -71,7 +84,7 @@ struct Fight {
     Send(1, EndTurnCommand{});
   }
 
-  // Account for scaled HP and block using the public snapshot; every strike still uses a real card.
+  // 按公开快照计算缩放后的生命和格挡，每次攻击都实际出牌。
   void WeakenWithFeed(std::size_t target, int threshold) {
     for (int attacks = 0; attacks < 20; ++attacks) {
       const auto& unit = state.enemies.at(target).combatant;
@@ -83,13 +96,18 @@ struct Fight {
   }
 
   void Finish() {
-    Check(state.outcome == BattleOutcome::Victory && run.Finish() && !run.Finish() && !run.Checkpoint(),
+    Check(state.outcome == BattleOutcome::Victory && run.Finish() &&
+              !run.Finish() && !run.Checkpoint(),
           "终局未生效、重复结算或可回滚");
     FirstPick rng;
     for (auto seat : {warrior, ronin}) {
       const auto id = state.stamp.battle;
-      Check(run.OpenCards(id, seat, rng) && run.ChooseCard(id, seat, seat == warrior ?
-            std::optional<std::size_t>{0} : std::nullopt) && !run.ChooseCard(id, seat, 0), "战后选牌异常");
+      Check(run.OpenCards(id, seat, rng) &&
+                run.ChooseCard(id, seat,
+                               seat == warrior ? std::optional<std::size_t>{0}
+                                               : std::nullopt) &&
+                !run.ChooseCard(id, seat, 0),
+            "战后选牌异常");
     }
   }
 };
@@ -97,11 +115,15 @@ struct Fight {
 void CheckCarry(bool up, bool roninLast) {
   StageMap route;
   route.stage = 1;
-  route.nodes = {{1, 1, RoomType::Monster, {1}}, {1, 2, RoomType::Monster, {2}},
+  route.nodes = {{1, 1, RoomType::Monster, {1}},
+                 {1, 2, RoomType::Monster, {2}},
                  {1, 3, RoomType::Monster, {}}};
   AncientResult a{ancient::C01, std::vector<DeckEntry>(16, {feed, up}), 60, 80};
-  AncientResult b{ancient::C01, std::vector<DeckEntry>(16, {momentum, up}), 75, 75};
-  AdventureRun run({{warrior, kIroncladCharacter, a}, {ronin, kRoninCharacter, b}}, route, RouteSeed());
+  AncientResult b{ancient::C01, std::vector<DeckEntry>(16, {momentum, up}), 75,
+                  75};
+  AdventureRun run(
+      {{warrior, kIroncladCharacter, a}, {ronin, kRoninCharacter, b}}, route,
+      RouteSeed());
   Check(run.Enter(0).has_value(), "首战房间不可达");
   // 逐段削血后各斩杀一只蝙蝠，再取消重打。
   for (const auto id : {BattleId{1}, BattleId{2}}) {
@@ -113,12 +135,16 @@ void CheckCarry(bool up, bool roninLast) {
     fight.WeakenWithFeed(1, 0);
     fight.WeakenWithFeed(2, up ? 25 : 20);
     fight.Hit(1, 2);
-    Check(!fight.state.enemies[1].combatant.hp && !fight.state.enemies[2].combatant.hp &&
-          fight.state.players[0].piles.exhaust >= 2 && fight.state.players[1].piles.exhaust == 1 &&
-          !run.Finish(), "未按实际斩杀消耗，或战斗中提前结算");
+    Check(!fight.state.enemies[1].combatant.hp &&
+              !fight.state.enemies[2].combatant.hp &&
+              fight.state.players[0].piles.exhaust >= 2 &&
+              fight.state.players[1].piles.exhaust == 1 && !run.Finish(),
+          "未按实际斩杀消耗，或战斗中提前结算");
     if (id == BattleId{1}) {
-      Check(run.Cancel(id) && !run.Finish() && run.Resources().Players()[0].maxHp == 80 &&
-            !run.Resources().Assets(ronin)->nextBattleEnergy, "取消写回了斩杀收益");
+      Check(run.Cancel(id) && !run.Finish() &&
+                run.Resources().Players()[0].maxHp == 80 &&
+                !run.Resources().Assets(ronin)->nextBattleEnergy,
+            "取消写回了斩杀收益");
       continue;
     }
     fight.NextRound();
@@ -134,8 +160,10 @@ void CheckCarry(bool up, bool roninLast) {
   const int maxHp = 80 + (roninLast ? 1 : 2) * growth;
   const int energy = roninLast ? 2 : 1;
   const unsigned draw = energy * (up ? 2 : 1);
-  Check(run.Resources().Players()[0].maxHp == maxHp && run.Resources().Players()[1].maxHp == 75 &&
-        run.Resources().Players()[0].deck.size() == 17 && run.Snapshot().players[0].combatant.maxHp == 80,
+  Check(run.Resources().Players()[0].maxHp == maxHp &&
+            run.Resources().Players()[1].maxHp == 75 &&
+            run.Resources().Players()[0].deck.size() == 17 &&
+            run.Snapshot().players[0].combatant.maxHp == 80,
         "狂宴次数、选牌后上限、席位或终局快照错误");
   auto checkpoint = run.Checkpoint().value();
   const auto data = EncodeAdventure(checkpoint);
@@ -146,35 +174,45 @@ void CheckCarry(bool up, bool roninLast) {
   const auto legacy = DecodeAdventure(beforeStatistics.substr(0, version));
   auto unknown = beforeStatistics;
   unknown[version] = 2;
-  Check(legacy && !legacy->statistics && !legacy->resources.Assets(ronin)->nextBattleEnergy &&
-        !legacy->resources.Assets(ronin)->nextBattleDraw && !DecodeAdventure(unknown) &&
-        !DecodeAdventure(beforeStatistics.substr(0, beforeStatistics.size() - 1)) &&
-        !DecodeAdventure(data.substr(0, data.size() - 1)), "旧档默认值错误或接受了损坏的扩展");
+  Check(legacy && !legacy->statistics &&
+            !legacy->resources.Assets(ronin)->nextBattleEnergy &&
+            !legacy->resources.Assets(ronin)->nextBattleDraw &&
+            !DecodeAdventure(unknown) &&
+            !DecodeAdventure(
+                beforeStatistics.substr(0, beforeStatistics.size() - 1)) &&
+            !DecodeAdventure(data.substr(0, data.size() - 1)),
+        "旧档默认值错误或接受了损坏的扩展");
   AdventureRun loaded(DecodeAdventure(data).value());
   Check(loaded.Enter(1).has_value(), "读档后无法推进");
   Fight opening(loaded, BattleId{3}, energy, draw);
   const auto entrance = loaded.Checkpoint().value();
-  Check(opening.state.players[0].combatant.maxHp == maxHp && loaded.Cancel(BattleId{3}) &&
-        !loaded.StartBattle(BattleId{3}, 19).update.frame &&
-        EncodeAdventure(loaded.Checkpoint().value()) == EncodeAdventure(entrance),
+  Check(opening.state.players[0].combatant.maxHp == maxHp &&
+            loaded.Cancel(BattleId{3}) &&
+            !loaded.StartBattle(BattleId{3}, 19).update.frame &&
+            EncodeAdventure(loaded.Checkpoint().value()) ==
+                EncodeAdventure(entrance),
         "取消消耗了开局收益、丢失永久生命或复用了旧场次");
   AdventureRun resumed(entrance);
   Fight retry(resumed, BattleId{4}, energy, draw);
   // 势如破竹只打伤猎犬，后续由狂宴击杀，不能把旧开局收益传到第三战。
   const int before = retry.state.enemies[0].combatant.hp;
   retry.Hit(1, 0);
-  Check(retry.state.enemies[0].combatant.hp == before - (up ? 25 : 20), "势如破竹伤害错误");
+  Check(retry.state.enemies[0].combatant.hp == before - (up ? 25 : 20),
+        "势如破竹伤害错误");
   for (int i = 0; i < 3; ++i) retry.Hit(0, 0);
   const int roninHp = retry.state.players[1].combatant.hp;
   retry.NextRound();
-  Check(retry.state.stamp.round == 2 && retry.state.players[1].combatant.hp < roninHp &&
-        retry.state.players[1].energy == 3 && retry.state.players[1].hand.size() == 5,
+  Check(retry.state.stamp.round == 2 &&
+            retry.state.players[1].combatant.hp < roninHp &&
+            retry.state.players[1].energy == 3 &&
+            retry.state.players[1].hand.size() == 5,
         "猎犬命中双人后，受伤浪人应只抽五张牌且不重复获得开局能量或额外抽牌");
   retry.WeakenWithFeed(0, 0);
   retry.Finish();
   Check(resumed.Enter(2).has_value(), "第三战不可达");
   Fight third(resumed, BattleId{5});
-  Check(third.state.players[0].combatant.maxHp == maxHp + growth, "连续两战的永久生命没有累积");
+  Check(third.state.players[0].combatant.maxHp == maxHp + growth,
+        "连续两战的永久生命没有累积");
 }
 constexpr PlayerId hunter{19};
 constexpr auto hunt = CardId(CardPool::Silent, 304);
@@ -187,36 +225,46 @@ struct HuntFight {
 
   void Send(PlayerId player, BattleCommand command) {
     const auto sequence = ++sequences[player];
-    const CommandEnvelope envelope{state.stamp, player, CommandId{sequence}, sequence, std::move(command)};
+    const CommandEnvelope envelope{state.stamp, player, CommandId{sequence},
+                                   sequence, std::move(command)};
     const auto update = submit(player, envelope);
-    Check(update.frame && !update.stopped && update.results.front().state == CommandState::Resolved,
+    Check(update.frame && !update.stopped &&
+              update.results.front().state == CommandState::Resolved,
           "狩猎测试的战斗命令没有真实结算");
     state = update.frame->snapshot;
-    if (state.outcome) Check(!submit(player, envelope).frame, "狩猎末击重传不应重复结算");
+    if (state.outcome)
+      Check(!submit(player, envelope).frame, "狩猎末击重传不应重复结算");
   }
 
   void Hit(std::size_t seat, CardDefinitionId definition, std::size_t enemy) {
     const auto& owner = state.players.at(seat);
-    const auto card = std::find_if(owner.hand.begin(), owner.hand.end(), [=](const auto& c) {
-      return c.definition == definition;
-    });
-    Check(card != owner.hand.end() && (definition != hunt || card->energyCost == 1),
+    const auto card =
+        std::find_if(owner.hand.begin(), owner.hand.end(),
+                     [=](const auto& c) { return c.definition == definition; });
+    Check(card != owner.hand.end() &&
+              (definition != hunt || card->energyCost == 1),
           "缺少测试手牌或狩猎不是 1 费");
-    Send(owner.player, PlayCardCommand{card->id, {state.enemies.at(enemy).combatant.id}});
+    Send(owner.player,
+         PlayCardCommand{card->id, {state.enemies.at(enemy).combatant.id}});
   }
 
   void WinWithHunts() {
     for (int i = 0; i < 180 && !state.outcome; ++i) {
-      const auto target = std::find_if(state.enemies.begin(), state.enemies.end(),
+      const auto target = std::find_if(
+          state.enemies.begin(), state.enemies.end(),
           [](const auto& enemy) { return enemy.combatant.hp > 0; });
       Check(target != state.enemies.end(), "狩猎测试未结束却没有存活的敌人");
       const auto& p = state.players.front();
-      const bool guarded = std::any_of(target->combatant.statuses.begin(), target->combatant.statuses.end(), [](const auto& status) {
-        return status.type == kDragonTransitionGuardViewStatus && status.stacks > 0;
-      });
-      if (!guarded && p.energy > 0 && std::any_of(p.hand.begin(), p.hand.end(), [](const auto& card) {
-          return card.definition == hunt && card.energyCost <= 1;
-      })) {
+      const bool guarded = std::any_of(
+          target->combatant.statuses.begin(), target->combatant.statuses.end(),
+          [](const auto& status) {
+            return status.type == kDragonTransitionGuardViewStatus &&
+                   status.stacks > 0;
+          });
+      if (!guarded && p.energy > 0 &&
+          std::any_of(p.hand.begin(), p.hand.end(), [](const auto& card) {
+            return card.definition == hunt && card.energyCost <= 1;
+          })) {
         Hit(0, hunt, static_cast<std::size_t>(target - state.enemies.begin()));
       } else {
         Send(p.player, EndTurnCommand{});
@@ -232,89 +280,127 @@ void CheckHuntGroups(bool upgraded) {
   route.nodes = {{1, 1, RoomType::Monster, {1}}, {1, 2, RoomType::Monster, {}}};
   // 巨石+ 的 24 点伤害可让 29–33 生命的双人蝙蝠进入任一形态的狩猎斩杀线。
   constexpr auto rock = CardId(CardPool::Special, 1);
-  AncientResult a{ancient::C01, std::vector<DeckEntry>(5, {rock, true}), 80, 80};
-  AncientResult b{upgraded ? ancient::A02 : ancient::C06, std::vector<DeckEntry>(5, {hunt, upgraded}), 70, 70};
-  if (upgraded) b.gainedRelic = UncommonRelic(8);  // 后续组不得覆盖攻击蛋升级的副本。
-  AdventureRun run({{warrior, kIroncladCharacter, a}, {hunter, kSilentCharacter, b}}, route, RouteSeed());
+  AncientResult a{ancient::C01, std::vector<DeckEntry>(5, {rock, true}), 80,
+                  80};
+  AncientResult b{upgraded ? ancient::A02 : ancient::C06,
+                  std::vector<DeckEntry>(5, {hunt, upgraded}), 70, 70};
+  if (upgraded)
+    b.gainedRelic = UncommonRelic(8);  // 后续组不得覆盖攻击蛋升级的副本。
+  AdventureRun run(
+      {{warrior, kIroncladCharacter, a}, {hunter, kSilentCharacter, b}}, route,
+      RouteSeed());
   Check(run.Enter(0).has_value(), "狩猎的蝙蝠房不可达");
   const auto play = [&](BattleId id, std::size_t kills) {
     const auto start = run.StartBattle(id, 19);
-    Check(start.update.frame && !start.error && start.update.frame->snapshot.enemies.size() == 3,
+    Check(start.update.frame && !start.error &&
+              start.update.frame->snapshot.enemies.size() == 3,
           "狩猎测试需三只正式蝙蝠");
-    HuntFight fight{start.update.frame->snapshot, [&](auto p, const auto& cmd) { return run.Submit(p, cmd); }};
+    HuntFight fight{start.update.frame->snapshot, [&](auto p, const auto& cmd) {
+                      return run.Submit(p, cmd);
+                    }};
     for (std::size_t target = 0; target < kills; ++target) {
       fight.Hit(0, rock, target);
       const auto hp = fight.state.enemies[target].combatant.hp;
-      Check(hp > 0 && hp <= (upgraded ? 15 : 10), "试验前的目标生命不在狩猎斩杀线内");
+      Check(hp > 0 && hp <= (upgraded ? 15 : 10),
+            "试验前的目标生命不在狩猎斩杀线内");
       fight.Hit(1, hunt, target);
       Check(fight.state.enemies[target].combatant.hp == 0, "狩猎未实际击杀");
-      if (!fight.state.outcome) Check(fight.state.players[1].piles.exhaust == target + 1,
-                                      "狩猎未消耗");
+      if (!fight.state.outcome)
+        Check(fight.state.players[1].piles.exhaust == target + 1, "狩猎未消耗");
     }
     if (kills < 3) {
       const auto hp = fight.state.enemies[kills].combatant.hp;
       fight.Hit(1, hunt, kills);
-      Check(fight.state.enemies[kills].combatant.hp == hp - (upgraded ? 15 : 10) &&
-            fight.state.players[1].piles.exhaust == 2, "狩猎基础/升级伤害或消耗不符");
+      Check(fight.state.enemies[kills].combatant.hp ==
+                    hp - (upgraded ? 15 : 10) &&
+                fight.state.players[1].piles.exhaust == 2,
+            "狩猎基础/升级伤害或消耗不符");
     }
     return fight.state.outcome;
   };
   const BattleId canceled{21}, won{22};
   FirstPick rng;
   Check(!play(canceled, 1) && !run.Finish() && run.Cancel(canceled) &&
-        !run.PendingCardRewardGroup(hunter) && !run.OpenCards(canceled, hunter, 1, rng) &&
-        !run.ChooseCard(canceled, hunter, 1, std::nullopt), "取消兑现了未获胜的狩猎斩杀");
-  Check(play(won, 3) == BattleOutcome::Victory && run.Finish() && !run.Finish() && !run.Checkpoint(),
+            !run.PendingCardRewardGroup(hunter) &&
+            !run.OpenCards(canceled, hunter, 1, rng) &&
+            !run.ChooseCard(canceled, hunter, 1, std::nullopt),
+        "取消兑现了未获胜的狩猎斩杀");
+  Check(play(won, 3) == BattleOutcome::Victory && run.Finish() &&
+            !run.Finish() && !run.Checkpoint(),
         "狩猎胜利必须准确结算一次，奖励未完不得存档");
-  Check(run.PendingCardRewardGroup(warrior) == 0 && run.PendingCardRewardGroup(hunter) == 0 &&
-        !run.OpenCards(won, warrior, 1, rng) && !run.OpenCards(won, hunter, 1, rng) &&
-        !run.ChooseCard(won, hunter, 0), "提前领取或串席");
-  Check(run.OpenCards(won, warrior, rng) && run.ChooseCard(won, warrior, std::nullopt) &&
-        !run.PendingCardRewardGroup(warrior), "没有斩杀的队友仍走旧单组路径");
-  Check(run.OpenCards(won, hunter, rng) && run.ChooseCard(won, hunter, std::nullopt) &&
-        run.Resources().Assets(hunter)->upgradeNextReward == !upgraded &&
-        run.PendingCardRewardGroup(hunter) == 1 &&
-        !run.ChooseCard(won, hunter, std::nullopt) && !run.Cancel(won) && !run.Enter(1),
+  Check(run.PendingCardRewardGroup(warrior) == 0 &&
+            run.PendingCardRewardGroup(hunter) == 0 &&
+            !run.OpenCards(won, warrior, 1, rng) &&
+            !run.OpenCards(won, hunter, 1, rng) &&
+            !run.ChooseCard(won, hunter, 0),
+        "提前领取或串席");
+  Check(run.OpenCards(won, warrior, rng) &&
+            run.ChooseCard(won, warrior, std::nullopt) &&
+            !run.PendingCardRewardGroup(warrior),
+        "没有斩杀的队友仍走旧单组路径");
+  Check(run.OpenCards(won, hunter, rng) &&
+            run.ChooseCard(won, hunter, std::nullopt) &&
+            run.Resources().Assets(hunter)->upgradeNextReward == !upgraded &&
+            run.PendingCardRewardGroup(hunter) == 1 &&
+            !run.ChooseCard(won, hunter, std::nullopt) && !run.Cancel(won) &&
+            !run.Enter(1),
         "主组跳过后只能处理狩猎追加组；不可取消或提前离开");
   for (std::size_t group = 1; group <= 3; ++group) {
     const auto before = rng.calls;
     const auto offer = run.OpenCards(won, hunter, group, rng);
     const auto reopen = run.OpenCards(won, hunter, group, rng);
     Check(offer && reopen && rng.calls == before + 3 &&
-          offer->choices.size() == 3 && reopen->choices.size() == 3 &&
-          offer->choices.front().definition == reopen->choices.front().definition &&
-          !offer->choices.front().upgraded && !run.ChooseCard(won, hunter, group, 3) &&
-          !run.ChooseCard(canceled, hunter, group, 0), "狩猎组重开重抽、升级串组或非法提交");
+              offer->choices.size() == 3 && reopen->choices.size() == 3 &&
+              offer->choices.front().definition ==
+                  reopen->choices.front().definition &&
+              !offer->choices.front().upgraded &&
+              !run.ChooseCard(won, hunter, group, 3) &&
+              !run.ChooseCard(canceled, hunter, group, 0),
+          "狩猎组重开重抽、升级串组或非法提交");
     const auto take = group == 2 ? std::nullopt : std::optional<std::size_t>{0};
-    Check(run.ChooseCard(won, hunter, group, take) && !run.ChooseCard(won, hunter, group, take),
+    Check(run.ChooseCard(won, hunter, group, take) &&
+              !run.ChooseCard(won, hunter, group, take),
           "狩猎奖励必须可分别领取或跳过且只核销一次");
   }
   const auto& deck = run.Resources().Players()[1].deck;
-  Check(deck.size() == 7 && deck[5].upgraded == upgraded && deck[6].upgraded == upgraded &&
-        run.Resources().Assets(hunter)->upgradeNextReward == !upgraded && !run.PendingCardRewardGroup(hunter) &&
-        run.Checkpoint() && run.Enter(1), "狩猎组漏结算、覆盖前次入牌升级或修改主组的批注本");
+  Check(deck.size() == 7 && deck[5].upgraded == upgraded &&
+            deck[6].upgraded == upgraded &&
+            run.Resources().Assets(hunter)->upgradeNextReward == !upgraded &&
+            !run.PendingCardRewardGroup(hunter) && run.Checkpoint() &&
+            run.Enter(1),
+        "狩猎组漏结算、覆盖前次入牌升级或修改主组的批注本");
 }
 
 void CheckHuntPoisonFinish() {
-  const PlayerSetup seat{hunter, kSilentCharacter, 70, 70,
-      {{hunt, true}, {heavyHit, true}, {CardId(CardPool::Silent, 114), true}}, {}};
+  const PlayerSetup seat{
+      hunter,
+      kSilentCharacter,
+      70,
+      70,
+      {{hunt, true}, {heavyHit, true}, {CardId(CardPool::Silent, 114), true}},
+      {}};
   GameState game(BattleContent(), {seat});
   BattleSystem core(BattleContent());
   AdventureContent content(game, core);
   const BattleId id{31};
-  const auto start = content.Start(id, 19, EncounterGroup{EncounterPool::Weak, 1, 1});
+  const auto start =
+      content.Start(id, 19, EncounterGroup{EncounterPool::Weak, 1, 1});
   Check(start.update.frame.has_value(), "毒伤收尾测试未开战");
-  HuntFight fight{start.update.frame->snapshot, [&](auto p, const auto& cmd) { return core.submit(p, cmd); }};
+  HuntFight fight{start.update.frame->snapshot,
+                  [&](auto p, const auto& cmd) { return core.submit(p, cmd); }};
   fight.Hit(0, heavyHit, 0);
   const auto hp = fight.state.enemies[0].combatant.hp;
   fight.Hit(0, hunt, 0);
-  Check(fight.state.enemies[0].combatant.hp == hp - 15 && !fight.state.outcome &&
-        fight.state.players[0].piles.exhaust == 1, "升级狩猎须造成 15 点伤害并消耗");
+  Check(fight.state.enemies[0].combatant.hp == hp - 15 &&
+            !fight.state.outcome && fight.state.players[0].piles.exhaust == 1,
+        "升级狩猎须造成 15 点伤害并消耗");
   fight.Hit(0, CardId(CardPool::Silent, 114), 0);
   fight.Send(hunter, EndTurnCommand{});
   FirstPick rng;
-  Check(fight.state.outcome == BattleOutcome::Victory && core.killReward(hunter).extraCardGroups == 0 &&
-        content.Finish() && content.OpenCards(id, hunter, rng) && !content.OpenCards(id, hunter, 1, rng),
+  Check(fight.state.outcome == BattleOutcome::Victory &&
+            core.killReward(hunter).extraCardGroups == 0 && content.Finish() &&
+            content.OpenCards(id, hunter, rng) &&
+            !content.OpenCards(id, hunter, 1, rng),
         "轮末毒杀不应冒领狩猎奖励，普通选牌仍存在");
 }
 
@@ -324,15 +410,21 @@ void CheckHuntDefeat() {
   BattleSystem core(BattleContent());
   AdventureContent content(game, core);
   const BattleId id{32};
-  const auto start = content.Start(id, 19, EncounterGroup{EncounterPool::Weak, 1, 4});
+  const auto start =
+      content.Start(id, 19, EncounterGroup{EncounterPool::Weak, 1, 4});
   Check(start.update.frame.has_value(), "狩猎战败测试未开战");
-  HuntFight fight{start.update.frame->snapshot, [&](auto p, const auto& cmd) { return core.submit(p, cmd); }};
+  HuntFight fight{start.update.frame->snapshot,
+                  [&](auto p, const auto& cmd) { return core.submit(p, cmd); }};
   fight.Hit(0, hunt, 0);
-  Check(fight.state.enemies.front().combatant.hp == 0, "战败前须实际斩杀一只蝙蝠");
-  for (int i = 0; i < 4 && !fight.state.outcome; ++i) fight.Send(hunter, EndTurnCommand{});
+  Check(fight.state.enemies.front().combatant.hp == 0,
+        "战败前须实际斩杀一只蝙蝠");
+  for (int i = 0; i < 4 && !fight.state.outcome; ++i)
+    fight.Send(hunter, EndTurnCommand{});
   FirstPick rng;
-  Check(fight.state.outcome == BattleOutcome::Defeat && core.killReward(hunter).extraCardGroups == 0 &&
-        content.Finish() && !content.OpenCards(id, hunter, rng) && !content.OpenCards(id, hunter, 1, rng),
+  Check(fight.state.outcome == BattleOutcome::Defeat &&
+            core.killReward(hunter).extraCardGroups == 0 && content.Finish() &&
+            !content.OpenCards(id, hunter, rng) &&
+            !content.OpenCards(id, hunter, 1, rng),
         "战败不得兑现此前登记的狩猎斩杀");
 }
 
@@ -344,10 +436,12 @@ EventRun HuntEvent(EventId event, const EventPlayer& player) {
   }
   map.nodes.push_back({1, 6, RoomType::Event, {}});
   std::set<EventId> seen;
-  for (const auto& row : EventCatalog()) if (row.id != event) seen.insert(row.id);
+  for (const auto& row : EventCatalog())
+    if (row.id != event) seen.insert(row.id);
   for (int seed = 0; seed < 32; ++seed) {
     EventRun rooms(map, seed, seen);
-    for (MapNodeId i = 0; i <= 5; ++i) Check(rooms.Enter(i, {player}).has_value(), "事件路由不可达");
+    for (MapNodeId i = 0; i <= 5; ++i)
+      Check(rooms.Enter(i, {player}).has_value(), "事件路由不可达");
     if (!rooms.Current()) continue;
     Check(rooms.Choose(hunter, 0, {player}), "狩猎事件无法选择战斗选项");
     return rooms;
@@ -356,8 +450,14 @@ EventRun HuntEvent(EventId event, const EventPlayer& player) {
 }
 
 void CheckHuntEventAndFinal() {
-  const PlayerSetup seat{hunter, kSilentCharacter, 1500, 1500, std::vector<DeckEntry>(120, {hunt, true}), {}};
-  EventPlayer player{hunter, seat.hp, seat.maxHp, 99, CardPool::Silent, seat.permanentDeck};
+  const PlayerSetup seat{hunter,
+                         kSilentCharacter,
+                         1500,
+                         1500,
+                         std::vector<DeckEntry>(120, {hunt, true}),
+                         {}};
+  EventPlayer player{hunter, seat.hp,          seat.maxHp,
+                     99,     CardPool::Silent, seat.permanentDeck};
   player.hasUncommonRelic = true;
   const BattleId id{41};
   FirstPick rng;
@@ -368,22 +468,32 @@ void CheckHuntEventAndFinal() {
     auto rooms = HuntEvent(event, player);
     const auto start = content.StartEvent(rooms, id, 19);
     Check(start.update.frame.has_value(), "狩猎事件战开场失败");
-    HuntFight fight{start.update.frame->snapshot, [&](auto p, const auto& cmd) { return core.submit(p, cmd); }};
+    HuntFight fight{start.update.frame->snapshot, [&](auto p, const auto& cmd) {
+                      return core.submit(p, cmd);
+                    }};
     fight.WinWithHunts();
     const auto extra = core.killReward(hunter).extraCardGroups;
     Check(extra > 0 && content.Finish(), "事件战缺少真实狩猎末击或结算");
     if (event == EventId::T23) {
-      Check(!content.OpenCards(id, hunter, rng) && !content.OpenCards(id, hunter, 1, rng) &&
-            !game.chooseCardReward(id, hunter, {}, std::nullopt) && content.CloseEvent(rooms) &&
-            rooms.Current()->phase == EventPhase::Rematch, "指定战斗不应在正式事件阶段前发战利品");
+      Check(!content.OpenCards(id, hunter, rng) &&
+                !content.OpenCards(id, hunter, 1, rng) &&
+                !game.chooseCardReward(id, hunter, {}, std::nullopt) &&
+                content.CloseEvent(rooms) &&
+                rooms.Current()->phase == EventPhase::Rematch,
+            "指定战斗不应在正式事件阶段前发战利品");
     } else {
-      Check(content.OpenCards(id, hunter, rng) && content.ChooseCard(id, hunter, std::nullopt) &&
-            !content.CloseEvent(rooms) && !rooms.Settle({player}), "普通事件战主组处理后不可提前结算事件");
-      for (std::size_t group = 1; group <= static_cast<std::size_t>(extra); ++group) {
+      Check(content.OpenCards(id, hunter, rng) &&
+                content.ChooseCard(id, hunter, std::nullopt) &&
+                !content.CloseEvent(rooms) && !rooms.Settle({player}),
+            "普通事件战主组处理后不可提前结算事件");
+      for (std::size_t group = 1; group <= static_cast<std::size_t>(extra);
+           ++group) {
         Check(content.OpenCards(id, hunter, group, rng) &&
-              content.ChooseCard(id, hunter, group, std::nullopt), "普通事件战狩猎追加组应可独立跳过");
+                  content.ChooseCard(id, hunter, group, std::nullopt),
+              "普通事件战狩猎追加组应可独立跳过");
       }
-      Check(content.CloseEvent(rooms) && rooms.Settle({player}) && !rooms.Settle({player}),
+      Check(content.CloseEvent(rooms) && rooms.Settle({player}) &&
+                !rooms.Settle({player}),
             "普通事件战的正式事件收益应在全部选牌后且只发一次");
     }
   }
@@ -392,21 +502,33 @@ void CheckHuntEventAndFinal() {
     GameState game(BattleContent(), {seat});
     BattleSystem core(BattleContent());
     AdventureContent content(game, core);
-    const auto start = content.Start(id, 19, final ? BattleEncounter{DragonEncounter{}}
-                                                 : BattleEncounter{StageBoss::Minotaur});
+    const auto start =
+        content.Start(id, 19,
+                      final ? BattleEncounter{DragonEncounter{}}
+                            : BattleEncounter{StageBoss::Minotaur});
     Check(start.update.frame.has_value(), "狩猎首领测试开场失败");
-    HuntFight fight{start.update.frame->snapshot, [&](auto p, const auto& cmd) { return core.submit(p, cmd); }};
+    HuntFight fight{start.update.frame->snapshot, [&](auto p, const auto& cmd) {
+                      return core.submit(p, cmd);
+                    }};
     fight.WinWithHunts();
     Check(core.killReward(hunter).extraCardGroups == 1 && content.Finish(),
           "首领真实斩杀必须记一次；巨龙换阶段不算斩杀");
     if (final) {
-      Check(fight.state.enemies.front().phase == 2 && !content.PendingCardRewardGroup(hunter) &&
-            !content.OpenCards(id, hunter, rng) && !content.OpenCards(id, hunter, 1, rng) &&
-            !game.chooseCardReward(id, hunter, 1, {}, std::nullopt), "巨龙终胜不发选牌");
+      Check(fight.state.enemies.front().phase == 2 &&
+                !content.PendingCardRewardGroup(hunter) &&
+                !content.OpenCards(id, hunter, rng) &&
+                !content.OpenCards(id, hunter, 1, rng) &&
+                !game.chooseCardReward(id, hunter, 1, {}, std::nullopt),
+            "巨龙终胜不发选牌");
     } else {
       const auto* offer = content.OpenCards(id, hunter, 1, rng);
-      Check(offer && offer->choices.size() == 3 && std::all_of(offer->choices.begin(), offer->choices.end(),
-            [](const auto& card) { return !card.upgraded && FindCardInfo(card.definition)->rarity == Rarity::Rare; }),
+      Check(offer && offer->choices.size() == 3 &&
+                std::all_of(offer->choices.begin(), offer->choices.end(),
+                            [](const auto& card) {
+                              return !card.upgraded &&
+                                     FindCardInfo(card.definition)->rarity ==
+                                         Rarity::Rare;
+                            }),
             "非最终阶段首领允许独立的狩猎追加选牌，沿用未升级稀有组");
     }
   }
@@ -415,12 +537,14 @@ void CheckHuntEventAndFinal() {
 
 int main() {
   try {
-    for (bool up : {false, true}) for (bool roninLast : {false, true}) CheckCarry(up, roninLast);
+    for (bool up : {false, true})
+      for (bool roninLast : {false, true}) CheckCarry(up, roninLast);
     for (bool up : {false, true}) CheckHuntGroups(up);
     CheckHuntPoisonFinish();
     CheckHuntDefeat();
     CheckHuntEventAndFinal();
-    std::cout << "[PASS] 狂宴、势如破竹和狩猎：双人真斩杀、重试、选牌和跨战存档\n";
+    std::cout
+        << "[PASS] 狂宴、势如破竹和狩猎：双人真斩杀、重试、选牌和跨战存档\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "[FAIL] " << error.what() << '\n';

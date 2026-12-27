@@ -10,7 +10,8 @@ namespace {
 using battle::RelicDefinitionId;
 constexpr auto kStamp = BossRelicId(StageBoss::Mirror, 3);
 
-constexpr BossRelicInfo Exclusive(StageBoss boss, std::uint8_t slot, std::string_view name) {
+constexpr BossRelicInfo Exclusive(StageBoss boss, std::uint8_t slot,
+                                  std::string_view name) {
   return {BossRelicId(boss, slot), name, BossRelicPool::Exclusive, boss};
 }
 constexpr BossRelicInfo General(std::uint8_t number, std::string_view name) {
@@ -27,14 +28,20 @@ constexpr std::size_t kDeckLimit = 4096;
 
 bool IsStampFormAllowed(battle::DeckEntry entry) {
   const auto* card = FindCardInfo(entry.definition);
-  if (!card || !card->CanPlayForm(entry.upgraded) || card->pool == CardPool::Special ||
-      card->kind == CardKind::Status || card->kind == CardKind::Curse ||
-      (card->rarity == Rarity::Special && card->pool != CardPool::Event)) return false;
-  const auto locked = [](const auto& form) { return form.battleOnly || form.deckBound; };
-  return !locked(card->playable->base) && (!entry.upgraded || !locked(*card->playable->upgraded));
+  if (!card || !card->CanPlayForm(entry.upgraded) ||
+      card->pool == CardPool::Special || card->kind == CardKind::Status ||
+      card->kind == CardKind::Curse ||
+      (card->rarity == Rarity::Special && card->pool != CardPool::Event))
+    return false;
+  const auto locked = [](const auto& form) {
+    return form.battleOnly || form.deckBound;
+  };
+  return !locked(card->playable->base) &&
+         (!entry.upgraded || !locked(*card->playable->upgraded));
 }
 
-std::vector<BossStampTarget> CollectStampSlots(const std::vector<battle::DeckEntry>& deck) {
+std::vector<BossStampTarget> CollectStampSlots(
+    const std::vector<battle::DeckEntry>& deck) {
   std::vector<BossStampTarget> slots;
   if (deck.size() >= kDeckLimit) return slots;
   for (std::size_t i = 0; i < deck.size(); ++i) {
@@ -44,25 +51,34 @@ std::vector<BossStampTarget> CollectStampSlots(const std::vector<battle::DeckEnt
 }
 
 // 存档沿用定义白名单，只从首领奖励期间锁定的牌组恢复已发下标。
-std::vector<BossStampTarget> RestoreStampSlots(const BossRelicOffer& offer,
-    const std::vector<battle::DeckEntry>& deck) {
+std::vector<BossStampTarget> RestoreStampSlots(
+    const BossRelicOffer& offer, const std::vector<battle::DeckEntry>& deck) {
   auto slots = CollectStampSlots(deck);
-  slots.erase(std::remove_if(slots.begin(), slots.end(), [&](const auto& slot) {
-    return !Contains(offer.stampTargets, slot.original.definition);
-  }), slots.end());
+  slots.erase(std::remove_if(slots.begin(), slots.end(),
+                             [&](const auto& slot) {
+                               return !Contains(offer.stampTargets,
+                                                slot.original.definition);
+                             }),
+              slots.end());
   return slots;
 }
 
-std::optional<battle::DeckEntry> IssuedStampForm(const BossRelicOffer& offer,
-    const std::vector<battle::DeckEntry>& deck, std::size_t index) {
-  if (offer.selected || !offer.stampSlots || deck.size() >= kDeckLimit || index >= deck.size()) {
+std::optional<battle::DeckEntry> IssuedStampForm(
+    const BossRelicOffer& offer, const std::vector<battle::DeckEntry>& deck,
+    std::size_t index) {
+  if (offer.selected || !offer.stampSlots || deck.size() >= kDeckLimit ||
+      index >= deck.size()) {
     return std::nullopt;
   }
-  const auto slot = std::lower_bound(offer.stampSlots->begin(), offer.stampSlots->end(), index,
-      [](const auto& target, std::size_t value) { return target.index < value; });
+  const auto slot =
+      std::lower_bound(offer.stampSlots->begin(), offer.stampSlots->end(),
+                       index, [](const auto& target, std::size_t value) {
+                         return target.index < value;
+                       });
   const auto entry = deck[index];
   if (slot == offer.stampSlots->end() || slot->index != index ||
-      slot->original.definition != entry.definition || slot->original.upgraded != entry.upgraded) {
+      slot->original.definition != entry.definition ||
+      slot->original.upgraded != entry.upgraded) {
     return std::nullopt;
   }
   return BossStampForm(entry);
@@ -78,13 +94,15 @@ DeckTargets InspectDeck(const std::vector<battle::DeckEntry>& deck) {
   DeckTargets result;
   for (const auto& entry : deck) {
     const auto* card = FindCardInfo(entry.definition);
-    if (!card || card->pool == CardPool::Special || card->pool == CardPool::Event || card->rarity == Rarity::Special ||
-        card->kind == CardKind::Status || card->kind == CardKind::Curse) continue;
+    if (!card || card->pool == CardPool::Special ||
+        card->pool == CardPool::Event || card->rarity == Rarity::Special ||
+        card->kind == CardKind::Status || card->kind == CardKind::Curse)
+      continue;
 
     // 现有目录中可删、可变化的永久牌范围相同，按份数计。铃铛的诅咒不计。
     ++result.editable;
-    if (card->rarity == Rarity::Basic &&
-        (card->id == CardId(card->pool, 1) || card->id == CardId(card->pool, 2))) {
+    if (card->rarity == Rarity::Basic && (card->id == CardId(card->pool, 1) ||
+                                          card->id == CardId(card->pool, 2))) {
       result.hasStrikeOrDefend = true;
     }
   }
@@ -92,17 +110,25 @@ DeckTargets InspectDeck(const std::vector<battle::DeckEntry>& deck) {
   return result;
 }
 
-bool Eligible(RelicDefinitionId id, std::uint8_t stage, const DeckTargets& deck) {
+bool Eligible(RelicDefinitionId id, std::uint8_t stage,
+              const DeckTargets& deck) {
   switch (id) {
-    case GeneralBossRelicId(4): return stage == 1;  // 灵体外质
+    case GeneralBossRelicId(4):
+      return stage == 1;         // 灵体外质
     case GeneralBossRelicId(1):  // 破碎金冠
     case GeneralBossRelicId(3):  // 诅咒钥匙
-    case GeneralBossRelicId(13): return stage < 3;  // 黑星
-    case GeneralBossRelicId(12): return deck.editable >= 3;
-    case GeneralBossRelicId(14): return deck.editable >= 2;
-    case GeneralBossRelicId(15): return deck.hasStrikeOrDefend;
-    case kStamp: return !deck.stamp.empty();
-    default: return true;
+    case GeneralBossRelicId(13):
+      return stage < 3;  // 黑星
+    case GeneralBossRelicId(12):
+      return deck.editable >= 3;
+    case GeneralBossRelicId(14):
+      return deck.editable >= 2;
+    case GeneralBossRelicId(15):
+      return deck.hasStrikeOrDefend;
+    case kStamp:
+      return !deck.stamp.empty();
+    default:
+      return true;
   }
 }
 }  // namespace
@@ -111,7 +137,8 @@ std::optional<battle::DeckEntry> BossStampForm(battle::DeckEntry entry) {
   if (!IsStampFormAllowed(entry)) return std::nullopt;
   // T21 的满阶仍用独立定义及普通形态，而不是虚构一个升级布尔形态。
   if (entry.upgraded || entry.definition == CardId(CardPool::Event, 13) ||
-      entry.definition == CardId(CardPool::Event, 23)) return entry;
+      entry.definition == CardId(CardPool::Event, 23))
+    return entry;
   const auto next = NextCardUpgrade(entry);
   return next && IsStampFormAllowed(*next) ? next : std::nullopt;
 }
@@ -145,14 +172,15 @@ const std::array<BossRelicInfo, 36>& BossRelicCatalog() {
       Exclusive(StageBoss::Minotaur, 3, "破绽战斧"),
       Exclusive(StageBoss::Angel, 1, "破碎冠冕"),
       Exclusive(StageBoss::Angel, 2, "审判之羽"),
-      Exclusive(StageBoss::Angel, 3, "洁白圣衣"),
-      General(1, "破碎金冠"), General(2, "咖啡滤杯"), General(3, "诅咒钥匙"),
-      General(4, "灵体外质"), General(5, "融合之锤"), General(6, "贤者之石"),
+      Exclusive(StageBoss::Angel, 3, "洁白圣衣"), General(1, "破碎金冠"),
+      General(2, "咖啡滤杯"), General(3, "诅咒钥匙"), General(4, "灵体外质"),
+      General(5, "融合之锤"), General(6, "贤者之石"),
       // BG07 已移除，不复用编号。
       General(8, "添水"), General(9, "天鹅绒颈圈"), General(10, "异蛇之眼"),
       General(11, "召唤铃铛"), General(12, "星盘"), General(13, "黑星"),
-      General(14, "空鸟笼"), General(15, "潘多拉魔盒"), General(16, "符文金字塔"),
-      General(17, "神圣树皮"), General(18, "奴隶贩子颈环"), General(19, "小屋子")};
+      General(14, "空鸟笼"), General(15, "潘多拉魔盒"),
+      General(16, "符文金字塔"), General(17, "神圣树皮"),
+      General(18, "奴隶贩子颈环"), General(19, "小屋子")};
   return catalog;
 }
 
@@ -169,7 +197,8 @@ std::optional<std::size_t> BossRewards::StageIndex(StageBoss boss) const {
     const std::size_t index = info.stage - 1;
     if (history_[index] && history_[index]->boss != boss) return std::nullopt;
     if (cards_[index] && cards_[index]->boss != boss) return std::nullopt;
-    if (index && (!history_[index - 1] || !history_[index - 1]->selected)) return std::nullopt;
+    if (index && (!history_[index - 1] || !history_[index - 1]->selected))
+      return std::nullopt;
     return index;
   }
   return std::nullopt;  // 最终巨龙和未知编号均不结算。
@@ -188,27 +217,33 @@ std::optional<BossRewardPreview> BossRewards::Preview(StageBoss boss) const {
   return result;
 }
 
-const BossCardOffer* BossRewards::OpenCards(StageBoss boss, CardPool character, bool multiplayer,
-                                             battle::DecisionRandom& random) {
+const BossCardOffer* BossRewards::OpenCards(StageBoss boss, CardPool character,
+                                            bool multiplayer,
+                                            battle::DecisionRandom& random) {
   const auto index = StageIndex(boss);
   if (!index) return nullptr;
   auto& record = cards_[*index];
   if (record) return &*record;
-  if (history_[*index] || character == CardPool::Colorless || character == CardPool::Special) {
+  if (history_[*index] || character == CardPool::Colorless ||
+      character == CardPool::Special) {
     return nullptr;
   }
   const auto count = Preview(boss)->rareCardChoices;
-  auto picks = SampleDistinct(RewardCards(character, multiplayer, Rarity::Rare), count, random);
+  auto picks = SampleDistinct(RewardCards(character, multiplayer, Rarity::Rare),
+                              count, random);
   if (!picks) return nullptr;
   record = BossCardOffer{boss, std::move(*picks), false, std::nullopt};
   return &*record;
 }
 
-bool BossRewards::ResolveCards(StageBoss boss, std::optional<std::size_t> index) {
+bool BossRewards::ResolveCards(StageBoss boss,
+                               std::optional<std::size_t> index) {
   const auto stage = StageIndex(boss);
   if (!stage) return false;
   auto& record = cards_[*stage];
-  if (!record || record->resolved || (index && *index >= record->choices.size())) return false;
+  if (!record || record->resolved ||
+      (index && *index >= record->choices.size()))
+    return false;
   if (index) {
     const auto& choice = record->choices[*index];
     const auto* card = FindCardInfo(choice.definition);
@@ -232,14 +267,17 @@ bool BossRewards::HasSeen(RelicDefinitionId id) const {
   return false;
 }
 
-const BossRelicOffer* BossRewards::Open(StageBoss boss, const std::vector<battle::DeckEntry>& deck,
-    battle::DecisionRandom& random, const std::vector<RelicDefinitionId>& unavailable) {
+const BossRelicOffer* BossRewards::Open(
+    StageBoss boss, const std::vector<battle::DeckEntry>& deck,
+    battle::DecisionRandom& random,
+    const std::vector<RelicDefinitionId>& unavailable) {
   const auto index = StageIndex(boss);
   if (!index) return nullptr;
   if (cards_[*index] && !cards_[*index]->resolved) return nullptr;
   auto& record = history_[*index];
   if (record) {
-    if (!record->stampSlots && !record->selected && Contains(record->relics, kStamp)) {
+    if (!record->stampSlots && !record->selected &&
+        Contains(record->relics, kStamp)) {
       record->stampSlots = RestoreStampSlots(*record, deck);
     }
     return &*record;
@@ -250,7 +288,8 @@ const BossRelicOffer* BossRewards::Open(StageBoss boss, const std::vector<battle
   for (const auto& entry : BossRelicCatalog()) {
     if (entry.boss && *entry.boss != boss) continue;
     if (HasSeen(entry.id) || Contains(unavailable, entry.id) ||
-        !Eligible(entry.id, static_cast<std::uint8_t>(*index + 1), targets)) continue;
+        !Eligible(entry.id, static_cast<std::uint8_t>(*index + 1), targets))
+      continue;
     pools[static_cast<std::size_t>(entry.pool)].push_back(entry.id);
   }
   // 三栏齐备才推进随机流。一次性保存整个展示，未选中的两件也立即算已见。
@@ -259,7 +298,8 @@ const BossRelicOffer* BossRewards::Open(StageBoss boss, const std::vector<battle
   }
   BossRelicOffer offer{boss, {}, {}, std::nullopt, std::nullopt};
   for (std::size_t i = 0; i < pools.size(); ++i) {
-    const auto pick = random.uniformIndex(static_cast<std::uint32_t>(pools[i].size()));
+    const auto pick =
+        random.uniformIndex(static_cast<std::uint32_t>(pools[i].size()));
     if (pick >= pools[i].size()) return nullptr;
     offer.relics[i] = pools[i][pick];
   }
@@ -275,12 +315,15 @@ const BossRelicOffer* BossRewards::Open(StageBoss boss, const std::vector<battle
   return &*record;
 }
 
-std::optional<BossRelicChoice> BossRewards::Choose(StageBoss boss, RelicDefinitionId relic,
-    const std::vector<battle::DeckEntry>& deck, std::optional<std::size_t> stampTarget) {
+std::optional<BossRelicChoice> BossRewards::Choose(
+    StageBoss boss, RelicDefinitionId relic,
+    const std::vector<battle::DeckEntry>& deck,
+    std::optional<std::size_t> stampTarget) {
   const auto index = StageIndex(boss);
   if (!index) return std::nullopt;
   auto& record = history_[*index];
-  if (!record || record->selected || !Contains(record->relics, relic)) return std::nullopt;
+  if (!record || record->selected || !Contains(record->relics, relic))
+    return std::nullopt;
   if ((relic == kStamp) != stampTarget.has_value()) return std::nullopt;
   BossRelicChoice choice{relic, std::nullopt};
   if (stampTarget) {

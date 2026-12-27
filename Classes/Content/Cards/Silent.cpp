@@ -8,14 +8,19 @@ namespace {
 using battle::CardResponse;
 using battle::CardTiming;
 
-PrimitiveEffectSpec Trigger(CardTiming timing, CardResponse response, int amount) {
-  return {TargetBinding::Actor, battle::CardTriggerSpec{timing, response, amount}};
+PrimitiveEffectSpec Trigger(CardTiming timing, CardResponse response,
+                            int amount) {
+  return {TargetBinding::Actor,
+          battle::CardTriggerSpec{timing, response, amount}};
 }
 
 CardForm UpMySleeve(std::uint32_t shivs) {
-  return Self(2, {Shivs(shivs), PrimitiveEffectSpec{TargetBinding::Actor,
-      battle::ModifyCardsSpec{battle::CardSet::Resolving, battle::CardChange::CostReduce,
-                              battle::ChangeDuration::Battle, 1}}});
+  return Self(2, {Shivs(shivs),
+                  PrimitiveEffectSpec{TargetBinding::Actor,
+                                      battle::ModifyCardsSpec{
+                                          battle::CardSet::Resolving,
+                                          battle::CardChange::CostReduce,
+                                          battle::ChangeDuration::Battle, 1}}});
 }
 
 CardForm BladeOfInk(std::uint32_t count) {
@@ -25,56 +30,59 @@ CardForm BladeOfInk(std::uint32_t count) {
 }
 
 CardForm Sneaky(int block) {
-  auto form = Self(2, {Trigger(CardTiming::AllyAttackSegment, CardResponse::Block, block)});
+  auto form = Self(
+      2, {Trigger(CardTiming::AllyAttackSegment, CardResponse::Block, block)});
   form.sly = true;
   return form;
 }
 
 CardForm WraithForm(int stacks) {
-  return Self(3, {Trigger(CardTiming::Immediate, CardResponse::CardIntangible, stacks),
-                  Trigger(CardTiming::TurnStart, CardResponse::Dexterity, -1)});
+  return Self(
+      3, {Trigger(CardTiming::Immediate, CardResponse::CardIntangible, stacks),
+          Trigger(CardTiming::TurnStart, CardResponse::Dexterity, -1)});
 }
 }  // namespace
 
 void Silent(Pool cards) {
   cards.Add(1, "打击", Attack, Basic, Enemy(1, {Hit(6)}), Enemy(1, {Hit(9)}));
   cards.Add(2, "防御", Skill, Basic, Self(1, {Block(5)}), Self(1, {Block(8)}));
-  cards.Add(3, "中和", Attack, Basic,
-            Enemy(0, {Hit(3), Give(kWeakStatus, 1)}),
+  cards.Add(3, "中和", Attack, Basic, Enemy(0, {Hit(3), Give(kWeakStatus, 1)}),
             Enemy(0, {Hit(4), Give(kWeakStatus, 2)}));
   cards.Add(4, "生存者", Skill, Basic,
             Self(1, {Block(8), ChooseHand(), DiscardChosen()}),
             Self(1, {Block(11), ChooseHand(), DiscardChosen()}));
 
-  cards.Add(101, "匕首雨", Attack, Common,
-            Self(1, {HitAll(4), HitAll(4)}), Self(1, {HitAll(6), HitAll(6)}));
+  cards.Add(101, "匕首雨", Attack, Common, Self(1, {HitAll(4), HitAll(4)}),
+            Self(1, {HitAll(6), HitAll(6)}));
   cards.Add(102, "投掷匕首", Attack, Common,
             Enemy(1, {Hit(9), Draw(1), ChooseHand(), DiscardChosen()}),
             Enemy(1, {Hit(12), Draw(1), ChooseHand(), DiscardChosen()}));
   cards.Pending(103, "翻越撑击", Attack, Common, 1, 1);
-  cards.Add(104, "先制打击", Attack, Common,
-            Enemy(1, {Hit(3), Shivs(2)}), Enemy(1, {Hit(6), Shivs(2)}));
+  cards.Add(104, "先制打击", Attack, Common, Enemy(1, {Hit(3), Shivs(2)}),
+            Enemy(1, {Hit(6), Shivs(2)}));
   cards.Add(105, "带毒刺击", Attack, Common,
             Enemy(1, {Hit(6), Give(kPoisonStatus, 3)}),
             Enemy(1, {Hit(8), Give(kPoisonStatus, 4)}));
   cards.Pending(106, "猎杀者", Attack, Common, 2, 2);
   cards.Pending(107, "连续反弹", Attack, Common, 2, 2);
-  cards.Add(108, "切割", Attack, Common, Enemy(0, {Hit(6)}), Enemy(0, {Hit(9)}));
+  cards.Add(108, "切割", Attack, Common, Enemy(0, {Hit(6)}),
+            Enemy(0, {Hit(9)}));
   cards.Add(109, "突然一拳", Attack, Common,
             Enemy(1, {Hit(8), Give(kWeakStatus, 1)}),
             Enemy(1, {Hit(10), Give(kWeakStatus, 2)}));
   cards.Add(110, "预判", Skill, Common,
             Self(0, {Gain(battle::kTemporaryDexterityStatus, 2)}),
             Self(0, {Gain(battle::kTemporaryDexterityStatus, 4)}));
-  cards.Add(111, "后空翻", Skill, Common,
-            Self(1, {Block(5), Draw(2)}), Self(1, {Block(8), Draw(2)}));
-  cards.Add(112, "刀刃之舞", Skill, Common,
-            Exhaust(Self(1, {Shivs(3)})), Exhaust(Self(1, {Shivs(4)})));
-  cards.Add(113, "斗篷与匕首", Skill, Common,
-            Self(1, {Block(6), Shivs(1)}), Self(1, {Block(6), Shivs(2)}));
-  cards.Add(114, "致命毒药", Skill, Common,
-            Enemy(1, {Give(kPoisonStatus, 5)}), Enemy(1, {Give(kPoisonStatus, 7)}));
-  cards.Add(115, "偏折", Skill, Common, Self(0, {Block(4)}), Self(0, {Block(7)}));
+  cards.Add(111, "后空翻", Skill, Common, Self(1, {Block(5), Draw(2)}),
+            Self(1, {Block(8), Draw(2)}));
+  cards.Add(112, "刀刃之舞", Skill, Common, Exhaust(Self(1, {Shivs(3)})),
+            Exhaust(Self(1, {Shivs(4)})));
+  cards.Add(113, "斗篷与匕首", Skill, Common, Self(1, {Block(6), Shivs(1)}),
+            Self(1, {Block(6), Shivs(2)}));
+  cards.Add(114, "致命毒药", Skill, Common, Enemy(1, {Give(kPoisonStatus, 5)}),
+            Enemy(1, {Give(kPoisonStatus, 7)}));
+  cards.Add(115, "偏折", Skill, Common, Self(0, {Block(4)}),
+            Self(0, {Block(7)}));
   cards.Pending(116, "闪躲翻滚", Skill, Common, 1, 1);
   cards.Add(117, "尖啸", Skill, Common,
             Exhaust(Self(1, {GiveAll(battle::kTemporaryStrengthStatus, -6)})),
@@ -82,16 +90,17 @@ void Silent(Pool cards) {
   // 升级版分两次各选一张，否则不足两张时核心会跳过整个选择。
   cards.Add(118, "早有准备", Skill, Common,
             Self(0, {Draw(1), ChooseHand(), DiscardChosen()}),
-            Self(0, {Draw(2), ChooseHand(), DiscardChosen(), ChooseHand(), DiscardChosen()}));
+            Self(0, {Draw(2), ChooseHand(), DiscardChosen(), ChooseHand(),
+                     DiscardChosen()}));
   cards.Add(119, "蛇咬", Skill, Common,
             Retain(Enemy(2, {Give(kPoisonStatus, 7)})),
             Retain(Enemy(2, {Give(kPoisonStatus, 10)})));
   cards.Pending(120, "触不可及", Skill, Common, 2, 2);
 
-  cards.Add(201, "背刺", Attack, Uncommon,
-            Innate(Exhaust(Enemy(0, {Hit(11)}))), Innate(Exhaust(Enemy(0, {Hit(15)}))));
-  cards.Add(202, "冲刺", Attack, Uncommon,
-            Enemy(2, {Block(10), Hit(10)}), Enemy(2, {Block(13), Hit(13)}));
+  cards.Add(201, "背刺", Attack, Uncommon, Innate(Exhaust(Enemy(0, {Hit(11)}))),
+            Innate(Exhaust(Enemy(0, {Hit(15)}))));
+  cards.Add(202, "冲刺", Attack, Uncommon, Enemy(2, {Block(10), Hit(10)}),
+            Enemy(2, {Block(13), Hit(13)}));
   cards.Pending(203, "回响斩击", Attack, Uncommon, 1, 1);
   cards.Pending(204, "终结技", Attack, Uncommon, 1, 1);
   cards.Add(205, "飞镖", Attack, Uncommon,
@@ -111,8 +120,9 @@ void Silent(Pool cards) {
             Self(1, {Draw(3), ChooseHand(), DiscardChosen()}),
             Self(1, {Draw(4), ChooseHand(), DiscardChosen()}));
   cards.Pending(213, "残影", Skill, Uncommon, 1, 1);
-  const PrimitiveEffectSpec randomPoison{TargetBinding::RandomLivingEnemy,
-                                         battle::ApplyStatusSpec{kPoisonStatus, 3}};
+  const PrimitiveEffectSpec randomPoison{
+      TargetBinding::RandomLivingEnemy,
+      battle::ApplyStatusSpec{kPoisonStatus, 3}};
   cards.Add(214, "弹跳药瓶", Skill, Uncommon,
             Self(2, std::vector<EffectSpec>(3, randomPoison)),
             Self(2, std::vector<EffectSpec>(4, randomPoison)));
@@ -120,7 +130,8 @@ void Silent(Pool cards) {
             Enemy(1, {Dynamic(Rule::PoisonIfPoisoned, {9})}),
             Enemy(1, {Dynamic(Rule::PoisonIfPoisoned, {12})}));
   const auto discardAll = AllHand(battle::CardZone::Discard);
-  const auto gamble = Exhaust(Self(0, {discardAll, Dynamic(Rule::DrawPerDiscard)}));
+  const auto gamble =
+      Exhaust(Self(0, {discardAll, Dynamic(Rule::DrawPerDiscard)}));
   cards.Add(216, "计算下注", Skill, Uncommon, gamble, Retain(gamble));
   cards.Add(217, "逃脱计划", Skill, Uncommon,
             Self(0, {Draw(1), Dynamic(Rule::BlockOnDrawnSkill, {3})}),
@@ -133,8 +144,8 @@ void Silent(Pool cards) {
             Self(2, {GiveAll(kPoisonStatus, 6), GiveAll(kWeakStatus, 2)}));
   const auto daggers = [](bool upgraded) {
     // 手中不足两张时仍弃掉现有牌；两次选择结束后才生成小刀。
-    return Self(0, {ChooseHand(), DiscardChosen(), ChooseHand(), DiscardChosen(),
-                    Shivs(2, upgraded)});
+    return Self(0, {ChooseHand(), DiscardChosen(), ChooseHand(),
+                    DiscardChosen(), Shivs(2, upgraded)});
   };
   cards.Add(222, "隐秘匕首", Skill, Uncommon, daggers(false), daggers(true));
   cards.Add(223, "扫腿", Skill, Uncommon,
@@ -152,12 +163,14 @@ void Silent(Pool cards) {
   cards.Pending(232, "无尽刀刃", Power, Uncommon, 1, 1);
   cards.Pending(233, "毒雾", Power, Uncommon, 1, 1);
   cards.Pending(234, "幻影之刃", Power, Uncommon, 1, 1);
-  const auto speedster = Self(2, {Trigger(CardTiming::PlayerDrew, CardResponse::DamageAll, 2)});
+  const auto speedster =
+      Self(2, {Trigger(CardTiming::PlayerDrew, CardResponse::DamageAll, 2)});
   cards.Add(235, "速行者", Power, Uncommon, speedster, Innate(speedster));
 
-  cards.Add(301, "刺杀", Attack, Rare,
-            Innate(Exhaust(Enemy(0, {Hit(10), Give(battle::kVulnerableStatus, 1)}))),
-            Innate(Exhaust(Enemy(0, {Hit(13), Give(battle::kVulnerableStatus, 2)}))));
+  cards.Add(
+      301, "刺杀", Attack, Rare,
+      Innate(Exhaust(Enemy(0, {Hit(10), Give(battle::kVulnerableStatus, 1)}))),
+      Innate(Exhaust(Enemy(0, {Hit(13), Give(battle::kVulnerableStatus, 2)}))));
   const auto finale = [](int damage) {
     auto form = Self(0, {HitAll(damage)});
     form.playCondition = battle::PlayCondition::OwnDrawEmpty;
@@ -167,12 +180,15 @@ void Silent(Pool cards) {
   cards.Add(303, "谋杀", Attack, Rare,
             Enemy(3, {Dynamic(Rule::BattleDrawDamage)}),
             Enemy(2, {Dynamic(Rule::BattleDrawDamage)}));
-  const PrimitiveEffectSpec huntReward{TargetBinding::Actor,
-      battle::CardTriggerSpec{battle::CardTiming::Killed, battle::CardResponse::ExtraCardReward, 1}};
-  cards.Add(304, "狩猎", Attack, Rare,
-            Exhaust(Enemy(1, {huntReward, Hit(10)})), Exhaust(Enemy(1, {huntReward, Hit(15)})));
+  const PrimitiveEffectSpec huntReward{
+      TargetBinding::Actor,
+      battle::CardTriggerSpec{battle::CardTiming::Killed,
+                              battle::CardResponse::ExtraCardReward, 1}};
+  cards.Add(304, "狩猎", Attack, Rare, Exhaust(Enemy(1, {huntReward, Hit(10)})),
+            Exhaust(Enemy(1, {huntReward, Hit(15)})));
   cards.Add(305, "肾上腺素", Skill, Rare,
-            Exhaust(Self(0, {Energy(1), Draw(2)})), Exhaust(Self(0, {Energy(2), Draw(2)})));
+            Exhaust(Self(0, {Energy(1), Draw(2)})),
+            Exhaust(Self(0, {Energy(2), Draw(2)})));
   cards.Add(306, "墨之刃", Skill, Rare, BladeOfInk(2), BladeOfInk(3));
   cards.Pending(307, "子弹时间", Skill, Rare, 3, 2);
   cards.Pending(308, "爆发", Skill, Rare, 1, 1);
@@ -193,17 +209,21 @@ void Silent(Pool cards) {
   cards.Pending(321, "谋划专家", Power, Rare, 2, 1);
   cards.Pending(322, "群蛇形态", Power, Rare, 3, 3);
   cards.Pending(323, "必备工具", Power, Rare, 1, 0);
-  const auto tracking = Trigger(CardTiming::Immediate, CardResponse::WeakTargetAttackBonus, 50);
+  const auto tracking =
+      Trigger(CardTiming::Immediate, CardResponse::WeakTargetAttackBonus, 50);
   cards.Add(324, "跟踪", Power, Rare, Self(2, {tracking}), Self(1, {tracking}));
   cards.Pending(325, "计划妥当", Power, Rare, 2, 1);
 
   const auto symphony = Shivs(2, false, TargetBinding::AllLivingPlayers);
-  cards.Multiplayer(401, "刀刃交响曲", Skill, Uncommon,
-                    Self(2, {symphony}), Self(1, {symphony}));
+  cards.Multiplayer(401, "刀刃交响曲", Skill, Uncommon, Self(2, {symphony}),
+                    Self(1, {symphony}));
   cards.Pending(402, "调制", Skill, Uncommon, 0, 0, true);
   const auto fade = [](int dexterity) {
-    return Retain(Ally(0, {PrimitiveEffectSpec{TargetBinding::CommandPlayer,
-        battle::ApplyStatusSpec{battle::kTemporaryDexterityStatus, dexterity}}}));
+    return Retain(
+        Ally(0, {PrimitiveEffectSpec{
+                    TargetBinding::CommandPlayer,
+                    battle::ApplyStatusSpec{battle::kTemporaryDexterityStatus,
+                                            dexterity}}}));
   };
   cards.Multiplayer(403, "消影", Skill, Uncommon, fade(6), fade(9));
   cards.Pending(404, "夹击", Skill, Rare, 2, 1, true);

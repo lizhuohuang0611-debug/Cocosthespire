@@ -50,8 +50,7 @@ class ApplyStatusAction final : public GameAction {
     返 回 值：完成、取消或故障。
     说    明：保存来源、目标、类型和新增层数；实际修改由 StatusSystem 完成。
    ***************************************************************************/
-  StepResult advance(ActionContext& context,
-                     const ResumeInput& input) override;
+  StepResult advance(ActionContext& context, const ResumeInput& input) override;
 
  private:
   std::optional<EntityId> source_;
@@ -76,8 +75,8 @@ class StatusDamageAction final : public GameAction {
     说    明：构造时不修改真实状态。
    ***************************************************************************/
   StatusDamageAction(EntityId actor, EntityId target, std::int32_t base,
-                     DamageKind kind = DamageKind::Attack, bool card_attack = false,
-                     int focus_multiplier = 1);
+                     DamageKind kind = DamageKind::Attack,
+                     bool card_attack = false, int focus_multiplier = 1);
 
   /***************************************************************************
     函数名称：advance
@@ -86,8 +85,7 @@ class StatusDamageAction final : public GameAction {
     返 回 值：完成、取消或故障。
     说    明：执行时读取实时状态，然后登记原 DamageAction；禁止用于中毒或烧血。
    ***************************************************************************/
-  StepResult advance(ActionContext& context,
-                     const ResumeInput& input) override;
+  StepResult advance(ActionContext& context, const ResumeInput& input) override;
 
  private:
   EntityId actor_;
@@ -113,7 +111,8 @@ class PoisonTickAction final : public GameAction {
     说    明：构造时不修改真实状态。
    ***************************************************************************/
   enum class Trigger { Natural, Extra };
-  explicit PoisonTickAction(EntityId target, Trigger trigger = Trigger::Natural);
+  explicit PoisonTickAction(EntityId target,
+                            Trigger trigger = Trigger::Natural);
 
   /***************************************************************************
     函数名称：advance
@@ -122,8 +121,7 @@ class PoisonTickAction final : public GameAction {
     返 回 值：完成、取消或故障。
     说    明：按当前毒层登记 Poison DamageAction，再登记存活者减一层。
    ***************************************************************************/
-  StepResult advance(ActionContext& context,
-                     const ResumeInput& input) override;
+  StepResult advance(ActionContext& context, const ResumeInput& input) override;
 
  private:
   EntityId target_;
@@ -155,13 +153,11 @@ class DecayTimedStatusesAction final : public GameAction {
     返 回 值：完成、取消或故障。
     说    明：虚弱、易伤分别减一层；力量和中毒不在这里衰减。
    ***************************************************************************/
-  StepResult advance(ActionContext& context,
-                     const ResumeInput& input) override;
+  StepResult advance(ActionContext& context, const ResumeInput& input) override;
 
  private:
   EntityId target_;
 };
-
 
 }  // namespace cts::battle
 

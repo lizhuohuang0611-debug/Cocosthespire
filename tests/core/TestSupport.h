@@ -2,24 +2,18 @@
 
 #include <iostream>
 
-namespace cts::test
-{
+namespace cts::test {
 
-    inline bool check(bool condition,
-                      const char *message)
-    {
-        if (!condition)
-        {
-            std::cerr << "[FAIL] "
-                      << message << '\n';
+inline bool check(bool condition, const char *message) {
+  if (!condition) {
+    std::cerr << "[FAIL] " << message << '\n';
 
-            return false;
-        }
+    return false;
+  }
 
-        std::cout << "[PASS] "
-                  << message << '\n';
+  std::cout << "[PASS] " << message << '\n';
 
-        return true;
-    }
-
+  return true;
 }
+
+}  // namespace cts::test

@@ -6,20 +6,19 @@
 
 namespace cocosthespire {
 
-class EnergyOrb : public cocos2d::Node
-{
-public:
-    static EnergyOrb* Create();
-    void SetValue(int energy, int max_energy, bool pulse);
+class EnergyOrb : public cocos2d::Node {
+ public:
+  static EnergyOrb* Create();
+  void SetValue(int energy, int max_energy, bool pulse);
 
-private:
-    bool Init();
-    void Redraw();
+ private:
+  bool Init();
+  void Redraw();
 
-    cocos2d::DrawNode* orb_ = nullptr;
-    cocos2d::Label* label_ = nullptr;
-    int energy_ = 3;
-    int max_energy_ = 3;
+  cocos2d::DrawNode* orb_ = nullptr;
+  cocos2d::Label* label_ = nullptr;
+  int energy_ = 3;
+  int max_energy_ = 3;
 };
 
 }  // namespace cocosthespire

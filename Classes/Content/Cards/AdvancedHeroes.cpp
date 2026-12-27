@@ -15,8 +15,12 @@ using Timing = battle::CardTiming;
 using Response = battle::CardResponse;
 using std::to_string;
 
-constexpr CardDefinitionId I(std::uint16_t number) { return CardId(CardPool::Ironclad, number); }
-constexpr CardDefinitionId S(std::uint16_t number) { return CardId(CardPool::Silent, number); }
+constexpr CardDefinitionId I(std::uint16_t number) {
+  return CardId(CardPool::Ironclad, number);
+}
+constexpr CardDefinitionId S(std::uint16_t number) {
+  return CardId(CardPool::Silent, number);
+}
 
 PrimitiveEffectSpec Actor(battle::PrimitiveEffect effect) {
   return {TargetBinding::Actor, std::move(effect)};
@@ -36,8 +40,9 @@ PrimitiveEffectSpec NextTurn(Response response, int amount) {
   trigger.once = true;
   return Actor(trigger);
 }
-PrimitiveEffectSpec Repeat(RepeatSource source, int damage, int extra = 0,
-                           TargetBinding target = TargetBinding::CommandTargets) {
+PrimitiveEffectSpec Repeat(
+    RepeatSource source, int damage, int extra = 0,
+    TargetBinding target = TargetBinding::CommandTargets) {
   return {target, battle::RepeatedAttackSpec{source, damage, extra, {}, {}}};
 }
 PrimitiveEffectSpec Modify(battle::CardSet set, battle::CardChange change,
@@ -45,8 +50,12 @@ PrimitiveEffectSpec Modify(battle::CardSet set, battle::CardChange change,
   return Actor(battle::ModifyCardsSpec{set, change, duration});
 }
 
-std::string DamageText(int amount) { return "造成" + to_string(amount) + "点伤害。"; }
-std::string BlockText(int amount) { return "获得" + to_string(amount) + "点格挡。"; }
+std::string DamageText(int amount) {
+  return "造成" + to_string(amount) + "点伤害。";
+}
+std::string BlockText(int amount) {
+  return "获得" + to_string(amount) + "点格挡。";
+}
 std::string DrawText(int count) { return "抽" + to_string(count) + "张牌。"; }
 
 struct HeroForm {
@@ -66,7 +75,8 @@ Forms BuildForms(bool up) {
                        std::string choice = {}) {
     if (form.innate) text = "固有。" + text;
     if (form.exhaustOnPlay) text += "本牌消耗。";
-    forms.emplace(id, HeroForm{std::move(form), std::move(text), std::move(choice)});
+    forms.emplace(
+        id, HeroForm{std::move(form), std::move(text), std::move(choice)});
   };
 
   // 战士
@@ -77,13 +87,15 @@ Forms BuildForms(bool up) {
     if (!up) {
       choice = "选1张手牌在本场战斗中升级";
       form.effects.push_back(ChooseHand());
-      form.effects.push_back(PrimitiveEffectSpec{TargetBinding::ChoiceTargets,
+      form.effects.push_back(PrimitiveEffectSpec{
+          TargetBinding::ChoiceTargets,
           battle::MoveChosenCardsSpec{CardZone::Discard, true}});
     }
     form.effects.push_back(Modify(up ? CardSet::Hand : CardSet::LastSelection,
                                   CardChange::Upgrade, ChangeDuration::Battle));
-    add(I(114), std::move(form), BlockText(block) +
-        (up ? "本场战斗中升级所有手牌。" : choice + "。"), choice);
+    add(I(114), std::move(form),
+        BlockText(block) + (up ? "本场战斗中升级所有手牌。" : choice + "。"),
+        choice);
   }
   add(I(116), Self(0, {Actor(battle::AutoPlaySpec{1, false, true})}),
       "自动打出抽牌堆顶1张牌，随机选合法目标，结算后消耗该牌。");
@@ -91,42 +103,52 @@ Forms BuildForms(bool up) {
     const int damage = up ? 15 : 12;
     auto form = Self(0, {HitAll(damage)});
     form.reduction = battle::CostReduction::AttacksThisRound;
-    add(I(211), std::move(form), "对所有敌人" + DamageText(damage) +
-        "本回合此前每打出1张攻击牌，本牌费用减1点，最低为0。");
+    add(I(211), std::move(form),
+        "对所有敌人" + DamageText(damage) +
+            "本回合此前每打出1张攻击牌，本牌费用减1点，最低为0。");
   }
   const auto freeNext = [&](CardDefinitionId id, Response response) {
     const int damage = up ? 20 : 14;
     add(id, Enemy(0, {Hit(damage), On(Timing::Immediate, response)}),
         DamageText(damage) + "下一张打出的非X费" +
-        (response == Response::FreeAttack ? "攻击牌" : "技能牌") + "免费，可跨回合。");
+            (response == Response::FreeAttack ? "攻击牌" : "技能牌") +
+            "免费，可跨回合。");
   };
   freeNext(I(212), Response::FreeAttack);
   {
     const int damage = up ? 8 : 5;
-    add(I(214), Self(0, {Repeat(RepeatSource::X, damage, 0, TargetBinding::AllLivingEnemies)}),
+    add(I(214),
+        Self(0, {Repeat(RepeatSource::X, damage, 0,
+                        TargetBinding::AllLivingEnemies)}),
         "攻击X次，每次对所有敌人" + DamageText(damage));
   }
   const auto noDraw = On(Timing::Immediate, Response::NoDraw);
   {
     const auto count = up ? 4u : 3u;
-    add(I(215), Self(0, {Draw(count), noDraw}), DrawText(count) + "本回合不能再抽牌。");
+    add(I(215), Self(0, {Draw(count), noDraw}),
+        DrawText(count) + "本回合不能再抽牌。");
   }
   {
     const auto count = 2u;
     const int energy = up ? 3 : 2;
     auto form = Self(0, {Draw(count)});
     form.energyOnExhaust = energy;
-    add(I(219), std::move(form), DrawText(count) + "此牌被消耗时，获得" +
-        to_string(energy) + "点能量。");
+    add(I(219), std::move(form),
+        DrawText(count) + "此牌被消耗时，获得" + to_string(energy) +
+            "点能量。");
   }
   {
     const int block = up ? 16 : 12, damage = up ? 6 : 4;
-    add(I(222), Self(0, {Block(block), ThisTurn(Timing::Attacked, Response::Retaliate, damage)}),
+    add(I(222),
+        Self(0, {Block(block),
+                 ThisTurn(Timing::Attacked, Response::Retaliate, damage)}),
         BlockText(block) + "本回合每受一段攻击，对攻击者" + DamageText(damage));
   }
   {
     const int block = up ? 5 : 3;
-    add(I(225), Self(0, {ThisTurn(Timing::Played, Response::Block, block, CardClass::Attack)}),
+    add(I(225),
+        Self(0, {ThisTurn(Timing::Played, Response::Block, block,
+                          CardClass::Attack)}),
         "本回合每再打出1张攻击牌，" + BlockText(block));
   }
   {
@@ -144,8 +166,9 @@ Forms BuildForms(bool up) {
     // 斩杀必须在命中前登记，末敌死亡时也能写入结算奖励。
     CardTriggerSpec kill{Timing::Killed, Response::GrowMaxHp, hp};
     kill.once = kill.thisTurn = true;
-    add(I(302), Exhaust(Enemy(0, {Actor(kill), Hit(damage)})), DamageText(damage) +
-        "此击若杀死目标，永久增加" + to_string(hp) + "点最大生命值。");
+    add(I(302), Exhaust(Enemy(0, {Actor(kill), Hit(damage)})),
+        DamageText(damage) + "此击若杀死目标，永久增加" + to_string(hp) +
+            "点最大生命值。");
   }
   {
     const int damage = up ? 7 : 5;
@@ -160,16 +183,19 @@ Forms BuildForms(bool up) {
     const int count = up ? 2 : 1;
     add(id, Self(0, {On(Timing::Immediate, response, count)}),
         "本回合接下来打出的" + to_string(count) + "张" +
-        (response == Response::ReplayAttack ? "攻击牌" : "技能牌") + "各额外结算1次。");
+            (response == Response::ReplayAttack ? "攻击牌" : "技能牌") +
+            "各额外结算1次。");
   };
   replay(I(314), Response::ReplayAttack);
   add(I(318), Self(0, {On(Timing::TurnStart, Response::KeepBlock)}),
       "每回合开始时保留剩余格挡。");
   {
     const int loss = 1, block = up ? 10 : 7;
-    add(I(319), Self(0, {On(Timing::TurnStart, Response::LoseHp, loss),
-                         On(Timing::TurnStart, Response::Block, block)}),
-        "每回合开始时，先失去" + to_string(loss) + "点生命，存活则" + BlockText(block));
+    add(I(319),
+        Self(0, {On(Timing::TurnStart, Response::LoseHp, loss),
+                 On(Timing::TurnStart, Response::Block, block)}),
+        "每回合开始时，先失去" + to_string(loss) + "点生命，存活则" +
+            BlockText(block));
   }
   {
     const int count = 1;
@@ -183,7 +209,8 @@ Forms BuildForms(bool up) {
   }
   {
     const int damage = up ? 8 : 6;
-    add(I(323), Self(0, {On(Timing::GainedBlock, Response::DamageRandom, damage)}),
+    add(I(323),
+        Self(0, {On(Timing::GainedBlock, Response::DamageRandom, damage)}),
         "每次获得格挡，对1名随机敌人造成" + to_string(damage) + "点伤害。");
   }
   {
@@ -212,8 +239,9 @@ Forms BuildForms(bool up) {
     const int damage = up ? 19 : 15;
     auto form = Enemy(0, {Hit(damage)});
     form.reduction = battle::CostReduction::SkillsThisRound;
-    add(S(207), std::move(form), DamageText(damage) +
-        "本回合此前每打出1张技能牌，本牌费用减1点，最低为0。");
+    add(S(207), std::move(form),
+        DamageText(damage) +
+            "本回合此前每打出1张技能牌，本牌费用减1点，最低为0。");
   }
   freeNext(S(208), Response::FreeSkill);
   {
@@ -223,23 +251,29 @@ Forms BuildForms(bool up) {
   }
   {
     const int block = up ? 8 : 5;
-    add(S(213), Self(0, {Block(block), On(Timing::Immediate, Response::KeepBlock)}),
+    add(S(213),
+        Self(0, {Block(block), On(Timing::Immediate, Response::KeepBlock)}),
         BlockText(block) + "下回合开始时保留剩余格挡。");
   }
   {
     const auto count = up ? 3u : 2u;
-    add(S(218), Self(0, {Draw(count), Modify(CardSet::LastDrawn, CardChange::RetainTurn,
-                                          ChangeDuration::Turn)}),
+    add(S(218),
+        Self(0, {Draw(count), Modify(CardSet::LastDrawn, CardChange::RetainTurn,
+                                     ChangeDuration::Turn)}),
         DrawText(count) + "本回合结束时保留本次抽到的牌。");
   }
   {
     const int vulnerable = up ? 3 : 2;
-    add(S(219), Exhaust(Enemy(0, {
-        PrimitiveEffectSpec{TargetBinding::CommandTargets, battle::ClearBlockSpec{}},
-        PrimitiveEffectSpec{TargetBinding::CommandTargets,
-                            battle::RemoveStatusSpec{battle::kArtifactStatus, std::nullopt}},
-        Give(battle::kVulnerableStatus, vulnerable)})),
-        "清空目标格挡，移除其全部人工制品，再给予其" + to_string(vulnerable) + "层易伤。");
+    add(S(219),
+        Exhaust(Enemy(
+            0, {PrimitiveEffectSpec{TargetBinding::CommandTargets,
+                                    battle::ClearBlockSpec{}},
+                PrimitiveEffectSpec{TargetBinding::CommandTargets,
+                                    battle::RemoveStatusSpec{
+                                        battle::kArtifactStatus, std::nullopt}},
+                Give(battle::kVulnerableStatus, vulnerable)})),
+        "清空目标格挡，移除其全部人工制品，再给予其" + to_string(vulnerable) +
+            "层易伤。");
   }
   {
     const int energy = up ? 2 : 1;
@@ -256,15 +290,18 @@ Forms BuildForms(bool up) {
     blade.generated = {CardId(CardPool::Special, 2), false};
     auto form = Self(0, {Actor(blade)});
     form.innate = up;
-    add(S(232), std::move(form), "每回合开始时，将" + to_string(blade.amount) +
-        "张【小刀】加入手牌。");
+    add(S(232), std::move(form),
+        "每回合开始时，将" + to_string(blade.amount) + "张【小刀】加入手牌。");
   }
   {
     const int poison = up ? 3 : 2;
     add(S(233), Self(0, {On(Timing::TurnStart, Response::PoisonAll, poison)}),
         "每回合开始时，给予所有敌人" + to_string(poison) + "层中毒。");
   }
-  add(S(307), Self(0, {Modify(CardSet::Hand, CardChange::CostFree, ChangeDuration::Turn), noDraw}),
+  add(S(307),
+      Self(0,
+           {Modify(CardSet::Hand, CardChange::CostFree, ChangeDuration::Turn),
+            noDraw}),
       "当前手牌中的固定费用牌本回合免费。本回合不能再抽牌。");
   replay(S(308), Response::ReplaySkill);
   {
@@ -272,18 +309,24 @@ Forms BuildForms(bool up) {
     add(S(309), Self(0, {ThisTurn(Timing::Drew, Response::PoisonAll, poison)}),
         "本回合每再抽到1张牌，给予所有敌人" + to_string(poison) + "层中毒。");
   }
-  add(S(311), Exhaust(Enemy(0, {PrimitiveEffectSpec{TargetBinding::CommandTargets,
-      battle::WeakenXSpec{static_cast<int>(extra)}}})),
+  add(S(311),
+      Exhaust(Enemy(0, {PrimitiveEffectSpec{
+                           TargetBinding::CommandTargets,
+                           battle::WeakenXSpec{static_cast<int>(extra)}}})),
       "使目标失去" + x + "点力量，并给予其" + x + "层虚弱。");
   {
     const int poison = up ? 12 : 9;
-    add(S(313), Self(0, {GiveAll(battle::kPoisonStatus, poison),
-        PrimitiveEffectSpec{TargetBinding::AllLivingEnemies, battle::TriggerPoisonSpec{}}}),
-        "给予所有敌人" + to_string(poison) + "层中毒，再立即各结算1次中毒伤害。");
+    add(S(313),
+        Self(0, {GiveAll(battle::kPoisonStatus, poison),
+                 PrimitiveEffectSpec{TargetBinding::AllLivingEnemies,
+                                     battle::TriggerPoisonSpec{}}}),
+        "给予所有敌人" + to_string(poison) +
+            "层中毒，再立即各结算1次中毒伤害。");
   }
   add(S(314), Self(0, {On(Timing::Immediate, Response::DoubleBlock)}),
       "本回合新获得的格挡翻倍，已有格挡不变。");
-  add(S(315), Self(0, {AllHand(CardZone::Discard), NextTurn(Response::AttackBoost, 1)}),
+  add(S(315),
+      Self(0, {AllHand(CardZone::Discard), NextTurn(Response::AttackBoost, 1)}),
       "弃置所有手牌。下回合你的攻击伤害翻倍。");
   {
     const int block = 1;
@@ -294,7 +337,8 @@ Forms BuildForms(bool up) {
   {
     const int poison = up ? 2 : 1;
     add(S(319), Self(0, {On(Timing::EnemyHit, Response::PoisonSource, poison)}),
-        "你的每段攻击若使敌人失去生命，给予该敌人" + to_string(poison) + "层中毒。");
+        "你的每段攻击若使敌人失去生命，给予该敌人" + to_string(poison) +
+            "层中毒。");
   }
   {
     const int damage = up ? 6 : 4;
@@ -325,7 +369,8 @@ void RegisterAdvancedHeroes(std::vector<CardInfo>& entries) {
     if (card.playable) continue;
     const auto it = base.find(card.id);
     if (it == base.end()) continue;
-    card.playable = battle::CardDefinition{card.id, std::string(card.name),
+    card.playable = battle::CardDefinition{
+        card.id, std::string(card.name),
         Priced(it->second.form, card.baseCost.value()),
         Priced(HeroForms(true).at(card.id).form, card.upgradedCost.value())};
   }
@@ -337,7 +382,8 @@ std::string DescribeAdvancedHero(battle::CardDefinitionId id, bool upgraded) {
   return it == forms.end() ? std::string{} : it->second.description;
 }
 
-std::string AdvancedHeroChoice(battle::CardDefinitionId id, bool upgraded, std::size_t index) {
+std::string AdvancedHeroChoice(battle::CardDefinitionId id, bool upgraded,
+                               std::size_t index) {
   if (index != 0) return {};
   const auto& forms = HeroForms(upgraded);
   const auto it = forms.find(id);

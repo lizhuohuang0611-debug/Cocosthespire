@@ -32,7 +32,8 @@ void ClearIntent(BattleState& state, EnemyState& enemy) {
 enum class Retirement { Death, Disarmed, Escaped };
 
 // 只由无直接伤害来源的退场调用。普通伤害的真死亡事件由 BattleLifecycle 登记。
-void Retire(BattleState& state, EnemyState& enemy, Retirement reason = Retirement::Death) {
+void Retire(BattleState& state, EnemyState& enemy,
+            Retirement reason = Retirement::Death) {
   if (enemy.defeat.retired) return;
   enemy.hp = 0;
   enemy.block = 0;
@@ -45,34 +46,40 @@ void Retire(BattleState& state, EnemyState& enemy, Retirement reason = Retiremen
     enemy.monsterEscaped = true;
     enemy.statuses.clear();
   }
-  if (reason == Retirement::Death) state.events.Record(EnemyDiedEvent{enemy.entity});
+  if (reason == Retirement::Death)
+    state.events.Record(EnemyDiedEvent{enemy.entity});
   ClearIntent(state, enemy);
 }
 
 void DisarmBarrels(BattleState& state) {
   for (auto& barrel : state.enemies) {
-    if (barrel.monster == Monster::Barrel && barrel.isAlive()) Retire(state, barrel, Retirement::Disarmed);
+    if (barrel.monster == Monster::Barrel && barrel.isAlive())
+      Retire(state, barrel, Retirement::Disarmed);
   }
 }
 
 bool HasStanding(const BattleState& state, Monster monster) {
-  return std::any_of(state.enemies.begin(), state.enemies.end(), [=](const auto& enemy) {
-    return enemy.monster == monster && enemy.isAlive();
-  });
+  return std::any_of(state.enemies.begin(), state.enemies.end(),
+                     [=](const auto& enemy) {
+                       return enemy.monster == monster && enemy.isAlive();
+                     });
 }
 
 bool HasOtherStanding(const BattleState& state, const EnemyState& fallen) {
-  return std::any_of(state.enemies.begin(), state.enemies.end(), [&](const auto& enemy) {
-    return enemy.entity != fallen.entity && enemy.isAlive();
-  });
+  return std::any_of(state.enemies.begin(), state.enemies.end(),
+                     [&](const auto& enemy) {
+                       return enemy.entity != fallen.entity && enemy.isAlive();
+                     });
 }
 
 bool SettleRevenge(BattleState& state) {
   for (auto& fallen : state.enemies) {
-    if (fallen.monster != Monster::LifeLink || !fallen.defeat.revengePending) continue;
+    if (fallen.monster != Monster::LifeLink || !fallen.defeat.revengePending)
+      continue;
     for (const auto& ally : state.enemies) {
       if (ally.monster == Monster::LifeLink && ally.isAlive() &&
-          StatusSystem::Apply(state, fallen.entity, ally.entity, kStrengthStatus, 2) == StatusResult::Fault) {
+          StatusSystem::Apply(state, fallen.entity, ally.entity,
+                              kStrengthStatus, 2) == StatusResult::Fault) {
         return false;
       }
     }
@@ -83,7 +90,8 @@ bool SettleRevenge(BattleState& state) {
 
 StepResult SettleBatch(BattleState& state) {
   if (!SettleRevenge(state)) return Fault();
-  return BattleLifecycle::CheckOutcome(state, std::exchange(state.defeatBatch.actorDied, false));
+  return BattleLifecycle::CheckOutcome(
+      state, std::exchange(state.defeatBatch.actorDied, false));
 }
 
 StepResult Revive(BattleState& state, EnemyState& enemy) {
@@ -96,7 +104,8 @@ StepResult Revive(BattleState& state, EnemyState& enemy) {
   } else {
     const int growth = ScaleEnemyValue(4, state.enemyScalingMultiplier);
     if (state.stamp.round == kLastRound || enemy.maxHp <= 0 ||
-        enemy.maxHp > std::numeric_limits<int>::max() - growth) return Fault();
+        enemy.maxHp > std::numeric_limits<int>::max() - growth)
+      return Fault();
     enemy.maxHp += growth;
     enemy.hp = enemy.maxHp;
     enemy.defeat.firstRound = state.stamp.round + 1;
@@ -108,11 +117,15 @@ StepResult Revive(BattleState& state, EnemyState& enemy) {
   for (std::size_t i = enemy.statuses.size(); i > 0; --i) {
     const auto type = enemy.statuses[i - 1].type;
     if (linked && type == kStrengthStatus) continue;
-    if (StatusSystem::Remove(state, enemy.entity, type, std::nullopt) != StatusResult::Changed) return Fault();
+    if (StatusSystem::Remove(state, enemy.entity, type, std::nullopt) !=
+        StatusResult::Changed)
+      return Fault();
   }
-  // Opposing sources can leave Strength provenance with no visible net stacks.
-  if ((!linked && StatusSystem::Remove(state, enemy.entity, kStrengthStatus, std::nullopt) == StatusResult::Fault) ||
-      StatusSystem::Remove(state, enemy.entity, kTemporaryStrengthStatus, std::nullopt) == StatusResult::Fault) {
+  // 不同来源的力量可相互抵消，显示为零时仍需保留来源。
+  if ((!linked && StatusSystem::Remove(state, enemy.entity, kStrengthStatus,
+                                       std::nullopt) == StatusResult::Fault) ||
+      StatusSystem::Remove(state, enemy.entity, kTemporaryStrengthStatus,
+                           std::nullopt) == StatusResult::Fault) {
     return Fault();
   }
   return StepCompleted{};
@@ -121,7 +134,9 @@ StepResult Revive(BattleState& state, EnemyState& enemy) {
 // 炸死出牌者时，先执行存活队友已登记的受击响应，再取消剩余牌效果。
 class CancelDeadActor final : public GameAction {
  public:
-  StepResult advance(ActionContext&, const ResumeInput&) override { return StepCancelChain{}; }
+  StepResult advance(ActionContext&, const ResumeInput&) override {
+    return StepCancelChain{};
+  }
 };
 
 // 同一批的状态清理有取消收尾；非终局取消也不能把延迟判定带到下一根链。
@@ -138,7 +153,8 @@ class FinishBatch final : public ActionFinalizer {
     if (state.defeatBatch.depth == 0) return CancelResult::Fault;
     if (--state.defeatBatch.depth == 0 && !BattleLifecycle::IsClosed(state)) {
       if (!SettleRevenge(state)) return CancelResult::Fault;
-      BattleLifecycle::CheckOutcome(state, std::exchange(state.defeatBatch.actorDied, false));
+      BattleLifecycle::CheckOutcome(
+          state, std::exchange(state.defeatBatch.actorDied, false));
     }
     return CancelResult::Unwind;
   }
@@ -153,39 +169,48 @@ bool EnemyDefeat::Initialize(BattleState& state) {
     if (enemy.monster == Monster::Barrel) barrels.push_back(&enemy);
   }
   if (barrels.size() == 2) {
-    const auto first = (state.monsterPrivateSeed ? std::mt19937_64{*state.monsterPrivateSeed}()
-                                                 : state.enemyDecisionRandom()) & 1u;
+    const auto first =
+        (state.monsterPrivateSeed ? std::mt19937_64{*state.monsterPrivateSeed}()
+                                  : state.enemyDecisionRandom()) &
+        1u;
     barrels[first]->defeat.fuseRound = 3;
     barrels[1 - first]->defeat.fuseRound = 5;
   }
   return true;
 }
 
-bool EnemyDefeat::WillGhoulFeign(const BattleState& state, const EnemyState& enemy) {
+bool EnemyDefeat::WillGhoulFeign(const BattleState& state,
+                                 const EnemyState& enemy) {
   return UndyingRemaining(enemy) > 0 && HasOtherStanding(state, enemy);
 }
 
-bool EnemyDefeat::IsTrueKill(const BattleState& state, const EnemyState& enemy) {
+bool EnemyDefeat::IsTrueKill(const BattleState& state,
+                             const EnemyState& enemy) {
   return enemy.monster != Monster::LifeLink && !WillGhoulFeign(state, enemy);
 }
 
 bool EnemyDefeat::IsFeigning(const EnemyState& enemy) {
   return !enemy.isAlive() && !enemy.defeat.retired &&
          (enemy.monster == Monster::LifeLink ||
-          (enemy.monster == Monster::FeignDeath && enemy.defeat.wakeRound != 0));
+          (enemy.monster == Monster::FeignDeath &&
+           enemy.defeat.wakeRound != 0));
 }
 
 int EnemyDefeat::UndyingRemaining(const EnemyState& enemy) {
-  return enemy.monster == Monster::FeignDeath && !enemy.defeat.retired ? enemy.defeat.undyingRemaining : 0;
+  return enemy.monster == Monster::FeignDeath && !enemy.defeat.retired
+             ? enemy.defeat.undyingRemaining
+             : 0;
 }
 
 void EnemyDefeat::RetirePendingGhouls(BattleState& state) {
   for (auto& enemy : state.enemies) {
-    if (enemy.monster == Monster::FeignDeath && IsFeigning(enemy)) Retire(state, enemy);
+    if (enemy.monster == Monster::FeignDeath && IsFeigning(enemy))
+      Retire(state, enemy);
   }
 }
 
-EnemyDefeat::ZeroResult EnemyDefeat::OnZero(BattleState& state, const DamageRequest& request) {
+EnemyDefeat::ZeroResult EnemyDefeat::OnZero(BattleState& state,
+                                            const DamageRequest& request) {
   auto* enemy = state.findEnemy(request.target);
   if (!enemy || enemy->hp != 0) return Zero::Fault;
   auto& traits = enemy->defeat;
@@ -215,7 +240,8 @@ EnemyDefeat::ZeroResult EnemyDefeat::OnZero(BattleState& state, const DamageRequ
       bool owned = false;
       for (auto& minion : state.enemies) {
         if (minion.monster == Monster::Infection) owned = &minion == enemy;
-        if (owned && minion.monster == Monster::InfectionMinion && minion.isAlive()) {
+        if (owned && minion.monster == Monster::InfectionMinion &&
+            minion.isAlive()) {
           Retire(state, minion, Retirement::Escaped);
         }
       }
@@ -252,16 +278,21 @@ EnemyDefeat::ZeroResult EnemyDefeat::OnZero(BattleState& state, const DamageRequ
   }
 }
 
-void EnemyDefeat::AfterHit(BattleState& state, const DamageRequest& request, const DamageResult& hit) {
-  if (!state.defeatBatch.explosionSource || request.source != state.defeatBatch.explosionSource ||
-      hit.hp_lost <= 0 || hit.target_died) return;
+void EnemyDefeat::AfterHit(BattleState& state, const DamageRequest& request,
+                           const DamageResult& hit) {
+  if (!state.defeatBatch.explosionSource ||
+      request.source != state.defeatBatch.explosionSource || hit.hp_lost <= 0 ||
+      hit.target_died)
+    return;
   auto* enemy = state.findEnemy(request.target);
-  if (enemy && enemy->monster == Monster::Demolition) enemy->defeat.stunned = true;
+  if (enemy && enemy->monster == Monster::Demolition)
+    enemy->defeat.stunned = true;
 }
 
 bool EnemyDefeat::DefersOutcome(const BattleState& state) {
   const auto& batch = state.defeatBatch;
-  return batch.depth != 0 || batch.disarmPending || batch.explosionSource || !batch.pendingExplosions.empty();
+  return batch.depth != 0 || batch.disarmPending || batch.explosionSource ||
+         !batch.pendingExplosions.empty();
 }
 
 void EnemyDefeat::DeferOutcome(BattleState& state, bool actorDied) {
@@ -275,13 +306,16 @@ StepResult EnemyDefeat::ResolveExplosion(ActionContext& context) {
   for (std::size_t i = 0; i < batch.pendingExplosions.size(); ++i) {
     const auto source = batch.pendingExplosions[i];
     const auto* barrel = state.findEnemy(source);
-    if (!barrel || barrel->monster != Monster::Barrel || !barrel->defeat.retired || barrel->isAlive()) {
+    if (!barrel || barrel->monster != Monster::Barrel ||
+        !barrel->defeat.retired || barrel->isAlive()) {
       return Fault();
     }
     batch.explosionSource = source;
     std::vector<EntityId> targets;
-    for (const auto& player : state.players) if (player.isAlive()) targets.push_back(player.entity);
-    for (const auto& enemy : state.enemies) if (enemy.isAlive()) targets.push_back(enemy.entity);
+    for (const auto& player : state.players)
+      if (player.isAlive()) targets.push_back(player.entity);
+    for (const auto& enemy : state.enemies)
+      if (enemy.isAlive()) targets.push_back(enemy.entity);
     for (const auto target : targets) {
       // 前一段可能杀死或遣散后续目标（例如剑士的倒影）。
       const auto alive = StatusSystem::IsAlive(state, target);
@@ -290,13 +324,16 @@ StepResult EnemyDefeat::ResolveExplosion(ActionContext& context) {
       // 只有此机制可从已死的桶出手；AttackAmount 仍使用目标的易伤和减伤规则。
       const auto amount = StatusSystem::AttackAmount(state, source, target, 8);
       if (!amount) return Fault();
-      const auto hit = DamageAction::ResolveHit(context, {source, target, *amount, DamageKind::Attack});
+      const auto hit = DamageAction::ResolveHit(
+          context, {source, target, *amount, DamageKind::Attack});
       if (!std::holds_alternative<StepCompleted>(hit)) return hit;
     }
     for (const auto target : targets) {
       const auto alive = StatusSystem::IsAlive(state, target);
       if (!alive) return Fault();
-      if (*alive && StatusSystem::Apply(state, source, target, kVulnerableStatus, 2) == StatusResult::Fault) {
+      if (*alive &&
+          StatusSystem::Apply(state, source, target, kVulnerableStatus, 2) ==
+              StatusResult::Fault) {
         return Fault();
       }
     }
@@ -325,14 +362,16 @@ StepResult EnemyDefeat::AfterDamage(ActionContext& context) {
   }
   if (state.defeatBatch.depth != 0) return StepCompleted{};
   if (exploded || disarmed) return SettleBatch(state);
-  return SettleRevenge(state) ? StepResult{StepCompleted{}} : StepResult{Fault()};
+  return SettleRevenge(state) ? StepResult{StepCompleted{}}
+                              : StepResult{Fault()};
 }
 
 bool EnemyDefeat::NeedsBatch(const BattleState& state) {
   return HasStanding(state, Monster::LifeLink);
 }
 
-void EnemyDefeat::ScheduleBatch(ActionContext& context, std::vector<std::unique_ptr<GameAction>> actions) {
+void EnemyDefeat::ScheduleBatch(
+    ActionContext& context, std::vector<std::unique_ptr<GameAction>> actions) {
   const bool batch = !actions.empty() && NeedsBatch(context.state());
   if (batch) ++context.state().defeatBatch.depth;
   for (auto& action : actions) context.scheduleFollowUp(std::move(action));
@@ -345,13 +384,15 @@ StepResult EnemyDefeat::BeginPhase(ActionContext& context) {
   // 先统一结算本阶段到期的假死，不按敌方站位或后续伤害的顺序复活。
   for (auto& enemy : state.enemies) {
     const auto wake = enemy.defeat.wakeRound;
-    if (enemy.monster == Monster::FeignDeath && IsFeigning(enemy) && wake <= state.stamp.round) {
+    if (enemy.monster == Monster::FeignDeath && IsFeigning(enemy) &&
+        wake <= state.stamp.round) {
       const auto result = Revive(state, enemy);
       if (!std::holds_alternative<StepCompleted>(result)) return result;
     }
   }
   for (auto& enemy : state.enemies) {
-    if (enemy.monster == Monster::Barrel && enemy.isAlive() && enemy.defeat.fuseRound != 0 &&
+    if (enemy.monster == Monster::Barrel && enemy.isAlive() &&
+        enemy.defeat.fuseRound != 0 &&
         enemy.defeat.fuseRound <= state.stamp.round) {
       Retire(state, enemy);
       state.defeatBatch.pendingExplosions.push_back(enemy.entity);

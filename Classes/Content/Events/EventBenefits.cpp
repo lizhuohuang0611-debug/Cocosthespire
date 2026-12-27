@@ -26,11 +26,16 @@ struct Benefit final : IContentRule {
   ContentRuleId rule{};
   RelicDefinition relic{};
 
-  Benefit(std::optional<EventId> source, std::uint32_t choice, HookPoint hook, PrimitiveEffect effect,
-          std::uint32_t rounds = 1, TargetBinding target = TargetBinding::Actor)
-      : event(source), option(choice), point(hook), reward{target, std::move(effect)},
+  Benefit(std::optional<EventId> source, std::uint32_t choice, HookPoint hook,
+          PrimitiveEffect effect, std::uint32_t rounds = 1,
+          TargetBinding target = TargetBinding::Actor)
+      : event(source),
+        option(choice),
+        point(hook),
+        reward{target, std::move(effect)},
         lastRound(rounds) {
-    const auto key = static_cast<std::uint32_t>(event.value_or(EventId{})) * 10u + option;
+    const auto key =
+        static_cast<std::uint32_t>(event.value_or(EventId{})) * 10u + option;
     relic.id = RelicDefinitionId{kRelicBase + key};
     // 真正的开战状态直接交给核心；格挡和能量要等清盾、恢复基础能量之后再发。
     if (point == HookPoint::BattleStarted) {
@@ -47,9 +52,12 @@ struct Benefit final : IContentRule {
     relic.dragonEffect = effect;
   }
 
-  std::vector<PrimitiveEffectSpec> evaluate(const EffectReadView& view,
+  std::vector<PrimitiveEffectSpec> evaluate(
+      const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
-    if (view.hook != point || !args.empty() || !view.stamp.round || view.stamp.round > lastRound) return {};
+    if (view.hook != point || !args.empty() || !view.stamp.round ||
+        view.stamp.round > lastRound)
+      return {};
     return {reward};
   }
 };
@@ -62,39 +70,54 @@ const auto& Benefits() {
       {Id::T04, 2, HookPoint::TurnStarting, GainBlockSpec{8}},
       {Id::T05, 2, HookPoint::TurnStarting, GainBlockSpec{10}},
       {Id::T11, 1, HookPoint::BattleStarted,
-       CardTriggerSpec{CardTiming::Shuffled, CardResponse::Draw, 2, CardClass::Other, 1, 0, true}},
-      {Id::T15, 0, HookPoint::BattleStarted, ApplyStatusSpec{kStrengthStatus, 1}},
+       CardTriggerSpec{CardTiming::Shuffled, CardResponse::Draw, 2,
+                       CardClass::Other, 1, 0, true}},
+      {Id::T15, 0, HookPoint::BattleStarted,
+       ApplyStatusSpec{kStrengthStatus, 1}},
       {Id::T20, 1, HookPoint::AfterNormalDraw, DrawCardsSpec{2}},
       {Id::T22, 1, HookPoint::TurnStarting, GainBlockSpec{6}},
       {Id::Y04, 0, HookPoint::TurnStarting, GainEnergySpec{1}},
       {Id::Y05, 1, HookPoint::TurnStarting, GainBlockSpec{5}},
-      {Id::Y07, 1, HookPoint::AfterNormalDraw, PileOperationSpec{PileOperation::FetchSkills, 1}},
+      {Id::Y07, 1, HookPoint::AfterNormalDraw,
+       PileOperationSpec{PileOperation::FetchSkills, 1}},
       {Id::Z01, 1, HookPoint::TurnStarting, GainEnergySpec{1}, 2},
-      {Id::Z06, 1, HookPoint::BattleStarted, ApplyStatusSpec{kArtifactStatus, 1}},
+      {Id::Z06, 1, HookPoint::BattleStarted,
+       ApplyStatusSpec{kArtifactStatus, 1}},
       {Id::Z07, 0, HookPoint::AfterNormalDraw, DrawCardsSpec{3}},
       {Id::Z07, 1, HookPoint::BattleStarted,
-       CardTriggerSpec{CardTiming::PaidFixedCard, CardResponse::Energy, 2, CardClass::Other, 1, 0, true}},
+       CardTriggerSpec{CardTiming::PaidFixedCard, CardResponse::Energy, 2,
+                       CardClass::Other, 1, 0, true}},
       {Id::D02, 1, HookPoint::TurnStarting, GainBlockSpec{8}},
-      {Id::D05, 1, HookPoint::BattleStarted, ApplyStatusSpec{kWeakStatus, 1}, 1, TargetBinding::AllLivingEnemies},
+      {Id::D05, 1, HookPoint::BattleStarted, ApplyStatusSpec{kWeakStatus, 1}, 1,
+       TargetBinding::AllLivingEnemies},
       {Id::D06, 1, HookPoint::TurnStarting,
-       CardTriggerSpec{CardTiming::Immediate, CardResponse::ReplayFirstAttack, 1}},
-      {Id::D07, 1, HookPoint::BattleStarted, ApplyStatusSpec{kArtifactStatus, 2}},
+       CardTriggerSpec{CardTiming::Immediate, CardResponse::ReplayFirstAttack,
+                       1}},
+      {Id::D07, 1, HookPoint::BattleStarted,
+       ApplyStatusSpec{kArtifactStatus, 2}},
       {Id::F01, 0, HookPoint::TurnStarting, GainEnergySpec{2}},
       {Id::F01, 1, DragonRelicEffect::G2Shield},
-      {Id::F02, 0, HookPoint::AfterNormalDraw, GenerateCardsSpec{{{CardId(CardPool::Special, 3), false}}}},
+      {Id::F02, 0, HookPoint::AfterNormalDraw,
+       GenerateCardsSpec{{{CardId(CardPool::Special, 3), false}}}},
       {Id::F02, 1, DragonRelicEffect::Seal},
       {Id::F03, 0, DragonRelicEffect::W1Shield},
       {Id::F03, 1, DragonRelicEffect::EndHandGuard},
-      {Id::F04, 0, HookPoint::BattleStarted, ApplyStatusSpec{kArtifactStatus, 1}},
-      {Id::F04, 1, HookPoint::BattleStarted, ApplyStatusSpec{kStrengthStatus, 2}},
-      {Id::F05, 0, HookPoint::BattleStarted, GenerateCardsSpec{{{CardId(CardPool::Colorless, 10), true}}}},
-      {Id::F05, 1, HookPoint::BattleStarted, GenerateCardsSpec{{{CardId(CardPool::Colorless, 12), false}}}},
+      {Id::F04, 0, HookPoint::BattleStarted,
+       ApplyStatusSpec{kArtifactStatus, 1}},
+      {Id::F04, 1, HookPoint::BattleStarted,
+       ApplyStatusSpec{kStrengthStatus, 2}},
+      {Id::F05, 0, HookPoint::BattleStarted,
+       GenerateCardsSpec{{{CardId(CardPool::Colorless, 10), true}}}},
+      {Id::F05, 1, HookPoint::BattleStarted,
+       GenerateCardsSpec{{{CardId(CardPool::Colorless, 12), false}}}},
   };
   return items;
 }
 }  // namespace
 
-std::optional<battle::RelicDefinitionId> EventBenefitRelic(EventId id, std::size_t option, bool dragon) {
+std::optional<battle::RelicDefinitionId> EventBenefitRelic(EventId id,
+                                                           std::size_t option,
+                                                           bool dragon) {
   if (!dragon && id >= EventId::F01 && id <= EventId::F05) return std::nullopt;
   for (const auto& item : Benefits()) {
     if (item.event == id && item.option == option) return item.relic.id;
@@ -103,9 +126,14 @@ std::optional<battle::RelicDefinitionId> EventBenefitRelic(EventId id, std::size
   return std::nullopt;
 }
 
-void AppendCardBenefits(std::vector<battle::RelicDefinitionId>& relics, int energy, int draw) {
-  if (energy > 0) relics.insert(relics.end(), energy, battle::RelicDefinitionId{kRelicBase + kCardEnergy});
-  if (draw > 0) relics.insert(relics.end(), draw, battle::RelicDefinitionId{kRelicBase + kCardDraw});
+void AppendCardBenefits(std::vector<battle::RelicDefinitionId>& relics,
+                        int energy, int draw) {
+  if (energy > 0)
+    relics.insert(relics.end(), energy,
+                  battle::RelicDefinitionId{kRelicBase + kCardEnergy});
+  if (draw > 0)
+    relics.insert(relics.end(), draw,
+                  battle::RelicDefinitionId{kRelicBase + kCardDraw});
 }
 
 const battle::RelicDefinition* FindEventBenefit(battle::RelicDefinitionId id) {
@@ -117,7 +145,8 @@ const battle::RelicDefinition* FindEventBenefit(battle::RelicDefinitionId id) {
 
 const battle::IContentRule* FindEventBenefitRule(battle::ContentRuleId id) {
   for (const auto& item : Benefits()) {
-    if (item.point != battle::HookPoint::BattleStarted && item.rule == id) return &item;
+    if (item.point != battle::HookPoint::BattleStarted && item.rule == id)
+      return &item;
   }
   return nullptr;
 }

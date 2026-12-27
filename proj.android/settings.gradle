@@ -2,7 +2,7 @@
 def local = new Properties()
 def config = file('local.properties')
 if (config.isFile()) {
-    config.withInputStream { local.load(it) }
+  config.withInputStream { local.load(it) }
 }
 gradle.ext.cocosRoot = file(local.getProperty('cocos.dir', '../third_party/cocos2d-x'))
 rootProject.name = 'CocosTheSpire'

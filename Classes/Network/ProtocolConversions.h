@@ -13,8 +13,7 @@
 #include "Core/Contracts/BattleProtocol.h"
 #include "Protocol/WireTypes.h"
 
-namespace cts::network
-{
+namespace cts::network {
 
 // ---------- 强类型 ID ----------
 protocol::BattleId ToProtocol(cts::battle::BattleId value);
@@ -33,8 +32,10 @@ protocol::CardDefinitionId ToProtocol(cts::battle::CardDefinitionId value);
 cts::battle::CardDefinitionId ToBattle(protocol::CardDefinitionId value);
 protocol::PotionDefinitionId ToProtocol(cts::battle::PotionDefinitionId value);
 cts::battle::PotionDefinitionId ToBattle(protocol::PotionDefinitionId value);
-protocol::CharacterDefinitionId ToProtocol(cts::battle::CharacterDefinitionId value);
-cts::battle::CharacterDefinitionId ToBattle(protocol::CharacterDefinitionId value);
+protocol::CharacterDefinitionId ToProtocol(
+    cts::battle::CharacterDefinitionId value);
+cts::battle::CharacterDefinitionId ToBattle(
+    protocol::CharacterDefinitionId value);
 protocol::EnemyDefinitionId ToProtocol(cts::battle::EnemyDefinitionId value);
 cts::battle::EnemyDefinitionId ToBattle(protocol::EnemyDefinitionId value);
 protocol::RelicDefinitionId ToProtocol(cts::battle::RelicDefinitionId value);
@@ -90,11 +91,16 @@ cts::battle::BattleSnapshot ToBattle(const protocol::BattleSnapshot& value);
 // ---------- 命令与回执 ----------
 protocol::PlayCardCommand ToProtocol(const cts::battle::PlayCardCommand& value);
 cts::battle::PlayCardCommand ToBattle(const protocol::PlayCardCommand& value);
-protocol::ChooseTargetCommand ToProtocol(const cts::battle::ChooseTargetCommand& value);
-cts::battle::ChooseTargetCommand ToBattle(const protocol::ChooseTargetCommand& value);
-protocol::ChooseCardsCommand ToProtocol(const cts::battle::ChooseCardsCommand& value);
-cts::battle::ChooseCardsCommand ToBattle(const protocol::ChooseCardsCommand& value);
-protocol::UsePotionCommand ToProtocol(const cts::battle::UsePotionCommand& value);
+protocol::ChooseTargetCommand ToProtocol(
+    const cts::battle::ChooseTargetCommand& value);
+cts::battle::ChooseTargetCommand ToBattle(
+    const protocol::ChooseTargetCommand& value);
+protocol::ChooseCardsCommand ToProtocol(
+    const cts::battle::ChooseCardsCommand& value);
+cts::battle::ChooseCardsCommand ToBattle(
+    const protocol::ChooseCardsCommand& value);
+protocol::UsePotionCommand ToProtocol(
+    const cts::battle::UsePotionCommand& value);
 cts::battle::UsePotionCommand ToBattle(const protocol::UsePotionCommand& value);
 protocol::BattleCommand ToProtocol(const cts::battle::BattleCommand& value);
 cts::battle::BattleCommand ToBattle(const protocol::BattleCommand& value);
@@ -114,35 +120,57 @@ protocol::CardDrawnEvent ToProtocol(const cts::battle::CardDrawnEvent& value);
 cts::battle::CardDrawnEvent ToBattle(const protocol::CardDrawnEvent& value);
 protocol::CardMovedEvent ToProtocol(const cts::battle::CardMovedEvent& value);
 cts::battle::CardMovedEvent ToBattle(const protocol::CardMovedEvent& value);
-protocol::PileReshuffledEvent ToProtocol(const cts::battle::PileReshuffledEvent& value);
-cts::battle::PileReshuffledEvent ToBattle(const protocol::PileReshuffledEvent& value);
-protocol::DamageAppliedEvent ToProtocol(const cts::battle::DamageAppliedEvent& value);
-cts::battle::DamageAppliedEvent ToBattle(const protocol::DamageAppliedEvent& value);
-protocol::StatusChangedEvent ToProtocol(const cts::battle::StatusChangedEvent& value);
-cts::battle::StatusChangedEvent ToBattle(const protocol::StatusChangedEvent& value);
-protocol::EnemyIntentChangedEvent ToProtocol(const cts::battle::EnemyIntentChangedEvent& value);
-cts::battle::EnemyIntentChangedEvent ToBattle(const protocol::EnemyIntentChangedEvent& value);
+protocol::PileReshuffledEvent ToProtocol(
+    const cts::battle::PileReshuffledEvent& value);
+cts::battle::PileReshuffledEvent ToBattle(
+    const protocol::PileReshuffledEvent& value);
+protocol::DamageAppliedEvent ToProtocol(
+    const cts::battle::DamageAppliedEvent& value);
+cts::battle::DamageAppliedEvent ToBattle(
+    const protocol::DamageAppliedEvent& value);
+protocol::StatusChangedEvent ToProtocol(
+    const cts::battle::StatusChangedEvent& value);
+cts::battle::StatusChangedEvent ToBattle(
+    const protocol::StatusChangedEvent& value);
+protocol::EnemyIntentChangedEvent ToProtocol(
+    const cts::battle::EnemyIntentChangedEvent& value);
+cts::battle::EnemyIntentChangedEvent ToBattle(
+    const protocol::EnemyIntentChangedEvent& value);
 protocol::EnemyDiedEvent ToProtocol(const cts::battle::EnemyDiedEvent& value);
 cts::battle::EnemyDiedEvent ToBattle(const protocol::EnemyDiedEvent& value);
-protocol::ReadyChangedEvent ToProtocol(const cts::battle::ReadyChangedEvent& value);
-cts::battle::ReadyChangedEvent ToBattle(const protocol::ReadyChangedEvent& value);
-protocol::PhaseChangedEvent ToProtocol(const cts::battle::PhaseChangedEvent& value);
-cts::battle::PhaseChangedEvent ToBattle(const protocol::PhaseChangedEvent& value);
-protocol::ChoiceRequestedEvent ToProtocol(const cts::battle::ChoiceRequestedEvent& value);
-cts::battle::ChoiceRequestedEvent ToBattle(const protocol::ChoiceRequestedEvent& value);
+protocol::ReadyChangedEvent ToProtocol(
+    const cts::battle::ReadyChangedEvent& value);
+cts::battle::ReadyChangedEvent ToBattle(
+    const protocol::ReadyChangedEvent& value);
+protocol::PhaseChangedEvent ToProtocol(
+    const cts::battle::PhaseChangedEvent& value);
+cts::battle::PhaseChangedEvent ToBattle(
+    const protocol::PhaseChangedEvent& value);
+protocol::ChoiceRequestedEvent ToProtocol(
+    const cts::battle::ChoiceRequestedEvent& value);
+cts::battle::ChoiceRequestedEvent ToBattle(
+    const protocol::ChoiceRequestedEvent& value);
 protocol::PlayerDiedEvent ToProtocol(const cts::battle::PlayerDiedEvent& value);
 cts::battle::PlayerDiedEvent ToBattle(const protocol::PlayerDiedEvent& value);
-protocol::PlayerRevivedEvent ToProtocol(const cts::battle::PlayerRevivedEvent& value);
-cts::battle::PlayerRevivedEvent ToBattle(const protocol::PlayerRevivedEvent& value);
-protocol::BattleEndedEvent ToProtocol(const cts::battle::BattleEndedEvent& value);
+protocol::PlayerRevivedEvent ToProtocol(
+    const cts::battle::PlayerRevivedEvent& value);
+cts::battle::PlayerRevivedEvent ToBattle(
+    const protocol::PlayerRevivedEvent& value);
+protocol::BattleEndedEvent ToProtocol(
+    const cts::battle::BattleEndedEvent& value);
 cts::battle::BattleEndedEvent ToBattle(const protocol::BattleEndedEvent& value);
-protocol::EnergyGainedEvent ToProtocol(const cts::battle::EnergyGainedEvent& value);
-cts::battle::EnergyGainedEvent ToBattle(const protocol::EnergyGainedEvent& value);
+protocol::EnergyGainedEvent ToProtocol(
+    const cts::battle::EnergyGainedEvent& value);
+cts::battle::EnergyGainedEvent ToBattle(
+    const protocol::EnergyGainedEvent& value);
 protocol::HpHealedEvent ToProtocol(const cts::battle::HpHealedEvent& value);
 cts::battle::HpHealedEvent ToBattle(const protocol::HpHealedEvent& value);
-protocol::EnemyPhaseChangedEvent ToProtocol(const cts::battle::EnemyPhaseChangedEvent& value);
-cts::battle::EnemyPhaseChangedEvent ToBattle(const protocol::EnemyPhaseChangedEvent& value);
-protocol::CardChangedEvent ToProtocol(const cts::battle::CardChangedEvent& value);
+protocol::EnemyPhaseChangedEvent ToProtocol(
+    const cts::battle::EnemyPhaseChangedEvent& value);
+cts::battle::EnemyPhaseChangedEvent ToBattle(
+    const protocol::EnemyPhaseChangedEvent& value);
+protocol::CardChangedEvent ToProtocol(
+    const cts::battle::CardChangedEvent& value);
 cts::battle::CardChangedEvent ToBattle(const protocol::CardChangedEvent& value);
 protocol::BattleEventData ToProtocol(const cts::battle::BattleEventData& value);
 cts::battle::BattleEventData ToBattle(const protocol::BattleEventData& value);
@@ -160,8 +188,9 @@ protocol::BattleSetup ToProtocol(const cts::battle::BattleSetup& value);
 cts::battle::BattleSetup ToBattle(const protocol::BattleSetup& value);
 
 // 终局快照对应的结算摘要；非终局返回空。
-std::optional<protocol::BattleResolution> BuildResolution(const protocol::BattleSnapshot& snapshot);
+std::optional<protocol::BattleResolution> BuildResolution(
+    const protocol::BattleSnapshot& snapshot);
 
-} // namespace cts::network
+}  // namespace cts::network
 
-#endif // COCOSTHESPIRE_CLASSES_NETWORK_PROTOCOL_CONVERSIONS_H_
+#endif  // COCOSTHESPIRE_CLASSES_NETWORK_PROTOCOL_CONVERSIONS_H_

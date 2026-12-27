@@ -62,8 +62,8 @@ class TestRule final : public IContentRule {
       return {{TargetBinding::Actor, PayHpSpec{1}}};
     }
     if (mode == 4) {
-      return std::vector<PrimitiveEffectSpec>(129,
-          {TargetBinding::Actor, GainBlockSpec{1}});
+      return std::vector<PrimitiveEffectSpec>(
+          129, {TargetBinding::Actor, GainBlockSpec{1}});
     }
     if (mode == 5) {
       return {};
@@ -71,7 +71,8 @@ class TestRule final : public IContentRule {
     if (mode == 6) {
       for (const auto& entity : view.combatants) {
         if (!view.targets.empty() && entity.id == view.targets.front()) {
-          return {{TargetBinding::CommandTargets, DealDamageSpec{entity.block + 1}}};
+          return {{TargetBinding::CommandTargets,
+                   DealDamageSpec{entity.block + 1}}};
         }
       }
       return {};
@@ -107,7 +108,8 @@ class TestPolicy final : public IEnemyPolicy {
     EnemyPlan result{};
     result.moveId = 1;
     result.targetPolicy = EnemyTargetPolicy::Fixed;
-    result.effects = {PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{0}}};
+    result.effects = {
+        PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{0}}};
     return result;
   }
 };
@@ -138,9 +140,9 @@ class Registry final : public ContentRegistry {
     card.id = kCard;
     card.base.energyCost = 1;
     card.base.playTargets = {TargetDomain::None, 0, 0};
-    card.base.effects = {PrimitiveEffectSpec{TargetBinding::Actor,
-                                             GainBlockSpec{3}},
-                         CustomEffectSpec{kRule, {0}}};
+    card.base.effects = {
+        PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{3}},
+        CustomEffectSpec{kRule, {0}}};
     hand.id = kHandCard;
     hand.base.energyCost = 1;
     hand.base.playTargets = {TargetDomain::None, 0, 0};
@@ -166,7 +168,8 @@ class Registry final : public ContentRegistry {
     if (id == kCard) return &card;
     return id == kHandCard ? &hand : nullptr;
   }
-  const CharacterDefinition* findCharacter(CharacterDefinitionId id) const override {
+  const CharacterDefinition* findCharacter(
+      CharacterDefinitionId id) const override {
     return id == kCharacter ? &character : nullptr;
   }
   const RelicDefinition* findRelic(RelicDefinitionId id) const override {
@@ -225,9 +228,10 @@ BattleState MakeBattle() {
  ***************************************************************************/
 ExecutorState Execute(BattleState& state, Registry& registry, int mode,
                       std::optional<HookPoint> hook = std::nullopt) {
-  auto result = RuntimeEffectSystem::Resolve(
-      {CustomEffectSpec{kRule, {mode}}}, kActor, {}, &registry, hook);
-  auto* actions = std::get_if<std::vector<std::unique_ptr<GameAction>>>(&result);
+  auto result = RuntimeEffectSystem::Resolve({CustomEffectSpec{kRule, {mode}}},
+                                             kActor, {}, &registry, hook);
+  auto* actions =
+      std::get_if<std::vector<std::unique_ptr<GameAction>>>(&result);
   if (!actions || actions->size() != 1) {
     return ExecutorState::Stopped;
   }
@@ -250,83 +254,101 @@ bool runRuntimeEffectTests() {
     Registry registry;
     auto state = MakeBattle();
     auto result = RuntimeEffectSystem::Resolve(registry.card.base.effects,
-                                                kActor, {}, &registry);
-    const auto* actions = std::get_if<std::vector<std::unique_ptr<GameAction>>>(
-        &result);
-    passed = check(actions && actions->size() == 2 && registry.rule.calls == 0 &&
-                       state.players[0].block == 2,
-                   "Custom: preparation never evaluates rule") && passed;
+                                               kActor, {}, &registry);
+    const auto* actions =
+        std::get_if<std::vector<std::unique_ptr<GameAction>>>(&result);
+    passed = check(actions && actions->size() == 2 &&
+                       registry.rule.calls == 0 && state.players[0].block == 2,
+                   "Custom: preparation never evaluates rule") &&
+             passed;
     ActionExecutor executor(state);
     const auto play = PlayCardSystem::TryPlay(executor, kA, kPlayed,
-                                             registry.card, {}, &registry);
-    passed = check(play == PlayCardResult::Resolved && registry.rule.calls == 1 &&
-                       state.players[0].block == 10 &&
-                       state.players[0].energy == 2,
-                   "Custom: actual earlier effect visible to rule") && passed;
+                                              registry.card, {}, &registry);
+    passed =
+        check(play == PlayCardResult::Resolved && registry.rule.calls == 1 &&
+                  state.players[0].block == 10 && state.players[0].energy == 2,
+              "Custom: actual earlier effect visible to rule") &&
+        passed;
     const auto& view = registry.rule.last;
-    passed = check(view.actor == kActor && view.stamp.round == 1 &&
-                       view.phase == BattlePhase::PlayerAction && !view.hook &&
-                       view.combatants.size() == 3 && view.ownHand.size() == 1 &&
-                       view.ownHand[0].id == kOther && view.ownHand[0].upgraded &&
-                       view.ownHand[0].energyCost == 2,
-                   "Custom: snapshot excludes resolving and partner hand") && passed;
+    passed =
+        check(view.actor == kActor && view.stamp.round == 1 &&
+                  view.phase == BattlePhase::PlayerAction && !view.hook &&
+                  view.combatants.size() == 3 && view.ownHand.size() == 1 &&
+                  view.ownHand[0].id == kOther && view.ownHand[0].upgraded &&
+                  view.ownHand[0].energyCost == 2,
+              "Custom: snapshot excludes resolving and partner hand") &&
+        passed;
     passed = check(state.players[1].block == 2 &&
                        state.players[0].piles.discard ==
                            std::vector<CardInstanceId>{kPlayed},
-                   "Custom: normal card finish and partner isolation") && passed;
+                   "Custom: normal card finish and partner isolation") &&
+             passed;
   }
   {
     Registry registry;
     auto state = MakeBattle();
-    registry.card.base.effects.push_back(CustomEffectSpec{ContentRuleId{99}, {}});
+    registry.card.base.effects.push_back(
+        CustomEffectSpec{ContentRuleId{99}, {}});
     ActionExecutor executor(state);
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kPlayed,
-                       registry.card, {}, &registry) == PlayCardResult::InvalidContent &&
-                       state.players[0].energy == 3 && state.players[0].block == 2 &&
-                       registry.rule.calls == 0,
-                   "Custom: unknown later rule rejected before cost") && passed;
-    passed = check(std::holds_alternative<ActionFault>(RuntimeEffectSystem::Resolve(
-                       {CustomEffectSpec{kRule, {}}}, kActor, {})),
-                   "Custom: no trusted registry rejects custom") && passed;
-    passed = check(std::holds_alternative<ActionFault>(RuntimeEffectSystem::Resolve(
-                       {CustomEffectSpec{kRule, std::vector<std::int32_t>(129)}},
-                       kActor, {}, &registry)),
-                   "Custom: oversized arguments rejected") && passed;
+    passed = check(PlayCardSystem::TryPlay(executor, kA, kPlayed, registry.card,
+                                           {}, &registry) ==
+                           PlayCardResult::InvalidContent &&
+                       state.players[0].energy == 3 &&
+                       state.players[0].block == 2 && registry.rule.calls == 0,
+                   "Custom: unknown later rule rejected before cost") &&
+             passed;
+    passed =
+        check(std::holds_alternative<ActionFault>(RuntimeEffectSystem::Resolve(
+                  {CustomEffectSpec{kRule, {}}}, kActor, {})),
+              "Custom: no trusted registry rejects custom") &&
+        passed;
+    passed =
+        check(std::holds_alternative<ActionFault>(RuntimeEffectSystem::Resolve(
+                  {CustomEffectSpec{kRule, std::vector<std::int32_t>(129)}},
+                  kActor, {}, &registry)),
+              "Custom: oversized arguments rejected") &&
+        passed;
   }
   {
     Registry registry;
     auto state = MakeBattle();
     passed = check(Execute(state, registry, 1) == ExecutorState::Stopped &&
                        state.players[0].block == 2,
-                   "Custom: invalid returned tail prevents whole expansion") && passed;
+                   "Custom: invalid returned tail prevents whole expansion") &&
+             passed;
   }
   {
     Registry registry;
     auto state = MakeBattle();
     passed = check(Execute(state, registry, 2) == ExecutorState::Stopped &&
                        state.players[0].block == 2,
-                   "Custom: throwing rule becomes fault") && passed;
+                   "Custom: throwing rule becomes fault") &&
+             passed;
   }
   {
     Registry registry;
     auto state = MakeBattle();
     passed = check(Execute(state, registry, 3, HookPoint::TurnStarting) ==
-                       ExecutorState::Stopped && state.players[0].hp == 50,
-                   "Custom: hook cannot bypass self-damage restriction") && passed;
+                           ExecutorState::Stopped &&
+                       state.players[0].hp == 50,
+                   "Custom: hook cannot bypass self-damage restriction") &&
+             passed;
   }
   {
     Registry registry;
     auto state = MakeBattle();
     passed = check(Execute(state, registry, 4) == ExecutorState::Stopped &&
                        state.players[0].block == 2,
-                   "Custom: expansion size bounded") && passed;
+                   "Custom: expansion size bounded") &&
+             passed;
   }
   {
     Registry registry;
     auto state = MakeBattle();
     passed = check(Execute(state, registry, 5) == ExecutorState::Idle &&
                        state.players[0].block == 2,
-                   "Custom: empty expansion completes normally") && passed;
+                   "Custom: empty expansion completes normally") &&
+             passed;
   }
   {
     Registry registry;
@@ -334,7 +356,8 @@ bool runRuntimeEffectTests() {
     state.phase = BattlePhase::VictorySettlement;
     passed = check(Execute(state, registry, 0) == ExecutorState::Idle &&
                        registry.rule.calls == 0,
-                   "Custom: terminal chain never evaluates") && passed;
+                   "Custom: terminal chain never evaluates") &&
+             passed;
   }
   {
     Registry registry;
@@ -344,15 +367,17 @@ bool runRuntimeEffectTests() {
     for (auto& player : state.players) {
       player.piles.draw.swap(player.piles.hand);
     }
-    registry.relic.hooks = {{HookPoint::BattleStarted, 0,
-                             {PrimitiveEffectSpec{TargetBinding::Actor,
-                                                  GainBlockSpec{3}},
-                              CustomEffectSpec{kRule, {0}}}}};
-    const auto config = ContentAssembly::Build(state, registry,
-        {{kA, kCharacter, {kRelic}}, {kB, kCharacter, {}}},
+    registry.relic.hooks = {
+        {HookPoint::BattleStarted,
+         0,
+         {PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{3}},
+          CustomEffectSpec{kRule, {0}}}}};
+    const auto config = ContentAssembly::Build(
+        state, registry, {{kA, kCharacter, {kRelic}}, {kB, kCharacter, {}}},
         {{kEnemy, kEnemyDef}}, 42);
     passed = check(config && registry.rule.calls == 0,
-                   "Custom: assembly registers rule without evaluation") && passed;
+                   "Custom: assembly registers rule without evaluation") &&
+             passed;
     if (config) {
       ActionExecutor executor(state);
       TurnManager turns(executor, *config);
@@ -360,7 +385,8 @@ bool runRuntimeEffectTests() {
                          registry.rule.calls == 1 &&
                          registry.rule.last.hook == HookPoint::BattleStarted &&
                          registry.rule.last.combatants[0].block == 5,
-                     "Custom: assembled relic sees actual hook timing") && passed;
+                     "Custom: assembled relic sees actual hook timing") &&
+               passed;
     } else {
       passed = check(false, "Custom: assembled relic unavailable") && passed;
     }
@@ -373,16 +399,20 @@ bool runRuntimeEffectTests() {
     config.cards = {registry.card, registry.hand};
     config.seats = {{kA, 3, 0}, {kB, 3, 0}};
     config.enemies = {{kEnemy, 0}};
-    config.hooks = {{kActor, {HookPoint::CardResolved, 0,
-                              {CustomEffectSpec{kRule, {0}}}}, &registry}};
+    config.hooks = {
+        {kActor,
+         {HookPoint::CardResolved, 0, {CustomEffectSpec{kRule, {0}}}},
+         &registry}};
     ActionExecutor executor(state);
     TurnManager turns(executor, config);
-    passed = check(turns.TryPlay(kA, kPlayed, {}) == PlayCardResult::Resolved &&
-                       state.players[0].block == 20 && registry.rule.calls == 2 &&
-                       registry.rule.last.hook == HookPoint::CardResolved &&
-                       registry.rule.last.ownHand.size() == 1 &&
-                       state.players[0].piles.resolving.empty(),
-                   "Custom: turn entry and post-card hook use registry") && passed;
+    passed =
+        check(turns.TryPlay(kA, kPlayed, {}) == PlayCardResult::Resolved &&
+                  state.players[0].block == 20 && registry.rule.calls == 2 &&
+                  registry.rule.last.hook == HookPoint::CardResolved &&
+                  registry.rule.last.ownHand.size() == 1 &&
+                  state.players[0].piles.resolving.empty(),
+              "Custom: turn entry and post-card hook use registry") &&
+        passed;
   }
   {
     Registry registry;
@@ -391,11 +421,14 @@ bool runRuntimeEffectTests() {
     registry.card.base.playTargets = {TargetDomain::LivingEnemies, 1, 1};
     registry.card.base.effects = {CustomEffectSpec{kRule, {6}}};
     ActionExecutor executor(state);
-    passed = check(PlayCardSystem::TryPlay(executor, kA, kPlayed,
-                       registry.card, {kEnemy}, &registry) == PlayCardResult::Resolved &&
-                       registry.rule.last.targets == std::vector<EntityId>{kEnemy} &&
-                       state.enemies[0].hp == 39 && state.enemies[0].block == 0,
-                   "Custom: command target read and damage delegated") && passed;
+    passed =
+        check(PlayCardSystem::TryPlay(executor, kA, kPlayed, registry.card,
+                                      {kEnemy},
+                                      &registry) == PlayCardResult::Resolved &&
+                  registry.rule.last.targets == std::vector<EntityId>{kEnemy} &&
+                  state.enemies[0].hp == 39 && state.enemies[0].block == 0,
+              "Custom: command target read and damage delegated") &&
+        passed;
   }
   return passed;
 }

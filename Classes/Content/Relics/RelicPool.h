@@ -52,19 +52,22 @@ class RelicPool {
   friend struct SaveLoadAccess;
   bool Seen(battle::RelicDefinitionId id) const { return seen_.count(id) != 0; }
   void MarkShown(battle::RelicDefinitionId id);
-  std::vector<RegularRelicCandidate> Candidates(const RelicContext& context,
-      RelicSource source, RelicScope scope = RelicScope::Playable) const;
+  std::vector<RegularRelicCandidate> Candidates(
+      const RelicContext& context, RelicSource source,
+      RelicScope scope = RelicScope::Playable) const;
   bool HasUncommon(const RelicContext& context) const;
   std::optional<RelicOffer> Draw(RelicRoom room, const RelicContext& context,
-      battle::DecisionRandom& random, RelicScope scope = RelicScope::Playable);
+                                 battle::DecisionRandom& random,
+                                 RelicScope scope = RelicScope::Playable);
 
  private:
   RelicSet seen_;
 };
 
 // 对同一批候选逐件无放回抽取。某品质为空时只按剩余品质的原权重归一。
-std::optional<battle::RelicDefinitionId> DrawRegularRelic(RelicRoom room,
-    const std::vector<RegularRelicCandidate>& candidates, battle::DecisionRandom& random);
+std::optional<battle::RelicDefinitionId> DrawRegularRelic(
+    RelicRoom room, const std::vector<RegularRelicCandidate>& candidates,
+    battle::DecisionRandom& random);
 
 }  // namespace cts::content
 #endif  // COCOSTHESPIRE_CLASSES_CONTENT_RELICS_RELICPOOL_H_

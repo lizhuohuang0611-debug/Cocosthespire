@@ -104,8 +104,8 @@ TurnConfig MakeConfig() {
   card.id = kCardDef;
   card.base.energyCost = 1;
   card.base.playTargets = {TargetDomain::None, 0, 0};
-  card.base.effects = {PrimitiveEffectSpec{TargetBinding::Actor,
-                                           GainBlockSpec{1}}};
+  card.base.effects = {
+      PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{1}}};
   config.cards = {card};
   return config;
 }
@@ -119,8 +119,10 @@ TurnConfig MakeConfig() {
  ***************************************************************************/
 void Register(TurnConfig& config, EntityId owner, HookPoint point,
               PrimitiveEffect effect) {
-  config.hooks.push_back({owner, HookSpec{point, 0, {
-      PrimitiveEffectSpec{TargetBinding::Actor, effect}}}});
+  config.hooks.push_back(
+      {owner,
+       HookSpec{
+           point, 0, {PrimitiveEffectSpec{TargetBinding::Actor, effect}}}});
 }
 }  // namespace
 
@@ -147,12 +149,16 @@ bool runStatusTurnTests() {
     Register(config, kPartner, HookPoint::TurnStarting, GainBlockSpec{3});
     ActionExecutor executor(state);
     TurnManager turns(executor, config);
-    passed = check(turns.StartFirstRound() == TurnResult::Advanced &&
-                       state.stamp.round == 1 && state.phase == BattlePhase::PlayerAction &&
-                       StatusSystem::Stacks(state, kActor, kStrengthStatus) == 2 &&
-                       state.players[0].piles.hand == std::vector<CardInstanceId>{kCardA} &&
-                       state.players[1].block == 3 && state.players[1].energy == 4,
-                   "P4 turn: battle-start and turn-start hooks run before open") && passed;
+    passed =
+        check(turns.StartFirstRound() == TurnResult::Advanced &&
+                  state.stamp.round == 1 &&
+                  state.phase == BattlePhase::PlayerAction &&
+                  StatusSystem::Stacks(state, kActor, kStrengthStatus) == 2 &&
+                  state.players[0].piles.hand ==
+                      std::vector<CardInstanceId>{kCardA} &&
+                  state.players[1].block == 3 && state.players[1].energy == 4,
+              "P4 turn: battle-start and turn-start hooks run before open") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -169,13 +175,17 @@ bool runStatusTurnTests() {
                        state.players[0].piles.hand.size() == 1 &&
                        state.players[0].piles.draw.size() == 1 &&
                        StatusSystem::Stacks(state, kActor, kWeakStatus) == 1,
-                   "P4 turn: Ready does not trigger hooks or decay") && passed;
-    passed = check(turns.EndTurn(kB) == TurnResult::Advanced &&
-                       state.players[0].piles.hand.empty() &&
-                       state.players[0].piles.discard ==
-                           std::vector<CardInstanceId>{kCardA, extra} &&
-                       StatusSystem::Stacks(state, kActor, kWeakStatus) == 0,
-                   "P4 turn: ending hook draw precedes discard; timed status decays") && passed;
+                   "P4 turn: Ready does not trigger hooks or decay") &&
+             passed;
+    passed =
+        check(
+            turns.EndTurn(kB) == TurnResult::Advanced &&
+                state.players[0].piles.hand.empty() &&
+                state.players[0].piles.discard ==
+                    std::vector<CardInstanceId>{kCardA, extra} &&
+                StatusSystem::Stacks(state, kActor, kWeakStatus) == 0,
+            "P4 turn: ending hook draw precedes discard; timed status decays") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -189,7 +199,8 @@ bool runStatusTurnTests() {
     passed = check(turns.EndTurn(kB) == TurnResult::Advanced &&
                        state.enemies[0].hp == 0 && state.players[0].hp == 33 &&
                        state.enemies[1].hp == 40 && state.stamp.round == 2,
-                   "P4 turn: poison kills first enemy; only second attacks") && passed;
+                   "P4 turn: poison kills first enemy; only second attacks") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -203,7 +214,8 @@ bool runStatusTurnTests() {
     passed = check(turns.EndTurn(kB) == TurnResult::VictoryLocked &&
                        state.phase == BattlePhase::VictorySettlement &&
                        state.stamp.round == 1 && state.players[0].hp == 40,
-                   "P4 turn: poison victory cancels attacks and next round") && passed;
+                   "P4 turn: poison victory cancels attacks and next round") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -216,13 +228,17 @@ bool runStatusTurnTests() {
     ActionExecutor executor(state);
     TurnManager turns(executor, config);
     turns.EndTurn(kA);
-    passed = check(turns.EndTurn(kB) == TurnResult::Advanced &&
-                       state.players[0].hp == 0 && state.players[0].ready &&
-                       state.players[0].piles.hand.empty() &&
-                       state.players[0].block == 0 &&
-                       state.players[1].piles.hand == std::vector<CardInstanceId>{kCardB} &&
-                       state.players[1].energy == 4 && state.stamp.round == 2,
-                   "P4 turn: player poison death skips own preparation, partner continues") && passed;
+    passed =
+        check(
+            turns.EndTurn(kB) == TurnResult::Advanced &&
+                state.players[0].hp == 0 && state.players[0].ready &&
+                state.players[0].piles.hand.empty() &&
+                state.players[0].block == 0 &&
+                state.players[1].piles.hand ==
+                    std::vector<CardInstanceId>{kCardB} &&
+                state.players[1].energy == 4 && state.stamp.round == 2,
+            "P4 turn: player poison death skips own preparation, partner continues") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -234,10 +250,13 @@ bool runStatusTurnTests() {
     ActionExecutor executor(state);
     TurnManager turns(executor, config);
     turns.EndTurn(kA);
-    passed = check(turns.EndTurn(kB) == TurnResult::Defeat &&
-                       state.phase == BattlePhase::Defeat &&
-                       state.players[0].hp == 0 && state.players[1].hp == 0,
-                   "P4 turn: all players die in round-start poison, no open phase") && passed;
+    passed =
+        check(
+            turns.EndTurn(kB) == TurnResult::Defeat &&
+                state.phase == BattlePhase::Defeat &&
+                state.players[0].hp == 0 && state.players[1].hp == 0,
+            "P4 turn: all players die in round-start poison, no open phase") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -248,11 +267,13 @@ bool runStatusTurnTests() {
     ActionExecutor executor(state);
     TurnManager turns(executor, config);
     turns.EndTurn(kA);
-    passed = check(turns.EndTurn(kB) == TurnResult::Advanced &&
-                       state.players[0].hp == 34 &&
-                       StatusSystem::Stacks(state, kEnemy, kStrengthStatus) == 3 &&
-                       StatusSystem::Stacks(state, kEnemy, kWeakStatus) == 0,
-                   "P4 turn: enemy attack uses statuses then timed decay") && passed;
+    passed =
+        check(turns.EndTurn(kB) == TurnResult::Advanced &&
+                  state.players[0].hp == 34 &&
+                  StatusSystem::Stacks(state, kEnemy, kStrengthStatus) == 3 &&
+                  StatusSystem::Stacks(state, kEnemy, kWeakStatus) == 0,
+              "P4 turn: enemy attack uses statuses then timed decay") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -260,15 +281,21 @@ bool runStatusTurnTests() {
     Register(config, kActor, HookPoint::CardResolved, DrawCardsSpec{1});
     ActionExecutor executor(state);
     TurnManager turns(executor, config);
-    passed = check(turns.TryPlay(kA, kCardA, {}) == PlayCardResult::Resolved &&
-                       state.players[0].energy == 0 && state.players[0].block == 1 &&
-                       state.players[0].piles.hand == std::vector<CardInstanceId>{kCardA} &&
-                       state.players[0].piles.resolving.empty() &&
-                       state.players[0].piles.discard.empty(),
-                   "P4 turn: CardResolved sees card after finish, draws it back") && passed;
-    passed = check(turns.TryPlay(kA, kCardA, {}) == PlayCardResult::InsufficientEnergy &&
-                       state.players[0].block == 1 && state.players[0].piles.hand.size() == 1,
-                   "P4 turn: rejected play does not fire CardResolved") && passed;
+    passed =
+        check(turns.TryPlay(kA, kCardA, {}) == PlayCardResult::Resolved &&
+                  state.players[0].energy == 0 && state.players[0].block == 1 &&
+                  state.players[0].piles.hand ==
+                      std::vector<CardInstanceId>{kCardA} &&
+                  state.players[0].piles.resolving.empty() &&
+                  state.players[0].piles.discard.empty(),
+              "P4 turn: CardResolved sees card after finish, draws it back") &&
+        passed;
+    passed = check(turns.TryPlay(kA, kCardA, {}) ==
+                           PlayCardResult::InsufficientEnergy &&
+                       state.players[0].block == 1 &&
+                       state.players[0].piles.hand.size() == 1,
+                   "P4 turn: rejected play does not fire CardResolved") &&
+             passed;
   }
   return passed;
 }

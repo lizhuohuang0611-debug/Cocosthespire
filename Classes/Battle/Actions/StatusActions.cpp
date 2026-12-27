@@ -51,7 +51,8 @@ StepResult Result(StatusResult result) {
 std::int64_t ExtraPoisonTicks(const BattleState& state, EntityId target) {
   std::int64_t extra = 0;
   if (state.findEnemy(target)) {
-    for (const auto& player : state.players) if (player.isAlive()) extra += player.extraPoisonTicks;
+    for (const auto& player : state.players)
+      if (player.isAlive()) extra += player.extraPoisonTicks;
   }
   return extra;
 }
@@ -69,8 +70,10 @@ class PlatingAction final : public GameAction {
     const auto stacks = StatusSystem::Stacks(state, target_, kPlatingStatus);
     if (!stacks) return Fault();
     if (*stacks > 0) {
-      context.scheduleFollowUp(std::make_unique<GainBlockAction>(target_, *stacks));
-      context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(target_, kPlatingStatus, 1));
+      context.scheduleFollowUp(
+          std::make_unique<GainBlockAction>(target_, *stacks));
+      context.scheduleFollowUp(
+          std::make_unique<RemoveStatusAction>(target_, kPlatingStatus, 1));
     }
     return StepCompleted{};
   }
@@ -82,16 +85,17 @@ class PlatingAction final : public GameAction {
 
 int PreviewPoisonDamage(const BattleState& state, EntityId target) {
   if (BattleLifecycle::IsClosed(state)) return 0;
-  const auto stacks = StatusSystem::EffectiveStacks(state, target, kPoisonStatus).value_or(0);
+  const auto stacks =
+      StatusSystem::EffectiveStacks(state, target, kPoisonStatus).value_or(0);
   if (stacks <= 0) return 0;
 
-  // Project only the damage-relevant state. No action, policy, RNG, relic or event
-  // advances; DamageResolver still applies the exact caps and mirror redirection.
+  // 只推演伤害相关状态，沿用 DamageResolver 的上限和镜像转移规则，不推进行为、策略、随机数、遗物或事件。
   BattleState projected;
   if (state.findEnemy(target)) {
     projected.enemies = state.enemies;
   } else {
-    const auto player = std::find_if(state.players.begin(), state.players.end(),
+    const auto player = std::find_if(
+        state.players.begin(), state.players.end(),
         [target](const auto& seat) { return seat.entity == target; });
     if (player == state.players.end()) return 0;
     auto& copy = projected.players.emplace_back();
@@ -105,12 +109,13 @@ int PreviewPoisonDamage(const BattleState& state, EntityId target) {
   auto extra = ExtraPoisonTicks(state, target);
   int total = 0;
   for (int amount = stacks; amount > 0; amount -= kPoisonDecayPerHit) {
-    const auto damage = DamageResolver::Resolve(projected, {std::nullopt, target, amount, DamageKind::Poison});
+    const auto damage = DamageResolver::Resolve(
+        projected, {std::nullopt, target, amount, DamageKind::Poison});
     const auto* hit = std::get_if<DamageResult>(&damage);
     if (!hit || hit->skipped) break;
     total += hit->hp_lost;
-    // A depleted bar stops the forecast (including Dragon with its poison cleared).
-    // Zero HP loss also proves subsequent smaller hits cannot pass the same cap.
+    // 生命条耗尽时停止预测，包括巨龙清除中毒的情况。
+    // 若本次未扣血，后续更小的伤害也无法突破同一上限。
     if (hit->target_died || hit->hp_lost == 0 || extra-- <= 0) break;
   }
   return total;
@@ -146,14 +151,16 @@ StepResult ApplyStatusAction::advance(ActionContext& context,
   }
   auto& state = context.state();
   bool debuffApplied = false;
-  const auto applied = StatusSystem::Apply(state, source_, target_, type_, stacks_, &debuffApplied);
+  const auto applied = StatusSystem::Apply(state, source_, target_, type_,
+                                           stacks_, &debuffApplied);
   if (applied != StatusResult::Changed) return Result(applied);
   if (type_ == kFocusStatus && stacks_ > 0)
     QueueCardTriggers(context, target_, CardTiming::GainedFocus);
   if (debuffApplied && source_ && state.findEnemy(target_)) {
     QueueCardTriggers(context, *source_, CardTiming::AppliedDebuff, target_);
     if (type_ == kVulnerableStatus)
-      QueueCardTriggers(context, *source_, CardTiming::AppliedVulnerable, target_);
+      QueueCardTriggers(context, *source_, CardTiming::AppliedVulnerable,
+                        target_);
   }
   return StepCompleted{};
 }
@@ -166,9 +173,13 @@ StepResult ApplyStatusAction::advance(ActionContext& context,
   说    明：只允许 Attack；保留默认构造参数以兼容现有调用。
  ***************************************************************************/
 StatusDamageAction::StatusDamageAction(EntityId actor, EntityId target,
-                                       std::int32_t base, DamageKind kind, bool card_attack,
-                                       int focus_multiplier)
-    : actor_(actor), target_(target), base_(base), kind_(kind), card_attack_(card_attack),
+                                       std::int32_t base, DamageKind kind,
+                                       bool card_attack, int focus_multiplier)
+    : actor_(actor),
+      target_(target),
+      base_(base),
+      kind_(kind),
+      card_attack_(card_attack),
       focus_multiplier_(focus_multiplier) {}
 
 /***************************************************************************
@@ -194,22 +205,29 @@ StepResult StatusDamageAction::advance(ActionContext& context,
     return Fault();
   }
   const auto* target_enemy = state.findEnemy(target_);
-  if (!*actor_alive || !*target_alive || (target_enemy && target_enemy->dragonTransitionGuard)) {
-    for (auto& player : state.players) if (player.entity == actor_) player.lastDamage.reset();
+  if (!*actor_alive || !*target_alive ||
+      (target_enemy && target_enemy->dragonTransitionGuard)) {
+    for (auto& player : state.players)
+      if (player.entity == actor_) player.lastDamage.reset();
     return StepCompleted{};
   }
-  const auto amount = StatusSystem::AttackAmount(state, actor_, target_, base_, focus_multiplier_);
+  const auto amount = StatusSystem::AttackAmount(state, actor_, target_, base_,
+                                                 focus_multiplier_);
   if (!amount) {
     return Fault();
   }
-  // Measure the status contribution per attack segment, before block and card
-  // relic modifiers. CardAttackDamage mutates one-shot relic state; call it only once.
-  if (const auto aid = StatusSystem::TeammateAttackAid(state, actor_, target_, base_, focus_multiplier_);
+  // 在格挡和卡牌遗物修正前，逐段计算状态贡献。CardAttackDamage 会消耗一次性遗物效果，只能调用一次。
+  if (const auto aid = StatusSystem::TeammateAttackAid(
+          state, actor_, target_, base_, focus_multiplier_);
       aid && (aid->prevented > 0 || aid->bonus > 0)) {
-    context.events().Record(AllyAttackAssistEvent{aid->player, aid->prevented, aid->bonus});
+    context.events().Record(
+        AllyAttackAssistEvent{aid->player, aid->prevented, aid->bonus});
   }
-  const auto damage = card_attack_ ? EventRelicRuntime::CardAttackDamage(state, actor_, target_, *amount) : *amount;
-  context.scheduleFollowUp(std::make_unique<DamageAction>(actor_, target_, damage));
+  const auto damage = card_attack_ ? EventRelicRuntime::CardAttackDamage(
+                                         state, actor_, target_, *amount)
+                                   : *amount;
+  context.scheduleFollowUp(
+      std::make_unique<DamageAction>(actor_, target_, damage));
   return StepCompleted{};
 }
 
@@ -243,19 +261,23 @@ StepResult PoisonTickAction::advance(ActionContext& context,
   if (*stacks == 0) {
     return StepCompleted{};
   }
-  const auto effective = StatusSystem::EffectiveStacks(state, target_, kPoisonStatus);
+  const auto effective =
+      StatusSystem::EffectiveStacks(state, target_, kPoisonStatus);
   if (!effective) return Fault();
   if (*effective == 0) {
     // 沉睡时只衰减自然结算的一层；主动触毒和触媒追加均不消耗层数。
     if (trigger_ == Trigger::Extra) return StepCompleted{};
-    return Result(StatusSystem::Remove(state, target_, kPoisonStatus, kPoisonDecayPerHit));
+    return Result(StatusSystem::Remove(state, target_, kPoisonStatus,
+                                       kPoisonDecayPerHit));
   }
   // 仅首段汇总存活玩家的触媒。每次仅接续一段，减层后重读，死亡或无毒即止。
-  const std::int64_t extra = remaining_ ? *remaining_ : ExtraPoisonTicks(state, target_);
+  const std::int64_t extra =
+      remaining_ ? *remaining_ : ExtraPoisonTicks(state, target_);
   // 多来源毒层不归为某个单一攻击者，避免误用攻击修正或烧血规则。
   context.scheduleFollowUp(std::make_unique<DamageAction>(
       std::nullopt, target_, *effective, DamageKind::Poison));
-  context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(target_, kPoisonStatus, kPoisonDecayPerHit));
+  context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(
+      target_, kPoisonStatus, kPoisonDecayPerHit));
   if (extra > 0) {
     auto next = std::make_unique<PoisonTickAction>(target_, Trigger::Extra);
     next->remaining_ = extra - 1;
@@ -282,7 +304,7 @@ DecayTimedStatusesAction::DecayTimedStatusesAction(EntityId target)
   说    明：先检查记录，再分别减一；死亡者不参与。
  ***************************************************************************/
 StepResult DecayTimedStatusesAction::advance(ActionContext& context,
-                                              const ResumeInput&) {
+                                             const ResumeInput&) {
   auto& state = context.state();
   if (BattleLifecycle::IsClosed(state)) {
     return StepCancelChain{};
@@ -293,25 +315,35 @@ StepResult DecayTimedStatusesAction::advance(ActionContext& context,
     return Fault();
   }
   if (StatusSystem::Decay(state, target_, kWeakStatus) == StatusResult::Fault ||
-      StatusSystem::Decay(state, target_, kVulnerableStatus) == StatusResult::Fault ||
-      StatusSystem::Decay(state, target_, kFrailStatus) == StatusResult::Fault ||
+      StatusSystem::Decay(state, target_, kVulnerableStatus) ==
+          StatusResult::Fault ||
+      StatusSystem::Decay(state, target_, kFrailStatus) ==
+          StatusResult::Fault ||
       StatusSystem::Decay(state, target_, kRendStatus) == StatusResult::Fault ||
-      StatusSystem::Remove(state, target_, kTemporaryStrengthStatus, std::nullopt) == StatusResult::Fault ||
-      StatusSystem::Remove(state, target_, kTemporaryDexterityStatus, std::nullopt) == StatusResult::Fault) {
+      StatusSystem::Remove(state, target_, kTemporaryStrengthStatus,
+                           std::nullopt) == StatusResult::Fault ||
+      StatusSystem::Remove(state, target_, kTemporaryDexterityStatus,
+                           std::nullopt) == StatusResult::Fault) {
     return Fault();
   }
-  const auto regeneration = StatusSystem::Stacks(state, target_, kRegenerationStatus);
+  const auto regeneration =
+      StatusSystem::Stacks(state, target_, kRegenerationStatus);
   if (!regeneration) return Fault();
   if (*regeneration > 0) {
     if (auto* enemy = state.findEnemy(target_)) {
       if (enemy->hp > enemy->maxHp) return Fault();
-      // Use base stacks for decay, and scale the current healing amount only.
-      const auto healing = ScaleEnemyValue(*regeneration, state.enemyScalingMultiplier);
+      // 按基础层数衰减，只缩放本次治疗量。
+      const auto healing =
+          ScaleEnemyValue(*regeneration, state.enemyScalingMultiplier);
       enemy->hp += std::min(healing, enemy->maxHp - enemy->hp);
-      if (StatusSystem::Decay(state, target_, kRegenerationStatus) == StatusResult::Fault) return Fault();
+      if (StatusSystem::Decay(state, target_, kRegenerationStatus) ==
+          StatusResult::Fault)
+        return Fault();
     } else {
-      context.scheduleFollowUp(std::make_unique<HealAction>(target_, *regeneration));
-      context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(target_, kRegenerationStatus, 1));
+      context.scheduleFollowUp(
+          std::make_unique<HealAction>(target_, *regeneration));
+      context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(
+          target_, kRegenerationStatus, 1));
     }
   }
   return StepCompleted{};

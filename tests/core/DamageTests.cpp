@@ -128,7 +128,8 @@ bool runDamageTests() {
     auto result = DamageResolver::Resolve(state, {kPlayerOne, kEnemyOne, 6});
     passed = check(Matches(result, 0, 6) && state.enemies[0].hp == 34 &&
                        state.players[0].hp == 50 && state.enemies[1].hp == 40,
-                   "Damage: attack changes only the target") && passed;
+                   "Damage: attack changes only the target") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -136,7 +137,8 @@ bool runDamageTests() {
     auto result = DamageResolver::Resolve(state, {kPlayerOne, kEnemyOne, 6});
     passed = check(Matches(result, 6, 0) && state.enemies[0].hp == 40 &&
                        state.enemies[0].block == 4,
-                   "Damage: block absorbs full attack") && passed;
+                   "Damage: block absorbs full attack") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -144,7 +146,8 @@ bool runDamageTests() {
     auto result = DamageResolver::Resolve(state, {kPlayerOne, kEnemyOne, 6});
     passed = check(Matches(result, 3, 3) && state.enemies[0].hp == 37 &&
                        state.enemies[0].block == 0,
-                   "Damage: remaining attack reduces HP") && passed;
+                   "Damage: remaining attack reduces HP") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -152,7 +155,8 @@ bool runDamageTests() {
     auto result = DamageResolver::Resolve(state, {kEnemyOne, kPlayerTwo, 6});
     passed = check(Matches(result, 3, 3) && state.players[1].hp == 37 &&
                        state.players[1].block == 0 && state.players[0].hp == 50,
-                   "Damage: enemy can attack a specific player") && passed;
+                   "Damage: enemy can attack a specific player") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -165,10 +169,10 @@ bool runDamageTests() {
                    "Damage: overkill clamps HP loss and detects death") &&
              passed;
     result = DamageResolver::Resolve(state, {kPlayerTwo, kEnemyOne, 9});
-    passed = check(Matches(result, 0, 0, false, true) &&
-                       state.enemies[0].hp == 0,
-                   "Damage: dead target is skipped without a new death") &&
-             passed;
+    passed =
+        check(Matches(result, 0, 0, false, true) && state.enemies[0].hp == 0,
+              "Damage: dead target is skipped without a new death") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -177,7 +181,8 @@ bool runDamageTests() {
         state, {std::nullopt, kPlayerOne, 6, DamageKind::Poison});
     passed = check(Matches(result, 0, 6) && state.players[0].hp == 44 &&
                        state.players[0].block == 10,
-                   "Damage: poison bypasses block") && passed;
+                   "Damage: poison bypasses block") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -186,7 +191,8 @@ bool runDamageTests() {
         state, {kPlayerOne, kPlayerOne, 6, DamageKind::HpCost});
     passed = check(Matches(result, 0, 6) && state.players[0].hp == 44 &&
                        state.players[0].block == 10,
-                   "Damage: HP cost bypasses block") && passed;
+                   "Damage: HP cost bypasses block") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -194,7 +200,8 @@ bool runDamageTests() {
     auto result = DamageResolver::Resolve(state, {kPlayerOne, kEnemyOne, 0});
     passed = check(Matches(result, 0, 0) && state.enemies[0].hp == 40 &&
                        state.enemies[0].block == 7,
-                   "Damage: zero amount changes nothing") && passed;
+                   "Damage: zero amount changes nothing") &&
+             passed;
     result = DamageResolver::Resolve(state, {kPlayerOne, kEnemyOne, -1});
     passed = check(IsFault(result, ActionFaultCode::InvalidEffect) &&
                        state.enemies[0].hp == 40 && state.enemies[0].block == 7,
@@ -209,19 +216,19 @@ bool runDamageTests() {
   }
   {
     auto state = MakeBattle();
-    auto result = DamageResolver::Resolve(
-        state, {kPlayerOne, EntityId{999}, 6});
+    auto result =
+        DamageResolver::Resolve(state, {kPlayerOne, EntityId{999}, 6});
     passed = check(IsFault(result, ActionFaultCode::StateInvariant) &&
                        state.enemies[0].hp == 40,
                    "Damage: unknown internal target is a state fault") &&
              passed;
     state.enemies[0].block = -1;
     result = DamageResolver::Resolve(state, {kPlayerOne, kEnemyOne, 6});
-    passed = check(IsFault(result, ActionFaultCode::StateInvariant) &&
-                       state.enemies[0].hp == 40 &&
-                       state.enemies[0].block == -1,
-                   "Damage: invalid state is not silently repaired") &&
-             passed;
+    passed =
+        check(IsFault(result, ActionFaultCode::StateInvariant) &&
+                  state.enemies[0].hp == 40 && state.enemies[0].block == -1,
+              "Damage: invalid state is not silently repaired") &&
+        passed;
   }
 
   // 二、通过行为层验证实际调用链，不能用直接修改 HP 代替执行行为。
@@ -231,13 +238,16 @@ bool runDamageTests() {
     auto action = std::make_unique<DamageAction>(kPlayerOne, kEnemyOne, 6);
     executor.begin(std::move(action));
     passed = check(!action && state.enemies[0].hp == 40,
-                   "DamageAction: enqueue does not apply damage") && passed;
+                   "DamageAction: enqueue does not apply damage") &&
+             passed;
     passed = check(executor.runUntilBlocked() == ExecutorState::Idle &&
                        state.enemies[0].hp == 34 && !executor.lastFault(),
-                   "DamageAction: executor applies real damage") && passed;
+                   "DamageAction: executor applies real damage") &&
+             passed;
     passed = check(executor.runUntilBlocked() == ExecutorState::Idle &&
                        state.enemies[0].hp == 34,
-                   "DamageAction: completed action is not repeated") && passed;
+                   "DamageAction: completed action is not repeated") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -245,16 +255,15 @@ bool runDamageTests() {
     ActionExecutor executor(state);
     // 第一击消耗 5 格挡、扣 1 HP；第二击读取更新后的格挡，扣 6 HP。
     // 两名玩家攻击共享敌人，但不改变任何人的能量。
-    executor.begin(std::make_unique<DamageSequenceAction>(
-        std::vector<DamageRequest>{{kPlayerOne, kEnemyOne, 6},
-                                   {kPlayerTwo, kEnemyOne, 6}}));
-    passed = check(executor.runUntilBlocked() == ExecutorState::Idle &&
-                       state.enemies[0].hp == 33 &&
-                       state.enemies[0].block == 0 &&
-                       state.players[0].energy == 3 &&
-                       state.players[1].energy == 3,
-                   "DamageAction: follow-ups read updated shared state") &&
-             passed;
+    executor.begin(
+        std::make_unique<DamageSequenceAction>(std::vector<DamageRequest>{
+            {kPlayerOne, kEnemyOne, 6}, {kPlayerTwo, kEnemyOne, 6}}));
+    passed =
+        check(executor.runUntilBlocked() == ExecutorState::Idle &&
+                  state.enemies[0].hp == 33 && state.enemies[0].block == 0 &&
+                  state.players[0].energy == 3 && state.players[1].energy == 3,
+              "DamageAction: follow-ups read updated shared state") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -279,12 +288,12 @@ bool runDamageTests() {
         std::vector<DamageRequest>{{kPlayerOne, kEnemyOne, 6},
                                    {kPlayerOne, EntityId{999}, 6},
                                    {kPlayerTwo, kEnemyOne, 6}}));
-    passed = check(executor.runUntilBlocked() == ExecutorState::Stopped &&
-                       executor.lastFault() ==
-                           ActionFaultCode::StateInvariant &&
-                       state.enemies[0].hp == 34,
-                   "DamageAction: internal fault stops remaining chain") &&
-             passed;
+    passed =
+        check(executor.runUntilBlocked() == ExecutorState::Stopped &&
+                  executor.lastFault() == ActionFaultCode::StateInvariant &&
+                  state.enemies[0].hp == 34,
+              "DamageAction: internal fault stops remaining chain") &&
+        passed;
   }
   return passed;
 }

@@ -19,7 +19,8 @@ namespace cts::battle {
   返 回 值：见同名头文件声明。
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
-LocalBattleClient::LocalBattleClient(const ContentRegistry& content, PlayerId player)
+LocalBattleClient::LocalBattleClient(const ContentRegistry& content,
+                                     PlayerId player)
     : core_(content), player_(player) {}
 
 /***************************************************************************
@@ -54,7 +55,7 @@ BattleStartResult LocalBattleClient::start(const BattleSetup& setup) {
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
 CommandId LocalBattleClient::submit(BattleViewStamp observed,
-                                     BattleCommand command) {
+                                    BattleCommand command) {
   if (!battle_ || !latest_ || stopped_) {
     throw std::logic_error("Local battle not available");
   }
@@ -62,7 +63,8 @@ CommandId LocalBattleClient::submit(BattleViewStamp observed,
     throw std::overflow_error("Local command ID exhausted");
   }
   const CommandId id{next_id_++};
-  CommandEnvelope envelope{observed, player_, id, next_sequence_, std::move(command)};
+  CommandEnvelope envelope{observed, player_, id, next_sequence_,
+                           std::move(command)};
   AcceptUpdate(core_.submit(player_, envelope));
   return id;
 }
@@ -98,7 +100,8 @@ std::vector<BattleUpdate> LocalBattleClient::pollUpdates() {
   返 回 值：见同名头文件声明。
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
-BattleUpdate LocalBattleClient::abort(BattleId battle, BattleStopReason reason) {
+BattleUpdate LocalBattleClient::abort(BattleId battle,
+                                      BattleStopReason reason) {
   auto update = core_.abort(battle, reason);
   if (update.stopped || update.frame || !update.results.empty()) {
     AcceptUpdate(update);
@@ -115,12 +118,15 @@ BattleUpdate LocalBattleClient::abort(BattleId battle, BattleStopReason reason) 
  ***************************************************************************/
 void LocalBattleClient::AcceptUpdate(BattleUpdate update) {
   for (const auto& result : update.results) {
-    if (battle_ && result.key.battle == *battle_ && result.key.player == player_) {
+    if (battle_ && result.key.battle == *battle_ &&
+        result.key.player == player_) {
       next_sequence_ = std::max(next_sequence_, result.nextExpectedSequence);
     }
   }
-  if (update.frame && battle_ && update.frame->snapshot.stamp.battle == *battle_ &&
-      (!latest_ || update.frame->snapshot.stamp.version > latest_->stamp.version)) {
+  if (update.frame && battle_ &&
+      update.frame->snapshot.stamp.battle == *battle_ &&
+      (!latest_ ||
+       update.frame->snapshot.stamp.version > latest_->stamp.version)) {
     latest_ = update.frame->snapshot;
   }
   if (update.stopped) stopped_ = true;

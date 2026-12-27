@@ -31,25 +31,33 @@ std::optional<OfferRule> OfferFor(Id id, std::size_t option, CardPool pool) {
     return OfferRule{CardPool::Colorless, Rarity::Uncommon};
   }
   if (id == Id::T07) return OfferRule{pool, Rarity::Common, false, 2};
-  if ((id == Id::T10 || id == Id::T08) && option == 1) return OfferRule{pool, Rarity::Common, true};
-  if (id == Id::T09 && option < 2) return OfferRule{pool, Rarity::Uncommon, false, 1,
-                                                   option == 0 ? CardKind::Attack : CardKind::Skill};
+  if ((id == Id::T10 || id == Id::T08) && option == 1)
+    return OfferRule{pool, Rarity::Common, true};
+  if (id == Id::T09 && option < 2)
+    return OfferRule{pool, Rarity::Uncommon, false, 1,
+                     option == 0 ? CardKind::Attack : CardKind::Skill};
   if ((id == Id::T17 && option == 1) || (id == Id::D06 && option == 0)) {
     return OfferRule{pool, Rarity::Rare};
   }
-  if (id == Id::Y06) return OfferRule{pool, Rarity::Common, true, 1,
-                                     option == 0 ? CardKind::Attack : CardKind::Skill};
-  if (id == Id::D01 && option == 1) return OfferRule{CardPool::Colorless, Rarity::Rare};
-  if (id == Id::D04 && option == 1) return OfferRule{pool, Rarity::Uncommon, true};
+  if (id == Id::Y06)
+    return OfferRule{pool, Rarity::Common, true, 1,
+                     option == 0 ? CardKind::Attack : CardKind::Skill};
+  if (id == Id::D01 && option == 1)
+    return OfferRule{CardPool::Colorless, Rarity::Rare};
+  if (id == Id::D04 && option == 1)
+    return OfferRule{pool, Rarity::Uncommon, true};
   return std::nullopt;
 }
 
 std::vector<DeckEntry> Choices(const OfferRule& rule, bool duo) {
   auto pool = PlayableRewardCards(rule.pool, duo, rule.rarity, rule.upgraded);
   if (rule.kind) {
-    pool.erase(std::remove_if(pool.begin(), pool.end(), [&](const auto& e) {
-      return FindCardInfo(e.definition)->kind != *rule.kind;
-    }), pool.end());
+    pool.erase(std::remove_if(pool.begin(), pool.end(),
+                              [&](const auto& e) {
+                                return FindCardInfo(e.definition)->kind !=
+                                       *rule.kind;
+                              }),
+               pool.end());
   }
   return pool;
 }
@@ -57,121 +65,202 @@ std::vector<DeckEntry> Choices(const OfferRule& rule, bool duo) {
 class EventRandom final : public battle::DecisionRandom {
  public:
   explicit EventRandom(Random& random) : random_(random) {}
-  std::uint32_t uniformIndex(std::uint32_t n) override { return random_.Below(static_cast<int>(n)); }
+  std::uint32_t uniformIndex(std::uint32_t n) override {
+    return random_.Below(static_cast<int>(n));
+  }
+
  private:
   Random& random_;
 };
 
-enum class Edit { None, Remove, RemoveCurse, Upgrade, Basic, Attack, Skill, Common, Advanced, Copy,
-                  Transform, TransformUpgraded, Sell };
+enum class Edit {
+  None,
+  Remove,
+  RemoveCurse,
+  Upgrade,
+  Basic,
+  Attack,
+  Skill,
+  Common,
+  Advanced,
+  Copy,
+  Transform,
+  TransformUpgraded,
+  Sell
+};
 
 Edit TargetFor(Id id, std::size_t option, std::uint32_t round) {
-  if (id == Id::T02 && option < 2) return option ? Edit::Transform : Edit::Basic;
+  if (id == Id::T02 && option < 2)
+    return option ? Edit::Transform : Edit::Basic;
   if (id == Id::Y04 && option == 1) return Edit::Skill;
-  if (id == Id::Z05 && option < 2) return option ? Edit::TransformUpgraded : Edit::Common;
+  if (id == Id::Z05 && option < 2)
+    return option ? Edit::TransformUpgraded : Edit::Common;
   if (id == Id::T25 && option == 0) return Edit::Sell;
   if (id == Id::T05 && option < 2) return option ? Edit::Skill : Edit::Attack;
   if (id == Id::T19) return option ? Edit::Common : Edit::Remove;
   if ((id == Id::Y03 || id == Id::T15) && option == 1) return Edit::Upgrade;
   if (option != 0) return Edit::None;
   switch (id) {
-    case Id::T13: case Id::D03: return Edit::Remove;
-    case Id::T18: return Edit::RemoveCurse;
-    case Id::T22: return round && round <= 3 ? Edit::Upgrade : Edit::None;
-    case Id::Y05: return round ? Edit::Common : Edit::None;
-    case Id::Z08: return Edit::Advanced;
-    case Id::Z04: return Edit::Copy;
-    case Id::T10: return Edit::Transform;
-    case Id::D08: return Edit::TransformUpgraded;
-    case Id::D04: return Edit::Upgrade;
-    default: return Edit::None;
+    case Id::T13:
+    case Id::D03:
+      return Edit::Remove;
+    case Id::T18:
+      return Edit::RemoveCurse;
+    case Id::T22:
+      return round && round <= 3 ? Edit::Upgrade : Edit::None;
+    case Id::Y05:
+      return round ? Edit::Common : Edit::None;
+    case Id::Z08:
+      return Edit::Advanced;
+    case Id::Z04:
+      return Edit::Copy;
+    case Id::T10:
+      return Edit::Transform;
+    case Id::D08:
+      return Edit::TransformUpgraded;
+    case Id::D04:
+      return Edit::Upgrade;
+    default:
+      return Edit::None;
   }
 }
 
-std::vector<DeckEntry> Replacements(const DeckEntry& card, bool duo, bool upgraded) {
+std::vector<DeckEntry> Replacements(const DeckEntry& card, bool duo,
+                                    bool upgraded) {
   auto pool = TransformCandidates(card.definition, duo);
   for (auto& replacement : pool) replacement.upgraded = upgraded;
-  pool.erase(std::remove_if(pool.begin(), pool.end(), [](const auto& item) {
-    return !FindCardInfo(item.definition)->CanPlayForm(item.upgraded);
-  }), pool.end());
+  pool.erase(
+      std::remove_if(
+          pool.begin(), pool.end(),
+          [](const auto& item) {
+            return !FindCardInfo(item.definition)->CanPlayForm(item.upgraded);
+          }),
+      pool.end());
   return pool;
 }
 
-bool LegalTarget(Edit edit, const EventPlayer& p, const DeckEntry& entry, bool duo) {
+bool LegalTarget(Edit edit, const EventPlayer& p, const DeckEntry& entry,
+                 bool duo) {
   const auto* card = FindCardInfo(entry.definition);
   if (!card || !card->CanPlayForm(entry.upgraded)) return false;
-  const bool upgrade = CanUpgradeEventCard(entry) && NextCardUpgrade(entry).has_value();
+  const bool upgrade =
+      CanUpgradeEventCard(entry) && NextCardUpgrade(entry).has_value();
   switch (edit) {
-    case Edit::Remove: return CanRemoveEventCard(entry);
-    case Edit::RemoveCurse: return card->kind == CardKind::Curse && CanRemoveEventCard(entry);
-    case Edit::Upgrade: return upgrade;
-    case Edit::Basic: return upgrade && card->rarity == Rarity::Basic && card->pool == p.character;
-    case Edit::Sell: return EventSalePrice(p, entry, duo) > 0;
-    case Edit::Attack: return upgrade && card->kind == CardKind::Attack;
-    case Edit::Skill: return upgrade && card->kind == CardKind::Skill;
-    case Edit::Common: return upgrade && card->rarity == Rarity::Common;
-    case Edit::Advanced: return upgrade && card->pool == p.character &&
-        (card->rarity == Rarity::Uncommon || card->rarity == Rarity::Rare);
-    case Edit::Copy: return p.canAddCard && p.deck.size() < 4096 &&
-        card->pool == p.character && card->rarity == Rarity::Common;
-    case Edit::Transform: case Edit::TransformUpgraded:
+    case Edit::Remove:
+      return CanRemoveEventCard(entry);
+    case Edit::RemoveCurse:
+      return card->kind == CardKind::Curse && CanRemoveEventCard(entry);
+    case Edit::Upgrade:
+      return upgrade;
+    case Edit::Basic:
+      return upgrade && card->rarity == Rarity::Basic &&
+             card->pool == p.character;
+    case Edit::Sell:
+      return EventSalePrice(p, entry, duo) > 0;
+    case Edit::Attack:
+      return upgrade && card->kind == CardKind::Attack;
+    case Edit::Skill:
+      return upgrade && card->kind == CardKind::Skill;
+    case Edit::Common:
+      return upgrade && card->rarity == Rarity::Common;
+    case Edit::Advanced:
+      return upgrade && card->pool == p.character &&
+             (card->rarity == Rarity::Uncommon || card->rarity == Rarity::Rare);
+    case Edit::Copy:
+      return p.canAddCard && p.deck.size() < 4096 &&
+             card->pool == p.character && card->rarity == Rarity::Common;
+    case Edit::Transform:
+    case Edit::TransformUpgraded:
       return card->pool == p.character && card->rarity != Rarity::Special &&
              !Replacements(entry, duo, edit == Edit::TransformUpgraded).empty();
-    default: return false;
+    default:
+      return false;
   }
 }
 
 bool EditDeck(const EventRoom& room, const EventPlayer& p, bool duo,
-              const std::vector<std::size_t>& indices, Random& rng, EventChange& change) {
+              const std::vector<std::size_t>& indices, Random& rng,
+              EventChange& change) {
   const auto id = room.id;
   const auto edit = TargetFor(id, change.option, room.victoryRound);
   if (edit == Edit::None) return indices.empty();
-  const bool optional = edit == Edit::Common && (id == Id::T19 || id == Id::Z05);
+  const bool optional =
+      edit == Edit::Common && (id == Id::T19 || id == Id::Z05);
   const bool bonus = id == Id::T22 || id == Id::Y05;
   if (indices.empty()) {
     if (optional || id == Id::T22) return true;
-    return bonus && std::none_of(p.deck.begin(), p.deck.end(), [&](const auto& e) {
-        return LegalTarget(edit, p, e, duo);
-      });
+    return bonus &&
+           std::none_of(p.deck.begin(), p.deck.end(), [&](const auto& e) {
+             return LegalTarget(edit, p, e, duo);
+           });
   }
   if (indices.size() > (optional ? 2u : 1u) ||
-      (indices.size() == 2 && indices[0] == indices[1])) return false;
+      (indices.size() == 2 && indices[0] == indices[1]))
+    return false;
   auto& deck = change.changedDeck.emplace(p.deck);
   for (const auto i : indices) {
-    if (i >= p.deck.size() || !LegalTarget(edit, p, p.deck[i], duo)) return false;
+    if (i >= p.deck.size() || !LegalTarget(edit, p, p.deck[i], duo))
+      return false;
     if (edit == Edit::Sell) {
       change.soldCard = i;
       change.goldDelta = EventSalePrice(p, p.deck[i], duo);
     }
-    if (edit == Edit::Remove || edit == Edit::RemoveCurse || edit == Edit::Sell) deck.erase(deck.begin() + i);
-    else if (edit == Edit::Copy) deck.push_back(p.deck[i]);
+    if (edit == Edit::Remove || edit == Edit::RemoveCurse || edit == Edit::Sell)
+      deck.erase(deck.begin() + i);
+    else if (edit == Edit::Copy)
+      deck.push_back(p.deck[i]);
     else if (edit == Edit::Transform || edit == Edit::TransformUpgraded) {
       auto pool = Replacements(p.deck[i], duo, edit == Edit::TransformUpgraded);
       deck[i] = pool[rng.Below(static_cast<int>(pool.size()))];
-    } else deck[i] = NextCardUpgrade(deck[i]).value();
+    } else
+      deck[i] = NextCardUpgrade(deck[i]).value();
   }
   return true;
 }
 
 // 只处理已确认的分支，随机结果不能在预览或投票时掷出。
-void ApplyBranch(const EventRoom& room, const EventPlayer& p, Random& rng, EventChange& c) {
+void ApplyBranch(const EventRoom& room, const EventPlayer& p, Random& rng,
+                 EventChange& c) {
   const auto id = room.id;
   const auto option = c.option;
   const auto heal = [&](int n) { c.hpDelta = std::min(n, p.maxHp - p.hp); };
   const auto grow = [&](int n) { c.hpDelta = c.maxHpDelta = n; };
-  const auto gold = [&](int n) { if (p.canGainGold) c.goldDelta = n; };
-  const auto potion = [&] { if (p.canGainPotion) c.request = EventRequest::Potion; };
+  const auto gold = [&](int n) {
+    if (p.canGainGold) c.goldDelta = n;
+  };
+  const auto potion = [&] {
+    if (p.canGainPotion) c.request = EventRequest::Potion;
+  };
   if (option == 0) {
     for (const auto& relic : EventRelics()) {
-      if (relic.source == id) { c.eventRelic = relic.id; return; }
+      if (relic.source == id) {
+        c.eventRelic = relic.id;
+        return;
+      }
     }
   }
   switch (id) {
-    case Id::T01: if (option == 0) heal(14); else grow(4); break;
-    case Id::T03: if (option == 0) gold(25); break;
-    case Id::T04: if (option < 2) potion(); else c.request = EventRequest::NextBattle; break;
-    case Id::T05: if (option == 2) c.request = EventRequest::NextBattle; break;
-    case Id::T06: if (option == 0) gold(20); break;
+    case Id::T01:
+      if (option == 0)
+        heal(14);
+      else
+        grow(4);
+      break;
+    case Id::T03:
+      if (option == 0) gold(25);
+      break;
+    case Id::T04:
+      if (option < 2)
+        potion();
+      else
+        c.request = EventRequest::NextBattle;
+      break;
+    case Id::T05:
+      if (option == 2) c.request = EventRequest::NextBattle;
+      break;
+    case Id::T06:
+      if (option == 0) gold(20);
+      break;
     case Id::T24:
       if (option == 0) {
         c.goldDelta = -kCommonTradePrice;
@@ -188,68 +277,165 @@ void ApplyBranch(const EventRoom& room, const EventPlayer& p, Random& rng, Event
         c.request = EventRequest::UncommonRelic;
       }
       break;
-    case Id::T27: if (option == 0) c.request = EventRequest::UncommonRelic; break;
-    case Id::T08: if (option == 0) c.request = EventRequest::CommonRelic; break;
+    case Id::T27:
+      if (option == 0) c.request = EventRequest::UncommonRelic;
+      break;
+    case Id::T08:
+      if (option == 0) c.request = EventRequest::CommonRelic;
+      break;
     case Id::T21:
       if (option < 2) {
         c.goldDelta = option == 0 ? -50 : -25;
         c.changedDeck = p.deck;
-        c.changedDeck->push_back({CardId(CardPool::Event, option == 0 ? 11 : 21), false});
+        c.changedDeck->push_back(
+            {CardId(CardPool::Event, option == 0 ? 11 : 21), false});
       }
       break;
-    case Id::T07: case Id::T10: case Id::T19: case Id::Z04:
-    case Id::Y03: case Id::D01: case Id::D03: case Id::D04: break;
-    case Id::T11: if (option == 0) heal(p.maxHp / 5); else if (option == 1) c.request = EventRequest::NextBattle; break;
-    case Id::T12: if (option == 0) grow(3); else c.request = EventRequest::NextBattle; break;
-    case Id::T13: if (option == 0) c.goldDelta = -45; break;
-    case Id::T14: if (option == 0) { c.hpDelta = -8; potion(); } break;
+    case Id::T07:
+    case Id::T10:
+    case Id::T19:
+    case Id::Z04:
+    case Id::Y03:
+    case Id::D01:
+    case Id::D03:
+    case Id::D04:
+      break;
+    case Id::T11:
+      if (option == 0)
+        heal(p.maxHp / 5);
+      else if (option == 1)
+        c.request = EventRequest::NextBattle;
+      break;
+    case Id::T12:
+      if (option == 0)
+        grow(3);
+      else
+        c.request = EventRequest::NextBattle;
+      break;
+    case Id::T13:
+      if (option == 0) c.goldDelta = -45;
+      break;
+    case Id::T14:
+      if (option == 0) {
+        c.hpDelta = -8;
+        potion();
+      }
+      break;
     case Id::T15:
       c.hpDelta = option == 0 ? -6 : -10;
       if (option == 0) c.request = EventRequest::NextBattle;
       break;
     case Id::T16:
-      if (option == 0) { if (rng.Below(100) < 65) gold(70); else c.hpDelta = -10; }
+      if (option == 0) {
+        if (rng.Below(100) < 65)
+          gold(70);
+        else
+          c.hpDelta = -10;
+      }
       break;
-    case Id::T17: if (option == 0) gold(45); break;
-    case Id::T18: if (option == 1) grow(7); break;
+    case Id::T17:
+      if (option == 0) gold(45);
+      break;
+    case Id::T18:
+      if (option == 1) grow(7);
+      break;
     case Id::T20:
       c.hpDelta = option == 0 ? -5 : -3;
-      if (option == 0) gold(35); else c.request = EventRequest::NextBattle;
+      if (option == 0)
+        gold(35);
+      else
+        c.request = EventRequest::NextBattle;
       break;
-    case Id::T22: case Id::Y05: case Id::Y07:
+    case Id::T22:
+    case Id::Y05:
+    case Id::Y07:
       if (option == 1) c.request = EventRequest::NextBattle;
       break;
     case Id::T23:
-      if (option == 0) { if (room.rematch) c.request = EventRequest::UncommonRelic; else gold(45); }
+      if (option == 0) {
+        if (room.rematch)
+          c.request = EventRequest::UncommonRelic;
+        else
+          gold(45);
+      }
       break;
-    case Id::Y01: gold(55); break;
-    case Id::Y02: heal(6); break;
-    case Id::Y06: break;
+    case Id::Y01:
+      gold(55);
+      break;
+    case Id::Y02:
+      heal(6);
+      break;
+    case Id::Y06:
+      break;
     case Id::Y08:
       c.hpDelta = option == 0 ? -4 : -12;
       gold(option == 0 ? 60 : 100);
       break;
-    case Id::Z02: gold(25); break;
-    case Id::Z03: heal(18); break;
-    case Id::Z06: if (option == 0) potion(); else c.request = EventRequest::NextBattle; break;
-    case Id::Z08: if (option == 0) { c.goldDelta = -65; potion(); } break;
-    case Id::D05: if (option == 0) gold(40); else c.request = EventRequest::NextBattle; break;
-    case Id::D07: if (option == 0) gold(60); else c.request = EventRequest::NextBattle; break;
-    case Id::D08: if (option == 0) c.hpDelta = -12; else heal(10); break;
-    case Id::F01: case Id::F02: case Id::F03: case Id::F04: case Id::F05:
+    case Id::Z02:
+      gold(25);
+      break;
+    case Id::Z03:
+      heal(18);
+      break;
+    case Id::Z06:
+      if (option == 0)
+        potion();
+      else
+        c.request = EventRequest::NextBattle;
+      break;
+    case Id::Z08:
+      if (option == 0) {
+        c.goldDelta = -65;
+        potion();
+      }
+      break;
+    case Id::D05:
+      if (option == 0)
+        gold(40);
+      else
+        c.request = EventRequest::NextBattle;
+      break;
+    case Id::D07:
+      if (option == 0)
+        gold(60);
+      else
+        c.request = EventRequest::NextBattle;
+      break;
+    case Id::D08:
+      if (option == 0)
+        c.hpDelta = -12;
+      else
+        heal(10);
+      break;
+    case Id::F01:
+    case Id::F02:
+    case Id::F03:
+    case Id::F04:
+    case Id::F05:
       c.request = EventRequest::DragonPreparation;
       break;
-    case Id::T02: case Id::T09: case Id::T25: case Id::Z05: break;
-    case Id::Y04: if (option == 0) c.request = EventRequest::NextBattle; break;
-    case Id::D06: if (option == 1) c.request = EventRequest::NextBattle; break;
-    case Id::Z01: case Id::Z07: case Id::D02:
+    case Id::T02:
+    case Id::T09:
+    case Id::T25:
+    case Id::Z05:
+      break;
+    case Id::Y04:
+      if (option == 0) c.request = EventRequest::NextBattle;
+      break;
+    case Id::D06:
+      if (option == 1) c.request = EventRequest::NextBattle;
+      break;
+    case Id::Z01:
+    case Id::Z07:
+    case Id::D02:
       c.request = EventRequest::NextBattle;
       break;
   }
 }
 }  // namespace
 
-EventTargetRule EventTargetRuleFor(EventId id, std::size_t option, std::uint32_t victoryRound,
+EventTargetRule EventTargetRuleFor(EventId id, std::size_t option,
+                                   std::uint32_t victoryRound,
                                    const EventPlayer& player, bool duo) {
   EventTargetRule rule;
   if (id == Id::T27 && option == 0) {
@@ -261,7 +447,8 @@ EventTargetRule EventTargetRuleFor(EventId id, std::size_t option, std::uint32_t
   rule.deck = EventDeckTargetMode::Required;
   rule.minCount = 1;
   rule.maxCount = 1;
-  const bool optional = edit == Edit::Common && (id == Id::T19 || id == Id::Z05);
+  const bool optional =
+      edit == Edit::Common && (id == Id::T19 || id == Id::Z05);
   if (optional) {
     rule.deck = EventDeckTargetMode::Optional;
     rule.minCount = 0;
@@ -272,7 +459,9 @@ EventTargetRule EventTargetRuleFor(EventId id, std::size_t option, std::uint32_t
     rule.maxCount = 1;
   } else if (id == Id::Y05) {
     const bool any = std::any_of(player.deck.begin(), player.deck.end(),
-        [&](const auto& entry) { return LegalTarget(edit, player, entry, duo); });
+                                 [&](const auto& entry) {
+                                   return LegalTarget(edit, player, entry, duo);
+                                 });
     if (!any) {
       rule.deck = EventDeckTargetMode::Optional;
       rule.minCount = 0;
@@ -284,7 +473,8 @@ EventTargetRule EventTargetRuleFor(EventId id, std::size_t option, std::uint32_t
 
 std::vector<std::size_t> LegalEventDeckTargets(EventId id, std::size_t option,
                                                std::uint32_t victoryRound,
-                                               const EventPlayer& player, bool duo) {
+                                               const EventPlayer& player,
+                                               bool duo) {
   std::vector<std::size_t> result;
   const auto edit = TargetFor(id, option, victoryRound);
   if (edit == Edit::None) return result;
@@ -311,22 +501,28 @@ bool EventRun::ValidOption(const EventRoom& room, std::size_t option,
       if (node >= map.nodes.size() || visited[node]) continue;
       visited[node] = true;
       const auto& candidate = map.nodes[node];
-      futureBattle = candidate.type == RoomType::Monster || candidate.type == RoomType::Elite ||
-          candidate.type == RoomType::Boss || candidate.type == RoomType::Dragon ||
-          (candidate.type == RoomType::Event && map.stage < 4);
+      futureBattle = candidate.type == RoomType::Monster ||
+                     candidate.type == RoomType::Elite ||
+                     candidate.type == RoomType::Boss ||
+                     candidate.type == RoomType::Dragon ||
+                     (candidate.type == RoomType::Event && map.stage < 4);
       next.insert(next.end(), candidate.next.begin(), candidate.next.end());
     }
     if (!futureBattle) return false;
   }
   if (playableOnly_) {
-    if (id >= Id::F01 && id <= Id::F05 && !EventBenefitRelic(id, option, true)) return false;
-    if (option == 1 && (id == Id::T11 || id == Id::Y07 || id == Id::Z07 || id == Id::D06) &&
-        !EventBenefitRelic(id, option, false)) return false;
+    if (id >= Id::F01 && id <= Id::F05 && !EventBenefitRelic(id, option, true))
+      return false;
+    if (option == 1 &&
+        (id == Id::T11 || id == Id::Y07 || id == Id::Z07 || id == Id::D06) &&
+        !EventBenefitRelic(id, option, false))
+      return false;
     if (option == 0) {
       for (const auto& relic : EventRelics()) {
         if (relic.source != id) continue;
         const auto* item = LookupRelic(relic.id);
-        if (!item || item->support == RelicSupport::CatalogOnly || item->support == RelicSupport::Partial) {
+        if (!item || item->support == RelicSupport::CatalogOnly ||
+            item->support == RelicSupport::Partial) {
           return false;
         }
       }
@@ -349,31 +545,42 @@ bool EventRun::ValidOption(const EventRoom& room, std::size_t option,
           (id == Id::T14 && (p.hp < 13 || !p.canGainPotion)) ||
           (id == Id::T16 && (p.hp < 15 || !p.canGainGold)) ||
           (id == Id::D08 && p.hp < 21) ||
-          (id == Id::T23 && (!p.canGainGold || !p.hasUncommonRelic))) return false;
+          (id == Id::T23 && (!p.canGainGold || !p.hasUncommonRelic)))
+        return false;
     }
     if (id == Id::T08 && option == 0 && !p.hasCommonRelic) return false;
     if ((id == Id::T15 && p.hp < 16) || (id == Id::T20 && p.hp < 18) ||
-        (id == Id::Y08 && (p.hp < 17 || !p.canGainGold))) return false;
+        (id == Id::Y08 && (p.hp < 17 || !p.canGainGold)))
+      return false;
     // “至多两张”允许提交空选择，不要求存在可升级目标。
-    const bool optionalEdit = (id == Id::T19 && option == 1) || (id == Id::Z05 && option == 0);
+    const bool optionalEdit =
+        (id == Id::T19 && option == 1) || (id == Id::Z05 && option == 0);
     if (edit != Edit::None && !optionalEdit &&
         std::none_of(p.deck.begin(), p.deck.end(), [&](const auto& card) {
           return LegalTarget(edit, p, card, duo);
-        })) return false;
+        }))
+      return false;
     if (const auto offer = OfferFor(id, option, p.character)) {
-      if (!p.canAddCard || p.deck.size() >= 4096 || Choices(*offer, duo).size() < 3) return false;
+      if (!p.canAddCard || p.deck.size() >= 4096 ||
+          Choices(*offer, duo).size() < 3)
+        return false;
     }
-    if ((option == 0 && (id == Id::T03 || id == Id::T17 || id == Id::T20 || id == Id::D07)) ||
-        (option == 1 && (id == Id::Y01 || id == Id::Z02))) anyBenefit |= p.canGainGold;
-    else if (id == Id::T04 && option < 2) anyBenefit |= p.canGainPotion;
-    else anyBenefit = true;
+    if ((option == 0 &&
+         (id == Id::T03 || id == Id::T17 || id == Id::T20 || id == Id::D07)) ||
+        (option == 1 && (id == Id::Y01 || id == Id::Z02)))
+      anyBenefit |= p.canGainGold;
+    else if (id == Id::T04 && option < 2)
+      anyBenefit |= p.canGainPotion;
+    else
+      anyBenefit = true;
   }
   return anyBenefit;
 }
 
-std::optional<EventResult> EventRun::ResolveEventEffects(const EventRoom& room,
-    const std::vector<EventPlayer>& players, const EventTargets& targets,
-    const EventRelicTargets& tradeIns, Random& random) {
+std::optional<EventResult> EventRun::ResolveEventEffects(
+    const EventRoom& room, const std::vector<EventPlayer>& players,
+    const EventTargets& targets, const EventRelicTargets& tradeIns,
+    Random& random) {
   EventResult result{room.id, room.choice, {}};
   EventRandom picks(random);
   for (const auto& p : players) {
@@ -382,13 +589,16 @@ std::optional<EventResult> EventRun::ResolveEventEffects(const EventRoom& room,
     const auto item = tradeIns.find(p.player);
     if (room.id == Id::T27 && change.option == 0) {
       if (item == tradeIns.end() || !CanTradeInRelic(item->second) ||
-          !p.tradeableRelics.count(item->second)) return std::nullopt;
+          !p.tradeableRelics.count(item->second))
+        return std::nullopt;
       change.tradedRelic = item->second;
-    } else if (item != tradeIns.end()) return std::nullopt;
+    } else if (item != tradeIns.end())
+      return std::nullopt;
     const auto it = targets.find(p.player);
     const std::vector<std::size_t> empty;
-    if (!EditDeck(room, p, players.size() == 2, it == targets.end() ? empty : it->second,
-                  random, change)) return std::nullopt;
+    if (!EditDeck(room, p, players.size() == 2,
+                  it == targets.end() ? empty : it->second, random, change))
+      return std::nullopt;
     if (auto rule = OfferFor(room.id, change.option, p.character)) {
       const auto pool = Choices(*rule, players.size() == 2);
       for (int i = 0; i < rule->groups; ++i) {
@@ -400,7 +610,8 @@ std::optional<EventResult> EventRun::ResolveEventEffects(const EventRoom& room,
     ApplyBranch(room, p, random, change);
     if (change.goldDelta < -p.gold ||
         change.maxHpDelta > std::numeric_limits<int>::max() - p.maxHp ||
-        change.goldDelta > std::numeric_limits<int>::max() - p.gold) return std::nullopt;
+        change.goldDelta > std::numeric_limits<int>::max() - p.gold)
+      return std::nullopt;
     result.changes.push_back(std::move(change));
   }
   return result;

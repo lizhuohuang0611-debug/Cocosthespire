@@ -83,9 +83,20 @@ struct TurnConfig {
   说    明：内部入口返回值，不替代公共 CommandResult。
  ***************************************************************************/
 enum class TurnResult {
-  Applied, Advanced, NoTransition, Busy, BattleClosed, WrongPhase,
-  UnknownPlayer, PlayerDead, AlreadyReady, NotReady, VictoryLocked,
-  Defeat, InternalFault, WaitingForInput
+  Applied,
+  Advanced,
+  NoTransition,
+  Busy,
+  BattleClosed,
+  WrongPhase,
+  UnknownPlayer,
+  PlayerDead,
+  AlreadyReady,
+  NotReady,
+  VictoryLocked,
+  Defeat,
+  InternalFault,
+  WaitingForInput
 };
 
 /***************************************************************************
@@ -158,11 +169,13 @@ class TurnManager {
   说    明：普通入口等待期间仍返回 Busy。
  ***************************************************************************/
   PlayCardResult UsePotion(PlayerId player, const PotionDefinition& definition,
-                           const std::vector<EntityId>& targets, std::optional<std::uint32_t> slot = std::nullopt);
+                           const std::vector<EntityId>& targets,
+                           std::optional<std::uint32_t> slot = std::nullopt);
 
   PlayResumeResult ResumePlay(BattleId battle, ChoiceRequestId request,
                               PlayerId owner,
                               const std::vector<ChoiceOption>& values);
+
  private:
   /***************************************************************************
     函数名称：AfterPlay

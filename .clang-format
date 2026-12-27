@@ -1,0 +1,7 @@
+BasedOnStyle: Google
+# 保留宏和平台头文件的依赖顺序。
+SortIncludes: Never
+# 保留字符串边界、注释段落和协议字段说明。
+BreakStringLiterals: false
+ReflowComments: false
+SortUsingDeclarations: Never

@@ -11,8 +11,7 @@ struct BattleMapView;
 
 namespace cocosthespire {
 
-// Draws a read-only snapshot. Place the returned node at the desired center:
-// visual bounds in local coordinates are x [-420, 420], y [-231, 231].
+// 绘制只读快照。将返回节点置于目标中心，局部范围为 x [-420, 420]、y [-231, 231]。
 cocos2d::Node* CreateBattleMapPreview(const cts::protocol::BattleMapView& map);
 
 }  // namespace cocosthespire

@@ -13,18 +13,44 @@ namespace cts::content {
 
 // 按战士、猎手、浪人、通用分段；编号不依赖品质或目录顺序。
 enum class PotionId : std::uint32_t {
-  BloodPotion = 101, Ashwater = 102, SoldiersStew = 103,
-  PoisonPotion = 201, CunningPotion = 202, GhostInAJar = 203,
-  BottleOfWine = 301, FocusTincture = 302,
-  DuplicationPotion = 401, DistilledChaos = 402, IronHeartPotion = 403, RevivalPotion = 404,
-  DewTonic = 405, SpringTonic = 406, SunriseTonic = 407,  // 仅兼容早期存档。
-  FirePotion = 408, ExplosivePotion = 409, BlockPotion = 410,
-  EnergyPotion = 411, SwiftPotion = 412, WeakPotion = 413, FearPotion = 414,
-  BlessingOfTheForge = 415, StrengthPotion = 416, DexterityPotion = 417,
-  SteroidPotion = 418, SpeedPotion = 419, RegenerationPotion = 420,
-  ClarityExtract = 421, MutagenicOil = 422, SoulbindPotion = 423,
-  MadnessPotion = 424, SolidificationPotion = 425, RecoveryPotion = 426,
-  StabilitySerum = 427, FruitJuice = 428, ChaosPotion = 429, RitualPotion = 430
+  BloodPotion = 101,
+  Ashwater = 102,
+  SoldiersStew = 103,
+  PoisonPotion = 201,
+  CunningPotion = 202,
+  GhostInAJar = 203,
+  BottleOfWine = 301,
+  FocusTincture = 302,
+  DuplicationPotion = 401,
+  DistilledChaos = 402,
+  IronHeartPotion = 403,
+  RevivalPotion = 404,
+  DewTonic = 405,
+  SpringTonic = 406,
+  SunriseTonic = 407,  // 仅兼容早期存档。
+  FirePotion = 408,
+  ExplosivePotion = 409,
+  BlockPotion = 410,
+  EnergyPotion = 411,
+  SwiftPotion = 412,
+  WeakPotion = 413,
+  FearPotion = 414,
+  BlessingOfTheForge = 415,
+  StrengthPotion = 416,
+  DexterityPotion = 417,
+  SteroidPotion = 418,
+  SpeedPotion = 419,
+  RegenerationPotion = 420,
+  ClarityExtract = 421,
+  MutagenicOil = 422,
+  SoulbindPotion = 423,
+  MadnessPotion = 424,
+  SolidificationPotion = 425,
+  RecoveryPotion = 426,
+  StabilitySerum = 427,
+  FruitJuice = 428,
+  ChaosPotion = 429,
+  RitualPotion = 430
 };
 
 struct PotionInfo {
@@ -50,10 +76,12 @@ struct PotionInfo {
 const PotionInfo* FindPotionInfo(PotionId id);
 const std::vector<PotionInfo>& PotionCatalog();
 std::vector<PotionId> PotionCandidates(CardPool character, Rarity rarity);
-std::optional<PotionId> RollPotion(CardPool character, std::optional<Rarity> rarity,
+std::optional<PotionId> RollPotion(CardPool character,
+                                   std::optional<Rarity> rarity,
                                    battle::DecisionRandom& random);
 // 局外专用的旧品种无战斗定义。
-const battle::PotionDefinition* FindPotionBattleDefinition(battle::PotionDefinitionId id);
+const battle::PotionDefinition* FindPotionBattleDefinition(
+    battle::PotionDefinitionId id);
 const battle::IContentRule* FindPotionRule(battle::ContentRuleId id);
 
 enum class PotionResult { Added, Replaced, Full, Blocked, Invalid };
@@ -68,7 +96,9 @@ class PotionInventory {
   bool canGainPotion = true;
   bool full() const { return held_.size() >= capacity_; }
   std::size_t capacity() const { return capacity_; }
-  void ExpandTo(std::size_t capacity) { if (capacity > capacity_) capacity_ = capacity; }
+  void ExpandTo(std::size_t capacity) {
+    if (capacity > capacity_) capacity_ = capacity;
+  }
   const std::vector<PotionId>& held() const { return held_; }
   std::optional<PotionId> pending() const { return pending_; }
 
@@ -81,9 +111,11 @@ class PotionInventory {
 
   // 只有局外白名单可用；补满药水须用房主随机流，其他药水不读取它。
   bool UseOutsideBattle(std::size_t slot, int& hp, int& maxHp,
-                        battle::DecisionRandom* random = nullptr, bool bark = false);
+                        battle::DecisionRandom* random = nullptr,
+                        bool bark = false);
   int ReviveOutsideBattle(int maxHp, bool bark);
-  bool ReplaceBattleContents(const std::vector<battle::PotionDefinitionId>& contents);
+  bool ReplaceBattleContents(
+      const std::vector<battle::PotionDefinitionId>& contents);
   // 战斗内药水已由核心实际受理后移除指定槽位；失败不改变库存。
   bool Consume(std::size_t slot);
 
@@ -92,7 +124,8 @@ class PotionInventory {
   PotionResult GenerateWine();
 
  private:
-  PotionResult Add(PotionId id, std::optional<std::size_t> replace = std::nullopt);
+  PotionResult Add(PotionId id,
+                   std::optional<std::size_t> replace = std::nullopt);
 
   CardPool character_;
   std::size_t capacity_;

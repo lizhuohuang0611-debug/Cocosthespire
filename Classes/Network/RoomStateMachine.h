@@ -15,86 +15,84 @@
 
 #include "Protocol/WireTypes.h"
 
-namespace cts::network
-{
+namespace cts::network {
 
-enum class RoomError
-{
-    None,
-    WrongPhase,
-    NotHost,
-    WrongPlayer,
-    NotInRoom,
-    GuestMissing,
-    AlreadyReady,
-    NotReady
+enum class RoomError {
+  None,
+  WrongPhase,
+  NotHost,
+  WrongPlayer,
+  NotInRoom,
+  GuestMissing,
+  AlreadyReady,
+  NotReady
 };
 
-struct JoinOutcome
-{
-    bool accepted = false;
-    bool resumed = false;
-    protocol::JoinRejectReason reason = protocol::JoinRejectReason::None;
+struct JoinOutcome {
+  bool accepted = false;
+  bool resumed = false;
+  protocol::JoinRejectReason reason = protocol::JoinRejectReason::None;
 };
 
-class RoomStateMachine
-{
-public:
-    RoomStateMachine(protocol::RoomId room, const std::string& hostName,
-                     protocol::PlayerId hostPlayer = protocol::kHostPlayer,
-                     protocol::PlayerId guestPlayer = protocol::kGuestPlayer);
+class RoomStateMachine {
+ public:
+  RoomStateMachine(protocol::RoomId room, const std::string& hostName,
+                   protocol::PlayerId hostPlayer = protocol::kHostPlayer,
+                   protocol::PlayerId guestPlayer = protocol::kGuestPlayer);
 
-    // 访客加入：只允许在 Lobby。空凭证为新加入；非空凭证用于重连已保留的席位。
-    JoinOutcome JoinGuest(const std::string& displayName, const std::string& credential = {},
-                          const std::string& issuedCredential = {});
-    // 断线或保存退出后保留席位但标记离线；凭证保持不变。
-    void ReserveGuest();
-    // 房主读档时直接恢复离线保留席位。
-    void RestoreGuest(const std::string& displayName, const std::string& credential);
-    void SetGuestConnected(bool connected);
-    void LeaveGuest();
+  // 访客加入：只允许在 Lobby。空凭证为新加入；非空凭证用于重连已保留的席位。
+  JoinOutcome JoinGuest(const std::string& displayName,
+                        const std::string& credential = {},
+                        const std::string& issuedCredential = {});
+  // 断线或保存退出后保留席位但标记离线；凭证保持不变。
+  void ReserveGuest();
+  // 房主读档时直接恢复离线保留席位。
+  void RestoreGuest(const std::string& displayName,
+                    const std::string& credential);
+  void SetGuestConnected(bool connected);
+  void LeaveGuest();
 
-    // 席位准备；成功返回 RoomError::None。
-    RoomError SetReady(protocol::PlayerId player, bool ready);
+  // 席位准备；成功返回 RoomError::None。
+  RoomError SetReady(protocol::PlayerId player, bool ready);
 
-    bool HasGuest() const;
-    bool GuestConnected() const;
-    const std::string& GuestCredential() const;
-    const std::string& GuestDisplayName() const;
-    bool CanStart() const;
+  bool HasGuest() const;
+  bool GuestConnected() const;
+  const std::string& GuestCredential() const;
+  const std::string& GuestDisplayName() const;
+  bool CanStart() const;
 
-    // Lobby -> Starting；要求双方在场且均已准备。
-    RoomError BeginStart();
-    // Starting -> InBattle，记录本场 BattleId。
-    RoomError MarkBattleStarted(protocol::BattleId battle);
-    // InBattle -> Lobby；中止当前战斗并清空双方准备，可选择保留或移除访客席位。
-    RoomError AbortBattle(bool keepGuest);
-    // InBattle -> Lobby；正常结束战斗，清空准备并保留访客席位。
-    RoomError FinishBattle();
+  // Lobby -> Starting；要求双方在场且均已准备。
+  RoomError BeginStart();
+  // Starting -> InBattle，记录本场 BattleId。
+  RoomError MarkBattleStarted(protocol::BattleId battle);
+  // InBattle -> Lobby；中止当前战斗并清空双方准备，可选择保留或移除访客席位。
+  RoomError AbortBattle(bool keepGuest);
+  // InBattle -> Lobby；正常结束战斗，清空准备并保留访客席位。
+  RoomError FinishBattle();
 
-    protocol::RoomPhase Phase() const;
-    protocol::RoomId Room() const;
-    std::uint64_t Revision() const;
-    protocol::RoomState Snapshot() const;
+  protocol::RoomPhase Phase() const;
+  protocol::RoomId Room() const;
+  std::uint64_t Revision() const;
+  protocol::RoomState Snapshot() const;
 
-private:
-    int FindPlayer(protocol::PlayerId player) const;
+ private:
+  int FindPlayer(protocol::PlayerId player) const;
 
-    protocol::RoomId room_;
-    protocol::PlayerId hostPlayer_;
-    protocol::PlayerId guestPlayer_;
-    protocol::RoomPhase phase_;
-    std::string hostName_;
-    std::string guestName_;
-    bool hostReady_;
-    bool guestPresent_;
-    bool guestConnected_;
-    bool guestReady_;
-    std::string guestCredential_;
-    std::optional<protocol::BattleId> battle_;
-    std::uint64_t revision_;
+  protocol::RoomId room_;
+  protocol::PlayerId hostPlayer_;
+  protocol::PlayerId guestPlayer_;
+  protocol::RoomPhase phase_;
+  std::string hostName_;
+  std::string guestName_;
+  bool hostReady_;
+  bool guestPresent_;
+  bool guestConnected_;
+  bool guestReady_;
+  std::string guestCredential_;
+  std::optional<protocol::BattleId> battle_;
+  std::uint64_t revision_;
 };
 
-} // namespace cts::network
+}  // namespace cts::network
 
-#endif // COCOSTHESPIRE_CLASSES_NETWORK_ROOM_STATE_MACHINE_H_
+#endif  // COCOSTHESPIRE_CLASSES_NETWORK_ROOM_STATE_MACHINE_H_

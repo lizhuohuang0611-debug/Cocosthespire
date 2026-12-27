@@ -12,12 +12,12 @@ class ActionContext;
 class ContentRegistry;
 struct PlayerState;
 
-std::unique_ptr<GameAction> MakeColorlessOperation(EntityId actor,
-    const std::vector<EntityId>& targets, const ColorlessOperationSpec& spec,
-    const ContentRegistry& registry);
+std::unique_ptr<GameAction> MakeColorlessOperation(
+    EntityId actor, const std::vector<EntityId>& targets,
+    const ColorlessOperationSpec& spec, const ContentRegistry& registry);
 bool ValidColorlessTrigger(const CardTriggerSpec& spec);
 StepResult RunColorlessTrigger(ActionContext& context, PlayerState& player,
-                              const CardTriggerSpec& spec);
+                               const CardTriggerSpec& spec);
 
 }  // namespace cts::battle
 #endif  // COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_MISSING_COLORLESS_H_

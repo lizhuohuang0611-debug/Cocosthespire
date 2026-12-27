@@ -64,7 +64,13 @@ struct ChoiceSelection {
   说    明：Unavailable 表示候选不足最小值，未来行为须按内容空结果规则处理。
  ***************************************************************************/
 enum class ChoiceOpenResult {
-  Opened, Empty, Unavailable, Busy, Closed, InvalidRule, InternalFault
+  Opened,
+  Empty,
+  Unavailable,
+  Busy,
+  Closed,
+  InvalidRule,
+  InternalFault
 };
 
 /***************************************************************************
@@ -73,8 +79,16 @@ enum class ChoiceOpenResult {
   说    明：所有拒绝均不消费当前请求。
  ***************************************************************************/
 enum class ChoiceReplyResult {
-  Accepted, NoPending, WrongBattle, WrongRequest, WrongOwner,
-  InvalidCount, InvalidOption, DuplicateOption, StaleOptions, Closed,
+  Accepted,
+  NoPending,
+  WrongBattle,
+  WrongRequest,
+  WrongOwner,
+  InvalidCount,
+  InvalidOption,
+  DuplicateOption,
+  StaleOptions,
+  Closed,
   InternalFault
 };
 
@@ -113,14 +127,14 @@ class ChoiceSession {
     返 回 值：ChoiceOpenResult。
     说    明：不自动降低 minCount；没有实际需要时不分配请求 ID。
    ***************************************************************************/
-  ChoiceOpenResult Open(const BattleState& state, PlayerId owner,
-                        const TargetRule& rule,
-                        const std::optional<std::vector<CardDefinitionId>>&
-                            allowed_definitions = std::nullopt,
-                        const std::optional<std::vector<CardInstanceId>>&
-                            allowed_instances = std::nullopt,
-                        const std::vector<CardView>& generated_options = {},
-                        bool exclude_deck_bound = false);
+  ChoiceOpenResult Open(
+      const BattleState& state, PlayerId owner, const TargetRule& rule,
+      const std::optional<std::vector<CardDefinitionId>>& allowed_definitions =
+          std::nullopt,
+      const std::optional<std::vector<CardInstanceId>>& allowed_instances =
+          std::nullopt,
+      const std::vector<CardView>& generated_options = {},
+      bool exclude_deck_bound = false);
 
   /***************************************************************************
     函数名称：Submit
@@ -182,8 +196,8 @@ enum class ChoiceMoveResult { Moved, InvalidSelection, Closed, InternalFault };
   说    明：先验证全部 ID，再在牌区副本中通过统一 Move 规则准备，成功才提交。
  ***************************************************************************/
 ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
-                                      const ChoiceSelection& selection,
-                                      CardZone destination);
+                                       const ChoiceSelection& selection,
+                                       CardZone destination);
 
 /***************************************************************************
   函数名称：ValidAutomaticCardSelection / ApplyAutomaticCardSelection

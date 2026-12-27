@@ -13,45 +13,41 @@
 #include <string>
 #include <vector>
 
-namespace cts::protocol
-{
+namespace cts::protocol {
 
 inline constexpr std::size_t kMaxStringBytes = 256;
 inline constexpr std::size_t kMaxCollectionElements = 65536;
-// A large OwnDraw choice can contain 16,384 candidates in both the snapshot
-// and its request event (33 bytes per candidate each). V25 adds the receiving
-// seat's anonymous pile faces (16 bytes each); retain room for frame overhead.
+// 快照和请求事件可各含 16384 个抽牌堆候选，每项 33 字节。v25 还需为接收席位的匿名牌面（每项 16 字节）及帧头留出空间。
 inline constexpr std::uint32_t kMaxPayloadBytes = 1344u * 1024u;
 
-class BinaryReader
-{
-public:
-    BinaryReader(const std::uint8_t* data, std::size_t size);
+class BinaryReader {
+ public:
+  BinaryReader(const std::uint8_t* data, std::size_t size);
 
-    bool Ok() const;
-    std::size_t Remaining() const;
-    void Fail();
+  bool Ok() const;
+  std::size_t Remaining() const;
+  void Fail();
 
-    std::uint8_t U8();
-    std::uint16_t U16();
-    std::uint32_t U32();
-    std::uint64_t U64();
-    std::int32_t I32();
-    bool Bool();
-    std::string String();
-    bool Skip(std::size_t size);
-    std::uint32_t CollectionSize();
-    std::vector<std::uint8_t> Bytes(std::size_t maxSize);
+  std::uint8_t U8();
+  std::uint16_t U16();
+  std::uint32_t U32();
+  std::uint64_t U64();
+  std::int32_t I32();
+  bool Bool();
+  std::string String();
+  bool Skip(std::size_t size);
+  std::uint32_t CollectionSize();
+  std::vector<std::uint8_t> Bytes(std::size_t maxSize);
 
-private:
-    bool Require(std::size_t count);
+ private:
+  bool Require(std::size_t count);
 
-    const std::uint8_t* data_;
-    std::size_t size_;
-    std::size_t pos_;
-    bool ok_;
+  const std::uint8_t* data_;
+  std::size_t size_;
+  std::size_t pos_;
+  bool ok_;
 };
 
-} // namespace cts::protocol
+}  // namespace cts::protocol
 
-#endif // COCOSTHESPIRE_CLASSES_PROTOCOL_BINARY_READER_H_
+#endif  // COCOSTHESPIRE_CLASSES_PROTOCOL_BINARY_READER_H_

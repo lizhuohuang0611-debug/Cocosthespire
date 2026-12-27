@@ -54,9 +54,12 @@ std::optional<int> RollPrice(int base, DecisionRandom& random) {
 
 }  // namespace
 
-ShopStock GenerateShop(CardPool character, bool multiplayer, int stage, DecisionRandom& random) {
-  if (stage < 1 || stage > 4 || (character != CardPool::Ironclad && character != CardPool::Silent &&
-                                character != CardPool::Ronin)) return {};
+ShopStock GenerateShop(CardPool character, bool multiplayer, int stage,
+                       DecisionRandom& random) {
+  if (stage < 1 || stage > 4 ||
+      (character != CardPool::Ironclad && character != CardPool::Silent &&
+       character != CardPool::Ronin))
+    return {};
 
   ShopStock stock;
   const auto addCard = [&](std::vector<DeckEntry>& pool, int basePrice) {
@@ -66,7 +69,8 @@ ShopStock GenerateShop(CardPool character, bool multiplayer, int stage, Decision
     constexpr unsigned chances[] = {0, 10, 20, 20};
     const auto roll = random.uniformIndex(100);
     if (roll >= 100) return false;
-    if (roll < chances[stage - 1]) *card = NextCardUpgrade(*card).value_or(*card);
+    if (roll < chances[stage - 1])
+      *card = NextCardUpgrade(*card).value_or(*card);
     const auto price = RollPrice(basePrice, random);
     if (!price) return false;
     stock.cards.push_back({*card, *price + (card->upgraded ? 25 : 0)});
@@ -74,10 +78,13 @@ ShopStock GenerateShop(CardPool character, bool multiplayer, int stage, Decision
   };
 
   // 试玩配置：角色牌各品质权重、基础价；同店不同升级形态也只展示同一定义一次。
-  std::array<Tier<DeckEntry>, 3> cards{{
-      {55, 60, PlayableRewardCards(character, multiplayer, Rarity::Common, false)},
-      {35, 90, PlayableRewardCards(character, multiplayer, Rarity::Uncommon, false)},
-      {10, 150, PlayableRewardCards(character, multiplayer, Rarity::Rare, false)}}};
+  std::array<Tier<DeckEntry>, 3> cards{
+      {{55, 60,
+        PlayableRewardCards(character, multiplayer, Rarity::Common, false)},
+       {35, 90,
+        PlayableRewardCards(character, multiplayer, Rarity::Uncommon, false)},
+       {10, 150,
+        PlayableRewardCards(character, multiplayer, Rarity::Rare, false)}}};
   for (int i = 0; i < 4; ++i) {
     auto* tier = RollTier(cards, random);
     if (!tier || !addCard(tier->pool, tier->basePrice)) return {};
@@ -87,12 +94,14 @@ ShopStock GenerateShop(CardPool character, bool multiplayer, int stage, Decision
   stock.cards[halfPrice].halfPriceCard = true;
 
   // ColorlessShop 是完整设计池预览，实机货架只从已发布定义中抽取。
-  auto uncommon = PlayableRewardCards(CardPool::Colorless, multiplayer, Rarity::Uncommon, false);
-  auto rare = PlayableRewardCards(CardPool::Colorless, multiplayer, Rarity::Rare, false);
+  auto uncommon = PlayableRewardCards(CardPool::Colorless, multiplayer,
+                                      Rarity::Uncommon, false);
+  auto rare = PlayableRewardCards(CardPool::Colorless, multiplayer,
+                                  Rarity::Rare, false);
   if (!addCard(uncommon, 110) || !addCard(rare, 180)) return {};
 
-  constexpr std::array<std::pair<Rarity, int>, 3> potions{{
-      {Rarity::Common, 50}, {Rarity::Uncommon, 75}, {Rarity::Rare, 100}}};
+  constexpr std::array<std::pair<Rarity, int>, 3> potions{
+      {{Rarity::Common, 50}, {Rarity::Uncommon, 75}, {Rarity::Rare, 100}}};
   for (const auto& [rarity, basePrice] : potions) {
     const auto potion = RollPotion(character, rarity, random);
     if (!potion) return {};

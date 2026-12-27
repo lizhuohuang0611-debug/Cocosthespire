@@ -39,8 +39,7 @@ class GainBlockAction final : public GameAction {
     返 回 值：完成、正常取消或内部故障。
     说    明：死亡目标跳过；负数、溢出或重复实体 ID 为故障。
    ***************************************************************************/
-  StepResult advance(ActionContext& context,
-                     const ResumeInput& input) override;
+  StepResult advance(ActionContext& context, const ResumeInput& input) override;
 
  private:
   EntityId target_;

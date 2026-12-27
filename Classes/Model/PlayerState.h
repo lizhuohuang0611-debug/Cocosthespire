@@ -15,69 +15,67 @@
 #include "Model/StatusEffect.h"
 #include "Core/Contracts/ContentProvider.h"
 
-namespace cts::battle
-{
+namespace cts::battle {
 
-    // 存储一名玩家在单场战斗中可变的战斗状态。
-    // 游戏运行期间，只有战斗核心应修改权威状态实例。
-    /***************************************************************************
+// 存储一名玩家在单场战斗中可变的战斗状态。
+// 游戏运行期间，只有战斗核心应修改权威状态实例。
+/***************************************************************************
       类型名称：CardSelectionRecord
       功    能：保存最近一组成功选择的实例 ID 和牌区。
       说    明：只在当前出牌链有效；下一组选择覆盖，不持有容器指针。
      ***************************************************************************/
-    struct CardSelectionRecord {
-        CardZone source = CardZone::Hand;
-        std::optional<CardZone> destination;
-        std::vector<CardInstanceId> cards;
-        // 若随后发生变牌，冻结选择时卡面；ID 仍指向当前实例。
-        std::optional<std::vector<CardView>> viewsBeforeMutation;
-    };
+struct CardSelectionRecord {
+  CardZone source = CardZone::Hand;
+  std::optional<CardZone> destination;
+  std::vector<CardInstanceId> cards;
+  // 若随后发生变牌，冻结选择时卡面；ID 仍指向当前实例。
+  std::optional<std::vector<CardView>> viewsBeforeMutation;
+};
 
-    // 仅在当前战斗持有。触发器按安装顺序保存，不借用卡牌实例或牌堆的地址。
-    struct ActiveCardTrigger {
-        CardTriggerSpec spec;
-        CardInstanceId source{};
-        std::uint32_t startRound = 0;
-        std::uint64_t installedAt = 0, occurrences = 0;
-        EntityId boundTarget{};  // 只跟随原目标；死亡后不转移给其他实体。
-        std::uint64_t lastEnemyAction = 0;
-    };
+// 仅在当前战斗持有。触发器按安装顺序保存，不借用卡牌实例或牌堆的地址。
+struct ActiveCardTrigger {
+  CardTriggerSpec spec;
+  CardInstanceId source{};
+  std::uint32_t startRound = 0;
+  std::uint64_t installedAt = 0, occurrences = 0;
+  EntityId boundTarget{};  // 只跟随原目标；死亡后不转移给其他实体。
+  std::uint64_t lastEnemyAction = 0;
+};
 
-    struct PlayerState
-    {
-        PlayerId player{}; // 冒险过程中的玩家身份。
-        EntityId entity{}; // 行为及目标选择使用的战斗实体身份。
-        CardPiles piles;   // 当前玩家独立的五个牌区。
+struct PlayerState {
+  PlayerId player{};  // 冒险过程中的玩家身份。
+  EntityId entity{};  // 行为及目标选择使用的战斗实体身份。
+  CardPiles piles;    // 当前玩家独立的五个牌区。
 
-        int hp = 0;
-        int maxHp = 0;
-        int block = 0;
-        int energy = 0;
+  int hp = 0;
+  int maxHp = 0;
+  int block = 0;
+  int energy = 0;
 
-        // 轮初清盾前值；仅作本轮规则只读输入，不保留格挡本身。
-        int blockBeforeTurn = 0;
-        // 仅从恢复基础能量至常规抽牌开始前有效，允许有符号修正。
-        std::optional<std::int64_t> normalDrawPending;
+  // 轮初清盾前值；仅作本轮规则只读输入，不保留格挡本身。
+  int blockBeforeTurn = 0;
+  // 仅从恢复基础能量至常规抽牌开始前有效，允许有符号修正。
+  std::optional<std::int64_t> normalDrawPending;
 
-        // 表示玩家已请求结束当前回合。
-        // 此时不代表回合结束结算已经执行。
-        bool ready = false;
+  // 表示玩家已请求结束当前回合。
+  // 此时不代表回合结束结算已经执行。
+  bool ready = false;
 
-        // 根据 HP 推导存活状态，避免额外存储 alive 标记。
-        bool isAlive() const noexcept { return hp > 0; }
+  // 根据 HP 推导存活状态，避免额外存储 alive 标记。
+  bool isAlive() const noexcept { return hp > 0; }
 
-        // 本玩家独立的洗牌随机引擎，只在开战时按战斗种子和席位初始化。
-        // 由 DrawSystem 推进；不与队友或敌人的随机决策共享。
-        std::mt19937_64 shuffleRandom{};
-        // 效果随机独立于洗牌及敌人决策，房主按席位派生。
-        std::mt19937_64 effectRandom{};
-        EffectHistory roundHistory;
-        EffectHistory previousRoundHistory;
-        EffectHistory battleHistory;
-        std::optional<CardInstanceId> resolvingCard;
-        std::int32_t paidEnergy = 0;
-        std::vector<CardInstanceId> lastDrawn;
-        std::optional<DamageReadResult> lastDamage;
+  // 本玩家独立的洗牌随机引擎，只在开战时按战斗种子和席位初始化。
+  // 由 DrawSystem 推进；不与队友或敌人的随机决策共享。
+  std::mt19937_64 shuffleRandom{};
+  // 效果随机独立于洗牌及敌人决策，房主按席位派生。
+  std::mt19937_64 effectRandom{};
+  EffectHistory roundHistory;
+  EffectHistory previousRoundHistory;
+  EffectHistory battleHistory;
+  std::optional<CardInstanceId> resolvingCard;
+  std::int32_t paidEnergy = 0;
+  std::vector<CardInstanceId> lastDrawn;
+  std::optional<DamageReadResult> lastDamage;
 
   // 本实体的状态记录；由 StatusSystem 统一维护。
   StatusEffects statuses;
@@ -87,7 +85,8 @@ namespace cts::battle
   // 变牌前的实际抽牌卡面；新抽牌请求开始或轮次清理时复位。
   std::optional<std::vector<CardView>> lastDrawnBeforeMutation;
   int xValue = 0;
-  std::uint64_t executionNumber = 0;  // 本次执行的序号；自动打出子牌返回时恢复父序号。
+  std::uint64_t executionNumber =
+      0;  // 本次执行的序号；自动打出子牌返回时恢复父序号。
   int replayAttacks = 0, replaySkills = 0;
   bool replayFirstAttack = false;
   int potionNextCardReplays = 0;
@@ -106,26 +105,30 @@ namespace cts::battle
   std::vector<DamageReadResult> playDamage;
   std::vector<ActiveCardTrigger> triggers;
   std::uint32_t keepHandRound = 0, keepBlockRound = 0, noDrawRound = 0;
-  std::uint32_t protectFocusRound = 0, doubleBlockRound = 0, attackBoostRound = 0;
+  std::uint32_t protectFocusRound = 0, doubleBlockRound = 0,
+                attackBoostRound = 0;
   std::uint32_t noCardBlockUntil = 0;
   // 斩杀收益仅由房主在真实胜利后领取一次；中止、失败均不提交。
-  int earnedMaxHp = 0, nextBattleEnergy = 0, nextBattleDraw = 0, extraCardGroups = 0;
+  int earnedMaxHp = 0, nextBattleEnergy = 0, nextBattleDraw = 0,
+      extraCardGroups = 0;
   int weakTargetAttackBonus = 0;
   RoninCardRuntime::State ronin;
-  bool slySkills = false, returnFirstCard = false, autoPlayStrikes = false, corruption = false;
+  bool slySkills = false, returnFirstCard = false, autoPlayStrikes = false,
+       corruption = false;
   std::uint32_t returnedCardRound = 0, shivPlayedRound = 0;
   int shivBonus = 0, firstShivBonus = 0, extraPoisonTicks = 0;
   int attackDexterity = 0, crueltyPercent = 0;
   bool firstCardBlock = false, bodyguard = false;
   std::uint32_t firstBlockRound = 0, colossusRound = 0;
   std::vector<EntityId> flankedEnemies;
-  std::uint64_t thirdAttackExecution = 0;  // 记录执行而非实例，同一张牌可重复结算。
+  std::uint64_t thirdAttackExecution =
+      0;  // 记录执行而非实例，同一张牌可重复结算。
   bool dragonG2Shield = false, dragonW2Shield = false, dragonSeal = false;
   int dragonEndHandGuards = 0;
   bool drawOnFirstHeavyAttack = false;
   CardClass resolvingClass = CardClass::Other;
 };
 
-} // namespace cts::battle
+}  // namespace cts::battle
 
-#endif // COCOSTHESPIRE_CLASSES_MODEL_PLAYER_STATE_H_
+#endif  // COCOSTHESPIRE_CLASSES_MODEL_PLAYER_STATE_H_

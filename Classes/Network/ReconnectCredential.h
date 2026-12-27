@@ -13,11 +13,11 @@
 #include <cstddef>
 #include <string>
 
-namespace cts::network
-{
+namespace cts::network {
 
 inline constexpr std::size_t kReconnectCredentialBytes = 32;
-inline constexpr std::size_t kReconnectCredentialHexBytes = kReconnectCredentialBytes * 2;
+inline constexpr std::size_t kReconnectCredentialHexBytes =
+    kReconnectCredentialBytes * 2;
 
 // 生成新的随机重连凭证；系统随机源失败时返回空字符串。
 std::string GenerateReconnectCredential();
@@ -28,6 +28,6 @@ bool IsValidReconnectCredential(const std::string& credential);
 // 恒定时间比较两个凭证，长度不同或任一为空时返回 false。
 bool CredentialsEqual(const std::string& left, const std::string& right);
 
-} // namespace cts::network
+}  // namespace cts::network
 
-#endif // COCOSTHESPIRE_CLASSES_NETWORK_RECONNECT_CREDENTIAL_H_
+#endif  // COCOSTHESPIRE_CLASSES_NETWORK_RECONNECT_CREDENTIAL_H_

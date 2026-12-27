@@ -64,25 +64,29 @@ void CheckRejected(b::BattleSystem& core, const b::CommandEnvelope& command,
   Require(!update.stopped && !update.frame && update.results.size() == 1,
           "rejection must not stop or publish");
   const auto& result = update.results.front();
-  Require(result.state == b::CommandState::Rejected && result.error == expected &&
+  Require(result.state == b::CommandState::Rejected &&
+              result.error == expected &&
               result.version == before.stamp.version,
           "rejected receipt and unchanged version");
   const auto after = core.snapshot();
-  Require(after.stamp.version == before.stamp.version &&
-              after.lastEvent == before.lastEvent &&
-              after.players[0].energy == before.players[0].energy &&
-              after.players[0].hand.size() == before.players[0].hand.size() &&
-              after.players[0].hand.front().id == before.players[0].hand.front().id &&
-              after.players[0].piles.draw == before.players[0].piles.draw &&
-              after.players[0].piles.discard == before.players[0].piles.discard &&
-              after.enemies[0].combatant.hp == before.enemies[0].combatant.hp,
-          "rejection must preserve published state");
+  Require(
+      after.stamp.version == before.stamp.version &&
+          after.lastEvent == before.lastEvent &&
+          after.players[0].energy == before.players[0].energy &&
+          after.players[0].hand.size() == before.players[0].hand.size() &&
+          after.players[0].hand.front().id ==
+              before.players[0].hand.front().id &&
+          after.players[0].piles.draw == before.players[0].piles.draw &&
+          after.players[0].piles.discard == before.players[0].piles.discard &&
+          after.enemies[0].combatant.hp == before.enemies[0].combatant.hp,
+      "rejection must preserve published state");
   const auto replay = core.submit(f::kA, command);
   Require(!replay.stopped && !replay.frame && replay.results.size() == 1 &&
               replay.results.front().state == b::CommandState::Rejected &&
               replay.results.front().error == expected &&
               replay.results.front().version == result.version &&
-              replay.results.front().nextExpectedSequence == result.nextExpectedSequence,
+              replay.results.front().nextExpectedSequence ==
+                  result.nextExpectedSequence,
           "rejected command replay must be idempotent");
 }
 
@@ -98,11 +102,12 @@ void CheckOwnDrawNonempty() {
   Configure(registry);
   registry.character.drawPerTurn = 1;
   auto setup = f::Setup({{kConditional, false}, {kConditional, false}});
-  setup.players.push_back({f::kB, f::kCharacter, 50, 60,
-                           {{kConditional, false}}, {}});
+  setup.players.push_back(
+      {f::kB, f::kCharacter, 50, 60, {{kConditional, false}}, {}});
   b::BattleSystem core(registry);
   const auto start = core.start(setup);
-  Require(!start.error && !start.update.stopped && start.update.frame, "start A/B");
+  Require(!start.error && !start.update.stopped && start.update.frame,
+          "start A/B");
   const auto snap = core.snapshot();
   Require(snap.players[0].piles.draw == 1 && snap.players[1].piles.draw == 0,
           "own and partner draw piles must differ");
@@ -127,13 +132,15 @@ void CheckOwnDrawEmpty(bool upgraded) {
   setup.encounter.push_back(f::kEnemy);
   b::BattleSystem core(registry);
   const auto start = core.start(setup);
-  Require(!start.error && !start.update.stopped && start.update.frame, "start solo");
+  Require(!start.error && !start.update.stopped && start.update.frame,
+          "start solo");
   auto snap = core.snapshot();
   Require(snap.players[0].piles.draw == 0 && snap.players[0].hand.size() == 2,
           "opening draw empty");
-  CheckRejected(core, {snap.stamp, f::kA, b::CommandId{1}, 1,
-                       b::PlayCardCommand{snap.players[0].hand.front().id,
-                                          {snap.enemies[0].combatant.id}}},
+  CheckRejected(core,
+                {snap.stamp, f::kA, b::CommandId{1}, 1,
+                 b::PlayCardCommand{snap.players[0].hand.front().id,
+                                    {snap.enemies[0].combatant.id}}},
                 b::CommandError::InvalidTarget);
   for (int i = 0; i < 2; ++i) {
     snap = core.snapshot();
@@ -147,19 +154,20 @@ void CheckOwnDrawEmpty(bool upgraded) {
             "empty draw must permit play");
     const auto& frame = *update.frame;
     const auto& after = frame.snapshot;
-    Require(after.players[0].energy == snap.players[0].energy - 1 &&
-                after.players[0].piles.draw == 0 &&
-                after.players[0].piles.discard == static_cast<unsigned>(i + 1) &&
-                after.players[0].hand.size() == static_cast<unsigned>(1 - i) &&
-                after.players[0].combatant.hp == snap.players[0].combatant.hp,
-            "pay once, no reshuffle, ordinary discard");
+    Require(
+        after.players[0].energy == snap.players[0].energy - 1 &&
+            after.players[0].piles.draw == 0 &&
+            after.players[0].piles.discard == static_cast<unsigned>(i + 1) &&
+            after.players[0].hand.size() == static_cast<unsigned>(1 - i) &&
+            after.players[0].combatant.hp == snap.players[0].combatant.hp,
+        "pay once, no reshuffle, ordinary discard");
     for (std::size_t j = 0; j < after.enemies.size(); ++j) {
       Require(after.enemies[j].combatant.hp ==
                   snap.enemies[j].combatant.hp - (upgraded ? 9 : 6),
               "group attack once per living enemy");
     }
-    const auto played = std::count_if(frame.events.begin(), frame.events.end(),
-        [](const auto& event) {
+    const auto played = std::count_if(
+        frame.events.begin(), frame.events.end(), [](const auto& event) {
           return std::holds_alternative<b::CardPlayedEvent>(event.data);
         });
     Require(played == 1, "one CardPlayedEvent");

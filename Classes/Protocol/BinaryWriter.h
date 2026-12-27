@@ -12,28 +12,26 @@
 #include <string>
 #include <vector>
 
-namespace cts::protocol
-{
+namespace cts::protocol {
 
-class BinaryWriter
-{
-public:
-    void U8(std::uint8_t value);
-    void U16(std::uint16_t value);
-    void U32(std::uint32_t value);
-    void U64(std::uint64_t value);
-    void I32(std::int32_t value);
-    void Bool(bool value);
-    void String(const std::string& value);
-    void Raw(const std::uint8_t* data, std::size_t size);
+class BinaryWriter {
+ public:
+  void U8(std::uint8_t value);
+  void U16(std::uint16_t value);
+  void U32(std::uint32_t value);
+  void U64(std::uint64_t value);
+  void I32(std::int32_t value);
+  void Bool(bool value);
+  void String(const std::string& value);
+  void Raw(const std::uint8_t* data, std::size_t size);
 
-    const std::vector<std::uint8_t>& Data() const;
-    std::vector<std::uint8_t> Take();
+  const std::vector<std::uint8_t>& Data() const;
+  std::vector<std::uint8_t> Take();
 
-private:
-    std::vector<std::uint8_t> buffer_;
+ private:
+  std::vector<std::uint8_t> buffer_;
 };
 
-} // namespace cts::protocol
+}  // namespace cts::protocol
 
-#endif // COCOSTHESPIRE_CLASSES_PROTOCOL_BINARY_WRITER_H_
+#endif  // COCOSTHESPIRE_CLASSES_PROTOCOL_BINARY_WRITER_H_

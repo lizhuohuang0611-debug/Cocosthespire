@@ -1,35 +1,35 @@
 # 使用独立控制台程序，使核心测试不依赖游戏界面。
 add_executable(cts_core_tests
-    TestMain.cpp
-    TestSupport.h
-    ModelTests.cpp
+  TestMain.cpp
+  TestSupport.h
+  ModelTests.cpp
 )
 
 # P0.3 行为队列及执行器测试。
 target_sources(cts_core_tests PRIVATE
-    ActionQueueTests.cpp
-    ActionExecutorTests.cpp
+  ActionQueueTests.cpp
+  ActionExecutorTests.cpp
 )
 
 # P0.4：将伤害规则和行为集成测试加入测试程序。
 target_sources(cts_core_tests PRIVATE
-    DamageTests.cpp
+  DamageTests.cpp
 )
 
 # P1：卡牌基础模型与效果解析测试。
 target_sources(cts_core_tests PRIVATE
-    CardFoundationTests.cpp
+  CardFoundationTests.cpp
 )
 
 # P1：完整出牌行为及终局控制测试。
 target_sources(cts_core_tests PRIVATE
-    PlayCardTests.cpp
+  PlayCardTests.cpp
 )
 
 # P2：普通抽洗及实际出牌的集成检查。
 target_sources(cts_core_tests PRIVATE
-    DrawTests.cpp
-    DrawPlayTests.cpp
+  DrawTests.cpp
+  DrawPlayTests.cpp
 )
 
 # 复用正式游戏所链接的同一份核心静态库。
@@ -40,29 +40,29 @@ add_test(NAME cts_core_tests COMMAND cts_core_tests)
 
 # CTS_P3_TESTS：P3 回合与格挡模块。
 target_sources(cts_core_tests PRIVATE
-    TurnTests.cpp
-    TurnPlayTests.cpp
+  TurnTests.cpp
+  TurnPlayTests.cpp
 )
 
 # CTS_P4_TESTS：P4 状态与触发。
 target_sources(cts_core_tests PRIVATE
-    StatusTests.cpp
-    StatusTurnTests.cpp
+  StatusTests.cpp
+  StatusTurnTests.cpp
 )
 
 # CTS_P48_TESTS：P4.8 内容装配与敌人计划。
 target_sources(cts_core_tests PRIVATE
-    ContentPlanningTests.cpp
+  ContentPlanningTests.cpp
 )
 
 # CTS_P48B_TESTS：运行时内容规则。
 target_sources(cts_core_tests PRIVATE
-    RuntimeEffectTests.cpp
+  RuntimeEffectTests.cpp
 )
 
 # CTS_P48C1_TESTS：选择请求规则与测试。
 target_sources(cts_core_tests PRIVATE
-    ChoiceTests.cpp
+  ChoiceTests.cpp
 )
 
 # P4.8C2：真实选择恢复集成。
@@ -129,8 +129,8 @@ add_executable(cts_card_cost_tests CardCostTests.cpp)
 add_executable(cts_advanced_attack_tests AdvancedAttackTests.cpp)
 add_executable(cts_auto_play_tests AutoPlayTests.cpp)
 foreach(target cts_card_cost_tests cts_advanced_attack_tests cts_auto_play_tests)
-    target_link_libraries(${target} PRIVATE cts_core)
-    add_test(NAME ${target} COMMAND ${target})
+  target_link_libraries(${target} PRIVATE cts_core)
+  add_test(NAME ${target} COMMAND ${target})
 endforeach()
 
 add_executable(cts_monster_card_mechanics_tests MonsterCardMechanicsTests.cpp)

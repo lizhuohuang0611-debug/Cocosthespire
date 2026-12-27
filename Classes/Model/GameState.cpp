@@ -21,7 +21,8 @@ namespace {
  ***************************************************************************/
 bool ValidCard(const ContentRegistry& content, const DeckEntry& entry) {
   const auto* card = content.findCard(entry.definition);
-  return card && card->id == entry.definition && (!entry.upgraded || card->upgraded) &&
+  return card && card->id == entry.definition &&
+         (!entry.upgraded || card->upgraded) &&
          !(entry.upgraded ? card->upgraded->battleOnly : card->base.battleOnly);
 }
 }  // namespace
@@ -33,21 +34,27 @@ bool ValidCard(const ContentRegistry& content, const DeckEntry& entry) {
   返 回 值：见同名头文件声明。
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
-GameState::GameState(const ContentRegistry& content, std::vector<PlayerSetup> players)
+GameState::GameState(const ContentRegistry& content,
+                     std::vector<PlayerSetup> players)
     : content_(content), players_(std::move(players)) {
-  if (players_.empty() || players_.size() > 2) throw std::invalid_argument("Invalid seats");
+  if (players_.empty() || players_.size() > 2)
+    throw std::invalid_argument("Invalid seats");
   std::set<PlayerId> seen;
   for (const auto& player : players_) {
     const auto* character = content_.findCharacter(player.character);
-    if (!seen.insert(player.player).second || !character || character->id != player.character ||
-        player.maxHp <= 0 || player.hp < 0 || player.hp > player.maxHp ||
-        player.permanentDeck.size() > 4096) throw std::invalid_argument("Invalid adventure player");
+    if (!seen.insert(player.player).second || !character ||
+        character->id != player.character || player.maxHp <= 0 ||
+        player.hp < 0 || player.hp > player.maxHp ||
+        player.permanentDeck.size() > 4096)
+      throw std::invalid_argument("Invalid adventure player");
     for (const auto& card : player.permanentDeck) {
-      if (!ValidCard(content_, card)) throw std::invalid_argument("Invalid permanent card");
+      if (!ValidCard(content_, card))
+        throw std::invalid_argument("Invalid permanent card");
     }
     for (const auto id : player.relics) {
       const auto* relic = content_.findRelic(id);
-      if (!relic || relic->id != id) throw std::invalid_argument("Invalid relic");
+      if (!relic || relic->id != id)
+        throw std::invalid_argument("Invalid relic");
     }
   }
 }
@@ -59,10 +66,15 @@ GameState::GameState(const ContentRegistry& content, std::vector<PlayerSetup> pl
   返 回 值：见同名头文件声明。
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
-std::optional<BattleSetup> GameState::beginBattle(BattleId battle, std::uint64_t seed,
-    const std::vector<EnemyDefinitionId>& encounter, bool /*enemyHitsAllPlayers*/) {
-  if (active_ || used_.count(battle) || encounter.empty() || encounter.size() > 64 ||
-      std::any_of(players_.begin(), players_.end(), [](const auto& p) { return p.hp <= 0; })) return std::nullopt;
+std::optional<BattleSetup> GameState::beginBattle(
+    BattleId battle, std::uint64_t seed,
+    const std::vector<EnemyDefinitionId>& encounter,
+    bool /*enemyHitsAllPlayers*/) {
+  if (active_ || used_.count(battle) || encounter.empty() ||
+      encounter.size() > 64 ||
+      std::any_of(players_.begin(), players_.end(),
+                  [](const auto& p) { return p.hp <= 0; }))
+    return std::nullopt;
   for (const auto id : encounter) {
     const auto* enemy = content_.findEnemy(id);
     if (!enemy || enemy->id != id || enemy->maxHp <= 0) return std::nullopt;
@@ -92,15 +104,22 @@ bool GameState::applyTerminal(const BattleSnapshot& snapshot) {
   return applyTerminal(snapshot, groups);
 }
 
-bool GameState::applyTerminal(const BattleSnapshot& snapshot,
-                              const std::map<PlayerId, std::size_t>& cardRewardGroups) {
-  if (!active_ || *active_ != snapshot.stamp.battle || snapshot.stamp.version == 0 ||
-      snapshot.pendingChoice || !snapshot.outcome || snapshot.players.size() != players_.size()) return false;
+bool GameState::applyTerminal(
+    const BattleSnapshot& snapshot,
+    const std::map<PlayerId, std::size_t>& cardRewardGroups) {
+  if (!active_ || *active_ != snapshot.stamp.battle ||
+      snapshot.stamp.version == 0 || snapshot.pendingChoice ||
+      !snapshot.outcome || snapshot.players.size() != players_.size())
+    return false;
   const bool victory = *snapshot.outcome == BattleOutcome::Victory;
   if ((victory && snapshot.phase != BattlePhase::Victory) ||
-      (!victory && (*snapshot.outcome != BattleOutcome::Defeat || snapshot.phase != BattlePhase::Defeat)) ||
-      snapshot.enemies.empty() || (victory && std::any_of(snapshot.enemies.begin(), snapshot.enemies.end(),
-          [](const auto& enemy) { return enemy.combatant.hp != 0; }))) return false;
+      (!victory && (*snapshot.outcome != BattleOutcome::Defeat ||
+                    snapshot.phase != BattlePhase::Defeat)) ||
+      snapshot.enemies.empty() ||
+      (victory &&
+       std::any_of(snapshot.enemies.begin(), snapshot.enemies.end(),
+                   [](const auto& enemy) { return enemy.combatant.hp != 0; })))
+    return false;
   if (!victory && !cardRewardGroups.empty()) return false;
   std::size_t authorizedSeats = 0;
   for (const auto& p : players_) {
@@ -111,8 +130,10 @@ bool GameState::applyTerminal(const BattleSnapshot& snapshot,
   auto staged = players_;
   for (std::size_t i = 0; i < staged.size(); ++i) {
     const auto& view = snapshot.players[i];
-    if (view.player != staged[i].player || view.combatant.maxHp <= 0 || view.combatant.hp < 0 ||
-        view.combatant.hp > view.combatant.maxHp || (victory ? view.combatant.hp == 0 : view.combatant.hp != 0)) return false;
+    if (view.player != staged[i].player || view.combatant.maxHp <= 0 ||
+        view.combatant.hp < 0 || view.combatant.hp > view.combatant.maxHp ||
+        (victory ? view.combatant.hp == 0 : view.combatant.hp != 0))
+      return false;
     staged[i].hp = view.combatant.hp;
     staged[i].maxHp = view.combatant.maxHp;
   }
@@ -144,21 +165,29 @@ bool GameState::cancelBattle(BattleId battle) {
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
 bool GameState::chooseCardReward(BattleId battle, PlayerId player,
-    const std::vector<DeckEntry>& offers, std::optional<std::size_t> selected) {
+                                 const std::vector<DeckEntry>& offers,
+                                 std::optional<std::size_t> selected) {
   return chooseCardReward(battle, player, 0, offers, selected);
 }
 
-bool GameState::chooseCardReward(BattleId battle, PlayerId player, std::size_t group,
-    const std::vector<DeckEntry>& offers, std::optional<std::size_t> selected) {
+bool GameState::chooseCardReward(BattleId battle, PlayerId player,
+                                 std::size_t group,
+                                 const std::vector<DeckEntry>& offers,
+                                 std::optional<std::size_t> selected) {
   if (active_ || reward_battle_ != battle) return false;
   const auto authorized = card_reward_groups_.find(player);
-  if (authorized == card_reward_groups_.end() || group >= authorized->second) return false;
+  if (authorized == card_reward_groups_.end() || group >= authorized->second)
+    return false;
   auto& resolved = rewarded_[player];
   if (resolved.count(group)) return false;
-  auto found = std::find_if(players_.begin(), players_.end(),
+  auto found = std::find_if(
+      players_.begin(), players_.end(),
       [player](const auto& entry) { return entry.player == player; });
-  if (found == players_.end() || (selected && (*selected >= offers.size() ||
-      !ValidCard(content_, offers[*selected]) || found->permanentDeck.size() >= 4096))) return false;
+  if (found == players_.end() ||
+      (selected &&
+       (*selected >= offers.size() || !ValidCard(content_, offers[*selected]) ||
+        found->permanentDeck.size() >= 4096)))
+    return false;
   auto deck = found->permanentDeck;
   if (selected) deck.push_back(offers[*selected]);
   resolved.insert(group);

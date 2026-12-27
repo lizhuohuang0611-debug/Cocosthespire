@@ -12,6 +12,6 @@ bool HasSaveFile();
 /// 删除当前存档；不存在时返回 true。
 bool DeleteSaveFile();
 
-} // namespace cocosthespire
+}  // namespace cocosthespire
 
-#endif // COCOSTHESPIRE_COMMON_ADVENTURE_SAVE_H_
+#endif  // COCOSTHESPIRE_COMMON_ADVENTURE_SAVE_H_

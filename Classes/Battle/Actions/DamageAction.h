@@ -42,12 +42,12 @@ class DamageAction final : public GameAction {
     返 回 值：StepCompleted、StepCancelChain 或 ActionFault。
     说    明：执行器据结果继续、正常取消或停止；不在行为中直接清队列。
    ***************************************************************************/
-  StepResult advance(ActionContext& context,
-                     const ResumeInput& input) override;
+  StepResult advance(ActionContext& context, const ResumeInput& input) override;
 
  private:
   friend class EnemyDefeat;
-  static StepResult ResolveHit(ActionContext& context, const DamageRequest& request);
+  static StepResult ResolveHit(ActionContext& context,
+                               const DamageRequest& request);
 
   DamageRequest request_;  // 保存伤害参数，而不是整个战斗状态。
 };

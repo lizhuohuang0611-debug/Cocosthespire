@@ -74,13 +74,16 @@ const CardInstance* ChoiceSourceCard(const BattleState& state, PlayerId owner,
   std::size_t memberships = 0;
   for (const auto& player : state.players) {
     const auto& p = player.piles;
-    for (const auto* zone : {&p.draw, &p.hand, &p.resolving, &p.discard, &p.exhaust}) {
+    for (const auto* zone :
+         {&p.draw, &p.hand, &p.resolving, &p.discard, &p.exhaust}) {
       const auto count = std::count(zone->begin(), zone->end(), id);
       if (!count) continue;
-      if (player.player != owner || !((source == CardZone::Draw && zone == &p.draw) ||
-          (source == CardZone::Hand && zone == &p.hand) ||
-          (source == CardZone::Discard && zone == &p.discard) ||
-          (source == CardZone::Exhaust && zone == &p.exhaust))) return nullptr;
+      if (player.player != owner ||
+          !((source == CardZone::Draw && zone == &p.draw) ||
+            (source == CardZone::Hand && zone == &p.hand) ||
+            (source == CardZone::Discard && zone == &p.discard) ||
+            (source == CardZone::Exhaust && zone == &p.exhaust)))
+        return nullptr;
       memberships += static_cast<std::size_t>(count);
     }
   }
@@ -98,8 +101,10 @@ namespace {
  ***************************************************************************/
 std::optional<std::vector<ChoiceOption>> Candidates(
     const BattleState& state, PlayerId owner, const TargetRule& rule,
-    const std::optional<std::vector<CardDefinitionId>>& allowed_definitions = std::nullopt,
-    const std::optional<std::vector<CardInstanceId>>& allowed_instances = std::nullopt,
+    const std::optional<std::vector<CardDefinitionId>>& allowed_definitions =
+        std::nullopt,
+    const std::optional<std::vector<CardInstanceId>>& allowed_instances =
+        std::nullopt,
     bool exclude_deck_bound = false) {
   const PlayerState* player = nullptr;
   std::vector<EntityId> entities;
@@ -118,8 +123,8 @@ std::optional<std::vector<ChoiceOption>> Candidates(
     entities.push_back(e.entity);
   }
   std::sort(entities.begin(), entities.end());
-  if (!player || std::adjacent_find(entities.begin(), entities.end()) !=
-                     entities.end()) {
+  if (!player ||
+      std::adjacent_find(entities.begin(), entities.end()) != entities.end()) {
     return std::nullopt;
   }
   std::vector<ChoiceOption> options;
@@ -157,20 +162,22 @@ std::optional<std::vector<ChoiceOption>> Candidates(
     case TargetDomain::OwnExhaust:
     case TargetDomain::OwnDraw: {
       const auto& piles = player->piles;
-      const auto& source = rule.domain == TargetDomain::OwnDraw ? piles.draw
+      const auto& source =
+          rule.domain == TargetDomain::OwnDraw      ? piles.draw
           : rule.domain == TargetDomain::OwnDiscard ? piles.discard
-          : rule.domain == TargetDomain::OwnExhaust ? piles.exhaust : piles.hand;
+          : rule.domain == TargetDomain::OwnExhaust ? piles.exhaust
+                                                    : piles.hand;
       auto ids = source;
       if (rule.domain == TargetDomain::OwnDraw) {
         // 搜寻不披露实际抽牌顺序；用稳定实例 ID 排列候选。
         std::sort(ids.begin(), ids.end());
       }
-      // Validate large candidate piles in one pass instead of scanning every
-      // instance and zone for each card. Only the requested source is exposed.
+      // 单次遍历校验大批候选牌，避免逐张扫描所有实例和牌区。只公开请求指定的来源。
       std::unordered_map<CardInstanceId, const CardInstance*> indexed;
       if (ids.size() > CardPiles::kMaxHandSize) {
         indexed.reserve(ids.size());
-        for (const auto id : ids) if (!indexed.emplace(id, nullptr).second) return std::nullopt;
+        for (const auto id : ids)
+          if (!indexed.emplace(id, nullptr).second) return std::nullopt;
         for (const auto& card : state.cardInstances) {
           const auto it = indexed.find(card.id);
           if (it == indexed.end()) continue;
@@ -179,21 +186,30 @@ std::optional<std::vector<ChoiceOption>> Candidates(
         }
         for (const auto& seat : state.players) {
           const auto& p = seat.piles;
-          for (const auto* zone : {&p.draw, &p.hand, &p.discard, &p.exhaust, &p.resolving}) {
+          for (const auto* zone :
+               {&p.draw, &p.hand, &p.discard, &p.exhaust, &p.resolving}) {
             if (zone == &source) continue;
-            for (const auto id : *zone) if (indexed.count(id)) return std::nullopt;
+            for (const auto id : *zone)
+              if (indexed.count(id)) return std::nullopt;
           }
         }
       }
       for (const auto id : ids) {
-        const auto* instance = indexed.empty() ? ChoiceSourceCard(state, owner, id, *ChoiceSourceZone(rule.domain))
-                                               : indexed.at(id);
+        const auto* instance =
+            indexed.empty() ? ChoiceSourceCard(state, owner, id,
+                                               *ChoiceSourceZone(rule.domain))
+                            : indexed.at(id);
         if (!instance) return std::nullopt;
-        if (exclude_deck_bound && CardPileSystem::IsDeckBound(state, *instance)) continue;
-        if (allowed_instances && std::find(allowed_instances->begin(), allowed_instances->end(),
-                                           id) == allowed_instances->end()) continue;
-        if (allowed_definitions && std::find(allowed_definitions->begin(), allowed_definitions->end(),
-            instance->definition) == allowed_definitions->end()) continue;
+        if (exclude_deck_bound && CardPileSystem::IsDeckBound(state, *instance))
+          continue;
+        if (allowed_instances &&
+            std::find(allowed_instances->begin(), allowed_instances->end(),
+                      id) == allowed_instances->end())
+          continue;
+        if (allowed_definitions &&
+            std::find(allowed_definitions->begin(), allowed_definitions->end(),
+                      instance->definition) == allowed_definitions->end())
+          continue;
         options.emplace_back(id);
       }
       break;
@@ -213,9 +229,7 @@ ChoiceMoveResult MoveCardBatch(BattleState& state, PlayerId owner,
                                const std::vector<ChoiceOption>& seen,
                                CardZone source, CardZone destination);
 
-ChoiceReply Reject(ChoiceReplyResult result) {
-  return {result, std::nullopt};
-}
+ChoiceReply Reject(ChoiceReplyResult result) { return {result, std::nullopt}; }
 
 }  // namespace
 
@@ -243,11 +257,14 @@ ChoiceOpenResult ChoiceSession::Open(
   const bool generated = rule.domain == TargetDomain::GeneratedCards;
   const bool pile_choice = ChoiceSourceZone(rule.domain).has_value();
   if (!ValidRule(rule) || generated != !generated_options.empty() ||
-      ((allowed_definitions || allowed_instances || exclude_deck_bound) && !pile_choice) ||
-      (allowed_definitions && allowed_instances) || generated_options.size() > 3) {
+      ((allowed_definitions || allowed_instances || exclude_deck_bound) &&
+       !pile_choice) ||
+      (allowed_definitions && allowed_instances) ||
+      generated_options.size() > 3) {
     return ChoiceOpenResult::InvalidRule;
   }
-  auto options = Candidates(state, owner, rule, allowed_definitions, allowed_instances, exclude_deck_bound);
+  auto options = Candidates(state, owner, rule, allowed_definitions,
+                            allowed_instances, exclude_deck_bound);
   if (!options) {
     return ChoiceOpenResult::InternalFault;
   }
@@ -256,15 +273,16 @@ ChoiceOpenResult ChoiceSession::Open(
     // 候选编号仅在该请求中有效，不能指向实际牌区实例。
     for (std::size_t i = 0; i < generated_options.size(); ++i) {
       const auto& card = generated_options[i];
-      if (card.id != CardInstanceId{0x70000000u + i} ||
-          !state.content || !state.content->findCard(card.definition) || card.upgraded) {
+      if (card.id != CardInstanceId{0x70000000u + i} || !state.content ||
+          !state.content->findCard(card.definition) || card.upgraded) {
         return ChoiceOpenResult::InvalidRule;
       }
       options->emplace_back(card.id);
     }
   }
   // 实例清单必须正好是一组不同的本堆实牌，不能默默剔除错误 ID 后继续。
-  if (player && player->isAlive() && allowed_instances && options->size() != allowed_instances->size()) {
+  if (player && player->isAlive() && allowed_instances &&
+      options->size() != allowed_instances->size()) {
     return ChoiceOpenResult::InvalidRule;
   }
   if (!player || !player->isAlive() || options->size() < rule.minCount) {
@@ -277,9 +295,10 @@ ChoiceOpenResult ChoiceSession::Open(
     return ChoiceOpenResult::InternalFault;
   }
   const auto next = last_request_ + 1;
-  pending_.emplace(PendingChoice{battle_, ChoiceRequestId{next}, owner,
-                                 rule, std::move(*options), allowed_definitions, allowed_instances,
-                                 generated_options, exclude_deck_bound});
+  pending_.emplace(PendingChoice{battle_, ChoiceRequestId{next}, owner, rule,
+                                 std::move(*options), allowed_definitions,
+                                 allowed_instances, generated_options,
+                                 exclude_deck_bound});
   last_request_ = next;
   return ChoiceOpenResult::Opened;
 }
@@ -323,10 +342,11 @@ ChoiceReply ChoiceSession::Submit(const BattleState& state, BattleId battle,
     }
     seen.push_back(value);
   }
-  const auto live = rule.domain == TargetDomain::GeneratedCards
-      ? std::optional<std::vector<ChoiceOption>>{pending_->options}
-      : Candidates(state, owner, rule, pending_->allowedDefinitions, pending_->allowedInstances,
-                   pending_->excludeDeckBound);
+  const auto live =
+      rule.domain == TargetDomain::GeneratedCards
+          ? std::optional<std::vector<ChoiceOption>>{pending_->options}
+          : Candidates(state, owner, rule, pending_->allowedDefinitions,
+                       pending_->allowedInstances, pending_->excludeDeckBound);
   if (!live) {
     return Reject(ChoiceReplyResult::InternalFault);
   }
@@ -361,15 +381,14 @@ void ChoiceSession::Abort() noexcept {
   说    明：先在战斗副本调用既有 Move；只提交本玩家牌区，保留其他字段。
  ***************************************************************************/
 ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
-                                      const ChoiceSelection& selection,
-                                      CardZone destination) {
+                                       const ChoiceSelection& selection,
+                                       CardZone destination) {
   if (BattleLifecycle::IsClosed(state)) {
     return ChoiceMoveResult::Closed;
   }
   if (selection.battle != state.stamp.battle ||
       selection.request == ChoiceRequestId{} ||
-      !ChoiceSourceZone(selection.rule.domain) ||
-      !ValidRule(selection.rule) ||
+      !ChoiceSourceZone(selection.rule.domain) || !ValidRule(selection.rule) ||
       selection.values.size() < selection.rule.minCount ||
       selection.values.size() > selection.rule.maxCount ||
       (destination != CardZone::Discard && destination != CardZone::Exhaust &&
@@ -416,9 +435,9 @@ ChoiceMoveResult MoveCardBatch(BattleState& state, PlayerId owner,
   // 留下半批结果；成功后提交牌区、实例与事件缓冲，不覆盖其他玩家或随机数状态。
   BattleState staged = state;
   for (const auto& value : seen) {
-    if (CardPileSystem::Move(staged, owner,
-                             std::get<CardInstanceId>(value), source,
-                             destination, false) != CardMoveResult::Moved) {
+    if (CardPileSystem::Move(staged, owner, std::get<CardInstanceId>(value),
+                             source, destination,
+                             false) != CardMoveResult::Moved) {
       return ChoiceMoveResult::InternalFault;
     }
   }
@@ -448,15 +467,19 @@ ChoiceMoveResult MoveCardBatch(BattleState& state, PlayerId owner,
 bool ValidAutomaticCardSelection(const AutomaticCardSelectionSpec& spec) {
   const auto source = ChoiceSourceZone(spec.domain);
   if (!source || (spec.mode != CardSelectionMode::All &&
-                  spec.mode != CardSelectionMode::RandomOne)) return false;
+                  spec.mode != CardSelectionMode::RandomOne))
+    return false;
   if (!spec.destination) return true;
   if (*source == *spec.destination) return false;
   switch (*spec.destination) {
     case CardZone::Draw:
     case CardZone::Discard:
-    case CardZone::Exhaust: return true;
-    case CardZone::Hand: return spec.mode == CardSelectionMode::RandomOne;
-    default: return false;
+    case CardZone::Exhaust:
+      return true;
+    case CardZone::Hand:
+      return spec.mode == CardSelectionMode::RandomOne;
+    default:
+      return false;
   }
 }
 
@@ -468,9 +491,11 @@ bool ValidAutomaticCardSelection(const AutomaticCardSelectionSpec& spec) {
   说    明：随机源按席位隔离；0/1 候选不消耗随机数；结果按本次覆盖。
  ***************************************************************************/
 ChoiceMoveResult ApplyAutomaticCardSelection(
-    BattleState& state, PlayerId owner, const AutomaticCardSelectionSpec& spec) {
+    BattleState& state, PlayerId owner,
+    const AutomaticCardSelectionSpec& spec) {
   if (BattleLifecycle::IsClosed(state)) return ChoiceMoveResult::Closed;
-  if (!ValidAutomaticCardSelection(spec)) return ChoiceMoveResult::InvalidSelection;
+  if (!ValidAutomaticCardSelection(spec))
+    return ChoiceMoveResult::InvalidSelection;
   auto* player = state.findPlayer(owner);
   if (!player || !player->isAlive()) return ChoiceMoveResult::InvalidSelection;
   auto options = Candidates(state, owner, TargetRule{spec.domain, 0, 0},
@@ -489,19 +514,22 @@ ChoiceMoveResult ApplyAutomaticCardSelection(
     const auto bound = static_cast<std::uint64_t>(options->size());
     const auto threshold = (std::uint64_t{0} - bound) % bound;
     std::uint64_t value;
-    do { value = random(); } while (value < threshold);
+    do {
+      value = random();
+    } while (value < threshold);
     const auto selected = (*options)[value % bound];
     *options = {selected};
   }
-  CardSelectionRecord record{*ChoiceSourceZone(spec.domain), spec.destination, {}};
+  CardSelectionRecord record{
+      *ChoiceSourceZone(spec.domain), spec.destination, {}};
   for (const auto& option : *options) {
     const auto* id = std::get_if<CardInstanceId>(&option);
     if (!id) return ChoiceMoveResult::InternalFault;
     record.cards.push_back(*id);
   }
   if (spec.destination) {
-    const auto moved = MoveCardBatch(state, owner, *options, record.source,
-                                     *spec.destination);
+    const auto moved =
+        MoveCardBatch(state, owner, *options, record.source, *spec.destination);
     if (moved != ChoiceMoveResult::Moved) return moved;
   }
   player->effectRandom = random;

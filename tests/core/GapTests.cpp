@@ -33,17 +33,21 @@ namespace f = cts::test::event_fixture;
 void Require(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
-b::CardInstanceId FindCard(const b::BattleSnapshot& snap, b::CardDefinitionId def) {
+b::CardInstanceId FindCard(const b::BattleSnapshot& snap,
+                           b::CardDefinitionId def) {
   const auto& hand = snap.players.at(0).hand;
-  const auto it = std::find_if(hand.begin(), hand.end(),
-      [def](const auto& card) { return card.definition == def; });
+  const auto it =
+      std::find_if(hand.begin(), hand.end(),
+                   [def](const auto& card) { return card.definition == def; });
   Require(it != hand.end(), "Expected card absent");
   return it->id;
 }
 template <typename Event>
 std::size_t Count(const b::BattleFrame& frame) {
-  return static_cast<std::size_t>(std::count_if(frame.events.begin(), frame.events.end(),
-      [](const auto& event) { return std::holds_alternative<Event>(event.data); }));
+  return static_cast<std::size_t>(std::count_if(
+      frame.events.begin(), frame.events.end(), [](const auto& event) {
+        return std::holds_alternative<Event>(event.data);
+      }));
 }
 
 /***************************************************************************
@@ -55,29 +59,37 @@ std::size_t Count(const b::BattleFrame& frame) {
  ***************************************************************************/
 void CheckWire(const b::BattleFrame& frame) {
   const auto protocol_frame = n::ToProtocol(frame);
-  const auto bytes = p::EncodeMessage(p::Message{p::BattleFrameMessage{protocol_frame}});
+  const auto bytes =
+      p::EncodeMessage(p::Message{p::BattleFrameMessage{protocol_frame}});
   p::FrameDecoder decoder;
   decoder.Append(bytes.data(), bytes.size());
   p::FrameHeader header;
   std::vector<std::uint8_t> payload;
   Require(decoder.Next(&header, &payload) == p::FrameStatus::Ok &&
-              header.version == p::kProtocolVersion, "Frame version");
+              header.version == p::kProtocolVersion,
+          "Frame version");
   p::Message decoded;
-  Require(p::DecodeMessage(header.type, payload.data(), payload.size(), decoded) == p::DecodeStatus::Ok,
+  Require(p::DecodeMessage(header.type, payload.data(), payload.size(),
+                           decoded) == p::DecodeStatus::Ok,
           "Decode resource events");
-  Require(p::EncodeMessage(decoded) == bytes, "Wire bytes changed on round trip");
-  const auto restored = n::ToBattle(std::get<p::BattleFrameMessage>(decoded).frame);
-  Require(Count<b::EnergyGainedEvent>(restored) == 1 && Count<b::HpHealedEvent>(restored) == 1,
+  Require(p::EncodeMessage(decoded) == bytes,
+          "Wire bytes changed on round trip");
+  const auto restored =
+      n::ToBattle(std::get<p::BattleFrameMessage>(decoded).frame);
+  Require(Count<b::EnergyGainedEvent>(restored) == 1 &&
+              Count<b::HpHealedEvent>(restored) == 1,
           "Missing converted resource events");
   for (const auto& event : restored.events) {
     if (const auto* value = std::get_if<b::EnergyGainedEvent>(&event.data)) {
-      Require(value->player == f::kA && value->amount == 2, "Energy delta lost");
+      Require(value->player == f::kA && value->amount == 2,
+              "Energy delta lost");
     }
     if (const auto* value = std::get_if<b::HpHealedEvent>(&event.data)) {
       Require(value->player == f::kA && value->amount == 2, "Heal delta lost");
     }
   }
-  std::cout << "[PASS] wire: actual resource event fields and version round trip\n";
+  std::cout
+      << "[PASS] wire: actual resource event fields and version round trip\n";
 }
 
 /***************************************************************************
@@ -93,28 +105,38 @@ void CheckPublicResources() {
   b::CardDefinition resource;
   resource.id = b::CardDefinitionId{100};
   resource.base.energyCost = 1;
-  resource.base.effects = {{b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::GainEnergySpec{2}}},
-                           {b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::HealSpec{6}}}};
+  resource.base.effects = {
+      {b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::GainEnergySpec{2}}},
+      {b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::HealSpec{6}}}};
   registry.cards.push_back(resource);
   auto setup = f::Setup({{resource.id, false}});
   setup.players[0].hp = 78;
   setup.players[0].maxHp = 80;
   b::BattleSystem core(registry);
   const auto started = core.start(setup);
-  Require(!started.error && !started.update.stopped && started.update.frame.has_value(), "Public start");
+  Require(!started.error && !started.update.stopped &&
+              started.update.frame.has_value(),
+          "Public start");
   const auto snap = core.snapshot();
-  b::CommandEnvelope envelope{snap.stamp, f::kA, b::CommandId{1}, 1,
+  b::CommandEnvelope envelope{
+      snap.stamp, f::kA, b::CommandId{1}, 1,
       b::PlayCardCommand{FindCard(snap, resource.id), {}}};
   const auto update = core.submit(f::kA, envelope);
-  Require(update.frame.has_value() && !update.stopped && core.snapshot().players[0].energy == 4 &&
-              core.snapshot().players[0].combatant.hp == 80, "Resource card resolved via public entry");
-  Require(Count<b::EnergyGainedEvent>(*update.frame) == 1 && Count<b::HpHealedEvent>(*update.frame) == 1,
+  Require(update.frame.has_value() && !update.stopped &&
+              core.snapshot().players[0].energy == 4 &&
+              core.snapshot().players[0].combatant.hp == 80,
+          "Resource card resolved via public entry");
+  Require(Count<b::EnergyGainedEvent>(*update.frame) == 1 &&
+              Count<b::HpHealedEvent>(*update.frame) == 1,
           "Actual resource event counts");
   const auto version = core.snapshot().stamp.version;
-  Require(!core.submit(f::kA, envelope).frame && core.snapshot().stamp.version == version &&
-              core.snapshot().players[0].energy == 4, "Replay cannot duplicate resource gains");
+  Require(!core.submit(f::kA, envelope).frame &&
+              core.snapshot().stamp.version == version &&
+              core.snapshot().players[0].energy == 4,
+          "Replay cannot duplicate resource gains");
   CheckWire(*update.frame);
-  std::cout << "[PASS] public: card cost, healing cap, resource events and duplicate submission\n";
+  std::cout
+      << "[PASS] public: card cost, healing cap, resource events and duplicate submission\n";
 }
 
 /***************************************************************************
@@ -131,36 +153,52 @@ void CheckPublicTopDeck() {
   prep.base.energyCost = 1;
   prep.base.effects = {
       b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::GainBlockSpec{7}},
-      b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::RequestChoiceSpec{{b::TargetDomain::OwnHand, 1, 1}}},
-      b::PrimitiveEffectSpec{b::TargetBinding::ChoiceTargets, b::MoveChosenCardsSpec{b::CardZone::Draw}},
+      b::PrimitiveEffectSpec{
+          b::TargetBinding::Actor,
+          b::RequestChoiceSpec{{b::TargetDomain::OwnHand, 1, 1}}},
+      b::PrimitiveEffectSpec{b::TargetBinding::ChoiceTargets,
+                             b::MoveChosenCardsSpec{b::CardZone::Draw}},
       b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::DrawCardsSpec{1}}};
   registry.cards.push_back(prep);
   b::BattleSystem core(registry);
-  const auto started = core.start(f::Setup({{prep.id, false}, {f::kStrike, false}}));
-  Require(!started.error && !started.update.stopped && started.update.frame, "Topdeck start");
+  const auto started =
+      core.start(f::Setup({{prep.id, false}, {f::kStrike, false}}));
+  Require(!started.error && !started.update.stopped && started.update.frame,
+          "Topdeck start");
   const auto snap = core.snapshot();
   const auto selected = FindCard(snap, f::kStrike);
-  const auto waiting = core.submit(f::kA, {snap.stamp, f::kA, b::CommandId{1}, 1,
-      b::PlayCardCommand{FindCard(snap, prep.id), {}}});
+  const auto waiting =
+      core.submit(f::kA, {snap.stamp, f::kA, b::CommandId{1}, 1,
+                          b::PlayCardCommand{FindCard(snap, prep.id), {}}});
   Require(waiting.frame && waiting.frame->snapshot.pendingChoice &&
-              waiting.frame->snapshot.players[0].combatant.block == 7, "Wait after initial effect");
+              waiting.frame->snapshot.players[0].combatant.block == 7,
+          "Wait after initial effect");
   const auto wait = waiting.frame->snapshot;
-  const auto resumed = core.submit(f::kA, {wait.stamp, f::kA, b::CommandId{2}, 2,
-      b::ChooseCardsCommand{wait.pendingChoice->request, {selected}}});
-  Require(resumed.frame && !resumed.stopped && !resumed.frame->snapshot.pendingChoice &&
-              FindCard(resumed.frame->snapshot, f::kStrike) == selected, "Selected exact instance drawn back");
+  const auto resumed = core.submit(
+      f::kA, {wait.stamp, f::kA, b::CommandId{2}, 2,
+              b::ChooseCardsCommand{wait.pendingChoice->request, {selected}}});
+  Require(resumed.frame && !resumed.stopped &&
+              !resumed.frame->snapshot.pendingChoice &&
+              FindCard(resumed.frame->snapshot, f::kStrike) == selected,
+          "Selected exact instance drawn back");
   bool moved = false;
   bool drawn = false;
   for (const auto& event : resumed.frame->events) {
     if (const auto* move = std::get_if<b::CardMovedEvent>(&event.data)) {
-      if (move->card.id == selected && move->from == b::CardZone::Hand && move->to == b::CardZone::Draw) moved = true;
+      if (move->card.id == selected && move->from == b::CardZone::Hand &&
+          move->to == b::CardZone::Draw)
+        moved = true;
     }
     if (const auto* draw = std::get_if<b::CardDrawnEvent>(&event.data)) {
-      if (draw->card.id == selected) { Require(moved, "Draw must follow topdeck move"); drawn = true; }
+      if (draw->card.id == selected) {
+        Require(moved, "Draw must follow topdeck move");
+        drawn = true;
+      }
     }
   }
   Require(moved && drawn, "Missing topdeck or draw event");
-  std::cout << "[PASS] public: choice -> topdeck -> same-instance draw with actual ordered events\n";
+  std::cout
+      << "[PASS] public: choice -> topdeck -> same-instance draw with actual ordered events\n";
 }
 }  // namespace
 
@@ -173,9 +211,14 @@ void CheckPublicTopDeck() {
  ***************************************************************************/
 int main() {
   bool ok = true;
-  for (auto test : {RunGapRuleTests, CheckPublicResources, CheckPublicTopDeck}) {
-    try { test(); }
-    catch (const std::exception& error) { std::cerr << "[FAIL] " << error.what() << '\n'; ok = false; }
+  for (auto test :
+       {RunGapRuleTests, CheckPublicResources, CheckPublicTopDeck}) {
+    try {
+      test();
+    } catch (const std::exception& error) {
+      std::cerr << "[FAIL] " << error.what() << '\n';
+      ok = false;
+    }
   }
   return ok ? 0 : 1;
 }

@@ -82,7 +82,7 @@ bool ValidPile(const BattleState& state, const PlayerState& player,
     for (const auto& seat : state.players) {
       const auto& piles = seat.piles;
       for (const auto* zone : {&piles.draw, &piles.hand, &piles.resolving,
-                              &piles.discard, &piles.exhaust}) {
+                               &piles.discard, &piles.exhaust}) {
         memberships += static_cast<std::size_t>(
             std::count(zone->begin(), zone->end(), id));
       }
@@ -97,7 +97,7 @@ bool ValidPile(const BattleState& state, const PlayerState& player,
 void Refill(BattleState& state, PlayerState& owner) {
   auto& draw = owner.piles.draw;
   auto& discard = owner.piles.discard;
-  // The event counts cards transferred from discard, not the old draw pile or copies.
+  // 事件只统计从弃牌堆移入的牌，排除原抽牌堆和副本。
   const auto moved = static_cast<std::uint32_t>(discard.size());
   if (draw.empty()) {
     draw.swap(discard);
@@ -110,12 +110,12 @@ void Refill(BattleState& state, PlayerState& owner) {
 }
 
 ShuffleResult RefillWithShatter(BattleState& state, PlayerState& owner) {
-  // Stage the entire reaction, including RNG and events. Capacity or invalid
-  // state rejects the shuffle outright instead of committing a partial set.
+  // 暂存整个反应及其随机数和事件。容量不足或状态无效时取消整次洗牌，避免部分提交。
   BattleState staged = state;
   auto& player = *staged.findPlayer(owner.player);
   Refill(staged, player);
-  if (!EnemyCards::CardPileShuffled(staged, player)) return ShuffleResult::Fault;
+  if (!EnemyCards::CardPileShuffled(staged, player))
+    return ShuffleResult::Fault;
   owner.piles.draw.swap(player.piles.draw);
   owner.piles.discard.clear();
   owner.shuffleRandom = player.shuffleRandom;
@@ -146,7 +146,8 @@ void DrawSystem::SeedShuffleRandom(PlayerState& player,
                      std::uint32_t{0x44524157}};
   player.shuffleRandom.seed(seed);
   std::seed_seq effect_seed{static_cast<std::uint32_t>(battle_seed),
-      static_cast<std::uint32_t>(battle_seed >> 32), seat, std::uint32_t{0x45464658}};
+                            static_cast<std::uint32_t>(battle_seed >> 32), seat,
+                            std::uint32_t{0x45464658}};
   player.effectRandom.seed(effect_seed);
 }
 
@@ -174,9 +175,11 @@ DrawStep DrawSystem::Inspect(const BattleState& state, PlayerId player,
     return DrawStep::Fault;
   }
   if (piles.hand.size() == CardPiles::kMaxHandSize) {
-    // Overflow can spend existing top cards, but never refills the draw pile.
-    return allow_overflow && state.phase == BattlePhase::PlayerAction && !piles.draw.empty()
-        ? DrawStep::DiscardOverflow : DrawStep::Stop;
+    // 溢出时可以消耗现有堆顶牌，但不补充抽牌堆。
+    return allow_overflow && state.phase == BattlePhase::PlayerAction &&
+                   !piles.draw.empty()
+               ? DrawStep::DiscardOverflow
+               : DrawStep::Stop;
   }
   if (!piles.draw.empty()) {
     return DrawStep::DrawOne;
@@ -239,7 +242,8 @@ ShuffleResult DrawSystem::ShuffleDiscard(BattleState& state, PlayerId player,
   auto original = moved ? discard : std::vector<CardInstanceId>{};
   if (EnemyCards::HasShatter(state)) {
     const auto result = RefillWithShatter(state, *owner);
-    if (result == ShuffleResult::Shuffled && moved) *moved = std::move(original);
+    if (result == ShuffleResult::Shuffled && moved)
+      *moved = std::move(original);
     return result;
   }
   if (!ValidPile(state, *owner, draw) || !ValidPile(state, *owner, discard)) {

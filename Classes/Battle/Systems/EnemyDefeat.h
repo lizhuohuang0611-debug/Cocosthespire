@@ -56,7 +56,8 @@ class EnemyDefeat {
   // 胜利锁定时终止尚未到期的假死；不追补击杀归属。
   static void RetirePendingGhouls(BattleState& state);
   static ZeroResult OnZero(BattleState& state, const DamageRequest& request);
-  static void AfterHit(BattleState& state, const DamageRequest& request, const DamageResult& result);
+  static void AfterHit(BattleState& state, const DamageRequest& request,
+                       const DamageResult& result);
   static bool DefersOutcome(const BattleState& state);
   static void DeferOutcome(BattleState& state, bool actorDied);
 
@@ -64,7 +65,8 @@ class EnemyDefeat {
   static StepResult AfterDamage(ActionContext& context);
   // 依赖顺序：整个群伤及其实际派生效果 -> 复仇/终局 -> 调用方的下一段。
   static bool NeedsBatch(const BattleState& state);
-  static void ScheduleBatch(ActionContext& context, std::vector<std::unique_ptr<GameAction>> actions);
+  static void ScheduleBatch(ActionContext& context,
+                            std::vector<std::unique_ptr<GameAction>> actions);
 
  private:
   static StepResult ResolveExplosion(ActionContext& context);

@@ -17,8 +17,7 @@
 
 #include "Protocol/DiscoveryTypes.h"
 
-namespace cts::protocol
-{
+namespace cts::protocol {
 
 /***************************************************************************
   函数名称：IsValidDiscoveryName
@@ -36,7 +35,8 @@ bool IsValidDiscoveryName(const std::string& name);
   返 回 值：成功写出精确 15 字节返回 true，否则返回 false。
   说    明：queryId 必须非零；字段按小端序写入，不直接复制结构体内存。
 ***************************************************************************/
-bool EncodeDiscoveryQuery(const DiscoveryQuery& query, std::vector<std::uint8_t>& out);
+bool EncodeDiscoveryQuery(const DiscoveryQuery& query,
+                          std::vector<std::uint8_t>& out);
 
 /***************************************************************************
   函数名称：EncodeDiscoveryReply
@@ -45,7 +45,8 @@ bool EncodeDiscoveryQuery(const DiscoveryQuery& query, std::vector<std::uint8_t>
   返 回 值：字段合法且总长不超过 512 字节返回 true，否则返回 false。
   说    明：名称使用 u16 字节长度前缀加原始 UTF-8 字节，不追加未声明字段。
 ***************************************************************************/
-bool EncodeDiscoveryReply(const DiscoveryReply& reply, std::vector<std::uint8_t>& out);
+bool EncodeDiscoveryReply(const DiscoveryReply& reply,
+                          std::vector<std::uint8_t>& out);
 
 /***************************************************************************
   函数名称：DecodeDiscoveryPacket
@@ -55,9 +56,10 @@ bool EncodeDiscoveryReply(const DiscoveryReply& reply, std::vector<std::uint8_t>
   说    明：校验 magic、版本、类型、长度、字段范围、UTF-8 与尾部多余字节；
             失败时不修改 out，调用方应丢弃该报文。
 ***************************************************************************/
-DiscoveryDecodeStatus DecodeDiscoveryPacket(const std::uint8_t* data, std::size_t size,
+DiscoveryDecodeStatus DecodeDiscoveryPacket(const std::uint8_t* data,
+                                            std::size_t size,
                                             DiscoveryPacket& out);
 
-} // namespace cts::protocol
+}  // namespace cts::protocol
 
-#endif // COCOSTHESPIRE_CLASSES_PROTOCOL_DISCOVERY_CODEC_H_
+#endif  // COCOSTHESPIRE_CLASSES_PROTOCOL_DISCOVERY_CODEC_H_

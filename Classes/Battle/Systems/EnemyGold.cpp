@@ -10,7 +10,8 @@
 
 namespace cts::battle {
 void EnemyGold::AddSeat(PlayerId player, int balance) {
-  if (balance < 0 || !seats_.try_emplace(player, Seat{balance, balance}).second) {
+  if (balance < 0 ||
+      !seats_.try_emplace(player, Seat{balance, balance}).second) {
     throw std::invalid_argument("Invalid battle gold seat");
   }
 }
@@ -19,7 +20,8 @@ void EnemyGold::AddGold(PlayerId player, int amount) {
   const auto found = seats_.find(player);
   if (found == seats_.end() || amount <= 0) return;
   auto& seat = found->second;
-  const int added = std::min(amount, std::numeric_limits<int>::max() - seat.gross);
+  const int added =
+      std::min(amount, std::numeric_limits<int>::max() - seat.gross);
   seat.gross += added;
   seat.available += added;
 }
@@ -72,7 +74,8 @@ StepResult EscapeWithGold(BattleState& state, EntityId thief) {
   }
   const auto terminal = BattleLifecycle::CheckOutcome(state);
   if (!std::holds_alternative<StepCompleted>(terminal)) return terminal;
-  if (!EnemyReactions::RefreshLiving(state)) return ActionFault{ActionFaultCode::InvalidEffect};
+  if (!EnemyReactions::RefreshLiving(state))
+    return ActionFault{ActionFaultCode::InvalidEffect};
   return StepCompleted{};
 }
 }  // namespace cts::battle

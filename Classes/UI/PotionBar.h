@@ -9,37 +9,36 @@
 
 namespace cocosthespire {
 
-class PotionBar : public cocos2d::Node
-{
-public:
-    static PotionBar* Create();
+class PotionBar : public cocos2d::Node {
+ public:
+  static PotionBar* Create();
 
-    void SetPotions(const std::vector<cts::content::PotionId>& potions, std::size_t capacity);
-    void SetUseHandler(const std::function<void(std::size_t)>& handler)
-    {
-        use_handler_ = handler;
-    }
+  void SetPotions(const std::vector<cts::content::PotionId>& potions,
+                  std::size_t capacity);
+  void SetUseHandler(const std::function<void(std::size_t)>& handler) {
+    use_handler_ = handler;
+  }
 
-    void onEnter() override;
-    void onExit() override;
+  void onEnter() override;
+  void onExit() override;
 
-private:
-    bool Init();
-    void Rebuild();
-    void UpdateHover(const cocos2d::Vec2& world_point);
-    void ShowTooltip(int index);
-    void HideTooltip();
-    bool HitTest(const cocos2d::Vec2& local_point, int* index) const;
+ private:
+  bool Init();
+  void Rebuild();
+  void UpdateHover(const cocos2d::Vec2& world_point);
+  void ShowTooltip(int index);
+  void HideTooltip();
+  bool HitTest(const cocos2d::Vec2& local_point, int* index) const;
 
-    std::vector<cts::content::PotionId> potions_;
-    std::size_t capacity_ = 3;
-    std::vector<cocos2d::Vec2> centers_;
-    cocos2d::Node* tooltip_ = nullptr;
-    int hovered_ = -1;
-    int pressed_ = -1;
-    cocos2d::EventListenerMouse* mouse_listener_ = nullptr;
-    cocos2d::EventListenerTouchOneByOne* touch_listener_ = nullptr;
-    std::function<void(std::size_t)> use_handler_;
+  std::vector<cts::content::PotionId> potions_;
+  std::size_t capacity_ = 3;
+  std::vector<cocos2d::Vec2> centers_;
+  cocos2d::Node* tooltip_ = nullptr;
+  int hovered_ = -1;
+  int pressed_ = -1;
+  cocos2d::EventListenerMouse* mouse_listener_ = nullptr;
+  cocos2d::EventListenerTouchOneByOne* touch_listener_ = nullptr;
+  std::function<void(std::size_t)> use_handler_;
 };
 
 }  // namespace cocosthespire

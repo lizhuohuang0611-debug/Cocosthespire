@@ -57,8 +57,10 @@ BattleState MakeState(const Registry& registry, bool enable = true) {
   enemy.hp = enemy.maxHp = 40;
   enemy.block = 2;
   state.enemies.push_back(enemy);
-  state.cardInstances = {{kPlayed, kDraw, kA, false}, {kFirst, kStrike, kA, true},
-                         {kSecond, kStrike, kA, false}, {kThird, kStrike, kA, false}};
+  state.cardInstances = {{kPlayed, kDraw, kA, false},
+                         {kFirst, kStrike, kA, true},
+                         {kSecond, kStrike, kA, false},
+                         {kThird, kStrike, kA, false}};
   if (enable) state.events.Enable(registry);
   return state;
 }
@@ -76,7 +78,8 @@ const T* At(const std::vector<BattleEvent>& events, std::size_t index) {
 }
 template <typename T>
 std::size_t Count(const std::vector<BattleEvent>& events) {
-  return static_cast<std::size_t>(std::count_if(events.begin(), events.end(),
+  return static_cast<std::size_t>(std::count_if(
+      events.begin(), events.end(),
       [](const auto& e) { return std::holds_alternative<T>(e.data); }));
 }
 }  // namespace
@@ -98,62 +101,97 @@ bool runBattleEventTests() {
     effects.push_back(std::make_unique<DrawCardsAction>(kActor, 3));
     effects.push_back(std::make_unique<DamageAction>(kActor, kMonster, 6));
     effects.push_back(std::make_unique<DamageAction>(kActor, kMonster, 4));
-    effects.push_back(std::make_unique<ApplyStatusAction>(kActor, kMonster, kPoisonStatus, 2));
-    executor.begin(std::make_unique<PlayCardAction>(kA, kPlayed, 1, CardZone::Discard, std::move(effects)));
+    effects.push_back(std::make_unique<ApplyStatusAction>(kActor, kMonster,
+                                                          kPoisonStatus, 2));
+    executor.begin(std::make_unique<PlayCardAction>(
+        kA, kPlayed, 1, CardZone::Discard, std::move(effects)));
     ok = check(executor.runUntilBlocked() == ExecutorState::Idle,
-               "P5B event: actual play chain completes") && ok;
+               "P5B event: actual play chain completes") &&
+         ok;
     const auto batch = state.events.BuildBatch({kBattle, 1, 1});
-    ok = check(batch.size() == 9 && At<CardPlayedEvent>(batch, 0) &&
-                   At<CardDrawnEvent>(batch, 1) && At<PileReshuffledEvent>(batch, 2) &&
-                   At<CardDrawnEvent>(batch, 3) && At<CardDrawnEvent>(batch, 4) &&
-                   At<DamageAppliedEvent>(batch, 5) && At<DamageAppliedEvent>(batch, 6) &&
-                   At<StatusChangedEvent>(batch, 7) && At<CardMovedEvent>(batch, 8),
-               "P5B event: played/draw/reshuffle/draw/draw/two hits/status/finish order") && ok;
+    ok =
+        check(
+            batch.size() == 9 && At<CardPlayedEvent>(batch, 0) &&
+                At<CardDrawnEvent>(batch, 1) &&
+                At<PileReshuffledEvent>(batch, 2) &&
+                At<CardDrawnEvent>(batch, 3) && At<CardDrawnEvent>(batch, 4) &&
+                At<DamageAppliedEvent>(batch, 5) &&
+                At<DamageAppliedEvent>(batch, 6) &&
+                At<StatusChangedEvent>(batch, 7) &&
+                At<CardMovedEvent>(batch, 8),
+            "P5B event: played/draw/reshuffle/draw/draw/two hits/status/finish order") &&
+        ok;
     const auto* played = At<CardPlayedEvent>(batch, 0);
     const auto* drawn = At<CardDrawnEvent>(batch, 1);
     const auto* shuffled = At<PileReshuffledEvent>(batch, 2);
     const auto* moved = At<CardMovedEvent>(batch, 8);
-    ok = check(played && played->card.id == kPlayed && played->card.energyCost == 1 &&
-                   drawn && drawn->card.id == kFirst && drawn->card.upgraded && drawn->card.energyCost == 0 &&
-                   shuffled && shuffled->count == 2 && moved && moved->card.id == kPlayed &&
-                   moved->from == CardZone::Resolving && moved->to == CardZone::Discard,
-               "P5B event: card identity, upgrade, fee, shuffle count and final zone") && ok;
+    ok =
+        check(
+            played && played->card.id == kPlayed &&
+                played->card.energyCost == 1 && drawn &&
+                drawn->card.id == kFirst && drawn->card.upgraded &&
+                drawn->card.energyCost == 0 && shuffled &&
+                shuffled->count == 2 && moved && moved->card.id == kPlayed &&
+                moved->from == CardZone::Resolving &&
+                moved->to == CardZone::Discard,
+            "P5B event: card identity, upgrade, fee, shuffle count and final zone") &&
+        ok;
     const auto* hit1 = At<DamageAppliedEvent>(batch, 5);
     const auto* hit2 = At<DamageAppliedEvent>(batch, 6);
-    ok = check(hit1 && hit2 && hit1->source == kActor && hit1->target == kMonster &&
-                   hit1->blockAbsorbed == 2 && hit1->hpLost == 4 &&
-                   hit2->blockAbsorbed == 0 && hit2->hpLost == 4 && state.enemies[0].hp == 32,
-               "P5B event: two real hits retain actual absorbed block and HP") && ok;
+    ok =
+        check(hit1 && hit2 && hit1->source == kActor &&
+                  hit1->target == kMonster && hit1->blockAbsorbed == 2 &&
+                  hit1->hpLost == 4 && hit2->blockAbsorbed == 0 &&
+                  hit2->hpLost == 4 && state.enemies[0].hp == 32,
+              "P5B event: two real hits retain actual absorbed block and HP") &&
+        ok;
     bool sequence = true;
     for (std::size_t i = 0; i < batch.size(); ++i) {
-      sequence = sequence && batch[i].battle == kBattle && batch[i].version == 1 && batch[i].sequence == i + 1;
+      sequence = sequence && batch[i].battle == kBattle &&
+                 batch[i].version == 1 && batch[i].sequence == i + 1;
     }
     ok = check(sequence && state.events.lastPublished() == 0 &&
-                   state.events.BuildBatch({kBattle, 1, 1}).size() == batch.size(),
-               "P5B event: batch construction does not consume sequence") && ok;
+                   state.events.BuildBatch({kBattle, 1, 1}).size() ==
+                       batch.size(),
+               "P5B event: batch construction does not consume sequence") &&
+         ok;
     state.events.CommitBatch();
-    ok = check(state.events.lastPublished() == 9 && state.events.BuildBatch({kBattle, 1, 2}).empty(),
-               "P5B event: commit clears only unpublished batch") && ok;
+    ok = check(state.events.lastPublished() == 9 &&
+                   state.events.BuildBatch({kBattle, 1, 2}).empty(),
+               "P5B event: commit clears only unpublished batch") &&
+         ok;
 
-    const auto prior = StatusSystem::Apply(state, kActor, kMonster, kPoisonStatus, 1);
-    ChoiceSelection selection{kBattle, ChoiceRequestId{1}, kA, {TargetDomain::OwnHand, 2, 2},
+    const auto prior =
+        StatusSystem::Apply(state, kActor, kMonster, kPoisonStatus, 1);
+    ChoiceSelection selection{kBattle,
+                              ChoiceRequestId{1},
+                              kA,
+                              {TargetDomain::OwnHand, 2, 2},
                               {kFirst, kSecond}};
     auto invalid = selection;
     invalid.values = {kFirst, kFirst};
     ok = check(prior == StatusResult::Changed &&
-                   MoveSelectedHandCards(state, invalid, CardZone::Exhaust) == ChoiceMoveResult::InvalidSelection &&
+                   MoveSelectedHandCards(state, invalid, CardZone::Exhaust) ==
+                       ChoiceMoveResult::InvalidSelection &&
                    state.events.BuildBatch({kBattle, 1, 2}).size() == 1,
-               "P5B event: rejected batch move emits nothing") && ok;
-    ok = check(MoveSelectedHandCards(state, selection, CardZone::Exhaust) == ChoiceMoveResult::Moved,
-               "P5B event: real chosen cards move atomically") && ok;
+               "P5B event: rejected batch move emits nothing") &&
+         ok;
+    ok = check(MoveSelectedHandCards(state, selection, CardZone::Exhaust) ==
+                   ChoiceMoveResult::Moved,
+               "P5B event: real chosen cards move atomically") &&
+         ok;
     const auto selected = state.events.BuildBatch({kBattle, 1, 2});
     const auto* m1 = At<CardMovedEvent>(selected, 1);
     const auto* m2 = At<CardMovedEvent>(selected, 2);
-    ok = check(selected.size() == 3 && At<StatusChangedEvent>(selected, 0) && m1 && m2 &&
-                   m1->card.id == kFirst && m2->card.id == kSecond &&
-                   m1->to == CardZone::Exhaust && m2->to == CardZone::Exhaust &&
-                   selected.front().sequence == 10 && selected.back().sequence == 12,
-               "P5B event: staged move commits prior buffer once, chosen order preserved") && ok;
+    ok =
+        check(
+            selected.size() == 3 && At<StatusChangedEvent>(selected, 0) && m1 &&
+                m2 && m1->card.id == kFirst && m2->card.id == kSecond &&
+                m1->to == CardZone::Exhaust && m2->to == CardZone::Exhaust &&
+                selected.front().sequence == 10 &&
+                selected.back().sequence == 12,
+            "P5B event: staged move commits prior buffer once, chosen order preserved") &&
+        ok;
     state.events.CommitBatch();
     StatusSystem::Decay(state, kMonster, kPoisonStatus);
     StatusSystem::Decay(state, kMonster, kPoisonStatus);
@@ -163,17 +201,25 @@ bool runBattleEventTests() {
     const auto* d0 = At<StatusChangedEvent>(decay, 0);
     const auto* d1 = At<StatusChangedEvent>(decay, 1);
     const auto* d2 = At<StatusChangedEvent>(decay, 2);
-    ok = check(decay.size() == 3 && d0 && d1 && d2 && d0->stacks == 2 && d1->stacks == 1 && d2->stacks == 0,
-               "P5B event: decay includes zero removal, absent status emits nothing") && ok;
+    ok =
+        check(
+            decay.size() == 3 && d0 && d1 && d2 && d0->stacks == 2 &&
+                d1->stacks == 1 && d2->stacks == 0,
+            "P5B event: decay includes zero removal, absent status emits nothing") &&
+        ok;
     state.events.Discard();
-    ok = check(state.events.lastPublished() == 12 && state.events.BuildBatch({kBattle, 1, 3}).empty(),
-               "P5B event: discard preserves previous event sequence") && ok;
+    ok = check(state.events.lastPublished() == 12 &&
+                   state.events.BuildBatch({kBattle, 1, 3}).empty(),
+               "P5B event: discard preserves previous event sequence") &&
+         ok;
 
     StatusSystem::Apply(state, kActor, kMonster, kPoisonStatus, 1);
     executor.begin(std::make_unique<DamageAction>(kActor, kMonster, -1));
     ok = check(executor.runUntilBlocked() == ExecutorState::Stopped &&
-                   state.events.lastPublished() == 12 && state.events.BuildBatch({kBattle, 1, 3}).empty(),
-               "P5B event: executor fault discards entire unpublished batch") && ok;
+                   state.events.lastPublished() == 12 &&
+                   state.events.BuildBatch({kBattle, 1, 3}).empty(),
+               "P5B event: executor fault discards entire unpublished batch") &&
+         ok;
   }
   {
     auto state = MakeState(registry);
@@ -183,32 +229,47 @@ bool runBattleEventTests() {
     const auto outcome = executor.runUntilBlocked();
     const auto events = state.events.BuildBatch({kBattle, 1, 1});
     const auto* phase = At<PhaseChangedEvent>(events, 3);
-    ok = check(outcome == ExecutorState::Idle && events.size() == 4 &&
-                   At<DamageAppliedEvent>(events, 0) && At<EnemyDiedEvent>(events, 1) &&
-                   At<EnemyIntentChangedEvent>(events, 2) && phase && phase->phase == BattlePhase::VictorySettlement &&
-                   Count<BattleEndedEvent>(events) == 0,
-               "P5B event: lethal enemy hit records death before victory lock, not premature end") && ok;
+    ok =
+        check(
+            outcome == ExecutorState::Idle && events.size() == 4 &&
+                At<DamageAppliedEvent>(events, 0) &&
+                At<EnemyDiedEvent>(events, 1) &&
+                At<EnemyIntentChangedEvent>(events, 2) && phase &&
+                phase->phase == BattlePhase::VictorySettlement &&
+                Count<BattleEndedEvent>(events) == 0,
+            "P5B event: lethal enemy hit records death before victory lock, not premature end") &&
+        ok;
   }
   {
     auto state = MakeState(registry);
     ActionExecutor executor(state);
-    executor.begin(std::make_unique<DamageAction>(kActor, kActor, 50, DamageKind::HpCost));
+    executor.begin(
+        std::make_unique<DamageAction>(kActor, kActor, 50, DamageKind::HpCost));
     executor.runUntilBlocked();
     const auto events = state.events.BuildBatch({kBattle, 1, 1});
     const auto* end = At<BattleEndedEvent>(events, 4);
-    ok = check(events.size() == 5 && At<DamageAppliedEvent>(events, 0) &&
-                   At<PlayerDiedEvent>(events, 1) && At<ReadyChangedEvent>(events, 2) &&
-                   At<PhaseChangedEvent>(events, 3) && end && end->outcome == BattleOutcome::Defeat &&
-                   state.cardInstances.empty() && Count<CardMovedEvent>(events) == 0,
-               "P5B event: player death clears cards without fake per-card moves, defeat last") && ok;
+    ok =
+        check(
+            events.size() == 5 && At<DamageAppliedEvent>(events, 0) &&
+                At<PlayerDiedEvent>(events, 1) &&
+                At<ReadyChangedEvent>(events, 2) &&
+                At<PhaseChangedEvent>(events, 3) && end &&
+                end->outcome == BattleOutcome::Defeat &&
+                state.cardInstances.empty() &&
+                Count<CardMovedEvent>(events) == 0,
+            "P5B event: player death clears cards without fake per-card moves, defeat last") &&
+        ok;
   }
   {
     auto state = MakeState(registry, false);
     ActionExecutor executor(state);
     executor.begin(std::make_unique<DamageAction>(kActor, kMonster, 6));
     executor.runUntilBlocked();
-    ok = check(state.enemies[0].hp == 36 && state.events.BuildBatch({kBattle, 1, 1}).empty(),
-               "P5B event: disabled collector preserves standalone rule tests") && ok;
+    ok = check(
+             state.enemies[0].hp == 36 &&
+                 state.events.BuildBatch({kBattle, 1, 1}).empty(),
+             "P5B event: disabled collector preserves standalone rule tests") &&
+         ok;
   }
   {
     auto state = MakeState(registry);
@@ -216,11 +277,14 @@ bool runBattleEventTests() {
     config.seats = {{kA, 3, 1}};
     config.cards = registry.cards;
     config.enemies = {{kMonster, 0, &registry.policy}};
-    const bool first = EnemyPlanning::Refresh(state, config, DecisionReason::RoundPlanning);
-    const bool second = EnemyPlanning::Refresh(state, config, DecisionReason::RoundPlanning);
+    const bool first =
+        EnemyPlanning::Refresh(state, config, DecisionReason::RoundPlanning);
+    const bool second =
+        EnemyPlanning::Refresh(state, config, DecisionReason::RoundPlanning);
     const auto events = state.events.BuildBatch({kBattle, 1, 1});
     ok = check(first && second && Count<EnemyIntentChangedEvent>(events) == 1,
-               "P5B event: unchanged intent is not published again") && ok;
+               "P5B event: unchanged intent is not published again") &&
+         ok;
   }
   return ok;
 }

@@ -17,7 +17,8 @@ namespace cts::content {
 
 // 接收地图已确定的遭遇，不负责抽取房间或决定路线。
 struct DragonEncounter {};
-using BattleEncounter = std::variant<EncounterGroup, StageBoss, DragonEncounter>;
+using BattleEncounter =
+    std::variant<EncounterGroup, StageBoss, DragonEncounter>;
 
 struct BattleSettlement {
   battle::BattleOutcome outcome;
@@ -31,7 +32,8 @@ struct RewardOptions {
   Rarity rarity = Rarity::Common;
   bool upgraded = false;
   RewardMode mode = RewardMode::RequireFull;
-  const BossRewards* bossHistory = nullptr;  // 本席位已有的阶段奖励记录（如破碎金冠）。
+  const BossRewards* bossHistory =
+      nullptr;                // 本席位已有的阶段奖励记录（如破碎金冠）。
   bool questionCard = false;  // 问号牌在破碎金冠调整后另加一个候选。
   bool brokenCrown = false;
 };
@@ -55,10 +57,12 @@ class AdventureContent {
   AdventureContent& operator=(const AdventureContent&) = delete;
 
   // started 只在首帧成功时返回交给核心的实际配置；开战失败时清空。
-  battle::BattleStartResult Start(battle::BattleId id, std::uint64_t seed, BattleEncounter encounter,
+  battle::BattleStartResult Start(
+      battle::BattleId id, std::uint64_t seed, BattleEncounter encounter,
       std::optional<battle::BattleSetup>* started = nullptr);
   // 选项战斗与普通战斗共用实际核心。先 Finish，领取正常战利品后再 CloseEvent。
-  battle::BattleStartResult StartEvent(EventRun& events, battle::BattleId id, std::uint64_t seed,
+  battle::BattleStartResult StartEvent(
+      EventRun& events, battle::BattleId id, std::uint64_t seed,
       std::optional<battle::BattleSetup>* started = nullptr);
   std::optional<BattleSettlement> Finish();
   bool CloseEvent(EventRun& events);
@@ -75,15 +79,22 @@ class AdventureContent {
 
   // 第 0 组为原战后选牌，其余为斩杀追加组。每席每组最多生成一次。
   // 严格模式候选不足返回空指针且不消耗随机数；已解决记录保留至下一场成功开战。
-  std::optional<std::size_t> PendingCardRewardGroup(battle::PlayerId player) const;
-  const AdventureCardOffer* OpenCards(battle::BattleId id, battle::PlayerId player,
-      battle::DecisionRandom& random, RewardOptions options = {});
-  const AdventureCardOffer* OpenCards(battle::BattleId id, battle::PlayerId player,
-      std::size_t group, battle::DecisionRandom& random, RewardOptions options = {});
+  std::optional<std::size_t> PendingCardRewardGroup(
+      battle::PlayerId player) const;
+  const AdventureCardOffer* OpenCards(battle::BattleId id,
+                                      battle::PlayerId player,
+                                      battle::DecisionRandom& random,
+                                      RewardOptions options = {});
+  const AdventureCardOffer* OpenCards(battle::BattleId id,
+                                      battle::PlayerId player,
+                                      std::size_t group,
+                                      battle::DecisionRandom& random,
+                                      RewardOptions options = {});
   // 严格模式检测到缺额后，该席位仍可显式传 nullopt 跳过，不自动消耗选择权。
-  bool ChooseCard(battle::BattleId id, battle::PlayerId player, std::optional<std::size_t> index);
-  bool ChooseCard(battle::BattleId id, battle::PlayerId player, std::size_t group,
+  bool ChooseCard(battle::BattleId id, battle::PlayerId player,
                   std::optional<std::size_t> index);
+  bool ChooseCard(battle::BattleId id, battle::PlayerId player,
+                  std::size_t group, std::optional<std::size_t> index);
 
  private:
   struct RewardGroup {
@@ -102,8 +113,9 @@ class AdventureContent {
   std::optional<EventBinding> event_;
   bool RewardsComplete() const;
   bool Matches(const EventRun& events) const;
-  battle::BattleStartResult StartLineup(battle::BattleId id, std::uint64_t seed,
-      const EnemyLineup& lineup, std::optional<StageBoss> boss, battle::EnemyScalingProfile scaling,
+  battle::BattleStartResult StartLineup(
+      battle::BattleId id, std::uint64_t seed, const EnemyLineup& lineup,
+      std::optional<StageBoss> boss, battle::EnemyScalingProfile scaling,
       std::optional<battle::BattleSetup>* started);
   battle::GameState& game_;
   battle::BattleSystem& core_;

@@ -41,7 +41,8 @@ OnlineHostSave MakeHostSave() {
   save.checkpointBytes = {1, 2, 3, 4, 5};
   save.seats = {
       OnlineSeatSave{PlayerId{1}, true, "host", {}, 1001},
-      OnlineSeatSave{PlayerId{2}, false, "guest", cts::network::GenerateReconnectCredential(), 1002},
+      OnlineSeatSave{PlayerId{2}, false, "guest",
+                     cts::network::GenerateReconnectCredential(), 1002},
   };
   return save;
 }
@@ -64,23 +65,31 @@ void CheckRoundTrip() {
   const auto host = MakeHostSave();
   std::vector<std::uint8_t> bytes;
   std::string error;
-  Require(cts::network::EncodeHostSaveFile(host, bytes, &error), "host save encode failed");
-  Require(bytes.size() > 16 && bytes[12] == 25 && bytes[13] == 0 && bytes[14] == 0 && bytes[15] == 0,
-          "lobby handshake changes must not change the existing host save payload version");
+  Require(cts::network::EncodeHostSaveFile(host, bytes, &error),
+          "host save encode failed");
+  Require(
+      bytes.size() > 16 && bytes[12] == 25 && bytes[13] == 0 &&
+          bytes[14] == 0 && bytes[15] == 0,
+      "lobby handshake changes must not change the existing host save payload version");
   OnlineHostSave decoded;
-  Require(cts::network::DecodeHostSaveFile(bytes, decoded, &error), "host save decode failed");
-  Require(decoded.room == host.room && decoded.runId == host.runId && decoded.seed == host.seed &&
-              decoded.roomName == host.roomName && decoded.seats.size() == 2 &&
+  Require(cts::network::DecodeHostSaveFile(bytes, decoded, &error),
+          "host save decode failed");
+  Require(decoded.room == host.room && decoded.runId == host.runId &&
+              decoded.seed == host.seed && decoded.roomName == host.roomName &&
+              decoded.seats.size() == 2 &&
               decoded.seats[1].credential == host.seats[1].credential &&
               decoded.checkpointBytes == host.checkpointBytes,
           "host save round trip changed data");
 
   const auto guest = MakeGuestSave();
   bytes.clear();
-  Require(cts::network::EncodeGuestSaveFile(guest, bytes, &error), "guest save encode failed");
+  Require(cts::network::EncodeGuestSaveFile(guest, bytes, &error),
+          "guest save encode failed");
   OnlineGuestSave guestDecoded;
-  Require(cts::network::DecodeGuestSaveFile(bytes, guestDecoded, &error), "guest save decode failed");
-  Require(guestDecoded.room == guest.room && guestDecoded.player == guest.player &&
+  Require(cts::network::DecodeGuestSaveFile(bytes, guestDecoded, &error),
+          "guest save decode failed");
+  Require(guestDecoded.room == guest.room &&
+              guestDecoded.player == guest.player &&
               guestDecoded.credential == guest.credential &&
               guestDecoded.lastHostAddress == guest.lastHostAddress,
           "guest save round trip changed data");
@@ -88,20 +97,25 @@ void CheckRoundTrip() {
 }
 
 void CheckCorruptionAndBackup() {
-  const auto root = std::filesystem::temp_directory_path() /
-                    ("cts-online-save-" + cts::network::GenerateReconnectCredential());
+  const auto root =
+      std::filesystem::temp_directory_path() /
+      ("cts-online-save-" + cts::network::GenerateReconnectCredential());
   std::error_code ec;
-  Require(std::filesystem::create_directory(root, ec), "could not create save test directory");
+  Require(std::filesystem::create_directory(root, ec),
+          "could not create save test directory");
   const auto path = (root / "host.dat").u8string();
   const auto first = MakeHostSave();
   std::string error;
-  Require(cts::network::WriteHostSave(first, path, &error), "first host save write failed");
+  Require(cts::network::WriteHostSave(first, path, &error),
+          "first host save write failed");
   auto second = first;
   second.seed = 222;
-  Require(cts::network::WriteHostSave(second, path, &error), "second host save write failed");
+  Require(cts::network::WriteHostSave(second, path, &error),
+          "second host save write failed");
 
   {
-    std::fstream stream(std::filesystem::u8path(path), std::ios::binary | std::ios::in | std::ios::out);
+    std::fstream stream(std::filesystem::u8path(path),
+                        std::ios::binary | std::ios::in | std::ios::out);
     stream.seekg(-1, std::ios::end);
     const auto byte = stream.get();
     stream.seekp(-1, std::ios::end);
@@ -109,8 +123,10 @@ void CheckCorruptionAndBackup() {
     Require(stream.good(), "could not corrupt test file");
   }
   OnlineHostSave recovered;
-  Require(cts::network::ReadHostSave(recovered, path, &error), "host save read failed");
-  Require(recovered.seed == first.seed, "corrupt main save did not fall back to backup");
+  Require(cts::network::ReadHostSave(recovered, path, &error),
+          "host save read failed");
+  Require(recovered.seed == first.seed,
+          "corrupt main save did not fall back to backup");
 
   std::filesystem::remove_all(root, ec);
   std::cout << "[PASS] OnlineSessionSave CRC and backup recovery\n";

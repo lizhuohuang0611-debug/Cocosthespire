@@ -13,12 +13,14 @@
 namespace cts::content {
 
 void cards::Pool::Add(std::uint16_t number, const char* name, CardKind kind,
-                      Rarity rarity, CardForm base, std::optional<CardForm> upgraded) {
+                      Rarity rarity, CardForm base,
+                      std::optional<CardForm> upgraded) {
   const auto id = CardId(pool, number);
-  const std::optional<int> cost = upgraded ? std::optional<int>(upgraded->energyCost)
-                                           : std::nullopt;
-  entries.push_back({id, pool, name, kind, rarity, base.energyCost, cost, false,
-                     battle::CardDefinition{id, name, std::move(base), std::move(upgraded)}});
+  const std::optional<int> cost =
+      upgraded ? std::optional<int>(upgraded->energyCost) : std::nullopt;
+  entries.push_back(
+      {id, pool, name, kind, rarity, base.energyCost, cost, false,
+       battle::CardDefinition{id, name, std::move(base), std::move(upgraded)}});
 }
 
 void cards::Pool::Pending(std::uint16_t number, const char* name, CardKind kind,
@@ -28,15 +30,18 @@ void cards::Pool::Pending(std::uint16_t number, const char* name, CardKind kind,
                      upgraded, multiplayerOnly, std::nullopt});
 }
 
-void cards::Pool::BaseOnly(std::uint16_t number, const char* name, CardKind kind,
-                           Rarity rarity, CardForm base, int upgradedCost) {
+void cards::Pool::BaseOnly(std::uint16_t number, const char* name,
+                           CardKind kind, Rarity rarity, CardForm base,
+                           int upgradedCost) {
   Add(number, name, kind, rarity, std::move(base), std::nullopt);
   entries.back().upgradedCost = upgradedCost;
 }
 
 bool CardInfo::IsCharacterReward(bool multiplayer) const {
-  return (pool == CardPool::Ironclad || pool == CardPool::Silent || pool == CardPool::Ronin) &&
-         (rarity == Rarity::Common || rarity == Rarity::Uncommon || rarity == Rarity::Rare) &&
+  return (pool == CardPool::Ironclad || pool == CardPool::Silent ||
+          pool == CardPool::Ronin) &&
+         (rarity == Rarity::Common || rarity == Rarity::Uncommon ||
+          rarity == Rarity::Rare) &&
          (multiplayer || !multiplayerOnly);
 }
 
@@ -63,11 +68,15 @@ const std::vector<CardInfo>& CardCatalog() {
     cards::FinalizePileCards(entries);
     for (auto& card : entries) {
       if (!card.playable) continue;
-      const auto kind = card.kind == CardKind::Attack ? battle::CardClass::Attack :
-                        card.kind == CardKind::Skill ? battle::CardClass::Skill :
-                        card.kind == CardKind::Power ? battle::CardClass::Power : battle::CardClass::Other;
-      const bool defend = card.id == CardId(CardPool::Ironclad, 2) || card.id == CardId(CardPool::Silent, 2) ||
-                          card.id == CardId(CardPool::Ronin, 2) || card.id == CardId(CardPool::Colorless, 52);
+      const auto kind =
+          card.kind == CardKind::Attack  ? battle::CardClass::Attack
+          : card.kind == CardKind::Skill ? battle::CardClass::Skill
+          : card.kind == CardKind::Power ? battle::CardClass::Power
+                                         : battle::CardClass::Other;
+      const bool defend = card.id == CardId(CardPool::Ironclad, 2) ||
+                          card.id == CardId(CardPool::Silent, 2) ||
+                          card.id == CardId(CardPool::Ronin, 2) ||
+                          card.id == CardId(CardPool::Colorless, 52);
       const auto tag = [&](battle::CardForm& form) {
         form.cardClass = kind;
         form.defendTag = defend;
@@ -77,9 +86,8 @@ const std::vector<CardInfo>& CardCatalog() {
       tag(card.playable->base);
       if (card.playable->upgraded) tag(*card.playable->upgraded);
     }
-    std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
-      return a.id < b.id;
-    });
+    std::sort(entries.begin(), entries.end(),
+              [](const auto& a, const auto& b) { return a.id < b.id; });
     return entries;
   }();
   return catalog;
@@ -87,8 +95,11 @@ const std::vector<CardInfo>& CardCatalog() {
 
 const CardInfo* FindCardInfo(battle::CardDefinitionId id) {
   const auto& entries = CardCatalog();
-  const auto it = std::lower_bound(entries.begin(), entries.end(), id,
-      [](const CardInfo& card, battle::CardDefinitionId key) { return card.id < key; });
+  const auto it =
+      std::lower_bound(entries.begin(), entries.end(), id,
+                       [](const CardInfo& card, battle::CardDefinitionId key) {
+                         return card.id < key;
+                       });
   return it != entries.end() && it->id == id ? &*it : nullptr;
 }
 
@@ -97,7 +108,8 @@ std::optional<battle::DeckEntry> NextCardUpgrade(battle::DeckEntry entry) {
   if (!card || entry.upgraded || !card->CanPlayForm(false)) return std::nullopt;
   if (card->pool == CardPool::Event) {
     const auto number = static_cast<std::uint16_t>(entry.definition);
-    if (number != 11 && number != 12 && number != 21 && number != 22) return std::nullopt;
+    if (number != 11 && number != 12 && number != 21 && number != 22)
+      return std::nullopt;
     const auto* next = FindCardInfo(CardId(CardPool::Event, number + 1));
     if (!next || !next->CanPlayForm(false)) return std::nullopt;
     return battle::DeckEntry{next->id, false};
@@ -109,25 +121,42 @@ std::optional<battle::DeckEntry> NextCardUpgrade(battle::DeckEntry entry) {
 std::vector<battle::DeckEntry> StarterDeck(CardPool pool) {
   std::vector<battle::DeckEntry> deck;
   const auto add = [&](std::uint16_t number, int copies) {
-    deck.insert(deck.end(), copies, battle::DeckEntry{CardId(pool, number), false});
+    deck.insert(deck.end(), copies,
+                battle::DeckEntry{CardId(pool, number), false});
   };
   // 三个角色的 1、2 均为本角色打击、防御，3、4 为独有初始牌。
   switch (pool) {
-    case CardPool::Ironclad: add(1, 5); add(2, 4); add(3, 1); break;
-    case CardPool::Silent: add(1, 5); add(2, 5); add(3, 1); add(4, 1); break;
-    case CardPool::Ronin: add(1, 4); add(2, 4); add(3, 1); add(4, 1); break;
-    default: break;
+    case CardPool::Ironclad:
+      add(1, 5);
+      add(2, 4);
+      add(3, 1);
+      break;
+    case CardPool::Silent:
+      add(1, 5);
+      add(2, 5);
+      add(3, 1);
+      add(4, 1);
+      break;
+    case CardPool::Ronin:
+      add(1, 4);
+      add(2, 4);
+      add(3, 1);
+      add(4, 1);
+      break;
+    default:
+      break;
   }
   return deck;
 }
 
 std::vector<battle::CardGenerationEntry> CardRegistry::colorlessPool(
-    battle::ColorlessPool pool, battle::CharacterDefinitionId character, bool multiplayer,
-    battle::CardDefinitionId original) const {
+    battle::ColorlessPool pool, battle::CharacterDefinitionId character,
+    bool multiplayer, battle::CardDefinitionId original) const {
   return cards::ColorlessCandidates(pool, character, multiplayer, original);
 }
 
-const battle::CardDefinition* CardRegistry::findCard(battle::CardDefinitionId id) const {
+const battle::CardDefinition* CardRegistry::findCard(
+    battle::CardDefinitionId id) const {
   const auto* info = FindCardInfo(id);
   return info && info->playable ? &*info->playable : nullptr;
 }

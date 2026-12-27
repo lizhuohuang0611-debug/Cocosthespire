@@ -11,7 +11,15 @@
 namespace cts::content {
 
 // 查询身份与来源，不改变任何抽取池。初始替换不与默认初始同时发放。
-enum class RelicFamily { Starter, Replacement, Ancient, Regular, Shop, Boss, Event };
+enum class RelicFamily {
+  Starter,
+  Replacement,
+  Ancient,
+  Regular,
+  Shop,
+  Boss,
+  Event
+};
 enum class RelicSupport { CatalogOnly, Partial, Adventure, Battle };
 struct RelicRecord {
   battle::RelicDefinitionId id;

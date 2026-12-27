@@ -13,32 +13,32 @@
 #include "Core/Contracts/BattleSystem.h"
 #include "Network/BattleCore.h"
 
-namespace cts::network
-{
+namespace cts::network {
 
-class BattleCoreAdapter final : public IBattleCore
-{
-public:
-    explicit BattleCoreAdapter(const cts::battle::ContentRegistry& content);
+class BattleCoreAdapter final : public IBattleCore {
+ public:
+  explicit BattleCoreAdapter(const cts::battle::ContentRegistry& content);
 
-    protocol::BattleStartResult Start(const protocol::BattleSetup& setup) override;
-    protocol::BattleUpdate Submit(protocol::PlayerId authenticated,
-                                  const protocol::CommandEnvelope& envelope) override;
-    protocol::BattleSnapshot Snapshot() const override;
-    std::vector<protocol::CardView> PileCards(protocol::PlayerId player,
-                                              protocol::CardZone zone) const override;
-    protocol::BattleUpdate Abort(protocol::BattleId battle,
-                                 protocol::BattleStopReason reason) override;
+  protocol::BattleStartResult Start(
+      const protocol::BattleSetup& setup) override;
+  protocol::BattleUpdate Submit(
+      protocol::PlayerId authenticated,
+      const protocol::CommandEnvelope& envelope) override;
+  protocol::BattleSnapshot Snapshot() const override;
+  std::vector<protocol::CardView> PileCards(
+      protocol::PlayerId player, protocol::CardZone zone) const override;
+  protocol::BattleUpdate Abort(protocol::BattleId battle,
+                               protocol::BattleStopReason reason) override;
 
-    bool Active() const;
+  bool Active() const;
 
-private:
-    bool IsTerminal(const cts::battle::BattleUpdate& update) const;
+ private:
+  bool IsTerminal(const cts::battle::BattleUpdate& update) const;
 
-    cts::battle::BattleSystem core_;
-    bool active_ = false;
+  cts::battle::BattleSystem core_;
+  bool active_ = false;
 };
 
-} // namespace cts::network
+}  // namespace cts::network
 
-#endif // COCOSTHESPIRE_CLASSES_NETWORK_BATTLE_CORE_ADAPTER_H_
+#endif  // COCOSTHESPIRE_CLASSES_NETWORK_BATTLE_CORE_ADAPTER_H_

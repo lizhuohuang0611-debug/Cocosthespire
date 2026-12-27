@@ -60,6 +60,7 @@ class MoveChosenCardsAction final : public GameAction {
     OnSelectionMoved(context, *owner);
     return StepCompleted{};
   }
+
  private:
   ChoiceSelection selection_;
   CardZone destination_;
@@ -76,11 +77,15 @@ class MoveChosenCardsAction final : public GameAction {
 RequestChoiceAction::RequestChoiceAction(
     EntityId actor, TargetRule rule, std::optional<CardZone> destination,
     std::optional<std::vector<CardDefinitionId>> allowed_definitions,
-    std::optional<std::vector<CardInstanceId>> allowed_instances, bool exclude_deck_bound)
-    : actor_(actor), rule_(rule), destination_(destination),
+    std::optional<std::vector<CardInstanceId>> allowed_instances,
+    bool exclude_deck_bound)
+    : actor_(actor),
+      rule_(rule),
+      destination_(destination),
       allowed_definitions_(std::move(allowed_definitions)),
       allowed_instances_(std::move(allowed_instances)),
-      exclude_deck_bound_(exclude_deck_bound || destination == CardZone::Exhaust) {}
+      exclude_deck_bound_(exclude_deck_bound ||
+                          destination == CardZone::Exhaust) {}
 
 /***************************************************************************
   函数名称：RequestChoiceAction::advance
@@ -112,14 +117,20 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
     // 无候选、满手、选 0 张均为本组空结果，不能读到上一组。
     actor->lastSelection = CardSelectionRecord{*source, destination_, {}};
     if (destination_ == CardZone::Hand) {
-      if (actor->piles.hand.size() > CardPiles::kMaxHandSize) return ActionFault{ActionFaultCode::StateInvariant};
+      if (actor->piles.hand.size() > CardPiles::kMaxHandSize)
+        return ActionFault{ActionFaultCode::StateInvariant};
       const auto space = CardPiles::kMaxHandSize - actor->piles.hand.size();
       if (space < rule_.minCount || space == 0) return StepCompleted{};
-      rule_.maxCount = static_cast<std::uint8_t>(std::min<std::size_t>(rule_.maxCount, space));
+      rule_.maxCount = static_cast<std::uint8_t>(
+          std::min<std::size_t>(rule_.maxCount, space));
     }
     requested_ = true;
-    return WaitForChoice{owner_, rule_, std::move(allowed_definitions_),
-                         std::move(allowed_instances_), {}, exclude_deck_bound_};
+    return WaitForChoice{owner_,
+                         rule_,
+                         std::move(allowed_definitions_),
+                         std::move(allowed_instances_),
+                         {},
+                         exclude_deck_bound_};
   }
   if (std::holds_alternative<ChoiceSkipped>(input)) return StepCompleted{};
   const auto* selection = std::get_if<ChoiceSelection>(&input);
@@ -132,12 +143,13 @@ StepResult RequestChoiceAction::advance(ActionContext& context,
   }
   if (!selection->values.empty()) {
     if (destination_) {
-      context.scheduleFollowUp(std::make_unique<MoveChosenCardsAction>(
-          *selection, *destination_));
+      context.scheduleFollowUp(
+          std::make_unique<MoveChosenCardsAction>(*selection, *destination_));
     } else {
       auto* owner = state.findPlayer(owner_);
       const auto source = ChoiceSourceZone(rule_.domain);
-      if (!owner || !source) return ActionFault{ActionFaultCode::StateInvariant};
+      if (!owner || !source)
+        return ActionFault{ActionFaultCode::StateInvariant};
       CardSelectionRecord record{*source, std::nullopt, {}};
       for (const auto& value : selection->values) {
         const auto* id = std::get_if<CardInstanceId>(&value);

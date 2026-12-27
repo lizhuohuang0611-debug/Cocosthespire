@@ -22,7 +22,8 @@ class CardCostSystem {
   // 全队消耗计数需要战斗上下文；省略时只计本人的本场消耗。
   static int Quote(const PlayerState& player, const CardInstance& card,
                    const CardForm& form, const BattleState* state = nullptr);
-  static CardView Project(const CardInstance& card, const CardForm& form, int cost);
+  static CardView Project(const CardInstance& card, const CardForm& form,
+                          int cost);
   static void Paid(CardInstance& card);
   static bool Retained(const CardInstance& card, const CardForm& form);
   static bool Ethereal(const CardInstance& card, const CardForm& form);
@@ -32,7 +33,8 @@ class CardCostSystem {
   static bool Valid(const ModifyCardsSpec& spec);
   // 空候选是成功的空操作；规格或实例归属错误不写入、不消耗随机数。
   static bool Modify(BattleState& state, EntityId actor,
-                     const ModifyCardsSpec& spec, const ContentRegistry& registry);
+                     const ModifyCardsSpec& spec,
+                     const ContentRegistry& registry);
 };
 
 // 与造牌/变牌共用效果随机流和历史卡面冻结逻辑。

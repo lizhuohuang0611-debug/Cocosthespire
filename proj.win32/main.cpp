@@ -11,8 +11,7 @@
 
 // Windows 平台的游戏程序入口。
 // 创建应用对象，并启动 Cocos2d-x 的主循环。
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
-{
-    cocosthespire::AppDelegate app;
-    return cocos2d::Application::getInstance()->run();
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  cocosthespire::AppDelegate app;
+  return cocos2d::Application::getInstance()->run();
 }

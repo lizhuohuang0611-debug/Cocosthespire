@@ -35,8 +35,8 @@ bool runActionQueueTests() {
   bool passed = true;
   int destroyed = 0;
   ActionQueue queue;
-  passed = check(queue.empty() && !queue.popFront(),
-                 "Empty action queue") && passed;
+  passed =
+      check(queue.empty() && !queue.popFront(), "Empty action queue") && passed;
 
   // 创建两个独立行为，再观察入队、出队时指针所有权如何变化。
   auto first = std::make_unique<QueueProbeAction>(destroyed);
@@ -47,25 +47,28 @@ bool runActionQueueTests() {
   queue.pushBack(std::move(first));
   queue.pushBack(std::move(second));
   passed = check(!first && !second && !queue.empty(),
-                 "Queue owns enqueued actions") && passed;
+                 "Queue owns enqueued actions") &&
+           passed;
 
   auto popped_first = queue.popFront();
   auto popped_second = queue.popFront();
   passed = check(popped_first.get() == first_id &&
                      popped_second.get() == second_id && queue.empty(),
-                 "Queue preserves FIFO order") && passed;
+                 "Queue preserves FIFO order") &&
+           passed;
   passed = check(destroyed == 0, "Popped actions remain alive") && passed;
 
   // 直到持有行为的智能指针被释放，行为析构函数才会被调用。
   popped_first.reset();
   popped_second.reset();
-  passed = check(destroyed == 2, "Virtual destruction releases actions") &&
-           passed;
+  passed =
+      check(destroyed == 2, "Virtual destruction releases actions") && passed;
 
   queue.pushBack(std::make_unique<QueueProbeAction>(destroyed));
   queue.clear();
   passed = check(queue.empty() && destroyed == 3,
-                 "Queue clear releases pending actions") && passed;
+                 "Queue clear releases pending actions") &&
+           passed;
 
   bool rejected_null = false;
   try {

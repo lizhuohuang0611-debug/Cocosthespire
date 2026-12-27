@@ -22,7 +22,8 @@ constexpr std::size_t kMaxSeats = 2;
 struct Writer {
   std::string bytes;
   void Number(std::uint64_t n, unsigned width) {
-    for (unsigned i = 0; i < width; ++i) bytes.push_back(static_cast<char>(n >> (8 * i) & 0xff));
+    for (unsigned i = 0; i < width; ++i)
+      bytes.push_back(static_cast<char>(n >> (8 * i) & 0xff));
   }
   void U8(std::uint64_t n) { Number(n, 1); }
   void U32(std::uint64_t n) { Number(n, 4); }
@@ -46,7 +47,8 @@ struct Reader {
     const auto data = Read(width);
     std::uint64_t out = 0;
     for (unsigned i = 0; i < data.size(); ++i) {
-      out |= static_cast<std::uint64_t>(static_cast<unsigned char>(data[i])) << (8 * i);
+      out |= static_cast<std::uint64_t>(static_cast<unsigned char>(data[i]))
+             << (8 * i);
     }
     return out;
   }
@@ -66,7 +68,8 @@ struct Reader {
 };
 
 bool IsOutcome(std::optional<BattleOutcome> outcome) {
-  return !outcome || *outcome == BattleOutcome::Victory || *outcome == BattleOutcome::Defeat;
+  return !outcome || *outcome == BattleOutcome::Victory ||
+         *outcome == BattleOutcome::Defeat;
 }
 
 void Outcome(Writer& w, std::optional<BattleOutcome> outcome) {
@@ -75,10 +78,15 @@ void Outcome(Writer& w, std::optional<BattleOutcome> outcome) {
 
 std::optional<BattleOutcome> Outcome(Reader& r) {
   switch (r.U8()) {
-    case 0: return std::nullopt;
-    case 1: return BattleOutcome::Victory;
-    case 2: return BattleOutcome::Defeat;
-    default: r.ok = false; return std::nullopt;
+    case 0:
+      return std::nullopt;
+    case 1:
+      return BattleOutcome::Victory;
+    case 2:
+      return BattleOutcome::Defeat;
+    default:
+      r.ok = false;
+      return std::nullopt;
   }
 }
 
@@ -87,7 +95,9 @@ void Card(Writer& w, DeckEntry value) {
   w.U8(value.upgraded);
 }
 
-DeckEntry Card(Reader& r) { return {battle::CardDefinitionId{r.U32()}, r.Bool()}; }
+DeckEntry Card(Reader& r) {
+  return {battle::CardDefinitionId{r.U32()}, r.Bool()};
+}
 
 void Totals(Writer& w, const Contribution& value) {
   w.U64(value.damage);
@@ -102,7 +112,8 @@ void Totals(Writer& w, const Contribution& value) {
 }
 
 Contribution Totals(Reader& r, bool withAid) {
-  Contribution value{r.U64(), r.U64(), r.U64(), r.U64(), r.U64(), r.U64(), r.U64()};
+  Contribution value{r.U64(), r.U64(), r.U64(), r.U64(),
+                     r.U64(), r.U64(), r.U64()};
   if (withAid) {
     value.allyPrevented = r.U64();
     value.allyBonus = r.U64();
@@ -130,52 +141,71 @@ FightStatistics Fight(Reader& r, std::size_t seats, bool withAid) {
   out.rounds = r.U32();
   out.outcome = Outcome(r);
   out.unattributed = r.U64();
-  for (std::size_t i = 0; i < seats; ++i) out.seats.push_back(Totals(r, withAid));
+  for (std::size_t i = 0; i < seats; ++i)
+    out.seats.push_back(Totals(r, withAid));
   return out;
 }
 
 bool Valid(const RunStatistics& value) {
-  if (value.id.empty() || value.id.size() > kMaxRunIdBytes || !IsOutcome(value.outcome) ||
-      value.seats.empty() || value.seats.size() > kMaxSeats || value.fights.size() > kMaxStatisticsFights ||
+  if (value.id.empty() || value.id.size() > kMaxRunIdBytes ||
+      !IsOutcome(value.outcome) || value.seats.empty() ||
+      value.seats.size() > kMaxSeats ||
+      value.fights.size() > kMaxStatisticsFights ||
       (IsTerminalRun(value) && value.active) ||
       (value.abandoned && (value.outcome || value.seats.size() != 1)) ||
-      !std::all_of(value.id.begin(), value.id.end(), [](unsigned char ch) { return ch >= 33 && ch <= 126; })) return false;
+      !std::all_of(value.id.begin(), value.id.end(),
+                   [](unsigned char ch) { return ch >= 33 && ch <= 126; }))
+    return false;
   std::set<battle::PlayerId> players;
   for (const auto& seat : value.seats) {
-    if (seat.character == battle::CharacterDefinitionId{} || !players.insert(seat.player).second ||
+    if (seat.character == battle::CharacterDefinitionId{} ||
+        !players.insert(seat.player).second ||
         seat.cards.size() > kMaxStatisticsCards ||
-        seat.deck.size() > kMaxStatisticsDeck) return false;
+        seat.deck.size() > kMaxStatisticsDeck)
+      return false;
     std::set<std::pair<battle::CardDefinitionId, bool>> forms;
     for (const auto& usage : seat.cards) {
       if (usage.card.definition == battle::CardDefinitionId{} || !usage.plays ||
-          !forms.emplace(usage.card.definition, usage.card.upgraded).second) return false;
+          !forms.emplace(usage.card.definition, usage.card.upgraded).second)
+        return false;
     }
-    for (const auto& card : seat.deck) if (card.definition == battle::CardDefinitionId{}) return false;
+    for (const auto& card : seat.deck)
+      if (card.definition == battle::CardDefinitionId{}) return false;
   }
   std::set<battle::BattleId> fights;
   const auto validFight = [&](const FightStatistics& fight) {
-    return fights.insert(fight.id).second &&
-           fight.stage >= 0 && fight.stage <= 4 && fight.floor >= 0 && fight.floor <= 128 &&
+    return fights.insert(fight.id).second && fight.stage >= 0 &&
+           fight.stage <= 4 && fight.floor >= 0 && fight.floor <= 128 &&
            fight.room >= RoomType::Monster && fight.room <= RoomType::Dragon &&
            IsOutcome(fight.outcome) && fight.seats.size() == value.seats.size();
   };
   for (const auto& fight : value.fights) {
     if (!IsArchivedFight(fight) || !validFight(fight) ||
-        (fight.abandoned && (!value.abandoned || fight.outcome || &fight != &value.fights.back()))) return false;
+        (fight.abandoned &&
+         (!value.abandoned || fight.outcome || &fight != &value.fights.back())))
+      return false;
   }
-  return !value.active || (!value.active->abandoned && value.active->replayAttempt == 0 && validFight(*value.active));
+  return !value.active ||
+         (!value.active->abandoned && value.active->replayAttempt == 0 &&
+          validFight(*value.active));
 }
 
 }  // namespace
 
-std::string EncodeRunStatistics(const RunStatistics& value, RunStatisticsEncoding encoding) {
-  if (!Valid(value) || (value.abandoned && encoding == RunStatisticsEncoding::OnlineProjection)) return {};
-  const bool withReplay = encoding == RunStatisticsEncoding::Local &&
-      (value.abandoned || std::any_of(value.fights.begin(), value.fights.end(), [](const auto& fight) {
-        return fight.replayAttempt != 0;
-      }));
+std::string EncodeRunStatistics(const RunStatistics& value,
+                                RunStatisticsEncoding encoding) {
+  if (!Valid(value) ||
+      (value.abandoned && encoding == RunStatisticsEncoding::OnlineProjection))
+    return {};
+  const bool withReplay =
+      encoding == RunStatisticsEncoding::Local &&
+      (value.abandoned ||
+       std::any_of(value.fights.begin(), value.fights.end(),
+                   [](const auto& fight) { return fight.replayAttempt != 0; }));
   Writer w;
-  w.bytes.append(value.abandoned ? kAbandonedMagic : withReplay ? kReplayMagic : kMagic);
+  w.bytes.append(value.abandoned ? kAbandonedMagic
+                 : withReplay    ? kReplayMagic
+                                 : kMagic);
   w.U8(value.id.size());
   w.bytes.append(value.id);
   w.U64(value.startedAt);
@@ -207,16 +237,19 @@ std::string EncodeRunStatistics(const RunStatistics& value, RunStatisticsEncodin
   }
   w.U8(value.active.has_value());
   if (value.active) Fight(w, *value.active);
-  return w.bytes.size() <= kMaxStatisticsBytes ? std::move(w.bytes) : std::string{};
+  return w.bytes.size() <= kMaxStatisticsBytes ? std::move(w.bytes)
+                                               : std::string{};
 }
 
-std::optional<RunStatistics> DecodeRunStatistics(const std::string& bytes, RunStatisticsEncoding encoding) {
+std::optional<RunStatistics> DecodeRunStatistics(
+    const std::string& bytes, RunStatisticsEncoding encoding) {
   if (bytes.size() > kMaxStatisticsBytes) return std::nullopt;
   Reader r(bytes);
   const auto magic = r.Read(kMagic.size());
   const bool withAbandon = magic == kAbandonedMagic;
   const bool withReplay = magic == kReplayMagic || withAbandon;
-  if (withReplay && encoding == RunStatisticsEncoding::OnlineProjection) return std::nullopt;
+  if (withReplay && encoding == RunStatisticsEncoding::OnlineProjection)
+    return std::nullopt;
   const bool withAid = magic == kMagic || withReplay;
   if (!withAid && magic != kOldMagic) return std::nullopt;
   RunStatistics out;
@@ -242,7 +275,8 @@ std::optional<RunStatistics> DecodeRunStatistics(const std::string& bytes, RunSt
     seat.character = battle::CharacterDefinitionId{r.U32()};
     seat.totals = Totals(r, withAid);
     const auto usage = r.Count(kMaxStatisticsCards);
-    for (unsigned j = 0; r.ok && j < usage; ++j) seat.cards.push_back({Card(r), r.U64()});
+    for (unsigned j = 0; r.ok && j < usage; ++j)
+      seat.cards.push_back({Card(r), r.U64()});
     const auto deck = r.Count(kMaxStatisticsDeck);
     for (unsigned j = 0; r.ok && j < deck; ++j) seat.deck.push_back(Card(r));
   }

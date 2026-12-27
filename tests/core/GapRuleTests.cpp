@@ -48,11 +48,18 @@ BattleState MakeState() {
   state.phase = BattlePhase::PlayerAction;
   state.stamp = {BattleId{1}, 1, 1};
   PlayerState a;
-  a.player = kA; a.entity = kActor; a.hp = 78; a.maxHp = 80; a.energy = 3;
+  a.player = kA;
+  a.entity = kActor;
+  a.hp = 78;
+  a.maxHp = 80;
+  a.energy = 3;
   PlayerState b = a;
-  b.player = kB; b.entity = kPartner; b.hp = 70;
+  b.player = kB;
+  b.entity = kPartner;
+  b.hp = 70;
   EnemyState enemy;
-  enemy.entity = kEnemy; enemy.hp = enemy.maxHp = 500;
+  enemy.entity = kEnemy;
+  enemy.hp = enemy.maxHp = 500;
   state.players = {a, b};
   state.enemies = {enemy};
   return state;
@@ -72,31 +79,51 @@ ExecutorState Run(BattleState& state, std::unique_ptr<GameAction> action) {
  ***************************************************************************/
 void CheckResources() {
   auto state = MakeState();
-  Require(Run(state, std::make_unique<HealAction>(kActor, 6)) == ExecutorState::Idle &&
-              state.players[0].hp == 80 && state.players[1].hp == 70, "Heal cap/isolation");
-  Require(Run(state, std::make_unique<HealAction>(kActor, 6)) == ExecutorState::Idle &&
-              state.players[0].hp == 80, "Full HP heal");
-  Require(Run(state, std::make_unique<GainEnergyAction>(kActor, 2)) == ExecutorState::Idle &&
-              state.players[0].energy == 5 && state.players[1].energy == 3, "Energy isolation");
-  Require(Run(state, std::make_unique<GainEnergyAction>(kActor, 0)) == ExecutorState::Idle &&
-              state.players[0].energy == 5, "Zero energy");
+  Require(Run(state, std::make_unique<HealAction>(kActor, 6)) ==
+                  ExecutorState::Idle &&
+              state.players[0].hp == 80 && state.players[1].hp == 70,
+          "Heal cap/isolation");
+  Require(Run(state, std::make_unique<HealAction>(kActor, 6)) ==
+                  ExecutorState::Idle &&
+              state.players[0].hp == 80,
+          "Full HP heal");
+  Require(Run(state, std::make_unique<GainEnergyAction>(kActor, 2)) ==
+                  ExecutorState::Idle &&
+              state.players[0].energy == 5 && state.players[1].energy == 3,
+          "Energy isolation");
+  Require(Run(state, std::make_unique<GainEnergyAction>(kActor, 0)) ==
+                  ExecutorState::Idle &&
+              state.players[0].energy == 5,
+          "Zero energy");
   state.players[0].energy = std::numeric_limits<std::int32_t>::max();
-  Require(Run(state, std::make_unique<GainEnergyAction>(kActor, 1)) == ExecutorState::Stopped &&
-              state.players[0].energy == std::numeric_limits<std::int32_t>::max(), "Energy overflow");
+  Require(
+      Run(state, std::make_unique<GainEnergyAction>(kActor, 1)) ==
+              ExecutorState::Stopped &&
+          state.players[0].energy == std::numeric_limits<std::int32_t>::max(),
+      "Energy overflow");
   state.players[0].hp = 0;
-  Require(Run(state, std::make_unique<HealAction>(kActor, 6)) == ExecutorState::Idle &&
-              state.players[0].hp == 0, "Ordinary heal cannot revive");
-  Require(Run(state, std::make_unique<GainEnergyAction>(kEnemy, 1)) == ExecutorState::Stopped,
-              "Non-player resource target rejected");
+  Require(Run(state, std::make_unique<HealAction>(kActor, 6)) ==
+                  ExecutorState::Idle &&
+              state.players[0].hp == 0,
+          "Ordinary heal cannot revive");
+  Require(Run(state, std::make_unique<GainEnergyAction>(kEnemy, 1)) ==
+              ExecutorState::Stopped,
+          "Non-player resource target rejected");
   state.phase = BattlePhase::Victory;
-  Require(Run(state, std::make_unique<HealAction>(kPartner, 6)) == ExecutorState::Idle &&
-              state.players[1].hp == 70, "No ordinary heal after terminal");
+  Require(Run(state, std::make_unique<HealAction>(kPartner, 6)) ==
+                  ExecutorState::Idle &&
+              state.players[1].hp == 70,
+          "No ordinary heal after terminal");
   Require(std::holds_alternative<ActionFault>(EffectResolver::Resolve(
-              {PrimitiveEffectSpec{TargetBinding::Actor, HealSpec{-1}}}, kActor, {})) &&
+              {PrimitiveEffectSpec{TargetBinding::Actor, HealSpec{-1}}}, kActor,
+              {})) &&
               std::holds_alternative<ActionFault>(EffectResolver::Resolve(
-              {PrimitiveEffectSpec{TargetBinding::CommandTargets, GainEnergySpec{2}}}, kActor, {kPartner})),
-              "Invalid resource specs rejected before execution");
-  std::cout << "[PASS] resources: cap, isolation, zero, overflow, death, terminal, validation\n";
+                  {PrimitiveEffectSpec{TargetBinding::CommandTargets,
+                                       GainEnergySpec{2}}},
+                  kActor, {kPartner})),
+          "Invalid resource specs rejected before execution");
+  std::cout
+      << "[PASS] resources: cap, isolation, zero, overflow, death, terminal, validation\n";
 }
 
 /***************************************************************************
@@ -108,36 +135,62 @@ void CheckResources() {
  ***************************************************************************/
 void CheckStatuses() {
   auto s = MakeState();
-  Require(StatusSystem::Apply(s, kActor, kEnemy, kArtifactStatus, 1) == StatusResult::Changed,
+  Require(StatusSystem::Apply(s, kActor, kEnemy, kArtifactStatus, 1) ==
+              StatusResult::Changed,
           "Artifact registration");
-  Require(StatusSystem::Apply(s, kActor, kEnemy, kWeakStatus, 99) == StatusResult::Changed &&
+  Require(StatusSystem::Apply(s, kActor, kEnemy, kWeakStatus, 99) ==
+                  StatusResult::Changed &&
               StatusSystem::Stacks(s, kEnemy, kWeakStatus) == 0 &&
-              StatusSystem::Stacks(s, kEnemy, kArtifactStatus) == 0, "Artifact consumes exactly one");
-  Require(StatusSystem::Apply(s, kActor, kEnemy, kVulnerableStatus, 2) == StatusResult::Changed &&
-              StatusSystem::Stacks(s, kEnemy, kVulnerableStatus) == 2, "Following debuff applies");
-  Require(StatusSystem::Apply(s, kActor, kActor, kStrengthStatus, -9) == StatusResult::Changed &&
-              StatusSystem::AttackAmount(s, kActor, kEnemy, 6) == 0, "Signed strength floors damage");
-  Require(StatusSystem::Apply(s, kActor, kActor, kStrengthStatus, 4) == StatusResult::Changed &&
-              StatusSystem::Stacks(s, kActor, kStrengthStatus) == -5, "Signed addition");
-  Require(Run(s, std::make_unique<RemoveStatusAction>(kActor, kStrengthStatus, 2)) == ExecutorState::Idle &&
-              StatusSystem::Stacks(s, kActor, kStrengthStatus) == -3, "Negative stat removal approaches zero");
-  Require(Run(s, std::make_unique<RemoveStatusAction>(kActor, kStrengthStatus, std::nullopt)) == ExecutorState::Idle &&
-              StatusSystem::Stacks(s, kActor, kStrengthStatus) == 0, "Clear stat");
-  Require(StatusSystem::Apply(s, kActor, kActor, kDexterityStatus, 2) == StatusResult::Changed &&
-              StatusSystem::Apply(s, kActor, kActor, kFrailStatus, 1) == StatusResult::Changed,
-              "Dexterity/frail apply");
-  Require(Run(s, std::make_unique<GainBlockAction>(kActor, 6, true)) == ExecutorState::Idle &&
-              s.players[0].block == 6, "Card block (6+2)*3/4");
-  Require(Run(s, std::make_unique<GainBlockAction>(kActor, 6)) == ExecutorState::Idle &&
-              s.players[0].block == 12, "Non-card block is not modified");
-  Require(StatusSystem::Decay(s, kActor, kFrailStatus) == StatusResult::Changed &&
-              StatusSystem::Stacks(s, kActor, kFrailStatus) == 0, "Timed frail expiry");
+              StatusSystem::Stacks(s, kEnemy, kArtifactStatus) == 0,
+          "Artifact consumes exactly one");
+  Require(StatusSystem::Apply(s, kActor, kEnemy, kVulnerableStatus, 2) ==
+                  StatusResult::Changed &&
+              StatusSystem::Stacks(s, kEnemy, kVulnerableStatus) == 2,
+          "Following debuff applies");
+  Require(StatusSystem::Apply(s, kActor, kActor, kStrengthStatus, -9) ==
+                  StatusResult::Changed &&
+              StatusSystem::AttackAmount(s, kActor, kEnemy, 6) == 0,
+          "Signed strength floors damage");
+  Require(StatusSystem::Apply(s, kActor, kActor, kStrengthStatus, 4) ==
+                  StatusResult::Changed &&
+              StatusSystem::Stacks(s, kActor, kStrengthStatus) == -5,
+          "Signed addition");
+  Require(Run(s, std::make_unique<RemoveStatusAction>(
+                     kActor, kStrengthStatus, 2)) == ExecutorState::Idle &&
+              StatusSystem::Stacks(s, kActor, kStrengthStatus) == -3,
+          "Negative stat removal approaches zero");
+  Require(Run(s, std::make_unique<RemoveStatusAction>(kActor, kStrengthStatus,
+                                                      std::nullopt)) ==
+                  ExecutorState::Idle &&
+              StatusSystem::Stacks(s, kActor, kStrengthStatus) == 0,
+          "Clear stat");
+  Require(StatusSystem::Apply(s, kActor, kActor, kDexterityStatus, 2) ==
+                  StatusResult::Changed &&
+              StatusSystem::Apply(s, kActor, kActor, kFrailStatus, 1) ==
+                  StatusResult::Changed,
+          "Dexterity/frail apply");
+  Require(Run(s, std::make_unique<GainBlockAction>(kActor, 6, true)) ==
+                  ExecutorState::Idle &&
+              s.players[0].block == 6,
+          "Card block (6+2)*3/4");
+  Require(Run(s, std::make_unique<GainBlockAction>(kActor, 6)) ==
+                  ExecutorState::Idle &&
+              s.players[0].block == 12,
+          "Non-card block is not modified");
+  Require(
+      StatusSystem::Decay(s, kActor, kFrailStatus) == StatusResult::Changed &&
+          StatusSystem::Stacks(s, kActor, kFrailStatus) == 0,
+      "Timed frail expiry");
   Require(StatusSystem::Apply(s, kActor, kActor, kStrengthStatus,
-              std::numeric_limits<std::int32_t>::min()) == StatusResult::Changed &&
-              StatusSystem::Apply(s, kActor, kActor, kStrengthStatus, -1) == StatusResult::Fault &&
-              StatusSystem::Remove(s, kActor, kStrengthStatus, std::nullopt) == StatusResult::Changed,
-              "Signed overflow and INT32_MIN removal");
-  std::cout << "[PASS] status: artifact, signed stats, removal, card-only block, overflow\n";
+                              std::numeric_limits<std::int32_t>::min()) ==
+                  StatusResult::Changed &&
+              StatusSystem::Apply(s, kActor, kActor, kStrengthStatus, -1) ==
+                  StatusResult::Fault &&
+              StatusSystem::Remove(s, kActor, kStrengthStatus, std::nullopt) ==
+                  StatusResult::Changed,
+          "Signed overflow and INT32_MIN removal");
+  std::cout
+      << "[PASS] status: artifact, signed stats, removal, card-only block, overflow\n";
 }
 
 /***************************************************************************
@@ -152,24 +205,34 @@ void CheckTopDeck() {
   const CardInstanceId a{11}, b{12}, other{21};
   s.players[0].piles.hand = {a, b};
   s.players[1].piles.hand = {other};
-  s.cardInstances = {{a, kCard, kA, false}, {b, kCard, kA, false}, {other, kCard, kB, false}};
+  s.cardInstances = {
+      {a, kCard, kA, false}, {b, kCard, kA, false}, {other, kCard, kB, false}};
   ChoiceSession session(s.stamp.battle);
-  Require(session.Open(s, kA, {TargetDomain::OwnHand, 1, 2}) == ChoiceOpenResult::Opened, "Open choice");
+  Require(session.Open(s, kA, {TargetDomain::OwnHand, 1, 2}) ==
+              ChoiceOpenResult::Opened,
+          "Open choice");
   const auto request = session.pending()->request;
   Require(session.Submit(s, s.stamp.battle, request, kA, {a, other}).result ==
-              ChoiceReplyResult::InvalidOption, "Reject partner card");
+              ChoiceReplyResult::InvalidOption,
+          "Reject partner card");
   const auto accepted = session.Submit(s, s.stamp.battle, request, kA, {a, b});
   Require(accepted.selection.has_value(), "Accept choice");
   auto invalid = *accepted.selection;
   invalid.values = {a, other};
-  Require(MoveSelectedHandCards(s, invalid, CardZone::Draw) == ChoiceMoveResult::InvalidSelection &&
-              s.players[0].piles.hand.size() == 2, "Atomic rejection");
+  Require(MoveSelectedHandCards(s, invalid, CardZone::Draw) ==
+                  ChoiceMoveResult::InvalidSelection &&
+              s.players[0].piles.hand.size() == 2,
+          "Atomic rejection");
   const auto random = s.players[0].shuffleRandom;
-  Require(MoveSelectedHandCards(s, *accepted.selection, CardZone::Draw) == ChoiceMoveResult::Moved &&
+  Require(MoveSelectedHandCards(s, *accepted.selection, CardZone::Draw) ==
+                  ChoiceMoveResult::Moved &&
               s.players[0].piles.draw == std::vector<CardInstanceId>{a, b} &&
-              s.players[0].piles.hand.empty() && s.players[0].shuffleRandom == random &&
-              s.players[1].piles.hand == std::vector<CardInstanceId>{other}, "Topdeck order, ownership and no RNG");
-  std::cout << "[PASS] topdeck: actual selected instances, atomic rejection, deterministic order\n";
+              s.players[0].piles.hand.empty() &&
+              s.players[0].shuffleRandom == random &&
+              s.players[1].piles.hand == std::vector<CardInstanceId>{other},
+          "Topdeck order, ownership and no RNG");
+  std::cout
+      << "[PASS] topdeck: actual selected instances, atomic rejection, deterministic order\n";
 }
 
 /***************************************************************************
@@ -181,12 +244,25 @@ class RoundRegistry final : public ContentRegistry, public IContentRule {
  public:
   CardDefinition card{};
   RoundRegistry() { card.id = kCard; }
-  const CardDefinition* findCard(CardDefinitionId id) const override { return id == kCard ? &card : nullptr; }
-  const CharacterDefinition* findCharacter(CharacterDefinitionId) const override { return nullptr; }
-  const RelicDefinition* findRelic(RelicDefinitionId) const override { return nullptr; }
-  const EnemyDefinition* findEnemy(EnemyDefinitionId) const override { return nullptr; }
-  const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId) const override { return nullptr; }
-  const IContentRule* findRule(ContentRuleId id) const override { return id == kRule ? this : nullptr; }
+  const CardDefinition* findCard(CardDefinitionId id) const override {
+    return id == kCard ? &card : nullptr;
+  }
+  const CharacterDefinition* findCharacter(
+      CharacterDefinitionId) const override {
+    return nullptr;
+  }
+  const RelicDefinition* findRelic(RelicDefinitionId) const override {
+    return nullptr;
+  }
+  const EnemyDefinition* findEnemy(EnemyDefinitionId) const override {
+    return nullptr;
+  }
+  const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId) const override {
+    return nullptr;
+  }
+  const IContentRule* findRule(ContentRuleId id) const override {
+    return id == kRule ? this : nullptr;
+  }
   /***************************************************************************
     函数名称：evaluate
     功    能：首轮少抽 1，之后多抽 2；旧盾达到 5 时回能；补牌后按手牌给盾。
@@ -194,15 +270,19 @@ class RoundRegistry final : public ContentRegistry, public IContentRule {
     返 回 值：基础效果规格。
     说    明：只读取公开的内容视图，不保存任何可变计数。
    ***************************************************************************/
-  std::vector<PrimitiveEffectSpec> evaluate(const EffectReadView& view,
+  std::vector<PrimitiveEffectSpec> evaluate(
+      const EffectReadView& view,
       const std::vector<std::int32_t>&) const override {
     Require(view.players.size() == 1 && view.enemies.size() == 1 &&
-                view.players.front().id == view.actor && view.enemies.front().id == kEnemy,
-                "Separated combatant factions");
+                view.players.front().id == view.actor &&
+                view.enemies.front().id == kEnemy,
+            "Separated combatant factions");
     if (view.hook == HookPoint::TurnStarting) {
-      Require(view.normalDrawPending == 5 && view.ownEnergy == 3, "Base resources before normal draw");
+      Require(view.normalDrawPending == 5 && view.ownEnergy == 3,
+              "Base resources before normal draw");
       std::vector<PrimitiveEffectSpec> effects{
-          {TargetBinding::Actor, AdjustNormalDrawSpec{view.stamp.round == 1 ? -1 : 2}}};
+          {TargetBinding::Actor,
+           AdjustNormalDrawSpec{view.stamp.round == 1 ? -1 : 2}}};
       if (view.stamp.round >= 2 && view.blockBeforeTurn >= 5) {
         effects.push_back({TargetBinding::Actor, GainEnergySpec{1}});
       }
@@ -210,7 +290,8 @@ class RoundRegistry final : public ContentRegistry, public IContentRule {
     }
     Require(view.hook == HookPoint::AfterNormalDraw && !view.normalDrawPending,
             "Post-normal-draw hook consumed pending count");
-    return {{TargetBinding::Actor, GainBlockSpec{static_cast<std::int32_t>(view.ownHand.size())}}};
+    return {{TargetBinding::Actor,
+             GainBlockSpec{static_cast<std::int32_t>(view.ownHand.size())}}};
   }
 };
 
@@ -237,21 +318,34 @@ void CheckRoundHooks() {
   config.enemies = {{kEnemy, 0}};
   config.cards = {registry.card};
   config.registry = &registry;
-  config.hooks = {{kActor, {HookPoint::TurnStarting, 0, {CustomEffectSpec{kRule, {}}}}, &registry},
-                  {kActor, {HookPoint::AfterNormalDraw, 0, {CustomEffectSpec{kRule, {}}}}, &registry}};
+  config.hooks = {
+      {kActor,
+       {HookPoint::TurnStarting, 0, {CustomEffectSpec{kRule, {}}}},
+       &registry},
+      {kActor,
+       {HookPoint::AfterNormalDraw, 0, {CustomEffectSpec{kRule, {}}}},
+       &registry}};
   ActionExecutor executor(s);
   TurnManager turns(executor, config);
-  Require(turns.StartFirstRound() == TurnResult::Advanced && s.players[0].piles.hand.size() == 4 &&
-              s.players[0].energy == 3 && s.players[0].block == 4, "Round one: 4 cards, no bonus energy");
+  Require(turns.StartFirstRound() == TurnResult::Advanced &&
+              s.players[0].piles.hand.size() == 4 && s.players[0].energy == 3 &&
+              s.players[0].block == 4,
+          "Round one: 4 cards, no bonus energy");
   for (int round = 2; round <= 4; ++round) {
-    Require(turns.EndTurn(kA) == TurnResult::Advanced && s.stamp.round == static_cast<unsigned>(round) &&
-                s.players[0].piles.hand.size() == 7 && s.players[0].block == 7 &&
-                s.players[0].energy == (round == 2 ? 3 : 4), "Later rounds and previous block threshold");
+    Require(turns.EndTurn(kA) == TurnResult::Advanced &&
+                s.stamp.round == static_cast<unsigned>(round) &&
+                s.players[0].piles.hand.size() == 7 &&
+                s.players[0].block == 7 &&
+                s.players[0].energy == (round == 2 ? 3 : 4),
+            "Later rounds and previous block threshold");
   }
-  Require(std::holds_alternative<ActionFault>(RuntimeEffectSystem::Resolve(
-      {PrimitiveEffectSpec{TargetBinding::Actor, AdjustNormalDrawSpec{1}}}, kActor, {}, &registry, std::nullopt)),
+  Require(
+      std::holds_alternative<ActionFault>(RuntimeEffectSystem::Resolve(
+          {PrimitiveEffectSpec{TargetBinding::Actor, AdjustNormalDrawSpec{1}}},
+          kActor, {}, &registry, std::nullopt)),
       "Normal draw modifier rejected outside TurnStarting");
-  std::cout << "[PASS] turn hooks: 4/7/7/7 normal draw, previous block threshold and post-draw context\n";
+  std::cout
+      << "[PASS] turn hooks: 4/7/7/7 normal draw, previous block threshold and post-draw context\n";
 }
 }  // namespace
 

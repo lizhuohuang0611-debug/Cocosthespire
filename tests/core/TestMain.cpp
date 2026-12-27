@@ -7,34 +7,33 @@
 #include "Core/CoreSmoke.h"
 #include "TestSupport.h"
 
-namespace cts::test
-{
+namespace cts::test {
 
-    bool runModelTests();
-    bool runActionQueueTests();
-    bool runActionExecutorTests();
-    bool runDamageTests();
-    bool runCardFoundationTests();
-    bool runPlayCardTests();
-    /***************************************************************************
+bool runModelTests();
+bool runActionQueueTests();
+bool runActionExecutorTests();
+bool runDamageTests();
+bool runCardFoundationTests();
+bool runPlayCardTests();
+/***************************************************************************
      函数名称：runDrawTests
     功    能：运行普通抽牌、洗牌和依赖调度测试。
     输入参数：无。
     返 回 值：全部检查通过为 true。
     说    明：由主测试入口调用，定义在 DrawTests.cpp。
     ***************************************************************************/
-    bool runDrawTests();
+bool runDrawTests();
 
-    /***************************************************************************
+/***************************************************************************
       函数名称：runDrawPlayTests
       功    能：运行真实 P1 出牌入口与 P2 的集成测试。
       输入参数：无。
       返 回 值：全部检查通过为 true。
       说    明：由主测试入口调用，定义在 DrawPlayTests.cpp。
      ***************************************************************************/
-    bool runDrawPlayTests();
+bool runDrawPlayTests();
 
-} // namespace cts::test
+}  // namespace cts::test
 
 /***************************************************************************
   函数名称：runTurnTests / runTurnPlayTests
@@ -67,11 +66,13 @@ bool runStatusTurnTests();
   返 回 值：全部通过为 true。
   说    明：保留旧测试。
  ***************************************************************************/
-namespace cts::test { bool runContentPlanningTests(); }
+namespace cts::test {
+bool runContentPlanningTests();
+}
 
-
-namespace cts::test { bool runRuntimeEffectTests(); }
-
+namespace cts::test {
+bool runRuntimeEffectTests();
+}
 
 /***************************************************************************
   函数名称：runChoiceTests
@@ -80,78 +81,85 @@ namespace cts::test { bool runRuntimeEffectTests(); }
   返 回 值：全部通过时 true。
   说    明：与旧测试并列执行。
  ***************************************************************************/
-namespace cts::test { bool runChoiceTests(); }
-
-namespace cts::test { bool runChoiceResumeTests(); }
-
-namespace cts::test { bool runBattleSystemTests(); }
-
 namespace cts::test {
-  bool runBattleEventTests();
-  bool runBattleClientTests();
+bool runChoiceTests();
 }
 
-int main()
-{
-    // P0.1：验证静态库是否正确链接。
-    const bool smoke_passed = cts::test::check(
-        cts::battle::coreBuildProbe() == 42,
-        "Core library linked successfully");
+namespace cts::test {
+bool runChoiceResumeTests();
+}
 
-    // P0.2：验证战斗数据模型。
-    const bool model_passed =
-        cts::test::runModelTests();
+namespace cts::test {
+bool runBattleSystemTests();
+}
 
-    // P0.3：验证行为队列和执行器。
-    const bool queue_passed =
-        cts::test::runActionQueueTests();
+namespace cts::test {
+bool runBattleEventTests();
+bool runBattleClientTests();
+}  // namespace cts::test
 
-    const bool executor_passed =
-        cts::test::runActionExecutorTests();
+int main() {
+  // P0.1：验证静态库是否正确链接。
+  const bool smoke_passed = cts::test::check(
+      cts::battle::coreBuildProbe() == 42, "Core library linked successfully");
 
-    // P0.4：验证伤害规则和实际行为执行。
-    const bool damage_passed =
-        cts::test::runDamageTests();
+  // P0.2：验证战斗数据模型。
+  const bool model_passed = cts::test::runModelTests();
 
-    const bool card_foundation_passed =
-        cts::test::runCardFoundationTests();
+  // P0.3：验证行为队列和执行器。
+  const bool queue_passed = cts::test::runActionQueueTests();
 
-    // 验证完整出牌流程、死亡处理及终局控制。
-    const bool play_card_passed =
-        cts::test::runPlayCardTests();
+  const bool executor_passed = cts::test::runActionExecutorTests();
 
-    const bool draw_passed = cts::test::runDrawTests();
-    const bool draw_play_passed = cts::test::runDrawPlayTests();
+  // P0.4：验证伤害规则和实际行为执行。
+  const bool damage_passed = cts::test::runDamageTests();
 
-    // 每组测试独立运行，最后统一判断。
-    // 避免逻辑与运算的短路特性导致部分测试未执行。
-    // CTS_P3_TEST_ENTRY：保留原有退出码，同时独立执行新增测试。
-  const int p3_previous_exit = (smoke_passed && model_passed && queue_passed &&
-                   executor_passed && damage_passed && card_foundation_passed &&
-                   play_card_passed && draw_passed && draw_play_passed
-               ? 0
-               : 1);
+  const bool card_foundation_passed = cts::test::runCardFoundationTests();
+
+  // 验证完整出牌流程、死亡处理及终局控制。
+  const bool play_card_passed = cts::test::runPlayCardTests();
+
+  const bool draw_passed = cts::test::runDrawTests();
+  const bool draw_play_passed = cts::test::runDrawPlayTests();
+
+  // 每组测试独立运行，最后统一判断。
+  // 避免逻辑与运算的短路特性导致部分测试未执行。
+  // CTS_P3_TEST_ENTRY：保留原有退出码，同时独立执行新增测试。
+  const int p3_previous_exit =
+      (smoke_passed && model_passed && queue_passed && executor_passed &&
+               damage_passed && card_foundation_passed && play_card_passed &&
+               draw_passed && draw_play_passed
+           ? 0
+           : 1);
   const bool p3_turn_passed = cts::test::runTurnTests();
   const bool p3_turn_play_passed = cts::test::runTurnPlayTests();
   // CTS_P4_TEST_ENTRY：保留旧退出码并独立执行新测试。
-  const int p4_previous_exit = (p3_previous_exit != 0 ? p3_previous_exit
-                              : (p3_turn_passed && p3_turn_play_passed ? 0 : 1));
+  const int p4_previous_exit =
+      (p3_previous_exit != 0 ? p3_previous_exit
+                             : (p3_turn_passed && p3_turn_play_passed ? 0 : 1));
   const bool p4_status_passed = cts::test::runStatusTests();
   const bool p4_turn_passed = cts::test::runStatusTurnTests();
   // CTS_P48_TEST_ENTRY：独立运行本阶段测试。
-  const int p48_previous_exit = (p4_previous_exit != 0 ? p4_previous_exit
-                              : (p4_status_passed && p4_turn_passed ? 0 : 1));
+  const int p48_previous_exit =
+      (p4_previous_exit != 0 ? p4_previous_exit
+                             : (p4_status_passed && p4_turn_passed ? 0 : 1));
   const bool p48_passed = cts::test::runContentPlanningTests();
   // CTS_P48B_TEST_ENTRY：独立执行新测试，不因旧失败而跳过。
-  const int p48b_previous_exit = (p48_previous_exit != 0 ? p48_previous_exit : (p48_passed ? 0 : 1));
+  const int p48b_previous_exit =
+      (p48_previous_exit != 0 ? p48_previous_exit : (p48_passed ? 0 : 1));
   const bool p48b_passed = cts::test::runRuntimeEffectTests();
   // CTS_P48C1_TEST_ENTRY：保留旧结果并独立执行选择规则测试。
-  const int p48c1_previous_exit = (p48b_previous_exit != 0 ? p48b_previous_exit : (p48b_passed ? 0 : 1));
+  const int p48c1_previous_exit =
+      (p48b_previous_exit != 0 ? p48b_previous_exit : (p48b_passed ? 0 : 1));
   const bool p48c1_passed = cts::test::runChoiceTests();
   const bool resume_passed = cts::test::runChoiceResumeTests();
   const bool p5_passed = cts::test::runBattleSystemTests();
   const bool event_passed = cts::test::runBattleEventTests();
   const bool client_passed = cts::test::runBattleClientTests();
-  return p48c1_previous_exit != 0 ? p48c1_previous_exit
-      : (p48c1_passed && resume_passed && p5_passed && event_passed && client_passed ? 0 : 1);
+  return p48c1_previous_exit != 0
+             ? p48c1_previous_exit
+             : (p48c1_passed && resume_passed && p5_passed && event_passed &&
+                        client_passed
+                    ? 0
+                    : 1);
 }

@@ -12,22 +12,18 @@
 
 namespace cocosthespire {
 
-class OnlineGame
-{
-public:
-    static OnlineGame& Get();
+class OnlineGame {
+ public:
+  static OnlineGame& Get();
 
-    cts::network::OnlineLobby& lobby()
-    {
-        return lobby_;
-    }
+  cts::network::OnlineLobby& lobby() { return lobby_; }
 
-    void Reset();
+  void Reset();
 
-private:
-    OnlineGame();
+ private:
+  OnlineGame();
 
-    cts::network::OnlineLobby lobby_;
+  cts::network::OnlineLobby lobby_;
 };
 
 }  // namespace cocosthespire

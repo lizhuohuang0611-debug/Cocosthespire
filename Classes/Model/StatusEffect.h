@@ -26,7 +26,7 @@ struct StatusEffect {
   StatusTypeId type{};
   std::int32_t stacks = 0;
   std::optional<std::uint32_t> remainingTurns;
-  std::optional<EntityId> source;  // Last application, not used for attribution.
+  std::optional<EntityId> source;  // 最近一次施加记录，仅供展示，不用于归因。
 };
 
 struct StatusContribution {
@@ -34,9 +34,7 @@ struct StatusContribution {
   std::int64_t stacks = 0;
 };
 
-// The visible records only contain nonzero stacks. Signed modifiers from different
-// sources can offset to zero without removing the contributions. Keep attribution
-// beside the records so it follows copies, resets and staged swaps.
+// 可见记录只保留非零层数。不同来源可能相互抵消，归因信息单独保存，随状态一起复制、重置和交换。
 class StatusEffects {
  public:
   auto begin() const { return records_.begin(); }
@@ -72,7 +70,7 @@ class StatusEffects {
   std::vector<StatusContribution> temporaryStrength_;
   std::vector<StatusContribution> dexterity_;
   std::vector<StatusContribution> temporaryDexterity_;
-  std::vector<StatusContribution> weakLayers_;  // Oldest unexpired duration first.
+  std::vector<StatusContribution> weakLayers_;  // 优先处理最早的未过期项。
 };
 
 }  // namespace cts::battle

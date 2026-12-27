@@ -8,10 +8,9 @@
 
 namespace cocosthespire {
 
-class Toast
-{
-public:
-    static void Show(cocos2d::Node* parent, const std::string& text);
+class Toast {
+ public:
+  static void Show(cocos2d::Node* parent, const std::string& text);
 };
 
 }  // namespace cocosthespire

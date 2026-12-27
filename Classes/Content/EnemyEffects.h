@@ -13,27 +13,40 @@ inline battle::PrimitiveEffectSpec Strike(int damage) {
 inline battle::PrimitiveEffectSpec Guard(int block) {
   return {battle::TargetBinding::Actor, battle::GainBlockSpec{block}};
 }
-inline battle::PrimitiveEffectSpec Apply(battle::StatusTypeId status, int stacks) {
-  return {battle::TargetBinding::IntentTargets, battle::ApplyStatusSpec{status, stacks}};
+inline battle::PrimitiveEffectSpec Apply(battle::StatusTypeId status,
+                                         int stacks) {
+  return {battle::TargetBinding::IntentTargets,
+          battle::ApplyStatusSpec{status, stacks}};
 }
-inline battle::PrimitiveEffectSpec ApplySelf(battle::StatusTypeId status, int stacks) {
-  return {battle::TargetBinding::Actor, battle::ApplyStatusSpec{status, stacks}};
+inline battle::PrimitiveEffectSpec ApplySelf(battle::StatusTypeId status,
+                                             int stacks) {
+  return {battle::TargetBinding::Actor,
+          battle::ApplyStatusSpec{status, stacks}};
 }
 inline battle::PrimitiveEffectSpec Strength(int amount) {
   return ApplySelf(battle::kStrengthStatus, amount);
 }
-inline battle::PrimitiveEffectSpec Operation(battle::EnemyOperation operation, int amount = 0) {
-  return {battle::TargetBinding::Actor, battle::EnemyOperationSpec{operation, amount}};
+inline battle::PrimitiveEffectSpec Operation(battle::EnemyOperation operation,
+                                             int amount = 0) {
+  return {battle::TargetBinding::Actor,
+          battle::EnemyOperationSpec{operation, amount}};
 }
-inline battle::PrimitiveEffectSpec InsertDrawCards(battle::CardDefinitionId card, int amount) {
+inline battle::PrimitiveEffectSpec InsertDrawCards(
+    battle::CardDefinitionId card, int amount) {
   return {battle::TargetBinding::IntentTargets,
-          battle::EnemyOperationSpec{battle::EnemyOperation::GiveCards, amount, card, {},
-                                     battle::CardZone::Draw, true}};
+          battle::EnemyOperationSpec{battle::EnemyOperation::GiveCards,
+                                     amount,
+                                     card,
+                                     {},
+                                     battle::CardZone::Draw,
+                                     true}};
 }
 inline battle::PrimitiveEffectSpec ExposeSelf() {
-  return {battle::TargetBinding::Actor, battle::ApplyStatusSpec{battle::kVulnerableStatus, 2}};
+  return {battle::TargetBinding::Actor,
+          battle::ApplyStatusSpec{battle::kVulnerableStatus, 2}};
 }
-inline int Stacks(const battle::CombatantView& entity, battle::StatusTypeId type) {
+inline int Stacks(const battle::CombatantView& entity,
+                  battle::StatusTypeId type) {
   for (const auto& status : entity.statuses) {
     if (status.type == type) return status.stacks;
   }

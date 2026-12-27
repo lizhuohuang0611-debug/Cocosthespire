@@ -18,11 +18,11 @@ namespace {
 
 using FocusMode = EnemyAttackFocusLoss::Mode;
 
-EnemyAttackFocusLoss FocusLossAtHit(const BattleState& state, const PlayerState& player) {
+EnemyAttackFocusLoss FocusLossAtHit(const BattleState& state,
+                                    const PlayerState& player) {
   if (player.protectFocusRound && player.protectFocusRound == state.stamp.round)
     return {FocusMode::Protected, 0};
-  if (player.ronin.flowLoss)
-    return {FocusMode::Reduce, player.ronin.flowLoss};
+  if (player.ronin.flowLoss) return {FocusMode::Reduce, player.ronin.flowLoss};
   return {FocusMode::Clear, 0};
 }
 
@@ -38,14 +38,15 @@ class SettleDeferredHits final : public GameAction {
       return ActionFault{ActionFaultCode::StateInvariant};
     if (!player->isAlive()) return StepCompleted{};
 
-    // Attacks from effects this round are not due at this turn's end.
+    // 本轮效果产生的攻击不在本回合结束时到期。
     auto& pending = player->ronin.deferredHits;
-    const auto firstFuture = std::find_if(pending.begin(), pending.end(), [&](const auto& hit) {
-      return hit.hitRound >= state.stamp.round;
-    });
+    const auto firstFuture = std::find_if(
+        pending.begin(), pending.end(),
+        [&](const auto& hit) { return hit.hitRound >= state.stamp.round; });
     for (auto it = pending.begin(); it != firstFuture; ++it) {
-      context.scheduleFollowUp(std::make_unique<DamageAction>(DamageRequest{
-          it->source, player->entity, it->amount, DamageKind::Attack, it->focusLoss}));
+      context.scheduleFollowUp(std::make_unique<DamageAction>(
+          DamageRequest{it->source, player->entity, it->amount,
+                        DamageKind::Attack, it->focusLoss}));
     }
     pending.erase(pending.begin(), firstFuture);
     return StepCompleted{};
@@ -57,9 +58,13 @@ class SettleDeferredHits final : public GameAction {
 
 class ApplyFeint final : public GameAction {
  public:
-  ApplyFeint(PlayerId id, const ContentRegistry& registry, CardGenerationEntry replacement,
+  ApplyFeint(PlayerId id, const ContentRegistry& registry,
+             CardGenerationEntry replacement,
              std::optional<CardSelectionRecord> previous)
-      : id_(id), registry_(registry), replacement_(replacement), previous_(std::move(previous)) {}
+      : id_(id),
+        registry_(registry),
+        replacement_(replacement),
+        previous_(std::move(previous)) {}
 
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -68,7 +73,7 @@ class ApplyFeint final : public GameAction {
       return ActionFault{ActionFaultCode::StateInvariant};
     auto* player = state.findPlayer(id_);
     if (!player) return ActionFault{ActionFaultCode::StateInvariant};
-    // This round-start choice is independent of any card's selection context.
+    // 回合开始时的选择独立于卡牌的选择上下文。
     player->lastSelection = std::move(previous_);
     return StepCompleted{};
   }
@@ -82,7 +87,8 @@ class ApplyFeint final : public GameAction {
 
 class ChooseAttack final : public GameAction {
  public:
-  ChooseAttack(PlayerId id, const ContentRegistry& registry, CardGenerationEntry replacement)
+  ChooseAttack(PlayerId id, const ContentRegistry& registry,
+               CardGenerationEntry replacement)
       : id_(id), registry_(registry), replacement_(replacement) {}
 
   StepResult advance(ActionContext& context, const ResumeInput&) override {
@@ -94,21 +100,27 @@ class ChooseAttack final : public GameAction {
 
     std::vector<CardInstanceId> candidates;
     for (const auto id : player->piles.hand) {
-      const auto it = std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
-          [id](const auto& card) { return card.id == id; });
+      const auto it =
+          std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
+                       [id](const auto& card) { return card.id == id; });
       if (it == state.cardInstances.end() || it->owner != id_)
         return ActionFault{ActionFaultCode::StateInvariant};
       const auto* definition = registry_.findCard(it->definition);
-      if (!definition || definition->id != it->definition || (it->upgraded && !definition->upgraded))
+      if (!definition || definition->id != it->definition ||
+          (it->upgraded && !definition->upgraded))
         return ActionFault{ActionFaultCode::StateInvariant};
-      const auto& form = it->upgraded ? *definition->upgraded : definition->base;
+      const auto& form =
+          it->upgraded ? *definition->upgraded : definition->base;
       if (form.cardClass == CardClass::Attack && !form.battleOnly &&
-          !definition->base.deckBound && !form.deckBound) candidates.push_back(id);
+          !definition->base.deckBound && !form.deckBound)
+        candidates.push_back(id);
     }
     if (candidates.empty()) return StepCompleted{};
-    context.scheduleFollowUp(std::make_unique<RequestChoiceAction>(player->entity,
-        TargetRule{TargetDomain::OwnHand, 1, 1}, std::nullopt, std::nullopt, std::move(candidates)));
-    context.scheduleFollowUp(std::make_unique<ApplyFeint>(id_, registry_, replacement_, player->lastSelection));
+    context.scheduleFollowUp(std::make_unique<RequestChoiceAction>(
+        player->entity, TargetRule{TargetDomain::OwnHand, 1, 1}, std::nullopt,
+        std::nullopt, std::move(candidates)));
+    context.scheduleFollowUp(std::make_unique<ApplyFeint>(
+        id_, registry_, replacement_, player->lastSelection));
     return StepCompleted{};
   }
 
@@ -120,18 +132,21 @@ class ChooseAttack final : public GameAction {
 
 class QueueFeints final : public GameAction {
  public:
-  QueueFeints(PlayerId id, const ContentRegistry* registry) : id_(id), registry_(registry) {}
+  QueueFeints(PlayerId id, const ContentRegistry* registry)
+      : id_(id), registry_(registry) {}
 
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
     if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
     const auto* player = state.findPlayer(id_);
     if (!player) return ActionFault{ActionFaultCode::StateInvariant};
-    if (!player->isAlive() || player->ronin.feints.empty()) return StepCompleted{};
+    if (!player->isAlive() || player->ronin.feints.empty())
+      return StepCompleted{};
     if (!registry_) return ActionFault{ActionFaultCode::StateInvariant};
-    // Re-discover the options for each installed copy: previous choices now show Feints.
+    // 每份已生效的副本都重新查找选项，先前选中的牌已变成佯攻。
     for (const auto& replacement : player->ronin.feints)
-      context.scheduleFollowUp(std::make_unique<ChooseAttack>(id_, *registry_, replacement));
+      context.scheduleFollowUp(
+          std::make_unique<ChooseAttack>(id_, *registry_, replacement));
     return StepCompleted{};
   }
 
@@ -142,7 +157,8 @@ class QueueFeints final : public GameAction {
 
 }  // namespace
 
-bool ValidTrigger(const CardTriggerSpec& spec, const ContentRegistry& registry) {
+bool ValidTrigger(const CardTriggerSpec& spec,
+                  const ContentRegistry& registry) {
   if (spec.timing != CardTiming::Immediate) return false;
   switch (spec.response) {
     case CardResponse::RoninFeint:
@@ -178,26 +194,35 @@ bool Install(PlayerState& player, const CardTriggerSpec& spec) {
 
 bool DeferEnemyAttack(const BattleState& state, PlayerState& player,
                       const DamageRequest& request, int amount) {
-  if (!player.ronin.delayEnemyAttacks || amount <= 0 || request.kind != DamageKind::Attack ||
-      request.deferredFocusLoss || !request.source || !state.findEnemy(*request.source)) return false;
-  player.ronin.deferredHits.push_back({*request.source, amount, state.stamp.round,
+  if (!player.ronin.delayEnemyAttacks || amount <= 0 ||
+      request.kind != DamageKind::Attack || request.deferredFocusLoss ||
+      !request.source || !state.findEnemy(*request.source))
+    return false;
+  player.ronin.deferredHits.push_back({*request.source, amount,
+                                       state.stamp.round,
                                        FocusLossAtHit(state, player)});
   return true;
 }
 
-bool ApplyEnemyAttackFocusLoss(BattleState& state, PlayerState& player, const DamageRequest& request) {
+bool ApplyEnemyAttackFocusLoss(BattleState& state, PlayerState& player,
+                               const DamageRequest& request) {
   if (!player.isAlive()) return true;
-  const auto loss = request.deferredFocusLoss ? *request.deferredFocusLoss : FocusLossAtHit(state, player);
+  const auto loss = request.deferredFocusLoss ? *request.deferredFocusLoss
+                                              : FocusLossAtHit(state, player);
   if (loss.mode == FocusMode::Protected) return true;
-  const auto count = loss.mode == FocusMode::Reduce ? std::optional<std::uint32_t>{loss.stacks} : std::nullopt;
-  return StatusSystem::Remove(state, player.entity, kFocusStatus, count) != StatusResult::Fault;
+  const auto count = loss.mode == FocusMode::Reduce
+                         ? std::optional<std::uint32_t>{loss.stacks}
+                         : std::nullopt;
+  return StatusSystem::Remove(state, player.entity, kFocusStatus, count) !=
+         StatusResult::Fault;
 }
 
 std::unique_ptr<GameAction> BeforeTurnCleanup(PlayerId player) {
   return std::make_unique<SettleDeferredHits>(player);
 }
 
-std::unique_ptr<GameAction> AfterNormalDraw(PlayerId player, const ContentRegistry* registry) {
+std::unique_ptr<GameAction> AfterNormalDraw(PlayerId player,
+                                            const ContentRegistry* registry) {
   return std::make_unique<QueueFeints>(player, registry);
 }
 

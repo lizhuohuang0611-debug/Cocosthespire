@@ -6,8 +6,10 @@
 
 namespace cts::content {
 
-map_detail::Random::Random(std::uint64_t seed, int stage, std::uint32_t domain) {
-  std::seed_seq keys{static_cast<std::uint32_t>(seed), static_cast<std::uint32_t>(seed >> 32),
+map_detail::Random::Random(std::uint64_t seed, int stage,
+                           std::uint32_t domain) {
+  std::seed_seq keys{static_cast<std::uint32_t>(seed),
+                     static_cast<std::uint32_t>(seed >> 32),
                      static_cast<std::uint32_t>(stage), domain};
   engine_.seed(keys);
 }
@@ -74,7 +76,8 @@ struct Routes {
 
   // 一层只走一步，未提交路径的其余边不会和当前边相交。去重后至多有三个前驱。
   bool CanStep(int floor, int from, int to) const {
-    if (to < 1 || to > 5 || (from != to && HasEdge(floor, to, from))) return false;
+    if (to < 1 || to > 5 || (from != to && HasEdge(floor, to, from)))
+      return false;
     const auto id = ids[floor][from];
     return !id || map.nodes[*id].next.size() < 2 || HasEdge(floor, from, to);
   }
@@ -91,7 +94,8 @@ struct Routes {
       }
       if (!path.empty()) {
         auto& next = map.nodes[path.back()].next;
-        if (std::find(next.begin(), next.end(), *id) == next.end()) next.push_back(*id);
+        if (std::find(next.begin(), next.end(), *id) == next.end())
+          next.push_back(*id);
       }
       path.push_back(*id);
       ++floor;
@@ -110,7 +114,8 @@ struct Routes {
               if (!CanStep(floor, columns.back(), to)) return false;
               columns.push_back(to);
               return true;
-            })) return false;
+            }))
+          return false;
       }
       columns.push_back(3);
       map.mainPaths.push_back(Connect(1, columns));
@@ -129,7 +134,8 @@ struct Routes {
     return Choose(random, {30, 40, 30}, [&](int direction) {
       const int to = columns.back() + direction - 1;
       if (!CanStep(floor, columns.back(), to) ||
-          ids[floor + 1][to].has_value() != (remaining == 0)) return false;
+          ids[floor + 1][to].has_value() != (remaining == 0))
+        return false;
       columns.push_back(to);
       if (!remaining || Extend(floor + 1, remaining - 1, columns)) return true;
       columns.pop_back();
@@ -145,7 +151,9 @@ struct Routes {
       for (MapNodeId id = 0; id < map.nodes.size(); ++id) {
         const auto& node = map.nodes[id];
         if (node.next.size() >= 2 || node.floor + length > 10) continue;
-        if (gapFloor && !(node.floor < gapFloor && gapFloor <= node.floor + length)) continue;
+        if (gapFloor &&
+            !(node.floor < gapFloor && gapFloor <= node.floor + length))
+          continue;
         starts.push_back(id);
       }
       Shuffle(starts, random);
@@ -224,8 +232,11 @@ bool AssignTypes(StageMap& map, int elites, Random& random) {
       if (node.type != RoomType::Monster) continue;
       if (type == RoomType::Elite && node.floor < 4) continue;
       if (type == RoomType::Campfire && node.floor < 3) continue;
-      if (type != RoomType::Event && std::any_of(neighbors[id].begin(), neighbors[id].end(),
-          [&](MapNodeId other) { return map.nodes[other].type == type; })) continue;
+      if (type != RoomType::Event &&
+          std::any_of(
+              neighbors[id].begin(), neighbors[id].end(),
+              [&](MapNodeId other) { return map.nodes[other].type == type; }))
+        continue;
       node.type = type;
       if (--count == 0) return true;
     }
@@ -237,11 +248,13 @@ bool AssignTypes(StageMap& map, int elites, Random& random) {
     if (!place(RoomType::Elite, elites)) continue;
     for (int t = 0; t < kTypeAttempts; ++t) {
       for (auto id : open) {
-        if (map.nodes[id].type != RoomType::Elite) map.nodes[id].type = RoomType::Monster;
+        if (map.nodes[id].type != RoomType::Elite)
+          map.nodes[id].type = RoomType::Monster;
       }
       Shuffle(open, random);
-      if (place(RoomType::Campfire, quota[3]) && place(RoomType::Shop, quota[2]) &&
-          place(RoomType::Event, quota[1])) return true;
+      if (place(RoomType::Campfire, quota[3]) &&
+          place(RoomType::Shop, quota[2]) && place(RoomType::Event, quota[1]))
+        return true;
     }
   }
   return false;
@@ -251,8 +264,10 @@ bool AddOptionalCampfire(StageMap& map, Random& random) {
   std::vector<bool> adjacentToCampfire(map.nodes.size());
   for (MapNodeId id = 0; id < map.nodes.size(); ++id) {
     for (auto to : map.nodes[id].next) {
-      if (map.nodes[id].type == RoomType::Campfire) adjacentToCampfire[to] = true;
-      if (map.nodes[to].type == RoomType::Campfire) adjacentToCampfire[id] = true;
+      if (map.nodes[id].type == RoomType::Campfire)
+        adjacentToCampfire[to] = true;
+      if (map.nodes[to].type == RoomType::Campfire)
+        adjacentToCampfire[id] = true;
     }
   }
 
@@ -260,10 +275,12 @@ bool AddOptionalCampfire(StageMap& map, Random& random) {
   for (MapNodeId id = 0; id < map.nodes.size(); ++id) {
     const auto& node = map.nodes[id];
     if (node.type == RoomType::Monster && node.floor >= 3 && node.floor <= 8 &&
-        !adjacentToCampfire[id]) candidates.push_back(id);
+        !adjacentToCampfire[id])
+      candidates.push_back(id);
   }
   if (candidates.empty()) return false;
-  map.nodes[candidates[random.Below(static_cast<int>(candidates.size()))]].type = RoomType::Campfire;
+  map.nodes[candidates[random.Below(static_cast<int>(candidates.size()))]]
+      .type = RoomType::Campfire;
   return true;
 }
 }  // namespace
@@ -273,12 +290,15 @@ std::optional<StageMap> GenerateStageMap(int stage, std::uint64_t seed) {
   if (stage == 4) {
     StageMap map;
     map.stage = stage;
-    map.nodes = {{1, 1, RoomType::Shop, {3}}, {3, 1, RoomType::Campfire, {3}},
-                 {5, 1, RoomType::Event, {3}}, {3, 2, RoomType::Dragon, {}}};
+    map.nodes = {{1, 1, RoomType::Shop, {3}},
+                 {3, 1, RoomType::Campfire, {3}},
+                 {5, 1, RoomType::Event, {3}},
+                 {3, 2, RoomType::Dragon, {}}};
     return map;
   }
   Random random(seed, stage, 0x4D415000u);
-  Random campfireRandom(seed, stage, 0x43414D50u);  // CAMP：不扰动原地图随机流。
+  Random campfireRandom(seed, stage,
+                        0x43414D50u);  // CAMP：不扰动原地图随机流。
   const auto boss = static_cast<StageBoss>(2 * stage - 1 + random.Below(2));
   const int elites = 2 + random.Below(2);
   for (int i = 0; i < kRouteAttempts; ++i) {
@@ -287,7 +307,8 @@ std::optional<StageMap> GenerateStageMap(int stage, std::uint64_t seed) {
     map.boss = boss;
     // 无合法替换点时重试整张图，不少放火堆，也不放宽邻接限制。
     if (Routes{map, random}.Build() && AssignTypes(map, elites, random) &&
-        AddOptionalCampfire(map, campfireRandom)) return map;
+        AddOptionalCampfire(map, campfireRandom))
+      return map;
   }
   return std::nullopt;
 }

@@ -34,12 +34,13 @@ bool Contains(std::string_view text, std::string_view part) {
 void CheckPlayerCopy(std::string_view text) {
   Require(!text.empty() && text.find_first_of("\r\n") == std::string_view::npos,
           "事件选项须是一段简短的效果说明");
-  const auto characters = std::count_if(text.begin(), text.end(), [](unsigned char c) {
-    return (c & 0xc0) != 0x80;
-  });
+  const auto characters =
+      std::count_if(text.begin(), text.end(),
+                    [](unsigned char c) { return (c & 0xc0) != 0x80; });
   Require(characters <= 60, "事件选项应保持简短");
   for (std::size_t i = 1; i < text.size(); ++i) {
-    Require(!(text[i - 1] >= 'A' && text[i - 1] <= 'Z' && text[i] >= '0' && text[i] <= '9'),
+    Require(!(text[i - 1] >= 'A' && text[i - 1] <= 'Z' && text[i] >= '0' &&
+              text[i] <= '9'),
             "事件文案不得显示遗物、卡牌、阵容或招式内部编号");
   }
 }
@@ -58,7 +59,8 @@ EventPlayer Player() {
 
 void CheckCatalog() {
   const auto& catalog = EventCatalog();
-  Require(catalog.size() == 56 && !FindEvent(Id{}) && !FindEvent(static_cast<Id>(109)),
+  Require(catalog.size() == 56 && !FindEvent(Id{}) &&
+              !FindEvent(static_cast<Id>(109)),
           "事件总数或空号查询错误");
   std::set<Id> ids;
   std::array<int, 5> counts{};
@@ -66,79 +68,104 @@ void CheckCatalog() {
   for (const auto& event : catalog) {
     const int number = static_cast<int>(event.id);
     ++counts.at(number / 100);
-    Require(ids.insert(event.id).second && FindEvent(event.id) == &event && !event.name.empty(),
+    Require(ids.insert(event.id).second && FindEvent(event.id) == &event &&
+                !event.name.empty(),
             "事件身份、名称或查询错误");
-    const bool three = event.id == Id::T02 || event.id == Id::T03 || event.id == Id::T04 ||
-                       event.id == Id::T05 || event.id == Id::T08 || event.id == Id::T09 ||
-                       event.id == Id::T11 || event.id == Id::T21 || event.id == Id::T24 ||
-                       event.id == Id::Z05;
+    const bool three = event.id == Id::T02 || event.id == Id::T03 ||
+                       event.id == Id::T04 || event.id == Id::T05 ||
+                       event.id == Id::T08 || event.id == Id::T09 ||
+                       event.id == Id::T11 || event.id == Id::T21 ||
+                       event.id == Id::T24 || event.id == Id::Z05;
     Require(event.options.size() == (three ? 3u : 2u), "事件初选项数量错误");
     for (auto option : event.options) {
       CheckPlayerCopy(option);
-      Require(option == "离开。" || Contains(option, "："), "选项须展示名称及效果");
+      Require(option == "离开。" || Contains(option, "："),
+              "选项须展示名称及效果");
     }
     switch (event.decision) {
-      case EventDecision::Solo: ++solo; break;
-      case EventDecision::Together: ++together; break;
-      case EventDecision::Vote: ++vote; break;
+      case EventDecision::Solo:
+        ++solo;
+        break;
+      case EventDecision::Together:
+        ++together;
+        break;
+      case EventDecision::Vote:
+        ++vote;
+        break;
       case EventDecision::Individual:
-        Require(event.options.back() == "离开。", "个人交易的最后一项必须为离开");
+        Require(event.options.back() == "离开。",
+                "个人交易的最后一项必须为离开");
         ++individual;
         break;
     }
   }
-  Require(counts == std::array<int, 5>{27, 8, 8, 8, 5} && solo == 8 && together == 18 &&
-          vote == 26 && individual == 4,
+  Require(counts == std::array<int, 5>{27, 8, 8, 8, 5} && solo == 8 &&
+              together == 18 && vote == 26 && individual == 4,
           "分池数量或双人决策规则错误");
   const auto& salvage = FindEvent(Id::Y08)->options;
   Require(Contains(salvage[0], "失去 4 生命，获得 60 金币") &&
-          Contains(salvage[1], "失去 12 生命，获得 100 金币") &&
-          !Contains(salvage[0], "%") && !Contains(salvage[1], "%"), "渗水夹层应展示固定交换");
+              Contains(salvage[1], "失去 12 生命，获得 100 金币") &&
+              !Contains(salvage[0], "%") && !Contains(salvage[1], "%"),
+          "渗水夹层应展示固定交换");
   const auto& merchant = FindEvent(Id::T21)->options;
-  Require(Contains(merchant[0], "50 金币") && Contains(merchant[0], "超级铁斩波") &&
-          Contains(merchant[1], "25 金币") && Contains(merchant[1], "超级痛击") &&
-          Contains(merchant[2], "离开"), "卡牌商人价格、牌名或顺序错误");
+  Require(
+      Contains(merchant[0], "50 金币") && Contains(merchant[0], "超级铁斩波") &&
+          Contains(merchant[1], "25 金币") &&
+          Contains(merchant[1], "超级痛击") && Contains(merchant[2], "离开"),
+      "卡牌商人价格、牌名或顺序错误");
   Require(Contains(FindEvent(Id::T16)->options[0], "65% 获得 70 金币") &&
-          Contains(FindEvent(Id::T16)->options[0], "35% 失去 10 点生命"), "随机事件应保留实际风险");
+              Contains(FindEvent(Id::T16)->options[0], "35% 失去 10 点生命"),
+          "随机事件应保留实际风险");
   Require(FindEvent(Id::Y03)->options[0] == "保留整块晶体：获得【盐晶片】。" &&
-          Contains(FindEvent(Id::F01)->options[1], "首次攻击前，获得 18 点格挡"),
+              Contains(FindEvent(Id::F01)->options[1],
+                       "首次攻击前，获得 18 点格挡"),
           "教学遗物和最终事件应显示简单的效果说明");
   Require(Contains(FindEvent(Id::T22)->options[0], "第 3 回合") &&
-          Contains(FindEvent(Id::T23)->options[0], "45 金币") &&
-          Contains(FindEvent(Id::T23)->options[0], "加赛"), "战斗条件奖励预览错误");
+              Contains(FindEvent(Id::T23)->options[0], "45 金币") &&
+              Contains(FindEvent(Id::T23)->options[0], "加赛"),
+          "战斗条件奖励预览错误");
 }
 
 void CheckEncounterPreviews() {
   constexpr std::array eventIds{Id::Y02, Id::Z02, Id::D02};
-  constexpr std::array<std::string_view, 3> opponents{"锹甲虫和酸囊虫", "石像鬼和守钟人", "网斗士和重装角斗士"};
+  constexpr std::array<std::string_view, 3> opponents{
+      "锹甲虫和酸囊虫", "石像鬼和守钟人", "网斗士和重装角斗士"};
   constexpr std::array<std::string_view, 3> tags{"W03", "W07", "W11"};
   for (std::size_t i = 0; i < eventIds.size(); ++i) {
-    const auto* encounter = FindEventEncounter(eventIds[i], static_cast<int>(i) + 1);
-    Require(Contains(FindEvent(eventIds[i])->options[0], opponents[i]) && encounter && encounter->tag == tags[i],
+    const auto* encounter =
+        FindEventEncounter(eventIds[i], static_cast<int>(i) + 1);
+    Require(Contains(FindEvent(eventIds[i])->options[0], opponents[i]) &&
+                encounter && encounter->tag == tags[i],
             "事件只展示对手名称，同时保持真实阵容不变");
   }
   const auto entry = ArenaOptions(false);
   const auto rematch = ArenaOptions(true);
   for (const auto text : rematch) CheckPlayerCopy(text);
-  Require(entry[0] == FindEvent(Id::T23)->options[0] && entry[1] == FindEvent(Id::T23)->options[1] &&
-          Contains(entry[0], "登台") && Contains(entry[1], "离开") &&
-          Contains(rematch[0], "收手") && Contains(rematch[0], "45 金币") &&
-          Contains(rematch[1], "加赛") && Contains(rematch[1], "罕见遗物") &&
-          !Contains(entry[0], "矿洞") && !Contains(entry[0], "第 6～9 层"),
+  Require(entry[0] == FindEvent(Id::T23)->options[0] &&
+              entry[1] == FindEvent(Id::T23)->options[1] &&
+              Contains(entry[0], "登台") && Contains(entry[1], "离开") &&
+              Contains(rematch[0], "收手") && Contains(rematch[0], "45 金币") &&
+              Contains(rematch[1], "加赛") &&
+              Contains(rematch[1], "罕见遗物") && !Contains(entry[0], "矿洞") &&
+              !Contains(entry[0], "第 6～9 层"),
           "擂台文案应按阶段简短显示，并与选项下标一致");
   for (int stage = 1; stage <= 3; ++stage) {
     const auto* first = FindEventEncounter(Id::T23, stage);
     const auto* second = FindEventEncounter(Id::T23, stage, true);
     constexpr std::array<std::string_view, 3> firstTags{"W01", "W05", "W09"};
     constexpr std::array<std::string_view, 3> rematchTags{"S01", "S08", "S09"};
-    Require(first && second && first->tag == firstTags[stage - 1] && second->tag == rematchTags[stage - 1],
+    Require(first && second && first->tag == firstTags[stage - 1] &&
+                second->tag == rematchTags[stage - 1],
             "简化文案不能改变正式擂台阵容");
   }
-  Require(!FindEventEncounter(Id::T23, 0) && !FindEventEncounter(Id::T23, 4, true) &&
-          !FindEventEncounter(Id::Y02, 2) && !FindEventEncounter(Id::D02, 3, true),
+  Require(!FindEventEncounter(Id::T23, 0) &&
+              !FindEventEncounter(Id::T23, 4, true) &&
+              !FindEventEncounter(Id::Y02, 2) &&
+              !FindEventEncounter(Id::D02, 3, true),
           "指定战斗不可串图或为非擂台事件追加加赛");
   for (auto id : {Id::T06, Id::T22, Id::Y05, Id::Z06, Id::D05}) {
-    Require(Contains(FindEvent(id)->options[0], "普通战斗"), "普通战斗不得预告固定对手");
+    Require(Contains(FindEvent(id)->options[0], "普通战斗"),
+            "普通战斗不得预告固定对手");
     for (int stage = 1; stage <= 3; ++stage) {
       Require(!FindEventEncounter(id, stage), "普通战斗不可指定阵容");
     }
@@ -150,7 +177,8 @@ void CheckPools() {
   poor.hp = 1;
   poor.gold = poor.eliteWins = 0;
   poor.deck.clear();
-  poor.canGainGold = poor.canGainPotion = poor.hasCommonRelic = poor.hasUncommonRelic = false;
+  poor.canGainGold = poor.canGainPotion = poor.hasCommonRelic =
+      poor.hasUncommonRelic = false;
   std::set<Id> common;
   for (int n = 1; n <= 27; ++n) common.insert(static_cast<Id>(n));
   auto partner = Player();
@@ -158,57 +186,78 @@ void CheckPools() {
   for (int stage = 1; stage <= 3; ++stage) {
     for (int floor : {2, 3, 4, 6, 7, 8, 9}) {
       const auto candidates = EventCandidates(stage, floor, {poor}, {});
-      Require(candidates.size() == 20 && std::set<Id>(candidates.begin(), candidates.end()).size() == 20,
-              "任一常规图应至少有 13 个通用及 7 个本地无门槛候选，不按实装过滤");
+      Require(
+          candidates.size() == 20 &&
+              std::set<Id>(candidates.begin(), candidates.end()).size() == 20,
+          "任一常规图应至少有 13 个通用及 7 个本地无门槛候选，不按实装过滤");
       const auto local = EventCandidates(stage, floor, {poor}, common);
       Require(local.size() == 7, "通用全见时应只剩本图 7 个无门槛事件");
       for (int i = 0; i < 7; ++i) {
-        Require(static_cast<int>(local[i]) == stage * 100 + i + 1, "阶段池串图或条目顺序错误");
+        Require(static_cast<int>(local[i]) == stage * 100 + i + 1,
+                "阶段池串图或条目顺序错误");
       }
       auto seen = common;
       seen.insert(local.begin(), local.end());
-      Require(EventCandidates(stage, floor, {poor}, seen).empty(), "候选耗尽不得补回已见事件");
+      Require(EventCandidates(stage, floor, {poor}, seen).empty(),
+              "候选耗尽不得补回已见事件");
       const auto full = EventCandidates(stage, floor, {Player()}, {});
       const auto duo = EventCandidates(stage, floor, {Player(), partner}, {});
       // 测试席位没有可移除的诅咒，T18 不可出现；前半图再排除 T20、T23。
       // 新增遗物摊、收牌人和血契；当前没有可置换遗物。
-      Require(full.size() == (floor < 6 ? 31u : 33u) && duo.size() == (floor < 6 ? 25u : 27u),
+      Require(full.size() == (floor < 6 ? 31u : 33u) &&
+                  duo.size() == (floor < 6 ? 25u : 27u),
               "单人或双人条件池数量错误");
       for (const auto& event : EventCatalog()) {
-        const bool present = std::find(full.begin(), full.end(), event.id) != full.end();
-        Require(present == EligibleEvent(event.id, stage, floor, {Player()}), "查询与合池筛选不一致");
+        const bool present =
+            std::find(full.begin(), full.end(), event.id) != full.end();
+        Require(present == EligibleEvent(event.id, stage, floor, {Player()}),
+                "查询与合池筛选不一致");
         if (event.decision == EventDecision::Solo) {
-          Require(std::find(duo.begin(), duo.end(), event.id) == duo.end(), "双人混入单人事件");
+          Require(std::find(duo.begin(), duo.end(), event.id) == duo.end(),
+                  "双人混入单人事件");
         }
       }
     }
     for (int floor : {0, 1, 5, 10, 11, 12}) {
-      Require(EventCandidates(stage, floor, {Player()}, {}).empty(), "非问号层出现事件");
+      Require(EventCandidates(stage, floor, {Player()}, {}).empty(),
+              "非问号层出现事件");
     }
   }
-  Require(EventCandidates(4, 1, {poor}, {}) == std::vector<Id>{Id::F01, Id::F02, Id::F03, Id::F04, Id::F05} &&
+  Require(
+      EventCandidates(4, 1, {poor}, {}) ==
+              std::vector<Id>{Id::F01, Id::F02, Id::F03, Id::F04, Id::F05} &&
           EventCandidates(4, 1, {poor, partner}, {Id::F02, Id::T01}) ==
-              std::vector<Id>{Id::F01, Id::F03, Id::F04, Id::F05}, "最终地图池或已见过滤错误");
-  Require(EventCandidates(4, 2, {poor}, {}).empty() && EventCandidates(4, 0, {poor}, {}).empty() &&
-          EventCandidates(0, 2, {poor}, {}).empty() && EventCandidates(5, 2, {poor}, {}).empty() &&
-          EventCandidates(1, 2, {}, {}).empty() && EventCandidates(1, 2, {poor, poor, poor}, {}).empty() &&
-          !EligibleEvent(static_cast<Id>(28), 1, 2, {poor}), "非法地图、队伍或事件编号未拒绝");
+              std::vector<Id>{Id::F01, Id::F03, Id::F04, Id::F05},
+      "最终地图池或已见过滤错误");
+  Require(EventCandidates(4, 2, {poor}, {}).empty() &&
+              EventCandidates(4, 0, {poor}, {}).empty() &&
+              EventCandidates(0, 2, {poor}, {}).empty() &&
+              EventCandidates(5, 2, {poor}, {}).empty() &&
+              EventCandidates(1, 2, {}, {}).empty() &&
+              EventCandidates(1, 2, {poor, poor, poor}, {}).empty() &&
+              !EligibleEvent(static_cast<Id>(28), 1, 2, {poor}),
+          "非法地图、队伍或事件编号未拒绝");
 }
 
 void CheckTrades() {
   auto p = Player();
   p.gold = 64;
-  Require(!EligibleEvent(Id::T24, 1, 2, {p}), "金币不足且只能离开时仍抽到遗物摊");
+  Require(!EligibleEvent(Id::T24, 1, 2, {p}),
+          "金币不足且只能离开时仍抽到遗物摊");
   auto partner = Player();
   partner.player = PlayerId{2};
-  Require(EligibleEvent(Id::T24, 1, 2, {p, partner}) && !CanTrade(Id::T24, 0, p, true) &&
-          CanTrade(Id::T24, 0, partner, true) && CanTrade(Id::T24, 2, p, true), "双人独立资格错误");
+  Require(EligibleEvent(Id::T24, 1, 2, {p, partner}) &&
+              !CanTrade(Id::T24, 0, p, true) &&
+              CanTrade(Id::T24, 0, partner, true) &&
+              CanTrade(Id::T24, 2, p, true),
+          "双人独立资格错误");
   p.hasCommonRelic = false;
   p.gold = 109;
   Require(!EligibleEvent(Id::T24, 1, 2, {p}), "普通池已空时错误跨品质发放");
   p.gold = 110;
   Require(EligibleEvent(Id::T24, 1, 2, {p}) && CanTrade(Id::T24, 1, p, false) &&
-          !CanTrade(Id::T24, 3, p, false), "罕见报价边界或错误下标");
+              !CanTrade(Id::T24, 3, p, false),
+          "罕见报价边界或错误下标");
   p.maxHp = p.hp = 6;
   Require(!EligibleEvent(Id::T26, 1, 2, {p}), "血契不可把生命上限扣至 0");
   p.maxHp = 7;
@@ -221,11 +270,17 @@ void CheckTrades() {
   for (auto id : {Id::T24, Id::T26, Id::T27}) {
     Require(!EligibleEvent(id, 2, 4, {p}), "罕见池为空时不可支付代价");
   }
-  p.deck = {strike, bell, {CardId(Ironclad, 106)}, {CardId(CardPool::Silent, 205)},
-            {CardId(CardPool::Colorless, 5)}, {CardId(CardPool::Event, 11)}};
-  Require(!EligibleEvent(Id::T25, 1, 2, {p}), "不得出售基础、诅咒、普通、跨角色、无色或事件牌");
+  p.deck = {strike,
+            bell,
+            {CardId(Ironclad, 106)},
+            {CardId(CardPool::Silent, 205)},
+            {CardId(CardPool::Colorless, 5)},
+            {CardId(CardPool::Event, 11)}};
+  Require(!EligibleEvent(Id::T25, 1, 2, {p}),
+          "不得出售基础、诅咒、普通、跨角色、无色或事件牌");
   p.deck.push_back({CardId(Ironclad, 202)});
-  Require(EligibleEvent(Id::T25, 1, 2, {p}) && EventSalePrice(p, p.deck.back(), false) == 45,
+  Require(EligibleEvent(Id::T25, 1, 2, {p}) &&
+              EventSalePrice(p, p.deck.back(), false) == 45,
           "本角色罕见牌错误报价");
   p.canGainGold = false;
   Require(!EligibleEvent(Id::T25, 1, 2, {p}), "禁得金币时不可卖牌");
@@ -279,48 +334,62 @@ void CheckTogether() {
   Require(!EligibleEvent(Id::T15, 2, 3, {a, b}), "塌方须检查每人生命");
   b.hp = 16;
   b.deck.clear();
-  Require(EligibleEvent(Id::T15, 2, 3, {a, b}), "不可升级只影响抢救物资，不影响塌方入池");
+  Require(EligibleEvent(Id::T15, 2, 3, {a, b}),
+          "不可升级只影响抢救物资，不影响塌方入池");
   a.hp = 17;
   b.hp = 18;
   Require(!EligibleEvent(Id::T20, 2, 6, {a, b}), "马车须检查每人生命");
   a.hp = 18;
   for (auto id : {Id::T20, Id::T23}) {
     for (int floor : {4, 5, 6, 9, 10}) {
-      Require(EligibleEvent(id, 2, floor, {a, b}) == (floor >= 6 && floor <= 9), "马车或擂台楼层错误");
+      Require(EligibleEvent(id, 2, floor, {a, b}) == (floor >= 6 && floor <= 9),
+              "马车或擂台楼层错误");
     }
   }
   b.hasUncommonRelic = false;
-  Require(!EligibleEvent(Id::T23, 2, 6, {a, b}), "任一人无罕见常规候选时排除擂台");
+  Require(!EligibleEvent(Id::T23, 2, 6, {a, b}),
+          "任一人无罕见常规候选时排除擂台");
   b.hasUncommonRelic = true;
   a.canGainGold = false;
-  Require(!EligibleEvent(Id::T23, 2, 9, {a, b}) && EligibleEvent(Id::T20, 2, 9, {a, b}),
+  Require(!EligibleEvent(Id::T23, 2, 9, {a, b}) &&
+              EligibleEvent(Id::T20, 2, 9, {a, b}),
           "禁得金币只应排除擂台而非马车");
   b.deck.assign(17, strike);
   Require(!EligibleEvent(Id::T19, 3, 4, {a, b}), "行李门槛不是合计牌数");
   b.deck.push_back(strike);
   Require(EligibleEvent(Id::T19, 3, 4, {a, b}), "行李应按实例计数");
   b.deck.assign(18, bell);
-  Require(!EligibleEvent(Id::T19, 3, 4, {a, b}) && !EligibleEvent(Id::T18, 3, 4, {b}),
+  Require(!EligibleEvent(Id::T19, 3, 4, {a, b}) &&
+              !EligibleEvent(Id::T18, 3, 4, {b}),
           "铃铛的诅咒不可作为行李或消字墨的删除目标");
 }
 
 void CheckCards() {
-  for (const auto& entry : {DeckEntry{}, bell, DeckEntry{CardId(CardPool::Special, 4)},
-                            DeckEntry{CardId(CardPool::Special, 1)}, DeckEntry{CardId(CardPool::Ronin, 601)}}) {
-    Require(!CanRemoveEventCard(entry) && !CanUpgradeEventCard(entry), "未知、衍生、状态或锁定牌不可操作");
+  for (const auto& entry :
+       {DeckEntry{}, bell, DeckEntry{CardId(CardPool::Special, 4)},
+        DeckEntry{CardId(CardPool::Special, 1)},
+        DeckEntry{CardId(CardPool::Ronin, 601)}}) {
+    Require(!CanRemoveEventCard(entry) && !CanUpgradeEventCard(entry),
+            "未知、衍生、状态或锁定牌不可操作");
   }
   const DeckEntry upgraded{uncommon.definition, true};
   const DeckEntry colorless{CardId(CardPool::Colorless, 1)};
   Require(CanRemoveEventCard(upgraded) && !CanUpgradeEventCard(upgraded) &&
-          CanRemoveEventCard(colorless) && CanUpgradeEventCard(colorless) && CanUpgradeEventCard(uncommon),
+              CanRemoveEventCard(colorless) && CanUpgradeEventCard(colorless) &&
+              CanUpgradeEventCard(uncommon),
           "永久牌目标应依据设计目录和当前形态，不依赖战斗实装");
   auto p = Player();
   p.gold = 64;
   Require(!EligibleEvent(Id::Z08, 2, 4, {p}), "维修凭单金币不足");
   p.gold = 65;
   p.canGainPotion = false;
-  p.deck = {strike, upgraded, colorless, {CardId(Ironclad, 101)}, {CardId(CardPool::Silent, 201)}};
-  Require(!EligibleEvent(Id::Z08, 2, 4, {p}), "维修凭单只应接受本角色可升级的罕见、稀有牌");
+  p.deck = {strike,
+            upgraded,
+            colorless,
+            {CardId(Ironclad, 101)},
+            {CardId(CardPool::Silent, 201)}};
+  Require(!EligibleEvent(Id::Z08, 2, 4, {p}),
+          "维修凭单只应接受本角色可升级的罕见、稀有牌");
   for (auto card : {uncommon, DeckEntry{CardId(Ironclad, 301)}}) {
     p.deck = {card};
     Require(EligibleEvent(Id::Z08, 2, 4, {p}), "禁得药水不阻止凭单升级");
@@ -338,26 +407,34 @@ void CheckCards() {
 
 // A 池固定抽 A02；普通宝箱固定抽普通品质。非法池即使抽不到混入项也应整体拒绝。
 struct Rolls final : cts::battle::DecisionRandom {
-  std::uint32_t uniformIndex(std::uint32_t count) override { return count == 8 ? 1u : 0u; }
+  std::uint32_t uniformIndex(std::uint32_t count) override {
+    return count == 8 ? 1u : 0u;
+  }
 };
 
 void CheckRelics() {
-  const std::array<Id, 9> sources{Id::Y01, Id::Y02, Id::Y03, Id::Z01, Id::Z02, Id::Z03,
-                                  Id::D01, Id::D02, Id::D03};
-  const std::vector<RegularRelicCandidate> regular{{RelicDefinitionId{101}, Rarity::Common},
-                                                   {RelicDefinitionId{102}, Rarity::Common}};
+  const std::array<Id, 9> sources{Id::Y01, Id::Y02, Id::Y03, Id::Z01, Id::Z02,
+                                  Id::Z03, Id::D01, Id::D02, Id::D03};
+  const std::vector<RegularRelicCandidate> regular{
+      {RelicDefinitionId{101}, Rarity::Common},
+      {RelicDefinitionId{102}, Rarity::Common}};
   Rolls rolls;
-  Require(AncientOffer::Draw(Ironclad, false, rolls, regular) && DrawC03Chest(regular, rolls) &&
-          !FindEventRelic(RelicDefinitionId{4000}) && !FindEventRelic(RelicDefinitionId{4010}),
+  Require(AncientOffer::Draw(Ironclad, false, rolls, regular) &&
+              DrawC03Chest(regular, rolls) &&
+              !FindEventRelic(RelicDefinitionId{4000}) &&
+              !FindEventRelic(RelicDefinitionId{4010}),
           "常规池或事件专属遗物边界错误");
   for (std::size_t i = 0; i < sources.size(); ++i) {
     const auto& relic = EventRelics()[i];
-    Require(static_cast<std::uint32_t>(relic.id) == 4001 + i && FindEventRelic(relic.id) == &relic &&
-            relic.source == sources[i] && !relic.name.empty() &&
-            Contains(FindEvent(relic.source)->options[0], relic.name), "ER01～09 编号、名称或来源错误");
+    Require(static_cast<std::uint32_t>(relic.id) == 4001 + i &&
+                FindEventRelic(relic.id) == &relic &&
+                relic.source == sources[i] && !relic.name.empty() &&
+                Contains(FindEvent(relic.source)->options[0], relic.name),
+            "ER01～09 编号、名称或来源错误");
     auto mixed = regular;
     mixed.push_back({relic.id, Rarity::Uncommon});
-    Require(!AncientOffer::Draw(Ironclad, false, rolls, mixed) && !DrawC03Chest(mixed, rolls),
+    Require(!AncientOffer::Draw(Ironclad, false, rolls, mixed) &&
+                !DrawC03Chest(mixed, rolls),
             "事件专属遗物不得进入 A02 或 C03 常规池");
   }
 }

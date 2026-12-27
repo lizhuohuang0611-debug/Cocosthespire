@@ -31,7 +31,9 @@ PileOperationSpec BladePool(const std::vector<CardInfo>& entries) {
   for (const auto& card : entries) {
     if (card.pool != CardPool::Ironclad || card.kind != Attack ||
         !card.IsCharacterReward(true) || !card.CanPlayForm(false) ||
-        card.id == CardId(CardPool::Ironclad, 302) || card.id == CardId(CardPool::Ironclad, 312)) continue;
+        card.id == CardId(CardPool::Ironclad, 302) ||
+        card.id == CardId(CardPool::Ironclad, 312))
+      continue;
     spec.allowed.push_back(card.id);
     if (card.multiplayerOnly) spec.multiplayer.push_back(card.id);
   }
@@ -46,41 +48,55 @@ PrimitiveEffectSpec Pile(Op operation, int amount = 0) {
 
 CardForm Build(const CardInfo& card, bool up, const PileOperationSpec& blade) {
   const auto cost = (up ? card.upgradedCost : card.baseCost).value();
-  const PrimitiveEffectSpec selectOnly{TargetBinding::ChoiceTargets,
+  const PrimitiveEffectSpec selectOnly{
+      TargetBinding::ChoiceTargets,
       battle::MoveChosenCardsSpec{battle::CardZone::Discard, true}};
   switch (card.id) {
     case kPlan:
-      return Self(cost, {up ? ChooseHand(0, battle::CardPiles::kMaxHandSize) : ChooseHand(),
+      return Self(cost, {up ? ChooseHand(0, battle::CardPiles::kMaxHandSize)
+                            : ChooseHand(),
                          selectOnly, Pile(Op::Bottom)});
     case kViolence:
       return Exhaust(Self(cost, {Pile(Op::FetchAttacks, AttackCount(up))}));
     case kSeek:
-      return Enemy(cost, {Hit(SeekDamage(up)), Pile(Op::SampleDraw, kSampleSize)});
+      return Enemy(cost,
+                   {Hit(SeekDamage(up)), Pile(Op::SampleDraw, kSampleSize)});
     case kScabbard:
       return Enemy(cost, {Hit(ScabbardDamage(up)), Pile(Op::CopyTop, 1)});
     case kBlade:
-      return Exhaust(Self(cost, {PrimitiveEffectSpec{TargetBinding::Actor, blade}}));
+      return Exhaust(
+          Self(cost, {PrimitiveEffectSpec{TargetBinding::Actor, blade}}));
     case kAggression: {
-      auto form = Self(cost, {PrimitiveEffectSpec{TargetBinding::Actor, battle::CardTriggerSpec{
-          battle::CardTiming::TurnStart, battle::CardResponse::ReturnAttack, 1}}});
+      auto form = Self(
+          cost,
+          {PrimitiveEffectSpec{
+              TargetBinding::Actor,
+              battle::CardTriggerSpec{battle::CardTiming::TurnStart,
+                                      battle::CardResponse::ReturnAttack, 1}}});
       form.innate = up;
       return form;
     }
     case kNightmare:
-      return Exhaust(Self(cost, {ChooseHand(), selectOnly, Pile(Op::Nightmare, kCopies)}));
-    default: return {};
+      return Exhaust(
+          Self(cost, {ChooseHand(), selectOnly, Pile(Op::Nightmare, kCopies)}));
+    default:
+      return {};
   }
 }
 }  // namespace
 
-std::vector<battle::CardGenerationEntry> ColorlessCandidates(battle::ColorlessPool source,
-    battle::CharacterDefinitionId character, bool multiplayer, CardDefinitionId original) {
+std::vector<battle::CardGenerationEntry> ColorlessCandidates(
+    battle::ColorlessPool source, battle::CharacterDefinitionId character,
+    bool multiplayer, CardDefinitionId original) {
   using Kind = battle::ColorlessPool;
   std::vector<battle::CardGenerationEntry> pool;
   const auto* hero = FindCharacterInfo(character);
-  const auto* from = source == Kind::Transform ? FindCardInfo(original) : nullptr;
-  if (source == Kind::Transform && (!from || !from->playable || from->playable->base.deckBound ||
-                                  from->playable->base.battleOnly)) return pool;
+  const auto* from =
+      source == Kind::Transform ? FindCardInfo(original) : nullptr;
+  if (source == Kind::Transform &&
+      (!from || !from->playable || from->playable->base.deckBound ||
+       from->playable->base.battleOnly))
+    return pool;
   for (const auto& card : CardCatalog()) {
     // 完整无色池不能用已实装子集代替；运行时会严格校验全部定义。
     if (source == Kind::AllColorless) {
@@ -89,13 +105,19 @@ std::vector<battle::CardGenerationEntry> ColorlessCandidates(battle::ColorlessPo
     }
     if (!card.playable || card.playable->base.battleOnly) continue;
     const auto& form = card.playable->base;
-    const bool characterReward = hero && card.pool == hero->pool && card.IsCharacterReward(multiplayer);
+    const bool characterReward =
+        hero && card.pool == hero->pool && card.IsCharacterReward(multiplayer);
     bool eligible = false;
     switch (source) {
-      case Kind::Discovery: eligible = characterReward; break;
-      case Kind::Attacks: eligible = characterReward && card.kind == Attack; break;
+      case Kind::Discovery:
+        eligible = characterReward;
+        break;
+      case Kind::Attacks:
+        eligible = characterReward && card.kind == Attack;
+        break;
       case Kind::Jackpot:
-        eligible = characterReward && !form.xCost && !form.unplayable && form.energyCost == 0;
+        eligible = characterReward && !form.xCost && !form.unplayable &&
+                   form.energyCost == 0;
         break;
       case Kind::Transform:
         if (card.id == original || form.deckBound) break;
@@ -103,13 +125,16 @@ std::vector<battle::CardGenerationEntry> ColorlessCandidates(battle::ColorlessPo
           eligible = card.kind == from->kind;
         } else if (from->pool == CardPool::Colorless) {
           eligible = card.pool == CardPool::Colorless;
-        } else if (from->pool == CardPool::Ironclad || from->pool == CardPool::Silent ||
+        } else if (from->pool == CardPool::Ironclad ||
+                   from->pool == CardPool::Silent ||
                    from->pool == CardPool::Ronin) {
           // 固定在原牌所属角色内；外来角色牌也不转换成当前玩家所属角色的牌。
-          eligible = card.pool == from->pool && card.IsCharacterReward(multiplayer);
+          eligible =
+              card.pool == from->pool && card.IsCharacterReward(multiplayer);
         }
         break;
-      case Kind::AllColorless: break;
+      case Kind::AllColorless:
+        break;
     }
     if (eligible) pool.push_back({card.id, false});
   }
@@ -120,11 +145,13 @@ void RegisterPileCards(std::vector<CardInfo>& entries) {
   const auto blade = BladePool(entries);
   for (auto& card : entries) {
     if (card.playable || !card.baseCost || !card.upgradedCost ||
-        (card.id == kBlade && blade.allowed.empty())) continue;
+        (card.id == kBlade && blade.allowed.empty()))
+      continue;
     auto base = Build(card, false, blade);
     if (base.effects.empty()) continue;
-    card.playable = battle::CardDefinition{card.id, std::string(card.name), std::move(base),
-                                            Build(card, true, blade)};
+    card.playable =
+        battle::CardDefinition{card.id, std::string(card.name), std::move(base),
+                               Build(card, true, blade)};
   }
 }
 
@@ -139,20 +166,31 @@ void FinalizePileCards(std::vector<CardInfo>& entries) {
   for (auto& card : entries) {
     if (card.id != kChosen || card.playable) continue;
     const PrimitiveEffectSpec fetch{TargetBinding::Actor, std::move(spec)};
-    card.playable = battle::CardDefinition{card.id, std::string(card.name),
-        Exhaust(Self(card.baseCost.value(), {fetch})), Retain(Exhaust(Self(card.upgradedCost.value(), {fetch})))};
+    card.playable = battle::CardDefinition{
+        card.id, std::string(card.name),
+        Exhaust(Self(card.baseCost.value(), {fetch})),
+        Retain(Exhaust(Self(card.upgradedCost.value(), {fetch})))};
     break;
   }
 }
 
-std::string PileCardsChoice(CardDefinitionId id, bool upgraded, std::size_t index) {
+std::string PileCardsChoice(CardDefinitionId id, bool upgraded,
+                            std::size_t index) {
   if (index != 0) return {};
   switch (id) {
-    case CardId(CardPool::Colorless, 2): return "从随机展示的3种本角色奖励牌中选1张加入手牌";
-    case kPlan: return upgraded ? "选任意张手牌，按选择顺序依次放到抽牌堆底" : "选1张手牌放到抽牌堆底";
-    case kSeek: return "从抽牌堆随机展示的" + std::to_string(kSampleSize) + "张牌中选1张加入手牌";
-    case kNightmare: return "选1张手牌，下回合开始时将其" + std::to_string(kCopies) + "张复制品加入手牌";
-    default: return {};
+    case CardId(CardPool::Colorless, 2):
+      return "从随机展示的3种本角色奖励牌中选1张加入手牌";
+    case kPlan:
+      return upgraded ? "选任意张手牌，按选择顺序依次放到抽牌堆底"
+                      : "选1张手牌放到抽牌堆底";
+    case kSeek:
+      return "从抽牌堆随机展示的" + std::to_string(kSampleSize) +
+             "张牌中选1张加入手牌";
+    case kNightmare:
+      return "选1张手牌，下回合开始时将其" + std::to_string(kCopies) +
+             "张复制品加入手牌";
+    default:
+      return {};
   }
 }
 
@@ -162,7 +200,8 @@ std::string DescribePileCards(CardDefinitionId id, bool upgraded) {
       return PileCardsChoice(id, upgraded, 0) + "，该牌本回合免费。" +
              (upgraded ? "" : "本牌消耗。");
     case CardId(CardPool::Colorless, 7):
-      return std::string(upgraded ? "将2张" : "将1张") + "随机无色牌加入手牌。本牌消耗。";
+      return std::string(upgraded ? "将2张" : "将1张") +
+             "随机无色牌加入手牌。本牌消耗。";
     case CardId(CardPool::Colorless, 31):
       return "每回合开始时，将1张随机无色牌加入手牌。";
     case CardId(CardPool::Colorless, 40):
@@ -175,15 +214,20 @@ std::string DescribePileCards(CardDefinitionId id, bool upgraded) {
              "每回合完成起始抽牌后，选1张可变化的手牌，本场战斗中随机变为同类的另一张未升级牌。";
     case CardId(CardPool::Colorless, 64):
       return std::string(upgraded ? "造成30点伤害。" : "造成25点伤害。") +
-             "随机将3张未升级时为0费的本角色奖励牌" + (upgraded ? "的升级版" : "") + "加入手牌。";
+             "随机将3张未升级时为0费的本角色奖励牌" +
+             (upgraded ? "的升级版" : "") + "加入手牌。";
     case kPlan:
-      return PileCardsChoice(id, upgraded, 0) + "。其中可打出的非X费牌下次打出免费。";
+      return PileCardsChoice(id, upgraded, 0) +
+             "。其中可打出的非X费牌下次打出免费。";
     case kViolence:
-      return "从抽牌堆随机取" + std::to_string(AttackCount(upgraded)) + "张攻击牌加入手牌。本牌消耗。";
+      return "从抽牌堆随机取" + std::to_string(AttackCount(upgraded)) +
+             "张攻击牌加入手牌。本牌消耗。";
     case kSeek:
-      return "造成" + std::to_string(SeekDamage(upgraded)) + "点伤害。" + PileCardsChoice(id, upgraded, 0) + "。";
+      return "造成" + std::to_string(SeekDamage(upgraded)) + "点伤害。" +
+             PileCardsChoice(id, upgraded, 0) + "。";
     case kChosen:
-      return std::string(upgraded ? "保留。" : "") + "将抽牌堆中的所有稀有牌加入手牌。本牌消耗。";
+      return std::string(upgraded ? "保留。" : "") +
+             "将抽牌堆中的所有稀有牌加入手牌。本牌消耗。";
     case kScabbard:
       return "造成" + std::to_string(ScabbardDamage(upgraded)) +
              "点伤害。将抽牌堆顶牌的1张复制品加入手牌，复制品打出后消耗。";
@@ -194,7 +238,8 @@ std::string DescribePileCards(CardDefinitionId id, bool upgraded) {
              "每回合开始时，将弃牌堆中的1张随机攻击牌加入手牌并在本场战斗中升级。";
     case kNightmare:
       return PileCardsChoice(id, upgraded, 0) + "。本牌消耗。";
-    default: return {};
+    default:
+      return {};
   }
 }
 }  // namespace cts::content::cards

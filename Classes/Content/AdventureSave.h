@@ -13,6 +13,6 @@ std::string EncodeAdventure(const AdventureCheckpoint& checkpoint);
 /// 解码并校验冒险检查点；数据损坏时返回空。
 std::optional<AdventureCheckpoint> DecodeAdventure(const std::string& data);
 
-} // namespace cts::content
+}  // namespace cts::content
 
-#endif // COCOSTHESPIRE_CLASSES_CONTENT_ADVENTURESAVE_H_
+#endif  // COCOSTHESPIRE_CLASSES_CONTENT_ADVENTURESAVE_H_

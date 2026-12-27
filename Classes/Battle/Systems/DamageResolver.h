@@ -39,8 +39,9 @@ struct DamageResult {
   int block_absorbed = 0;
   int hp_lost = 0;
   bool target_died = false;  // 仅当本次结算使存活目标变为死亡时为真。
-  bool skipped = false;     // 目标已死亡，正常跳过本次伤害。
-  std::optional<SharedHpLoss> shared{};  // 倒影已实际扣除的生命，不另算一次攻击。
+  bool skipped = false;      // 目标已死亡，正常跳过本次伤害。
+  std::optional<SharedHpLoss>
+      shared{};  // 倒影已实际扣除的生命，不另算一次攻击。
 };
 
 // 成功时返回实际结算结果；内部数据或效果错误时返回故障。

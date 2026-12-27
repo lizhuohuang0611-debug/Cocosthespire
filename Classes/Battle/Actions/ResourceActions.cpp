@@ -57,7 +57,7 @@ StepResult Fault() { return ActionFault{ActionFaultCode::StateInvariant}; }
   说    明：基础能量不变；检查上界后再加。
  ***************************************************************************/
 StepResult GainEnergyAction::advance(ActionContext& context,
-                                    const ResumeInput&) {
+                                     const ResumeInput&) {
   auto& state = context.state();
   if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
   auto* player = FindPlayerEntity(state, target_);
@@ -83,9 +83,11 @@ StepResult HealAction::advance(ActionContext& context, const ResumeInput&) {
   if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
   auto* player = FindPlayerEntity(state, target_);
   if (!player || amount_ < 0 || player->maxHp <= 0 || player->hp < 0 ||
-      player->hp > player->maxHp) return Fault();
+      player->hp > player->maxHp)
+    return Fault();
   if (!player->isAlive()) return StepCompleted{};
-  const auto actual = std::min<std::int32_t>(amount_, player->maxHp - player->hp);
+  const auto actual =
+      std::min<std::int32_t>(amount_, player->maxHp - player->hp);
   if (actual == 0) return StepCompleted{};
   player->hp += actual;
   state.events.Record(HpHealedEvent{player->player, actual});
@@ -104,8 +106,10 @@ StepResult RemoveStatusAction::advance(ActionContext& context,
   auto& state = context.state();
   if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
   if (const auto* enemy = state.findEnemy(target_);
-      enemy && enemy->dragonTransitionGuard && source_ && *source_ != target_) return StepCompleted{};
-  if (StatusSystem::Remove(state, target_, type_, count_) == StatusResult::Fault) {
+      enemy && enemy->dragonTransitionGuard && source_ && *source_ != target_)
+    return StepCompleted{};
+  if (StatusSystem::Remove(state, target_, type_, count_) ==
+      StatusResult::Fault) {
     return Fault();
   }
   return StepCompleted{};
@@ -119,7 +123,7 @@ StepResult RemoveStatusAction::advance(ActionContext& context,
   说    明：允许负中间值，最终在实际补牌前一次封底；不影响额外抽牌。
  ***************************************************************************/
 StepResult AdjustNormalDrawAction::advance(ActionContext& context,
-                                            const ResumeInput&) {
+                                           const ResumeInput&) {
   auto& state = context.state();
   if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
   auto* player = FindPlayerEntity(state, target_);
@@ -127,7 +131,8 @@ StepResult AdjustNormalDrawAction::advance(ActionContext& context,
   if (!player->isAlive()) return StepCompleted{};
   if (!player->normalDrawPending) return Fault();
   constexpr std::int64_t limit = std::numeric_limits<std::uint32_t>::max();
-  const auto next = *player->normalDrawPending + static_cast<std::int64_t>(delta_);
+  const auto next =
+      *player->normalDrawPending + static_cast<std::int64_t>(delta_);
   if (next < -limit || next > limit) return Fault();
   player->normalDrawPending = next;
   return StepCompleted{};

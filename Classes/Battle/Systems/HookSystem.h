@@ -75,8 +75,7 @@ class HookDispatchAction final : public GameAction {
     返 回 值：完成、取消或故障。
     说    明：单个钩子的完整派生效果先于下一个钩子。
    ***************************************************************************/
-  StepResult advance(ActionContext& context,
-                     const ResumeInput& input) override;
+  StepResult advance(ActionContext& context, const ResumeInput& input) override;
 
  private:
   std::shared_ptr<const std::vector<RegisteredHook>> hooks_;

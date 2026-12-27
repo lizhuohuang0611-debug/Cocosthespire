@@ -64,11 +64,11 @@ CardDefinition MakeStrike() {
   card.displayName = "Strike";
   card.base.energyCost = 1;
   card.base.playTargets = {TargetDomain::LivingEnemies, 1, 1};
-  card.base.effects.push_back(PrimitiveEffectSpec{
-      TargetBinding::CommandTargets, DealDamageSpec{6}});
+  card.base.effects.push_back(
+      PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{6}});
   card.upgraded = card.base;
-  card.upgraded->effects[0] = PrimitiveEffectSpec{
-      TargetBinding::CommandTargets, DealDamageSpec{9}};
+  card.upgraded->effects[0] =
+      PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{9}};
   return card;
 }
 
@@ -165,17 +165,19 @@ bool runCardFoundationTests() {
   const auto strike = MakeStrike();
   passed = check(strike.base.energyCost == 1 && strike.upgraded &&
                      strike.base.playTargets.minCount == 1,
-                 "Card: definition and optional upgrade") && passed;
+                 "Card: definition and optional upgrade") &&
+           passed;
   {
     auto state = MakeBattle();
     passed = check(state.cardInstances[0].definition ==
-                       state.cardInstances[1].definition &&
+                           state.cardInstances[1].definition &&
                        state.cardInstances[0].id != state.cardInstances[1].id &&
                        !state.cardInstances[0].upgraded &&
                        state.cardInstances[1].upgraded,
-                   "Card: same definition, independent instances") && passed;
+                   "Card: same definition, independent instances") &&
+             passed;
     auto moved = CardPileSystem::Move(state, kPlayer, kFirst, CardZone::Hand,
-                                     CardZone::Resolving);
+                                      CardZone::Resolving);
     passed = check(moved == CardMoveResult::Moved &&
                        state.players[0].piles.hand ==
                            std::vector<CardInstanceId>{kSecond} &&
@@ -183,7 +185,8 @@ bool runCardFoundationTests() {
                            std::vector<CardInstanceId>{kFirst} &&
                        state.players[1].piles.hand ==
                            std::vector<CardInstanceId>{kOther},
-                   "Pile: hand to resolving, partner unchanged") && passed;
+                   "Pile: hand to resolving, partner unchanged") &&
+             passed;
     moved = CardPileSystem::Move(state, kPlayer, kFirst, CardZone::Resolving,
                                  CardZone::Discard);
     passed = check(moved == CardMoveResult::Moved &&
@@ -191,33 +194,40 @@ bool runCardFoundationTests() {
                        state.players[0].piles.discard.back() == kFirst &&
                        state.cardInstances.size() == 3 &&
                        state.cardInstances[0].owner == kPlayer,
-                   "Pile: discard preserves identity and owner") && passed;
+                   "Pile: discard preserves identity and owner") &&
+             passed;
     passed = check(CardPileSystem::Move(state, kPartner, kSecond,
-                       CardZone::Hand, CardZone::Discard) ==
+                                        CardZone::Hand, CardZone::Discard) ==
                        CardMoveResult::WrongOwner,
-                   "Pile: rejects cross-player move") && passed;
-    passed = check(CardPileSystem::Move(state, kPlayer, kFirst,
-                       CardZone::Hand, CardZone::Discard) ==
+                   "Pile: rejects cross-player move") &&
+             passed;
+    passed = check(CardPileSystem::Move(state, kPlayer, kFirst, CardZone::Hand,
+                                        CardZone::Discard) ==
                        CardMoveResult::NotInSource,
-                   "Pile: rejects wrong source") && passed;
+                   "Pile: rejects wrong source") &&
+             passed;
     passed = check(CardPileSystem::Move(state, kPlayer, CardInstanceId{999},
-                       CardZone::Hand, CardZone::Discard) ==
+                                        CardZone::Hand, CardZone::Discard) ==
                        CardMoveResult::UnknownCard,
-                   "Pile: rejects missing instance") && passed;
+                   "Pile: rejects missing instance") &&
+             passed;
     passed = check(CardPileSystem::Move(state, PlayerId{999}, kFirst,
-                       CardZone::Discard, CardZone::Hand) ==
+                                        CardZone::Discard, CardZone::Hand) ==
                        CardMoveResult::UnknownPlayer,
-                   "Pile: rejects missing player") && passed;
+                   "Pile: rejects missing player") &&
+             passed;
     passed = check(CardPileSystem::Move(state, kPlayer, kFirst,
-                       CardZone::Discard, CardZone::Discard) ==
+                                        CardZone::Discard, CardZone::Discard) ==
                        CardMoveResult::InvalidZone,
-                   "Pile: rejects identical zones") && passed;
+                   "Pile: rejects identical zones") &&
+             passed;
     state.players[1].piles.draw.push_back(kFirst);
     passed = check(CardPileSystem::Move(state, kPlayer, kFirst,
-                       CardZone::Discard, CardZone::Hand) ==
-                       CardMoveResult::DuplicateMembership &&
+                                        CardZone::Discard, CardZone::Hand) ==
+                           CardMoveResult::DuplicateMembership &&
                        state.players[0].piles.discard.size() == 1,
-                   "Pile: detects duplicate membership without mutation") && passed;
+                   "Pile: detects duplicate membership without mutation") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -230,55 +240,65 @@ bool runCardFoundationTests() {
     const CardInstanceId drawn{500};
     state.cardInstances.push_back({drawn, kStrike, kPlayer, false});
     state.players[0].piles.draw.push_back(drawn);
-    passed = check(CardPileSystem::Move(state, kPlayer, drawn,
-                       CardZone::Draw, CardZone::Hand) ==
-                       CardMoveResult::HandFull &&
+    passed = check(CardPileSystem::Move(state, kPlayer, drawn, CardZone::Draw,
+                                        CardZone::Hand) ==
+                           CardMoveResult::HandFull &&
                        state.players[0].piles.draw.back() == drawn &&
                        state.players[0].piles.hand.size() == 10,
-                   "Pile: full hand preserves draw pile") && passed;
+                   "Pile: full hand preserves draw pile") &&
+             passed;
   }
   {
     auto state = MakeBattle();
-    auto result = EffectResolver::Resolve(strike.base.effects, kActor, {kEnemy});
-    auto* actions = std::get_if<std::vector<std::unique_ptr<GameAction>>>(&result);
+    auto result =
+        EffectResolver::Resolve(strike.base.effects, kActor, {kEnemy});
+    auto* actions =
+        std::get_if<std::vector<std::unique_ptr<GameAction>>>(&result);
     passed = check(actions && actions->size() == 1 && state.enemies[0].hp == 40,
-                   "Effect: resolution creates action without damage") && passed;
+                   "Effect: resolution creates action without damage") &&
+             passed;
     if (actions) {
       ActionExecutor executor(state);
       executor.begin(std::make_unique<EffectChainProbe>(std::move(*actions)));
-      passed = check(executor.runUntilBlocked() == ExecutorState::Idle &&
-                         state.enemies[0].hp == 34 && state.players[0].energy == 3,
-                     "Effect: actual executor applies six damage") && passed;
+      passed =
+          check(executor.runUntilBlocked() == ExecutorState::Idle &&
+                    state.enemies[0].hp == 34 && state.players[0].energy == 3,
+                "Effect: actual executor applies six damage") &&
+          passed;
     }
-    auto upgrade = EffectResolver::Resolve(strike.upgraded->effects, kActor,
-                                           {kEnemy});
+    auto upgrade =
+        EffectResolver::Resolve(strike.upgraded->effects, kActor, {kEnemy});
     auto* upgraded_actions =
         std::get_if<std::vector<std::unique_ptr<GameAction>>>(&upgrade);
     if (upgraded_actions) {
       ActionExecutor executor(state);
-      executor.begin(std::make_unique<EffectChainProbe>(
-          std::move(*upgraded_actions)));
+      executor.begin(
+          std::make_unique<EffectChainProbe>(std::move(*upgraded_actions)));
       passed = check(executor.runUntilBlocked() == ExecutorState::Idle &&
                          state.enemies[0].hp == 25,
-                     "Effect: upgraded definition produces nine damage") && passed;
+                     "Effect: upgraded definition produces nine damage") &&
+               passed;
     } else {
       passed = check(false, "Effect: upgraded definition resolves") && passed;
     }
-    passed = check(IsInvalidEffect(EffectResolver::Resolve(
-                       strike.base.effects, kActor, {})),
-                   "Effect: rejects missing command target") && passed;
-    const std::vector<EffectSpec> unsupported = {
-        PrimitiveEffectSpec{TargetBinding::CommandTargets,
-                            battle::DrawCardsSpec{2}}};
-    passed = check(IsInvalidEffect(EffectResolver::Resolve(
-                       unsupported, kActor, {kEnemy})),
-                   "Effect: unsupported spec faults explicitly") && passed;
+    passed = check(IsInvalidEffect(EffectResolver::Resolve(strike.base.effects,
+                                                           kActor, {})),
+                   "Effect: rejects missing command target") &&
+             passed;
+    const std::vector<EffectSpec> unsupported = {PrimitiveEffectSpec{
+        TargetBinding::CommandTargets, battle::DrawCardsSpec{2}}};
+    passed = check(IsInvalidEffect(
+                       EffectResolver::Resolve(unsupported, kActor, {kEnemy})),
+                   "Effect: unsupported spec faults explicitly") &&
+             passed;
     auto invalid = strike.base.effects;
-    invalid.push_back(PrimitiveEffectSpec{TargetBinding::CommandTargets,
-                                         DealDamageSpec{-1}});
-    passed = check(IsInvalidEffect(EffectResolver::Resolve(
-                       invalid, kActor, {kEnemy})) && state.enemies[0].hp == 25,
-                   "Effect: invalid later spec does not execute prefix") && passed;
+    invalid.push_back(
+        PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{-1}});
+    passed = check(IsInvalidEffect(
+                       EffectResolver::Resolve(invalid, kActor, {kEnemy})) &&
+                       state.enemies[0].hp == 25,
+                   "Effect: invalid later spec does not execute prefix") &&
+             passed;
   }
   return passed;
 }

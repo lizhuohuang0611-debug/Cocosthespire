@@ -32,12 +32,13 @@ import org.cocos2dx.lib.Cocos2dxActivity;
 
 /** 游戏的横屏入口，由 Cocos 管理渲染视图和应用生命周期。 */
 public class AppActivity extends Cocos2dxActivity {
-    /** 在创建渲染视图前配置安卓系统导航栏。 */
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.setEnableVirtualButton(false);
-        super.onCreate(savedInstanceState);
-        Log.i("CTS_NET", "version=" + BuildConfig.VERSION_NAME + " sdk=" + Build.VERSION.SDK_INT
-                + " abi=" + Build.SUPPORTED_ABIS[0]);
-    }
+  /** 在创建渲染视图前配置安卓系统导航栏。 */
+  @Override
+  protected void onCreate(Bundle savedInstanceState) {
+    super.setEnableVirtualButton(false);
+    super.onCreate(savedInstanceState);
+    Log.i("CTS_NET",
+        "version=" + BuildConfig.VERSION_NAME + " sdk=" + Build.VERSION.SDK_INT
+            + " abi=" + Build.SUPPORTED_ABIS[0]);
+  }
 }

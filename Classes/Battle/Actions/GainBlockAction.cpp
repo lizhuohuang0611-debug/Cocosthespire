@@ -77,21 +77,28 @@ StepResult GainBlockAction::advance(ActionContext& context,
   // 在执行加法前检查上界，避免有符号整数溢出。
   std::int64_t actual = amount_;
   if (card_modifier_) {
-    const auto dexterity = StatusSystem::EffectiveStacks(state, target_, kDexterityStatus);
-    const auto frail = StatusSystem::EffectiveStacks(state, target_, kFrailStatus);
-    const auto temporary = StatusSystem::EffectiveStacks(state, target_, kTemporaryDexterityStatus);
-    if (!dexterity || !frail || !temporary) return ActionFault{ActionFaultCode::StateInvariant};
+    const auto dexterity =
+        StatusSystem::EffectiveStacks(state, target_, kDexterityStatus);
+    const auto frail =
+        StatusSystem::EffectiveStacks(state, target_, kFrailStatus);
+    const auto temporary = StatusSystem::EffectiveStacks(
+        state, target_, kTemporaryDexterityStatus);
+    if (!dexterity || !frail || !temporary)
+      return ActionFault{ActionFaultCode::StateInvariant};
     // 调节气息跨轮保留，不能写入轮末清除的临时敏捷或永久属性。
     const int bonus = recipient ? recipient->attackDexterity : 0;
-    actual = std::max<std::int64_t>(0, actual + *dexterity + *temporary + bonus);
+    actual =
+        std::max<std::int64_t>(0, actual + *dexterity + *temporary + bonus);
     if (*frail > 0) actual = actual * 3 / 4;
   }
   if (!actual) return StepCompleted{};
   const auto round = state.stamp.round;
-  const bool first = recipient && round && card_modifier_ && recipient->firstCardBlock &&
+  const bool first = recipient && round && card_modifier_ &&
+                     recipient->firstCardBlock &&
                      recipient->firstBlockRound != round;
   if (recipient && round) {
-    if (card_modifier_ && recipient->noCardBlockUntil >= round) return StepCompleted{};
+    if (card_modifier_ && recipient->noCardBlockUntil >= round)
+      return StepCompleted{};
     if (recipient->doubleBlockRound == round) actual *= 2;
     if (first) actual *= 2;
   }

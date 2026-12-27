@@ -27,11 +27,11 @@ enum class ReplayActionKind { Card, Potion };
 struct ReplayAction {
   ReplayActionKind kind;
   protocol::PlayerId player;
-  protocol::CardInstanceId card{}; // Only for the viewer's play.
+  protocol::CardInstanceId card{};  // 仅用于观看者自己的出牌。
   protocol::CardDefinitionId definition{};
   bool upgraded = false;
   protocol::PotionDefinitionId potion{};
-  std::optional<std::uint32_t> slot; // Confirmed pre-action slot, only for the viewer.
+  std::optional<std::uint32_t> slot;  // 只为观看者记录操作前已确认的位置。
 };
 struct ReplayStep {
   protocol::BattleFrame frame;
@@ -51,7 +51,7 @@ struct ReplayRecord {
   std::vector<ReplayEnemy> enemies;
   std::vector<ReplayStep> steps;
   bool legacy = false;
-  bool abandoned = false; // Local termination reason, not a battle outcome.
+  bool abandoned = false;  // 本地终止原因与战斗胜负分开记录。
 };
 
 enum class ReplayStatus { Ready, Missing, Unsupported, Invalid, IoError };
@@ -65,27 +65,27 @@ struct ReplayVersions {
   std::string content = "1";
 };
 
-// Per-capture/queue limits may be lowered; the file reader always enforces the
-// format's hard ceilings. Disk quota is per dedicated root, with no eviction.
+// 录制和队列上限可调低，读取时始终遵守格式硬上限。磁盘配额按专用目录计算，不淘汰旧文件。
 struct ReplayLimits {
   std::size_t battleBytes = 48u * 1024u * 1024u;
   std::size_t frameBytes = 1344u * 1024u;
   std::size_t frames = 16384;
   std::size_t eventsPerFrame = 8192;
   std::size_t events = 262144;
-  std::size_t queuedBattles = 4; // Includes the write in progress.
+  std::size_t queuedBattles = 4;  // 包含正在写入的任务。
   std::size_t queuedBytes = 128u * 1024u * 1024u;
   std::uint64_t diskBytes = 512u * 1024u * 1024u;
   std::size_t diskBattles = 4096;
 };
 
-// Root is a dedicated replay directory, not a run ID or a path from a record.
-// A nonzero Complete or CompleteAbandoned result is a queue receipt; only
-// LoadReplay(…).Ready means the queued recording was successfully published.
+// 使用专用回放目录，禁止将局号或记录内容用作路径。
+// Complete 或 CompleteAbandoned 返回非零值只表示入队，LoadReplay 返回 Ready 才表示录像已成功发布。
 std::unique_ptr<content::ReplayCapture> MakeReplayRecorder(
-    std::filesystem::path root, ReplayVersions versions = {}, ReplayLimits limits = {});
-ReplayLoad LoadReplay(const std::filesystem::path& root, const std::string& runId,
-                      battle::BattleId battle, std::uint64_t attempt);
-void FlushReplayWrites(); // Application shutdown/tests only; never called during combat.
+    std::filesystem::path root, ReplayVersions versions = {},
+    ReplayLimits limits = {});
+ReplayLoad LoadReplay(const std::filesystem::path& root,
+                      const std::string& runId, battle::BattleId battle,
+                      std::uint64_t attempt);
+void FlushReplayWrites();  // 仅用于应用退出或测试，战斗中禁止调用。
 
-} // namespace cts::records
+}  // namespace cts::records

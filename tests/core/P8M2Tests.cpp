@@ -48,8 +48,9 @@ void Configure(f::Registry& registry) {
   request.allowedDefinitions = std::vector<b::CardDefinitionId>{f::kStrike};
   card.base.effects = {
       b::PrimitiveEffectSpec{b::TargetBinding::Actor, request},
-      b::PrimitiveEffectSpec{b::TargetBinding::ChoiceTargets,
-                             b::MoveChosenCardsSpec{b::CardZone::Discard, true}},
+      b::PrimitiveEffectSpec{
+          b::TargetBinding::ChoiceTargets,
+          b::MoveChosenCardsSpec{b::CardZone::Discard, true}},
       b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::GainBlockSpec{2}}};
   registry.cards.push_back(card);
 
@@ -57,17 +58,20 @@ void Configure(f::Registry& registry) {
   automatic.destination = b::CardZone::Exhaust;
   automatic.allowedDefinitions = std::vector<b::CardDefinitionId>{f::kStrike};
   card.id = kRandom;
-  card.base.effects = {b::PrimitiveEffectSpec{b::TargetBinding::Actor, automatic}};
+  card.base.effects = {
+      b::PrimitiveEffectSpec{b::TargetBinding::Actor, automatic}};
   registry.cards.push_back(card);
   automatic.mode = b::CardSelectionMode::All;
   automatic.destination = b::CardZone::Discard;
   automatic.allowedDefinitions.reset();
   card.id = kAll;
-  card.base.effects = {b::PrimitiveEffectSpec{b::TargetBinding::Actor, automatic}};
+  card.base.effects = {
+      b::PrimitiveEffectSpec{b::TargetBinding::Actor, automatic}};
   registry.cards.push_back(card);
   automatic.allowedDefinitions = std::vector<b::CardDefinitionId>{};
   card.id = kNoMatch;
-  card.base.effects = {b::PrimitiveEffectSpec{b::TargetBinding::Actor, automatic},
+  card.base.effects = {
+      b::PrimitiveEffectSpec{b::TargetBinding::Actor, automatic},
       b::PrimitiveEffectSpec{b::TargetBinding::Actor, b::GainBlockSpec{3}}};
   registry.cards.push_back(card);
 }
@@ -81,8 +85,9 @@ void Configure(f::Registry& registry) {
  ***************************************************************************/
 b::BattleUpdate Submit(b::BattleSystem& core, std::uint64_t sequence,
                        b::BattleCommand command) {
-  return core.submit(f::kA, {core.snapshot().stamp, f::kA,
-                            b::CommandId{sequence}, sequence, std::move(command)});
+  return core.submit(
+      f::kA, {core.snapshot().stamp, f::kA, b::CommandId{sequence}, sequence,
+              std::move(command)});
 }
 
 /***************************************************************************
@@ -96,10 +101,12 @@ void CheckFilteredSelection() {
   f::Registry registry;
   Configure(registry);
   b::BattleSystem core(registry);
-  auto setup = f::Setup({{kSelect, false}, {f::kStrike, false},
-                         {f::kDraw, false}, {f::kStrike, true}});
-  setup.players.push_back({f::kB, f::kCharacter, 50, 60,
-                           {{f::kStrike, false}}, {}});
+  auto setup = f::Setup({{kSelect, false},
+                         {f::kStrike, false},
+                         {f::kDraw, false},
+                         {f::kStrike, true}});
+  setup.players.push_back(
+      {f::kB, f::kCharacter, 50, 60, {{f::kStrike, false}}, {}});
   const auto start = core.start(setup);
   Require(!start.error && start.update.frame && !start.update.stopped, "start");
   auto update = Submit(core, 1, b::PlayCardCommand{b::CardInstanceId{1}, {}});
@@ -112,16 +119,19 @@ void CheckFilteredSelection() {
     Require(card.definition == f::kStrike, "filtered definition only");
   }
   const auto version = core.snapshot().stamp.version;
-  update = Submit(core, 2, b::ChooseCardsCommand{pending.request, {b::CardInstanceId{3}}});
+  update = Submit(
+      core, 2, b::ChooseCardsCommand{pending.request, {b::CardInstanceId{3}}});
   Require(!update.frame && !update.stopped && !update.results.empty() &&
               update.results.front().state == b::CommandState::Rejected &&
               core.snapshot().stamp.version == version,
           "filtered-out instance rejected");
-  update = Submit(core, 3, b::ChooseCardsCommand{pending.request, {b::CardInstanceId{5}}});
+  update = Submit(
+      core, 3, b::ChooseCardsCommand{pending.request, {b::CardInstanceId{5}}});
   Require(!update.frame && !update.stopped && !update.results.empty() &&
               update.results.front().state == b::CommandState::Rejected,
           "partner instance rejected");
-  update = Submit(core, 4, b::ChooseCardsCommand{pending.request, {b::CardInstanceId{4}}});
+  update = Submit(
+      core, 4, b::ChooseCardsCommand{pending.request, {b::CardInstanceId{4}}});
   Require(update.frame && !update.stopped && !core.snapshot().pendingChoice &&
               core.snapshot().players[0].hand.size() == 3 &&
               core.snapshot().players[0].piles.discard == 1 &&
@@ -141,26 +151,34 @@ void CheckAutomaticPublic(b::CardDefinitionId id, std::size_t expected) {
   f::Registry registry;
   Configure(registry);
   b::BattleSystem core(registry);
-  const auto start = core.start(f::Setup({{id, false}, {f::kStrike, false},
-                                         {f::kDraw, false}, {f::kStrike, true}}));
-  Require(!start.error && start.update.frame && !start.update.stopped, "auto start");
-  const b::CommandEnvelope command{core.snapshot().stamp, f::kA, b::CommandId{1}, 1,
-                                  b::PlayCardCommand{b::CardInstanceId{1}, {}}};
+  const auto start = core.start(f::Setup({{id, false},
+                                          {f::kStrike, false},
+                                          {f::kDraw, false},
+                                          {f::kStrike, true}}));
+  Require(!start.error && start.update.frame && !start.update.stopped,
+          "auto start");
+  const b::CommandEnvelope command{
+      core.snapshot().stamp, f::kA, b::CommandId{1}, 1,
+      b::PlayCardCommand{b::CardInstanceId{1}, {}}};
   const auto update = core.submit(f::kA, command);
   Require(update.frame && !update.stopped && !core.snapshot().pendingChoice &&
               core.snapshot().players[0].hand.size() == expected,
           "automatic selection resolves without waiting");
   const auto snap = core.snapshot();
   if (id == kRandom) {
-    Require(snap.players[0].piles.exhaust == 1 && snap.players[0].piles.discard == 1,
+    Require(snap.players[0].piles.exhaust == 1 &&
+                snap.players[0].piles.discard == 1,
             "one random exhaust");
-    Require(std::any_of(snap.players[0].hand.begin(), snap.players[0].hand.end(),
-        [](const auto& c) { return c.definition == f::kDraw; }),
+    Require(
+        std::any_of(snap.players[0].hand.begin(), snap.players[0].hand.end(),
+                    [](const auto& c) { return c.definition == f::kDraw; }),
         "non-matching definition not exhausted");
   } else if (id == kAll) {
-    Require(snap.players[0].piles.discard == 4, "all other hand cards discarded");
+    Require(snap.players[0].piles.discard == 4,
+            "all other hand cards discarded");
   } else {
-    Require(snap.players[0].piles.discard == 1 && snap.players[0].combatant.block == 3,
+    Require(snap.players[0].piles.discard == 1 &&
+                snap.players[0].combatant.block == 3,
             "empty whitelist skips move but later effect executes");
   }
   const auto duplicate = core.submit(f::kA, command);
@@ -183,7 +201,8 @@ b::BattleState MakeState() {
   a.player = f::kA;
   a.entity = b::EntityId{1};
   a.hp = a.maxHp = 50;
-  a.piles.hand = {b::CardInstanceId{2}, b::CardInstanceId{1}, b::CardInstanceId{3}};
+  a.piles.hand = {b::CardInstanceId{2}, b::CardInstanceId{1},
+                  b::CardInstanceId{3}};
   a.piles.resolving = {b::CardInstanceId{4}};
   a.effectRandom.seed(2026);
   b::PlayerState partner;
@@ -219,13 +238,16 @@ void CheckAtomicAndRandom() {
   const auto shuffle = state.players[0].shuffleRandom;
   const auto partner_random = state.players[1].effectRandom;
   const auto enemy_random = state.enemyDecisionRandom;
-  Require(b::ApplyAutomaticCardSelection(state, f::kA, spec) == b::ChoiceMoveResult::Moved &&
-          b::ApplyAutomaticCardSelection(repeat, f::kA, spec) == b::ChoiceMoveResult::Moved,
+  Require(b::ApplyAutomaticCardSelection(state, f::kA, spec) ==
+                  b::ChoiceMoveResult::Moved &&
+              b::ApplyAutomaticCardSelection(repeat, f::kA, spec) ==
+                  b::ChoiceMoveResult::Moved,
           "random selection applied");
   auto& owner = state.players[0];
   Require(owner.piles.exhaust.size() == 1 &&
               owner.piles.exhaust == repeat.players[0].piles.exhaust &&
-              owner.lastSelection && owner.lastSelection->cards == owner.piles.exhaust &&
+              owner.lastSelection &&
+              owner.lastSelection->cards == owner.piles.exhaust &&
               owner.roundHistory.cardsExhausted == 1 &&
               owner.shuffleRandom == shuffle &&
               state.players[1].effectRandom == partner_random &&
@@ -233,32 +255,40 @@ void CheckAtomicAndRandom() {
           "deterministic and isolated RNG, actual result");
   spec.allowedDefinitions = std::vector<b::CardDefinitionId>{};
   const auto random = owner.effectRandom;
-  Require(b::ApplyAutomaticCardSelection(state, f::kA, spec) == b::ChoiceMoveResult::Moved &&
-              owner.effectRandom == random && owner.lastSelection->cards.empty(),
-          "empty candidate does not advance random or retain previous selection");
+  Require(
+      b::ApplyAutomaticCardSelection(state, f::kA, spec) ==
+              b::ChoiceMoveResult::Moved &&
+          owner.effectRandom == random && owner.lastSelection->cards.empty(),
+      "empty candidate does not advance random or retain previous selection");
   spec.allowedDefinitions.reset();
   spec.mode = b::CardSelectionMode::All;
   spec.destination = b::CardZone::Discard;
   const auto original_hand = owner.piles.hand;
-  Require(b::ApplyAutomaticCardSelection(state, f::kA, spec) == b::ChoiceMoveResult::Moved &&
-              owner.piles.hand.empty() && owner.piles.discard == original_hand &&
+  Require(b::ApplyAutomaticCardSelection(state, f::kA, spec) ==
+                  b::ChoiceMoveResult::Moved &&
+              owner.piles.hand.empty() &&
+              owner.piles.discard == original_hand &&
               owner.lastSelection->cards == original_hand &&
               owner.roundHistory.cardsDiscarded == original_hand.size() &&
-              owner.piles.resolving == std::vector<b::CardInstanceId>{b::CardInstanceId{4}} &&
-              state.players[1].piles.hand.size() == 1 && owner.effectRandom == random,
+              owner.piles.resolving ==
+                  std::vector<b::CardInstanceId>{b::CardInstanceId{4}} &&
+              state.players[1].piles.hand.size() == 1 &&
+              owner.effectRandom == random,
           "all hand in order, no RNG, no resolving or partner mutation");
   // 仅选择一个候选不消耗 RNG，也不移动。
   spec.domain = b::TargetDomain::OwnExhaust;
   spec.mode = b::CardSelectionMode::RandomOne;
   spec.destination.reset();
-  Require(b::ApplyAutomaticCardSelection(state, f::kA, spec) == b::ChoiceMoveResult::Moved &&
+  Require(b::ApplyAutomaticCardSelection(state, f::kA, spec) ==
+                  b::ChoiceMoveResult::Moved &&
               owner.effectRandom == random && owner.piles.exhaust.size() == 1 &&
               owner.lastSelection->cards == owner.piles.exhaust &&
               !owner.lastSelection->destination,
           "single candidate select only");
   spec.mode = b::CardSelectionMode::All;
   spec.destination = b::CardZone::Hand;
-  Require(!b::ValidAutomaticCardSelection(spec), "all into hand intentionally unsupported");
+  Require(!b::ValidAutomaticCardSelection(spec),
+          "all into hand intentionally unsupported");
 }
 }  // namespace
 

@@ -126,8 +126,8 @@ TurnConfig MakeConfig() {
   返 回 值：无。
   说    明：只用于测试夹具；不代替正式建堆系统。
  ***************************************************************************/
-void AddDrawCards(BattleState& state, std::size_t index,
-                  std::uint64_t first, std::uint32_t count) {
+void AddDrawCards(BattleState& state, std::size_t index, std::uint64_t first,
+                  std::uint32_t count) {
   auto& player = state.players[index];
   for (std::uint32_t i = 0; i < count; ++i) {
     const CardInstanceId id{first + i};
@@ -150,14 +150,16 @@ bool runTurnTests() {
     auto state = MakeBattle();
     ActionExecutor executor(state);
     executor.begin(std::make_unique<GainBlockAction>(kActor, 5));
-    passed = check(executor.runUntilBlocked() == ExecutorState::Idle &&
-                       state.players[0].block == 8 &&
-                       state.players[1].block == 2,
-                   "Block: player gain is isolated") && passed;
+    passed =
+        check(executor.runUntilBlocked() == ExecutorState::Idle &&
+                  state.players[0].block == 8 && state.players[1].block == 2,
+              "Block: player gain is isolated") &&
+        passed;
     executor.begin(std::make_unique<GainBlockAction>(kEnemy, 6));
     passed = check(executor.runUntilBlocked() == ExecutorState::Idle &&
                        state.enemies[0].block == 10,
-                   "Block: same rule applies to enemies") && passed;
+                   "Block: same rule applies to enemies") &&
+             passed;
     const std::vector<EffectSpec> specs = {
         PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{5}}};
     auto result = EffectResolver::Resolve(specs, kActor, {});
@@ -169,26 +171,32 @@ bool runTurnTests() {
       resolved = executor.runUntilBlocked() == ExecutorState::Idle &&
                  state.players[0].block == 13;
     }
-    passed = check(resolved, "Block: effect resolver defers actual gain") &&
-             passed;
-    passed = check(std::holds_alternative<ActionFault>(EffectResolver::Resolve(
-                       {PrimitiveEffectSpec{TargetBinding::Actor,
-                                            GainBlockSpec{-1}}}, kActor, {})),
-                   "Block: negative definition rejected") && passed;
+    passed =
+        check(resolved, "Block: effect resolver defers actual gain") && passed;
+    passed =
+        check(
+            std::holds_alternative<ActionFault>(EffectResolver::Resolve(
+                {PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{-1}}},
+                kActor, {})),
+            "Block: negative definition rejected") &&
+        passed;
     passed = check(std::holds_alternative<ActionFault>(EffectResolver::Resolve(
                        {PrimitiveEffectSpec{TargetBinding::CommandTargets,
-                                            GainBlockSpec{5}}}, kActor,
-                       {kEnemy})),
-                   "Block: unsupported target binding rejected") && passed;
+                                            GainBlockSpec{5}}},
+                       kActor, {kEnemy})),
+                   "Block: unsupported target binding rejected") &&
+             passed;
   }
   {
     auto state = MakeBattle();
     state.players[0].block = std::numeric_limits<int>::max();
     ActionExecutor executor(state);
     executor.begin(std::make_unique<GainBlockAction>(kActor, 1));
-    passed = check(executor.runUntilBlocked() == ExecutorState::Stopped &&
-                       state.players[0].block == std::numeric_limits<int>::max(),
-                   "Block: overflow stops before mutation") && passed;
+    passed =
+        check(executor.runUntilBlocked() == ExecutorState::Stopped &&
+                  state.players[0].block == std::numeric_limits<int>::max(),
+              "Block: overflow stops before mutation") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -198,7 +206,8 @@ bool runTurnTests() {
     executor.begin(std::make_unique<GainBlockAction>(kActor, 5));
     passed = check(executor.runUntilBlocked() == ExecutorState::Idle &&
                        state.players[0].block == 0,
-                   "Block: dead target skipped") && passed;
+                   "Block: dead target skipped") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -213,48 +222,56 @@ bool runTurnTests() {
                        state.players[0].energy == 1 &&
                        state.players[0].shuffleRandom == random &&
                        state.players[0].hp == 50,
-                   "Ready: first seat changes only Ready") && passed;
+                   "Ready: first seat changes only Ready") &&
+             passed;
     passed = check(turns.EndTurn(kA) == TurnResult::AlreadyReady &&
                        turns.CancelEndTurn(kB) == TurnResult::NotReady,
-                   "Ready: duplicate and invalid cancel rejected") && passed;
+                   "Ready: duplicate and invalid cancel rejected") &&
+             passed;
     passed = check(turns.CancelEndTurn(kA) == TurnResult::Applied &&
                        !state.players[0].ready &&
                        state.players[0].piles.hand == hand,
-                   "Ready: cancel leaves cards and energy unchanged") && passed;
+                   "Ready: cancel leaves cards and energy unchanged") &&
+             passed;
     passed = check(turns.EndTurn(kB) == TurnResult::Applied &&
                        state.players[1].ready && !state.players[0].ready &&
                        state.stamp.round == 1,
-                   "Ready: A cancel then B ready does not advance") && passed;
+                   "Ready: A cancel then B ready does not advance") &&
+             passed;
     passed = check(turns.EndTurn(kA) == TurnResult::Advanced &&
                        state.phase == BattlePhase::PlayerAction &&
                        state.stamp.round == 2 && !state.players[0].ready &&
                        !state.players[1].ready,
-                   "Turn: last ready completes one full round") && passed;
-    passed = check(state.players[0].hp == 41 && state.players[1].hp == 50 &&
-                       state.players[0].block == 0 &&
-                       state.players[1].block == 0 &&
-                       state.enemies[0].block == 0 &&
-                       state.enemies[1].block == 0,
-                   "Turn: both enemies act, then living block clears") && passed;
-    passed = check(state.players[0].energy == 3 &&
-                       state.players[1].energy == 4 &&
-                       state.players[0].piles.hand ==
-                           std::vector<CardInstanceId>{kRetainA} &&
-                       state.players[0].piles.discard ==
-                           std::vector<CardInstanceId>{kNormalA} &&
-                       state.players[1].piles.discard ==
-                           std::vector<CardInstanceId>{kNormalB},
-                   "Turn: per-seat energy and upgraded retain honored") && passed;
+                   "Turn: last ready completes one full round") &&
+             passed;
+    passed =
+        check(state.players[0].hp == 41 && state.players[1].hp == 50 &&
+                  state.players[0].block == 0 && state.players[1].block == 0 &&
+                  state.enemies[0].block == 0 && state.enemies[1].block == 0,
+              "Turn: both enemies act, then living block clears") &&
+        passed;
+    passed =
+        check(state.players[0].energy == 3 && state.players[1].energy == 4 &&
+                  state.players[0].piles.hand ==
+                      std::vector<CardInstanceId>{kRetainA} &&
+                  state.players[0].piles.discard ==
+                      std::vector<CardInstanceId>{kNormalA} &&
+                  state.players[1].piles.discard ==
+                      std::vector<CardInstanceId>{kNormalB},
+              "Turn: per-seat energy and upgraded retain honored") &&
+        passed;
     passed = check(turns.CancelEndTurn(kB) == TurnResult::NotReady &&
                        state.stamp.round == 2,
-                   "Turn: previous ready cannot undo a completed round") && passed;
+                   "Turn: previous ready cannot undo a completed round") &&
+             passed;
     const auto next_a = turns.EndTurn(kA);
     const auto next_b = turns.EndTurn(kB);
-    passed = check(next_a == TurnResult::Applied &&
-                       next_b == TurnResult::Advanced &&
-                       state.stamp.round == 3 && state.players[0].hp == 29 &&
-                       state.players[0].energy == 3,
-                   "Turn: second complete cycle does not accumulate energy") && passed;
+    passed =
+        check(next_a == TurnResult::Applied && next_b == TurnResult::Advanced &&
+                  state.stamp.round == 3 && state.players[0].hp == 29 &&
+                  state.players[0].energy == 3,
+              "Turn: second complete cycle does not accumulate energy") &&
+        passed;
   }
   {
     auto state = MakeBattle();
@@ -271,18 +288,21 @@ bool runTurnTests() {
     AddDrawCards(state, 1, 200, 2);
     ActionExecutor executor(state);
     TurnManager turns(executor, config);
-    passed = check(turns.StartFirstRound() == TurnResult::Advanced &&
-                       state.stamp.round == 1 &&
-                       state.phase == BattlePhase::PlayerAction &&
-                       state.players[0].piles.hand ==
-                           std::vector<CardInstanceId>{CardInstanceId{101},
-                                                       CardInstanceId{100}} &&
-                       state.players[1].piles.hand.back() == CardInstanceId{201} &&
-                       state.players[0].energy == 3 && state.players[1].energy == 4,
-                   "Start: per-seat first-round draw and energy") && passed;
+    passed =
+        check(turns.StartFirstRound() == TurnResult::Advanced &&
+                  state.stamp.round == 1 &&
+                  state.phase == BattlePhase::PlayerAction &&
+                  state.players[0].piles.hand ==
+                      std::vector<CardInstanceId>{CardInstanceId{101},
+                                                  CardInstanceId{100}} &&
+                  state.players[1].piles.hand.back() == CardInstanceId{201} &&
+                  state.players[0].energy == 3 && state.players[1].energy == 4,
+              "Start: per-seat first-round draw and energy") &&
+        passed;
     passed = check(turns.StartFirstRound() == TurnResult::WrongPhase &&
                        state.stamp.round == 1,
-                   "Start: cannot start same battle twice") && passed;
+                   "Start: cannot start same battle twice") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -299,7 +319,8 @@ bool runTurnTests() {
                        state.players[0].piles.hand.front() == kRetainA &&
                        state.players[0].piles.draw.size() == 3 &&
                        state.players[1].piles.hand.size() == 1,
-                   "Turn: retained card consumes next-round capacity") && passed;
+                   "Turn: retained card consumes next-round capacity") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -314,11 +335,13 @@ bool runTurnTests() {
                        state.players[1].hp == 45 &&
                        state.phase == BattlePhase::PlayerAction &&
                        state.stamp.round == 2,
-                   "Enemy: later enemy retargets surviving player") && passed;
+                   "Enemy: later enemy retargets surviving player") &&
+             passed;
     passed = check(turns.EndTurn(kA) == TurnResult::PlayerDead &&
                        turns.EndTurn(kB) == TurnResult::Advanced &&
                        state.stamp.round == 3 && state.players[1].hp == 33,
-                   "Turn: dead seat does not block living seat") && passed;
+                   "Turn: dead seat does not block living seat") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -331,9 +354,11 @@ bool runTurnTests() {
                        state.phase == BattlePhase::Defeat &&
                        state.outcome == BattleOutcome::Defeat &&
                        state.stamp.round == 1 && !executor.lastFault(),
-                   "Enemy: defeat cancels next-round preparation") && passed;
+                   "Enemy: defeat cancels next-round preparation") &&
+             passed;
     passed = check(turns.CancelEndTurn(kA) == TurnResult::BattleClosed,
-                   "Enemy: terminal state rejects ordinary requests") && passed;
+                   "Enemy: terminal state rejects ordinary requests") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -343,7 +368,8 @@ bool runTurnTests() {
     turns.EndTurn(kA);
     passed = check(turns.EndTurn(kB) == TurnResult::Advanced &&
                        state.players[0].hp == 46,
-                   "Enemy: dead enemy does not attack") && passed;
+                   "Enemy: dead enemy does not attack") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -355,7 +381,8 @@ bool runTurnTests() {
     TurnManager turns(executor, config);
     passed = check(turns.EndTurn(kA) == TurnResult::Advanced &&
                        state.stamp.round == 2,
-                   "Turn: single player ready advances immediately") && passed;
+                   "Turn: single player ready advances immediately") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -365,7 +392,8 @@ bool runTurnTests() {
     TurnManager turns(executor, config);
     passed = check(turns.EndTurn(kA) == TurnResult::InternalFault &&
                        !state.players[0].ready && executor.lastFault(),
-                   "Turn: invalid trusted config stops before ready") && passed;
+                   "Turn: invalid trusted config stops before ready") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -374,7 +402,8 @@ bool runTurnTests() {
     TurnManager turns(executor, MakeConfig());
     passed = check(turns.EndTurn(kA) == TurnResult::WrongPhase &&
                        turns.CancelEndTurn(kA) == TurnResult::WrongPhase,
-                   "Turn: wrong phase rejects ready and cancel") && passed;
+                   "Turn: wrong phase rejects ready and cancel") &&
+             passed;
   }
   {
     auto state = MakeBattle();
@@ -403,7 +432,8 @@ bool runTurnTests() {
                        !state.players[0].ready &&
                        executor.runUntilBlocked() == ExecutorState::Idle &&
                        state.players[0].block == 4,
-                   "Turn: busy rejects without replacing queued root") && passed;
+                   "Turn: busy rejects without replacing queued root") &&
+             passed;
   }
   return passed;
 }

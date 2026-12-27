@@ -20,7 +20,8 @@ namespace cts::battle {
  ***************************************************************************/
 // 空候选或数量不足时，由执行器传入跳过标记，不伪造合法回应。
 struct ChoiceSkipped {};
-using ResumeInput = std::variant<std::monostate, ChoiceSelection, ChoiceSkipped>;
+using ResumeInput =
+    std::variant<std::monostate, ChoiceSelection, ChoiceSkipped>;
 
 /***************************************************************************
   类型名称：WaitForChoice
@@ -76,7 +77,8 @@ struct ActionFault {
   功    能：统一保存行为结果。
   说    明：variant 每次只保存一种结果；新增正常取消分支。
  ***************************************************************************/
-using StepResult = std::variant<StepCompleted, ActionFault, StepCancelChain, WaitForChoice>;
+using StepResult =
+    std::variant<StepCompleted, ActionFault, StepCancelChain, WaitForChoice>;
 
 /***************************************************************************
   类型名称：ExecutorState

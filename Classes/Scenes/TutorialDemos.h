@@ -5,7 +5,7 @@
 namespace cocos2d {
 class Node;
 class Label;
-}
+}  // namespace cocos2d
 
 namespace cocosthespire::tutorial {
 

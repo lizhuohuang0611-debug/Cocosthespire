@@ -7,19 +7,18 @@
 
 namespace cocosthespire {
 
-class IntentBadge : public cocos2d::Node
-{
-public:
-    static IntentBadge* Create();
-    void SetIntent(const IntentView& intent);
+class IntentBadge : public cocos2d::Node {
+ public:
+  static IntentBadge* Create();
+  void SetIntent(const IntentView& intent);
 
-private:
-    bool Init();
+ private:
+  bool Init();
 
-    cocos2d::DrawNode* background_ = nullptr;
-    cocos2d::Label* title_ = nullptr;
-    cocos2d::Label* label_ = nullptr;
-    cocos2d::Label* follow_up_ = nullptr;
+  cocos2d::DrawNode* background_ = nullptr;
+  cocos2d::Label* title_ = nullptr;
+  cocos2d::Label* label_ = nullptr;
+  cocos2d::Label* follow_up_ = nullptr;
 };
 
 }  // namespace cocosthespire

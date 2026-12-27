@@ -11,19 +11,23 @@ namespace {
 using namespace cts::battle;
 
 const CombatantView* Find(const EffectReadView& view, EntityId id) {
-  const auto it = std::find_if(view.combatants.begin(), view.combatants.end(),
-                               [id](const auto& item) { return item.id == id; });
+  const auto it =
+      std::find_if(view.combatants.begin(), view.combatants.end(),
+                   [id](const auto& item) { return item.id == id; });
   return it == view.combatants.end() ? nullptr : &*it;
 }
 
-int Stacks(const CombatantView* target, StatusTypeId type, bool includeSuppressed = false) {
+int Stacks(const CombatantView* target, StatusTypeId type,
+           bool includeSuppressed = false) {
   if (target && target->hp > 0) {
     for (const auto& status : target->statuses) {
       if (status.type != type) continue;
       if (!includeSuppressed && SuppressedBySleep(type, status.stacks) &&
-          std::any_of(target->statuses.begin(), target->statuses.end(), [](const auto& entry) {
-            return IsSleepStatus(entry.type) && entry.stacks > 0;
-          })) return 0;
+          std::any_of(target->statuses.begin(), target->statuses.end(),
+                      [](const auto& entry) {
+                        return IsSleepStatus(entry.type) && entry.stacks > 0;
+                      }))
+        return 0;
       return status.stacks;
     }
   }
@@ -32,8 +36,8 @@ int Stacks(const CombatantView* target, StatusTypeId type, bool includeSuppresse
 
 // 出牌已经离手，按定义而非牌名或费用识别其余手牌（包含升级与重复实例）。
 int CountInHand(const EffectReadView& view, CardKind kind) {
-  return static_cast<int>(std::count_if(view.ownHand.begin(), view.ownHand.end(),
-      [kind](const auto& card) {
+  return static_cast<int>(std::count_if(
+      view.ownHand.begin(), view.ownHand.end(), [kind](const auto& card) {
         const auto* info = FindCardInfo(card.definition);
         return info && info->kind == kind;
       }));
@@ -68,13 +72,16 @@ bool IsStrike(const CardView& card) {
 std::uint32_t MovedFromHand(const EffectReadView& view, CardZone destination) {
   const auto& selection = view.lastSelection;
   if (!selection || selection->source != CardZone::Hand ||
-      selection->destination != destination) return 0;
+      selection->destination != destination)
+    return 0;
   return static_cast<std::uint32_t>(selection->cards.size());
 }
 
 // 统一检查数值范围，超出 int32 时交由核心的负值校验拒绝。
 int Amount(std::uint64_t value) {
-  return value <= std::numeric_limits<std::int32_t>::max() ? static_cast<int>(value) : -1;
+  return value <= std::numeric_limits<std::int32_t>::max()
+             ? static_cast<int>(value)
+             : -1;
 }
 
 // 参数为 [基础值, 每单位增量]。
@@ -90,15 +97,19 @@ class CardRule final : public IContentRule {
   ContentRuleId id() const { return static_cast<ContentRuleId>(rule_); }
 
   std::vector<PrimitiveEffectSpec> evaluate(
-      const EffectReadView& view, const std::vector<std::int32_t>& args) const override {
+      const EffectReadView& view,
+      const std::vector<std::int32_t>& args) const override {
     // 添柴的首项为升级标记，后续是构建目录时确定的非空候选表。
-    const bool wrongSize = rule_ == Rule::GeneratePerExhaust ? args.size() < arity_
-                                                             : args.size() != arity_;
-    if (wrongSize || std::any_of(args.begin(), args.end(), [](int n) { return n < 0; })) {
+    const bool wrongSize = rule_ == Rule::GeneratePerExhaust
+                               ? args.size() < arity_
+                               : args.size() != arity_;
+    if (wrongSize ||
+        std::any_of(args.begin(), args.end(), [](int n) { return n < 0; })) {
       return {};
     }
     const auto* actor = Find(view, view.actor);
-    const auto* enemy = view.targets.size() == 1 ? Find(view, view.targets.front()) : nullptr;
+    const auto* enemy =
+        view.targets.size() == 1 ? Find(view, view.targets.front()) : nullptr;
     const int vulnerable = Stacks(enemy, kVulnerableStatus);
     const int focus = Stacks(actor, kFocusStatus);
     switch (rule_) {
@@ -116,8 +127,9 @@ class CardRule final : public IContentRule {
         if (vulnerable) return {Hit(args[0])};
         break;
       case Rule::StrengthBlock: {
-        const auto strength = static_cast<std::int64_t>(Stacks(actor, kStrengthStatus)) +
-                              Stacks(actor, kTemporaryStrengthStatus);
+        const auto strength =
+            static_cast<std::int64_t>(Stacks(actor, kStrengthStatus)) +
+            Stacks(actor, kTemporaryStrengthStatus);
         return {Block(Scaled(args, strength))};
       }
       case Rule::VulnerableStrength:
@@ -126,18 +138,24 @@ class CardRule final : public IContentRule {
       case Rule::ContinueOnAttack:
       case Rule::BlockOnDrawnSkill:
         if (!view.lastDrawnCards.empty()) {
-          const auto* last = FindCardInfo(view.lastDrawnCards.back().definition);
-          if (rule_ == Rule::ContinueOnAttack && last && last->kind == Attack) return {Draw(1)};
-          if (rule_ == Rule::BlockOnDrawnSkill && last && last->kind == Skill) return {Block(args[0])};
+          const auto* last =
+              FindCardInfo(view.lastDrawnCards.back().definition);
+          if (rule_ == Rule::ContinueOnAttack && last && last->kind == Attack)
+            return {Draw(1)};
+          if (rule_ == Rule::BlockOnDrawnSkill && last && last->kind == Skill)
+            return {Block(args[0])};
         }
         break;
       case Rule::ExhaustDamage:
-        return {Hit(Amount(args[0] + static_cast<std::uint64_t>(args[1]) * view.ownExhaustCount))};
+        return {Hit(Amount(args[0] + static_cast<std::uint64_t>(args[1]) *
+                                         view.ownExhaustCount))};
       case Rule::ExhaustThreshold:
-        if (view.ownExhaustCount >= static_cast<std::size_t>(args[0])) return {HitAll(args[1])};
+        if (view.ownExhaustCount >= static_cast<std::size_t>(args[0]))
+          return {HitAll(args[1])};
         break;
       case Rule::AllyBlock:
-        if (actor) return {{TargetBinding::CommandPlayer, GainBlockSpec{actor->block}}};
+        if (actor)
+          return {{TargetBinding::CommandPlayer, GainBlockSpec{actor->block}}};
         break;
       case Rule::ExtraHitsAfterHpLoss:
         if (view.roundHistory.hpLost) {
@@ -149,18 +167,22 @@ class CardRule final : public IContentRule {
         break;
       case Rule::BlockPerExhaust:
       case Rule::BlockPerDiscard: {
-        const auto zone = rule_ == Rule::BlockPerExhaust ? CardZone::Exhaust : CardZone::Discard;
-        return std::vector<PrimitiveEffectSpec>(MovedFromHand(view, zone), Block(args[0]));
+        const auto zone = rule_ == Rule::BlockPerExhaust ? CardZone::Exhaust
+                                                         : CardZone::Discard;
+        return std::vector<PrimitiveEffectSpec>(MovedFromHand(view, zone),
+                                                Block(args[0]));
       }
       case Rule::HitsPerExhaust:
-        return std::vector<PrimitiveEffectSpec>(MovedFromHand(view, CardZone::Exhaust), Hit(args[0]));
+        return std::vector<PrimitiveEffectSpec>(
+            MovedFromHand(view, CardZone::Exhaust), Hit(args[0]));
       case Rule::GeneratePerExhaust: {
         const auto count = MovedFromHand(view, CardZone::Exhaust);
         if (!count) break;
         GenerateCardsSpec generate;
         generate.count = count;
         for (std::size_t i = 1; i < args.size(); ++i) {
-          const auto* info = FindCardInfo(static_cast<CardDefinitionId>(args[i]));
+          const auto* info =
+              FindCardInfo(static_cast<CardDefinitionId>(args[i]));
           if (info && info->IsCharacterReward(view.players.size() > 1)) {
             generate.pool.push_back({info->id, args[0] != 0});
           }
@@ -170,7 +192,8 @@ class CardRule final : public IContentRule {
       case Rule::StrikeDamage: {
         // 结算中的完美打击已离手，本身单独计一次。
         std::int64_t count = 1;
-        for (const auto* pile : {&view.ownHand, &view.ownDraw, &view.ownDiscard, &view.ownExhaust}) {
+        for (const auto* pile : {&view.ownHand, &view.ownDraw, &view.ownDiscard,
+                                 &view.ownExhaust}) {
           count += std::count_if(pile->begin(), pile->end(), IsStrike);
         }
         return {Hit(Scaled(args, count))};
@@ -190,22 +213,26 @@ class CardRule final : public IContentRule {
         // 按本人本场实抽计数，包含开场额外抽牌；不把检索、置顶或抽牌请求计入。
         const auto& history = view.battleHistory;
         constexpr auto limit = std::numeric_limits<std::int32_t>::max();
-        if (history.normalDrawn >= limit || history.extraDrawn >= limit - history.normalDrawn) {
+        if (history.normalDrawn >= limit ||
+            history.extraDrawn >= limit - history.normalDrawn) {
           return {Hit(-1)};  // 交由核心拒绝，避免无符号加法回绕。
         }
         return {Hit(Amount(1 + history.normalDrawn + history.extraDrawn))};
       }
       case Rule::PoisonIfPoisoned:
-        if (Stacks(enemy, kPoisonStatus, true) > 0) return {Give(kPoisonStatus, args[0])};
+        if (Stacks(enemy, kPoisonStatus, true) > 0)
+          return {Give(kPoisonStatus, args[0])};
         break;
       case Rule::HitsPerSkill:
         // 零段返回空列表；不能用一段 0 基础伤害代替，否则力量仍会加伤。
-        return std::vector<PrimitiveEffectSpec>(CountInHand(view, Skill), Hit(args[0]));
+        return std::vector<PrimitiveEffectSpec>(CountInHand(view, Skill),
+                                                Hit(args[0]));
       case Rule::HandPenalty:
         return {Hit(Scaled(args, -static_cast<int>(view.ownHand.size())))};
       case Rule::EnemyPoisonBlock: {
         std::uint64_t poison = 0;
-        for (const auto& target : view.enemies) poison += Stacks(&target, kPoisonStatus);
+        for (const auto& target : view.enemies)
+          poison += Stacks(&target, kPoisonStatus);
         return {Block(Amount(poison))};
       }
       case Rule::FocusBlock:
@@ -217,7 +244,8 @@ class CardRule final : public IContentRule {
         return {Block(std::max(0, args[0] - focus))};
       case Rule::FocusOnKill:
         if (enemy && view.lastDamage && view.lastDamage->target == enemy->id &&
-            view.lastDamage->killed) return {Gain(kFocusStatus, args[0])};
+            view.lastDamage->killed)
+          return {Gain(kFocusStatus, args[0])};
         break;
       case Rule::DrawOnRend: {
         // 命中前锁定条件，抽牌仍排在两段之后。目标中途死亡或转阶段不重判。
@@ -227,8 +255,10 @@ class CardRule final : public IContentRule {
       }
       case Rule::TopCardBonus:
         if (MovedFromHand(view, CardZone::Draw) == 1) {
-          const auto* top = FindCardInfo(view.lastSelection->cards.front().definition);
-          if (top && top->kind == Attack) return {GiveAll(kTemporaryStrengthStatus, -args[0])};
+          const auto* top =
+              FindCardInfo(view.lastSelection->cards.front().definition);
+          if (top && top->kind == Attack)
+            return {GiveAll(kTemporaryStrengthStatus, -args[0])};
           if (top) return {Energy(1)};
         }
         break;
@@ -240,8 +270,9 @@ class CardRule final : public IContentRule {
         break;
       case Rule::SpendFocus: {
         const auto spent = std::min(focus, args[0]);
-        if (spent) return {Remove(kFocusStatus, spent),
-                           Block(Amount(static_cast<std::uint64_t>(spent) * args[1]))};
+        if (spent)
+          return {Remove(kFocusStatus, spent),
+                  Block(Amount(static_cast<std::uint64_t>(spent) * args[1]))};
         break;
       }
       case Rule::ConvertFocus:
@@ -249,13 +280,15 @@ class CardRule final : public IContentRule {
         break;
       case Rule::DrawnEnergy: {
         std::uint64_t energy = 0;
-        for (const auto& card : view.lastDrawnCards) energy += std::max(card.energyCost, 0);
+        for (const auto& card : view.lastDrawnCards)
+          energy += std::max(card.energyCost, 0);
         return {Energy(Amount(energy))};
       }
       case Rule::DrawPileDamage:
         return {Hit(Amount(view.ownDrawCount))};
       case Rule::EmptyHandBonus:
-        if (view.ownHand.empty()) return {Draw(static_cast<std::uint32_t>(args[0])), Energy(args[0])};
+        if (view.ownHand.empty())
+          return {Draw(static_cast<std::uint32_t>(args[0])), Energy(args[0])};
         break;
       case Rule::PriorPlays: {
         // P6 已登记本次成功付费的出牌。按本人的整场次数计，不计本次。
@@ -263,14 +296,18 @@ class CardRule final : public IContentRule {
         return {Hit(Amount(played ? played - 1 : 0))};
       }
       case Rule::DrawWithoutAttack:
-        if (!CountInHand(view, Attack)) return {Draw(static_cast<std::uint32_t>(args[0]))};
+        if (!CountInHand(view, Attack))
+          return {Draw(static_cast<std::uint32_t>(args[0]))};
         break;
       case Rule::DebuffDamage: {
         // 与 P6 的人工制品分类一致，负属性按独立状态 ID 计种，不数层数。
         const int types = (vulnerable > 0) + (Stacks(enemy, kWeakStatus) > 0) +
-                          (Stacks(enemy, kPoisonStatus) > 0) + (Stacks(enemy, kFrailStatus) > 0) +
-                          (Stacks(enemy, kRendStatus) > 0) + (Stacks(enemy, kStrengthStatus) < 0) +
-                          (Stacks(enemy, kDexterityStatus) < 0) + (Stacks(enemy, kPetrifyStatus) > 0) +
+                          (Stacks(enemy, kPoisonStatus) > 0) +
+                          (Stacks(enemy, kFrailStatus) > 0) +
+                          (Stacks(enemy, kRendStatus) > 0) +
+                          (Stacks(enemy, kStrengthStatus) < 0) +
+                          (Stacks(enemy, kDexterityStatus) < 0) +
+                          (Stacks(enemy, kPetrifyStatus) > 0) +
                           (Stacks(enemy, kTemporaryStrengthStatus) < 0) +
                           (Stacks(enemy, kTemporaryDexterityStatus) < 0);
         return {Hit(Scaled(args, types))};
@@ -285,21 +322,27 @@ class CardRule final : public IContentRule {
 };
 
 const CardRule kRules[] = {
-    {Rule::BlockDamage, 0}, {Rule::DoubleVulnerable, 0}, {Rule::VulnerableDamage, 2},
-    {Rule::ExtraHitIfVulnerable, 1}, {Rule::StrengthBlock, 2}, {Rule::VulnerableStrength, 0},
-    {Rule::ContinueOnAttack, 0}, {Rule::PoisonIfPoisoned, 1}, {Rule::HitsPerSkill, 1},
-    {Rule::HandPenalty, 2}, {Rule::ExhaustDamage, 2}, {Rule::ExhaustThreshold, 2},
-    {Rule::AllyBlock, 0}, {Rule::ExtraHitsAfterHpLoss, 2}, {Rule::BlockAfterExhaust, 1},
-    {Rule::StrikeDamage, 2}, {Rule::BlockPerExhaust, 1}, {Rule::HitsPerExhaust, 1},
-    {Rule::GeneratePerExhaust, 2}, {Rule::BlockOnDrawnSkill, 1}, {Rule::EnemyPoisonBlock, 0},
-    {Rule::BattleDrawDamage, 0}, {Rule::RoundDiscardDamage, 2},
-    {Rule::DrawPerDiscard, 0}, {Rule::ShivsPerDiscard, 1},
-    {Rule::FocusBlock, 0}, {Rule::HitWithoutFocus, 1}, {Rule::FocusPenalty, 1},
-    {Rule::FocusOnKill, 1}, {Rule::DrawOnRend, 2}, {Rule::GainWithoutFocus, 1},
-    {Rule::SpendFocus, 2}, {Rule::ConvertFocus, 0}, {Rule::DrawnEnergy, 0},
-    {Rule::TopCardBonus, 1}, {Rule::BlockPerDiscard, 1}, {Rule::LeftmostDamage, 1},
-    {Rule::DrawWithoutAttack, 1}, {Rule::DebuffDamage, 2}, {Rule::EmptyHandBonus, 1},
-    {Rule::PriorPlays, 0}, {Rule::DrawPileDamage, 0}};
+    {Rule::BlockDamage, 0},        {Rule::DoubleVulnerable, 0},
+    {Rule::VulnerableDamage, 2},   {Rule::ExtraHitIfVulnerable, 1},
+    {Rule::StrengthBlock, 2},      {Rule::VulnerableStrength, 0},
+    {Rule::ContinueOnAttack, 0},   {Rule::PoisonIfPoisoned, 1},
+    {Rule::HitsPerSkill, 1},       {Rule::HandPenalty, 2},
+    {Rule::ExhaustDamage, 2},      {Rule::ExhaustThreshold, 2},
+    {Rule::AllyBlock, 0},          {Rule::ExtraHitsAfterHpLoss, 2},
+    {Rule::BlockAfterExhaust, 1},  {Rule::StrikeDamage, 2},
+    {Rule::BlockPerExhaust, 1},    {Rule::HitsPerExhaust, 1},
+    {Rule::GeneratePerExhaust, 2}, {Rule::BlockOnDrawnSkill, 1},
+    {Rule::EnemyPoisonBlock, 0},   {Rule::BattleDrawDamage, 0},
+    {Rule::RoundDiscardDamage, 2}, {Rule::DrawPerDiscard, 0},
+    {Rule::ShivsPerDiscard, 1},    {Rule::FocusBlock, 0},
+    {Rule::HitWithoutFocus, 1},    {Rule::FocusPenalty, 1},
+    {Rule::FocusOnKill, 1},        {Rule::DrawOnRend, 2},
+    {Rule::GainWithoutFocus, 1},   {Rule::SpendFocus, 2},
+    {Rule::ConvertFocus, 0},       {Rule::DrawnEnergy, 0},
+    {Rule::TopCardBonus, 1},       {Rule::BlockPerDiscard, 1},
+    {Rule::LeftmostDamage, 1},     {Rule::DrawWithoutAttack, 1},
+    {Rule::DebuffDamage, 2},       {Rule::EmptyHandBonus, 1},
+    {Rule::PriorPlays, 0},         {Rule::DrawPileDamage, 0}};
 
 }  // namespace
 
@@ -315,27 +358,36 @@ void FinalizePools(std::vector<CardInfo>& entries) {
     if (entry.kind == Skill) skills.push_back(entry.id);
   }
   const auto publish = [](CardInfo& entry, CardForm base, CardForm upgraded) {
-    entry.playable = CardDefinition{entry.id, std::string(entry.name), std::move(base),
-                                    std::move(upgraded)};
+    entry.playable = CardDefinition{entry.id, std::string(entry.name),
+                                    std::move(base), std::move(upgraded)};
   };
   for (auto& entry : entries) {
-    if (entry.id == CardId(CardPool::Colorless, 14) || entry.id == CardId(CardPool::Colorless, 15)) {
-      const auto& allowed = entry.id == CardId(CardPool::Colorless, 14) ? skills : attacks;
+    if (entry.id == CardId(CardPool::Colorless, 14) ||
+        entry.id == CardId(CardPool::Colorless, 15)) {
+      const auto& allowed =
+          entry.id == CardId(CardPool::Colorless, 14) ? skills : attacks;
       if (allowed.empty()) continue;
-      const auto search = Self(0, {
-          PrimitiveEffectSpec{TargetBinding::Actor,
-                             RequestChoiceSpec{{TargetDomain::OwnDraw, 1, 1}, allowed}},
-          PrimitiveEffectSpec{TargetBinding::ChoiceTargets, MoveChosenCardsSpec{CardZone::Hand}}});
+      const auto search = Self(
+          0, {PrimitiveEffectSpec{
+                  TargetBinding::Actor,
+                  RequestChoiceSpec{{TargetDomain::OwnDraw, 1, 1}, allowed}},
+              PrimitiveEffectSpec{TargetBinding::ChoiceTargets,
+                                  MoveChosenCardsSpec{CardZone::Hand}}});
       publish(entry, Exhaust(search), search);
-    } else if (entry.id == CardId(CardPool::Ironclad, 226) && !nonAttacks.empty()) {
+    } else if (entry.id == CardId(CardPool::Ironclad, 226) &&
+               !nonAttacks.empty()) {
       const auto exhaust = AllHand(CardZone::Exhaust, nonAttacks);
       publish(entry, Self(1, {exhaust, Dynamic(Rule::BlockPerExhaust, {5})}),
-                     Self(1, {exhaust, Dynamic(Rule::BlockPerExhaust, {7})}));
-    } else if (entry.id == CardId(CardPool::Ironclad, 315) && !attacks.empty()) {
+              Self(1, {exhaust, Dynamic(Rule::BlockPerExhaust, {7})}));
+    } else if (entry.id == CardId(CardPool::Ironclad, 315) &&
+               !attacks.empty()) {
       const auto select = AllHand(std::nullopt, attacks);
       const auto rock = [&](bool upgraded) {
-        return Self(0, {select, PrimitiveEffectSpec{TargetBinding::Actor,
-            TransformSelectedCardsSpec{{CardId(CardPool::Special, 1), upgraded}}}});
+        return Self(
+            0, {select, PrimitiveEffectSpec{
+                            TargetBinding::Actor,
+                            TransformSelectedCardsSpec{
+                                {CardId(CardPool::Special, 1), upgraded}}}});
       };
       publish(entry, rock(false), rock(true));
     }
@@ -350,14 +402,16 @@ void FinalizePools(std::vector<CardInfo>& entries) {
       for (const auto& card : entries) {
         // 常规索引中狂宴、时候未到明确禁止战斗内随机生成，不影响战后奖励。
         if (card.id == CardId(CardPool::Ironclad, 302) ||
-            card.id == CardId(CardPool::Ironclad, 312)) continue;
+            card.id == CardId(CardPool::Ironclad, 312))
+          continue;
         if (card.pool == CardPool::Ironclad && card.IsCharacterReward(true) &&
             (card.id == entry.id || card.CanPlayForm(upgraded))) {
           args.push_back(static_cast<std::int32_t>(card.id));
         }
       }
       std::sort(args.begin() + 1, args.end());
-      return Self(1, {AllHand(CardZone::Exhaust), Dynamic(Rule::GeneratePerExhaust, std::move(args))});
+      return Self(1, {AllHand(CardZone::Exhaust),
+                      Dynamic(Rule::GeneratePerExhaust, std::move(args))});
     };
     publish(entry, stoke(false), stoke(true));
   }
@@ -367,7 +421,8 @@ void FinalizePools(std::vector<CardInfo>& entries) {
 
 namespace cts::content {
 
-const battle::IContentRule* CardRegistry::findRule(battle::ContentRuleId id) const {
+const battle::IContentRule* CardRegistry::findRule(
+    battle::ContentRuleId id) const {
   for (const auto& rule : cards::kRules) {
     if (rule.id() == id) return &rule;
   }

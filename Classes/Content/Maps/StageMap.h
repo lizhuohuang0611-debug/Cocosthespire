@@ -13,7 +13,16 @@ namespace cts::content {
 
 struct SaveLoadAccess;
 
-enum class RoomType { Monster, Event, Shop, Campfire, Elite, Chest, Boss, Dragon };
+enum class RoomType {
+  Monster,
+  Event,
+  Shop,
+  Campfire,
+  Elite,
+  Chest,
+  Boss,
+  Dragon
+};
 using MapNodeId = std::size_t;
 using MapPath = std::vector<MapNodeId>;
 

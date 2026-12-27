@@ -23,8 +23,8 @@ struct BattleState;
   说    明：仅在当前调用读取，不跨行为保存指针。
  ***************************************************************************/
 const CardDefinition* FindBattleCard(const BattleState& state,
-                                    const std::vector<CardDefinition>& initial,
-                                    CardDefinitionId id);
+                                     const std::vector<CardDefinition>& initial,
+                                     CardDefinitionId id);
 
 /***************************************************************************
   类型名称：CardMutationSystem
@@ -43,7 +43,7 @@ class CardMutationSystem {
     返 回 值：成功（包括空结果）为 true。
     说    明：造牌使用独立效果随机流；复制新 ID；变化保留原 ID 与位置。
    ***************************************************************************/
-  // Some acquisition rules attach an instance modifier as part of creation.
+  // 部分获取规则会在创建实例时附加修正。
   enum class GeneratedModifier { None, FreeThisTurn, ExhaustOnPlay };
   static bool Generate(BattleState& state, const ContentRegistry& registry,
                        const std::vector<PlayerId>& owners,
@@ -54,8 +54,10 @@ class CardMutationSystem {
   static bool Transform(BattleState& state, const ContentRegistry& registry,
                         PlayerId owner, const TransformSelectedCardsSpec& spec);
   // 敌方转化指定定义，范围仅手牌、抽牌及弃牌；移出不计消耗。
-  static bool ReplaceInPiles(BattleState& state, const ContentRegistry& registry, PlayerId owner,
-                             CardDefinitionId from, CardDefinitionId to, std::uint32_t removeFirst = 0);
+  static bool ReplaceInPiles(BattleState& state,
+                             const ContentRegistry& registry, PlayerId owner,
+                             CardDefinitionId from, CardDefinitionId to,
+                             std::uint32_t removeFirst = 0);
 };
 
 /***************************************************************************

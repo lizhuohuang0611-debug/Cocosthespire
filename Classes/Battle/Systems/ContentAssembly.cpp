@@ -26,7 +26,7 @@ namespace {
   说    明：只在本次组装内读取。
  ***************************************************************************/
 template <typename T, typename Key>
-const T* Unique(const std::vector<T>& items, Key key, Key T::*member) {
+const T* Unique(const std::vector<T>& items, Key key, Key T::* member) {
   const T* result = nullptr;
   for (const auto& item : items) {
     if (item.*member == key) {
@@ -53,12 +53,16 @@ bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
     return false;
   }
   const auto& rule = form.playTargets;
-  if (form.energyCost < 0 || form.energyOnDraw < 0 || form.energyOnExhaust < 0 || form.endTurnDamage < 0 ||
-      form.endTurnVulnerable < 0 || form.cardClass > CardClass::Power || form.reduction > CostReduction::TeamExhausted ||
-      (form.xCost && (form.energyCost != 0 || form.unplayable || form.reduction != CostReduction::None)) ||
-      (form.unplayable && (!form.effects.empty() || rule.domain != TargetDomain::None)) ||
-      (form.cardClass == CardClass::Power && form.exhaustOnPlay) || rule.minCount > rule.maxCount ||
-      rule.maxCount > 1) {
+  if (form.energyCost < 0 || form.energyOnDraw < 0 ||
+      form.energyOnExhaust < 0 || form.endTurnDamage < 0 ||
+      form.endTurnVulnerable < 0 || form.cardClass > CardClass::Power ||
+      form.reduction > CostReduction::TeamExhausted ||
+      (form.xCost && (form.energyCost != 0 || form.unplayable ||
+                      form.reduction != CostReduction::None)) ||
+      (form.unplayable &&
+       (!form.effects.empty() || rule.domain != TargetDomain::None)) ||
+      (form.cardClass == CardClass::Power && form.exhaustOnPlay) ||
+      rule.minCount > rule.maxCount || rule.maxCount > 1) {
     return false;
   }
   switch (rule.domain) {
@@ -77,9 +81,8 @@ bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
   const std::vector<EntityId> targets =
       rule.maxCount == 0 ? std::vector<EntityId>{}
                          : std::vector<EntityId>{EntityId{2}};
-  return !std::holds_alternative<ActionFault>(
-      RuntimeEffectSystem::Resolve(form.effects, EntityId{1}, targets, &registry,
-                                   std::nullopt, true));
+  return !std::holds_alternative<ActionFault>(RuntimeEffectSystem::Resolve(
+      form.effects, EntityId{1}, targets, &registry, std::nullopt, true));
 }
 }  // namespace
 
@@ -90,8 +93,8 @@ bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
   返 回 值：普通形态及存在的升级形态全部合法为 true。
   说    明：只做解析预检，不改变 RNG、资源或行为队列。
  ***************************************************************************/
-bool ContentAssembly::ValidateCardDefinition(
-    const CardDefinition& definition, const ContentRegistry& registry) {
+bool ContentAssembly::ValidateCardDefinition(const CardDefinition& definition,
+                                             const ContentRegistry& registry) {
   return ValidForm(definition.base, registry) &&
          (!definition.upgraded || ValidForm(*definition.upgraded, registry));
 }
@@ -120,31 +123,35 @@ std::optional<TurnConfig> ContentAssembly::Build(
   std::vector<PlayerId> players;
   std::vector<EntityId> entities;
   for (const auto& player : state.players) {
-    if (std::find(players.begin(), players.end(), player.player) != players.end()) {
+    if (std::find(players.begin(), players.end(), player.player) !=
+        players.end()) {
       return std::nullopt;
     }
     players.push_back(player.player);
     entities.push_back(player.entity);
-    const auto* binding = Unique(seats, player.player, &SeatContentBinding::player);
+    const auto* binding =
+        Unique(seats, player.player, &SeatContentBinding::player);
     if (!binding) return std::nullopt;
     const auto* character = registry.findCharacter(binding->character);
     if (!character || character->id != binding->character ||
         character->baseMaxHp <= 0 || character->baseEnergy < 0) {
       return std::nullopt;
     }
-    config.seats.push_back({player.player, character->baseEnergy,
-                            character->drawPerTurn});
+    config.seats.push_back(
+        {player.player, character->baseEnergy, character->drawPerTurn});
     for (const auto& hook : character->hooks) {
       config.hooks.push_back({player.entity, hook, &registry});
     }
     for (const auto id : binding->relics) {
       const auto* relic = registry.findRelic(id);
-      if (!relic || relic->id != id || relic->dragonEffect > DragonRelicEffect::EndHandGuard)
+      if (!relic || relic->id != id ||
+          relic->dragonEffect > DragonRelicEffect::EndHandGuard)
         return std::nullopt;
       if (relic->dragonEffect != DragonRelicEffect::None) {
         config.seats.back().dragonEffects.push_back(relic->dragonEffect);
       }
-      if (relic->drawOnFirstHeavyAttack) config.seats.back().drawOnFirstHeavyAttack = true;
+      if (relic->drawOnFirstHeavyAttack)
+        config.seats.back().drawOnFirstHeavyAttack = true;
       EventRelicRuntime::Install(config.seats.back().eventRelics, id);
       for (const auto& hook : relic->hooks) {
         config.hooks.push_back({player.entity, hook, &registry});
@@ -154,67 +161,83 @@ std::optional<TurnConfig> ContentAssembly::Build(
   std::optional<EntityId> taotie, angel;
   for (const auto& enemy : state.enemies) {
     entities.push_back(enemy.entity);
-    const auto* binding = Unique(enemies, enemy.entity, &EnemyContentBinding::enemy);
+    const auto* binding =
+        Unique(enemies, enemy.entity, &EnemyContentBinding::enemy);
     if (!binding) return std::nullopt;
     const auto* definition = registry.findEnemy(binding->definition);
-    if (!definition || definition->id != binding->definition || definition->maxHp <= 0 ||
-        definition->mechanic > BossMechanic::Dragon || definition->monster > MonsterMechanic::InfectionMinion ||
-        (definition->mechanic != BossMechanic::None && definition->monster != MonsterMechanic::None) ||
-        definition->openingBlock < 0 ||
-        definition->openingArtifact < 0 || (definition->secondPhaseHp && *definition->secondPhaseHp <= 0)) {
+    if (!definition || definition->id != binding->definition ||
+        definition->maxHp <= 0 || definition->mechanic > BossMechanic::Dragon ||
+        definition->monster > MonsterMechanic::InfectionMinion ||
+        (definition->mechanic != BossMechanic::None &&
+         definition->monster != MonsterMechanic::None) ||
+        definition->openingBlock < 0 || definition->openingArtifact < 0 ||
+        (definition->secondPhaseHp && *definition->secondPhaseHp <= 0)) {
       return std::nullopt;
     }
     std::vector<StatusTypeId> openingTypes;
     for (const auto& status : definition->openingStatuses) {
       if (status.stacks <= 0 || status.status == kArtifactStatus ||
           !StatusSystem::CanApply(status.status, status.stacks) ||
-          std::find(openingTypes.begin(), openingTypes.end(), status.status) != openingTypes.end()) {
+          std::find(openingTypes.begin(), openingTypes.end(), status.status) !=
+              openingTypes.end()) {
         return std::nullopt;
       }
       openingTypes.push_back(status.status);
     }
     const auto* policy = registry.findEnemyPolicy(definition->policy);
     if (!policy && definition->mechanic != BossMechanic::Hematite &&
-        definition->mechanic != BossMechanic::Obsidian) return std::nullopt;
+        definition->mechanic != BossMechanic::Obsidian)
+      return std::nullopt;
     // 每个随从归属其前方最近的对应本体；孤立随从不是合法遭遇。
     std::optional<EntityId> parent;
     switch (definition->mechanic) {
-      case BossMechanic::Taotie: taotie = enemy.entity; break;
-      case BossMechanic::Angel: angel = enemy.entity; break;
-      case BossMechanic::Hematite: case BossMechanic::Obsidian:
+      case BossMechanic::Taotie:
+        taotie = enemy.entity;
+        break;
+      case BossMechanic::Angel:
+        angel = enemy.entity;
+        break;
+      case BossMechanic::Hematite:
+      case BossMechanic::Obsidian:
         if (!taotie) return std::nullopt;
         parent = taotie;
         break;
-      case BossMechanic::CherubA: case BossMechanic::CherubB:
+      case BossMechanic::CherubA:
+      case BossMechanic::CherubB:
         if (!angel) return std::nullopt;
         parent = angel;
         break;
-      default: break;
+      default:
+        break;
     }
     const auto multiplier = state.enemyScalingMultiplier;
     auto secondPhaseHp = definition->secondPhaseHp;
-    if (secondPhaseHp) *secondPhaseHp = ScaleEnemyValue(*secondPhaseHp, multiplier);
+    if (secondPhaseHp)
+      *secondPhaseHp = ScaleEnemyValue(*secondPhaseHp, multiplier);
     auto openingStatuses = definition->openingStatuses;
     for (auto& status : openingStatuses) {
-      if (status.status == kMetallicizeStatus) status.stacks = ScaleEnemyValue(status.stacks, multiplier);
+      if (status.status == kMetallicizeStatus)
+        status.stacks = ScaleEnemyValue(status.stacks, multiplier);
     }
-    config.enemies.push_back({enemy.entity, 0, policy, definition->mechanic,
-                              ScaleEnemyValue(definition->openingBlock, multiplier),
-                              ScaleEnemyValue(definition->openingArtifact, multiplier),
-                              secondPhaseHp, parent, std::move(openingStatuses), definition->monster});
+    config.enemies.push_back(
+        {enemy.entity, 0, policy, definition->mechanic,
+         ScaleEnemyValue(definition->openingBlock, multiplier),
+         ScaleEnemyValue(definition->openingArtifact, multiplier),
+         secondPhaseHp, parent, std::move(openingStatuses),
+         definition->monster});
   }
   std::sort(entities.begin(), entities.end());
   if (std::adjacent_find(entities.begin(), entities.end()) != entities.end()) {
     return std::nullopt;
   }
   for (const auto& instance : state.cardInstances) {
-    if (std::find(players.begin(), players.end(), instance.owner) == players.end()) {
+    if (std::find(players.begin(), players.end(), instance.owner) ==
+        players.end()) {
       return std::nullopt;
     }
-    const auto it = std::find_if(config.cards.begin(), config.cards.end(),
-                                 [&](const auto& card) {
-      return card.id == instance.definition;
-    });
+    const auto it = std::find_if(
+        config.cards.begin(), config.cards.end(),
+        [&](const auto& card) { return card.id == instance.definition; });
     if (it != config.cards.end()) {
       if (instance.upgraded && !it->upgraded) return std::nullopt;
       continue;

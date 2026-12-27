@@ -7,22 +7,17 @@
 
 namespace cocosthespire {
 
-/// Returns up to 100 local results. Missing or unreadable files are skipped independently.
-/// Recording order is preserved per file; the next result from each file is compared by start
-/// time. If both files contain an id, the victory/defeat takes precedence.
+/// 最多返回 100 条本地结果，分别跳过缺失或不可读的文件。
+/// 各文件内按记录顺序读取，跨文件按开始时间归并。同一局优先保留胜负记录。
 std::vector<cts::content::RunStatistics> LoadRunHistory();
-/// Records an unassisted terminal result in its local history file. Within that file, an already
-/// recorded run id is a successful no-op except for missing replay references on a matching result.
-/// Does not queue failures.
+/// 直接写入本地终局记录。重复局号只为相同结果补齐回放引用，写入失败不入队。
 bool StoreRunHistory(const cts::content::RunStatistics& statistics);
-/// Called with the authoritative result at run completion or abandonment. Returns true if that
-/// result was recorded, already present, or ineligible. Failed writes are retained in separate
-/// process-local queues (the newest 100 distinct run ids per file) for retry.
+/// 在完成或放弃冒险时传入权威结果。已记录、已存在或无需记录时返回真。失败项按文件在进程内排队，各保留最近 100 个不同局号。
 bool ArchiveTerminalRun(const cts::content::RunStatistics& statistics) noexcept;
-/// Tries to persist all pending results; returns true only if none remain.
+/// 尝试写入所有待处理结果，队列全部清空才返回真。
 bool RetryPendingRunHistory() noexcept;
 bool HasPendingRunHistory() noexcept;
 
-} // namespace cocosthespire
+}  // namespace cocosthespire
 
-#endif // COCOSTHESPIRE_COMMON_RUN_HISTORY_H_
+#endif  // COCOSTHESPIRE_COMMON_RUN_HISTORY_H_

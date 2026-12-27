@@ -20,28 +20,29 @@ class OnlineBattleClient;
 
 namespace cocosthespire {
 
-class OnlineBattleView final : public IBattleViewClient
-{
-public:
-    explicit OnlineBattleView(battle::IBattleClient& client);
+class OnlineBattleView final : public IBattleViewClient {
+ public:
+  explicit OnlineBattleView(battle::IBattleClient& client);
 
-    battle::CommandId submit(battle::BattleViewStamp observed,
-                             battle::BattleCommand command) override;
-    std::optional<battle::BattleSnapshot> latestSnapshot() const override;
-    std::vector<battle::BattleUpdate> pollUpdates() override;
-    std::vector<battle::CardView> PileCards(battle::CardZone zone) const override;
+  battle::CommandId submit(battle::BattleViewStamp observed,
+                           battle::BattleCommand command) override;
+  std::optional<battle::BattleSnapshot> latestSnapshot() const override;
+  std::vector<battle::BattleUpdate> pollUpdates() override;
+  std::vector<battle::CardView> PileCards(battle::CardZone zone) const override;
 
-    const CardData* FindCard(battle::CardDefinitionId definition) const override;
-    const CardData* FindCardForm(battle::CardDefinitionId definition, bool upgraded) const override;
-    std::string EnemyName(battle::EntityId entity) const override;
+  const CardData* FindCard(battle::CardDefinitionId definition) const override;
+  const CardData* FindCardForm(battle::CardDefinitionId definition,
+                               bool upgraded) const override;
+  std::string EnemyName(battle::EntityId entity) const override;
 
-private:
-    const CardData* BuildCard(battle::CardDefinitionId definition, bool upgraded) const;
+ private:
+  const CardData* BuildCard(battle::CardDefinitionId definition,
+                            bool upgraded) const;
 
-    battle::IBattleClient& client_;
-    const cts::network::OnlineBattleClient* online_client_;
-    mutable std::unordered_map<std::uint32_t, CardData> card_cache_;
-    mutable std::unordered_map<std::uint32_t, CardData> upgraded_card_cache_;
+  battle::IBattleClient& client_;
+  const cts::network::OnlineBattleClient* online_client_;
+  mutable std::unordered_map<std::uint32_t, CardData> card_cache_;
+  mutable std::unordered_map<std::uint32_t, CardData> upgraded_card_cache_;
 };
 
 }  // namespace cocosthespire

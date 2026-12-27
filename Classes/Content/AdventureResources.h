@@ -31,7 +31,13 @@ struct PendingBenefit {
   unsigned remaining = 1;
 };
 
-enum class PotionRewardSource : std::uint8_t { Starting = 1, Map, Event, Battle, Relic };
+enum class PotionRewardSource : std::uint8_t {
+  Starting = 1,
+  Map,
+  Event,
+  Battle,
+  Relic
+};
 
 struct SeatAssets {
   battle::CharacterDefinitionId character;
@@ -52,14 +58,14 @@ struct SeatAssets {
   BossRewards bosses;
   std::map<std::pair<int, MapNodeId>, ShopStock> shops;
   std::vector<PotionId> drops;  // 掉落时已锁定品种，不在领取时重抽。
-  // Only the live run needs exact attribution. Old solo saves still use the generic
-  // reward path, retaining the original queue layout and pending front entry.
+  // 仅当前冒险需要精确归因。旧单机存档沿用通用奖励流程，保留队列布局和待处理队首。
   std::vector<std::optional<PotionRewardSource>> dropSources;
   void QueuePotionDrop(PotionId id, PotionRewardSource source);
   bool showingDrop = false;
   bool lizardTailSpent = false;
   std::uint32_t potionRolls = 0;
-  int nextBattleEnergy = 0, nextBattleDraw = 0;  // 上一战的斩杀收益，入场只读，终局替换。
+  int nextBattleEnergy = 0,
+      nextBattleDraw = 0;  // 上一战的斩杀收益，入场只读，终局替换。
   bool AddRelic(battle::RelicDefinitionId id);
   bool TradeIn(battle::RelicDefinitionId id);
 };
@@ -69,7 +75,8 @@ enum class CampAction { Rest, Upgrade, Remove };
 // 只在房间交界持有永久记录。事件用 EventPlayer 的只读视图进行资格和目标检查。
 class AdventureResources {
  public:
-  explicit AdventureResources(const std::vector<AdventureSeat>& seats, std::uint64_t seed = 0);
+  explicit AdventureResources(const std::vector<AdventureSeat>& seats,
+                              std::uint64_t seed = 0);
   const std::vector<EventPlayer>& Players() const { return players_; }
   const SeatAssets* Assets(battle::PlayerId player) const;
   bool Ready() const;
@@ -82,14 +89,16 @@ class AdventureResources {
   // 先在副本结算整队，成功后才提交房间和个人记录。不能传入自造的 EventResult。
   bool SettleEvent(EventRun& rooms, const EventTargets& targets = {},
                    const EventRelicTargets& tradeIns = {});
-  const std::vector<battle::DeckEntry>* EventOffer(EventId event, battle::PlayerId player,
+  const std::vector<battle::DeckEntry>* EventOffer(EventId event,
+                                                   battle::PlayerId player,
                                                    std::size_t group) const;
-  bool ChooseEventCard(EventId event, battle::PlayerId player, std::size_t group,
-                       std::optional<std::size_t> selected);
+  bool ChooseEventCard(EventId event, battle::PlayerId player,
+                       std::size_t group, std::optional<std::size_t> selected);
 
   // 必须实际抵达火堆，入场效果与每个人的三选一分别结算。
   bool ArriveCampfire(const EventRun& rooms);
-  bool UseCampfire(const EventRun& rooms, battle::PlayerId player, CampAction action,
+  bool UseCampfire(const EventRun& rooms, battle::PlayerId player,
+                   CampAction action,
                    std::optional<std::size_t> target = std::nullopt);
 
  private:
@@ -100,15 +109,20 @@ class AdventureResources {
   using OfferKey = std::pair<battle::PlayerId, std::size_t>;
   EventPlayer* Find(battle::PlayerId player);
   bool Apply(const EventResult& result);
-  static void OnCardAdded(EventPlayer& player, SeatAssets& assets, battle::DeckEntry& card);
+  static void OnCardAdded(EventPlayer& player, SeatAssets& assets,
+                          battle::DeckEntry& card);
   static bool GainRegularRelic(EventPlayer& player, SeatAssets& assets,
-                               battle::RelicDefinitionId id, battle::DecisionRandom& random);
-  const RelicOffer* OpenRelics(const EventRun& rooms, battle::PlayerId player, RelicRoom source);
-  bool ChooseRelic(battle::PlayerId player, RoomKey room, std::optional<std::size_t> slot,
+                               battle::RelicDefinitionId id,
+                               battle::DecisionRandom& random);
+  const RelicOffer* OpenRelics(const EventRun& rooms, battle::PlayerId player,
+                               RelicRoom source);
+  bool ChooseRelic(battle::PlayerId player, RoomKey room,
+                   std::optional<std::size_t> slot,
                    std::optional<std::size_t> copyTarget);
   void RefreshEventRelics(int stage, int floor);
   void EnterMap(int stage);
-  std::optional<PotionRewardSource> NextPotionSource(battle::PlayerId player) const;
+  std::optional<PotionRewardSource> NextPotionSource(
+      battle::PlayerId player) const;
   std::uint64_t seed_;
   std::set<battle::PlayerId> disabledUncommon_;
   std::vector<EventPlayer> players_;

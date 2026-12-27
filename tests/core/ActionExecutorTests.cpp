@@ -118,7 +118,8 @@ bool runActionExecutorTests() {
   ActionExecutor executor(state);
 
   passed = check(executor.runUntilBlocked() == ExecutorState::Idle,
-                 "Empty executor is idle") && passed;
+                 "Empty executor is idle") &&
+           passed;
 
   // 根步骤 0 登记 A、B；A 又登记 X、Y。正确顺序是 0,A,X,Y,B。
   std::vector<std::unique_ptr<GameAction>> children_a;
@@ -142,10 +143,12 @@ bool runActionExecutorTests() {
   passed = check(executor.runUntilBlocked() == ExecutorState::Idle &&
                      trace == std::vector<int>{0, 1, 2, 3, 4} &&
                      !executor.lastFault(),
-                 "Descendants finish before next sibling") && passed;
+                 "Descendants finish before next sibling") &&
+           passed;
   passed = check(executor.runUntilBlocked() == ExecutorState::Idle &&
                      trace.size() == 5,
-                 "Completed actions are not repeated") && passed;
+                 "Completed actions are not repeated") &&
+           passed;
 
   bool rejected_null = false;
   try {
@@ -165,10 +168,11 @@ bool runActionExecutorTests() {
   state.players.push_back(player1);
   state.players.push_back(player2);
   executor.begin(std::make_unique<EnergyProbeAction>(PlayerId{1}));
-  passed = check(executor.runUntilBlocked() == ExecutorState::Idle &&
-                     state.players[0].energy == 2 &&
-                     state.players[1].energy == 3,
-                 "Action mutates authoritative player state") && passed;
+  passed =
+      check(executor.runUntilBlocked() == ExecutorState::Idle &&
+                state.players[0].energy == 2 && state.players[1].energy == 3,
+            "Action mutates authoritative player state") &&
+      passed;
 
   // 验证故障步骤登记的后续行为及祖先计划中的后续兄弟均不执行。
   std::vector<std::unique_ptr<GameAction>> fault_children;
@@ -180,7 +184,8 @@ bool runActionExecutorTests() {
   passed = check(executor.runUntilBlocked() == ExecutorState::Stopped &&
                      executor.lastFault() == ActionFaultCode::InvalidEffect &&
                      trace == std::vector<int>{6, 7},
-                 "Fault discards remaining action chain") && passed;
+                 "Fault discards remaining action chain") &&
+           passed;
   // 内部故障不是普通的规则拒绝；停止后不能继续本场执行。
   bool rejected_stopped = false;
   try {
@@ -191,7 +196,8 @@ bool runActionExecutorTests() {
   passed = check(rejected_stopped &&
                      executor.runUntilBlocked() == ExecutorState::Stopped &&
                      trace == std::vector<int>{6, 7},
-                 "Stopped executor cannot restart") && passed;
+                 "Stopped executor cannot restart") &&
+           passed;
 
   int count = 0;
   // 设置较小的执行上限，使无限生成行为的测试快速结束。
@@ -199,17 +205,19 @@ bool runActionExecutorTests() {
   limited.begin(std::make_unique<TraceAction>(trace, 11));
   const auto first_chain = limited.runUntilBlocked();
   limited.begin(std::make_unique<LoopProbeAction>(count));
-  passed = check(first_chain == ExecutorState::Idle &&
-                     limited.runUntilBlocked() == ExecutorState::Stopped &&
-                     limited.lastFault() == ActionFaultCode::StepLimit &&
-                     count == 3,
-                 "Per-chain step limit stops infinite follow-ups") && passed;
+  passed =
+      check(first_chain == ExecutorState::Idle &&
+                limited.runUntilBlocked() == ExecutorState::Stopped &&
+                limited.lastFault() == ActionFaultCode::StepLimit && count == 3,
+            "Per-chain step limit stops infinite follow-ups") &&
+      passed;
 
   ActionExecutor throwing(state);
   throwing.begin(std::make_unique<ThrowProbeAction>());
   passed = check(throwing.runUntilBlocked() == ExecutorState::Stopped &&
                      throwing.lastFault() == ActionFaultCode::StateInvariant,
-                 "Unexpected exception stops executor") && passed;
+                 "Unexpected exception stops executor") &&
+           passed;
   return passed;
 }
 

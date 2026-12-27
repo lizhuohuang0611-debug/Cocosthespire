@@ -10,14 +10,13 @@
 namespace cocosthespire {
 namespace mock {
 
-struct EnemySpec
-{
-    std::string name;
-    int max_hp = 30;
-    int attack = 8;
-    int defend = 0;
-    int buff = 0;
-    bool boss = false;
+struct EnemySpec {
+  std::string name;
+  int max_hp = 30;
+  int attack = 8;
+  int defend = 0;
+  int buff = 0;
+  bool boss = false;
 };
 
 const CharacterData& GetCharacter(CharacterId id);

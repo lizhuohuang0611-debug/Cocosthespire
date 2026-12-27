@@ -26,9 +26,13 @@ namespace cts::battle {
   说    明：行为对象只保存值，不保存容器指针。
  ***************************************************************************/
 DrawCardsAction::DrawCardsAction(EntityId actor, std::uint32_t remaining,
-                                 bool normal_draw, bool continuation, bool until_hand_full)
-    : actor_(actor), normal_draw_(normal_draw), continuation_(continuation),
-      until_hand_full_(until_hand_full), remaining_(remaining) {}
+                                 bool normal_draw, bool continuation,
+                                 bool until_hand_full)
+    : actor_(actor),
+      normal_draw_(normal_draw),
+      continuation_(continuation),
+      until_hand_full_(until_hand_full),
+      remaining_(remaining) {}
 
 /***************************************************************************
   函数名称：DrawCardsAction::advance
@@ -62,7 +66,9 @@ StepResult DrawCardsAction::advance(ActionContext& context,
     owner->lastDrawn.clear();
     owner->lastDrawnBeforeMutation.reset();
   }
-  if (remaining_ == 0 || (owner->noDrawRound && owner->noDrawRound == state.stamp.round)) return StepCompleted{};
+  if (remaining_ == 0 ||
+      (owner->noDrawRound && owner->noDrawRound == state.stamp.round))
+    return StepCompleted{};
   const auto player = owner->player;
   const bool allow_overflow = !normal_draw_ && !until_hand_full_;
   switch (DrawSystem::Inspect(state, player, remaining_, allow_overflow)) {
@@ -73,7 +79,9 @@ StepResult DrawCardsAction::advance(ActionContext& context,
     case DrawStep::DrawOne: {
       const auto drawn = owner->piles.draw.back();
       auto more = remaining_ > 1 ? std::make_unique<DrawCardsAction>(
-          actor_, remaining_ - 1, normal_draw_, true, until_hand_full_) : nullptr;
+                                       actor_, remaining_ - 1, normal_draw_,
+                                       true, until_hand_full_)
+                                 : nullptr;
       if (!DrawSystem::DrawOne(state, player)) {
         return ActionFault{ActionFaultCode::StateInvariant};
       }

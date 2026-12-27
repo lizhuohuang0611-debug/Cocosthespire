@@ -78,10 +78,9 @@ struct UsePotionCommand {
   功    能：统一命令载荷
   说    明：公共值类型；不持有内部状态引用。
  ***************************************************************************/
-using BattleCommand = std::variant<
-  PlayCardCommand, EndTurnCommand, CancelEndTurnCommand,
-  ChooseTargetCommand, ChooseCardsCommand, UsePotionCommand
->;
+using BattleCommand =
+    std::variant<PlayCardCommand, EndTurnCommand, CancelEndTurnCommand,
+                 ChooseTargetCommand, ChooseCardsCommand, UsePotionCommand>;
 
 /***************************************************************************
   类型名称：ChoiceView
@@ -93,7 +92,8 @@ struct ChoiceView {
   PlayerId owner;
   TargetRule rule;
   std::vector<std::variant<EntityId, CardInstanceId>> options;
-  std::vector<CardView> cardOptions;  // 仅公开本次合法选牌候选；不公开牌堆顺序。
+  std::vector<CardView>
+      cardOptions;  // 仅公开本次合法选牌候选；不公开牌堆顺序。
 };
 
 /***************************************************************************
@@ -293,8 +293,14 @@ struct BattleEndedEvent {
   功    能：通知一次已实际发生的回能或生命恢复。
   说    明：amount 为正的实际增量，不是请求值；零增量无事件。
  ***************************************************************************/
-struct EnergyGainedEvent { PlayerId player; std::int32_t amount; };
-struct HpHealedEvent { PlayerId player; std::int32_t amount; };
+struct EnergyGainedEvent {
+  PlayerId player;
+  std::int32_t amount;
+};
+struct HpHealedEvent {
+  PlayerId player;
+  std::int32_t amount;
+};
 
 /***************************************************************************
   类型名称：BattleEventData
@@ -313,10 +319,10 @@ struct EnemyPhaseChangedEvent {
 };
 enum class CardChangeKind { Acquired, Transformed };
 
-// The card and zone are captured just after mutation, in Hand, Discard, or Exhaust.
-// The event is not published if that instance is hidden or gone at the commit boundary.
-// Acquired means a new battle instance, including copies; it never includes the source.
-// Transformed keeps the instance ID and includes only its previous definition and form.
+// 在变化后立即记录实例和所在牌区，限手牌、弃牌和消耗区。
+// 提交时实例已隐藏或消失则不发布事件。
+// 获取表示新建战斗实例，包括副本，但不含来源实例。
+// 变形保留实例编号，旧信息只包含定义和形态。
 struct CardChangedEvent {
   PlayerId player;
   CardChangeKind kind;
@@ -325,9 +331,8 @@ struct CardChangedEvent {
   std::optional<DeckEntry> previous;
 };
 
-// Owner-only notices for committed hidden results. No previous face, instance,
-// zone, or position. Outcomes are sorted by face, not in mutation or pile order.
-// Network delivery keeps the same sequence, with only the recipient's outcomes.
+// 隐藏结果只通知拥有者，省略旧牌面、实例、牌区和位置。按牌面排序，避免泄露变化或牌堆顺序。
+// 网络分发保留原序号，只发送接收者自己的结果。
 struct HiddenCardChange {
   PlayerId player;
   CardChangeKind kind;
@@ -337,21 +342,20 @@ struct PrivateCardChangeEvent {
   std::vector<HiddenCardChange> outcomes;
 };
 
-// The contributing seat's status-driven attack delta, before block and card
-// relic modifiers. Both amounts are nonnegative and at least one is positive.
+// 统计格挡及卡牌遗物修正前，协助席位通过状态产生的攻击差值。两项均非负且至少一项为正。
 struct AllyAttackAssistEvent {
   PlayerId player;
   std::int32_t prevented, bonus;
 };
 
-using BattleEventData = std::variant<
-  CardPlayedEvent, CardDrawnEvent, CardMovedEvent, PileReshuffledEvent,
-  DamageAppliedEvent, StatusChangedEvent, EnemyIntentChangedEvent, EnemyDiedEvent,
-  ReadyChangedEvent, PhaseChangedEvent, ChoiceRequestedEvent,
-  PlayerDiedEvent, PlayerRevivedEvent, BattleEndedEvent,
-  EnergyGainedEvent, HpHealedEvent, EnemyPhaseChangedEvent, CardChangedEvent, PrivateCardChangeEvent,
-  AllyAttackAssistEvent
->;
+using BattleEventData =
+    std::variant<CardPlayedEvent, CardDrawnEvent, CardMovedEvent,
+                 PileReshuffledEvent, DamageAppliedEvent, StatusChangedEvent,
+                 EnemyIntentChangedEvent, EnemyDiedEvent, ReadyChangedEvent,
+                 PhaseChangedEvent, ChoiceRequestedEvent, PlayerDiedEvent,
+                 PlayerRevivedEvent, BattleEndedEvent, EnergyGainedEvent,
+                 HpHealedEvent, EnemyPhaseChangedEvent, CardChangedEvent,
+                 PrivateCardChangeEvent, AllyAttackAssistEvent>;
 
 /***************************************************************************
   类型名称：BattleEvent
@@ -374,9 +378,6 @@ struct BattleFrame {
   BattleSnapshot snapshot;
   std::vector<BattleEvent> events;
 };
-
-
-
 
 /***************************************************************************
   类型名称：CommandEnvelope
@@ -415,10 +416,24 @@ enum class CommandState { Rejected, WaitingForInput, Resolved, Interrupted };
   说    明：公共值类型；不持有内部状态引用。
  ***************************************************************************/
 enum class CommandError {
-  None, WrongBattle, WrongPlayer, WrongRound, FutureVersion,
-  SequenceGap, StaleSequence, CommandIdConflict, WrongPhase,
-  PlayerDead, AlreadyReady, NotReady, CardNotInHand, InsufficientEnergy,
-  InvalidTarget, WaitingForChoice, InvalidChoice, BattleClosed
+  None,
+  WrongBattle,
+  WrongPlayer,
+  WrongRound,
+  FutureVersion,
+  SequenceGap,
+  StaleSequence,
+  CommandIdConflict,
+  WrongPhase,
+  PlayerDead,
+  AlreadyReady,
+  NotReady,
+  CardNotInHand,
+  InsufficientEnergy,
+  InvalidTarget,
+  WaitingForChoice,
+  InvalidChoice,
+  BattleClosed
 };
 
 /***************************************************************************
@@ -486,7 +501,7 @@ struct BattleSetup {
   std::vector<EnemyDefinitionId> encounter;
   // 旧调用方的入场元数据；实际敌方攻击规则由权威核心按开战席位数确定。
   bool enemyHitsAllPlayers = false;
-  // Trusted adventure classification; never sent on the wire. Unset retains legacy tuning.
+  // 冒险分类由可信端提供，不经网络传输。缺省时沿用旧参数。
   std::optional<EnemyScalingProfile> enemyScaling;
 };
 
@@ -495,7 +510,12 @@ struct BattleSetup {
   功    能：开场校验失败原因
   说    明：公共值类型；不持有内部状态引用。
  ***************************************************************************/
-enum class SetupError { InvalidParticipants, InvalidEncounter, InvalidStats, InvalidContent };
+enum class SetupError {
+  InvalidParticipants,
+  InvalidEncounter,
+  InvalidStats,
+  InvalidContent
+};
 
 /***************************************************************************
   类型名称：BattleStartResult
@@ -506,7 +526,6 @@ struct BattleStartResult {
   std::optional<SetupError> error;
   BattleUpdate update;
 };
-
 
 }  // namespace cts::battle
 #endif  // COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_BATTLE_PROTOCOL_H_

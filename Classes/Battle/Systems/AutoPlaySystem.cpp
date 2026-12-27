@@ -34,13 +34,17 @@ struct Face {
   const CardForm& form;
 };
 
-std::optional<Face> Read(BattleState& state, PlayerId owner, CardInstanceId id) {
+std::optional<Face> Read(BattleState& state, PlayerId owner,
+                         CardInstanceId id) {
   if (!state.content) return std::nullopt;
-  const auto it = std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
-                               [id](const auto& card) { return card.id == id; });
-  if (it == state.cardInstances.end() || it->owner != owner) return std::nullopt;
+  const auto it =
+      std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
+                   [id](const auto& card) { return card.id == id; });
+  if (it == state.cardInstances.end() || it->owner != owner)
+    return std::nullopt;
   const auto* def = state.content->findCard(it->definition);
-  if (!def || def->id != it->definition || (it->upgraded && !def->upgraded)) return std::nullopt;
+  if (!def || def->id != it->definition || (it->upgraded && !def->upgraded))
+    return std::nullopt;
   return Face{*it, *def, it->upgraded ? *def->upgraded : def->base};
 }
 
@@ -54,7 +58,8 @@ class PlayInstance final : public GameAction {
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     const auto* registry = context.state().content;
     if (!registry) return ActionFault{ActionFaultCode::InvalidEffect};
-    return PlayCardSystem::QueueAutomatic(context, owner_, card_, source_, *registry, target_);
+    return PlayCardSystem::QueueAutomatic(context, owner_, card_, source_,
+                                          *registry, target_);
   }
 
  private:
@@ -66,7 +71,8 @@ class PlayInstance final : public GameAction {
 
 class PlayExhausted final : public GameAction {
  public:
-  PlayExhausted(EntityId actor, std::optional<EntityId> shiv_target, bool upgrade)
+  PlayExhausted(EntityId actor, std::optional<EntityId> shiv_target,
+                bool upgrade)
       : actor_(actor), shiv_target_(shiv_target), upgrade_(upgrade) {}
 
   StepResult advance(ActionContext& context, const ResumeInput&) override {
@@ -80,20 +86,22 @@ class PlayExhausted final : public GameAction {
       const auto* enemy = state.findEnemy(*shiv_target_);
       if (enemy && enemy->dragonTransitionGuard) return StepCompleted{};
     }
-    if (upgrade_ && !card_detail::FreezeHistory(state, *owner, *state.content)) {
+    if (upgrade_ &&
+        !card_detail::FreezeHistory(state, *owner, *state.content)) {
       return ActionFault{ActionFaultCode::StateInvariant};
     }
     // 本步先完成所有升级并锁定原顺序；子牌重新消耗或新加入消耗堆都不扩展本批次。
     for (const auto id : owner->piles.exhaust) {
       const auto face = Read(state, owner->player, id);
       if (!face) return ActionFault{ActionFaultCode::StateInvariant};
-      if (shiv_target_ ? !face->form.shivTag : !face->form.playFromExhaustAtEnd) continue;
+      if (shiv_target_ ? !face->form.shivTag : !face->form.playFromExhaustAtEnd)
+        continue;
       if (upgrade_ && face->definition.upgraded) {
         face->instance.upgraded = true;
         face->instance.upgradeTurn = false;
       }
-      context.scheduleFollowUp(std::make_unique<PlayInstance>(owner->player, id, CardZone::Exhaust,
-                                                              shiv_target_));
+      context.scheduleFollowUp(std::make_unique<PlayInstance>(
+          owner->player, id, CardZone::Exhaust, shiv_target_));
     }
     return StepCompleted{};
   }
@@ -108,7 +116,11 @@ class AutoPlayAction final : public GameAction {
  public:
   AutoPlayAction(EntityId actor, std::uint64_t count, bool use_x, bool exhaust,
                  const ContentRegistry& registry)
-      : actor_(actor), remaining_(count), use_x_(use_x), exhaust_(exhaust), registry_(registry) {}
+      : actor_(actor),
+        remaining_(count),
+        use_x_(use_x),
+        exhaust_(exhaust),
+        registry_(registry) {}
 
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -117,7 +129,8 @@ class AutoPlayAction final : public GameAction {
     if (!owner) return ActionFault{ActionFaultCode::StateInvariant};
     if (!owner->isAlive()) return StepCompleted{};
     if (use_x_) {
-      if (owner->xValue < 0) return ActionFault{ActionFaultCode::StateInvariant};
+      if (owner->xValue < 0)
+        return ActionFault{ActionFaultCode::StateInvariant};
       remaining_ += static_cast<std::uint64_t>(owner->xValue);
     }
     if (remaining_ == 0) return StepCompleted{};
@@ -125,14 +138,17 @@ class AutoPlayAction final : public GameAction {
     if (owner->piles.draw.empty()) {
       if (owner->piles.discard.empty()) return StepCompleted{};
       std::vector<CardInstanceId> moved;
-      if (DrawSystem::ShuffleDiscard(state, owner->player, &moved) != ShuffleResult::Shuffled) {
+      if (DrawSystem::ShuffleDiscard(state, owner->player, &moved) !=
+          ShuffleResult::Shuffled) {
         return ActionFault{ActionFaultCode::StateInvariant};
       }
       // 洗牌触发可能取走堆顶甚至打开选择，必须在它们完成后重新读取牌堆。
-      if (!owner->triggers.empty()) QueueCardTriggers(context, actor_, CardTiming::Shuffled);
+      if (!owner->triggers.empty())
+        QueueCardTriggers(context, actor_, CardTiming::Shuffled);
       EventRelicRuntime::QueueAfterReshuffle(context, owner->player, moved);
     } else {
-      const auto result = PlayCardSystem::QueueTopCard(context, owner->player, exhaust_, registry_);
+      const auto result = PlayCardSystem::QueueTopCard(context, owner->player,
+                                                       exhaust_, registry_);
       if (!std::holds_alternative<StepCompleted>(result)) return result;
       --remaining_;
     }
@@ -153,9 +169,10 @@ class AutoPlayAction final : public GameAction {
 
 }  // namespace
 
-std::unique_ptr<GameAction> MakeAutoPlayAction(EntityId actor, AutoPlaySpec spec,
-                                               const ContentRegistry& registry) {
-  return std::make_unique<AutoPlayAction>(actor, spec.count, spec.useX, spec.exhaust, registry);
+std::unique_ptr<GameAction> MakeAutoPlayAction(
+    EntityId actor, AutoPlaySpec spec, const ContentRegistry& registry) {
+  return std::make_unique<AutoPlayAction>(actor, spec.count, spec.useX,
+                                          spec.exhaust, registry);
 }
 
 void QueueSly(ActionContext& context, EntityId actor, CardInstanceId card) {
@@ -163,24 +180,29 @@ void QueueSly(ActionContext& context, EntityId actor, CardInstanceId card) {
   const auto* owner = Owner(state, actor);
   if (!owner || !owner->isAlive()) return;
   const auto face = Read(state, owner->player, card);
-  if (face && (face->form.sly || face->instance.sly || face->instance.slyTurn)) {
-    context.scheduleFollowUp(std::make_unique<PlayInstance>(owner->player, card, CardZone::Discard));
+  if (face &&
+      (face->form.sly || face->instance.sly || face->instance.slyTurn)) {
+    context.scheduleFollowUp(
+        std::make_unique<PlayInstance>(owner->player, card, CardZone::Discard));
   }
 }
 
-void QueueDrawnStrike(ActionContext& context, EntityId actor, CardInstanceId card) {
+void QueueDrawnStrike(ActionContext& context, EntityId actor,
+                      CardInstanceId card) {
   auto& state = context.state();
   const auto* owner = Owner(state, actor);
   if (!owner || !owner->isAlive() || !owner->autoPlayStrikes) return;
   const auto face = Read(state, owner->player, card);
   if (face && face->form.strikeTag) {
-    context.scheduleFollowUp(std::make_unique<PlayInstance>(owner->player, card, CardZone::Hand));
+    context.scheduleFollowUp(
+        std::make_unique<PlayInstance>(owner->player, card, CardZone::Hand));
   }
 }
 
 void QueueExhaustedAtEnd(ActionContext& context, EntityId actor) {
   if (context.state().content) {
-    context.scheduleFollowUp(std::make_unique<PlayExhausted>(actor, std::nullopt, false));
+    context.scheduleFollowUp(
+        std::make_unique<PlayExhausted>(actor, std::nullopt, false));
   }
 }
 
@@ -191,15 +213,20 @@ void QueueRandomAttack(ActionContext& context, EntityId actor) {
   std::vector<CardInstanceId> attacks;
   for (auto id : owner->piles.hand) {
     const auto face = Read(state, owner->player, id);
-    if (face && face->form.cardClass == CardClass::Attack) attacks.push_back(id);
+    if (face && face->form.cardClass == CardClass::Attack)
+      attacks.push_back(id);
   }
   if (attacks.empty()) return;
-  const auto card = attacks[card_detail::RandomIndex(owner->effectRandom, attacks.size())];
-  context.scheduleFollowUp(std::make_unique<PlayInstance>(owner->player, card, CardZone::Hand));
+  const auto card =
+      attacks[card_detail::RandomIndex(owner->effectRandom, attacks.size())];
+  context.scheduleFollowUp(
+      std::make_unique<PlayInstance>(owner->player, card, CardZone::Hand));
 }
 
-void QueueExhaustedShivs(ActionContext& context, EntityId actor, EntityId target, bool upgrade) {
-  context.scheduleFollowUp(std::make_unique<PlayExhausted>(actor, target, upgrade));
+void QueueExhaustedShivs(ActionContext& context, EntityId actor,
+                         EntityId target, bool upgrade) {
+  context.scheduleFollowUp(
+      std::make_unique<PlayExhausted>(actor, target, upgrade));
 }
 
 }  // namespace cts::battle

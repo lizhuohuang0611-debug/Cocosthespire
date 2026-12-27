@@ -14,51 +14,49 @@
 
 #include "Protocol/WireTypes.h"
 
-namespace cts::network
-{
+namespace cts::network {
 
-class IBattleCore
-{
-public:
-    virtual ~IBattleCore() = default;
+class IBattleCore {
+ public:
+  virtual ~IBattleCore() = default;
 
-    // 开始一场新战斗并返回初始帧；配置无效时 error 非空。
-    virtual protocol::BattleStartResult Start(const protocol::BattleSetup& setup) = 0;
+  // 开始一场新战斗并返回初始帧；配置无效时 error 非空。
+  virtual protocol::BattleStartResult Start(
+      const protocol::BattleSetup& setup) = 0;
 
-    // authenticated 为房主侧根据连接绑定得到的席位，核心负责核对命令声明与战斗规则。
-    virtual protocol::BattleUpdate Submit(protocol::PlayerId authenticated,
-                                          const protocol::CommandEnvelope& envelope) = 0;
+  // authenticated 为房主侧根据连接绑定得到的席位，核心负责核对命令声明与战斗规则。
+  virtual protocol::BattleUpdate Submit(
+      protocol::PlayerId authenticated,
+      const protocol::CommandEnvelope& envelope) = 0;
 
-    // 权威核心按自身规则装配出的最近一次开场配置；为空表示沿用调用方传入的 setup。
-    virtual std::optional<protocol::BattleSetup> StartedSetup() const
-    {
-        return std::nullopt;
-    }
+  // 权威核心按自身规则装配出的最近一次开场配置；为空表示沿用调用方传入的 setup。
+  virtual std::optional<protocol::BattleSetup> StartedSetup() const {
+    return std::nullopt;
+  }
 
-    // Optional display-only map for the same battle as StartedSetup(), read after Start succeeds.
-    virtual std::optional<protocol::BattleMapView> StartedMap() const
-    {
-        return std::nullopt;
-    }
+  // 启动成功后可读取与 StartedSetup() 同场战斗的可选展示地图。
+  virtual std::optional<protocol::BattleMapView> StartedMap() const {
+    return std::nullopt;
+  }
 
-    // 读取最近发布的权威快照，供在线补足展示使用。
-    virtual protocol::BattleSnapshot Snapshot() const = 0;
+  // 读取最近发布的权威快照，供在线补足展示使用。
+  virtual protocol::BattleSnapshot Snapshot() const = 0;
 
-    // Authority-only. HostSession strips identity before projecting the receiving seat's faces.
-    virtual std::vector<protocol::CardView> PileCards(protocol::PlayerId, protocol::CardZone) const
-    {
-        return {};
-    }
+  // 仅权威端使用。HostSession 为接收席位生成牌面时移除身份信息。
+  virtual std::vector<protocol::CardView> PileCards(protocol::PlayerId,
+                                                    protocol::CardZone) const {
+    return {};
+  }
 
-    // 中止指定活跃战斗；只处理匹配的 BattleId。
-    virtual protocol::BattleUpdate Abort(protocol::BattleId battle,
-                                         protocol::BattleStopReason reason) = 0;
+  // 中止指定活跃战斗；只处理匹配的 BattleId。
+  virtual protocol::BattleUpdate Abort(protocol::BattleId battle,
+                                       protocol::BattleStopReason reason) = 0;
 };
 
 // 由应用层根据房间入口存档生成新的 BattleSetup；freshBattle 必须与旧战斗不同。
-using RestoreBattleFactory =
-    std::function<protocol::BattleSetup(const protocol::RoomCheckpoint&, protocol::BattleId)>;
+using RestoreBattleFactory = std::function<protocol::BattleSetup(
+    const protocol::RoomCheckpoint&, protocol::BattleId)>;
 
-} // namespace cts::network
+}  // namespace cts::network
 
-#endif // COCOSTHESPIRE_CLASSES_NETWORK_BATTLE_CORE_H_
+#endif  // COCOSTHESPIRE_CLASSES_NETWORK_BATTLE_CORE_H_

@@ -25,8 +25,16 @@ namespace cts::battle {
   说    明：由 B 填写，A 在出牌入口检查；本阶段只定义数据。
  ***************************************************************************/
 enum class TargetDomain {
-  None, Self, LivingPlayers, LivingEnemies, OwnHand,
-  OwnDiscard, OwnExhaust, OwnDraw, OtherLivingPlayers, GeneratedCards
+  None,
+  Self,
+  LivingPlayers,
+  LivingEnemies,
+  OwnHand,
+  OwnDiscard,
+  OwnExhaust,
+  OwnDraw,
+  OtherLivingPlayers,
+  GeneratedCards
 };
 /***************************************************************************
   函数名称：IsCardChoiceDomain / ChoiceSourceZone
@@ -36,17 +44,24 @@ enum class TargetDomain {
   说    明：永不允许选择 Resolving 中的牌。
  ***************************************************************************/
 inline bool IsCardChoiceDomain(TargetDomain domain) {
-  return domain == TargetDomain::OwnHand || domain == TargetDomain::OwnDiscard ||
-         domain == TargetDomain::OwnExhaust || domain == TargetDomain::OwnDraw ||
+  return domain == TargetDomain::OwnHand ||
+         domain == TargetDomain::OwnDiscard ||
+         domain == TargetDomain::OwnExhaust ||
+         domain == TargetDomain::OwnDraw ||
          domain == TargetDomain::GeneratedCards;
 }
 inline std::optional<CardZone> ChoiceSourceZone(TargetDomain domain) {
   switch (domain) {
-    case TargetDomain::OwnHand: return CardZone::Hand;
-    case TargetDomain::OwnDiscard: return CardZone::Discard;
-    case TargetDomain::OwnExhaust: return CardZone::Exhaust;
-    case TargetDomain::OwnDraw: return CardZone::Draw;
-    default: return std::nullopt;
+    case TargetDomain::OwnHand:
+      return CardZone::Hand;
+    case TargetDomain::OwnDiscard:
+      return CardZone::Discard;
+    case TargetDomain::OwnExhaust:
+      return CardZone::Exhaust;
+    case TargetDomain::OwnDraw:
+      return CardZone::Draw;
+    default:
+      return std::nullopt;
   }
 }
 /***************************************************************************
@@ -66,9 +81,15 @@ struct TargetRule {
   说    明：与出牌时选择目标的规则不同；例如 Actor 表示效果作用于施放者。
  ***************************************************************************/
 enum class TargetBinding {
-  Actor, CommandTargets, ChoiceTargets, IntentTargets,
-  AllLivingPlayers, AllLivingEnemies,
-  OtherLivingEnemies, RandomLivingEnemy, CommandPlayer
+  Actor,
+  CommandTargets,
+  ChoiceTargets,
+  IntentTargets,
+  AllLivingPlayers,
+  AllLivingEnemies,
+  OtherLivingEnemies,
+  RandomLivingEnemy,
+  CommandPlayer
 };
 
 /***************************************************************************
@@ -97,7 +118,7 @@ struct PayHpSpec {
  ***************************************************************************/
 struct GainBlockSpec {
   std::int32_t amount = 0;
-  // Enemy plans can read an already scaled Metallicize stack as the block amount.
+  // 敌方计划可直接将已缩放的金属化层数作为格挡量。
   bool fromMetallicize = false;
 };
 
@@ -108,7 +129,7 @@ struct GainBlockSpec {
  ***************************************************************************/
 struct DrawCardsSpec {
   std::uint32_t count = 0;
-  bool untilHandFull = false;  // Stop at capacity instead of processing overflow.
+  bool untilHandFull = false;  // 达到容量上限即停止，跳过溢出处理。
 };
 
 /***************************************************************************
@@ -165,14 +186,20 @@ struct AutomaticCardSelectionSpec {
   功    能：提供非负回能与治疗规格；绑定 Actor（存活玩家）。
   说    明：不修改基础能量、最大生命或永久状态；零是合法空操作。
  ***************************************************************************/
-struct GainEnergySpec { std::int32_t amount = 0; };
+struct GainEnergySpec {
+  std::int32_t amount = 0;
+};
 /***************************************************************************
   类型名称：DirectDamageSpec
   功    能：非攻击可格挡伤害，不经过力量、虚弱、易伤倍率。
   说    明：仅允许 Actor、单个命令目标；反击和生命流失仍需明确来源。
  ***************************************************************************/
-struct DirectDamageSpec { std::int32_t amount = 0; };
-struct HealSpec { std::int32_t amount = 0; };
+struct DirectDamageSpec {
+  std::int32_t amount = 0;
+};
+struct HealSpec {
+  std::int32_t amount = 0;
+};
 
 /***************************************************************************
   类型名称：RemoveStatusSpec
@@ -189,7 +216,9 @@ struct RemoveStatusSpec {
   功    能：在 TurnStarting 时修正常规补牌数量。
   说    明：有符号增量，累计完成后一次封底；不改变额外抽牌。
  ***************************************************************************/
-struct AdjustNormalDrawSpec { std::int32_t delta = 0; };
+struct AdjustNormalDrawSpec {
+  std::int32_t delta = 0;
+};
 
 /***************************************************************************
   类型名称：CardGenerationEntry / GenerateCardsSpec
@@ -231,9 +260,31 @@ struct TransformSelectedCardsSpec {
 
 // 战斗内修饰只作用于实例。卡牌类型由内容装配提供，不按名称推断。
 enum class CardClass { Other, Attack, Skill, Power };
-enum class CostReduction { None, AttacksThisRound, SkillsThisRound, TeamExhausted };
-enum class CardSet { Hand, LastSelection, LastDrawn, RandomPositiveHand, Resolving, RandomDrawNoReplay };
-enum class CardChange { Upgrade, RetainTurn, Ethereal, CostCap, CostFree, CostReduce, Replay, ExhaustOnPlay, Sly };
+enum class CostReduction {
+  None,
+  AttacksThisRound,
+  SkillsThisRound,
+  TeamExhausted
+};
+enum class CardSet {
+  Hand,
+  LastSelection,
+  LastDrawn,
+  RandomPositiveHand,
+  Resolving,
+  RandomDrawNoReplay
+};
+enum class CardChange {
+  Upgrade,
+  RetainTurn,
+  Ethereal,
+  CostCap,
+  CostFree,
+  CostReduce,
+  Replay,
+  ExhaustOnPlay,
+  Sly
+};
 enum class ChangeDuration { Turn, Battle, NextPlay };
 struct ModifyCardsSpec {
   CardSet set = CardSet::Hand;
@@ -249,24 +300,105 @@ struct AutoPlaySpec {
 
 // 一条可叠加、按席位登记的触发。延迟值按本人的下一轮计算，不修改静态角色定义。
 enum class CardTiming {
-  Immediate, TurnStart, AfterDraw, TurnEnd, Played, Attacked, Drew, Discarded,
-  Exhausted, LostHp, GainedFocus, EnemyHit, Shuffled, GainedBlock, Killed,
-  AppliedDebuff, AppliedVulnerable, EnemyAttacked, AllyHit, PaidFixedCard, PlayerDrew, AllyAttackSegment
+  Immediate,
+  TurnStart,
+  AfterDraw,
+  TurnEnd,
+  Played,
+  Attacked,
+  Drew,
+  Discarded,
+  Exhausted,
+  LostHp,
+  GainedFocus,
+  EnemyHit,
+  Shuffled,
+  GainedBlock,
+  Killed,
+  AppliedDebuff,
+  AppliedVulnerable,
+  EnemyAttacked,
+  AllyHit,
+  PaidFixedCard,
+  PlayerDrew,
+  AllyAttackSegment
 };
 enum class CardResponse {
-  Block, Energy, Draw, Strength, Dexterity, Focus, Vulnerable, ClearFocus,
-  AdjustDraw, DamageAll, DamageRandom, PoisonAll, PoisonSource, RendSource,
-  Retaliate, Generate, ReturnCard, KeepBlock, KeepHand, PreventFocusLoss,
-  NoDraw, FreeAttack, FreeSkill, ReplayAttack, ReplaySkill, Heal, LoseHp,
-  GrowMaxHp, NextBattle, RandomDiscardReturn, AutoPlay, DoubleBlock, AttackBoost,
-  MultiplyFocus, DrawIfFocused, HandSizeBlock, RememberBlock, BlockStored, ReduceAttacker,
-  LoseStrength, NoCardBlock, DrawOnShuffle, BlockOnDefend,
-  SlySkills, ReturnFirstCard, AutoPlayStrikes, PlayRandomAttack, PlayExhaustedShivs,
-  ReturnAttack, DamageSource, AttackDexterity, Cruelty, FirstCardBlock, Bodyguard, Colossus,
-  Flank, Corruption, ShivBonus, FirstShivBonus, ExtraPoisonTicks, DiscardOne, CopyThirdAttack,
-  BoundHpLoss, WeakenOnAttack, PoisonAllyTarget, ReplayFirstAttack,
-  WeakTargetAttackBonus, CardIntangible, RoninFeint, RoninFlow, RoninDelay,
-  Magnetism, Calamity, Entropy, ExtraCardReward
+  Block,
+  Energy,
+  Draw,
+  Strength,
+  Dexterity,
+  Focus,
+  Vulnerable,
+  ClearFocus,
+  AdjustDraw,
+  DamageAll,
+  DamageRandom,
+  PoisonAll,
+  PoisonSource,
+  RendSource,
+  Retaliate,
+  Generate,
+  ReturnCard,
+  KeepBlock,
+  KeepHand,
+  PreventFocusLoss,
+  NoDraw,
+  FreeAttack,
+  FreeSkill,
+  ReplayAttack,
+  ReplaySkill,
+  Heal,
+  LoseHp,
+  GrowMaxHp,
+  NextBattle,
+  RandomDiscardReturn,
+  AutoPlay,
+  DoubleBlock,
+  AttackBoost,
+  MultiplyFocus,
+  DrawIfFocused,
+  HandSizeBlock,
+  RememberBlock,
+  BlockStored,
+  ReduceAttacker,
+  LoseStrength,
+  NoCardBlock,
+  DrawOnShuffle,
+  BlockOnDefend,
+  SlySkills,
+  ReturnFirstCard,
+  AutoPlayStrikes,
+  PlayRandomAttack,
+  PlayExhaustedShivs,
+  ReturnAttack,
+  DamageSource,
+  AttackDexterity,
+  Cruelty,
+  FirstCardBlock,
+  Bodyguard,
+  Colossus,
+  Flank,
+  Corruption,
+  ShivBonus,
+  FirstShivBonus,
+  ExtraPoisonTicks,
+  DiscardOne,
+  CopyThirdAttack,
+  BoundHpLoss,
+  WeakenOnAttack,
+  PoisonAllyTarget,
+  ReplayFirstAttack,
+  WeakTargetAttackBonus,
+  CardIntangible,
+  RoninFeint,
+  RoninFlow,
+  RoninDelay,
+  Magnetism,
+  Calamity,
+  Entropy,
+  ExtraCardReward
 };
 struct CardTriggerSpec {
   CardTiming timing = CardTiming::Immediate;
@@ -283,7 +415,18 @@ struct CardTriggerSpec {
 };
 
 // 逐段重读存活目标。攻击次数在该动作开始时冻结，避免把多段合并为一次伤害。
-enum class RepeatSource { Fixed, X, Focus, AttacksBefore, TimesHurt, Selected, Growing, EchoKills, Shiv, ConsumeAttack };
+enum class RepeatSource {
+  Fixed,
+  X,
+  Focus,
+  AttacksBefore,
+  TimesHurt,
+  Selected,
+  Growing,
+  EchoKills,
+  Shiv,
+  ConsumeAttack
+};
 struct RepeatedAttackSpec {
   RepeatSource source = RepeatSource::Fixed;
   int damage = 0;
@@ -291,15 +434,27 @@ struct RepeatedAttackSpec {
   std::optional<ApplyStatusSpec> afterHit;
   std::optional<StatusTypeId> requiredStatus;
 };
-struct WeakenXSpec { int extra = 0; };
+struct WeakenXSpec {
+  int extra = 0;
+};
 struct ClearBlockSpec {};
 struct TriggerPoisonSpec {};
 struct ShuffleDiscardSpec {};
-struct GeneratePotionSpec { bool wine = false; };
+struct GeneratePotionSpec {
+  bool wine = false;
+};
 
 // 候选由静态卡池定义或服务端实际牌堆提供，客户端只能提交会话中的实例 ID。
 enum class PileOperation {
-  Bottom, FetchAttacks, SampleDraw, FetchRare, CopyTop, ReturnAttack, GenerateAttack, Nightmare, FetchSkills
+  Bottom,
+  FetchAttacks,
+  SampleDraw,
+  FetchRare,
+  CopyTop,
+  ReturnAttack,
+  GenerateAttack,
+  Nightmare,
+  FetchSkills
 };
 struct PileOperationSpec {
   PileOperation operation;
@@ -309,8 +464,21 @@ struct PileOperationSpec {
 };
 
 enum class EnemyOperation {
-  SummonOres, SwallowOres, StartNap, Nap, Wake, AccumulateRage, Crash,
-  Recover, Coronate, GuardParent, GiveCards, TransformCards, ClearWeakVulnerable, StealGold, Escape
+  SummonOres,
+  SwallowOres,
+  StartNap,
+  Nap,
+  Wake,
+  AccumulateRage,
+  Crash,
+  Recover,
+  Coronate,
+  GuardParent,
+  GiveCards,
+  TransformCards,
+  ClearWeakVulnerable,
+  StealGold,
+  Escape
 };
 struct EnemyOperationSpec {
   EnemyOperation operation;
@@ -321,7 +489,12 @@ struct EnemyOperationSpec {
   bool randomPosition = false;
 };
 
-enum class ColorlessOperation { Discover, RandomColorless, DamageBlock, Jackpot };
+enum class ColorlessOperation {
+  Discover,
+  RandomColorless,
+  DamageBlock,
+  Jackpot
+};
 struct ColorlessOperationSpec {
   ColorlessOperation operation;
   int amount = 0;
@@ -329,13 +502,14 @@ struct ColorlessOperationSpec {
 };
 
 using PrimitiveEffect = std::variant<
-    DealDamageSpec, PayHpSpec, GainBlockSpec, DrawCardsSpec,
-    ApplyStatusSpec, RequestChoiceSpec, MoveChosenCardsSpec,
-    GainEnergySpec, HealSpec, RemoveStatusSpec, AdjustNormalDrawSpec, DirectDamageSpec,
+    DealDamageSpec, PayHpSpec, GainBlockSpec, DrawCardsSpec, ApplyStatusSpec,
+    RequestChoiceSpec, MoveChosenCardsSpec, GainEnergySpec, HealSpec,
+    RemoveStatusSpec, AdjustNormalDrawSpec, DirectDamageSpec,
     AutomaticCardSelectionSpec, GenerateCardsSpec, CopyCardsSpec,
     TransformSelectedCardsSpec, ModifyCardsSpec, AutoPlaySpec, CardTriggerSpec,
-    RepeatedAttackSpec, ClearBlockSpec, TriggerPoisonSpec, ShuffleDiscardSpec, WeakenXSpec,
-    PileOperationSpec, EnemyOperationSpec, GeneratePotionSpec, ColorlessOperationSpec>;
+    RepeatedAttackSpec, ClearBlockSpec, TriggerPoisonSpec, ShuffleDiscardSpec,
+    WeakenXSpec, PileOperationSpec, EnemyOperationSpec, GeneratePotionSpec,
+    ColorlessOperationSpec>;
 
 /***************************************************************************
   类型名称：PrimitiveEffectSpec
@@ -405,11 +579,11 @@ struct CardForm {
   bool defendTag = false;  // 仅明确标为防御类的牌，不按能否提供格挡推断。
   bool strikeTag = false, shivTag = false;
   bool sly = false, playFromExhaustAtEnd = false;
-  bool afterDrawGeneration = false;  // 允许可信抽后钩子生成单张该基础形态。
+  bool afterDrawGeneration = false;    // 允许可信抽后钩子生成单张该基础形态。
   bool battleStartGeneration = false;  // 允许可信开战钩子生成单张该确切形态。
-  bool battleOnly = false;  // 不进入永久牌组，不参与变化。
-  bool deckBound = false;  // 不得消耗、复制、移除或变化。
-  int endTurnVulnerable = 0;  // 留在手中时施加；覆盖紧接着的敌方阶段。
+  bool battleOnly = false;             // 不进入永久牌组，不参与变化。
+  bool deckBound = false;              // 不得消耗、复制、移除或变化。
+  int endTurnVulnerable = 0;           // 留在手中时施加；覆盖紧接着的敌方阶段。
 };
 
 /***************************************************************************
@@ -430,8 +604,15 @@ struct CardDefinition {
   说    明：仅已接入战斗内使用的药水登记；局外治疗由内容层单独处理。
  ***************************************************************************/
 enum class PotionRuntimeEffect {
-  None, ReplayNextCard, ExtraDrawNextThreeTurns, SetHandCardCostZero, MultiplyBlock,
-  RetainHand, Ritual, GrowMaxHp, FillSlots
+  None,
+  ReplayNextCard,
+  ExtraDrawNextThreeTurns,
+  SetHandCardCostZero,
+  MultiplyBlock,
+  RetainHand,
+  Ritual,
+  GrowMaxHp,
+  FillSlots
 };
 struct PotionDefinition {
   PotionDefinitionId id{};
@@ -450,7 +631,11 @@ struct PotionDefinition {
   说    明：由 TurnManager 在确定的结算点发出，不依赖界面帧循环。
  ***************************************************************************/
 enum class HookPoint {
-  BattleStarted, TurnStarting, CardResolved, TurnEnding, AfterNormalDraw
+  BattleStarted,
+  TurnStarting,
+  CardResolved,
+  TurnEnding,
+  AfterNormalDraw
 };
 
 /***************************************************************************

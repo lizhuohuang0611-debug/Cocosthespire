@@ -132,7 +132,9 @@ class ActionExecutor {
   std::optional<PlayerId> play_;
   // 药水使用单独的根续接，不承担卡牌归堆。
   friend class PotionSystem;
-  struct PotionContinuation { PlayerId player; };
+  struct PotionContinuation {
+    PlayerId player;
+  };
   std::optional<PotionContinuation> potion_;
   // 会话跟随执行器整场存活；不在每次 begin 时重新编号。
   std::optional<ChoiceSession> choices_;

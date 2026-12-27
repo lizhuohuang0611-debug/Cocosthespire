@@ -44,7 +44,8 @@ const std::array<AncientPool, 3>& AncientPools() {
           {C03, "备用钥匙", "常规宝箱展示两件常规遗物，至多选一件"},
           {C04, "补给箱", "获得一瓶罕见药水，每次打开常规宝箱获得 35 金币"},
           {C05, "会员卡", "商店删牌基础价格降至 25 金币"},
-          {C06, "批注本", "跳过普通或精英战后选牌后，后续此类奖励全部升级直到拿牌"},
+          {C06, "批注本",
+           "跳过普通或精英战后选牌后，后续此类奖励全部升级直到拿牌"},
           {C07, "余温石", "每次火堆休息额外增加 7 点最大生命"},
           {C08, "随身药箱", "增加一个药水栏，每张常规地图入口获得一瓶普通药水"},
       }},
@@ -55,7 +56,8 @@ const std::array<AncientPool, 3>& AncientPools() {
 namespace {
 
 std::optional<std::size_t> Roll(DecisionRandom& random, std::size_t count) {
-  if (!count || count > std::numeric_limits<std::uint32_t>::max()) return std::nullopt;
+  if (!count || count > std::numeric_limits<std::uint32_t>::max())
+    return std::nullopt;
   const auto index = random.uniformIndex(static_cast<std::uint32_t>(count));
   if (index >= count) return std::nullopt;
   return index;
@@ -65,13 +67,17 @@ bool ValidRegularPool(const std::vector<RegularRelicCandidate>& regular) {
   std::set<RelicDefinitionId> ids;
   for (const auto& item : regular) {
     const auto id = static_cast<std::uint32_t>(item.id);
-    if (!id || !ids.insert(item.id).second || item.id == kRelicPlaceholder) return false;
+    if (!id || !ids.insert(item.id).second || item.id == kRelicPlaceholder)
+      return false;
     const auto* info = LookupRelic(item.id);
     // 保留旧版调用方自有的低位常规编号，项目分段则必须来自已登记的常规池。
     if (!info && id >= 1000) return false;
-    if (info && (info->family != RelicFamily::Regular || info->rarity != item.rarity)) return false;
+    if (info &&
+        (info->family != RelicFamily::Regular || info->rarity != item.rarity))
+      return false;
     if (item.rarity != Rarity::Common && item.rarity != Rarity::Uncommon &&
-        item.rarity != Rarity::Rare) return false;
+        item.rarity != Rarity::Rare)
+      return false;
   }
   return !regular.empty();
 }
@@ -81,22 +87,28 @@ bool Playable(DeckEntry entry) {
   return card && card->CanPlayForm(entry.upgraded);
 }
 
-std::vector<DeckEntry> FilterForms(std::vector<DeckEntry> cards, bool playable) {
+std::vector<DeckEntry> FilterForms(std::vector<DeckEntry> cards,
+                                   bool playable) {
   if (playable) {
-    cards.erase(std::remove_if(cards.begin(), cards.end(), [](auto entry) {
-      return !Playable(entry);
-    }), cards.end());
+    cards.erase(std::remove_if(cards.begin(), cards.end(),
+                               [](auto entry) { return !Playable(entry); }),
+                cards.end());
   }
   return cards;
 }
 
-std::vector<DeckEntry> PreviewPool(RelicDefinitionId id, CardPool character, bool multiplayer,
-                                   bool playable) {
-  if (id == A03) return FilterForms(RewardCards(CardPool::Colorless, multiplayer), playable);
-  const auto rarity = id == A01 ? Rarity::Uncommon : id == A04 ? Rarity::Rare : Rarity::Common;
-  if (playable) return PlayableRewardCards(character, multiplayer, rarity, id == A05);
+std::vector<DeckEntry> PreviewPool(RelicDefinitionId id, CardPool character,
+                                   bool multiplayer, bool playable) {
+  if (id == A03)
+    return FilterForms(RewardCards(CardPool::Colorless, multiplayer), playable);
+  const auto rarity = id == A01   ? Rarity::Uncommon
+                      : id == A04 ? Rarity::Rare
+                                  : Rarity::Common;
+  if (playable)
+    return PlayableRewardCards(character, multiplayer, rarity, id == A05);
   auto cards = RewardCards(character, multiplayer, rarity);
-  if (id == A05) for (auto& card : cards) card.upgraded = true;
+  if (id == A05)
+    for (auto& card : cards) card.upgraded = true;
   return cards;
 }
 
@@ -105,11 +117,13 @@ DeckEntry FixedGift(RelicDefinitionId id) {
 }
 
 bool StrikeOrDefend(DeckEntry entry, CardPool character) {
-  return entry.definition == CardId(character, 1) || entry.definition == CardId(character, 2);
+  return entry.definition == CardId(character, 1) ||
+         entry.definition == CardId(character, 2);
 }
 
 std::set<RelicDefinitionId> Unavailable(CardPool character, bool multiplayer,
-                                        const std::vector<DeckEntry>& starters, bool hasRegular) {
+                                        const std::vector<DeckEntry>& starters,
+                                        bool hasRegular) {
   std::set<RelicDefinitionId> excluded;
   if (!hasRegular) excluded.insert(A02);
   for (auto id : {A01, A03, A04, A05}) {
@@ -117,13 +131,15 @@ std::set<RelicDefinitionId> Unavailable(CardPool character, bool multiplayer,
     const auto cards = PreviewPool(id, character, multiplayer, true);
     if (cards.size() < (id == A04 ? 1u : 3u)) excluded.insert(id);
   }
-  for (auto id : {A07, A08}) if (!Playable(FixedGift(id))) excluded.insert(id);
+  for (auto id : {A07, A08})
+    if (!Playable(FixedGift(id))) excluded.insert(id);
 
   // B 项按原始牌组下标任选，所有可指定的实例都必须能兑现，预检不掷变化结果。
   std::set<battle::CardDefinitionId> checked;
   for (const auto& entry : starters) {
     if (!checked.insert(entry.definition).second) continue;
-    if (FilterForms(TransformCandidates(entry.definition, multiplayer), true).empty()) {
+    if (FilterForms(TransformCandidates(entry.definition, multiplayer), true)
+            .empty()) {
       excluded.insert({B02, B04, B05});
     }
     if (!NextCardUpgrade(entry)) {
@@ -134,15 +150,17 @@ std::set<RelicDefinitionId> Unavailable(CardPool character, bool multiplayer,
   return excluded;
 }
 
-bool AdjustStarters(AncientResult& result, const std::vector<std::size_t>& indices,
-                    CardPool character, bool multiplayer, bool playable, DecisionRandom& random) {
+bool AdjustStarters(AncientResult& result,
+                    const std::vector<std::size_t>& indices, CardPool character,
+                    bool multiplayer, bool playable, DecisionRandom& random) {
   const auto id = result.id;
   auto& deck = result.deck;
   // 先按原始下标变化，最后删除，避免 B05 的删除使另一张牌错位。
   if (id == B02 || id == B04 || id == B05) {
     for (std::size_t i = id == B05 ? 1 : 0; i < indices.size(); ++i) {
       auto& entry = deck[indices[i]];
-      const auto pool = FilterForms(TransformCandidates(entry.definition, multiplayer), playable);
+      const auto pool = FilterForms(
+          TransformCandidates(entry.definition, multiplayer), playable);
       const auto index = Roll(random, pool.size());
       if (!index) return false;
       entry = pool[*index];
@@ -156,9 +174,11 @@ bool AdjustStarters(AncientResult& result, const std::vector<std::size_t>& indic
   } else if (id == B06 || id == B07) {
     for (auto index : indices) deck[index].upgraded = true;
   } else if (id == B08) {
-    deck.erase(std::remove_if(deck.begin(), deck.end(), [character](const DeckEntry& entry) {
-      return !StrikeOrDefend(entry, character);
-    }), deck.end());
+    deck.erase(std::remove_if(deck.begin(), deck.end(),
+                              [character](const DeckEntry& entry) {
+                                return !StrikeOrDefend(entry, character);
+                              }),
+               deck.end());
     for (auto& entry : deck) entry.upgraded = true;
   }
   return true;
@@ -167,36 +187,45 @@ bool AdjustStarters(AncientResult& result, const std::vector<std::size_t>& indic
 }  // namespace
 
 AncientOffer::AncientOffer(CardPool character, bool multiplayer, bool playable)
-    : character_(character), multiplayer_(multiplayer), playable_(playable),
+    : character_(character),
+      multiplayer_(multiplayer),
+      playable_(playable),
       starters_(StarterDeck(character)) {}
 
-std::optional<AncientOffer> AncientOffer::DrawPlayable(CardPool character, bool multiplayer,
+std::optional<AncientOffer> AncientOffer::DrawPlayable(CardPool character,
+                                                       bool multiplayer,
                                                        DecisionRandom& random) {
   AncientOffer offer(character, multiplayer, true);
   const auto& deck = offer.starters_;
-  if (deck.empty() || !std::all_of(deck.begin(), deck.end(), Playable)) return std::nullopt;
+  if (deck.empty() || !std::all_of(deck.begin(), deck.end(), Playable))
+    return std::nullopt;
   const RelicSet owned;
-  const auto regular = RelicPool{}.Candidates({character, deck, owned}, RelicSource::Regular);
+  const auto regular =
+      RelicPool{}.Candidates({character, deck, owned}, RelicSource::Regular);
   if (!offer.Prepare(random, regular)) return std::nullopt;
   return offer;
 }
 
-std::optional<AncientOffer> AncientOffer::Draw(CardPool character, bool multiplayer,
-    DecisionRandom& random, const std::vector<RegularRelicCandidate>& regular) {
+std::optional<AncientOffer> AncientOffer::Draw(
+    CardPool character, bool multiplayer, DecisionRandom& random,
+    const std::vector<RegularRelicCandidate>& regular) {
   AncientOffer offer(character, multiplayer, false);
-  if (offer.starters_.empty() || !offer.Prepare(random, regular)) return std::nullopt;
+  if (offer.starters_.empty() || !offer.Prepare(random, regular))
+    return std::nullopt;
   return offer;
 }
 
-bool AncientOffer::Prepare(DecisionRandom& random, const std::vector<RegularRelicCandidate>& regular) {
-  const auto excluded = playable_ ? Unavailable(character_, multiplayer_, starters_, !regular.empty())
+bool AncientOffer::Prepare(DecisionRandom& random,
+                           const std::vector<RegularRelicCandidate>& regular) {
+  const auto excluded = playable_ ? Unavailable(character_, multiplayer_,
+                                                starters_, !regular.empty())
                                   : std::set<RelicDefinitionId>{};
   // A、C 都不收费。按原编号压缩后每池只抽一次，再揭示 A 项内容。
   for (std::size_t i = 0; i < preview_.candidates.size(); ++i) {
     auto pool = AncientPools()[i];
-    const auto end = std::remove_if(pool.begin(), pool.end(), [&](const auto& item) {
-      return excluded.count(item.id) != 0;
-    });
+    const auto end = std::remove_if(
+        pool.begin(), pool.end(),
+        [&](const auto& item) { return excluded.count(item.id) != 0; });
     const auto index = Roll(random, end - pool.begin());
     if (!index) return false;
     preview_.candidates[i] = pool[*index];
@@ -207,7 +236,8 @@ bool AncientOffer::Prepare(DecisionRandom& random, const std::vector<RegularReli
     if (!ValidRegularPool(regular)) return false;
     for (const auto& candidate : regular) {
       const auto* info = FindRelicInfo(candidate.id);
-      if (info && info->character && info->character != character_) return false;
+      if (info && info->character && info->character != character_)
+        return false;
     }
     const auto index = Roll(random, regular.size());
     if (!index) return false;
@@ -234,43 +264,52 @@ bool AncientOffer::Prepare(DecisionRandom& random, const std::vector<RegularReli
   return true;
 }
 
-bool AncientOffer::CanConfirm(const AncientChoice& choice, int hp, int maxHp) const {
+bool AncientOffer::CanConfirm(const AncientChoice& choice, int hp,
+                              int maxHp) const {
   const auto id = choice.id;
   const auto& candidates = preview_.candidates;
-  const auto it = std::find_if(candidates.begin(), candidates.end(),
-                               [id](const auto& item) { return item.id == id; });
-  if (starters_.empty() || it == candidates.end() || hp > maxHp || hp <= it->hpCost ||
-      maxHp <= it->maxHpCost || (id == A06 && maxHp > std::numeric_limits<int>::max() - 30)) {
+  const auto it =
+      std::find_if(candidates.begin(), candidates.end(),
+                   [id](const auto& item) { return item.id == id; });
+  if (starters_.empty() || it == candidates.end() || hp > maxHp ||
+      hp <= it->hpCost || maxHp <= it->maxHpCost ||
+      (id == A06 && maxHp > std::numeric_limits<int>::max() - 30)) {
     return false;
   }
   const auto& indices = choice.starters;
-  if (indices.size() != it->starterCount || (indices.size() == 2 && indices[0] == indices[1])) {
+  if (indices.size() != it->starterCount ||
+      (indices.size() == 2 && indices[0] == indices[1])) {
     return false;
   }
-  for (auto index : indices) if (index >= starters_.size()) return false;
+  for (auto index : indices)
+    if (index >= starters_.size()) return false;
   const bool takeA = id == candidates[0].id;
   if (choice.picks.size() != (takeA ? preview_.groups.size() : 0)) return false;
   for (std::size_t i = 0; i < choice.picks.size(); ++i) {
     const auto pick = choice.picks[i];
-    if (pick ? *pick >= preview_.groups[i].size() : !preview_.CanSkipGroups()) return false;
+    if (pick ? *pick >= preview_.groups[i].size() : !preview_.CanSkipGroups())
+      return false;
   }
   return true;
 }
 
-std::optional<AncientResult> AncientOffer::Confirm(const AncientChoice& choice, int hp, int maxHp,
+std::optional<AncientResult> AncientOffer::Confirm(const AncientChoice& choice,
+                                                   int hp, int maxHp,
                                                    DecisionRandom& random) {
   if (!CanConfirm(choice, hp, maxHp)) return std::nullopt;
   const auto id = choice.id;
   const auto& candidates = preview_.candidates;
-  const auto it = std::find_if(candidates.begin(), candidates.end(),
-                               [id](const auto& item) { return item.id == id; });
+  const auto it =
+      std::find_if(candidates.begin(), candidates.end(),
+                   [id](const auto& item) { return item.id == id; });
   const bool takeA = id == candidates[0].id;
   maxHp -= it->maxHpCost;
   AncientResult result{id, starters_, std::min(hp - it->hpCost, maxHp), maxHp};
   result.shownRelic = preview_.shownRelic;
   if (takeA) {
     result.gainedRelic = preview_.shownRelic;
-    result.deck.insert(result.deck.end(), preview_.gifts.begin(), preview_.gifts.end());
+    result.deck.insert(result.deck.end(), preview_.gifts.begin(),
+                       preview_.gifts.end());
     if (id == A06) {
       result.hp += 30;
       result.maxHp += 30;
@@ -280,7 +319,9 @@ std::optional<AncientResult> AncientOffer::Confirm(const AncientChoice& choice, 
       if (pick) result.deck.push_back(preview_.groups[i][*pick]);
     }
   } else if (id == candidates[1].id) {
-    if (!AdjustStarters(result, choice.starters, character_, multiplayer_, playable_, random)) return std::nullopt;
+    if (!AdjustStarters(result, choice.starters, character_, multiplayer_,
+                        playable_, random))
+      return std::nullopt;
   } else if (id == C01) {
     result.goldBonus = 150;
   } else if (id == C04) {
@@ -304,16 +345,20 @@ AncientBonus AncientEventBonus(RelicDefinitionId id, AncientEvent event) {
   return {};  // 正常掉落、休息回血等仍按原节点规则计算。
 }
 
-std::optional<int> AncientRemovalPrice(RelicDefinitionId id, int priorPurchases) {
+std::optional<int> AncientRemovalPrice(RelicDefinitionId id,
+                                       int priorPurchases) {
   const int base = id == C05 ? 25 : 75;
-  if (priorPurchases < 0 || priorPurchases > (std::numeric_limits<int>::max() - base) / 25) {
+  if (priorPurchases < 0 ||
+      priorPurchases > (std::numeric_limits<int>::max() - base) / 25) {
     return std::nullopt;
   }
   return base + 25 * priorPurchases;
 }
 
-std::optional<Rarity> AncientMapPotion(RelicDefinitionId id, int mapNumber, bool firstEntry) {
-  if (id == C08 && firstEntry && mapNumber >= 1 && mapNumber <= 3) return Rarity::Common;
+std::optional<Rarity> AncientMapPotion(RelicDefinitionId id, int mapNumber,
+                                       bool firstEntry) {
+  if (id == C08 && firstEntry && mapNumber >= 1 && mapNumber <= 3)
+    return Rarity::Common;
   return std::nullopt;
 }
 
@@ -326,17 +371,24 @@ std::optional<std::array<RelicDefinitionId, 2>> DrawC03Chest(
     const auto pick = DrawRegularRelic(RelicRoom::Chest, remaining, random);
     if (!pick) return std::nullopt;
     id = *pick;
-    remaining.erase(std::remove_if(remaining.begin(), remaining.end(), [id](const auto& item) {
-      return item.id == id || (id == CommonRelic(29) && item.id == UncommonRelic(26)) ||
-             (id == UncommonRelic(26) && item.id == CommonRelic(29));
-    }), remaining.end());
+    remaining.erase(std::remove_if(remaining.begin(), remaining.end(),
+                                   [id](const auto& item) {
+                                     return item.id == id ||
+                                            (id == CommonRelic(29) &&
+                                             item.id == UncommonRelic(26)) ||
+                                            (id == UncommonRelic(26) &&
+                                             item.id == CommonRelic(29));
+                                   }),
+                    remaining.end());
   }
   return shown;
 }
 
 AncientCardReward PrepareAncientReward(RelicDefinitionId id, AncientEvent event,
-    bool pending, std::vector<DeckEntry> cards) {
-  if (id != C06 || (event != AncientEvent::NormalVictory && event != AncientEvent::EliteVictory)) {
+                                       bool pending,
+                                       std::vector<DeckEntry> cards) {
+  if (id != C06 || (event != AncientEvent::NormalVictory &&
+                    event != AncientEvent::EliteVictory)) {
     return {std::move(cards), pending, pending};
   }
   if (pending) {

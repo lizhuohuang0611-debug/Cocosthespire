@@ -37,35 +37,40 @@ EventPlayer Player(PlayerId id) {
 
 std::set<Id> Except(Id target) {
   std::set<Id> seen;
-  for (const auto& event : EventCatalog()) if (event.id != target) seen.insert(event.id);
+  for (const auto& event : EventCatalog())
+    if (event.id != target) seen.insert(event.id);
   return seen;
 }
 
 // 第六层才出现问号，前面不抽遭遇，便于对照进入前后的快照。
-EventRun Before(int stage, std::uint64_t seed, const Party& party, const std::set<Id>& seen,
-                bool playableOnly = false) {
+EventRun Before(int stage, std::uint64_t seed, const Party& party,
+                const std::set<Id>& seen, bool playableOnly = false) {
   StageMap map;
   map.stage = stage;
-  map.nodes = {{1, 1, RoomType::Shop, {1}}, {1, 2, RoomType::Campfire, {2}},
-               {1, 3, RoomType::Shop, {3}}, {1, 4, RoomType::Campfire, {4}},
+  map.nodes = {{1, 1, RoomType::Shop, {1}},  {1, 2, RoomType::Campfire, {2}},
+               {1, 3, RoomType::Shop, {3}},  {1, 4, RoomType::Campfire, {4}},
                {1, 5, RoomType::Chest, {5}}, {1, 6, RoomType::Event, {6}},
                {1, 7, RoomType::Shop, {}}};
   EventRun run(map, seed, seen, playableOnly);
-  for (MapNodeId i = 0; i < question; ++i) Check(run.Enter(i, party).has_value(), "测试路线断开");
+  for (MapNodeId i = 0; i < question; ++i)
+    Check(run.Enter(i, party).has_value(), "测试路线断开");
   return run;
 }
 
-EventRun Open(Id target, const Party& party, int stage, const std::set<Id>& seen,
-              bool playableOnly = false) {
+EventRun Open(Id target, const Party& party, int stage,
+              const std::set<Id>& seen, bool playableOnly = false) {
   for (int seed = 0; seed < 32; ++seed) {
     auto run = Before(stage, seed, party, seen, playableOnly);
     const auto room = run.Enter(question, party).value();
     if (room.type != RoomType::Event) {
-      Check(!run.Current() && run.Seen() == seen, "问号直接转战斗或商店消耗事件");
+      Check(!run.Current() && run.Seen() == seen,
+            "问号直接转战斗或商店消耗事件");
       continue;
     }
-    Check(run.Current() && run.Current()->id == target && run.Seen().count(target) &&
-          run.Seen().size() == seen.size() + 1 && !room.outcome, "正文或已见记录错误");
+    Check(run.Current() && run.Current()->id == target &&
+              run.Seen().count(target) &&
+              run.Seen().size() == seen.size() + 1 && !room.outcome,
+          "正文或已见记录错误");
     return run;
   }
   throw std::runtime_error("未揭示目标正文");
@@ -76,13 +81,18 @@ EventRun Open(Id target, const Party& party, int stage = 1) {
 }
 
 void Choose(EventRun& run, const Party& party, std::size_t option) {
-  for (const auto& p : party) Check(run.Choose(p.player, option, party), "有效选项确认失败");
+  for (const auto& p : party)
+    Check(run.Choose(p.player, option, party), "有效选项确认失败");
 }
 
-EventResult Claim(EventRun& run, const Party& party, const EventTargets& targets = {}) {
+EventResult Claim(EventRun& run, const Party& party,
+                  const EventTargets& targets = {}) {
   auto result = run.Settle(party, targets);
-  Check(result && result->id == run.Current()->id && result->changes.size() == party.size() &&
-        run.Current()->phase == EventPhase::Done && !run.Settle(party, targets), "结算失败或重复领奖");
+  Check(result && result->id == run.Current()->id &&
+            result->changes.size() == party.size() &&
+            run.Current()->phase == EventPhase::Done &&
+            !run.Settle(party, targets),
+        "结算失败或重复领奖");
   for (std::size_t i = 0; i < party.size(); ++i)
     Check(result->changes[i].player == party[i].player, "奖励席位错误");
   return *result;
@@ -95,42 +105,56 @@ void CheckVotesAndTravel() {
   seen.erase(Id::F01);
   auto run = Open(Id::T01, duo, 1, seen);
   Check(!run.Enter(exitNode, duo) && !run.Enter(question, {duo[1], duo[0]}) &&
-        !run.Choose(PlayerId{3}, 0, duo) && !run.Choose(a, 2, duo) &&
-        !run.Choose(a, 0, {duo[0], duo[0]}) && run.Current()->votes.empty(), "非法输入改变投票");
+            !run.Choose(PlayerId{3}, 0, duo) && !run.Choose(a, 2, duo) &&
+            !run.Choose(a, 0, {duo[0], duo[0]}) && run.Current()->votes.empty(),
+        "非法输入改变投票");
   Check(run.Choose(a, 0, duo) && !run.Settle(duo) && run.Enter(question, duo) &&
-        run.Current()->votes.at(a) == 0 && !run.Current()->choice, "重复进入丢失首票或提前结算");
+            run.Current()->votes.at(a) == 0 && !run.Current()->choice,
+        "重复进入丢失首票或提前结算");
   auto tie = run, replay = run;
-  Check(tie.Choose(b, 1, duo) && replay.Choose(b, 1, duo) && tie.Current()->choice &&
-        tie.Current()->choice == replay.Current()->choice && *tie.Current()->choice <= 1,
+  Check(tie.Choose(b, 1, duo) && replay.Choose(b, 1, duo) &&
+            tie.Current()->choice &&
+            tie.Current()->choice == replay.Current()->choice &&
+            *tie.Current()->choice <= 1,
         "平票未在两票中确定唯一可复现的选择");
   const auto vote = Claim(tie, duo);
-  Check(vote.option == replay.Current()->choice && vote.changes[0].hpDelta == (vote.option == 1 ? 4 : 14),
+  Check(vote.option == replay.Current()->choice &&
+            vote.changes[0].hpDelta == (vote.option == 1 ? 4 : 14),
         "结算结果与平票选中项不符");
   auto grow = run;
   Choose(grow, duo, 1);
   for (const auto& c : Claim(grow, duo).changes)
     Check(c.hpDelta == 4 && c.maxHpDelta == 4, "调养未同步增加当前与最大生命");
-  Check(run.Choose(b, 0, duo) && !run.Enter(exitNode, duo) && !run.Choose(a, 1, duo) &&
-        !run.BeginBattle(first), "已选正文允许跳过结算、改票或开战");
+  Check(run.Choose(b, 0, duo) && !run.Enter(exitNode, duo) &&
+            !run.Choose(a, 1, duo) && !run.BeginBattle(first),
+        "已选正文允许跳过结算、改票或开战");
   const auto heal = Claim(run, duo);
-  Check(heal.option == 0 && heal.changes[0].hpDelta == 14 && heal.changes[1].hpDelta == 10 &&
-        run.Enter(question, duo)->outcome == QuestionOutcome::General && !run.Settle(duo) &&
-        run.Rooms().QuestionBattleChance() == 30, "包扎未逐人封顶或重复结算");
-  Check(run.Enter(exitNode, duo) && !run.Current() && run.Visited(question)->phase == EventPhase::Done &&
-        run.Receipt(question) && run.Receipt(question)->changes[1].hpDelta == 10 &&
-        !run.Receipt(exitNode) && !run.Enter(question, duo), "完成后门禁或历史记录错误");
+  Check(heal.option == 0 && heal.changes[0].hpDelta == 14 &&
+            heal.changes[1].hpDelta == 10 &&
+            run.Enter(question, duo)->outcome == QuestionOutcome::General &&
+            !run.Settle(duo) && run.Rooms().QuestionBattleChance() == 30,
+        "包扎未逐人封顶或重复结算");
+  Check(run.Enter(exitNode, duo) && !run.Current() &&
+            run.Visited(question)->phase == EventPhase::Done &&
+            run.Receipt(question) &&
+            run.Receipt(question)->changes[1].hpDelta == 10 &&
+            !run.Receipt(exitNode) && !run.Enter(question, duo),
+        "完成后门禁或历史记录错误");
 
   auto next = Open(Id::Z01, duo, 2, run.Seen());
   Choose(next, duo, 0);
   Check(Claim(next, duo).changes[0].eventRelic == RelicDefinitionId{4004} &&
-        next.Seen().count(Id::T01), "换图丢失已见记录或事件遗物");
+            next.Seen().count(Id::T01),
+        "换图丢失已见记录或事件遗物");
   EventRun final(GenerateStageMap(4, 1).value(), 1, next.Seen());
-  Check(final.Enter(2, duo)->type == RoomType::Event && final.Current()->id == Id::F01 &&
-        !final.Enter(3, duo), "最终图正文或门禁错误");
+  Check(final.Enter(2, duo)->type == RoomType::Event &&
+            final.Current()->id == Id::F01 && !final.Enter(3, duo),
+        "最终图正文或门禁错误");
   Choose(final, duo, 1);
   for (const auto& c : Claim(final, duo).changes)
     Check(c.request == EventRequest::DragonPreparation, "巨龙准备未按席位提交");
-  Check(final.Rooms().QuestionBattleChance() == 20 && final.Enter(3, duo)->type == RoomType::Dragon,
+  Check(final.Rooms().QuestionBattleChance() == 20 &&
+            final.Enter(3, duo)->type == RoomType::Dragon,
         "最终图改变问号概率或未解锁巨龙");
 }
 
@@ -139,18 +163,26 @@ void CheckPaymentAndSalvage() {
   auto poor = solo;
   poor[0].gold = 44;
   auto run = Open(Id::T13, solo);
-  Check(!run.CanChoose(0, poor) && run.CanChoose(1, poor), "金币变化后未重验价格");
+  Check(!run.CanChoose(0, poor) && run.CanChoose(1, poor),
+        "金币变化后未重验价格");
   Choose(run, solo, 0);
   const auto last = solo[0].deck.size() - 1;
-  Check(!run.Settle(poor, {{a, {last}}}) && !run.Settle(solo) && !run.Settle(solo, {{b, {0}}}) &&
-        !run.Settle(solo, {{a, {last + 1}}}) && !run.Settle(solo, {{a, {0, 1}}}) &&
-        !run.Rooms().Visited(question)->outcome, "无效支付或删牌目标提前提交");
+  Check(!run.Settle(poor, {{a, {last}}}) && !run.Settle(solo) &&
+            !run.Settle(solo, {{b, {0}}}) &&
+            !run.Settle(solo, {{a, {last + 1}}}) &&
+            !run.Settle(solo, {{a, {0, 1}}}) &&
+            !run.Rooms().Visited(question)->outcome,
+        "无效支付或删牌目标提前提交");
   auto changed = run;
   Check(!changed.CanChoose(1, solo) && changed.Choose(a, 1, poor) &&
-        !Claim(changed, poor).changes[0].goldDelta, "确认后付款条件失效，应允许原地改选离开");
+            !Claim(changed, poor).changes[0].goldDelta,
+        "确认后付款条件失效，应允许原地改选离开");
   const auto removed = Claim(run, solo, {{a, {last}}}).changes[0];
-  Check(removed.goldDelta == -45 && removed.changedDeck && removed.changedDeck->size() == last &&
-        removed.changedDeck->back().definition == solo[0].deck[last - 1].definition, "支付或删除目标错误");
+  Check(removed.goldDelta == -45 && removed.changedDeck &&
+            removed.changedDeck->size() == last &&
+            removed.changedDeck->back().definition ==
+                solo[0].deck[last - 1].definition,
+        "支付或删除目标错误");
 
   auto valid = solo, low = solo;
   valid[0].hp = 17;
@@ -164,20 +196,28 @@ void CheckPaymentAndSalvage() {
     auto clean = before;
     if (clean.Enter(question, valid)->type != RoomType::Event) continue;
     ++opened;
-    Check(!before.Enter(question, low) && before.Rooms().Current() == question - 1 &&
-          !before.Rooms().Visited(question) && before.Seen() == seen && before.Enter(question, valid) &&
-          before.Current() && before.Current()->id == Id::Y08, "空池失败仍消耗揭示或已见记录");
+    Check(!before.Enter(question, low) &&
+              before.Rooms().Current() == question - 1 &&
+              !before.Rooms().Visited(question) && before.Seen() == seen &&
+              before.Enter(question, valid) && before.Current() &&
+              before.Current()->id == Id::Y08,
+          "空池失败仍消耗揭示或已见记录");
     for (int option : {0, 1}) {
       auto trial = before;
-      Check(!trial.Choose(a, option, low) && trial.Enter(question, valid) && trial.CanChoose(option, valid),
+      Check(!trial.Choose(a, option, low) && trial.Enter(question, valid) &&
+                trial.CanChoose(option, valid),
             "渗水夹层未重验生命门槛");
       Choose(trial, valid, option);
-      Check(!trial.Settle(low) && !trial.Settle(blocked), "渗水夹层未重验生命或金币限制");
+      Check(!trial.Settle(low) && !trial.Settle(blocked),
+            "渗水夹层未重验生命或金币限制");
       const auto c = Claim(trial, valid).changes[0];
-      Check(c.hpDelta == (option == 0 ? -4 : -12) && c.goldDelta == (option == 0 ? 60 : 100),
+      Check(c.hpDelta == (option == 0 ? -4 : -12) &&
+                c.goldDelta == (option == 0 ? 60 : 100),
             "渗水夹层应同时扣除固定生命并发放固定金币");
-      Check(trial.Rooms().Visited(question)->outcome == QuestionOutcome::ForcedLoss &&
-            trial.Rooms().QuestionBattleChance() == before.Rooms().QuestionBattleChance(),
+      Check(trial.Rooms().Visited(question)->outcome ==
+                    QuestionOutcome::ForcedLoss &&
+                trial.Rooms().QuestionBattleChance() ==
+                    before.Rooms().QuestionBattleChance(),
             "渗水夹层应按强制战损保持问号战斗率");
     }
   }
@@ -195,44 +235,58 @@ void CheckPermanentRewards() {
   Choose(upgrade, solo, 0);
   Check(!upgrade.Settle(solo, {{a, {10}}}), "发条盒基础升级不能升级普通牌");
   const auto up = Claim(upgrade, solo, {{a, {0}}}).changes[0];
-  Check(up.changedDeck && up.changedDeck->front().upgraded && !up.request, "发条盒应直接升级基础牌");
+  Check(up.changedDeck && up.changedDeck->front().upgraded && !up.request,
+        "发条盒应直接升级基础牌");
   for (const auto id : {Id::T02, Id::Z05}) {
     auto transform = Open(id, solo, id == Id::Z05 ? 2 : 1);
     Choose(transform, solo, 1);
     const auto result = Claim(transform, solo, {{a, {0}}}).changes[0];
     const auto card = result.changedDeck->at(0);
     Check(!result.request && card.definition != p.deck[0].definition &&
-          FindCardInfo(card.definition)->pool == p.character && card.upgraded == (id == Id::Z05) &&
-          FindCardInfo(card.definition)->CanPlayForm(card.upgraded), "变化牌色、升级或可执行性错误");
+              FindCardInfo(card.definition)->pool == p.character &&
+              card.upgraded == (id == Id::Z05) &&
+              FindCardInfo(card.definition)->CanPlayForm(card.upgraded),
+          "变化牌色、升级或可执行性错误");
   }
   auto bell = Open(Id::Z05, solo, 2);
   Choose(bell, solo, 0);
-  Check(!bell.Settle(solo, {{a, {0}}}) && !bell.Settle(solo, {{a, {10, 10}}}), "换班铃接受非普通牌或重复目标");
+  Check(!bell.Settle(solo, {{a, {0}}}) && !bell.Settle(solo, {{a, {10, 10}}}),
+        "换班铃接受非普通牌或重复目标");
   const auto two = Claim(bell, solo, {{a, {10, 11}}}).changes[0];
-  Check(two.changedDeck && two.changedDeck->at(10).upgraded && two.changedDeck->at(11).upgraded &&
-        !two.request, "换班铃应升级两张普通牌而非发放下场收益");
+  Check(two.changedDeck && two.changedDeck->at(10).upgraded &&
+            two.changedDeck->at(11).upgraded && !two.request,
+        "换班铃应升级两张普通牌而非发放下场收益");
   auto ladder = Open(Id::Y04, solo), climb = ladder;
   Choose(ladder, solo, 1);
   Check(!ladder.Settle(solo, {{a, {0}}}), "绳梯不能升级攻击牌");
   const auto skill = Claim(ladder, solo, {{a, {5}}}).changes[0];
-  Check(skill.changedDeck && skill.changedDeck->at(5).upgraded && !skill.request, "绳梯升级技能牌失效");
+  Check(
+      skill.changedDeck && skill.changedDeck->at(5).upgraded && !skill.request,
+      "绳梯升级技能牌失效");
   Choose(climb, solo, 0);
-  Check(Claim(climb, solo).changes[0].request == EventRequest::NextBattle, "绳梯原有首轮能量丢失");
+  Check(Claim(climb, solo).changes[0].request == EventRequest::NextBattle,
+        "绳梯原有首轮能量丢失");
   auto advanced = solo;
   advanced.front().deck.push_back({CardId(CardPool::Event, 12)});
   auto skillTest = Open(Id::T05, advanced);
   Choose(skillTest, advanced, 0);
-  Check(Claim(skillTest, advanced, {{a, {12}}}).changes[0].changedDeck->back().definition ==
-        CardId(CardPool::Event, 13), "可升级攻击牌的事件应保留 T21 逐阶升级");
+  Check(Claim(skillTest, advanced, {{a, {12}}})
+                .changes[0]
+                .changedDeck->back()
+                .definition == CardId(CardPool::Event, 13),
+        "可升级攻击牌的事件应保留 T21 逐阶升级");
   auto bag = Open(Id::T08, solo);
   Choose(bag, solo, 0);
-  Check(Claim(bag, solo).changes[0].request == EventRequest::CommonRelic, "背囊不是普通遗物");
+  Check(Claim(bag, solo).changes[0].request == EventRequest::CommonRelic,
+        "背囊不是普通遗物");
   auto hall = Open(Id::D06, solo, 3);
   Choose(hall, solo, 1);
-  Check(Claim(hall, solo).changes[0].request == EventRequest::NextBattle, "回廊首攻重放丢失");
+  Check(Claim(hall, solo).changes[0].request == EventRequest::NextBattle,
+        "回廊首攻重放丢失");
 
-  const auto verify = [](Id id, int stage, std::size_t option, Party party, Rarity rarity,
-                         bool upgraded, std::optional<CardKind> kind) {
+  const auto verify = [](Id id, int stage, std::size_t option, Party party,
+                         Rarity rarity, bool upgraded,
+                         std::optional<CardKind> kind) {
     auto run = Open(id, party, stage);
     Choose(run, party, option);
     const auto result = Claim(run, party);
@@ -241,8 +295,10 @@ void CheckPermanentRewards() {
       std::set<CardDefinitionId> unique;
       for (const auto& e : c.cardOffers.front()) {
         const auto* info = FindCardInfo(e.definition);
-        Check(info && info->rarity == rarity && info->pool == party.front().character &&
-              (!kind || info->kind == kind) && e.upgraded == upgraded && info->CanPlayForm(upgraded),
+        Check(info && info->rarity == rarity &&
+                  info->pool == party.front().character &&
+                  (!kind || info->kind == kind) && e.upgraded == upgraded &&
+                  info->CanPlayForm(upgraded),
               "新选牌奖励品质、牌型或升级不符");
         unique.insert(e.definition);
       }
@@ -255,11 +311,13 @@ void CheckPermanentRewards() {
   verify(Id::D06, 3, 0, solo, Rarity::Rare, false, std::nullopt);
   p.canAddCard = p.hasCommonRelic = false;
   auto empty = Open(Id::T08, solo);
-  Check(!empty.CanChoose(0, solo) && !empty.CanChoose(1, solo) && empty.CanChoose(2, solo),
+  Check(!empty.CanChoose(0, solo) && !empty.CanChoose(1, solo) &&
+            empty.CanChoose(2, solo),
         "背囊空池时只能离开");
   Choose(empty, solo, 2);
   const auto left = Claim(empty, solo).changes[0];
-  Check(!left.request && !left.changedDeck && left.cardOffers.empty(), "离开不应发奖");
+  Check(!left.request && !left.changedDeck && left.cardOffers.empty(),
+        "离开不应发奖");
 }
 
 void CheckIndividualChoices() {
@@ -268,37 +326,49 @@ void CheckIndividualChoices() {
   duo[0].gold = 65;
   duo[1].gold = 110;
   auto run = Open(Id::T24, duo);
-  Check(!run.CanChoose(0, duo) && run.CanChoose(a, 0, duo) && !run.CanChoose(b, 0, duo) &&
-        !run.Choose(PlayerId{3}, 0, duo) && run.Choose(b, 1, duo) && !run.Settle(duo) &&
-        run.Choose(a, 0, duo) && !run.Current()->choice && !run.BeginBattle(first),
+  Check(!run.CanChoose(0, duo) && run.CanChoose(a, 0, duo) &&
+            !run.CanChoose(b, 0, duo) && !run.Choose(PlayerId{3}, 0, duo) &&
+            run.Choose(b, 1, duo) && !run.Settle(duo) &&
+            run.Choose(a, 0, duo) && !run.Current()->choice &&
+            !run.BeginBattle(first),
         "交易的资格、席位、确认或开战限制错误");
   auto stale = duo;
   stale[1].gold = 109;
   auto retry = run;
-  Check(!retry.Settle(stale) && !retry.Receipt(question) && !retry.Rooms().Visited(question)->outcome &&
-        retry.Choose(b, 2, stale), "重新检查失败后无法修改个人交易");
+  Check(!retry.Settle(stale) && !retry.Receipt(question) &&
+            !retry.Rooms().Visited(question)->outcome &&
+            retry.Choose(b, 2, stale),
+        "重新检查失败后无法修改个人交易");
   const auto one = Claim(retry, stale);
-  Check(!one.option && one.changes[0].goldDelta == -65 && one.changes[0].option == 0 &&
-        one.changes[0].request == EventRequest::CommonRelic && one.changes[1].option == 2 &&
-        !one.changes[1].request && !one.changes[1].goldDelta, "个人离开不能代替另一人付钱");
+  Check(!one.option && one.changes[0].goldDelta == -65 &&
+            one.changes[0].option == 0 &&
+            one.changes[0].request == EventRequest::CommonRelic &&
+            one.changes[1].option == 2 && !one.changes[1].request &&
+            !one.changes[1].goldDelta,
+        "个人离开不能代替另一人付钱");
   const auto two = Claim(run, duo);
   Check(two.changes[0].goldDelta == -65 && two.changes[1].goldDelta == -110 &&
-        two.changes[1].request == EventRequest::UncommonRelic && run.Rooms().QuestionBattleChance() == 30 &&
-        run.Receipt(question)->changes[1].option == 1, "双人购买不得抽签或重复更新战斗率");
+            two.changes[1].request == EventRequest::UncommonRelic &&
+            run.Rooms().QuestionBattleChance() == 30 &&
+            run.Receipt(question)->changes[1].option == 1,
+        "双人购买不得抽签或重复更新战斗率");
   auto leave = Open(Id::T24, duo);
   Choose(leave, duo, 2);
   const auto skipped = Claim(leave, duo);
   for (const auto& c : skipped.changes)
-    Check(c.option == 2 && !c.request && !c.goldDelta && !c.hpDelta && !c.changedDeck,
+    Check(c.option == 2 && !c.request && !c.goldDelta && !c.hpDelta &&
+              !c.changedDeck,
           "都离开交易应保留所有资源");
   auto pact = Open(Id::T26, duo);
   Choose(pact, duo, 0);
   auto empty = duo;
   empty[0].hasUncommonRelic = false;
-  Check(!pact.Settle(empty) && !pact.Rooms().Visited(question)->outcome, "血契空池仍然扣费");
+  Check(!pact.Settle(empty) && !pact.Rooms().Visited(question)->outcome,
+        "血契空池仍然扣费");
   const auto result = Claim(pact, duo);
   for (const auto& c : result.changes)
-    Check(c.maxHpDelta == -6 && !c.hpDelta && c.request == EventRequest::UncommonRelic,
+    Check(c.maxHpDelta == -6 && !c.hpDelta &&
+              c.request == EventRequest::UncommonRelic,
           "血契不应在低于新上限时额外扣血");
 }
 
@@ -306,23 +376,29 @@ void CheckTogetherAndCards() {
   Party duo{Player(a), Player(b)};
   duo[0].hp = duo[1].hp = 16;
   auto run = Open(Id::T15, duo);
-  Check(run.Choose(a, 0, duo) && run.Choose(b, 1, duo) && !run.Current()->choice &&
-        !run.Settle(duo) && !run.Enter(exitNode, duo), "共同选项分歧时不应推进");
+  Check(run.Choose(a, 0, duo) && run.Choose(b, 1, duo) &&
+            !run.Current()->choice && !run.Settle(duo) &&
+            !run.Enter(exitNode, duo),
+        "共同选项分歧时不应推进");
   auto clear = run;
   Check(clear.Choose(b, 0, duo), "共同选择无法改票");
   for (const auto& c : Claim(clear, duo).changes)
-    Check(c.hpDelta == -6 && c.request == EventRequest::NextBattle, "清路效果错误");
-  Check(run.Choose(a, 1, duo) && !run.Settle(duo, {{a, {0}}}), "抢救物资不能缺少队友目标");
+    Check(c.hpDelta == -6 && c.request == EventRequest::NextBattle,
+          "清路效果错误");
+  Check(run.Choose(a, 1, duo) && !run.Settle(duo, {{a, {0}}}),
+        "抢救物资不能缺少队友目标");
   auto low = duo;
   low[1].hp = 15;
   const EventTargets targets{{a, {0}}, {b, {5}}};
   Check(!run.Settle(low, targets), "未按最低生命重验强制战损");
   const auto rescue = Claim(run, duo, targets);
   for (const auto& c : rescue.changes)
-    Check(c.hpDelta == -10 && c.changedDeck && c.changedDeck->at(targets.at(c.player)[0]).upgraded,
+    Check(c.hpDelta == -10 && c.changedDeck &&
+              c.changedDeck->at(targets.at(c.player)[0]).upgraded,
           "升级未使用各自的牌组目标");
   Check(run.Rooms().Visited(question)->outcome == QuestionOutcome::ForcedLoss &&
-        run.Rooms().QuestionBattleChance() == 20, "强制战损被归为一般事件");
+            run.Rooms().QuestionBattleChance() == 20,
+        "强制战损被归为一般事件");
 
   auto offer = Open(Id::T07, duo);
   Choose(offer, duo, 1);
@@ -340,9 +416,11 @@ void CheckTogetherAndCards() {
       for (std::size_t k = 0; k < groups[j].size(); ++k) {
         const auto& card = groups[j][k];
         const auto* info = FindCardInfo(card.definition);
-        Check(info && info->pool == duo[i].character && info->rarity == Rarity::Common &&
-              !card.upgraded && card.definition == expected.at(k).definition &&
-              ids.insert(card.definition).second, "选牌串角色、重复或失败耗随机数");
+        Check(info && info->pool == duo[i].character &&
+                  info->rarity == Rarity::Common && !card.upgraded &&
+                  card.definition == expected.at(k).definition &&
+                  ids.insert(card.definition).second,
+              "选牌串角色、重复或失败耗随机数");
       }
     }
   }
@@ -352,21 +430,27 @@ void CheckDeckOffersAndLimits() {
   Party solo{Player(a)};
   auto& p = solo.front();
   auto merchant = Open(Id::T21, solo);
-  Check(!merchant.CanChoose(0, solo) && merchant.CanChoose(1, solo), "45 金币只能购买超级痛击");
+  Check(!merchant.CanChoose(0, solo) && merchant.CanChoose(1, solo),
+        "45 金币只能购买超级痛击");
   auto purchase = merchant;
   Choose(purchase, solo, 1);
   const auto card = Claim(purchase, solo).changes.front();
-  Check(card.goldDelta == -25 && card.changedDeck && card.changedDeck->size() == p.deck.size() + 1 &&
-        card.changedDeck->back().definition == CardId(CardPool::Event, 21) &&
-        !card.changedDeck->back().upgraded, "超级痛击价格或初始阶错误");
+  Check(
+      card.goldDelta == -25 && card.changedDeck &&
+          card.changedDeck->size() == p.deck.size() + 1 &&
+          card.changedDeck->back().definition == CardId(CardPool::Event, 21) &&
+          !card.changedDeck->back().upgraded,
+      "超级痛击价格或初始阶错误");
   p.gold = 50;
   auto expensive = merchant;
   Choose(expensive, solo, 0);
   auto full = solo;
   full[0].canAddCard = false;
-  Check(!expensive.Settle(full) && !expensive.Receipt(question), "确认前满牌组不能扣费或发牌");
+  Check(!expensive.Settle(full) && !expensive.Receipt(question),
+        "确认前满牌组不能扣费或发牌");
   const auto wave = Claim(expensive, solo).changes.front();
-  Check(wave.goldDelta == -50 && wave.changedDeck->back().definition == CardId(CardPool::Event, 11),
+  Check(wave.goldDelta == -50 &&
+            wave.changedDeck->back().definition == CardId(CardPool::Event, 11),
         "超级铁斩波购买失败");
   p.gold = 45;
   Choose(merchant, solo, 2);
@@ -377,8 +461,10 @@ void CheckDeckOffersAndLimits() {
   Choose(repair, solo, 0);
   const auto changed = Claim(repair, solo, {{a, {0}}}).changes.front();
   const auto replacement = changed.changedDeck.value().front();
-  Check(changed.hpDelta == -12 && replacement.definition != p.deck[0].definition &&
-        replacement.upgraded && FindCardInfo(replacement.definition)->CanPlayForm(true),
+  Check(changed.hpDelta == -12 &&
+            replacement.definition != p.deck[0].definition &&
+            replacement.upgraded &&
+            FindCardInfo(replacement.definition)->CanPlayForm(true),
         "修复应变化一张角色牌，且只发已实现的升级形态");
 
   auto tools = Open(Id::Y06, solo);
@@ -387,16 +473,20 @@ void CheckDeckOffersAndLimits() {
   Check(cards.size() == 3, "攻击牌奖励应为三选一");
   for (const auto card : cards) {
     const auto* info = FindCardInfo(card.definition);
-    Check(card.upgraded && info && info->kind == CardKind::Attack && info->rarity == Rarity::Common &&
-          info->pool == p.character && info->CanPlayForm(true), "风镐零件混入不合格的候选");
+    Check(card.upgraded && info && info->kind == CardKind::Attack &&
+              info->rarity == Rarity::Common && info->pool == p.character &&
+              info->CanPlayForm(true),
+          "风镐零件混入不合格的候选");
   }
-  Check(tools.Receipt(question)->changes.front().cardOffers[0][0].definition == cards[0].definition,
+  Check(tools.Receipt(question)->changes.front().cardOffers[0][0].definition ==
+            cards[0].definition,
         "重开卡牌奖励应使用相同的回执");
 
   p.canAddCard = false;
   p.canGainGold = false;
   auto invoice = Open(Id::T03, solo);
-  Check(!invoice.CanChoose(0, solo) && !invoice.CanChoose(1, solo) && invoice.CanChoose(2, solo),
+  Check(!invoice.CanChoose(0, solo) && !invoice.CanChoose(1, solo) &&
+            invoice.CanChoose(2, solo),
         "无法收取的收益不应成为可选项");
   auto blocked = Before(1, 0, solo, Except(Id::T07));
   for (int seed = 0; seed < 32; ++seed) {
@@ -412,37 +502,52 @@ void CheckPursuit() {
   auto run = Open(Id::T22, solo);
   auto avoid = run;
   Choose(avoid, solo, 1);
-  Check(!avoid.BeginBattle(first) && Claim(avoid, solo).changes[0].request == EventRequest::NextBattle &&
-        avoid.Rooms().Visited(question)->outcome == QuestionOutcome::Avoided && !avoid.Rooms().NormalBattles(),
+  Check(!avoid.BeginBattle(first) &&
+            Claim(avoid, solo).changes[0].request == EventRequest::NextBattle &&
+            avoid.Rooms().Visited(question)->outcome ==
+                QuestionOutcome::Avoided &&
+            !avoid.Rooms().NormalBattles(),
         "撕下存根不应开战");
   Choose(run, solo, 0);
   Check(!run.Settle(solo), "普通战斗未开战即可领奖");
   const auto fight = run.BeginBattle(first).value();
-  Check(fight.normal && fight.normal->pool == EncounterPool::Weak && fight.monsters.empty() &&
-        run.Enter(question, solo)->outcome == QuestionOutcome::NormalBattle && !run.Enter(exitNode, solo) &&
-        run.RetryBattle(first) && !run.BeginBattle(first), "追捕遭遇或重试门禁错误");
+  Check(
+      fight.normal && fight.normal->pool == EncounterPool::Weak &&
+          fight.monsters.empty() &&
+          run.Enter(question, solo)->outcome == QuestionOutcome::NormalBattle &&
+          !run.Enter(exitNode, solo) && run.RetryBattle(first) &&
+          !run.BeginBattle(first),
+      "追捕遭遇或重试门禁错误");
   const auto retry = run.BeginBattle(second).value();
-  Check(retry.normal && retry.normal->group == fight.normal->group && retry.normal->pool == fight.normal->pool &&
-        run.Rooms().NormalBattles() == 1, "重试重复抽取普通组");
+  Check(retry.normal && retry.normal->group == fight.normal->group &&
+            retry.normal->pool == fight.normal->pool &&
+            run.Rooms().NormalBattles() == 1,
+        "重试重复抽取普通组");
   auto late = run;
-  Check(run.EndBattle(second, BattleOutcome::Victory, 3) && !run.Enter(exitNode, solo) &&
-        late.EndBattle(second, BattleOutcome::Victory, 4), "追捕胜利或领奖门禁错误");
+  Check(run.EndBattle(second, BattleOutcome::Victory, 3) &&
+            !run.Enter(exitNode, solo) &&
+            late.EndBattle(second, BattleOutcome::Victory, 4),
+        "追捕胜利或领奖门禁错误");
   auto skip = run;
   Check(!Claim(skip, solo).changes[0].changedDeck, "限时升级不能放弃");
   const auto rewardIndex = solo[0].deck.size();
   solo[0].deck.push_back({CardId(CardPool::Ironclad, 106)});
   const EventTargets target{{a, {rewardIndex}}};
   const auto upgraded = Claim(run, solo, target).changes[0];
-  Check(upgraded.changedDeck && upgraded.changedDeck->at(rewardIndex).upgraded &&
-        !late.Settle(solo, target) && !Claim(late, solo).changes[0].changedDeck,
+  Check(upgraded.changedDeck &&
+            upgraded.changedDeck->at(rewardIndex).upgraded &&
+            !late.Settle(solo, target) &&
+            !Claim(late, solo).changes[0].changedDeck,
         "追捕未读取战利品牌组或第三回合截止错误");
 }
 
-void StartSpecified(EventRun& run, EncounterGroup key, BattleId cancelled, BattleId active) {
+void StartSpecified(EventRun& run, EncounterGroup key, BattleId cancelled,
+                    BattleId active) {
   const auto* expected = FindMonsterEncounter(key);
   const auto fight = run.BeginBattle(cancelled);
   Check(expected && fight && !fight->normal && !fight->monsters.empty() &&
-        fight->monsters == expected->lineup, "指定战斗未按目标怪物组顺序开战");
+            fight->monsters == expected->lineup,
+        "指定战斗未按目标怪物组顺序开战");
   std::string names;
   std::string previewNames;
   for (const auto code : fight->monsters) {
@@ -460,15 +565,20 @@ void StartSpecified(EventRun& run, EncounterGroup key, BattleId cancelled, Battl
   if (event->id != Id::T23) {
     const auto preview = FindEvent(event->id)->options[0];
     Check(preview.find(previewNames) != std::string_view::npos &&
-          preview.find(expected->tag) == std::string_view::npos, "预览须按实际出场顺序显示对手，但不显示阵容编号");
+              preview.find(expected->tag) == std::string_view::npos,
+          "预览须按实际出场顺序显示对手，但不显示阵容编号");
   }
-  Check(run.RetryBattle(cancelled) && !run.BeginBattle(cancelled), "取消后复用战斗编号");
+  Check(run.RetryBattle(cancelled) && !run.BeginBattle(cancelled),
+        "取消后复用战斗编号");
   const auto retry = run.BeginBattle(active);
   const auto room = run.Rooms().Visited(question);
   Check(retry && !retry->normal && retry->monsters == fight->monsters &&
-        !run.EndBattle(cancelled, BattleOutcome::Victory, 1) && room && !room->encounter &&
-        room->outcome == QuestionOutcome::SpecifiedBattle && !run.Rooms().NormalBattles() &&
-        run.Rooms().QuestionBattleChance() == 20, "指定战斗重试更换阵容、接受旧回报或消耗普通池");
+            !run.EndBattle(cancelled, BattleOutcome::Victory, 1) && room &&
+            !room->encounter &&
+            room->outcome == QuestionOutcome::SpecifiedBattle &&
+            !run.Rooms().NormalBattles() &&
+            run.Rooms().QuestionBattleChance() == 20,
+        "指定战斗重试更换阵容、接受旧回报或消耗普通池");
 }
 
 void CheckArena(int stage, int rematchGroup) {
@@ -476,9 +586,11 @@ void CheckArena(int stage, int rematchGroup) {
   auto run = Open(Id::T23, duo, stage, Except(Id::T23), true);
   Choose(run, duo, 0);
   StartSpecified(run, {EncounterPool::Weak, stage, 1}, BattleId{13}, first);
-  Check(run.EndBattle(first, BattleOutcome::Victory, 2) && run.Current()->phase == EventPhase::Rematch &&
-        run.Current()->votes.empty() && !run.Settle(duo) && !run.Enter(exitNode, duo) &&
-        !run.BeginBattle(second), "擂台首胜应等待第二次共同决定");
+  Check(run.EndBattle(first, BattleOutcome::Victory, 2) &&
+            run.Current()->phase == EventPhase::Rematch &&
+            run.Current()->votes.empty() && !run.Settle(duo) &&
+            !run.Enter(exitNode, duo) && !run.BeginBattle(second),
+        "擂台首胜应等待第二次共同决定");
   auto stop = run;
   Choose(stop, duo, 0);
   Check(!stop.BeginBattle(second), "收手仍可加赛");
@@ -486,40 +598,59 @@ void CheckArena(int stage, int rematchGroup) {
     Check(c.goldDelta == 45 && !c.request, "收手应只发首胜奖金");
   auto depleted = duo;
   depleted[1].hasUncommonRelic = false;
-  Check(!run.CanChoose(1, depleted) && run.CanChoose(0, depleted) && run.Choose(a, 1, duo) &&
-        run.Choose(b, 0, duo) && run.Current()->phase == EventPhase::Rematch && run.Choose(b, 1, duo) &&
-        run.Current()->rematch && !run.BeginBattle(first), "加赛候选、分歧或战斗编号校验错误");
-  StartSpecified(run, {EncounterPool::Strong, stage, rematchGroup}, BattleId{14}, second);
+  Check(!run.CanChoose(1, depleted) && run.CanChoose(0, depleted) &&
+            run.Choose(a, 1, duo) && run.Choose(b, 0, duo) &&
+            run.Current()->phase == EventPhase::Rematch &&
+            run.Choose(b, 1, duo) && run.Current()->rematch &&
+            !run.BeginBattle(first),
+        "加赛候选、分歧或战斗编号校验错误");
+  StartSpecified(run, {EncounterPool::Strong, stage, rematchGroup},
+                 BattleId{14}, second);
   auto saved = run;
   Check(saved.Enter(question, duo) && !saved.BeginBattle(BattleId{15}) &&
-        saved.EndBattle(second, BattleOutcome::Victory, 4) && !saved.Rooms().NormalBattles(),
+            saved.EndBattle(second, BattleOutcome::Victory, 4) &&
+            !saved.Rooms().NormalBattles(),
         "加赛阵容、快照恢复或普通计数错误");
   for (const auto& c : Claim(saved, duo).changes)
-    Check(!c.goldDelta && c.request == EventRequest::UncommonRelic, "连胜不应同时发首胜奖金");
-  Check(run.EndBattle(second, BattleOutcome::Defeat, 1) && !run.Settle(duo), "加赛失败仍可收钱");
+    Check(!c.goldDelta && c.request == EventRequest::UncommonRelic,
+          "连胜不应同时发首胜奖金");
+  Check(run.EndBattle(second, BattleOutcome::Defeat, 1) && !run.Settle(duo),
+        "加赛失败仍可收钱");
 }
 
 void CheckSpecified(Id id, int stage, RelicDefinitionId relic) {
   const Party duo{Player(a), Player(b)};
   auto playable = Open(id, duo, stage, Except(id), true);
-  Check(playable.CanChoose(0, duo) && playable.CanChoose(1, duo), "正式冒险应开放已实装的接战和避战");
+  Check(playable.CanChoose(0, duo) && playable.CanChoose(1, duo),
+        "正式冒险应开放已实装的接战和避战");
   Choose(playable, duo, 1);
-  Check(!playable.BeginBattle(first) && !Claim(playable, duo).changes[0].eventRelic &&
-        playable.Rooms().Visited(question)->outcome == QuestionOutcome::Avoided, "避战分支错误开战或发奖");
+  Check(!playable.BeginBattle(first) &&
+            !Claim(playable, duo).changes[0].eventRelic &&
+            playable.Rooms().Visited(question)->outcome ==
+                QuestionOutcome::Avoided,
+        "避战分支错误开战或发奖");
 
   auto run = Open(id, duo, stage, Except(id), true);
   Choose(run, duo, 0);
   StartSpecified(run, {EncounterPool::Weak, stage, 3}, first, second);
-  Check(!run.BeginBattle(BattleId{13}) && !run.EndBattle(second, BattleOutcome::Victory, 0) &&
-        !run.EndBattle(second, static_cast<BattleOutcome>(99), 1) && !run.RetryBattle(first) &&
-        run.Current()->battle == second && !run.Settle(duo), "指定战斗接受非法回报或提前结算");
+  Check(!run.BeginBattle(BattleId{13}) &&
+            !run.EndBattle(second, BattleOutcome::Victory, 0) &&
+            !run.EndBattle(second, static_cast<BattleOutcome>(99), 1) &&
+            !run.RetryBattle(first) && run.Current()->battle == second &&
+            !run.Settle(duo),
+        "指定战斗接受非法回报或提前结算");
   auto lost = run;
-  Check(lost.EndBattle(second, BattleOutcome::Defeat, 1) && lost.Current()->phase == EventPhase::Defeat &&
-        !lost.RetryBattle(second) && !lost.Settle(duo) && !lost.Enter(exitNode, duo), "战败仍能领取或前进");
-  Check(run.EndBattle(second, BattleOutcome::Victory, 2) && !run.EndBattle(second, BattleOutcome::Victory, 2),
+  Check(lost.EndBattle(second, BattleOutcome::Defeat, 1) &&
+            lost.Current()->phase == EventPhase::Defeat &&
+            !lost.RetryBattle(second) && !lost.Settle(duo) &&
+            !lost.Enter(exitNode, duo),
+        "战败仍能领取或前进");
+  Check(run.EndBattle(second, BattleOutcome::Victory, 2) &&
+            !run.EndBattle(second, BattleOutcome::Victory, 2),
         "指定战斗胜利回报应只接受一次");
   for (const auto& c : Claim(run, duo).changes)
-    Check(c.eventRelic == relic && !c.request && !c.goldDelta, "指定战斗未逐人发放专属遗物");
+    Check(c.eventRelic == relic && !c.request && !c.goldDelta,
+          "指定战斗未逐人发放专属遗物");
 }
 }  // namespace
 

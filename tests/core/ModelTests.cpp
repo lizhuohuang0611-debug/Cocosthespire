@@ -64,16 +64,19 @@ bool runModelTests() {
   passed = check(e != nullptr && e->hp == 40, "Enemy lookup") && passed;
 
   passed = check(state.findPlayer(PlayerId{99}) == nullptr,
-                 "Missing player lookup") && passed;
+                 "Missing player lookup") &&
+           passed;
   passed = check(state.findEnemy(EntityId{999}) == nullptr,
-                 "Missing enemy lookup") && passed;
+                 "Missing enemy lookup") &&
+           passed;
 
   // 修改一名玩家的能量，不应影响另一名玩家的能量。
   if (p != nullptr) {
     p->energy = 2;
   }
   passed = check(state.players[0].energy == 2 && state.players[1].energy == 3,
-                 "Independent player energy") && passed;
+                 "Independent player energy") &&
+           passed;
 
   // 直接修改 HP 仅用于构造测试条件，并非正式的伤害结算逻辑。
   if (e != nullptr) {
@@ -84,7 +87,8 @@ bool runModelTests() {
   // 通过 const 引用调用查询函数时，将选择只读重载版本。
   const BattleState& read_only_state = state;
   passed = check(read_only_state.findPlayer(PlayerId{2}) != nullptr,
-                 "Const player lookup") && passed;
+                 "Const player lookup") &&
+           passed;
 
   return passed;
 }

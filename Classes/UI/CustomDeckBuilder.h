@@ -13,9 +13,10 @@ class Node;
 
 namespace cocosthespire {
 
-cocos2d::Node* CreateCustomDeckBuilder(std::vector<cts::battle::DeckEntry>& deck,
-                                       std::vector<cts::battle::DeckEntry> initial_deck,
-                                       std::function<void()> on_close);
+cocos2d::Node* CreateCustomDeckBuilder(
+    std::vector<cts::battle::DeckEntry>& deck,
+    std::vector<cts::battle::DeckEntry> initial_deck,
+    std::function<void()> on_close);
 
 }  // namespace cocosthespire
 

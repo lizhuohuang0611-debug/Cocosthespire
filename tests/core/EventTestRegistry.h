@@ -43,8 +43,11 @@ class Policy final : public IEnemyPolicy {
     说    明：确定性，攻击 6 点。
    ***************************************************************************/
   EnemyPlan plan(const EnemyDecisionView&, DecisionRandom&) const override {
-    return {1, EnemyTargetPolicy::LowestHp, {},
-            {PrimitiveEffectSpec{TargetBinding::IntentTargets, DealDamageSpec{6}}}};
+    return {
+        1,
+        EnemyTargetPolicy::LowestHp,
+        {},
+        {PrimitiveEffectSpec{TargetBinding::IntentTargets, DealDamageSpec{6}}}};
   }
 };
 
@@ -76,30 +79,39 @@ class Registry final : public ContentRegistry {
     strike.id = kStrike;
     strike.base.energyCost = 1;
     strike.base.playTargets = {TargetDomain::LivingEnemies, 1, 1};
-    strike.base.effects = {PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{6}},
-                           PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{4}}};
+    strike.base.effects = {
+        PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{6}},
+        PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{4}}};
     strike.upgraded = strike.base;
     strike.upgraded->energyCost = 0;
     CardDefinition draw{};
     draw.id = kDraw;
     draw.base.energyCost = 1;
-    draw.base.effects = {PrimitiveEffectSpec{TargetBinding::Actor, DrawCardsSpec{3}}};
+    draw.base.effects = {
+        PrimitiveEffectSpec{TargetBinding::Actor, DrawCardsSpec{3}}};
     CardDefinition choice = draw;
     choice.id = kChoice;
     choice.base.effects = {
-        PrimitiveEffectSpec{TargetBinding::Actor, RequestChoiceSpec{{TargetDomain::OwnHand, 1, 1}}},
-        PrimitiveEffectSpec{TargetBinding::ChoiceTargets, MoveChosenCardsSpec{CardZone::Exhaust}},
-        PrimitiveEffectSpec{TargetBinding::Actor, ApplyStatusSpec{kStrengthStatus, 2}}};
+        PrimitiveEffectSpec{TargetBinding::Actor,
+                            RequestChoiceSpec{{TargetDomain::OwnHand, 1, 1}}},
+        PrimitiveEffectSpec{TargetBinding::ChoiceTargets,
+                            MoveChosenCardsSpec{CardZone::Exhaust}},
+        PrimitiveEffectSpec{TargetBinding::Actor,
+                            ApplyStatusSpec{kStrengthStatus, 2}}};
     CardDefinition burn = draw;
     burn.id = kBurn;
-    burn.base.effects = {PrimitiveEffectSpec{TargetBinding::Actor, PayHpSpec{2}}};
+    burn.base.effects = {
+        PrimitiveEffectSpec{TargetBinding::Actor, PayHpSpec{2}}};
     CardDefinition kill = strike;
     kill.id = kKill;
-    kill.base.effects = {PrimitiveEffectSpec{TargetBinding::CommandTargets, DealDamageSpec{100}}};
+    kill.base.effects = {PrimitiveEffectSpec{TargetBinding::CommandTargets,
+                                             DealDamageSpec{100}}};
     CardDefinition fault = choice;
     fault.id = kFault;
-    fault.base.effects.push_back(PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{1}});
-    fault.base.effects.push_back(PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{2147483647}});
+    fault.base.effects.push_back(
+        PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{1}});
+    fault.base.effects.push_back(
+        PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{2147483647}});
     cards = {strike, draw, choice, burn, kill, fault};
   }
 
@@ -111,13 +123,17 @@ class Registry final : public ContentRegistry {
     说    明：本夹具未定义遗物或自定义规则。
    ***************************************************************************/
   const CardDefinition* findCard(CardDefinitionId id) const override {
-    for (const auto& card : cards) if (card.id == id) return &card;
+    for (const auto& card : cards)
+      if (card.id == id) return &card;
     return nullptr;
   }
-  const CharacterDefinition* findCharacter(CharacterDefinitionId id) const override {
+  const CharacterDefinition* findCharacter(
+      CharacterDefinitionId id) const override {
     return id == kCharacter ? &character : nullptr;
   }
-  const RelicDefinition* findRelic(RelicDefinitionId) const override { return nullptr; }
+  const RelicDefinition* findRelic(RelicDefinitionId) const override {
+    return nullptr;
+  }
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
     return id == kEnemy ? &enemy : nullptr;
   }
@@ -135,7 +151,8 @@ class Registry final : public ContentRegistry {
   说    明：所有测试使用同一场种子；每个房主实例独立。
  ***************************************************************************/
 inline BattleSetup Setup(std::vector<DeckEntry> deck) {
-  return {kBattle, 2026, {{kA, kCharacter, 50, 60, std::move(deck), {}}}, {kEnemy}};
+  return {
+      kBattle, 2026, {{kA, kCharacter, 50, 60, std::move(deck), {}}}, {kEnemy}};
 }
 }  // namespace cts::test::event_fixture
 #endif  // COCOSTHESPIRE_TESTS_CORE_EVENT_TEST_REGISTRY_H_

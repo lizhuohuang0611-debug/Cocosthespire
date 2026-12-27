@@ -60,8 +60,8 @@ class ProbeRule final : public b::IContentRule {
       Require(view.lastSelection.has_value(), "selection result missing");
       const auto& result = *view.lastSelection;
       Require(result.source == b::CardZone::Hand, "selection source");
-      Require(result.destination == (mode == 0 ? b::CardZone::Discard :
-                                                 b::CardZone::Exhaust),
+      Require(result.destination ==
+                  (mode == 0 ? b::CardZone::Discard : b::CardZone::Exhaust),
               "selection destination");
       if (mode == 0) {
         Require(result.cards.size() == 2 &&
@@ -72,7 +72,8 @@ class ProbeRule final : public b::IContentRule {
                     result.cards[1].upgraded,
                 "actual selected instances, forms and submitted order");
       } else {
-        Require(result.cards.empty(), "empty selection must replace prior group");
+        Require(result.cards.empty(),
+                "empty selection must replace prior group");
       }
     }
     return {{b::TargetBinding::Actor, b::GainBlockSpec{1}}};
@@ -98,7 +99,8 @@ class Registry final : public b::ContentRegistry {
    ***************************************************************************/
   Registry() {
     const auto choose = [](std::uint8_t min, std::uint8_t max) {
-      return b::PrimitiveEffectSpec{b::TargetBinding::Actor,
+      return b::PrimitiveEffectSpec{
+          b::TargetBinding::Actor,
           b::RequestChoiceSpec{{b::TargetDomain::OwnHand, min, max}}};
     };
     const auto move = [](b::CardZone zone) {
@@ -107,10 +109,12 @@ class Registry final : public b::ContentRegistry {
     };
     b::CardDefinition card{};
     card.id = kChoose;
-    card.base.effects = {choose(2, 2), move(b::CardZone::Discard),
-        b::CustomEffectSpec{kProbeRule, {0}},
-        choose(0, 1), move(b::CardZone::Exhaust),
-        b::CustomEffectSpec{kProbeRule, {1}}};
+    card.base.effects = {choose(2, 2),
+                         move(b::CardZone::Discard),
+                         b::CustomEffectSpec{kProbeRule, {0}},
+                         choose(0, 1),
+                         move(b::CardZone::Exhaust),
+                         b::CustomEffectSpec{kProbeRule, {1}}};
     base.cards.push_back(card);
     card.id = kInspect;
     card.base.effects = {b::CustomEffectSpec{kProbeRule, {2}}};
@@ -124,7 +128,8 @@ class Registry final : public b::ContentRegistry {
   const b::CardDefinition* findCard(b::CardDefinitionId id) const override {
     return base.findCard(id);
   }
-  const b::CharacterDefinition* findCharacter(b::CharacterDefinitionId id) const override {
+  const b::CharacterDefinition* findCharacter(
+      b::CharacterDefinitionId id) const override {
     return base.findCharacter(id);
   }
   const b::RelicDefinition* findRelic(b::RelicDefinitionId id) const override {
@@ -152,14 +157,15 @@ b::BattleUpdate Submit(b::BattleSystem& core, std::uint64_t sequence,
                        b::BattleCommand command) {
   const auto snap = core.snapshot();
   return core.submit(f::kA, {snap.stamp, f::kA, b::CommandId{sequence},
-                            sequence, std::move(command)});
+                             sequence, std::move(command)});
 }
 b::BattleUpdate Play(b::BattleSystem& core, Registry& registry,
                      std::uint64_t sequence, b::CardInstanceId id) {
   const auto snap = core.snapshot();
   const auto& hand = snap.players.at(0).hand;
-  const auto it = std::find_if(hand.begin(), hand.end(),
-      [id](const auto& card) { return card.id == id; });
+  const auto it =
+      std::find_if(hand.begin(), hand.end(),
+                   [id](const auto& card) { return card.id == id; });
   Require(it != hand.end(), "play card in hand");
   registry.rule.expected_index = static_cast<std::size_t>(it - hand.begin());
   return Submit(core, sequence, b::PlayCardCommand{id, {}});
@@ -175,23 +181,27 @@ b::BattleUpdate Play(b::BattleSystem& core, Registry& registry,
 void CheckSelection() {
   Registry registry;
   b::BattleSystem core(registry);
-  const auto start = core.start(f::Setup({{kChoose, false}, {f::kStrike, true},
-                                        {f::kDraw, false}, {kInspect, false}}));
+  const auto start = core.start(f::Setup({{kChoose, false},
+                                          {f::kStrike, true},
+                                          {f::kDraw, false},
+                                          {kInspect, false}}));
   Require(!start.error && start.update.frame && !start.update.stopped, "start");
   auto update = Play(core, registry, 1, b::CardInstanceId{1});
   Require(update.frame && !update.stopped && core.snapshot().pendingChoice,
           "first choice pending");
   const auto first = core.snapshot().pendingChoice->request;
   const auto version = core.snapshot().stamp.version;
-  update = Submit(core, 2, b::ChooseCardsCommand{first, {b::CardInstanceId{2},
-                                                       b::CardInstanceId{2}}});
+  update = Submit(core, 2,
+                  b::ChooseCardsCommand{
+                      first, {b::CardInstanceId{2}, b::CardInstanceId{2}}});
   Require(!update.stopped && !update.frame && !update.results.empty() &&
               update.results.front().state == b::CommandState::Rejected &&
               core.snapshot().stamp.version == version &&
               core.snapshot().pendingChoice->request == first,
           "invalid choice must leave original waiting state");
-  update = Submit(core, 3, b::ChooseCardsCommand{first, {b::CardInstanceId{3},
-                                                       b::CardInstanceId{2}}});
+  update = Submit(core, 3,
+                  b::ChooseCardsCommand{
+                      first, {b::CardInstanceId{3}, b::CardInstanceId{2}}});
   Require(update.frame && !update.stopped && core.snapshot().pendingChoice &&
               core.snapshot().players[0].combatant.block == 1 &&
               core.snapshot().players[0].piles.discard == 2,
@@ -221,7 +231,8 @@ void CheckEmptyAndPosition() {
     Registry registry;
     b::BattleSystem core(registry);
     const auto start = core.start(f::Setup({{kEmpty, false}}));
-    Require(!start.error && start.update.frame && !start.update.stopped, "empty start");
+    Require(!start.error && start.update.frame && !start.update.stopped,
+            "empty start");
     const auto update = Play(core, registry, 1, b::CardInstanceId{1});
     Require(update.frame && !update.stopped && !core.snapshot().pendingChoice &&
                 core.snapshot().players[0].combatant.block == 1,
@@ -230,15 +241,19 @@ void CheckEmptyAndPosition() {
   {
     Registry registry;
     b::BattleSystem core(registry);
-    const auto start = core.start(f::Setup({{kInspect, false}, {kInspect, false}}));
-    Require(!start.error && start.update.frame && !start.update.stopped, "position start");
+    const auto start =
+        core.start(f::Setup({{kInspect, false}, {kInspect, false}}));
+    Require(!start.error && start.update.frame && !start.update.stopped,
+            "position start");
     const auto hand = core.snapshot().players[0].hand;
     auto update = Play(core, registry, 1, hand.back().id);
-    Require(update.frame && !update.stopped && registry.rule.expected_index == 1,
-            "rightmost index before removal");
+    Require(
+        update.frame && !update.stopped && registry.rule.expected_index == 1,
+        "rightmost index before removal");
     update = Play(core, registry, 2, hand.front().id);
-    Require(update.frame && !update.stopped && registry.rule.expected_index == 0,
-            "same definition but new index");
+    Require(
+        update.frame && !update.stopped && registry.rule.expected_index == 0,
+        "same definition but new index");
   }
 }
 }  // namespace

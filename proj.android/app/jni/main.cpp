@@ -17,5 +17,5 @@ std::unique_ptr<cocosthespire::AppDelegate> app;
   说    明：应用实例在原生库生命周期内保持有效。
  ***************************************************************************/
 void cocos_android_app_init(JNIEnv*) {
-    app = std::make_unique<cocosthespire::AppDelegate>();
+  app = std::make_unique<cocosthespire::AppDelegate>();
 }
