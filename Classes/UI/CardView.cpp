@@ -126,34 +126,34 @@ bool CardView::Init(const CardViewData& data)
     };
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, this);
 
-    name_label_ = theme::MakeLabel(data.name, 16.0f);
+    name_label_ = theme::MakeCardLabel(data.name, 16.0f);
     name_label_->setPosition(10, 72);
     addChild(name_label_, 2);
 
-    cost_label_ = theme::MakeLabel(data.CostLabel(), 20.0f, theme::kText);
+    cost_label_ = theme::MakeCardLabel(data.CostLabel(), 20.0f, theme::kText);
     cost_label_->setPosition(-55, 81);
     cost_label_->enableOutline(Color4B::BLACK, 2);
     addChild(cost_label_, 4);
 
     infection_badge_ = DrawNode::create();
     addChild(infection_badge_, 3);
-    infection_label_ = theme::MakeLabel("", 10.0f, theme::kText);
+    infection_label_ = theme::MakeCardLabel("", 10.0f, theme::kText);
     infection_label_->setPosition(-55, 54);
     addChild(infection_label_, 4);
 
-    type_label_ = theme::MakeLabel(TypeAndRarity(data), 12.0f, theme::kTextDim);
+    type_label_ = theme::MakeCardLabel(TypeAndRarity(data), 12.0f, theme::kTextDim);
     type_label_->setPosition(0, -90);
     addChild(type_label_, 2);
 
-    instance_label_ = theme::MakeLabel("", 12.0f, Color3B(226, 255, 162));
+    instance_label_ = theme::MakeCardLabel("", 12.0f, Color3B(226, 255, 162));
     instance_label_->setPosition(0, 54);
     addChild(instance_label_, 3);
-    instance_extra_label_ = theme::MakeLabel("", 12.0f, Color3B(226, 255, 162));
+    instance_extra_label_ = theme::MakeCardLabel("", 12.0f, Color3B(226, 255, 162));
     instance_extra_label_->setPosition(0, 41);
     addChild(instance_extra_label_, 3);
 
     // 力量、虚弱、敏捷、脆弱等修正后的伤害/格挡数字显示在卡面说明中。
-    damage_label_ = theme::MakeLabel("", 14.0f, theme::kPoison);
+    damage_label_ = theme::MakeCardLabel("", 14.0f, theme::kPoison);
     damage_label_->setPosition(0, -72);
     damage_label_->setVisible(false);
     addChild(damage_label_, 3);
@@ -214,7 +214,7 @@ void CardView::BuildDescriptionText()
     }
 
     description_text_ = ui::RichText::create();
-    description_text_->setFontFace(theme::kFontName);
+    description_text_->setFontFace(theme::kCardFont);
     description_text_->setFontSize(13.0f);
     description_text_->setFontColor("#DEE2EE");
     // RichText 继承 Widget，默认 ignoreContentAdaptWithSize(true)，
@@ -233,7 +233,7 @@ void CardView::BuildDescriptionText()
             return;
         }
         description_text_->pushBackElement(ui::RichElementText::create(
-            1, color, 255, text, theme::kFontName, 13.0f));
+            1, color, 255, text, theme::kCardFont, 13.0f));
     };
 
     std::size_t cursor = 0;

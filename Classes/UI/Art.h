@@ -31,6 +31,21 @@ inline cocos2d::Sprite* Tile(cocos2d::Node* parent, const std::string& sheet, in
     return sprite;
 }
 
+inline cocos2d::Sprite* Portrait(cocos2d::Node* parent, CharacterId id, float width, float height)
+{
+    auto* image = id == CharacterId::kRonin
+        ? Tile(parent, "ronin", 0, 1, 1, width, height, -1)
+        : Tile(parent, "cast", static_cast<int>(id), 3, 1, width, height, -1);
+    if (image)
+    {
+        auto rect = image->getTextureRect();
+        rect.size.height = std::min(rect.size.height, rect.size.width * height / width);
+        image->setTextureRect(rect);
+        image->setScale(width / rect.size.width, height / rect.size.height);
+    }
+    return image;
+}
+
 inline cocos2d::Sprite* Icon(cocos2d::Node* parent, int index, float size, int depth = 0)
 {
     return Tile(parent, "icons", index, 4, 4, size, size, depth);

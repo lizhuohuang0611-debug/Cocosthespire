@@ -51,29 +51,17 @@ inline void DrawHero(cocos2d::DrawNode* body, const cocos2d::Color3B& color, boo
     static const Rect poses[] = {
         {20, 0, 320, 410}, {390, 0, 421, 410}, {824, 95, 399, 315},
         {22, 414, 290, 409}, {379, 420, 456, 403}, {866, 455, 325, 368},
-        {0, 950, 348, 304}, {348, 830, 512, 334}, {888, 870, 366, 384},
+        {12, 4, 300, 504}, {432, 72, 586, 436}, {1038, 104, 484, 404},
     };
     const float height = ally ? 143 : 171;
-    const float scale = height / (row == 2 ? 375.f : poses[row * 3].size.height);
+    const float scale = height / poses[row * 3].size.height;
     for (int pose = 0; pose < 3; ++pose)
     {
-        auto* image = Sprite::create("Art/actors.png", poses[row * 3 + pose]);
+        auto* image = Sprite::create(row == 2 ? "Art/ronin-poses.png" : "Art/actors.png",
+                                     poses[row * 3 + pose]);
         if (!image) continue;
-        // The airborne boot and the guarding cloak share a column at different heights.
-        if (row == 2 && pose != 0)
-        {
-            const Rect strip = pose == 1 ? Rect(860, 982, 28, 94) : Rect(860, 1080, 28, 174);
-            if (auto* edge = Sprite::create("Art/actors.png", strip))
-            {
-                const auto& cell = poses[row * 3 + pose];
-                edge->setAnchorPoint(Vec2::ZERO);
-                edge->setPosition(strip.getMinX() - cell.getMinX(), cell.getMaxY() - strip.getMaxY());
-                image->setCascadeOpacityEnabled(true);
-                image->addChild(edge);
-            }
-        }
-        image->setAnchorPoint(Vec2(0.5f, 0));
-        image->setPosition(0, -height * 0.5f + (row == 2 && pose == 1 ? 26.f : 0.f));
+        image->setAnchorPoint(Vec2(row == 2 && pose != 0 ? 0.41f : 0.5f, 0));
+        image->setPosition(0, -height * 0.5f);
         image->setScale(scale);
         image->setVisible(pose == 0);
         body->addChild(image, 0, 100 + pose);

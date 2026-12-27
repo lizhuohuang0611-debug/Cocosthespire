@@ -26,7 +26,8 @@ bool IsVisibleInTree(const Node* node)
 
 } // namespace
 
-const char* const kFontName = "Art/WenKai.ttf";
+const char* const kFontName = "Art/SpireVesper.ttf";
+const char* const kCardFont = "Art/WenKai.ttf";
 
 const Color3B kText(226, 221, 207);
 const Color3B kTextDim(202, 193, 178);
@@ -41,9 +42,9 @@ const Color3B kPowerColor(112, 86, 110);
 const Color3B kSurface(24, 22, 24);
 const Color3B kOutline(86, 78, 70);
 
-const Color4F kPanelFill(0.105f, 0.095f, 0.095f, 0.98f);
-const Color4F kPanelBorder(0.30f, 0.25f, 0.20f, 0.86f);
-const Color4F kPanelFillLight(0.145f, 0.128f, 0.122f, 0.98f);
+const Color4F kPanelFill(0.068f, 0.054f, 0.065f, 0.98f);
+const Color4F kPanelBorder(0.46f, 0.35f, 0.23f, 0.86f);
+const Color4F kPanelFillLight(0.124f, 0.096f, 0.098f, 0.98f);
 
 void SetLabelColor(Label* label, const Color3B& color)
 {
@@ -60,10 +61,19 @@ void FitLabelToBox(Label* label, float width, float height)
                               height / std::max(1.f, size.height)}));
 }
 
+Label* MakeCardLabel(const std::string& text, float size, const Color3B& color)
+{
+    auto* label = Label::createWithTTF(text, kCardFont, size);
+    if (!label) label = Label::createWithSystemFont(text, "Microsoft YaHei", size);
+    SetLabelColor(label, color);
+    label->setAnchorPoint(Vec2(0.5f, 0.5f));
+    return label;
+}
+
 Label* MakeLabel(const std::string& text, float size, const Color3B& color)
 {
     auto* label = Label::createWithTTF(text, kFontName, size);
-    if (!label) label = Label::createWithSystemFont(text, "Microsoft YaHei", size);
+    if (!label) return MakeCardLabel(text, size, color);
     SetLabelColor(label, color);
     label->setAnchorPoint(Vec2(0.5f, 0.5f));
     return label;
@@ -73,6 +83,8 @@ Label* MakeWrappedLabel(const std::string& text, float size, float width, const 
 {
     auto* label = Label::createWithTTF(text, kFontName, size, Size(width, 0),
                                        TextHAlignment::LEFT, TextVAlignment::TOP);
+    if (!label) label = Label::createWithTTF(text, kCardFont, size, Size(width, 0),
+                                            TextHAlignment::LEFT, TextVAlignment::TOP);
     if (!label) label = Label::createWithSystemFont(text, "Microsoft YaHei", size, Size(width, 0),
                                                     TextHAlignment::LEFT, TextVAlignment::TOP);
     SetLabelColor(label, color);
@@ -258,28 +270,35 @@ void FlatButton::SetAccent(bool accent)
     Redraw();
 }
 
-void FlatButton::SetGothicMenuStyle()
+void FlatButton::SetGothicMenuStyle(const std::string& caption)
 {
     if (gothic_menu_) return;
     gothic_menu_ = true;
-    // WenKai keeps the Chinese menu text legible; the frame and ink treatment echo the blackletter title.
-    label_->enableOutline(Color4B(12, 6, 9, 240), 2);
-    label_->enableShadow(Color4B(0, 0, 0, 210), Size(2, -2), 1);
-    label_->runAction(RepeatForever::create(Sequence::create(FadeTo::create(3.2f, 228), FadeTo::create(3.2f, 255), nullptr)));
-    gothic_frame_ = DrawNode::create();
-    const float w = getContentSize().width * 0.5f;
-    const float h = getContentSize().height * 0.5f;
-    const Color4F ink(0.72f, 0.38f, 0.25f, 0.85f);
-    gothic_frame_->drawSegment(Vec2(-w + 14, -h + 7), Vec2(w - 14, -h + 7), 0.8f, ink);
-    gothic_frame_->drawSegment(Vec2(-w + 14, h - 7), Vec2(w - 14, h - 7), 0.8f, ink);
-    gothic_frame_->drawSegment(Vec2(-w + 14, -h + 7), Vec2(-w + 6, 0), 0.8f, ink);
-    gothic_frame_->drawSegment(Vec2(-w + 6, 0), Vec2(-w + 14, h - 7), 0.8f, ink);
-    gothic_frame_->drawSegment(Vec2(w - 14, -h + 7), Vec2(w - 6, 0), 0.8f, ink);
-    gothic_frame_->drawSegment(Vec2(w - 6, 0), Vec2(w - 14, h - 7), 0.8f, ink);
-    addChild(gothic_frame_, 1);
-    gothic_frame_->setOpacity(130);
-    gothic_frame_->runAction(RepeatForever::create(Sequence::create(FadeTo::create(3.0f, 210), FadeTo::create(3.0f, 130), nullptr)));
-    gothic_frame_->runAction(RepeatForever::create(Sequence::create(EaseSineInOut::create(ScaleTo::create(3.0f, 1.015f)), EaseSineInOut::create(ScaleTo::create(3.0f, 1.0f)), nullptr)));
+    if (!caption.empty())
+    {
+        const auto size = getContentSize();
+        if (auto* frame = art::Tile(this, "tracery", 0, 1, 1, size.width, size.height, -1))
+        {
+            if (background_) background_->removeFromParent();
+            background_ = frame;
+            highlight_ = art::Tile(this, "tracery", 0, 1, 1, size.width, size.height, -1);
+            if (highlight_)
+            {
+                highlight_->setBlendFunc(BlendFunc::ADDITIVE);
+                highlight_->setColor(Color3B(255, 181, 114));
+                highlight_->setOpacity(0);
+            }
+        }
+        caption_ = theme::MakeLabel(caption, 32);
+        caption_->enableShadow(Color4B::BLACK, Size(1, -2));
+        addChild(caption_);
+        SetFontSize(28);
+    }
+    else
+    {
+        SetFontSize(22);
+    }
+    label_->enableShadow(Color4B::BLACK, Size(1, -2));
     Redraw();
 }
 
@@ -288,7 +307,8 @@ void FlatButton::SetFontSize(float size)
     font_size_ = size;
     if (label_ != nullptr)
     {
-        label_->setTTFConfig(TTFConfig(theme::kFontName, size));
+        if (!label_->setTTFConfig(TTFConfig(theme::kFontName, size)))
+            label_->setTTFConfig(TTFConfig(theme::kCardFont, size));
         Redraw();
     }
 }
@@ -301,17 +321,44 @@ void FlatButton::Redraw()
     }
     if (gothic_menu_)
     {
-        background_->setColor(!enabled_ ? Color3B(52, 46, 47) : pressed_ ? Color3B(94, 55, 54) : hovered_ ? Color3B(126, 76, 68) : Color3B(66, 48, 50));
         const auto box = getContentSize();
-        theme::FitLabelToBox(label_, box.width * 0.82f, box.height * 0.72f);
-        theme::SetLabelColor(label_, !enabled_ ? theme::kDisabled : hovered_ || accent_ ? Color3B(255, 220, 176) : Color3B(232, 221, 207));
-        label_->setPosition(0, pressed_ ? -2.0f : 0.0f);
-        gothic_frame_->setColor(hovered_ || accent_ ? Color3B(255, 220, 180) : Color3B(190, 150, 140));
+        const bool hot = enabled_ && (hovered_ || accent_ || pressed_);
+        const float y = pressed_ ? -2.f : 0.f;
+        background_->stopAllActions();
+        const Color3B tint = !enabled_ ? Color3B(85, 80, 78) :
+            pressed_ ? Color3B(210, 115, 92) : hot ? Color3B::WHITE : Color3B(184, 168, 159);
+        background_->runAction(TintTo::create(0.16f, tint.r, tint.g, tint.b));
+        if (caption_)
+        {
+            if (highlight_)
+            {
+                highlight_->stopAllActions();
+                if (hot && !pressed_)
+                {
+                    const int peak = hovered_ ? 185 : 110;
+                    highlight_->runAction(RepeatForever::create(Sequence::create(
+                        EaseSineInOut::create(FadeTo::create(0.32f, peak)),
+                        EaseSineInOut::create(FadeTo::create(2.8f, peak / 2)),
+                        EaseSineInOut::create(FadeTo::create(2.5f, peak)), nullptr)));
+                }
+                else
+                {
+                    highlight_->runAction(FadeOut::create(0.18f));
+                }
+            }
+            theme::SetLabelColor(caption_, hot ? Color3B(255, 210, 142) : Color3B(213, 185, 151));
+            theme::FitLabelToBox(caption_, box.width * 0.32f, box.height * 0.77f);
+            caption_->setPosition(-box.width * 0.142f, y + 2);
+        }
+        theme::FitLabelToBox(label_, box.width * (caption_ ? 0.28f : 0.86f), box.height * 0.72f);
+        theme::SetLabelColor(label_, !enabled_ ? theme::kDisabled :
+            hot ? Color3B(255, 242, 209) : Color3B(229, 222, 214));
+        label_->setPosition(caption_ ? box.width * 0.165f : 0, y);
         return;
     }
     background_->setColor(!enabled_ ? Color3B(82, 78, 73) :
                           pressed_ ? Color3B(150, 127, 92) :
-                          hovered_ || accent_ ? Color3B(212, 194, 160) : Color3B(160, 150, 135));
+                          hovered_ || accent_ ? Color3B(255, 217, 165) : Color3B(167, 140, 132));
     const auto box = getContentSize();
     theme::FitLabelToBox(label_, box.width * 0.88f, box.height * 0.78f);
     theme::SetLabelColor(label_, !enabled_ ? theme::kDisabled :

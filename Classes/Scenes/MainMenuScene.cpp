@@ -55,12 +55,17 @@ public:
         {
             return false;
         }
-        auto* cover = art::Tile(this, "overture", 0, 1, 1, kDesignWidth, kDesignHeight, -100);
-        cover->setPosition(kDesignWidth * 0.5f, kDesignHeight * 0.5f);
-        cover->setColor(Color3B(220, 220, 220));
-        cover->runAction(RepeatForever::create(Sequence::create(
-            EaseSineInOut::create(ScaleTo::create(22, 1.028f)),
-            EaseSineInOut::create(ScaleTo::create(22, 1.0f)), nullptr)));
+        constexpr float center = kDesignWidth * 0.5f;
+        auto* camera = Node::create();
+        camera->setPosition(center, kDesignHeight * 0.5f);
+        addChild(camera, -100);
+        if (auto* cover = art::Tile(camera, "overture", 0, 1, 1, kDesignWidth, kDesignHeight))
+        {
+            cover->setColor(Color3B(224, 218, 212));
+            camera->runAction(RepeatForever::create(Sequence::create(
+                EaseSineInOut::create(ScaleTo::create(22, 1.045f)),
+                EaseSineInOut::create(ScaleTo::create(22, 1.0f)), nullptr)));
+        }
         auto* vignette = DrawNode::create();
         vignette->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight),
                                 Color4F(0.018f, 0.014f, 0.014f, 0.25f));
@@ -76,57 +81,53 @@ public:
                 DelayTime::create(1.5f), FadeTo::create(5, 66), DelayTime::create(4),
                 FadeTo::create(6, 0), DelayTime::create(7), nullptr)));
         }
-        // A dark, pointed-arch well keeps the menu readable over the moving cover.
-        auto menu_well = DrawNode::create();
-        menu_well->drawSolidRect(Vec2(54, 48), Vec2(418, 478), Color4F(0.012f, 0.008f, 0.014f, 0.70f));
-        const Color4F edge(0.37f, 0.19f, 0.16f, 0.8f);
-        menu_well->drawSegment(Vec2(54, 48), Vec2(54, 458), 1.0f, edge);
-        menu_well->drawSegment(Vec2(54, 458), Vec2(236, 490), 1.0f, edge);
-        menu_well->drawSegment(Vec2(236, 490), Vec2(418, 458), 1.0f, edge);
-        menu_well->drawSegment(Vec2(418, 458), Vec2(418, 48), 1.0f, edge);
-        menu_well->drawSegment(Vec2(54, 48), Vec2(418, 48), 1.0f, edge);
-        addChild(menu_well, -2);
+        if (auto* haze = art::Tile(this, "mist", 0, 1, 1, 790, 154, -94))
+        {
+            haze->setPosition(259, 206);
+            haze->setOpacity(42);
+            haze->runAction(RepeatForever::create(Sequence::create(
+                EaseSineInOut::create(MoveBy::create(17, Vec2(-94, 24))),
+                EaseSineInOut::create(MoveBy::create(17, Vec2(94, -24))), nullptr)));
+        }
 
         MusicManager::Get().PlayMainMenu();
         menu_ = Node::create();
         addChild(menu_);
 
-        constexpr auto game_name = "Cocos the Spire";
-        auto* title = Label::createWithTTF(game_name, "Art/UnifrakturCook-Bold.ttf", 110.0f);
-        if (!title) title = theme::MakeLabel(game_name, 96.0f);
-        theme::SetLabelColor(title, Color3B::WHITE);
-        title->enableOutline(Color4B(12, 9, 9, 245), 2);
-        title->enableShadow(Color4B::BLACK, Size(3, -5));
-        theme::FitLabelToBox(title, 920, 126);
-        const float title_scale = title->getScale();
-        title->setPosition(kDesignWidth * 0.5f, 557);
-        title->setOpacity(0);
-        title->setScale(title_scale * 0.97f);
-        title->runAction(Spawn::create(EaseSineOut::create(FadeIn::create(1.5f)),
-                                      EaseBackOut::create(ScaleTo::create(1.8f, title_scale)), nullptr));
-        title->runAction(Sequence::create(DelayTime::create(2.0f),
-            RepeatForever::create(Sequence::create(FadeTo::create(3.5f, 226),
-                FadeTo::create(4.5f, 255), nullptr)), nullptr));
-        auto crest = DrawNode::create();
-        const Color4F crest_ink(0.68f, 0.34f, 0.23f, 0.82f);
-        crest->drawSegment(Vec2(250, 488), Vec2(608, 488), 1.2f, crest_ink);
-        crest->drawSegment(Vec2(672, 488), Vec2(1030, 488), 1.2f, crest_ink);
-        crest->drawSegment(Vec2(608, 488), Vec2(640, 476), 1.2f, crest_ink);
-        crest->drawSegment(Vec2(640, 476), Vec2(672, 488), 1.2f, crest_ink);
-        crest->setOpacity(130);
-        crest->runAction(RepeatForever::create(Sequence::create(FadeTo::create(4.0f, 210), FadeTo::create(4.0f, 130), nullptr)));
-        menu_->addChild(crest);
-        title->runAction(Sequence::create(DelayTime::create(1.8f), RepeatForever::create(Sequence::create(EaseSineInOut::create(MoveBy::create(4.0f, Vec2(0, 3))), EaseSineInOut::create(MoveBy::create(4.0f, Vec2(0, -3))), nullptr)), nullptr));
-        menu_->addChild(title);
+        auto* wordmark = Node::create();
+        wordmark->setPosition(center, 586);
+        menu_->addChild(wordmark);
+        const auto lettering = [wordmark](const Color3B& ink, float offset) {
+            constexpr auto name = "Cocos the Spire";
+            auto* text = Label::createWithTTF(name, "Art/UnifrakturCook-Bold.ttf", 174);
+            if (!text) text = theme::MakeLabel(name, 156);
+            theme::SetLabelColor(text, ink);
+            text->enableOutline(Color4B(13, 7, 9, 255), 3);
+            theme::FitLabelToBox(text, 1056, 222);
+            text->setPosition(0, offset);
+            wordmark->addChild(text);
+            return text;
+        };
+        auto* relief = lettering(Color3B(146, 59, 39), -6);
+        relief->enableShadow(Color4B::BLACK, Size(3, -6));
+        auto* title = lettering(Color3B(255, 250, 239), 0);
+        title->runAction(RepeatForever::create(Sequence::create(
+            EaseSineInOut::create(TintTo::create(4.6f, 255, 225, 193)),
+            EaseSineInOut::create(TintTo::create(4.6f, 255, 255, 255)), nullptr)));
+        wordmark->setScale(0.95f);
+        wordmark->runAction(EaseSineOut::create(ScaleTo::create(1.6f, 1)));
+        wordmark->runAction(RepeatForever::create(Sequence::create(
+            EaseSineInOut::create(MoveBy::create(5.6f, Vec2(0, 5))),
+            EaseSineInOut::create(MoveBy::create(5.6f, Vec2(0, -5))), nullptr)));
 
-        auto music_button = CreateMusicToggleButton(menu_, Vec2(634, 665));
+        auto music_button = CreateMusicToggleButton(menu_, Vec2(center + 273, 42), Size(166, 44));
         if (music_button) music_button->SetGothicMenuStyle();
-        if (auto* embers = art::Tile(this, "menu-embers", 0, 4, 2, 460, 230, -90))
+        if (auto* embers = art::Tile(this, "menu-embers", 0, 4, 2, 340, 278, -90))
         {
-            embers->setPosition(780, 295);
+            embers->setPosition(1000, 237);
             embers->setOpacity(0);
             embers->runAction(Sequence::create(DelayTime::create(0.8f),
-                FadeTo::create(1.1f, 135), nullptr));
+                FadeTo::create(2.1f, 110), nullptr));
             auto* texture = embers->getTexture();
             const auto size = texture->getContentSize();
             Vector<SpriteFrame*> frames;
@@ -138,34 +139,34 @@ public:
                     Rect(w * (i % 4) + 4, h * (i / 4) + 4, w - 8, h - 8)));
             }
             embers->runAction(RepeatForever::create(Animate::create(
-                Animation::createWithSpriteFrames(frames, 0.14f))));
+                Animation::createWithSpriteFrames(frames, 0.19f))));
         }
-        auto* tutorial = FlatButton::Create("新手教程", Size(150, 44),
+        auto* tutorial = FlatButton::Create("新手教程", Size(166, 44),
                                             [this]() { ShowTutorialIntro(); });
-        tutorial->setPosition(466, 665);
+        tutorial->setPosition(center + 91, 42);
         tutorial->SetGothicMenuStyle();
         menu_->addChild(tutorial);
-        auto* history = FlatButton::Create("冒险历史", Size(150, 44), [this]() {
+        auto* history = FlatButton::Create("冒险历史", Size(166, 44), [this]() {
             if (history_ == nullptr)
             {
                 history_ = RunRecap::OpenHistory(this, [this]() { history_ = nullptr; });
             }
         });
-        history->setPosition(298, 665);
+        history->setPosition(center - 91, 42);
         history->SetGothicMenuStyle();
         menu_->addChild(history);
-        auto* library = FlatButton::Create("卡牌图鉴", Size(160, 44),
+        auto* library = FlatButton::Create("卡牌图鉴", Size(166, 44),
                                            []() { SceneRouter::GoToCardLibrary(); });
         library->SetAccent(true);
-        library->setPosition(130, 665);
+        library->setPosition(center - 273, 42);
         library->SetGothicMenuStyle();
         menu_->addChild(library);
 
         const bool has_save = HasSaveFile();
-        float button_y = 438.0f;
+        float button_y = has_save ? 421.0f : 384.0f;
         if (has_save)
         {
-            auto* cont = FlatButton::Create("继续游戏", Size(320, 62), [this]() {
+            auto* cont = FlatButton::Create("继续游戏", Size(492, 62), [this]() {
                 if (GameSession::Get().LoadGame(SaveFilePath()))
                 {
                     SceneRouter::GoToMap();
@@ -176,41 +177,41 @@ public:
                 }
             });
             cont->SetAccent(true);
-            cont->setPosition(236, button_y);
-            cont->SetGothicMenuStyle();
+            cont->setPosition(center, button_y);
+            cont->SetGothicMenuStyle("Continue");
             menu_->addChild(cont);
-            button_y -= 76.0f;
+            button_y -= 74.0f;
         }
 
-        auto* start = FlatButton::Create("开始冒险", Size(320, 62),
+        auto* start = FlatButton::Create("开始冒险", Size(492, 62),
                                          []() { SceneRouter::GoToCharacterSelect(); });
         if (!has_save)
         {
             start->SetAccent(true);
         }
-        start->setPosition(236, button_y);
-        start->SetGothicMenuStyle();
+        start->setPosition(center, button_y);
+        start->SetGothicMenuStyle("Adventure");
         menu_->addChild(start);
-        button_y -= 76.0f;
+        button_y -= 74.0f;
 
-        auto* online = FlatButton::Create("联机合作", Size(320, 62),
+        auto* online = FlatButton::Create("联机合作", Size(492, 62),
                                           []() { SceneRouter::GoToOnline(); });
-        online->setPosition(236, button_y);
-        online->SetGothicMenuStyle();
+        online->setPosition(center, button_y);
+        online->SetGothicMenuStyle("Co-op");
         menu_->addChild(online);
-        button_y -= 76.0f;
+        button_y -= 74.0f;
 
-        auto* monster_test = FlatButton::Create("全怪物测试", Size(320, 62),
+        auto* monster_test = FlatButton::Create("全怪物测试", Size(492, 62),
                                                 []() { SceneRouter::GoToBossTest(); });
-        monster_test->setPosition(236, button_y);
-        monster_test->SetGothicMenuStyle();
+        monster_test->setPosition(center, button_y);
+        monster_test->SetGothicMenuStyle("Trials");
         menu_->addChild(monster_test);
-        button_y -= 76.0f;
+        button_y -= 74.0f;
 
         auto* quit =
-            FlatButton::Create("退出游戏", Size(320, 62), []() { Director::getInstance()->end(); });
-        quit->setPosition(236, button_y);
-        quit->SetGothicMenuStyle();
+            FlatButton::Create("退出游戏", Size(492, 62), []() { Director::getInstance()->end(); });
+        quit->setPosition(center, button_y);
+        quit->SetGothicMenuStyle("Exit");
         menu_->addChild(quit);
 
         auto* keyboard = EventListenerKeyboard::create();
