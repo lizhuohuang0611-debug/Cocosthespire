@@ -73,7 +73,8 @@ public:
                 EaseSineInOut::create(MoveBy::create(12, Vec2(66, 9))),
                 EaseSineInOut::create(MoveBy::create(12, Vec2(-66, -9))), nullptr)));
             mist->runAction(RepeatForever::create(Sequence::create(
-                DelayTime::create(1.5f), FadeTo::create(5, 66), DelayTime::create(4),\n                FadeTo::create(6, 0), DelayTime::create(7), nullptr)));
+                DelayTime::create(1.5f), FadeTo::create(5, 66), DelayTime::create(4),
+                FadeTo::create(6, 0), DelayTime::create(7), nullptr)));
         }
         MusicManager::Get().PlayMainMenu();
         menu_ = Node::create();
@@ -101,7 +102,8 @@ public:
         {
             embers->setPosition(780, 295);
             embers->setOpacity(0);
-            embers->runAction(Sequence::create(DelayTime::create(0.8f),\n                FadeTo::create(1.1f, 135), nullptr));
+            embers->runAction(Sequence::create(DelayTime::create(0.8f),
+                FadeTo::create(1.1f, 135), nullptr));
             auto* texture = embers->getTexture();
             const auto size = texture->getContentSize();
             Vector<SpriteFrame*> frames;
