@@ -4,13 +4,13 @@
 
 ## 项目概述
 
-CocosTheSpire 是一款基于 C++17 和 Cocos2d-x 4.0 开发的卡组构筑冒险游戏，玩法参考《杀戮尖塔》，支持单人冒险与局域网双人合作。
+CocosTheSpire 是我们小组开发的一款基于 C++17 和 Cocos2d-x 4.0 的卡组构筑冒险游戏，玩法参考《杀戮尖塔》，支持单人冒险与局域网双人合作。
 
 玩家从战士、猎手和浪人中选择一名角色，在分岔地图上规划路线，通过战斗奖励、商店和事件调整牌组，挑战最终巨龙。双人模式下，两名玩家投票选择路线，各自管理手牌和能量，共同对抗敌人。
 
 ## 版本与运行
 
-当前源码版本为 **v1.0.0**，包含 Windows 和 Android 工程。[GitHub Releases](https://github.com/lizhuohuang0611-debug/Cocosthespire/releases) 暂无预编译安装包，可按下方[编译说明](#build)从源码运行。
+当前源码版本为 **v1.0.0**，包含 Windows 和 Android 两个部分。Release也已发布在本仓库中。
 
 ## 操作说明
 
@@ -33,8 +33,7 @@ Android 通过触控选择卡牌与目标，点击场景按钮确认操作。主
 2. 房主在「联机合作」中创建房间，访客刷新列表并加入。
 3. 双方准备后，由房主点击「开始冒险」。战斗中，双方都结束行动后才进入敌方回合。
 
-若搜索不到房间，访客可选择「手动直连」，按 `房主IPv4地址/端口/房间号` 输入房主大厅显示的信息，例如 `192.168.1.23/26888/100001`。若连接失败，检查网络隔离设置和防火墙对游戏的访问权限。
-
+若搜索不到房间，访客可选择「手动直连」，按 `房主IPv4地址/端口/房间号` 输入房主大厅显示的信息，例如 `192.168.1.23/26888/100001`。
 ## 项目组成
 
 | 目录 | 内容 |
@@ -42,21 +41,19 @@ Android 通过触控选择卡牌与目标，点击场景按钮确认操作。主
 | [Classes](Classes) | 战斗规则、角色与卡牌、冒险流程、界面、联机和回放 |
 | [Resources](Resources) | 游戏美术、字体、音乐和音效 |
 | [proj.win32](proj.win32) · [proj.android](proj.android) | Windows 与 Android 平台工程 |
-| [cmake](cmake) · [scripts](scripts) | 共享源码清单、依赖初始化与打包脚本 |
-| [tests](tests) | 战斗、协议和联机集成测试 |
+| [cmake](cmake) · [scripts](scripts) | 源码清单、依赖初始化与打包脚本 |
+| [tests](tests) | 战斗、协议和联机测试 |
 
 ## 项目文档
 
-[课程要求](期末作业说明.pdf) · [核心架构](docs/architecture/core-design.md) · [战斗流程](docs/architecture/battle-flow.md) · [地图生成](Classes/Content/地图生成系统设计.md) · [界面设计](docs/成员C-界面与交互设计.md) · [联机机制](docs/development/network-online-lobby-log.md)
+[核心架构](docs/architecture/core-design.md) · [战斗流程](docs/architecture/battle-flow.md) · [地图生成](Classes/Content/地图生成系统设计.md) · [界面设计](docs/成员C-界面与交互设计.md) · [联机机制](docs/development/network-online-lobby-log.md)
 
 <a id="build"></a>
 ## 编译与运行
 
 ### Windows
 
-开发环境为 Windows 11 x64、Visual Studio 2026（C++ 桌面开发、MSVC 19.51、Windows SDK）、CMake 4.5.1（最低 4.2）和 Git for Windows。构建目标为 Win32 x86。
-
-在 PowerShell 中执行以下命令，初始化 Cocos2d-x 4.0 和预编译依赖，编译后启动游戏。
+在 PowerShell 中执行以下命令，初始化 Cocos2d-x 引擎和预编译依赖，编译后启动游戏。
 
 ```powershell
 git clone --branch main https://github.com/lizhuohuang0611-debug/Cocosthespire.git
@@ -104,13 +101,14 @@ cd ..
 
 ## 团队分工
 
-| 成员 | 主要职责 | 开发分支 |
-| --- | --- | --- |
-| A | 核心架构、战斗规则、公共接口与集成测试 | [feature/a-core](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/a-core) |
-| B | 角色、卡牌、敌人、遗物和冒险内容 | [feature/b-content](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/b-content) |
-| C | 场景、界面、游戏交互和表现 | [feature/c-ui](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/c-ui) |
-| D | 通信协议、局域网发现、房间与同步、断线恢复及主菜单设计 | [feature/d-network](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/d-network) |
+| 成员姓名学号 | 主要职责 | 开发分支 |
+
+| 唐习之2551214| 核心架构、战斗规则、接口与集成测试 | [feature/a-core](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/a-core) |
+| 李卓桓2551213| 角色、卡牌、敌人、遗物和冒险内容 | [feature/b-content](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/b-content) |
+| 李欣桐2552744| 通信协议、局域网联机、断线重连、UI设计 | [feature/d-network](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/d-network) |
+| 高明轩2553466| 场景、界面、游戏交互和表现设计 | [feature/c-ui](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/c-ui) |
+
 
 ## 资源与许可
 
-项目使用 [Cocos2d-x 4.0](https://github.com/cocos2d/cocos2d-x/tree/e3438ed3fd10a304b7ca2cd3dad9b29fead818d2)。字体许可见[霞鹜文楷](Resources/Art/OFL.txt)、[UnifrakturCook](Resources/Art/UnifrakturCook-OFL.txt) 和[小薇](Resources/Art/XiaoWei-OFL.txt)。部分美术素材的生成过程见[美术提示词记录](docs/art-prompts.md)。
+除特殊说明外，本项目遵循MIT开源许可协议。
