@@ -4,19 +4,31 @@
 
 ## 模块流程
 
-```text
-主菜单 → 角色选择 / 联机大厅 → 冒险地图
-  ↓
-SceneRouter · 根据节点和冒险进度切换场景
-  ├─ 商店、火堆或事件 → 展示选项 → 确认操作 → 刷新资源
-  └─ 战斗 → BattleScene 展示手牌、能量与敌人意图
-              ↓
-         点击或拖动卡牌 → 选择目标 → 提交操作
-              ├─ 操作被拒绝 → 提示原因，恢复交互
-              ├─ 需要选牌 → 打开选择面板 → 提交选择
-              └─ 收到更新 → 按事件播放动画，按快照刷新界面
-                              ↓
-                         战后奖励 / 胜负结算
+```mermaid
+flowchart TD
+    subgraph Flow["场景导航 · SceneRouter"]
+        Menu["主菜单"] --> Solo["单机角色选择"]
+        Menu --> Lobby["联机大厅"]
+        Solo --> Map["冒险地图"]
+        Lobby --> Map
+        Map -->|"非战斗房间"| Panel["商店、火堆与事件面板"]
+        Panel -->|"确认选择，刷新资源"| Map
+    end
+    subgraph BattleUI["战斗交互 · BattleScene"]
+        Board["展示手牌、能量与敌人意图"] --> Input["选择卡牌与目标，或结束行动"]
+        Input --> Send["提交操作"]
+        Send --> Reply{"收到什么更新？"}
+        Reply -->|"拒绝"| Tip["显示原因，恢复交互"]
+        Tip --> Board
+        Reply -->|"等待选择"| Select["打开选牌面板"]
+        Select -->|"确认选择"| Send
+        Reply -->|"战斗更新"| Render["按事件播放动画与日志<br/>按快照刷新数值和牌区"]
+        Render -->|"继续战斗"| Board
+    end
+    Map -->|"战斗房间"| Board
+    Render -->|"战后奖励"| Rewards["查看牌组，选牌或跳过"]
+    Rewards --> Map
+    Render -->|"冒险结束"| Summary["胜负结算与战报"]
 ```
 
 源码入口：[SceneRouter.cpp](Classes/Common/SceneRouter.cpp) · [MapScene.cpp](Classes/Scenes/MapScene.cpp) · [BattleScene.cpp](Classes/Scenes/BattleScene.cpp)
