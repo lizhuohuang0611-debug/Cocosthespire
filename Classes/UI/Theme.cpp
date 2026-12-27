@@ -326,7 +326,7 @@ void FlatButton::Redraw()
         const float y = pressed_ ? -2.f : 0.f;
         background_->stopAllActions();
         const Color3B tint = !enabled_ ? Color3B(85, 80, 78) :
-            pressed_ ? Color3B(210, 115, 92) : hot ? Color3B::WHITE : Color3B(184, 168, 159);
+            pressed_ ? Color3B(210, 115, 92) : hot ? Color3B::WHITE : Color3B(219, 202, 188);
         background_->runAction(TintTo::create(0.16f, tint.r, tint.g, tint.b));
         if (caption_)
         {
@@ -335,7 +335,7 @@ void FlatButton::Redraw()
                 highlight_->stopAllActions();
                 if (hot && !pressed_)
                 {
-                    const int peak = hovered_ ? 185 : 110;
+                    const int peak = hovered_ ? 225 : 128;
                     highlight_->runAction(RepeatForever::create(Sequence::create(
                         EaseSineInOut::create(FadeTo::create(0.32f, peak)),
                         EaseSineInOut::create(FadeTo::create(2.8f, peak / 2)),
@@ -346,13 +346,13 @@ void FlatButton::Redraw()
                     highlight_->runAction(FadeOut::create(0.18f));
                 }
             }
-            theme::SetLabelColor(caption_, hot ? Color3B(255, 210, 142) : Color3B(213, 185, 151));
+            theme::SetLabelColor(caption_, hot ? Color3B(255, 203, 109) : Color3B(250, 221, 179));
             theme::FitLabelToBox(caption_, box.width * 0.32f, box.height * 0.77f);
             caption_->setPosition(-box.width * 0.142f, y + 2);
         }
         theme::FitLabelToBox(label_, box.width * (caption_ ? 0.28f : 0.86f), box.height * 0.72f);
         theme::SetLabelColor(label_, !enabled_ ? theme::kDisabled :
-            hot ? Color3B(255, 242, 209) : Color3B(229, 222, 214));
+            hovered_ || pressed_ ? Color3B(255, 211, 126) : Color3B(255, 251, 241));
         label_->setPosition(caption_ ? box.width * 0.165f : 0, y);
         return;
     }
