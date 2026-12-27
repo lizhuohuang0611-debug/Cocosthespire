@@ -8,6 +8,43 @@ CocosTheSpire 是本组开发的一款基于 C++17 和 Cocos2d-x 4.0 的卡组�
 
 玩家从战士、猎手和浪人中选择一名角色，在分岔地图上规划路线，通过战斗奖励、商店和事件调整牌组，挑战最终巨龙。双人模式下，两名玩家投票选择路线，各自管理手牌和能量，共同对抗敌人。
 
+## 运行示例
+
+以下截图采自 Windows v0.3.9（[bbc68a3](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/bbc68a3c5699b3c6fab50370b4d03bd91ff7a3e6)）。双人合作画面来自同一台电脑上运行的两个游戏客户端。
+
+| 主菜单 | 角色选择 |
+|:---:|:---:|
+| ![主菜单](docs/screenshots/01-main-menu.png) | ![角色选择](docs/screenshots/02-character-selection.png) |
+
+| 冒险地图与路线选择 | 单人战斗 |
+|:---:|:---:|
+| ![冒险地图与路线选择](docs/screenshots/03-adventure-map.png) | ![单人战斗](docs/screenshots/04-solo-battle.png) |
+
+| 联机大厅 · 双方准备 | 双人合作战斗 |
+|:---:|:---:|
+| ![联机大厅 · 双方准备](docs/screenshots/11-online-lobby.png) | ![双人合作战斗](docs/screenshots/12-coop-battle.png) |
+
+<details>
+<summary>查看更多截图 · 教程、卡牌、战斗细节与回放</summary>
+
+| 新手教程 | 卡牌图鉴与升级对比 |
+|:---:|:---:|
+| ![新手教程](docs/screenshots/08-tutorial.png) | ![卡牌图鉴与升级对比](docs/screenshots/07-card-library.png) |
+
+| 战后选牌 | 商店 |
+|:---:|:---:|
+| ![战后选牌](docs/screenshots/06-card-reward.png) | ![商店](docs/screenshots/05-shop.png) |
+
+| 药水与角色状态 | 敌人意图与战斗日志 |
+|:---:|:---:|
+| ![药水与角色状态](docs/screenshots/09-potions-and-status.png) | ![敌人意图与战斗日志](docs/screenshots/10-enemy-intent.png) |
+
+| 战斗复盘 | 战斗回放 |
+|:---:|:---:|
+| ![战斗复盘](docs/screenshots/13-run-recap.png) | ![战斗回放](docs/screenshots/14-battle-replay.png) |
+
+</details>
+
 ## 团队分工
 
 | 成员姓名学号 | 主要职责 | 开发分支 |
