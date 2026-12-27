@@ -72,6 +72,7 @@ public:
     }
     void SetAccent(bool accent);
     void SetFontSize(float size);
+    void SetGothicMenuStyle();
     void SetOnDisabledClick(const std::function<void()>& callback)
     {
         on_disabled_click_ = callback;
@@ -97,6 +98,8 @@ private:
     bool hovered_ = false;
     bool pressed_ = false;
     bool accent_ = false;
+    bool gothic_menu_ = false;
+    cocos2d::DrawNode* gothic_frame_ = nullptr;
     float font_size_ = 22.0f;
 };
 
