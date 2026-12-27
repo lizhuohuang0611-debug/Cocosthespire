@@ -4,20 +4,30 @@
 
 ## 模块流程
 
-```text
-角色与先古遗物 → 建立初始牌组和资源
-  ↓
-AdventureRun · 生成章节地图，按路线进入房间
-  ├─ 战斗 → 选择敌人阵容 → 调用战斗核心
-  │                         ├─ 战败 → 结束冒险
-  │                         └─ 获胜 → 结算对应奖励
-  ├─ 商店 / 火堆 → 购买、移除或升级卡牌，恢复生命
-  └─ 事件 / 宝箱 → 处理选项、代价与收益
-  ↓
-写回生命、金币、永久牌组和遗物
-  ├─ 普通节点完成 → 选择相邻的下一节点
-  ├─ 阶段首领击败 → 领取奖励，进入下一张地图
-  └─ 最终巨龙击败 → 通关结算
+```mermaid
+flowchart TD
+    subgraph Setup["冒险初始化"]
+        Character["角色与初始牌组"] --> Ancient["选择先古遗物"]
+        Ancient --> Stage["生成章节路线与房间"]
+    end
+    subgraph Rooms["房间处理 · AdventureRun"]
+        Node{"进入哪类房间？"}
+        Node -->|"战斗"| Encounter["选择敌人阵容，装配牌组与遗物"]
+        Encounter --> Fight{"战斗结果"}
+        Fight -->|"获胜并继续"| Loot["选牌、领取或跳过奖励"]
+        Node -->|"商店与火堆"| Service["购买、删牌、升级或恢复生命"]
+        Node -->|"事件与宝箱"| Event["结算选项代价和收益"]
+    end
+    subgraph Progress["跨战斗进度"]
+        Save["写回生命、金币、永久牌组与遗物"] --> Advance{"是否击败阶段首领？"}
+    end
+    Stage --> Node
+    Loot --> Save
+    Service --> Save
+    Event --> Save
+    Advance -->|"否，选择下一节点"| Node
+    Advance -->|"是，进入下一章"| Stage
+    Fight -->|"战败或击败最终巨龙"| Finish["结束冒险并记录战报"]
 ```
 
 源码入口：[AdventureRun.cpp](Classes/Content/AdventureRun.cpp) · [CardCatalog.cpp](Classes/Content/CardCatalog.cpp) · [FullRunTests.cpp](Classes/Content/Tests/FullRunTests.cpp)
