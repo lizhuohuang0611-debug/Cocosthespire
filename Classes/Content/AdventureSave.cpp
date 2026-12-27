@@ -1035,7 +1035,7 @@ struct SaveLoadAccess
         for (const auto& seat : checkpoint.resources.assets_) w.Bool(seat.second.lizardTailSpent);
         if (checkpoint.statistics)
         {
-            if (checkpoint.statistics->active) return {};
+            if (checkpoint.statistics->active || checkpoint.statistics->abandoned) return {};
             const auto bytes = EncodeRunStatistics(*checkpoint.statistics);
             if (bytes.empty() || bytes.size() > kMaxStatisticsBytes) return {};
             w.U32(kRunStatisticsTag);
@@ -1087,7 +1087,7 @@ struct SaveLoadAccess
             const auto bytes = r.Bytes(size);
             if (!r.Done()) return std::nullopt;
             statistics = DecodeRunStatistics(bytes);
-            if (!statistics || statistics->active) return std::nullopt;
+            if (!statistics || statistics->active || statistics->abandoned) return std::nullopt;
         }
         return AdventureCheckpoint{seed, std::move(resources), std::move(rooms), balance,
                                    std::move(usedBattles), battleCleared, won, retrySeed,

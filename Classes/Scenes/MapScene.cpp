@@ -564,13 +564,21 @@ private:
             SceneRouter::GoToMainMenu();
         }, true);
         AddModalOption(290.0f, "放弃本局游戏", [this]() {
-            if (!DeleteSaveFile())
-            {
-                Toast::Show(this, "删除存档失败");
-                return;
-            }
-            Session().ClearRoomEntry();
-            SceneRouter::GoToMainMenu();
+            BeginModal("放弃本局游戏？", 300.0f);
+            menu_modal_open_ = true;
+            modal_->setLocalZOrder(160);
+            auto* hint = theme::MakeLabel("本局将无法继续，已完成的战斗仍可复盘。", 16.0f, theme::kTextDim);
+            hint->setPosition(kDesignWidth * 0.5f, 399.0f);
+            modal_->addChild(hint);
+            AddModalOption(337.0f, "返回", [this]() { ShowMenuModal(); });
+            AddModalOption(270.0f, "确认放弃", [this]() {
+                if (!Session().AbandonGame())
+                {
+                    Toast::Show(this, "无法放弃本局，请检查当前冒险或存档状态");
+                    return;
+                }
+                SceneRouter::GoToAbandonedResult();
+            }, true);
         });
     }
 

@@ -113,6 +113,9 @@ AdventureRun::AdventureRun(AdventureCheckpoint saved)
     : seed_(saved.seed), resources_(std::move(saved.resources)), rooms_(std::move(saved.rooms)),
       battleCleared_(saved.battleCleared), won_(saved.won), balance_(saved.balance),
       usedBattles_(std::move(saved.usedBattles)), retrySeed_(saved.retrySeed) {
+  if (saved.statistics && saved.statistics->abandoned) {
+    throw std::invalid_argument("已放弃的冒险不能继续");
+  }
   if (saved.statistics && MatchesResources(*saved.statistics, seed_, resources_)) {
     statistics_ = std::move(*saved.statistics);
   } else {
@@ -156,8 +159,51 @@ RunStatistics AdventureRun::Statistics() const {
   return result;
 }
 
+bool AdventureRun::CanAbandon() const {
+  // Online campaigns always have both seats, even when the guest disconnects.
+  if (mode_ != AdventureMode::Campaign || resources_.Players().size() != 1 ||
+      enemyHitsAllPlayers_ || won_ || IsTerminalRun(statistics_) || resources_.Players().front().hp <= 0) {
+    return false;
+  }
+  if (!session_ || session_->finished) return true;
+  const auto outcome = core_.snapshot().outcome;
+  return !outcome || (*outcome == BattleOutcome::Victory && session_->type != RoomType::Dragon);
+}
+
+bool AdventureRun::Abandon() {
+  if (!CanAbandon()) return false;
+
+  auto archived = StableStatistics();
+  archived.abandoned = true;
+  FightStatistics* fight = nullptr;
+  if (session_ && session_->statistics) {
+    const auto& attempt = *session_->statistics;
+    attempt.AddTo(archived);
+    fight = &archived.fights.emplace_back(attempt.fight);
+    fight->abandoned = !fight->outcome;
+  }
+  if (session_ && !session_->finished) {
+    // Stop the core and drop any pending command. This administrative stop is not
+    // a replay frame; the last observed real gameplay frame remains the endpoint.
+    core_.abort(session_->id, BattleStopReason::RoomAborted);
+  }
+  if (replayActive_ && fight) {
+    replayActive_ = false;
+    fight->replayAttempt = fight->abandoned ? replayCapture_->CompleteAbandoned()
+                                          : replayCapture_->Complete(*fight->outcome);
+  }
+  AbortReplay();
+  statistics_ = std::move(archived);
+  session_.reset();
+  entrance_.reset();
+  startedSetup_.reset();
+  retrySeed_.reset();
+  battleCleared_ = false;
+  return true;
+}
+
 std::optional<AdventureCheckpoint> AdventureRun::Checkpoint() const {
-  if (mode_ == AdventureMode::BattleTest) return std::nullopt;
+  if (mode_ == AdventureMode::BattleTest || statistics_.abandoned) return std::nullopt;
   if (session_) return session_->finished ? std::nullopt : entrance_;
   return AdventureCheckpoint{seed_, resources_, rooms_, balance_, usedBattles_, battleCleared_, won_,
       retrySeed_, StableStatistics()};
@@ -179,7 +225,7 @@ void AdventureRun::MarkAssisted() {
 }
 
 battle::BattleUpdate AdventureRun::DebugWin(battle::BattleId id) {
-  if (mode_ == AdventureMode::Tutorial || !session_ || session_->id != id) return {};
+  if (statistics_.abandoned || mode_ == AdventureMode::Tutorial || !session_ || session_->id != id) return {};
   auto update = core_.debugWin(id);
   if (update.frame || update.stopped) MarkAssisted();
   RecordBattleUpdate(update);
@@ -187,7 +233,7 @@ battle::BattleUpdate AdventureRun::DebugWin(battle::BattleId id) {
 }
 
 bool AdventureRun::DebugAddGold(int amount) {
-  if (mode_ != AdventureMode::Campaign || amount <= 0 || !resources_.Ready() ||
+  if (statistics_.abandoned || mode_ != AdventureMode::Campaign || amount <= 0 || !resources_.Ready() ||
       resources_.Players().empty()) return false;
   auto& player = resources_.players_.front();
   const int added = std::min(amount, std::numeric_limits<int>::max() - player.gold);
@@ -198,7 +244,7 @@ bool AdventureRun::DebugAddGold(int amount) {
 }
 
 bool AdventureRun::CurrentRoomNeedsResume() const {
-  if (mode_ == AdventureMode::BattleTest || won_ || !resources_.Ready()) return false;
+  if (statistics_.abandoned || mode_ == AdventureMode::BattleTest || won_ || !resources_.Ready()) return false;
   const auto node = rooms_.Rooms().Current();
   if (!node) return false;
   const auto room = rooms_.Rooms().Visited(*node);
@@ -215,7 +261,7 @@ bool AdventureRun::CurrentRoomNeedsResume() const {
 }
 
 bool AdventureRun::CanLeave() const {
-  if (session_ || won_ || !resources_.Ready() || RequiresBossChoice()) return false;
+  if (statistics_.abandoned || session_ || won_ || !resources_.Ready() || RequiresBossChoice()) return false;
   const auto node = rooms_.Rooms().Current();
   if (!node) return true;
   const auto room = *rooms_.Rooms().Visited(*node);
@@ -247,6 +293,7 @@ std::optional<RoomResult> AdventureRun::EnterTutorialEvent(MapNodeId node, Event
 }
 
 std::optional<RoomResult> AdventureRun::EnterRoom(MapNodeId node, std::optional<EventId> fixedEvent) {
+  if (statistics_.abandoned) return std::nullopt;
   if (rooms_.Rooms().Current() == node) return rooms_.Rooms().Visited(node);
   if (!CanLeave()) return std::nullopt;
   auto next = rooms_;
@@ -309,11 +356,11 @@ bool AdventureRun::AdvanceStage(StageMap map) {
 }
 
 bool AdventureRun::Vote(PlayerId player, std::size_t option) {
-  return !session_ && resources_.Ready() && rooms_.Choose(player, option, resources_.Players());
+  return !statistics_.abandoned && !session_ && resources_.Ready() && rooms_.Choose(player, option, resources_.Players());
 }
 
 bool AdventureRun::SettleEvent(const EventTargets& targets, const EventRelicTargets& tradeIns) {
-  if (session_ || !resources_.SettleEvent(rooms_, targets, tradeIns)) return false;
+  if (statistics_.abandoned || session_ || !resources_.SettleEvent(rooms_, targets, tradeIns)) return false;
   if (const auto* event = rooms_.Current(); event && event->phase == EventPhase::Defeat) {
     statistics_.outcome = BattleOutcome::Defeat;
   }
@@ -322,27 +369,30 @@ bool AdventureRun::SettleEvent(const EventTargets& targets, const EventRelicTarg
 
 bool AdventureRun::ChooseEventCard(EventId event, PlayerId player, std::size_t group,
                                    std::optional<std::size_t> selected) {
-  return !session_ && resources_.ChooseEventCard(event, player, group, selected);
+  return !statistics_.abandoned && !session_ && resources_.ChooseEventCard(event, player, group, selected);
 }
 
 bool AdventureRun::Camp(PlayerId player, CampAction action, std::optional<std::size_t> target) {
-  return !session_ && resources_.UseCampfire(rooms_, player, action, target);
+  return !statistics_.abandoned && !session_ && resources_.UseCampfire(rooms_, player, action, target);
 }
 
 bool AdventureRun::DiscardPotion(PlayerId player, std::size_t slot) {
   auto assets = resources_.assets_.find(player);
-  return !session_ && !won_ && assets != resources_.assets_.end() && assets->second.potions.Consume(slot);
+  return !statistics_.abandoned && !session_ && !won_ && assets != resources_.assets_.end() &&
+         assets->second.potions.Consume(slot);
 }
 
 bool AdventureRun::OfferPotion(PlayerId player, PotionId id) {
-  return !session_ && !won_ && resources_.OfferPotion(player, id);
+  return !statistics_.abandoned && !session_ && !won_ && resources_.OfferPotion(player, id);
 }
 
 bool AdventureRun::ResolvePotion(PlayerId player, bool take, std::optional<std::size_t> replacement) {
-  return (!session_ || InVictoryRewardPhase()) && resources_.ResolvePotion(player, take, replacement);
+  return !statistics_.abandoned && (!session_ || InVictoryRewardPhase()) &&
+         resources_.ResolvePotion(player, take, replacement);
 }
 
 std::optional<RelicOffer> AdventureRun::OpenRelics(PlayerId player) {
+  if (statistics_.abandoned) return std::nullopt;
   const auto node = rooms_.Rooms().Current();
   if (!node) return std::nullopt;
   const bool reward_phase = InVictoryRewardPhase();
@@ -363,6 +413,7 @@ std::optional<RelicOffer> AdventureRun::OpenRelics(PlayerId player) {
 
 bool AdventureRun::ChooseRelic(PlayerId player, int stage, MapNodeId node,
                                std::optional<std::size_t> slot, std::optional<std::size_t> copyTarget) {
+  if (statistics_.abandoned) return false;
   const bool reward_phase = InVictoryRewardPhase();
   bool elite_cleared = false;
   if (!session_ && battleCleared_ && rooms_.Rooms().Current() &&
@@ -381,7 +432,7 @@ std::optional<int> AdventureRun::RemovalPrice(PlayerId player) const {
   const auto& rooms = rooms_.Rooms();
   const auto node = rooms.Current();
   const auto* assets = resources_.Assets(player);
-  if (session_ || !resources_.Ready() || !node || !assets ||
+  if (statistics_.abandoned || session_ || !resources_.Ready() || !node || !assets ||
       rooms.Visited(*node)->type != RoomType::Shop ||
       assets->removalShops.count({rooms.Map().stage, *node})) return std::nullopt;
   const auto card = assets->relics.count(ancient::C05) ? ancient::C05 : RelicDefinitionId{};
@@ -407,7 +458,7 @@ bool AdventureRun::RemoveAtShop(PlayerId player, int stage, MapNodeId node, std:
 BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
   startedSetup_.reset();
   const auto& rooms = rooms_.Rooms();
-  if (session_ || won_ || usedBattles_.count(id) || !resources_.Ready() ||
+  if (statistics_.abandoned || session_ || won_ || usedBattles_.count(id) || !resources_.Ready() ||
       (retrySeed_ && *retrySeed_ != seed)) {
     return {SetupError::InvalidParticipants, {}};
   }
@@ -486,6 +537,7 @@ BattleStartResult AdventureRun::StartBattle(BattleId id, std::uint64_t seed) {
 }
 
 BattleUpdate AdventureRun::Submit(PlayerId player, const CommandEnvelope& command) try {
+  if (statistics_.abandoned) return {};
   auto update = core_.submit(player, command);
   RecordBattleUpdate(update);
   if (replayActive_ && update.frame) {

@@ -193,6 +193,95 @@ void RunFixture(const fs::path& directory)
           "opening replays changed save or history bytes");
     session.Reset();
 }
+void CheckAbandonment()
+{
+    auto& session = GameSession::Get();
+    const auto save = SaveFilePath();
+    const auto start = [&](CharacterDefinitionId character, unsigned seed) {
+        session.StartNewRun(GameSession::BuildCharacterData(static_cast<std::uint32_t>(character)), seed);
+        Check(session.HasRun(), "could not start abandonment fixture");
+    };
+    const auto archived = [](const std::string& id) {
+        const auto history = LoadRunHistory();
+        const auto found = std::find_if(history.begin(), history.end(), [&](const auto& result) { return result.id == id; });
+        Check(found != history.end() && found->abandoned && !found->outcome && !found->active &&
+              std::count_if(history.begin(), history.end(), [&](const auto& result) { return result.id == id; }) == 1,
+              "abandonment was not uniquely archived as its own outcome");
+        return *found;
+    };
+
+    start(kIroncladCharacter, 236);
+    const auto emptyId = session.run()->Statistics().id;
+    Check(session.SaveGame(save), "could not save before map abandonment");
+    const auto lock = CreateFileW(fs::u8path(save).c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(lock != INVALID_HANDLE_VALUE, "could not hold continue save for negative test");
+    const bool rejected = !session.AbandonGame() && session.run()->CanAbandon() && HasSaveFile();
+    CloseHandle(lock);
+    Check(rejected, "locked continue save must not end the current run");
+    Check(session.AbandonGame() && !HasSaveFile() && !session.AbandonGame() && !session.SaveGame(save),
+          "map abandonment must end the run once and disable continuation");
+    Check(archived(emptyId).fights.empty(), "map abandonment created a nonexistent battle");
+
+    start(kIroncladCharacter, 236);
+    Check(session.EnterNode(0).has_value(), "could not open ordinary room before map abandonment");
+    PlayBattle(session, true);
+    while (const auto group = session.PendingCardRewardGroup())
+    {
+        Check(session.OpenCardRewards(*group).has_value() && session.ChooseCard(std::nullopt, *group),
+              "could not resolve existing victory reward");
+    }
+    while (session.run()->RevealPotion(PlayerId{1}))
+        Check(session.run()->ResolvePotion(PlayerId{1}, false), "could not skip ordinary potion reward");
+    const auto cleared = session.run()->Statistics();
+    Check(cleared.fights.size() == 1 && cleared.fights[0].replayAttempt && session.AbandonGame(),
+          "could not abandon after a completed fight");
+    const auto mapRecap = archived(cleared.id);
+    Check(mapRecap.fights.size() == 1 && mapRecap.fights[0].outcome == BattleOutcome::Victory &&
+          mapRecap.fights[0].replayAttempt == cleared.fights[0].replayAttempt,
+          "map abandonment did not retain the completed fight and its existing replay");
+
+    // Survivor opens a real discard choice. Keeping it unanswered checks that the recording
+    // ends at the authority's last frame, not the cleanup snapshot emitted on cancellation.
+    std::optional<CardInstanceId> survivor;
+    for (unsigned seed = 236; !survivor && seed < 260; ++seed)
+    {
+        start(kSilentCharacter, seed);
+        Check(session.EnterNode(0).has_value() && session.BeginBattle(), "could not open Survivor battle");
+        const auto initial = session.battle_client()->latestSnapshot();
+        Check(initial && !initial->players.empty(), "Survivor battle did not publish an opening frame");
+        for (const auto& card : initial->players.front().hand)
+            if (card.definition == CardId(CardPool::Silent, 4)) survivor = card.id;
+    }
+    Check(survivor.has_value(), "fixture could not find the real Survivor in an opening hand");
+    Check(session.SaveRoomEntry(save), "could not write ordinary room continue file");
+    auto& client = *session.battle_client();
+    const auto opening = client.latestSnapshot();
+    client.submit(opening->stamp, PlayCardCommand{*survivor, {}});
+    const auto last = client.latestSnapshot();
+    Check(last && last->pendingChoice && !last->outcome && last->stamp.version > opening->stamp.version,
+          "Survivor did not create a real published discard choice");
+    const auto live = session.run()->Statistics();
+    Check(live.active && live.active->seats[0].plays == 1, "the attempted card is absent from battle statistics");
+    const int gold = session.gold();
+    const int hp = session.hp();
+    Check(session.AbandonGame() && !session.PendingCardRewardGroup() && !session.HasActiveBattle() &&
+          !session.IsDead() && session.hp() == hp && session.gold() == gold && !HasSaveFile(),
+          "abandonment incorrectly settled rewards, changed HP or left a continue save");
+    const auto terminal = archived(live.id);
+    Check(terminal.fights.size() == 1 && terminal.fights[0].abandoned && !terminal.fights[0].outcome &&
+          terminal.fights[0].seats[0].plays == 1 && terminal.seats[0].totals.plays == 1,
+          "abandonment did not commit actual battle contribution exactly once");
+    cts::records::FlushReplayWrites();
+    const auto film = LoadLocalReplay(terminal.id, terminal.fights[0].id, terminal.fights[0].replayAttempt);
+    Check(film.record && film.record->abandoned && film.record->steps.size() == 2 &&
+          film.record->steps.back().frame.snapshot.stamp.version == last->stamp.version &&
+          film.record->steps.back().frame.snapshot.lastEvent == last->lastEvent &&
+          film.record->steps.back().frame.snapshot.pendingChoice &&
+          !film.record->steps.back().frame.snapshot.outcome,
+          "abandoned replay must stop on the last real snapshot and retain the pending choice");
+    session.Reset();
+}
 } // namespace
 
 int wmain(int argc, wchar_t** argv)
@@ -209,6 +298,7 @@ int wmain(int argc, wchar_t** argv)
         Check(fs::create_directory(directory), "fixture directory already exists");
         keep = argc == 3;
         RunFixture(directory);
+        CheckAbandonment();
         if (keep) std::wcout << L"GUI fixture: " << directory.c_str() << L'\n';
         else fs::remove_all(directory);
         return 0;

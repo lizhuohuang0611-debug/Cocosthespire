@@ -13,6 +13,7 @@ class Scene;
 namespace cocosthespire {
 
 struct TutorialRunContext;
+enum class AdventureResult { Victory, Defeat, Abandoned };
 
 class SceneRouter
 {
@@ -30,6 +31,7 @@ public:
     static bool GoToBossTestBattle(const BossTestConfig& config);
     static void GoToReward(std::shared_ptr<TutorialRunContext> tutorial = {});
     static void GoToResult(bool victory);
+    static void GoToAbandonedResult();
     static void GoToOnline();
     static void GoToOnlineMap();
     static void GoToOnlineBattle();

@@ -213,6 +213,74 @@ bool DeleteSaveFile()
     return !error;
 }
 
+bool GameSession::AbandonGame()
+{
+    if (!run_ || IsTutorial() || !run_->CanAbandon()) return false;
+    const auto path = ActiveSavePath();
+    if (path.empty()) return false;
+
+    std::pair<int, int> hp_at_exit{hp(), max_hp()};
+    if (active_battle_ && battle_client_)
+    {
+        if (const auto snapshot = battle_client_->latestSnapshot();
+            snapshot && snapshot->stamp.battle == active_battle_ && !snapshot->players.empty())
+        {
+            const auto& player = snapshot->players.front().combatant;
+            hp_at_exit = {player.hp, player.maxHp};
+        }
+    }
+
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(path, error);
+    const bool absent = status.type() == std::filesystem::file_type::not_found &&
+                        (!error || error == std::errc::no_such_file_or_directory);
+    if (!absent && (error || !std::filesystem::is_regular_file(status))) return false;
+
+    // Hide the old continue file before committing, but retain it if the authority rejects the request.
+    std::filesystem::path retired_dir, retired_file;
+    if (!absent)
+    {
+        std::random_device random;
+        retired_dir = path;
+        retired_dir += ".abandoned-" + std::to_string(random()) + "-" + std::to_string(random());
+        retired_file = retired_dir / path.filename();
+        if (!std::filesystem::create_directory(retired_dir, error)) return false;
+        std::filesystem::rename(path, retired_file, error);
+        if (error)
+        {
+            std::filesystem::remove(retired_dir, error);
+            return false;
+        }
+    }
+
+    bool abandoned = false;
+    try
+    {
+        abandoned = run_->Abandon();
+    }
+    catch (const std::exception&)
+    {
+    }
+    if (!retired_file.empty())
+    {
+        if (abandoned) std::filesystem::remove(retired_file, error);
+        else std::filesystem::rename(retired_file, path, error);
+        if (!error) std::filesystem::remove(retired_dir, error);
+    }
+    if (!abandoned) return false;
+
+    abandoned_hp_ = hp_at_exit;
+    active_battle_.reset();
+    finished_battle_.reset();
+    card_reward_rarity_.reset();
+    resume_room_ = false;
+    event_victory_unsaved_ = false;
+    room_transaction_open_ = false;
+    ClearRoomEntry();
+    ArchiveTerminalStatistics();
+    return true;
+}
+
 bool GameSession::SaveSnapshot(const std::string& path,
                                const cts::content::AdventureCheckpoint& checkpoint,
                                bool resume_room, std::uint64_t next_battle_id, int cards_played,

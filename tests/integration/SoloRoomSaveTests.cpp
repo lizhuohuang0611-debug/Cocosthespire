@@ -382,6 +382,75 @@ void CheckRunHistory(const std::string& savePath)
     Check(!recovered.empty() && recovered.front().id == "new-result", "the pending result did not persist");
 }
 
+void CheckAbandonedHistory(const std::string& savePath)
+{
+    using cocosthespire::ArchiveTerminalRun;
+    using cocosthespire::HasPendingRunHistory;
+    using cocosthespire::LoadRunHistory;
+    using cocosthespire::RetryPendingRunHistory;
+    using cocosthespire::StoreRunHistory;
+    const auto completedPath = fs::u8path(savePath).replace_filename("cts_run_history.dat");
+    const auto abandonedPath = fs::u8path(savePath).replace_filename("cts_abandoned_history.dat");
+    Check(fs::remove(completedPath), "could not reset completed history fixture");
+    Check(StoreRunHistory(Result("legacy-win", 10)), "could not create completed history");
+    const auto legacyBytes = ReadFile(completedPath.u8string());
+    Check(legacyBytes.compare(0, 8, "CTSHIST1") == 0 && legacyBytes.compare(16, 7, "CTSREC2") == 0,
+          "completed history format changed");
+
+    auto quit = SharedTerminalResult();
+    quit.id = "surrendered";
+    quit.startedAt = 20;
+    quit.outcome.reset();
+    quit.abandoned = true;
+    quit.fights.front().outcome.reset();
+    quit.fights.front().abandoned = true;
+    Check(ArchiveTerminalRun(quit) && !HasPendingRunHistory() && ReadFile(completedPath.u8string()) == legacyBytes &&
+              ReadFile(abandonedPath.u8string()).compare(16, 7, "CTSREC4") == 0,
+          "archiving abandonment changed completed history or did not write a local-only record");
+
+    auto mismatch = quit;
+    mismatch.fights.front().rounds = 1;
+    mismatch.fights.front().replayAttempt = 99;
+    Check(StoreRunHistory(mismatch), "conflicting abandonment should be a no-op");
+    auto history = LoadRunHistory();
+    Check(history.size() == 2 && history[0].id == quit.id && history[0].fights.at(0).replayAttempt == 0 &&
+              history[1].id == "legacy-win", "combined history attached a mismatched replay or sorted incorrectly");
+    quit.fights.front().replayAttempt = 42;
+    Check(StoreRunHistory(quit), "could not enrich matching abandonment with a replay reference");
+    history = LoadRunHistory();
+    Check(history.size() == 2 && history[0].abandoned && history[0].fights.at(0).abandoned &&
+              history[0].fights.at(0).replayAttempt == 42, "local abandonment lost its fight or replay reference");
+
+    auto sidecar = abandonedPath;
+    sidecar += ".lock";
+    const auto lock = CreateFileW(sidecar.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(lock != INVALID_HANDLE_VALUE, "cannot lock abandoned history sidecar");
+    auto deferred = quit;
+    deferred.id = "shared-outcome";
+    deferred.startedAt = 40;
+    const bool queued = !ArchiveTerminalRun(deferred) && HasPendingRunHistory();
+    auto actual = Result(deferred.id, 30);
+    actual.outcome = BattleOutcome::Defeat;
+    const bool completed = ArchiveTerminalRun(actual) && !RetryPendingRunHistory() && HasPendingRunHistory();
+    CloseHandle(lock);
+    Check(queued && completed && RetryPendingRunHistory() && !HasPendingRunHistory() &&
+              ReadFile(abandonedPath.u8string()).find(deferred.id) != std::string::npos,
+          "blocked abandoned history prevented a completed run from archiving or lost the retry");
+    history = LoadRunHistory();
+    Check(history.size() == 3 && history[0].id == actual.id && history[0].outcome == BattleOutcome::Defeat &&
+              !history[0].abandoned && history[0].fights.empty() && history[1].id == quit.id &&
+              history[2].id == "legacy-win", "an abandoned duplicate hid or altered a real result");
+
+    std::ofstream corrupt(abandonedPath, std::ios::binary | std::ios::trunc);
+    corrupt.put('!');
+    corrupt.close();
+    history = LoadRunHistory();
+    Check(static_cast<bool>(corrupt) && history.size() == 2 && history[0].id == actual.id &&
+              history[1].id == "legacy-win" && !StoreRunHistory(quit) && ReadFile(abandonedPath.u8string()) == "!",
+          "corrupt abandoned history affected completed history or was overwritten");
+}
+
 void CheckShop(const std::string& path)
 {
     auto& session = GameSession::Get();
@@ -561,6 +630,7 @@ int wmain(int argc, wchar_t** argv)
         CheckCheckpointStatistics(path);
         CheckTerminalArchive(path);
         CheckRunHistory(path);
+        CheckAbandonedHistory(path);
         std::cout << "[PASS] solo shop/event rollback, legacy/stable saves, and local run history\n";
         return 0;
     }

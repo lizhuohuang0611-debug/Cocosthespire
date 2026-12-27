@@ -109,6 +109,8 @@ public:
     bool BeginBattle();
     /// 将真实终局交回 AdventureRun；成功后再进入奖励/失败流程。
     bool FinishBattle();
+    bool AbandonGame();
+    const std::optional<std::pair<int, int>>& abandoned_hp() const { return abandoned_hp_; }
     // 本地调试快捷入口。
     bool DebugWinBattle();
     bool DebugAddGold(int amount);
@@ -283,6 +285,7 @@ private:
     std::uint64_t next_battle_id_ = 1;
     std::optional<cts::battle::BattleId> active_battle_;
     std::optional<cts::battle::BattleId> finished_battle_;
+    std::optional<std::pair<int, int>> abandoned_hp_;
     std::optional<std::pair<std::size_t, cts::content::Rarity>> card_reward_rarity_;
     int cards_played_ = 0;
     int damage_dealt_ = 0;

@@ -17,10 +17,10 @@ namespace {
 class ResultLayer : public Layer
 {
 public:
-    static ResultLayer* Create(bool victory)
+    static ResultLayer* Create(AdventureResult result)
     {
         auto* layer = new (std::nothrow) ResultLayer();
-        if (layer != nullptr && layer->init(victory))
+        if (layer != nullptr && layer->Init(result))
         {
             layer->autorelease();
             return layer;
@@ -29,21 +29,24 @@ public:
         return nullptr;
     }
 
-    bool init(bool victory)
+    bool Init(AdventureResult result)
     {
         if (!Layer::init())
         {
             return false;
         }
         theme::AddBackground(this);
-        auto& session = GameSession::Get();
+        const auto& session = GameSession::Get();
+        const bool victory = result == AdventureResult::Victory;
+        const bool abandoned = result == AdventureResult::Abandoned;
+        if (const auto* run = session.run()) recap_statistics_ = run->Statistics();
 
         auto* veil = DrawNode::create();
         veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight),
                             Color4F(0, 0, 0, victory ? 0.25f : 0.45f));
         addChild(veil, -1);
 
-        auto* title = theme::MakeLabel(victory ? "尖塔已被征服" : "冒险结束", 58.0f,
+        auto* title = theme::MakeLabel(abandoned ? "主动放弃" : victory ? "尖塔已被征服" : "冒险结束", 58.0f,
                                        victory ? theme::kGold : Color3B(200, 90, 86));
         title->enableShadow(Color4B(0, 0, 0, 180), Size(3, -3));
         title->setPosition(kDesignWidth * 0.5f, 540.0f);
@@ -52,6 +55,7 @@ public:
         addChild(title);
 
         auto* subtitle = theme::MakeLabel(
+            abandoned ? "冒险停止于此。复盘和回放仅记录已发生的战斗。" :
             victory ? "你击败了本章首领，冒险告一段落。" : "你倒在了尖塔之中，但故事仍会继续。",
             20.0f, theme::kTextDim);
         subtitle->setPosition(kDesignWidth * 0.5f, 486.0f);
@@ -65,12 +69,17 @@ public:
         theme::DrawPanel(panel, rect, 12.0f, theme::kPanelFill, theme::kPanelBorder);
         addChild(panel);
 
+        const auto hp = abandoned && session.abandoned_hp()
+            ? *session.abandoned_hp() : std::pair{session.hp(), session.max_hp()};
+        const auto* owner = recap_statistics_ && !recap_statistics_->seats.empty()
+            ? &recap_statistics_->seats.front().totals : nullptr;
+        const auto plays = owner ? owner->plays : static_cast<std::uint64_t>(session.cards_played());
+        const auto damage = owner ? owner->damage : static_cast<std::uint64_t>(session.damage_dealt());
         const std::string stats[] = {
             "到达层数：第 " + std::to_string(session.floor_number()) + " 层",
-            "出牌次数：" + std::to_string(session.cards_played()) + " 张",
-            "造成伤害：" + std::to_string(session.damage_dealt()) + " 点",
-            "剩余生命：" + std::to_string(std::max(0, session.hp())) + " / " +
-                std::to_string(session.max_hp()),
+            "出牌次数：" + std::to_string(plays) + " 张",
+            "造成伤害：" + std::to_string(damage) + " 点",
+            "剩余生命：" + std::to_string(std::max(0, hp.first)) + " / " + std::to_string(hp.second),
         };
         for (int i = 0; i < 4; ++i)
         {
@@ -91,21 +100,14 @@ public:
         menu->setPosition(kDesignWidth * 0.5f + 130.0f, 170.0f);
         addChild(menu);
 
-        if (const auto* run = session.run())
+        if (recap_statistics_ && cts::content::IsTerminalRun(*recap_statistics_))
         {
-            auto statistics = run->Statistics();
-            if (statistics.outcome)
-            {
-                auto* recap = FlatButton::Create("查看冒险复盘", Size(190, 42), [this]() {
-                    if (const auto* current = GameSession::Get().run())
-                    {
-                        ShowRecap(current->Statistics());
-                    }
-                });
-                recap->setPosition(kDesignWidth * 0.5f, 90.0f);
-                addChild(recap);
-                ShowRecap(std::move(statistics));
-            }
+            auto* recap = FlatButton::Create("查看冒险复盘", Size(190, 42), [this]() {
+                ShowRecap(*recap_statistics_);
+            });
+            recap->setPosition(kDesignWidth * 0.5f, 90.0f);
+            addChild(recap);
+            if (!abandoned) ShowRecap(*recap_statistics_);
         }
         return true;
     }
@@ -119,15 +121,16 @@ private:
         }
     }
 
+    std::optional<cts::content::RunStatistics> recap_statistics_;
     RunRecap* recap_ = nullptr;
 };
 
 }  // namespace
 
-Scene* CreateResultScene(bool victory)
+Scene* CreateResultScene(AdventureResult result)
 {
     auto* scene = Scene::create();
-    if (auto* layer = ResultLayer::Create(victory))
+    if (auto* layer = ResultLayer::Create(result))
     {
         scene->addChild(layer);
     }

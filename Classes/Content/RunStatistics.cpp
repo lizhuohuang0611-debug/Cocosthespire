@@ -15,6 +15,7 @@ using battle::DeckEntry;
 constexpr std::string_view kOldMagic = "CTSREC1";
 constexpr std::string_view kMagic = "CTSREC2";
 constexpr std::string_view kReplayMagic = "CTSREC3";
+constexpr std::string_view kAbandonedMagic = "CTSREC4";
 constexpr std::size_t kMaxRunIdBytes = 96;
 constexpr std::size_t kMaxSeats = 2;
 
@@ -136,7 +137,8 @@ FightStatistics Fight(Reader& r, std::size_t seats, bool withAid) {
 bool Valid(const RunStatistics& value) {
   if (value.id.empty() || value.id.size() > kMaxRunIdBytes || !IsOutcome(value.outcome) ||
       value.seats.empty() || value.seats.size() > kMaxSeats || value.fights.size() > kMaxStatisticsFights ||
-      (value.outcome && value.active) ||
+      (IsTerminalRun(value) && value.active) ||
+      (value.abandoned && (value.outcome || value.seats.size() != 1)) ||
       !std::all_of(value.id.begin(), value.id.end(), [](unsigned char ch) { return ch >= 33 && ch <= 126; })) return false;
   std::set<battle::PlayerId> players;
   for (const auto& seat : value.seats) {
@@ -157,20 +159,23 @@ bool Valid(const RunStatistics& value) {
            fight.room >= RoomType::Monster && fight.room <= RoomType::Dragon &&
            IsOutcome(fight.outcome) && fight.seats.size() == value.seats.size();
   };
-  for (const auto& fight : value.fights) if (!fight.outcome || !validFight(fight)) return false;
-  return !value.active || (value.active->replayAttempt == 0 && validFight(*value.active));
+  for (const auto& fight : value.fights) {
+    if (!IsArchivedFight(fight) || !validFight(fight) ||
+        (fight.abandoned && (!value.abandoned || fight.outcome || &fight != &value.fights.back()))) return false;
+  }
+  return !value.active || (!value.active->abandoned && value.active->replayAttempt == 0 && validFight(*value.active));
 }
 
 }  // namespace
 
 std::string EncodeRunStatistics(const RunStatistics& value, RunStatisticsEncoding encoding) {
-  if (!Valid(value)) return {};
+  if (!Valid(value) || (value.abandoned && encoding == RunStatisticsEncoding::OnlineProjection)) return {};
   const bool withReplay = encoding == RunStatisticsEncoding::Local &&
-      std::any_of(value.fights.begin(), value.fights.end(), [](const auto& fight) {
+      (value.abandoned || std::any_of(value.fights.begin(), value.fights.end(), [](const auto& fight) {
         return fight.replayAttempt != 0;
-      });
+      }));
   Writer w;
-  w.bytes.append(withReplay ? kReplayMagic : kMagic);
+  w.bytes.append(value.abandoned ? kAbandonedMagic : withReplay ? kReplayMagic : kMagic);
   w.U8(value.id.size());
   w.bytes.append(value.id);
   w.U64(value.startedAt);
@@ -179,6 +184,7 @@ std::string EncodeRunStatistics(const RunStatistics& value, RunStatisticsEncodin
   w.U8(value.assisted);
   w.U8(value.allyPartial);
   Outcome(w, value.outcome);
+  if (value.abandoned) w.U8(value.abandoned);
   w.U64(value.unattributed);
   w.U8(value.seats.size());
   for (const auto& seat : value.seats) {
@@ -197,6 +203,7 @@ std::string EncodeRunStatistics(const RunStatistics& value, RunStatisticsEncodin
   for (const auto& fight : value.fights) {
     Fight(w, fight);
     if (withReplay) w.U64(fight.replayAttempt);
+    if (value.abandoned) w.U8(fight.abandoned);
   }
   w.U8(value.active.has_value());
   if (value.active) Fight(w, *value.active);
@@ -207,7 +214,8 @@ std::optional<RunStatistics> DecodeRunStatistics(const std::string& bytes, RunSt
   if (bytes.size() > kMaxStatisticsBytes) return std::nullopt;
   Reader r(bytes);
   const auto magic = r.Read(kMagic.size());
-  const bool withReplay = magic == kReplayMagic;
+  const bool withAbandon = magic == kAbandonedMagic;
+  const bool withReplay = magic == kReplayMagic || withAbandon;
   if (withReplay && encoding == RunStatisticsEncoding::OnlineProjection) return std::nullopt;
   const bool withAid = magic == kMagic || withReplay;
   if (!withAid && magic != kOldMagic) return std::nullopt;
@@ -221,6 +229,10 @@ std::optional<RunStatistics> DecodeRunStatistics(const std::string& bytes, RunSt
   out.assisted = r.Bool();
   out.allyPartial = !withAid || r.Bool();
   out.outcome = Outcome(r);
+  if (withAbandon) {
+    out.abandoned = r.Bool();
+    if (!out.abandoned) return std::nullopt;
+  }
   out.unattributed = r.U64();
   const auto seats = r.U8();
   if (!r.ok || !seats || seats > kMaxSeats) return std::nullopt;
@@ -238,6 +250,7 @@ std::optional<RunStatistics> DecodeRunStatistics(const std::string& bytes, RunSt
   for (unsigned i = 0; r.ok && i < fights; ++i) {
     auto& fight = out.fights.emplace_back(Fight(r, seats, withAid));
     if (withReplay) fight.replayAttempt = r.U64();
+    if (withAbandon) fight.abandoned = r.Bool();
   }
   if (r.Bool()) out.active = Fight(r, seats, withAid);
   if (!r.ok || !r.bytes.empty() || !Valid(out)) return std::nullopt;
