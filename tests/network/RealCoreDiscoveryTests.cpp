@@ -335,7 +335,7 @@ void TestDiscoverJoinBattleAndDiscoveryStop()
     Check(rooms.size() == 1 && room.room == kRoom && room.roomName == "Lan Battle" &&
               room.hostName == "HostPlayer" && room.hostAddress == "127.0.0.1" &&
               room.tcpPort == pair.host->Port() && room.playerCount == 1 &&
-              room.maxPlayers == 2 && room.roomPhase == protocol::DiscoveryRoomPhase::Lobby &&
+              room.maxPlayers == 4 && room.roomPhase == protocol::DiscoveryRoomPhase::Lobby &&
               room.joinable,
           "real core: discovered fields match live host session");
 
@@ -353,9 +353,9 @@ void TestDiscoverJoinBattleAndDiscoveryStop()
     Check(pair.Pump([&pair]() {
               const std::vector<DiscoveredRoom> latest = pair.discoveryClient->Rooms();
               return latest.size() == 1 && latest.front().playerCount == 2 &&
-                     !latest.front().joinable &&
+                     latest.front().joinable &&
                      latest.front().roomPhase == protocol::DiscoveryRoomPhase::Lobby;
-          }), "real core: discovery shows full lobby as not joinable");
+          }), "real core: discovery shows a two-player lobby as joinable");
 
     pair.guest->SendReady(true);
     pair.hostClient->SetLocalReady(true);
@@ -371,8 +371,8 @@ void TestDiscoverJoinBattleAndDiscoveryStop()
               const std::vector<DiscoveredRoom> latest = pair.discoveryClient->Rooms();
               return latest.size() == 1 && latest.front().playerCount == 2 &&
                      latest.front().roomPhase == protocol::DiscoveryRoomPhase::Lobby &&
-                     !latest.front().joinable;
-          }), "real core: lobby phase stays not joinable when full");
+                     latest.front().joinable;
+          }), "real core: lobby phase remains joinable below the four-seat cap");
 
     Check(pair.adventure->StartRoomBattle(*pair.host, protocol::BattleId{200}, kFirstRoom, kSeed,
                                           Encounter()),
@@ -479,12 +479,38 @@ void TestFullWrongRoomAndClosedListener()
             if (second.Valid())
             {
                 second.StartJoin();
-                const bool rejected = pair.Pump([&second]() {
+                const bool accepted = pair.Pump([&second]() {
                     second.Poll();
-                    return second.Session()->JoinReason() == protocol::JoinRejectReason::RoomFull;
+                    return second.JoinAccepted();
                 });
-                Check(rejected && !second.JoinAccepted(),
-                      "full room: second guest rejected with RoomFull");
+                Check(accepted && second.Self() == protocol::PlayerId{3},
+                      "four-player room: second guest accepted into seat 3");
+            }
+            GuestBattleClient third(room.hostAddress, room.tcpPort, room.room, "GuestThree");
+            Check(third.Valid(), "full room: third guest connects TCP");
+            if (third.Valid())
+            {
+                third.StartJoin();
+                const bool accepted = pair.Pump([&third]() {
+                    third.Poll();
+                    return third.JoinAccepted();
+                });
+                Check(accepted && third.Self() == protocol::PlayerId{4},
+                      "four-player room: third guest accepted into seat 4");
+            }
+            Check(pair.Pump([&pair]() { return pair.host->CurrentRoom().players.size() == 4; }),
+                  "four-player room: all four seats are occupied");
+            GuestBattleClient fourth(room.hostAddress, room.tcpPort, room.room, "GuestFour");
+            Check(fourth.Valid(), "full room: over-capacity guest connects TCP");
+            if (fourth.Valid())
+            {
+                fourth.StartJoin();
+                const bool rejected = pair.Pump([&fourth]() {
+                    fourth.Poll();
+                    return fourth.Session()->JoinReason() == protocol::JoinRejectReason::RoomFull;
+                });
+                Check(rejected && !fourth.JoinAccepted(),
+                      "full room: over-capacity guest rejected with RoomFull");
             }
         }
     }

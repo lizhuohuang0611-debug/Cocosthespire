@@ -57,7 +57,7 @@ int OpeningHp(const EnemyDefinition& definition, std::uint64_t seed, std::size_t
   std::uint64_t roll;
   do { roll = random(); } while (roll == 0);
   const int hp = minimumHp + static_cast<int>(roll % 3);
-  return playerCount == 2 ? (hp * 9 + 4) / 5 : hp;
+  return playerCount > 1 ? (hp * 9 + 4) / 5 : hp;
 }
 
 int LimitHpLoss(const EnemyState& enemy, int hpLoss) {

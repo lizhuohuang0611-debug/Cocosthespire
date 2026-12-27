@@ -128,7 +128,7 @@ bool TestReplyLayoutAndRoundTrip()
     ok = ok && Check(bytes[15] == 0x18 && bytes[22] == 0x11, "reply roomId is little-endian");
     ok = ok && Check(bytes[23] == static_cast<std::uint8_t>(37021u & 0xFFu) &&
                          bytes[24] == static_cast<std::uint8_t>(37021u >> 8) &&
-                         bytes[25] == 1 && bytes[26] == 2 && bytes[27] == 0,
+                         bytes[25] == 1 && bytes[26] == 4 && bytes[27] == 0,
                      "reply fixed fields laid out as specified");
     ok = ok && Check(bytes[28] == 1 && bytes[29] == 0 && bytes[30] == 'R' &&
                          bytes[31] == 1 && bytes[32] == 0 && bytes[33] == 'H',
@@ -234,22 +234,22 @@ bool TestEncodeFieldValidation()
     reply.playerCount = 0;
     ok = ok && Check(!EncodeDiscoveryReply(reply, bytes), "zero playerCount encode rejected");
     reply = ValidReply();
-    reply.playerCount = 3;
-    ok = ok && Check(!EncodeDiscoveryReply(reply, bytes), "playerCount 3 encode rejected");
+    reply.playerCount = 5;
+    ok = ok && Check(!EncodeDiscoveryReply(reply, bytes), "playerCount 5 encode rejected");
     reply = ValidReply();
     reply.maxPlayers = 1;
     ok = ok && Check(!EncodeDiscoveryReply(reply, bytes), "maxPlayers 1 encode rejected");
     reply = ValidReply();
-    reply.maxPlayers = 3;
-    ok = ok && Check(!EncodeDiscoveryReply(reply, bytes), "maxPlayers 3 encode rejected");
+    reply.maxPlayers = 5;
+    ok = ok && Check(!EncodeDiscoveryReply(reply, bytes), "maxPlayers 5 encode rejected");
     reply = ValidReply();
     reply.roomPhase = static_cast<DiscoveryRoomPhase>(3);
     ok = ok && Check(!EncodeDiscoveryReply(reply, bytes), "phase 3 encode rejected");
     reply = ValidReply();
-    reply.playerCount = 2;
+    reply.playerCount = 4;
     reply.roomPhase = DiscoveryRoomPhase::InBattle;
     ok = ok && Check(EncodeDiscoveryReply(reply, bytes) && !bytes.empty(),
-                     "playerCount 2 InBattle encodes");
+                     "playerCount 4 InBattle encodes");
     return ok;
 }
 
@@ -354,15 +354,15 @@ bool TestDecodeFieldAndUtf8Errors()
     ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 0, 2, 0, "R", "H"), packet) ==
                          DiscoveryDecodeStatus::InvalidField,
                      "reply playerCount 0 InvalidField");
-    ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 3, 2, 0, "R", "H"), packet) ==
+    ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 5, 4, 0, "R", "H"), packet) ==
                          DiscoveryDecodeStatus::InvalidField,
-                     "reply playerCount 3 InvalidField");
+                     "reply playerCount 5 InvalidField");
     ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 1, 1, 0, "R", "H"), packet) ==
                          DiscoveryDecodeStatus::InvalidField,
                      "reply maxPlayers 1 InvalidField");
-    ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 1, 3, 0, "R", "H"), packet) ==
+    ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 1, 5, 0, "R", "H"), packet) ==
                          DiscoveryDecodeStatus::InvalidField,
-                     "reply maxPlayers 3 InvalidField");
+                     "reply maxPlayers 5 InvalidField");
     ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 1, 2, 3, "R", "H"), packet) ==
                          DiscoveryDecodeStatus::InvalidField,
                      "reply phase 3 InvalidField");
@@ -372,9 +372,9 @@ bool TestDecodeFieldAndUtf8Errors()
     ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 1, 2, 0, "R", "\xE6\xAC"), packet) ==
                          DiscoveryDecodeStatus::InvalidUtf8,
                      "truncated UTF-8 hostName InvalidUtf8");
-    ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 2, 2, 2, "", ""), packet) ==
+    ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 4, 4, 2, "", ""), packet) ==
                          DiscoveryDecodeStatus::Ok &&
-                         packet.reply.playerCount == 2 &&
+                         packet.reply.playerCount == 4 &&
                          packet.reply.roomPhase == DiscoveryRoomPhase::InBattle &&
                          packet.reply.roomName.empty() && packet.reply.hostName.empty(),
                      "empty names and InBattle fields accepted");

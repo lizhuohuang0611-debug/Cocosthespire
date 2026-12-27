@@ -743,7 +743,7 @@ BattleSystem::~BattleSystem() = default;
  ***************************************************************************/
 BattleStartResult BattleSystem::start(const BattleSetup& setup) {
   if ((session_ && !session_->Closed()) || setup.players.empty() ||
-      setup.players.size() > 2 ||
+      setup.players.size() > 4 ||
       std::find(used_battles_.begin(), used_battles_.end(), setup.battle) !=
           used_battles_.end()) {
     return {SetupError::InvalidParticipants, {}};
@@ -809,7 +809,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
       initial.enemies.push_back(enemy);
       enemies.push_back({enemy.entity, id});
     }
-    if (setup.players.size() == 2 && std::any_of(setup.encounter.begin(), setup.encounter.end(), [&](auto id) {
+    if (setup.players.size() > 1 && std::any_of(setup.encounter.begin(), setup.encounter.end(), [&](auto id) {
           return content_.findEnemy(id)->monster == MonsterMechanic::Barrel;
         })) {
       // 双席公开开战种子不足以推导引信；同一房主和种子重开仍用同一份局部随机流。

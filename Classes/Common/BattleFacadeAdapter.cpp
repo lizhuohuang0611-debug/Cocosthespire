@@ -99,6 +99,11 @@ TargetType TargetOf(const CardForm& form)
     {
         return TargetType::kSingleEnemy;
     }
+    if (form.playTargets.domain == battle::TargetDomain::OtherLivingPlayers &&
+        form.playTargets.maxCount > 0)
+    {
+        return TargetType::kSingleAlly;
+    }
     if (form.playTargets.domain == battle::TargetDomain::Self)
     {
         return TargetType::kSelf;
@@ -724,9 +729,9 @@ int BattleFacadeAdapter::ToViewEntity(EntityId id) const
     {
         return 0;
     }
-    if (IsAllyEntity(id))
+    for (std::size_t i = 0; i < ally_entities_.size(); ++i)
     {
-        return -1;
+        if (ally_entities_[i] == id) return -1 - static_cast<int>(i);
     }
     return static_cast<int>(id);
 }
@@ -859,21 +864,24 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         {
             continue;
         }
-        view_.ally.present = true;
-        view_.ally.name = "队友";
-        view_.ally.hp = other.combatant.hp;
-        view_.ally.max_hp = other.combatant.maxHp;
-        view_.ally.block = other.combatant.block;
-        view_.ally.poison_preview = StatusStacks(other.combatant.statuses, battle::kPoisonDamagePreviewViewStatus);
-        view_.ally.ready = other.ready;
-        view_.ally.alive = other.combatant.hp > 0;
+        AllyView ally;
+        ally.present = true;
+        ally.seat = static_cast<int>(static_cast<std::uint64_t>(other.player));
+        ally.name = "队友" + std::to_string(view_.allies.size() + 1);
+        ally.hp = other.combatant.hp;
+        ally.max_hp = other.combatant.maxHp;
+        ally.block = other.combatant.block;
+        ally.poison_preview = StatusStacks(other.combatant.statuses, battle::kPoisonDamagePreviewViewStatus);
+        ally.ready = other.ready;
+        ally.alive = other.combatant.hp > 0;
         for (const auto& status : other.combatant.statuses)
         {
             if (status.type != battle::kPoisonDamagePreviewViewStatus)
-                view_.ally.statuses.push_back(ProjectStatus(status));
+                ally.statuses.push_back(ProjectStatus(status));
         }
-        break;
+        view_.allies.push_back(ally);
     }
+    if (!view_.allies.empty()) view_.ally = view_.allies.front();
 
     for (const auto& enemy : snapshot.enemies)
     {
@@ -1163,7 +1171,7 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
     {
         const int target = ToViewEntity(changed->target);
         const std::string who = target == 0 ? std::string("你")
-                                            : target == -1 ? std::string("队友")
+                                            : target < 0 ? std::string("队友")
                                                            : client_->EnemyName(changed->target);
         const std::string name = DisplayStatus(changed->status);
         if (changed->stacks == 0)
@@ -1493,14 +1501,17 @@ PlayResult BattleFacadeAdapter::PlayCard(int hand_index, int target_enemy_id)
         const auto& form = card.upgraded ? *info->playable->upgraded : info->playable->base;
         if (form.playTargets.domain == battle::TargetDomain::OtherLivingPlayers)
         {
-            // 当前上限两人。只能指定唯一存活队友，不能将视图中的 -1 当作实体 ID。
+            std::vector<const battle::PlayerView*> allies;
             for (const auto& player : snapshot->players)
             {
                 if (player.player != local->player && player.combatant.hp > 0)
-                    command.targets.push_back(player.combatant.id);
+                    allies.push_back(&player);
             }
-            if (command.targets.size() != 1)
+            int index = 0;
+            if (target_enemy_id < -1) index = -target_enemy_id - 2;
+            if (index < 0 || static_cast<std::size_t>(index) >= allies.size())
                 return PlayResult::Fail(PlayCardError::kInvalidTarget, "没有可选的存活队友");
+            command.targets.push_back(allies[static_cast<std::size_t>(index)]->combatant.id);
             return Submit(std::move(command));
         }
     }
@@ -1569,17 +1580,16 @@ PlayResult BattleFacadeAdapter::UsePotion(std::size_t slot, int potion_id, std::
     {
         command.targets.push_back(player->combatant.id);
     }
-    else if (target_id == -1)
+    else if (target_id && *target_id < 0)
     {
-        const auto ally = std::find_if(snapshot->players.begin(), snapshot->players.end(),
-            [player](const auto& other) {
-                return other.player != player->player && other.combatant.hp > 0;
-            });
-        if (ally == snapshot->players.end())
-        {
+        std::vector<const battle::PlayerView*> allies;
+        for (const auto& other : snapshot->players)
+            if (other.player != player->player && other.combatant.hp > 0) allies.push_back(&other);
+        int index = 0;
+        if (*target_id < -1) index = -*target_id - 2;
+        if (index < 0 || static_cast<std::size_t>(index) >= allies.size())
             return PotionFailure(battle::CommandError::InvalidTarget);
-        }
-        command.targets.push_back(ally->combatant.id);
+        command.targets.push_back(allies[static_cast<std::size_t>(index)]->combatant.id);
     }
     else if (target_id)
     {

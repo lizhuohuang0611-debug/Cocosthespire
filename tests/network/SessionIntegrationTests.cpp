@@ -1154,10 +1154,35 @@ void TestRawJoinRejections()
     Check(third.Send(Message{JoinRoomRequest{kRoom, true, "Third"}}), "join: third connection join sent");
     ok = PumpUntil([&]() { host->Poll(); emptyName.Poll(); third.Poll(); },
                    [&]() { return third.Last<JoinRoomResponse>() != nullptr; });
-    Check(ok, "join: extra connection answered");
-    const JoinRoomResponse* full = third.Last<JoinRoomResponse>();
+    Check(ok, "join: third player answered");
+    const JoinRoomResponse* thirdResponse = third.Last<JoinRoomResponse>();
+    Check(thirdResponse != nullptr && thirdResponse->accepted &&
+              thirdResponse->player == protocol::PlayerId{3},
+          "join: third player accepted into seat 3");
+    Check(host->GuestJoined() && host->CurrentRoom().players.size() == 3 &&
+              host->CurrentRoom().players[1].displayName == "RetryName" &&
+              host->CurrentRoom().players[2].displayName == "Third",
+          "join: third player seated without disturbing existing guests");
+
+    RawPeer fourth(host.Port());
+    Check(fourth.Send(Message{JoinRoomRequest{kRoom, true, "Fourth"}}), "join: fourth connection join sent");
+    ok = PumpUntil([&]() { host->Poll(); emptyName.Poll(); third.Poll(); fourth.Poll(); },
+                   [&]() { return fourth.Last<JoinRoomResponse>() != nullptr; });
+    Check(ok, "join: fourth player answered");
+    const JoinRoomResponse* fourthResponse = fourth.Last<JoinRoomResponse>();
+    Check(fourthResponse != nullptr && fourthResponse->accepted &&
+              fourthResponse->player == protocol::PlayerId{4},
+          "join: fourth player accepted into seat 4");
+    Check(host->CurrentRoom().players.size() == 4, "join: room reaches four players");
+
+    RawPeer fifth(host.Port());
+    Check(fifth.Send(Message{JoinRoomRequest{kRoom, true, "Fifth"}}), "join: fifth connection join sent");
+    ok = PumpUntil([&]() { host->Poll(); fifth.Poll(); },
+                   [&]() { return fifth.Last<JoinRoomResponse>() != nullptr; });
+    Check(ok, "join: over-capacity connection answered");
+    const JoinRoomResponse* full = fifth.Last<JoinRoomResponse>();
     Check(full != nullptr && !full->accepted && full->reason == JoinRejectReason::RoomFull,
-          "join: extra connection rejected RoomFull");
+          "join: over-capacity connection rejected RoomFull");
     Check(host->GuestJoined() && host->CurrentRoom().players[1].displayName == "RetryName",
           "join: existing guest unaffected by extra connection");
     Check(emptyName.connection.IsOpen(), "join: existing guest connection stays open");

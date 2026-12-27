@@ -141,7 +141,7 @@ struct OnlineEventCardNotice
     OnlineCardNoticeSource source = OnlineCardNoticeSource::Event;
 };
 
-using OnlineCardNoticeHistory = std::array<std::vector<OnlineEventCardNotice>, 2>;
+using OnlineCardNoticeHistory = std::array<std::vector<OnlineEventCardNotice>, 4>;
 
 struct OnlinePlayerAdventureView
 {
@@ -260,6 +260,10 @@ public:
     bool Apply(cts::battle::PlayerId player, const OnlineAdventureAction& action);
     bool CompleteRouteDraw();
     protocol::BattleId RestartBattle();
+    // HostSession can relaunch a reserved-seat recovery with an ID that is newer
+    // than the flow's current attempt. Adopt that authoritative attempt ID so a
+    // later save cannot reuse a BattleId that the restored run already consumed.
+    void AdoptActiveBattle(protocol::BattleId battle);
     bool OnBattleFinished(std::optional<cts::content::BattleSettlement> settlement);
     bool OnBattleStartFailed();
 
@@ -298,8 +302,11 @@ private:
         std::mt19937_64 engine_;
     };
 
+    int SeatCount() const;
     int SeatIndex(cts::battle::PlayerId player) const;
     cts::battle::PlayerId SeatPlayer(int index) const;
+    bool AnySeatFlag(const bool (&flags)[4]) const;
+    bool AllSeatsDone(const bool (&flags)[4]) const;
     std::vector<int> AvailableNodes() const;
     void SetMessage(const std::string& message);
     void Touch();
@@ -361,37 +368,37 @@ private:
     std::map<std::uint64_t, std::uint64_t> battleSeeds_;
     std::optional<cts::battle::BattleId> activeBattle_;
     cts::content::RoomType roomType_ = cts::content::RoomType::Monster;
-    int mapVotes_[2] = {-1, -1};
+    int mapVotes_[4] = {-1, -1, -1, -1};
     int drawChosen_ = -1;
-    std::vector<OnlineCardRef> cardOffers_[2];
-    int rewardCardGroup_[2] = {0, 0};
-    bool rewardPending_[2] = {false, false};
-    bool rewardDone_[2] = {false, false};
+    std::vector<OnlineCardRef> cardOffers_[4];
+    int rewardCardGroup_[4] = {0, 0, 0, 0};
+    bool rewardPending_[4] = {false, false, false, false};
+    bool rewardDone_[4] = {false, false, false, false};
     std::uint64_t nextPotionToken_ = 1;
-    std::uint64_t potionTokens_[2] = {0, 0};
-    std::optional<cts::content::PotionId> potionRewards_[2];
+    std::uint64_t potionTokens_[4] = {0, 0, 0, 0};
+    std::optional<cts::content::PotionId> potionRewards_[4];
     cts::content::PotionRewardSource potionRewardSource_ = cts::content::PotionRewardSource::Battle;
-    std::vector<OnlineRelicChoiceView> relicChoices_[2];
-    bool relicDone_[2] = {false, false};
-    std::vector<OnlineRelicChoiceView> bossChoices_[2];
-    bool bossDone_[2] = {false, false};
+    std::vector<OnlineRelicChoiceView> relicChoices_[4];
+    bool relicDone_[4] = {false, false, false, false};
+    std::vector<OnlineRelicChoiceView> bossChoices_[4];
+    bool bossDone_[4] = {false, false, false, false};
     cts::content::StageBoss bossChoiceStage_ = cts::content::StageBoss::Taotie;
-    bool campDone_[2] = {false, false};
-    bool shopLeft_[2] = {false, false};
+    bool campDone_[4] = {false, false, false, false};
+    bool shopLeft_[4] = {false, false, false, false};
     bool shopDirty_ = false;
-    std::vector<OnlineShopCardView> shopCards_[2];
-    std::vector<OnlineShopPotionView> shopPotions_[2];
-    int removalPrice_[2] = {0, 0};
+    std::vector<OnlineShopCardView> shopCards_[4];
+    std::vector<OnlineShopPotionView> shopPotions_[4];
+    int removalPrice_[4] = {0, 0, 0, 0};
     std::optional<cts::content::EventId> eventId_;
     // Unset = not confirmed; -1 = leave; positive = exact relic definition ID.
-    std::optional<int> eventTradeSelections_[2];
+    std::optional<int> eventTradeSelections_[4];
     // An engaged empty selection is a confirmed optional skip, not a pending choice.
-    std::optional<std::vector<std::size_t>> eventTargetSelections_[2];
+    std::optional<std::vector<std::size_t>> eventTargetSelections_[4];
     OnlineCardNoticeHistory cardNotices_;
     std::size_t eventGroup_ = 0;
-    std::vector<OnlineCardRef> eventCards_[2];
-    bool eventHasOffer_[2] = {false, false};
-    bool eventCardDone_[2] = {false, false};
+    std::vector<OnlineCardRef> eventCards_[4];
+    bool eventHasOffer_[4] = {false, false, false, false};
+    bool eventCardDone_[4] = {false, false, false, false};
 };
 
 } // namespace cts::network

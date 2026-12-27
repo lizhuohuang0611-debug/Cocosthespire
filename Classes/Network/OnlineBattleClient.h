@@ -2,7 +2,7 @@
   文件名称：OnlineBattleClient.h
   功    能：把房主/访客网络会话适配成 A 的 cts::battle::IBattleClient，供 C 的 BattleScene 统一调用。
   调用关系：房主应用持有 HostSession 与 HostBattleClient；访客应用持有 GuestBattleClient。
-  说    明：联机双方共享房主唯一权威 BattleSystem；访客端只转发命令、接收广播帧与回执。
+  说    明：联机玩家共享房主唯一权威 BattleSystem；访客端只转发命令、接收广播帧与回执。
             不创建第二个真实战斗，也不在适配器内重复规则。
  ***************************************************************************/
 

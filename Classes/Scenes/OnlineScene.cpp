@@ -288,7 +288,7 @@ private:
     {
         if (!lobby_.BothReady())
         {
-            Toast::Show(this, "需要双方都准备后才能开始冒险");
+            Toast::Show(this, "需要所有在场玩家都准备后才能开始冒险");
             RefreshUi();
             return;
         }
@@ -569,7 +569,8 @@ private:
                 for (const auto& player : state->players)
                 {
                     if (player.connected) ++joined;
-                    if (player.player == cts::protocol::kGuestPlayer) guest_ready_ = player.ready;
+                    if (lobby_.GuestClient() != nullptr && player.player == lobby_.GuestClient()->Self())
+                        guest_ready_ = player.ready;
                     if (player.ready)
                     {
                         ++ready;
@@ -579,9 +580,9 @@ private:
             std::string text = "已加入房间（" + std::to_string(joined) + "/" +
                                std::to_string(cts::protocol::kDiscoveryMaxPlayers) + "），已准备 " +
                                std::to_string(ready) + " 人";
-            if (ready == cts::protocol::kDiscoveryMaxPlayers)
+            if (lobby_.BothReady())
             {
-                text += "\n双方已准备，等待房主点击“开始冒险”。";
+                text += "\n所有在场玩家已准备，等待房主点击“开始冒险”。";
             }
             if (!lobby_.LastError().empty())
             {
