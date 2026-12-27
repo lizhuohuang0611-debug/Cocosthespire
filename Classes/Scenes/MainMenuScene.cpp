@@ -101,7 +101,7 @@ public:
         {
             embers->setPosition(780, 295);
             embers->setOpacity(0);
-            embers->runAction(Sequence::create(DelayTime::create(0.8f), FadeTo::create(1.1f, 135), nullptr));
+            embers->runAction(Sequence::create(DelayTime::create(0.8f),\n                FadeTo::create(1.1f, 135), nullptr));
             auto* texture = embers->getTexture();
             const auto size = texture->getContentSize();
             Vector<SpriteFrame*> frames;
