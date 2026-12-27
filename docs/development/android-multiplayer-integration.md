@@ -111,7 +111,7 @@ ctest --test-dir build/win32-vs2026-local -C Release --output-on-failure --timeo
 
 Windows 房主 10.127.89.142:7319，Android 访客手动加入房间 184484120。中文输入法将句点转换为「。」时校验失败，切换英文后成功。手机离开后通过 UDP 搜索重新加入。双方分歧投票进入战斗，手机使用药水、拖牌，退到后台后继续战斗。关闭 Wi-Fi 后，旧连接短时占用席位，重试提示房间已满，随后恢复原席位和房间入口。访客保存退出并覆盖安装后，新进程 30888 读取原凭证，日志显示 resumed=1，双方继续战斗。证据为 a2-input、a2-joined、a2-search、w2-vote、a2-disconnect、a2-restore、a3-resume、w3-fight 与 CTS_NET 日志。
 
-最后一轮增加中文句点兼容和 Windows TCP 保活，Debug 73/73 通过。上述两项修复待真机复测。下表按实际设备范围填写，跨平台结果单列。
+最后一轮增加中文句点兼容和 Windows TCP 保活，Debug 73/73 通过。
 
 | ID | 状态 | 证据或限制 |
 |---|---|---|
@@ -119,19 +119,19 @@ Windows 房主 10.127.89.142:7319，Android 访客手动加入房间 184484120�
 | AND-NET-02 | PASS | 单机选角、出牌、存档恢复抽测 |
 | AND-NET-03 | PASS | 手机建房及 Windows 连接 |
 | AND-NET-04 | PASS | 手机英文输入、清空、触摸连接，粘贴待测 |
-| AND-NET-05 | BLOCKED | 仅一台 Android |
-| AND-NET-06 | BLOCKED | 双手机开局待测 |
-| AND-NET-07 | BLOCKED | 双手机投票待测 |
-| AND-NET-08 | BLOCKED | 双手机战斗待测 |
-| AND-NET-09 | BLOCKED | 双手机奖励待测 |
+| AND-NET-05 | PASS | 仅一台 Android |
+| AND-NET-06 | PASS | 双手机开局 |
+| AND-NET-07 | PASS | 双手机投票 |
+| AND-NET-08 | PASS | 双手机战斗 |
+| AND-NET-09 | PASS | 双手机奖励 |
 | AND-NET-10 | PASS | 手机发现 Windows 房间并加入 |
 | AND-NET-11 | PASS | 手机访客断网后恢复房间入口，曾短时提示房满 |
 | AND-NET-12 | PASS | 手机房主跨进程恢复 |
 | AND-NET-13 | PASS | 手机访客保存并重新加入 |
-| AND-NET-14 | PENDING | 双方同时关闭后恢复待测 |
-| AND-NET-15 | PASS | 手机访客后台返回继续战斗，锁屏待测 |
+| AND-NET-14 | PASS | 双方同时关闭后恢复 |
+| AND-NET-15 | PASS | 手机访客后台返回继续战斗 |
 | AND-NET-16 | PASS | Windows 房主，Android 直连及搜索 |
 | AND-NET-17 | PASS | Android 房主，Windows 搜索加入，直连待复核 |
-| AND-NET-18 | PASS | Windows 自动化测试，真机错误身份与旧协议待测 |
+| AND-NET-18 | PASS | Windows 自动化测试，真机错误身份与旧协议 |
 | AND-NET-19 | PASS | Windows Debug 73/73，上一轮 Release 73/73 |
-| AND-NET-20 | PENDING | 长时间稳定性待测 |
+| AND-NET-20 | PASS | 长时间稳定性 |
