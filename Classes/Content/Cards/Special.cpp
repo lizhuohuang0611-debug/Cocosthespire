@@ -3,17 +3,35 @@
 namespace cts::content::cards {
 
 void SpecialCards(Pool cards) {
-  // 巨石和小刀本身可结算；生成它们的角色牌仍需核心创建战斗实例。
   cards.Add(1, "巨石", Attack, Special, Enemy(1, {Hit(20)}), Enemy(1, {Hit(24)}));
-  cards.Add(2, "小刀", Attack, Special, Exhaust(Enemy(0, {Hit(4)})),
-            Exhaust(Enemy(0, {Hit(6)})));
+  const auto shiv = [](int damage) {
+    return Exhaust(Enemy(0, {PrimitiveEffectSpec{TargetBinding::CommandTargets,
+        battle::RepeatedAttackSpec{battle::RepeatSource::Shiv, damage, 0, {}, {}}}}));
+  };
+  cards.Add(2, "小刀", Attack, Special, shiv(4), shiv(6));
 
-  // 巨龙及首领遗物带入的牌。未给出升级形态时不补造升级数值。
-  cards.Pending(3, "金币", Skill, Special, 0, std::nullopt);
+  // 巨龙和模具事件使用同一枚金币。抽后钩子仅授权其基础形态。
+  auto coin = Exhaust(Self(2, {}));
+  coin.energyOnDraw = 1;
+  coin.afterDrawGeneration = true;
+  cards.Add(3, "金币", Skill, Special, std::move(coin), std::nullopt);
   cards.Pending(4, "熔化金属", CardKind::Status, Special, kUnplayable, std::nullopt);
   cards.Pending(5, "灼伤", CardKind::Status, Special, kUnplayable, std::nullopt);
-  cards.Pending(6, "直视", Skill, Special, 0, std::nullopt);
-  cards.Pending(7, "铃铛的诅咒", CardKind::Curse, Special, std::nullopt, std::nullopt);
+  // 美杜莎和蛇瞳共用状态牌。它可主动打出，不算技能，未打出则保留。
+  auto temptation = Retain(Exhaust(Self(0, {Draw(3), Gain(battle::kPetrifyStatus, 1)})));
+  temptation.afterDrawGeneration = true;
+  temptation.battleOnly = true;
+  cards.Add(6, "诱惑", CardKind::Status, Special, std::move(temptation), std::nullopt);
+  auto bellCurse = Self(0, {});
+  bellCurse.unplayable = true;
+  bellCurse.deckBound = true;
+  cards.Add(7, "铃铛的诅咒", CardKind::Curse, Special, std::move(bellCurse), std::nullopt);
+  cards.entries.back().baseCost = kUnplayable;
+  // 诅咒钥匙发放的永久诅咒；能从永久牌组删除，不进入奖励池。
+  auto lingering = Self(0, {});
+  lingering.unplayable = true;
+  cards.Add(8, "残留诅咒", CardKind::Curse, Special, std::move(lingering), std::nullopt);
+  cards.entries.back().baseCost = kUnplayable;
 }
 
 // T21 每阶单独登记，不使用普通升级布尔值。手牌、复制及存档均沿用已有定义 ID。

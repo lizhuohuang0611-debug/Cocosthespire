@@ -10,8 +10,11 @@
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
+#include <tuple>
+#include <unordered_map>
 #include <utility>
 
+#include "Battle/Systems/CardCostSystem.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -24,19 +27,26 @@ namespace {
   说    明：已验证的战斗实例缺少定义属于内部故障；不猜测费用。
  ***************************************************************************/
 CardView ReadCard(const BattleState& state, const ContentRegistry& content,
+                  PlayerId owner, const CardInstance* card) {
+  if (!card || card->owner != owner) {
+    throw std::logic_error("Event card instance missing or wrong owner");
+  }
+  const auto* definition = content.findCard(card->definition);
+  if (!definition || definition->id != card->definition ||
+      (card->upgraded && !definition->upgraded)) {
+    throw std::logic_error("Event card definition missing");
+  }
+  const auto* player = state.findPlayer(owner);
+  if (!player) throw std::logic_error("Event card owner missing");
+  const auto& form = card->upgraded ? *definition->upgraded : definition->base;
+  return CardCostSystem::Project(*card, form, CardCostSystem::Quote(*player, *card, form, &state));
+}
+
+CardView ReadCard(const BattleState& state, const ContentRegistry& content,
                   PlayerId owner, CardInstanceId id) {
   const auto it = std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
                                [id](const auto& c) { return c.id == id; });
-  if (it == state.cardInstances.end() || it->owner != owner) {
-    throw std::logic_error("Event card instance missing or wrong owner");
-  }
-  const auto* definition = content.findCard(it->definition);
-  if (!definition || definition->id != it->definition ||
-      (it->upgraded && !definition->upgraded)) {
-    throw std::logic_error("Event card definition missing");
-  }
-  const auto& form = it->upgraded ? *definition->upgraded : definition->base;
-  return {id, it->definition, it->upgraded, form.energyCost};
+  return ReadCard(state, content, owner, it == state.cardInstances.end() ? nullptr : &*it);
 }
 }  // namespace
 
@@ -60,7 +70,11 @@ void BattleEventDispatcher::Enable(const ContentRegistry& content) {
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
 void BattleEventDispatcher::Record(BattleEventData data) {
-  if (content_) pending_.push_back(std::move(data));
+  if (content_) pending_.push_back({std::move(data)});
+}
+
+void BattleEventDispatcher::RecordCardChange(CardChangedEvent data, bool reportHidden) {
+  if (content_) pending_.push_back({std::move(data), reportHidden});
 }
 
 /***************************************************************************
@@ -71,10 +85,10 @@ void BattleEventDispatcher::Record(BattleEventData data) {
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
 void BattleEventDispatcher::RecordCardMove(const BattleState& state,
-    PlayerId owner, CardInstanceId id, CardZone from, CardZone to) {
+    PlayerId owner, CardInstanceId id, CardZone from, CardZone to, bool draw_event) {
   if (!content_ || (from == CardZone::Hand && to == CardZone::Resolving)) return;
   const auto card = ReadCard(state, *content_, owner, id);
-  if (from == CardZone::Draw && to == CardZone::Hand) {
+  if (draw_event && from == CardZone::Draw && to == CardZone::Hand) {
     Record(CardDrawnEvent{owner, card});
   } else {
     Record(CardMovedEvent{owner, card, from, to});
@@ -88,12 +102,108 @@ void BattleEventDispatcher::RecordCardMove(const BattleState& state,
   返 回 值：见同名头文件声明。
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
+void BattleEventDispatcher::RecordChoiceRequested(const BattleState& state, ChoiceView choice) {
+  if (!content_) return;
+  if (choice.rule.domain == TargetDomain::GeneratedCards) {
+    Record(ChoiceRequestedEvent{std::move(choice)});
+    return;
+  }
+  // The rule can offer an entire enlarged draw pile. Index only card options;
+  // iteration still follows the public, sorted candidate IDs, not the deck.
+  std::unordered_map<CardInstanceId, const CardInstance*> indexed;
+  if (choice.options.size() > CardPiles::kMaxHandSize) {
+    for (const auto& option : choice.options) {
+      if (const auto* id = std::get_if<CardInstanceId>(&option)) indexed.emplace(*id, nullptr);
+    }
+    if (!indexed.empty()) {
+      for (const auto& card : state.cardInstances) {
+        const auto it = indexed.find(card.id);
+        if (it != indexed.end()) it->second = &card;
+      }
+    }
+  }
+  for (const auto& option : choice.options) {
+    if (const auto* id = std::get_if<CardInstanceId>(&option)) {
+      choice.cardOptions.push_back(indexed.empty() ? ReadCard(state, *content_, choice.owner, *id)
+          : ReadCard(state, *content_, choice.owner, indexed.at(*id)));
+    }
+  }
+  Record(ChoiceRequestedEvent{std::move(choice)});
+}
+
 void BattleEventDispatcher::RecordCardPlayed(const BattleState& state,
     PlayerId owner, CardInstanceId id, int cost) {
   if (!content_) return;
   auto card = ReadCard(state, *content_, owner, id);
   card.energyCost = cost;
   Record(CardPlayedEvent{owner, card});
+}
+
+void BattleEventDispatcher::FinalizeCardChanges(const BattleState& state) {
+  if (std::none_of(pending_.begin(), pending_.end(), [](const auto& event) {
+        return std::holds_alternative<CardChangedEvent>(event.data);
+      })) return;
+  const bool reportHidden = std::any_of(pending_.begin(), pending_.end(), [](const auto& event) {
+    return event.reportHiddenCardChange;
+  });
+
+  // Index the final zones once; never iterate a pile in order to publish its faces.
+  std::unordered_map<CardInstanceId, std::pair<PlayerId, CardZone>> zones;
+  for (const auto& player : state.players) {
+    const auto index = [&](const auto& pile, CardZone zone) {
+      for (const auto id : pile) zones.emplace(id, std::pair{player.player, zone});
+    };
+    index(player.piles.hand, CardZone::Hand);
+    index(player.piles.discard, CardZone::Discard);
+    index(player.piles.exhaust, CardZone::Exhaust);
+    if (reportHidden) index(player.piles.draw, CardZone::Draw);
+  }
+  // A generated card that leaves Draw before commit is now safe to identify.
+  for (auto& event : pending_) {
+    auto* changed = std::get_if<CardChangedEvent>(&event.data);
+    if (!changed || changed->zone != CardZone::Draw) continue;
+    const auto it = zones.find(changed->card.id);
+    if (it != zones.end() && it->second.first == changed->player) changed->zone = it->second.second;
+  }
+  PrivateCardChangeEvent summary;
+  std::unordered_multimap<CardInstanceId, DeckEntry> hidden;
+  pending_.erase(std::remove_if(pending_.begin(), pending_.end(), [&](const auto& event) {
+    const auto* changed = std::get_if<CardChangedEvent>(&event.data);
+    if (!changed) return false;
+    const auto it = zones.find(changed->card.id);
+    if (it == zones.end() || it->second.first != changed->player) return true;
+    if (it->second.second != CardZone::Draw) return false;
+    if (event.reportHiddenCardChange) {
+      const DeckEntry result{changed->card.definition, changed->card.upgraded};
+      hidden.emplace(changed->card.id, result);
+      summary.outcomes.push_back({changed->player, changed->kind, result});
+    }
+    return true;
+  }), pending_.end());
+  if (summary.outcomes.empty()) return;
+
+  // A same-frame move/draw of an opted-in instance must not put its hidden
+  // face and ID back on the public stream. Unrelated moves/draws are unchanged.
+  const auto hiddenFace = [&](const CardView& card) {
+    const auto [begin, end] = hidden.equal_range(card.id);
+    return std::any_of(begin, end, [&](const auto& entry) {
+      return entry.second.definition == card.definition && entry.second.upgraded == card.upgraded;
+    });
+  };
+  pending_.erase(std::remove_if(pending_.begin(), pending_.end(), [&](const auto& event) {
+    if (const auto* moved = std::get_if<CardMovedEvent>(&event.data))
+      return hiddenFace(moved->card);
+    if (const auto* drawn = std::get_if<CardDrawnEvent>(&event.data))
+      return hiddenFace(drawn->card);
+    return false;
+  }), pending_.end());
+  const auto key = [](const auto& change) {
+    return std::tie(change.player, change.kind, change.result.definition, change.result.upgraded);
+  };
+  std::sort(summary.outcomes.begin(), summary.outcomes.end(), [&](const auto& lhs, const auto& rhs) {
+    return key(lhs) < key(rhs);
+  });
+  Record(std::move(summary));
 }
 
 /***************************************************************************
@@ -110,8 +220,8 @@ std::vector<BattleEvent> BattleEventDispatcher::BuildBatch(BattleViewStamp stamp
   std::vector<BattleEvent> batch;
   batch.reserve(pending_.size());
   auto sequence = last_published_;
-  for (const auto& data : pending_) {
-    batch.push_back({stamp.battle, stamp.version, ++sequence, data});
+  for (const auto& event : pending_) {
+    batch.push_back({stamp.battle, stamp.version, ++sequence, event.data});
   }
   return batch;
 }

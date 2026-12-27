@@ -35,7 +35,8 @@ bool Eligible(const RelicInfo& item, const RelicContext& c) {
       return c.canGainGold;
     case CommonRelic(36): return c.canGainGold && !c.spentInShop && c.stage < 4;
     case CommonRelic(10): case UncommonRelic(14): case ShopRelic(1): return c.canGainPotion;
-    case ShopRelic(4): return !c.deck.empty() && c.deck.size() < 4096;
+    case ShopRelic(4):
+      return c.deck.size() < 4096 && std::any_of(c.deck.begin(), c.deck.end(), CanCopyRelicDeckCard);
     case ShopRelic(11): return c.deck.size() < 4096;
     default: return true;
   }
@@ -69,15 +70,24 @@ bool HasRelicEffect(RelicDefinitionId id) {
   if (FindBattleRelic(id)) return true;
   // 这些效果由冒险层在拾取、进入房间、消费或胜利时处理，不注册空战斗钩子。
   switch (id) {
+    case RareRelic(9): case ShopRelic(1):
     case CommonRelic(10): case CommonRelic(11): case CommonRelic(12):
     case CommonRelic(16): case CommonRelic(17): case CommonRelic(18):
-    case CommonRelic(23): case CommonRelic(29): case CommonRelic(36):
+    case CommonRelic(23): case CommonRelic(28): case CommonRelic(29): case CommonRelic(36):
+    case UncommonRelic(14):
     case UncommonRelic(6): case UncommonRelic(8): case UncommonRelic(12):
     case UncommonRelic(13): case UncommonRelic(17): case UncommonRelic(20): case UncommonRelic(26):
     case UncommonRelic(29): case RareRelic(18): case RareRelic(19):
     case ShopRelic(4): case ShopRelic(7): case ShopRelic(9): return true;
     default: return false;
   }
+}
+
+bool CanCopyRelicDeckCard(const battle::DeckEntry& entry) {
+  const auto* card = FindCardInfo(entry.definition);
+  if (!card || !card->CanPlayForm(entry.upgraded)) return false;
+  const auto& def = *card->playable;
+  return !def.base.deckBound && (!entry.upgraded || !def.upgraded->deckBound);
 }
 
 bool CanTradeInRelic(RelicDefinitionId id) {

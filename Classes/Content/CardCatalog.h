@@ -53,6 +53,9 @@ std::vector<battle::DeckEntry> StarterDeck(CardPool pool);
 class CardRegistry : public battle::ContentRegistry {
  public:
   const battle::CardDefinition* findCard(battle::CardDefinitionId id) const override;
+  std::vector<battle::CardGenerationEntry> colorlessPool(battle::ColorlessPool pool,
+      battle::CharacterDefinitionId character, bool multiplayer,
+      battle::CardDefinitionId original = {}) const override;
   const battle::IContentRule* findRule(battle::ContentRuleId id) const override;
   const battle::CharacterDefinition* findCharacter(battle::CharacterDefinitionId) const override { return nullptr; }
   const battle::RelicDefinition* findRelic(battle::RelicDefinitionId) const override { return nullptr; }

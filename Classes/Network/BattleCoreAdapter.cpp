@@ -49,6 +49,16 @@ protocol::BattleUpdate BattleCoreAdapter::Submit(protocol::PlayerId authenticate
     return ToProtocol(update);
 }
 
+std::vector<protocol::CardView> BattleCoreAdapter::PileCards(protocol::PlayerId player,
+                                                        protocol::CardZone zone) const
+{
+    const auto cards = core_.pileCards(ToBattle(player), ToBattle(zone));
+    std::vector<protocol::CardView> result;
+    result.reserve(cards.size());
+    for (const auto& card : cards) result.push_back(ToProtocol(card));
+    return result;
+}
+
 protocol::BattleSnapshot BattleCoreAdapter::Snapshot() const
 {
     try

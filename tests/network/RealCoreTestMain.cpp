@@ -4,11 +4,13 @@ namespace cts::test
 {
 bool RunRealCoreIntegrationTests();
 bool RunRealCoreAdapterTests();
+bool RunRealCoreDiscoveryTests();
 }
 
 int main()
 {
     const bool integration = cts::test::RunRealCoreIntegrationTests();
     const bool adapters = cts::test::RunRealCoreAdapterTests();
-    return (integration && adapters) ? 0 : 1;
+    const bool discovery = cts::test::RunRealCoreDiscoveryTests();
+    return (integration && adapters && discovery) ? 0 : 1;
 }

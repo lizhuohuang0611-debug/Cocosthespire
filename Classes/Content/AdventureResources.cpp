@@ -47,11 +47,12 @@ bool GainRelic(EventPlayer& p, SeatAssets& assets, RelicDefinitionId id,
   }
   const auto* info = FindRelicInfo(id);
   if (!info || (info->character && info->character != p.character) || !HasRelicEffect(id) ||
-      !assets.relics.insert(id).second) return false;
+      !assets.AddRelic(id)) return false;
   assets.pool.MarkShown(id);
   if (copyTarget) {
     if (*copyTarget >= p.deck.size() || p.deck.size() >= kDeckLimit) return false;
     const auto card = p.deck[*copyTarget];
+    if (!CanCopyRelicDeckCard(card)) return false;
     p.deck.push_back(card);
     p.canAddCard = p.deck.size() < kDeckLimit;
   } else if (id == CommonRelic(16) || id == CommonRelic(17)) {
@@ -71,6 +72,14 @@ bool GainRelic(EventPlayer& p, SeatAssets& assets, RelicDefinitionId id,
   } else if (id == CommonRelic(10)) {
     if (!InRange(assets.potionSlots, 2)) return false;
     assets.potionSlots += 2;
+  } else if (id == ShopRelic(1)) {
+    if (!p.canGainPotion || !assets.potions.canGainPotion) return false;
+    // 大锅走逐瓶奖励而非直购：开盖时锁定五个品种，满栏仍可替换或放弃。
+    for (int i = 0; i < 5; ++i) {
+      const auto potion = RollPotion(p.character, std::nullopt, random);
+      if (!potion) return false;
+      assets.QueuePotionDrop(*potion, PotionRewardSource::Relic);
+    }
   } else if (id == RareRelic(19)) {
     if (!p.canGainGold || !InRange(p.gold, 300)) return false;
     p.gold += 300;
@@ -101,6 +110,26 @@ bool IsCampfire(const EventRun& rooms) {
   return node && rooms.Rooms().Map().nodes[*node].type == RoomType::Campfire;
 }
 }  // namespace
+
+bool AdventureResources::GainRegularRelic(EventPlayer& player, SeatAssets& assets,
+                                           RelicDefinitionId id, DecisionRandom& random) {
+  const auto* info = FindRelicInfo(id);
+  return info && info->source == RelicSource::Regular && !assets.pool.Seen(id) &&
+         GainRelic(player, assets, id, std::nullopt, random);
+}
+
+bool SeatAssets::AddRelic(RelicDefinitionId id) {
+  if (!relics.insert(id).second) return false;
+  acquisitionOrder.push_back(id);
+  return true;
+}
+
+bool SeatAssets::TradeIn(RelicDefinitionId id) {
+  if (!CanTradeInRelic(id) || !relics.erase(id)) return false;
+  acquisitionOrder.erase(std::remove(acquisitionOrder.begin(), acquisitionOrder.end(), id),
+                         acquisitionOrder.end());
+  return true;
+}
 
 // 只处理已经确认的新副本，不能在生成候选、重开货架或旧牌升级时执行。
 void AdventureResources::OnCardAdded(EventPlayer& player, SeatAssets& assets, DeckEntry& entry) {
@@ -138,7 +167,8 @@ AdventureResources::AdventureResources(const std::vector<AdventureSeat>& seats, 
     p.deck = hero->definition->starterDeck;
     p.gold = *hero->startingGold;
     if (!seat.hasUncommonRelic) disabledUncommon_.insert(p.player);
-    SeatAssets assets{seat.character, {hero->starterRelic}};
+    SeatAssets assets{seat.character};
+    assets.AddRelic(hero->starterRelic);
     assets.potions = PotionInventory(hero->pool);
     if (seat.ancient) {
       const auto& start = *seat.ancient;
@@ -149,7 +179,7 @@ AdventureResources::AdventureResources(const std::vector<AdventureSeat>& seats, 
       p.maxHp = start.maxHp;
       p.deck = start.deck;
       p.gold += start.goldBonus;
-      assets.relics.insert(start.id);
+      assets.AddRelic(start.id);
       assets.potionSlots += start.extraPotionSlots;
       assets.potions.ExpandTo(assets.potionSlots);
       assets.startingPotion = start.potionRequest;
@@ -246,6 +276,13 @@ bool AdventureResources::ChooseRelic(PlayerId player, RoomKey room, std::optiona
   if (!GainRelic(nextPlayer, nextAssets, item.id, copyTarget, random)) return false;
   if (price > 0) nextAssets.spentInShop = true;
   if (copyTarget) OnCardAdded(nextPlayer, nextAssets, nextPlayer.deck.back());
+  // 诅咒钥匙随实际开箱（领取）生效；展示、放弃和重载都不生成诅咒。
+  if (offer.room == RelicRoom::Chest && nextAssets.relics.count(GeneralBossRelicId(3))) {
+    if (!nextPlayer.canAddCard || nextPlayer.deck.size() >= 4096) return false;
+    nextPlayer.deck.push_back({CardId(CardPool::Special, 8), false});
+    OnCardAdded(nextPlayer, nextAssets, nextPlayer.deck.back());
+    nextPlayer.canAddCard = nextPlayer.deck.size() < 4096;
+  }
   auto& next = nextAssets.relicOffers.at(room);
   next.slots[*slot].taken = true;
   next.closed = next.room == RelicRoom::Chest ||
@@ -282,9 +319,26 @@ void AdventureResources::EnterMap(int stage) {
   }
 }
 
+void SeatAssets::QueuePotionDrop(PotionId id, PotionRewardSource source) {
+  dropSources.resize(drops.size());  // A loaded solo queue has no source tags.
+  drops.push_back(id);
+  dropSources.push_back(source);
+}
+
+std::optional<PotionRewardSource> AdventureResources::NextPotionSource(PlayerId player) const {
+  const auto* assets = Assets(player);
+  if (!assets || !assets->potions.canGainPotion) return std::nullopt;
+  if (assets->startingPotion) return PotionRewardSource::Starting;
+  if (!assets->mapPotions.empty()) return PotionRewardSource::Map;
+  for (const auto& request : assets->pending) {
+    if (PotionRarity(request)) return PotionRewardSource::Event;
+  }
+  return std::nullopt;
+}
+
 std::optional<Rarity> AdventureResources::NextPotion(PlayerId player) const {
   const auto* assets = Assets(player);
-  if (!assets) return std::nullopt;
+  if (!assets || !assets->potions.canGainPotion) return std::nullopt;
   if (assets->startingPotion) return assets->startingPotion;
   if (!assets->mapPotions.empty()) return assets->mapPotions.front();
   for (const auto& request : assets->pending) {
@@ -297,14 +351,18 @@ bool AdventureResources::OfferPotion(PlayerId player, PotionId id) {
   const auto* p = Find(player);
   const auto* potion = FindPotionInfo(id);
   const auto rarity = NextPotion(player);
-  if (!p || p->hp <= 0 || !p->canGainPotion || !potion || !rarity || potion->rarity != rarity) return false;
+  if (!p || p->hp <= 0 || !p->canGainPotion || !potion || !rarity || potion->rarity != rarity ||
+      assets_.at(player).showingDrop) return false;
   return assets_.at(player).potions.Offer(id);
 }
 
 bool AdventureResources::ResolvePotion(PlayerId player, bool take, std::optional<std::size_t> replacement) {
   const auto* p = Find(player);
-  if (!p || !NextPotion(player) || (!take && replacement)) return false;
+  if (!p || (!take && replacement)) return false;
   auto& assets = assets_.at(player);
+  if (assets.showingDrop) {
+    if (assets.drops.empty() || assets.potions.pending() != assets.drops.front()) return false;
+  } else if (!NextPotion(player)) return false;
   if (take) {
     if (!p->canGainPotion) return false;
     const auto result = assets.potions.Take(replacement);
@@ -312,7 +370,11 @@ bool AdventureResources::ResolvePotion(PlayerId player, bool take, std::optional
   } else if (!assets.potions.Skip()) {
     return false;
   }
-  if (assets.startingPotion) assets.startingPotion.reset();
+  if (assets.showingDrop) {
+    assets.drops.erase(assets.drops.begin());
+    if (!assets.dropSources.empty()) assets.dropSources.erase(assets.dropSources.begin());
+    assets.showingDrop = false;
+  } else if (assets.startingPotion) assets.startingPotion.reset();
   else if (!assets.mapPotions.empty()) assets.mapPotions.erase(assets.mapPotions.begin());
   else {
     const auto it = std::find_if(assets.pending.begin(), assets.pending.end(),
@@ -334,6 +396,12 @@ bool AdventureResources::SettleEvent(EventRun& rooms, const EventTargets& target
   next.RefreshEventRelics(map.stage, floor);
   const auto receipt = trial.Settle(next.players_, targets, tradeIns);
   if (!receipt || !next.Apply(*receipt)) return false;
+  if (std::none_of(next.players_.begin(), next.players_.end(), [](const auto& p) { return p.hp > 0; })) {
+    trial.events_.at(key.second).phase = EventPhase::Defeat;
+    rooms = std::move(trial);
+    *this = std::move(next);
+    return true;
+  }
   for (const auto& change : receipt->changes) {
     if (change.request != EventRequest::CommonRelic && change.request != EventRequest::UncommonRelic) continue;
     const auto source = change.request == EventRequest::CommonRelic ? RelicRoom::CommonEvent
@@ -353,12 +421,21 @@ bool AdventureResources::Apply(const EventResult& result) {
     const auto& change = result.changes[i];
     auto& p = players_[i];
     if (change.player != p.player || !InRange(p.gold, change.goldDelta) ||
-        !InRange(p.hp, change.hpDelta, 1) || !InRange(p.maxHp, change.maxHpDelta, 1)) return false;
+        !InRange(p.maxHp, change.maxHpDelta, 1)) return false;
     p.gold += change.goldDelta;
-    p.hp += change.hpDelta;
+    const auto hp = static_cast<std::int64_t>(p.hp) + change.hpDelta;
+    if (hp > std::numeric_limits<int>::max()) return false;
+    p.hp = static_cast<int>(std::max<std::int64_t>(0, hp));
     p.maxHp += change.maxHpDelta;
     if (p.hp > p.maxHp) return false;
     auto& assets = assets_.at(p.player);
+    if (!p.hp) {
+      p.hp = assets.potions.ReviveOutsideBattle(p.maxHp, assets.relics.count(GeneralBossRelicId(17)) != 0);
+      if (!p.hp && assets.relics.count(RareRelic(9)) && !assets.lizardTailSpent) {
+        assets.lizardTailSpent = true;
+        p.hp = std::max(1, p.maxHp / 2);
+      }
+    }
     if (change.changedDeck) {
       if (!ValidDeck(*change.changedDeck)) return false;
       const auto previous = p.deck.size();
@@ -369,11 +446,11 @@ bool AdventureResources::Apply(const EventResult& result) {
     }
     if (change.eventRelic) {
       const auto* relic = FindEventRelic(*change.eventRelic);
-      if (!relic || relic->source != result.id || !assets.relics.insert(relic->id).second) return false;
+      if (!relic || relic->source != result.id || !assets.AddRelic(relic->id)) return false;
     }
     if (change.tradedRelic) {
       const auto id = *change.tradedRelic;
-      if (result.id != EventId::T27 || !CanTradeInRelic(id) || !assets.relics.erase(id)) return false;
+      if (result.id != EventId::T27 || !assets.TradeIn(id)) return false;
       assets.pool.MarkShown(id);
     }
     if (change.request && change.request != EventRequest::UncommonRelic &&
@@ -386,6 +463,12 @@ bool AdventureResources::Apply(const EventResult& result) {
       if (cards.size() != 3 || !ValidDeck(cards)) return false;
       offers_.emplace(OfferKey{p.player, group}, cards);
     }
+  }
+  if (std::any_of(players_.begin(), players_.end(), [](const auto& p) { return p.hp > 0; })) {
+    // 仅有队友存活时以 1 HP 救回倒下的一席；全灭保持零血，不再前进。
+    for (auto& p : players_) if (!p.hp) p.hp = 1;
+  } else if (!players_.empty()) {
+    offers_.clear();
   }
   if (!offers_.empty()) offering_ = result.id;
   return true;
@@ -439,8 +522,9 @@ bool AdventureResources::UseCampfire(const EventRun& rooms, PlayerId player, Cam
   auto* p = Find(player);
   if (!p || !camp_ || campChoices_.count(player) || !IsCampfire(rooms) ||
       *camp_ != RoomKey{rooms.Rooms().Map().stage, *rooms.Rooms().Current()}) return false;
+  const auto& owned = assets_.at(player).relics;
   if (action == CampAction::Rest) {
-    if (target) return false;
+    if (target || owned.count(GeneralBossRelicId(2))) return false;
     const auto bonus = assets_.at(player).relics.count(ancient::C07)
         ? AncientEventBonus(ancient::C07, AncientEvent::Rest).maxHp : 0;
     if (!InRange(p->maxHp, bonus, 1)) return false;
@@ -453,7 +537,7 @@ bool AdventureResources::UseCampfire(const EventRun& rooms, PlayerId player, Cam
     auto& entry = p->deck[*target];
     if (action == CampAction::Upgrade) {
       const auto next = NextCardUpgrade(entry);
-      if (!CanUpgradeEventCard(entry) || !next) return false;
+      if (owned.count(GeneralBossRelicId(5)) || !CanUpgradeEventCard(entry) || !next) return false;
       entry = *next;
     } else if (action == CampAction::Remove) {
       if (!CanRemoveEventCard(entry)) return false;

@@ -46,6 +46,15 @@ struct EnemyContentBinding {
 class ContentAssembly {
  public:
   /***************************************************************************
+    函数名称：ValidateCardDefinition
+    功    能：校验静态定义的全部已发布形态，可供动态生成复用。
+    输入参数：definition、registry。
+    返 回 值：所有形态可解析为 true。
+    说    明：不执行效果、不修改战斗；不递归验证造牌目标的整条效果链。
+   ***************************************************************************/
+  static bool ValidateCardDefinition(const CardDefinition& definition,
+                                     const ContentRegistry& registry);
+  /***************************************************************************
     函数名称：Build
     功    能：读取角色、遗物、敌人、策略及本场实例引用的卡牌定义。
     输入参数：state：已建堆战斗；registry：可信注册表；seats/enemies：绑定；seed：种子。

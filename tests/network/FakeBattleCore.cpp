@@ -351,7 +351,7 @@ BattleUpdate FakeBattleCore::Submit(PlayerId authenticated, const CommandEnvelop
     BattleUpdate update;
     CommandResult result;
     result.key.battle = envelope.observed.battle;
-    result.key.player = envelope.claimedPlayer;
+    result.key.player = authenticated;
     result.key.id = envelope.id;
     result.state = CommandState::Rejected;
     result.error = CommandError::None;

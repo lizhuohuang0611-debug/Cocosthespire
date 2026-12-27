@@ -4,6 +4,8 @@
 #include <limits>
 
 #include "Content/CardRewards.h"
+#include "Content/Events/EventBenefits.h"
+#include "Content/Relics/RelicRegistry.h"
 #include "Content/Relics/RelicPool.h"
 
 namespace cts::content {
@@ -247,12 +249,89 @@ void ApplyBranch(const EventRoom& room, const EventPlayer& p, Random& rng, Event
 }
 }  // namespace
 
+EventTargetRule EventTargetRuleFor(EventId id, std::size_t option, std::uint32_t victoryRound,
+                                   const EventPlayer& player, bool duo) {
+  EventTargetRule rule;
+  if (id == Id::T27 && option == 0) {
+    rule.relicTrade = true;
+    return rule;
+  }
+  const auto edit = TargetFor(id, option, victoryRound);
+  if (edit == Edit::None) return rule;
+  rule.deck = EventDeckTargetMode::Required;
+  rule.minCount = 1;
+  rule.maxCount = 1;
+  const bool optional = edit == Edit::Common && (id == Id::T19 || id == Id::Z05);
+  if (optional) {
+    rule.deck = EventDeckTargetMode::Optional;
+    rule.minCount = 0;
+    rule.maxCount = 2;
+  } else if (id == Id::T22) {
+    rule.deck = EventDeckTargetMode::Optional;
+    rule.minCount = 0;
+    rule.maxCount = 1;
+  } else if (id == Id::Y05) {
+    const bool any = std::any_of(player.deck.begin(), player.deck.end(),
+        [&](const auto& entry) { return LegalTarget(edit, player, entry, duo); });
+    if (!any) {
+      rule.deck = EventDeckTargetMode::Optional;
+      rule.minCount = 0;
+      rule.maxCount = 1;
+    }
+  }
+  return rule;
+}
+
+std::vector<std::size_t> LegalEventDeckTargets(EventId id, std::size_t option,
+                                               std::uint32_t victoryRound,
+                                               const EventPlayer& player, bool duo) {
+  std::vector<std::size_t> result;
+  const auto edit = TargetFor(id, option, victoryRound);
+  if (edit == Edit::None) return result;
+  for (std::size_t i = 0; i < player.deck.size(); ++i) {
+    if (LegalTarget(edit, player, player.deck[i], duo)) result.push_back(i);
+  }
+  return result;
+}
+
 bool EventRun::ValidOption(const EventRoom& room, std::size_t option,
                            const std::vector<EventPlayer>& players) const {
   const auto id = room.id;
   const auto* event = FindEvent(id);
   const bool duo = players.size() == 2;
   if (!event || option >= event->options.size()) return false;
+  if (id == Id::T12 && option == 1 && rooms_.Current()) {
+    const auto& map = rooms_.Map();
+    auto next = map.nodes.at(*rooms_.Current()).next;
+    std::vector<bool> visited(map.nodes.size());
+    bool futureBattle = false;
+    while (!next.empty() && !futureBattle) {
+      const auto node = next.back();
+      next.pop_back();
+      if (node >= map.nodes.size() || visited[node]) continue;
+      visited[node] = true;
+      const auto& candidate = map.nodes[node];
+      futureBattle = candidate.type == RoomType::Monster || candidate.type == RoomType::Elite ||
+          candidate.type == RoomType::Boss || candidate.type == RoomType::Dragon ||
+          (candidate.type == RoomType::Event && map.stage < 4);
+      next.insert(next.end(), candidate.next.begin(), candidate.next.end());
+    }
+    if (!futureBattle) return false;
+  }
+  if (playableOnly_) {
+    if (id >= Id::F01 && id <= Id::F05 && !EventBenefitRelic(id, option, true)) return false;
+    if (option == 1 && (id == Id::T11 || id == Id::Y07 || id == Id::Z07 || id == Id::D06) &&
+        !EventBenefitRelic(id, option, false)) return false;
+    if (option == 0) {
+      for (const auto& relic : EventRelics()) {
+        if (relic.source != id) continue;
+        const auto* item = LookupRelic(relic.id);
+        if (!item || item->support == RelicSupport::CatalogOnly || item->support == RelicSupport::Partial) {
+          return false;
+        }
+      }
+    }
+  }
   // 入池条件不是离开条件。例如等候删牌时金币不足，仍可离开。
   if (id == Id::T21) {
     if (players.size() != 1) return false;
@@ -275,7 +354,9 @@ bool EventRun::ValidOption(const EventRoom& room, std::size_t option,
     if (id == Id::T08 && option == 0 && !p.hasCommonRelic) return false;
     if ((id == Id::T15 && p.hp < 16) || (id == Id::T20 && p.hp < 18) ||
         (id == Id::Y08 && (p.hp < 17 || !p.canGainGold))) return false;
-    if (edit != Edit::None && !(id == Id::T19 && option == 1) &&
+    // “至多两张”允许提交空选择，不要求存在可升级目标。
+    const bool optionalEdit = (id == Id::T19 && option == 1) || (id == Id::Z05 && option == 0);
+    if (edit != Edit::None && !optionalEdit &&
         std::none_of(p.deck.begin(), p.deck.end(), [&](const auto& card) {
           return LegalTarget(edit, p, card, duo);
         })) return false;
@@ -317,7 +398,7 @@ std::optional<EventResult> EventRun::ResolveEventEffects(const EventRoom& room,
       }
     }
     ApplyBranch(room, p, random, change);
-    if (change.hpDelta <= -p.hp || change.goldDelta < -p.gold ||
+    if (change.goldDelta < -p.gold ||
         change.maxHpDelta > std::numeric_limits<int>::max() - p.maxHp ||
         change.goldDelta > std::numeric_limits<int>::max() - p.gold) return std::nullopt;
     result.changes.push_back(std::move(change));

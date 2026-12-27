@@ -2,7 +2,7 @@
   文件名称：DrawCardsAction.cpp
   功    能：实现抽牌请求的显式续接。
   调用关系：EffectResolver 创建根抽牌动作；执行器推进，动作登记下一步。
-  说    明：抽一张后剩余减一；洗牌不减少请求，且必须先于续接行为执行。
+  说    明：抽一张或溢出一张后剩余减一；洗牌不减少请求，且必须先于续接行为执行。
  ***************************************************************************/
 
 #include "Battle/Actions/DrawCardsAction.h"
@@ -13,6 +13,7 @@
 #include "Battle/Actions/ReshuffleAction.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/DrawSystem.h"
+#include "Battle/Systems/CardTriggers.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -24,8 +25,10 @@ namespace cts::battle {
   返 回 值：无。
   说    明：行为对象只保存值，不保存容器指针。
  ***************************************************************************/
-DrawCardsAction::DrawCardsAction(EntityId actor, std::uint32_t remaining)
-    : actor_(actor), remaining_(remaining) {}
+DrawCardsAction::DrawCardsAction(EntityId actor, std::uint32_t remaining,
+                                 bool normal_draw, bool continuation, bool until_hand_full)
+    : actor_(actor), normal_draw_(normal_draw), continuation_(continuation),
+      until_hand_full_(until_hand_full), remaining_(remaining) {}
 
 /***************************************************************************
   函数名称：DrawCardsAction::advance
@@ -37,14 +40,14 @@ DrawCardsAction::DrawCardsAction(EntityId actor, std::uint32_t remaining)
 StepResult DrawCardsAction::advance(ActionContext& context,
                                     const ResumeInput&) {
   auto& state = context.state();
-  if (remaining_ == 0 || BattleLifecycle::IsClosed(state)) {
+  if (BattleLifecycle::IsClosed(state)) {
     return StepCompleted{};
   }
 
   // EffectResolver 传入 EntityId；牌区系统使用 PlayerId。
   // 在执行时完成映射，而不是保留创建时的玩家指针。
-  const PlayerState* owner = nullptr;
-  for (const auto& player : state.players) {
+  PlayerState* owner = nullptr;
+  for (auto& player : state.players) {
     if (player.entity == actor_) {
       if (owner) {
         return ActionFault{ActionFaultCode::StateInvariant};
@@ -55,28 +58,51 @@ StepResult DrawCardsAction::advance(ActionContext& context,
   if (!owner) {
     return ActionFault{ActionFaultCode::StateInvariant};
   }
+  if (!continuation_) {
+    owner->lastDrawn.clear();
+    owner->lastDrawnBeforeMutation.reset();
+  }
+  if (remaining_ == 0 || (owner->noDrawRound && owner->noDrawRound == state.stamp.round)) return StepCompleted{};
   const auto player = owner->player;
-  switch (DrawSystem::Inspect(state, player, remaining_)) {
+  const bool allow_overflow = !normal_draw_ && !until_hand_full_;
+  switch (DrawSystem::Inspect(state, player, remaining_, allow_overflow)) {
     case DrawStep::Stop:
       return StepCompleted{};
     case DrawStep::Fault:
       return ActionFault{ActionFaultCode::StateInvariant};
-    case DrawStep::DrawOne:
-      // 先登记续接，避免分配失败时本次移牌已发生。
-      // 执行器只提交成功步骤登记的计划；下一步才真正抽下一张。
-      if (remaining_ > 1) {
-        context.scheduleFollowUp(std::make_unique<DrawCardsAction>(
-            actor_, remaining_ - 1));
-      }
+    case DrawStep::DrawOne: {
+      const auto drawn = owner->piles.draw.back();
+      auto more = remaining_ > 1 ? std::make_unique<DrawCardsAction>(
+          actor_, remaining_ - 1, normal_draw_, true, until_hand_full_) : nullptr;
       if (!DrawSystem::DrawOne(state, player)) {
         return ActionFault{ActionFaultCode::StateInvariant};
+      }
+      owner->lastDrawn.push_back(drawn);
+      if (normal_draw_) {
+        ++owner->roundHistory.normalDrawn;
+        ++owner->battleHistory.normalDrawn;
+      } else {
+        ++owner->roundHistory.extraDrawn;
+        ++owner->battleHistory.extraDrawn;
+      }
+      OnRealDraw(context, *owner, drawn);
+      if (more) context.scheduleFollowUp(std::move(more));
+      return StepCompleted{};
+    }
+    case DrawStep::DiscardOverflow:
+      if (!DrawSystem::DiscardOverflow(state, player)) {
+        return ActionFault{ActionFaultCode::StateInvariant};
+      }
+      if (remaining_ > 1) {
+        context.scheduleFollowUp(std::make_unique<DrawCardsAction>(
+            actor_, remaining_ - 1, normal_draw_, true, until_hand_full_));
       }
       return StepCompleted{};
     case DrawStep::Reshuffle:
       // 两项是同一父步骤的兄弟行为：先洗牌，后继续原剩余数。
       context.scheduleFollowUp(std::make_unique<ReshuffleAction>(player));
-      context.scheduleFollowUp(
-          std::make_unique<DrawCardsAction>(actor_, remaining_));
+      context.scheduleFollowUp(std::make_unique<DrawCardsAction>(
+          actor_, remaining_, normal_draw_, true, until_hand_full_));
       return StepCompleted{};
   }
   return ActionFault{ActionFaultCode::StateInvariant};

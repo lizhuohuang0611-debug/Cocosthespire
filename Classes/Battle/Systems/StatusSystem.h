@@ -24,6 +24,11 @@ struct BattleState;
  ***************************************************************************/
 enum class StatusResult { Changed, Skipped, Fault };
 
+struct AttackAid {
+  PlayerId player;
+  std::int32_t prevented = 0, bonus = 0;
+};
+
 /***************************************************************************
   类型名称：StatusSystem
   功    能：统一管理单个实体上的状态记录。
@@ -39,6 +44,26 @@ class StatusSystem {
     说    明：P4 支持中毒、力量、虚弱、易伤。
    ***************************************************************************/
   static bool IsSupported(StatusTypeId type);
+
+  /***************************************************************************
+    函数名称：CanApply
+    功    能：检查施加规格是否合法；力量与敏捷允许负层。
+    输入参数：type、stacks。
+    返 回 值：合法为 true。
+    说    明：非属性状态不可用负数施加，减少状态用 Remove。
+   ***************************************************************************/
+  static bool CanApply(StatusTypeId type, std::int32_t stacks);
+
+  /***************************************************************************
+    函数名称：Remove
+    功    能：减去绝对层数或直接清空，向零靠拢。
+    输入参数：state、target、type、count（nullopt 全部）。
+    返 回 值：变更、跳过或故障。
+    说    明：不触发人工制品；状态归零删除并记录事实。
+   ***************************************************************************/
+  static StatusResult Remove(BattleState& state, EntityId target,
+                             StatusTypeId type,
+                             std::optional<std::uint32_t> count);
 
   /***************************************************************************
     函数名称：IsAlive
@@ -60,16 +85,21 @@ class StatusSystem {
                                             EntityId target,
                                             StatusTypeId type);
 
+  // 用于伤害等实际效果；普通 Stacks 仍返回层数，供显示、施加和衰减使用。
+  static std::optional<std::int32_t> EffectiveStacks(const BattleState& state,
+                                                    EntityId target,
+                                                    StatusTypeId type);
+
   /***************************************************************************
     函数名称：Apply
-    功    能：添加非负层数，存在则叠加。
+    功    能：施加状态；力量与敏捷允许负层，减益可被人工制品抵消。
     输入参数：state：战斗；source：可选来源；target：目标；type：类型；stacks：数量。
-    返 回 值：StatusResult。
-    说    明：先检查全部状态记录及整数上界，再更新。
+    返 回 值：StatusResult；debuffApplied 可选，只有实际施加减益时写 true。
+    说    明：消耗人工制品也属于 Changed，但不算成功施加减益。
    ***************************************************************************/
   static StatusResult Apply(BattleState& state, std::optional<EntityId> source,
                             EntityId target, StatusTypeId type,
-                            std::int32_t stacks);
+                            std::int32_t stacks, bool* debuffApplied = nullptr);
 
   /***************************************************************************
     函数名称：Decay
@@ -81,16 +111,26 @@ class StatusSystem {
   static StatusResult Decay(BattleState& state, EntityId target,
                             StatusTypeId type);
 
+  // Dragon phase change cleanses negative effects without consuming Artifact.
+  static StatusResult CleanseDragon(BattleState& state, EntityId target);
+
   /***************************************************************************
     函数名称：AttackAmount
     功    能：计算一次普通攻击进入 DamageAction 前的伤害。
     输入参数：state：战斗；actor：攻击者；target：受击者；base：基础伤害。
     返 回 值：修正值；输入非法为 nullopt。
-    说    明：力量加法，再乘虚弱 3/4、易伤 3/2，最后统一向下取整。
+    说    明：先加力量、专注，再合并虚弱、易伤和双方能力倍率，最后统一向下取整。
    ***************************************************************************/
   static std::optional<std::int32_t> AttackAmount(
       const BattleState& state, EntityId actor, EntityId target,
-      std::int32_t base);
+      std::int32_t base, int focus_multiplier = 1);
+
+  // The other seat's marginal contribution to an attack, before Block.
+  // Enemy -> ally: first active Weak layer and negative Strength together.
+  // Ally -> enemy: positive Strength. Returns nullopt if there is no delta.
+  static std::optional<AttackAid> TeammateAttackAid(
+      const BattleState& state, EntityId actor, EntityId target,
+      std::int32_t base, int focus_multiplier);
 };
 
 }  // namespace cts::battle

@@ -75,7 +75,11 @@ void CheckStart() {
         !items.Assets(b)->startingPotion && items.Assets(b)->potionSlots == 4, "开局药水或栏位串席");
   auto bad = Confirmed(ancient::C01);
   bad.hp = 0;
-  Check(Rejected({}) && Rejected({duo[0], duo[0]}) && Rejected({{a, kRoninCharacter, {}}}) &&
+  AdventureResources ronin({{a, kRoninCharacter, {}}});
+  const auto& starter = ronin.Players().front();
+  Check(starter.hp == 75 && starter.maxHp == 75 && starter.gold == 99 && starter.deck.size() == 10 &&
+        ronin.Assets(a)->relics.count(kMindsEye), "浪人起始资源或心眼未装配");
+  Check(Rejected({}) && Rejected({duo[0], duo[0]}) && Rejected({{a, CharacterDefinitionId{999}, {}}}) &&
         Rejected({{a, hero, bad}}), "非法开局未拒绝");
 }
 

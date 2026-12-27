@@ -43,11 +43,13 @@ struct RelicOffer {
 };
 
 bool HasRelicEffect(battle::RelicDefinitionId id);
+bool CanCopyRelicDeckCard(const battle::DeckEntry& entry);
 int ShopPrice(int price, bool membership, bool halfPriceCard = false);
 
 // 每人每局独立保存。展示即移出，持有及生效由 AdventureResources 在确认后处理。
 class RelicPool {
  public:
+  friend struct SaveLoadAccess;
   bool Seen(battle::RelicDefinitionId id) const { return seen_.count(id) != 0; }
   void MarkShown(battle::RelicDefinitionId id);
   std::vector<RegularRelicCandidate> Candidates(const RelicContext& context,

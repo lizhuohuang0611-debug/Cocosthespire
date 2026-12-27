@@ -28,8 +28,13 @@ class ClientSession
 public:
     ClientSession(FramedConnection connection, protocol::RoomId roomId, std::string displayName);
 
+    // 重连时携带的凭证；为空表示新加入。
+    void SetCredential(const std::string& credential);
+
     // 发送加入房间请求。
     void Start();
+    // 通知房主离席；SavedAndQuit 保留席位，Left 释放席位。
+    bool SendLeaveRoom(protocol::LeaveRoomReason reason);
 
     // 发送房间准备状态请求（房间准备由网络层维护，与战斗内 Ready 命令无关）。
     bool SendReady(bool ready);
@@ -39,6 +44,10 @@ public:
 
     protocol::CommandId Submit(const protocol::BattleViewStamp& observed,
                                const protocol::BattleCommand& command);
+
+    bool SendAdventureAction(std::uint64_t request,
+                             const std::vector<std::uint8_t>& payload);
+    bool TakeAdventureState(std::uint64_t& revision, std::vector<std::uint8_t>& payload);
 
     // 原样重发尚未收到回执的命令；命令不存在或已收到回执时返回 false。
     bool Resend(protocol::CommandId id);
@@ -51,9 +60,18 @@ public:
     bool Connected() const;
     bool JoinAccepted() const;
     protocol::JoinRejectReason JoinReason() const;
+    const std::string& IssuedCredential() const;
+    protocol::RunId JoinRunId() const;
+    bool JoinResumed() const;
+    bool LeaveAcked() const;
+    bool RoomPaused() const;
+    // 读取并清除“房主保存并退出导致房间暂停”的通知。
+    bool TakeRoomPaused(protocol::RoomPausedNotice& notice);
     protocol::PlayerId Self() const;
     std::optional<protocol::BattleId> ActiveBattle() const;
     const std::optional<protocol::BattleSetup>& CurrentSetup() const;
+    // Read-only map supplied with CurrentSetup() for that battle, never inferred from snapshots.
+    const std::optional<protocol::BattleMapView>& CurrentBattleMap() const;
     const BattleSyncTracker& Sync() const;
     protocol::ClientSequence NextClientSequence() const;
     const std::string& LastError() const;
@@ -65,8 +83,14 @@ private:
     FramedConnection connection_;
     protocol::RoomId roomId_;
     std::string displayName_;
+    std::string credential_;
     bool joinAccepted_ = false;
     protocol::JoinRejectReason joinReason_ = protocol::JoinRejectReason::None;
+    std::string issuedCredential_;
+    protocol::RunId joinRunId_{};
+    bool joinResumed_ = false;
+    bool leaveAcked_ = false;
+    std::optional<protocol::RoomPausedNotice> roomPaused_;
     std::optional<protocol::RoomState> room_;
     protocol::PlayerId self_{};
     protocol::CommandId nextCommandId_{1};
@@ -76,6 +100,11 @@ private:
     BattleSyncTracker sync_;
     std::optional<protocol::BattleId> activeBattle_;
     std::optional<protocol::BattleSetup> currentSetup_;
+    std::optional<protocol::BattleMapView> currentBattleMap_;
+    std::uint64_t adventureRevision_ = 0;
+    std::vector<std::uint8_t> adventureState_;
+    bool adventureStateReady_ = false;
+    bool adventureStateFresh_ = false;
     std::string lastError_;
 };
 

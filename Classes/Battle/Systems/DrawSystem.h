@@ -9,6 +9,7 @@
 #define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_DRAWSYSTEM_H_
 
 #include <cstdint>
+#include <vector>
 
 #include "Common/Ids.h"
 
@@ -22,7 +23,7 @@ struct PlayerState;
   功    能：表示当前抽牌请求下一步应当做什么。
   说    明：由 Inspect 根据实时状态判断；Fault 代表内部数据不变量破坏。
  ***************************************************************************/
-enum class DrawStep { Stop, DrawOne, Reshuffle, Fault };
+enum class DrawStep { Stop, DrawOne, DiscardOverflow, Reshuffle, Fault };
 
 /***************************************************************************
   类型名称：ShuffleResult
@@ -59,13 +60,13 @@ class DrawSystem {
 
   /***************************************************************************
     函数名称：Inspect
-    功    能：按规则检查是否停止、抽一张或需要洗牌。
+    功    能：按规则检查是否停止、抽一张、溢出弃置或需要洗牌。
     输入参数：state：只读战斗；player：玩家 ID；remaining：剩余请求数。
     返 回 值：DrawStep。
-    说    明：容量检查在洗牌前；此函数不改变状态或消耗随机数。
+    说    明：只允许玩家行动阶段的额外抽牌溢出；满手不洗牌。
    ***************************************************************************/
   static DrawStep Inspect(const BattleState& state, PlayerId player,
-                          std::uint32_t remaining);
+                          std::uint32_t remaining, bool allow_overflow = false);
 
   /***************************************************************************
     函数名称：DrawOne
@@ -76,6 +77,9 @@ class DrawSystem {
    ***************************************************************************/
   static bool DrawOne(BattleState& state, PlayerId player);
 
+  // 满手时将已有堆顶牌直接移入弃牌堆，不算实抽或从手牌弃置。
+  static bool DiscardOverflow(BattleState& state, PlayerId player);
+
   /***************************************************************************
     函数名称：Reshuffle
     功    能：将本人的整个弃牌堆洗入空抽牌堆。
@@ -83,7 +87,13 @@ class DrawSystem {
     返 回 值：ShuffleResult。
     说    明：只在仍有抽牌需求的行为链中调用；转移前验证全部来源 ID，避免部分移牌。
    ***************************************************************************/
-  static ShuffleResult Reshuffle(BattleState& state, PlayerId player);
+  static ShuffleResult Reshuffle(BattleState& state, PlayerId player,
+                                 std::vector<CardInstanceId>* moved = nullptr);
+
+  // 主动混洗或自动出牌：不要求空抽牌堆，也不受手牌上限限制。
+  // 无弃牌时不洗、不推进随机流；调用方仅在 Shuffled 后登记洗牌触发。
+  static ShuffleResult ShuffleDiscard(BattleState& state, PlayerId player,
+                                       std::vector<CardInstanceId>* moved = nullptr);
 };
 
 }  // namespace cts::battle

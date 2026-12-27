@@ -10,6 +10,8 @@
 
 namespace cts::content {
 
+struct SaveLoadAccess;
+
 enum class EncounterPool { Weak, Strong, Elite };
 
 struct EncounterGroup {
@@ -36,11 +38,13 @@ class EncounterPools {
 
  private:
   friend class StageEncounters;
+  friend struct SaveLoadAccess;
   static constexpr int kInitialQuestionChance = 20;
   void IncreaseQuestionChance();
   void ResetQuestionChance() { questionBattleChance_ = kInitialQuestionChance; }
 
   struct Pool {
+    friend struct SaveLoadAccess;
     int remaining;
     std::array<int, 4> groups{1, 2, 3, 4};
     int Draw(map_detail::Random& random);
@@ -72,6 +76,11 @@ class StageEncounters {
   }
 
  private:
+  friend class EventRun;
+  friend struct SaveLoadAccess;
+  // 独立测试可指定怪物组；教程可保留事件而不掷问号房的实际类型。
+  std::optional<RoomResult> Enter(MapNodeId id, std::optional<EncounterGroup> fixedEncounter,
+                                 bool fixedEvent = false);
   StageMap map_;
   EncounterPools pools_;
   std::vector<std::optional<RoomResult>> rooms_;

@@ -18,7 +18,10 @@ namespace cts::protocol
 
 inline constexpr std::size_t kMaxStringBytes = 256;
 inline constexpr std::size_t kMaxCollectionElements = 65536;
-inline constexpr std::uint32_t kMaxPayloadBytes = 1024u * 1024u;
+// A large OwnDraw choice can contain 16,384 candidates in both the snapshot
+// and its request event (33 bytes per candidate each). V25 adds the receiving
+// seat's anonymous pile faces (16 bytes each); retain room for frame overhead.
+inline constexpr std::uint32_t kMaxPayloadBytes = 1344u * 1024u;
 
 class BinaryReader
 {
@@ -38,6 +41,7 @@ public:
     std::string String();
     bool Skip(std::size_t size);
     std::uint32_t CollectionSize();
+    std::vector<std::uint8_t> Bytes(std::size_t maxSize);
 
 private:
     bool Require(std::size_t count);

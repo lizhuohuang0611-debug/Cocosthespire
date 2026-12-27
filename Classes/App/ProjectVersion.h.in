@@ -1,0 +1,7 @@
+#pragma once
+
+namespace cocosthespire {
+
+inline constexpr char kProjectVersionLabel[] = "@CTS_VERSION_LABEL@";
+
+}  // namespace cocosthespire

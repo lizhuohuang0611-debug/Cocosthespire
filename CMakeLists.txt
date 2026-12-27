@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
-project(CocosTheSpire LANGUAGES C CXX)
+include(cmake/GameSources.cmake)
+project(CocosTheSpire VERSION ${CTS_GAME_VERSION} LANGUAGES C CXX)
+set(CTS_VERSION_LABEL "v${CocosTheSpire_VERSION}")
 
 # Core and test configuration
 option(CTS_BUILD_GAME
@@ -13,6 +15,7 @@ add_subdirectory(Classes/Core)
 add_subdirectory(Classes/Content)
 add_subdirectory(Classes/Protocol)
 add_subdirectory(Classes/Network)
+add_subdirectory(Classes/Records)
 
 if(BUILD_TESTING)
     add_subdirectory(tests/core)
@@ -53,22 +56,22 @@ set(BUILD_LUA_LIBS OFF)
 include(CocosBuildSet)
 add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core")
 
+configure_file(Classes/App/ProjectVersion.h.in generated/App/ProjectVersion.h @ONLY)
+
 add_executable(CocosTheSpire WIN32
-    Classes/App/AppDelegate.cpp
-    Classes/App/AppDelegate.h
-    Classes/Scenes/HelloWorldScene.cpp
-    Classes/Scenes/HelloWorldScene.h
-    proj.win32/main.cpp
+    ${CTS_GAME_SOURCES} proj.win32/main.cpp
 )
-target_include_directories(CocosTheSpire PRIVATE Classes)
+target_include_directories(CocosTheSpire PRIVATE Classes "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(CocosTheSpire
     cocos2d
     cts_core
     cts_content
     cts_network
     cts_protocol
+    cts_replays
 )
 set_target_properties(CocosTheSpire PROPERTIES
+    OUTPUT_NAME "${PROJECT_NAME}-${CTS_VERSION_LABEL}"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/CocosTheSpire"
     VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:CocosTheSpire>"
 )
@@ -81,3 +84,15 @@ add_custom_target(CocosTheSpireResources
     VERBATIM
 )
 add_dependencies(CocosTheSpire CocosTheSpireResources)
+
+# 发布包名与 EXE、封面共用同一个版本号；不参与默认构建。
+add_custom_target(CocosTheSpireRelease
+    COMMAND "${CMAKE_COMMAND}"
+    "-DGAME_DIR=$<TARGET_FILE_DIR:CocosTheSpire>"
+    "-DGAME_EXE=$<TARGET_FILE_NAME:CocosTheSpire>"
+    "-DPACKAGE_NAME=${PROJECT_NAME}-${CTS_VERSION_LABEL}"
+    "-DOUTPUT_DIR=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/package-release.cmake"
+    VERBATIM
+)
+add_dependencies(CocosTheSpireRelease CocosTheSpire)

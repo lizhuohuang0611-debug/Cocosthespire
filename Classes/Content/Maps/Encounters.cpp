@@ -21,6 +21,12 @@ int EncounterPools::Pool::Draw(map_detail::Random& random) {
 }
 
 std::optional<RoomResult> StageEncounters::Enter(MapNodeId id) {
+  return Enter(id, std::nullopt);
+}
+
+std::optional<RoomResult> StageEncounters::Enter(MapNodeId id,
+                                                std::optional<EncounterGroup> fixedEncounter,
+                                                bool fixedEvent) {
   if (id >= rooms_.size()) return std::nullopt;
   if (current_ == id) return rooms_[id];
   const auto& node = map_.nodes[id];
@@ -33,7 +39,10 @@ std::optional<RoomResult> StageEncounters::Enter(MapNodeId id) {
   } else if (node.floor != 1) {
     return std::nullopt;
   }
-  const auto result = pools_.DrawRoom(node.type, node.floor);
+  if (fixedEvent && (fixedEncounter || node.type != RoomType::Event)) return std::nullopt;
+  const auto result = (fixedEncounter || fixedEvent)
+      ? std::optional<RoomResult>{RoomResult{node.type, fixedEncounter}}
+      : pools_.DrawRoom(node.type, node.floor);
   if (!result) return std::nullopt;
   current_ = id;
   rooms_[id] = result;

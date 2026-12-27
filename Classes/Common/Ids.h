@@ -1,4 +1,4 @@
-﻿#ifndef COCOSTHESPIRE_CLASSES_COMMON_IDS_H_
+#ifndef COCOSTHESPIRE_CLASSES_COMMON_IDS_H_
 #define COCOSTHESPIRE_CLASSES_COMMON_IDS_H_
 
 #include <cstdint>
@@ -40,6 +40,15 @@ namespace cts::battle
       说    明：由内容模块登记，核心按 ID 获取定义。
      ***************************************************************************/
     enum class CardDefinitionId : std::uint32_t
+    {
+    };
+
+    /***************************************************************************
+      类型名称：PotionDefinitionId
+      功    能：标识静态药水定义，供战斗内用药命令引用。
+      说    明：由内容模块登记，核心按 ID 获取效果与目标规则。
+     ***************************************************************************/
+    enum class PotionDefinitionId : std::uint32_t
     {
     };
 

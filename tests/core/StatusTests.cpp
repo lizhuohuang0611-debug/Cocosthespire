@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Battle/Actions/ActionExecutor.h"
+#include "Battle/Actions/DamageAction.h"
 #include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/EffectResolver.h"
 #include "Battle/Systems/HookSystem.h"
@@ -25,6 +26,7 @@ using battle::ApplyStatusAction;
 using battle::ApplyStatusSpec;
 using battle::BattlePhase;
 using battle::BattleState;
+using battle::BossMechanic;
 using battle::DealDamageSpec;
 using battle::DecayTimedStatusesAction;
 using battle::EffectResolver;
@@ -49,8 +51,13 @@ using battle::StatusResult;
 using battle::StatusSystem;
 using battle::StatusTypeId;
 using battle::TargetBinding;
+using battle::kArtifactStatus;
+using battle::kFocusStatus;
 using battle::kPoisonStatus;
+using battle::kRendStatus;
+using battle::kSleepingStatus;
 using battle::kStrengthStatus;
+using battle::kTemporaryStrengthStatus;
 using battle::kVulnerableStatus;
 using battle::kWeakStatus;
 
@@ -126,6 +133,110 @@ RegisteredHook Hook(EntityId owner, int priority, int amount) {
  ***************************************************************************/
 bool runStatusTests() {
   bool passed = true;
+  {
+    using namespace battle;
+    auto state = MakeBattle();
+    auto& swordsman = state.enemies[0];
+    auto& mirror = state.enemies[1];
+    swordsman.monster = MonsterMechanic::Swordsman;
+    mirror.monster = MonsterMechanic::Mirror;
+    mirror.hp = 3;
+    state.players[0].extraPoisonTicks = 2;
+    state.players[1].extraPoisonTicks = 10;
+    state.players[1].hp = 0;
+    StatusSystem::Apply(state, kActor, kEnemy, kPoisonStatus, 8);
+    const auto rng = state.enemyDecisionRandom;
+    const int preview = PreviewPoisonDamage(state, kEnemy);
+    passed = check(preview == 18 && PreviewPoisonDamage(state, kEnemy) == preview &&
+                       swordsman.hp == 40 && mirror.hp == 3 && state.enemyDecisionRandom == rng &&
+                       StatusSystem::Stacks(state, kEnemy, kPoisonStatus) == 8,
+                   "Poison forecast uses living catalysts, decrement and mirror HP without changing state") && passed;
+    passed = check(Run(state, std::make_unique<PoisonTickAction>(kEnemy)) == ExecutorState::Idle &&
+                       swordsman.hp == 40 - preview && !mirror.hp &&
+                       StatusSystem::Stacks(state, kEnemy, kPoisonStatus) == 5,
+                   "Real poison loss matches the mirror-aware forecast") && passed;
+  }
+  {
+    using namespace battle;
+    auto state = MakeBattle();
+    auto& enemy = state.enemies[0];
+    state.players[0].extraPoisonTicks = 2;
+    StatusSystem::Apply(state, kActor, kEnemy, kPoisonStatus, 30);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kIntangibleStatus, 1);
+    StatusSystem::Apply(state, kEnemy, kActor, kPoisonStatus, 10);
+    StatusSystem::Apply(state, kActor, kActor, kCardIntangibleStatus, 1);
+    passed = check(PreviewPoisonDamage(state, kEnemy) == 3 && PreviewPoisonDamage(state, kActor) == 1,
+                   "Per-hit intangible caps apply to forecast; player poison ignores catalysts") && passed;
+    enemy.dragonTransitionGuard = true;
+    passed = check(PreviewPoisonDamage(state, kEnemy) == 0 &&
+                       Run(state, std::make_unique<DamageAction>(kActor, kEnemy, 20, DamageKind::HpLoss)) ==
+                           ExecutorState::Idle && enemy.hp == 40 && enemy.isAlive(),
+                   "Phase guard stops damage and poison without changing liveness") && passed;
+    enemy.dragonTransitionGuard = false;
+    StatusSystem::Remove(state, kEnemy, kIntangibleStatus, std::nullopt);
+    enemy.monster = MonsterMechanic::Champion;
+    enemy.monsterChampionPending = true;
+    passed = check(PreviewPoisonDamage(state, kEnemy) == 0,
+                   "Champion pending threshold also suppresses poison forecast") && passed;
+    enemy.monster = MonsterMechanic::None;
+    enemy.mechanic = BossMechanic::Giant;
+    StatusSystem::Apply(state, kEnemy, kEnemy, kSleepingStatus, 1);
+    passed = check(PreviewPoisonDamage(state, kEnemy) == 0,
+                   "Sleeping Giant shows no effective poison damage") && passed;
+  }
+  {
+    using namespace battle;
+    auto state = MakeBattle();
+    auto& enemy = state.enemies[0];
+    StatusSystem::Apply(state, kEnemy, kEnemy, kDormantStatus, 1);
+    StatusSystem::Apply(state, kActor, kEnemy, kPoisonStatus, 5);
+    StatusSystem::Apply(state, kActor, kEnemy, kVulnerableStatus, 2);
+    StatusSystem::Apply(state, kActor, kEnemy, kShatterStatus, 1);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kTemporaryStrengthStatus, 3);
+    StatusSystem::Apply(state, kActor, kEnemy, kTemporaryStrengthStatus, -3);
+    state.players[0].extraPoisonTicks = 1;
+    passed = check(StatusSystem::AttackAmount(state, kActor, kEnemy, 8) == 8 &&
+                       StatusSystem::Stacks(state, kEnemy, kTemporaryStrengthStatus) == 0 &&
+                       StatusSystem::AttackAmount(state, kEnemy, kActor, 8) == 11 &&
+                       PreviewPoisonDamage(state, kEnemy) == 0 &&
+                       Run(state, std::make_unique<PoisonTickAction>(kEnemy, PoisonTickAction::Trigger::Extra)) ==
+                           ExecutorState::Idle && enemy.hp == 40 &&
+                       StatusSystem::Stacks(state, kEnemy, kPoisonStatus) == 5 &&
+                       Run(state, std::make_unique<PoisonTickAction>(kEnemy)) == ExecutorState::Idle &&
+                       enemy.hp == 40 && StatusSystem::Stacks(state, kEnemy, kPoisonStatus) == 4,
+                   "Dormancy keeps debuffs but prevents attack modifiers and extra poison; natural poison still decays") && passed;
+    StatusSystem::Remove(state, kEnemy, kDormantStatus, std::nullopt);
+    passed = check(StatusSystem::AttackAmount(state, kActor, kEnemy, 8) == 18 &&
+                       StatusSystem::AttackAmount(state, kEnemy, kActor, 8) == 8 &&
+                       PreviewPoisonDamage(state, kEnemy) == 7,
+                   "Removing dormancy immediately restores the remaining debuff effects") && passed;
+  }
+  {
+    using namespace battle;
+    auto state = MakeBattle();
+    auto& dragon = state.enemies[0];
+    dragon.mechanic = BossMechanic::Dragon;
+    StatusSystem::Apply(state, kEnemy, kEnemy, kStrengthStatus, 9);
+    StatusSystem::Apply(state, kActor, kEnemy, kStrengthStatus, -4);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kDexterityStatus, 3);
+    StatusSystem::Apply(state, kActor, kEnemy, kDexterityStatus, -3);
+    StatusSystem::Apply(state, kActor, kEnemy, kTemporaryStrengthStatus, -4);
+    StatusSystem::Apply(state, kActor, kEnemy, kShatterStatus, 2);
+    StatusSystem::Apply(state, kActor, kEnemy, kWeakStatus, 1);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kRegenerationStatus, 1);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kArtifactStatus, 2);
+    dragon.dragonTransitionGuard = true;
+    passed = check(StatusSystem::CleanseDragon(state, kEnemy) == StatusResult::Changed &&
+                       StatusSystem::Stacks(state, kEnemy, kStrengthStatus) == 9 &&
+                       StatusSystem::Stacks(state, kEnemy, kDexterityStatus) == 3 &&
+                       StatusSystem::Stacks(state, kEnemy, kTemporaryStrengthStatus) == 0 &&
+                       StatusSystem::Stacks(state, kEnemy, kShatterStatus) == 0 &&
+                       StatusSystem::Stacks(state, kEnemy, kWeakStatus) == 0 &&
+                       StatusSystem::Stacks(state, kEnemy, kRegenerationStatus) == 1 &&
+                       StatusSystem::Apply(state, kActor, kEnemy, kPoisonStatus, 10) == StatusResult::Skipped &&
+                       StatusSystem::Stacks(state, kEnemy, kArtifactStatus) == 2,
+                   "Dragon cleanse restores positive contributions and guard does not spend Artifact") && passed;
+  }
   {
     auto state = MakeBattle();
     passed = check(Run(state, std::make_unique<ApplyStatusAction>(
@@ -204,6 +315,87 @@ bool runStatusTests() {
                        StatusSystem::Stacks(state, kEnemy, kVulnerableStatus) == 0 &&
                        state.enemies[0].statuses.empty(),
                    "Status: timed zero removes record") && passed;
+  }
+  {
+    auto state = MakeBattle();
+    StatusSystem::Apply(state, EntityId{999}, kEnemy, kWeakStatus, 1);
+    StatusSystem::Apply(state, kActor, kEnemy, kWeakStatus, 2);
+    StatusSystem::Apply(state, kPartner, kEnemy, kWeakStatus, 2);
+    const auto aid = [&](EntityId defender) {
+      return StatusSystem::TeammateAttackAid(state, kEnemy, defender, 20, 1);
+    };
+    passed = check(!aid(kActor) && !aid(kPartner),
+                   "Attack aid: unknown oldest Weak layer gives neither seat credit") && passed;
+    StatusSystem::Decay(state, kEnemy, kWeakStatus);
+    const auto first = aid(kPartner);
+    passed = check(first && first->player == kA && first->prevented == 5 && !aid(kActor),
+                   "Attack aid: oldest Weak layer wins over refreshes without self-credit") && passed;
+    StatusSystem::Remove(state, kEnemy, kWeakStatus, 2);
+    const auto second = aid(kActor);
+    passed = check(second && second->player == kB && second->prevented == 5 && !aid(kPartner),
+                   "Attack aid: consuming older Weak layers transfers ownership") && passed;
+    StatusSystem::Remove(state, kEnemy, kWeakStatus, std::nullopt);
+    passed = check(!aid(kActor) && !aid(kPartner), "Attack aid: cleared Weak gives no credit") && passed;
+  }
+  {
+    auto state = MakeBattle();
+    state.enemies[0].mechanic = BossMechanic::Giant;
+    state.players[0].block = 100;
+    StatusSystem::Apply(state, kEnemy, kActor, kVulnerableStatus, 1);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kArtifactStatus, 2);
+    StatusSystem::Apply(state, kPartner, kEnemy, kWeakStatus, 1);
+    StatusSystem::Apply(state, kPartner, kEnemy, kStrengthStatus, -3);
+    const auto aid = [&] { return StatusSystem::TeammateAttackAid(state, kEnemy, kActor, 20, 1); };
+    passed = check(!aid(), "Attack aid: Artifact-blocked effects do not enter provenance") && passed;
+    StatusSystem::Apply(state, kPartner, kEnemy, kWeakStatus, 1);
+    StatusSystem::Apply(state, kPartner, kEnemy, kStrengthStatus, -3);
+    StatusSystem::Apply(state, kPartner, kEnemy, kTemporaryStrengthStatus, -2);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kSleepingStatus, 1);
+    passed = check(!aid(), "Attack aid: sleeping Giant's suppressed debuffs give no credit") && passed;
+    StatusSystem::Remove(state, kEnemy, kSleepingStatus, std::nullopt);
+    const auto awake = aid();
+    passed = check(awake && awake->player == kB && awake->prevented == 14 && awake->bonus == 0,
+                   "Attack aid: jointly compare Weak and both Strength types before Block") && passed;
+  }
+  {
+    auto state = MakeBattle();
+    StatusSystem::Apply(state, kEnemy, kEnemy, kStrengthStatus, 5);
+    StatusSystem::Apply(state, kPartner, kEnemy, kStrengthStatus, -3);
+    StatusSystem::Apply(state, kActor, kEnemy, kStrengthStatus, -1);
+    StatusSystem::Apply(state, kPartner, kEnemy, kTemporaryStrengthStatus, 2);
+    const auto aid = StatusSystem::TeammateAttackAid(state, kEnemy, kActor, 20, 1);
+    passed = check(aid && aid->player == kB && aid->prevented == 3,
+                   "Attack aid: negative Strength reduces an enemy's positive net Strength") && passed;
+    StatusSystem::Apply(state, kPartner, kEnemy, kStrengthStatus, 3);
+    passed = check(!StatusSystem::TeammateAttackAid(state, kEnemy, kActor, 20, 1),
+                   "Attack aid: opposite applications by one source cancel") && passed;
+  }
+  {
+    auto state = MakeBattle();
+    StatusSystem::Apply(state, kPartner, kActor, kTemporaryStrengthStatus, 3);
+    StatusSystem::Apply(state, kActor, kActor, kTemporaryStrengthStatus, -3);
+    passed = check(state.players[0].statuses.empty(),
+                   "Attack aid: exactly offset sources do not expose a zero status") && passed;
+    StatusSystem::Apply(state, kPartner, kActor, kStrengthStatus, 1);
+    StatusSystem::Apply(state, kActor, kActor, kStrengthStatus, 4);
+    StatusSystem::Apply(state, kActor, kActor, kFocusStatus, 1);
+    StatusSystem::Apply(state, kActor, kEnemy, kRendStatus, 1);
+    StatusSystem::Apply(state, kActor, kEnemy, kVulnerableStatus, 1);
+    state.players[1].hp = 0;
+    auto staged = state;
+    state.players[0].statuses.clear();
+    const auto aid = [&] { return StatusSystem::TeammateAttackAid(state, kActor, kEnemy, 4, 3); };
+    passed = check(!aid(), "Attack aid: clearing a collection also clears attribution") && passed;
+    state.players[0].statuses.swap(staged.players[0].statuses);
+    const auto before = aid();
+    passed = check(before && before->player == kB && before->bonus == 6 && before->prevented == 0,
+                   "Attack aid: zero-net offsets and dead teammate buffs survive copy and swap") && passed;
+    StatusSystem::Remove(state, kActor, kTemporaryStrengthStatus, std::nullopt);
+    const auto after = aid();
+    passed = check(after && after->bonus == 1,
+                   "Attack aid: expiry drops zero-net temporary Strength, not permanent Strength") && passed;
+    StatusSystem::Remove(state, kActor, kStrengthStatus, 1);
+    passed = check(!aid(), "Attack aid: partial removal consumes the oldest same-sign source first") && passed;
   }
   {
     auto state = MakeBattle();

@@ -69,6 +69,13 @@ namespace cts::battle
 
   } // namespace
 
+  bool CardPileSystem::IsDeckBound(const BattleState& state, const CardInstance& card)
+  {
+    const auto* definition = state.content ? state.content->findCard(card.definition) : nullptr;
+    return definition && definition->id == card.definition &&
+           (definition->base.deckBound || (card.upgraded && definition->upgraded && definition->upgraded->deckBound));
+  }
+
   /***************************************************************************
     函数名称：CardPileSystem::Move
     功    能：检查实例归属及牌区，再执行移动。
@@ -78,7 +85,7 @@ namespace cts::battle
    ***************************************************************************/
   CardMoveResult CardPileSystem::Move(BattleState &state, PlayerId owner,
                                       CardInstanceId card, CardZone from,
-                                      CardZone to)
+                                      CardZone to, bool draw_event)
   {
     auto *player = state.findPlayer(owner);
     if (!player)
@@ -93,8 +100,8 @@ namespace cts::battle
     }
 
     // 先查实例表，确认真实存在且唯一，再验证归属。
-    const CardInstance *instance = nullptr;
-    for (const auto &candidate : state.cardInstances)
+    CardInstance *instance = nullptr;
+    for (auto &candidate : state.cardInstances)
     {
       if (candidate.id == card)
       {
@@ -123,6 +130,10 @@ namespace cts::battle
     {
       return CardMoveResult::NotInSource;
     }
+    if (to == CardZone::Exhaust && IsDeckBound(state, *instance))
+    {
+      return CardMoveResult::CannotExhaust;
+    }
     if (to == CardZone::Hand &&
         destination->size() >= CardPiles::kMaxHandSize)
     {
@@ -133,7 +144,22 @@ namespace cts::battle
     // 若 push_back 分配失败，来源仍未改变。实例 ID 的删除不抛异常。
     destination->push_back(card);
     source->erase(position);
-    state.events.RecordCardMove(state, owner, card, from, to);
+    if (from == CardZone::Hand) instance->infection = 0;
+    // 普通或胜利收尾离开 Resolving 后，本次选择和位置不得流入下一张牌。
+    if (from == CardZone::Resolving && player->resolvingCard == card) {
+      player->resolvingHandIndex.reset();
+      player->lastSelection.reset();
+    }
+    // 普通出牌归弃牌堆不算弃置；消耗出牌仍是实际消耗。
+    if (from == CardZone::Hand && to == CardZone::Discard) {
+      ++player->roundHistory.cardsDiscarded;
+      ++player->battleHistory.cardsDiscarded;
+    }
+    if (to == CardZone::Exhaust) {
+      ++player->roundHistory.cardsExhausted;
+      ++player->battleHistory.cardsExhausted;
+    }
+    state.events.RecordCardMove(state, owner, card, from, to, draw_event);
     return CardMoveResult::Moved;
   }
 

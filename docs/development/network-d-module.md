@@ -96,3 +96,7 @@ Debug 与 Release 均已构建并运行：
 ## 后续更新：真实战斗核心接入
 
 `docs/development/network-real-core-integration.md` 记录了接入真实 `cts::battle::BattleSystem` 后的实现：`ProtocolConversions`、`BattleCoreAdapter`、`OnlineBattleClient`（`HostBattleClient` / `GuestBattleClient`）、`HostAdventure`（`GameState` + `RoomCheckpoint` 断线恢复与终局结算），以及 `cts_real_network_tests` 的 15 项检查。上文“尚未接入真实 `BattleSystem`”的描述仅代表该次提交时的状态；网络层现有 FakeBattleCore 与真实核心两套测试并行保留。
+
+## 后续更新：局域网 UDP 房间发现
+
+`docs/development/network-lan-discovery.md` 记录了新增的 UDP 局域网房间发现：`DiscoveryTypes` / `DiscoveryCodec`（独立于 CTSP 的 CTSD 协议 V1）、`UdpSocket`、`RoomDiscoveryHost` / `RoomDiscoveryClient`，以及 D1/D2/D3 测试结果和对 C 的接口、调用顺序与未完成的两机实测限制。上文“未实现房间号发现/匹配服务器”的描述仅代表早期状态，手动直连仍保留为兜底。

@@ -68,7 +68,11 @@ void CheckPaths(const StageMap& map, const Edges& edges) {
   Require(seen.size() == map.nodes.size() && traced == edges, "路径记录与实际图不一致");
 }
 
-void CheckQuotas(const std::array<int, 4>& counts) {
+void CheckQuotas(std::array<int, 4> counts) {
+  // 成图应恰好多一个可选火堆、少一个普通怪物；换回后检查原配额。
+  Require(counts[3] > 0, "缺少额外可选火堆");
+  ++counts[0];
+  --counts[3];
   const int n = counts[0] + counts[1] + counts[2] + counts[3];
   const int weights[]{55, 20, 15, 10};
   int smallestBonus = 100, largestSkipped = 0;

@@ -156,21 +156,47 @@ CombatantView ReadCombatantView(BinaryReader& reader)
     return value;
 }
 
-void Write(BinaryWriter& writer, const CardView& value)
+template <typename CardFace>
+void WriteCardFace(BinaryWriter& writer, const CardFace& value)
 {
-    WriteId(writer, value.id);
     WriteId(writer, value.definition);
     writer.Bool(value.upgraded);
     writer.I32(value.energyCost);
+    writer.I32(value.infection);
+    writer.Bool(value.inky);
+    writer.U8(value.addedKeywords);
+    writer.U8(value.replay);
+}
+
+template <typename CardFace>
+void ReadCardFace(BinaryReader& reader, CardFace& value)
+{
+    constexpr std::uint8_t kAddedKeywordMask = 0x0F;
+    constexpr std::uint8_t kMaxReplay = 32;
+    value.definition = ReadId<CardDefinitionId>(reader);
+    value.upgraded = reader.Bool();
+    value.energyCost = reader.I32();
+    value.infection = reader.I32();
+    value.inky = reader.Bool();
+    value.addedKeywords = reader.U8();
+    value.replay = reader.U8();
+    if (value.infection < 0 || (value.addedKeywords & ~kAddedKeywordMask) != 0 || value.replay > kMaxReplay)
+    {
+        reader.Fail();
+    }
+}
+
+void Write(BinaryWriter& writer, const CardView& value)
+{
+    WriteId(writer, value.id);
+    WriteCardFace(writer, value);
 }
 
 CardView ReadCardView(BinaryReader& reader)
 {
     CardView value;
     value.id = ReadId<CardInstanceId>(reader);
-    value.definition = ReadId<CardDefinitionId>(reader);
-    value.upgraded = reader.Bool();
-    value.energyCost = reader.I32();
+    ReadCardFace(reader, value);
     return value;
 }
 
@@ -184,7 +210,7 @@ void Write(BinaryWriter& writer, const TargetRule& value)
 TargetRule ReadTargetRule(BinaryReader& reader)
 {
     TargetRule value;
-    value.domain = ReadEnum(reader, TargetDomain::OwnHand);
+    value.domain = ReadEnum(reader, TargetDomain::GeneratedCards);
     value.minCount = reader.U8();
     value.maxCount = reader.U8();
     return value;
@@ -248,6 +274,8 @@ void Write(BinaryWriter& writer, const PlayerView& value)
     writer.Bool(value.ready);
     WriteVector(writer, value.hand, [&](const CardView& card) { Write(writer, card); });
     Write(writer, value.piles);
+    WriteVector(writer, value.potions, [&](PotionDefinitionId potion) { WriteId(writer, potion); });
+    writer.U32(value.potionCapacity);
 }
 
 PlayerView ReadPlayerView(BinaryReader& reader)
@@ -259,6 +287,9 @@ PlayerView ReadPlayerView(BinaryReader& reader)
     value.ready = reader.Bool();
     value.hand = ReadVector<CardView>(reader, [&]() { return ReadCardView(reader); });
     value.piles = ReadPileCounts(reader);
+    value.potions = ReadVector<PotionDefinitionId>(reader, [&]() { return ReadId<PotionDefinitionId>(reader); });
+    value.potionCapacity = reader.U32();
+    if (value.potions.size() > value.potionCapacity) reader.Fail();
     return value;
 }
 
@@ -266,6 +297,7 @@ void Write(BinaryWriter& writer, const EnemyView& value)
 {
     Write(writer, value.combatant);
     WriteOptional(writer, value.intent, [&](const EnemyIntent& intent) { Write(writer, intent); });
+    writer.U32(value.phase);
 }
 
 EnemyView ReadEnemyView(BinaryReader& reader)
@@ -273,6 +305,8 @@ EnemyView ReadEnemyView(BinaryReader& reader)
     EnemyView value;
     value.combatant = ReadCombatantView(reader);
     value.intent = ReadOptional<EnemyIntent>(reader, [&]() { return ReadEnemyIntent(reader); });
+    value.phase = reader.U32();
+    if (value.phase != 1 && value.phase != 2) reader.Fail();
     return value;
 }
 
@@ -294,6 +328,7 @@ void Write(BinaryWriter& writer, const ChoiceView& value)
             WriteId(writer, std::get<CardInstanceId>(option));
         }
     });
+    WriteVector(writer, value.cardOptions, [&](const CardView& card) { Write(writer, card); });
 }
 
 ChoiceView ReadChoiceView(BinaryReader& reader)
@@ -316,6 +351,7 @@ ChoiceView ReadChoiceView(BinaryReader& reader)
         reader.Fail();
         return EntityId{};
     });
+    value.cardOptions = ReadVector<CardView>(reader, [&]() { return ReadCardView(reader); });
     return value;
 }
 
@@ -335,6 +371,34 @@ BattleViewStamp ReadBattleViewStamp(BinaryReader& reader)
     return value;
 }
 
+void Write(BinaryWriter& writer, const PrivatePileView& value)
+{
+    WriteId(writer, value.owner);
+    const auto writePile = [&](const std::vector<PileCardFace>& pile) {
+        WriteVector(writer, pile, [&](const PileCardFace& card) { WriteCardFace(writer, card); });
+    };
+    writePile(value.draw);
+    writePile(value.discard);
+    writePile(value.exhaust);
+}
+
+PrivatePileView ReadPrivatePileView(BinaryReader& reader)
+{
+    PrivatePileView value;
+    value.owner = ReadId<PlayerId>(reader);
+    const auto readPile = [&]() {
+        return ReadVector<PileCardFace>(reader, [&]() {
+            PileCardFace card;
+            ReadCardFace(reader, card);
+            return card;
+        });
+    };
+    value.draw = readPile();
+    value.discard = readPile();
+    value.exhaust = readPile();
+    return value;
+}
+
 void Write(BinaryWriter& writer, const BattleSnapshot& value)
 {
     Write(writer, value.stamp);
@@ -344,6 +408,7 @@ void Write(BinaryWriter& writer, const BattleSnapshot& value)
     WriteOptional(writer, value.pendingChoice, [&](const ChoiceView& choice) { Write(writer, choice); });
     WriteOptional(writer, value.outcome, [&](BattleOutcome outcome) { WriteEnum(writer, outcome); });
     writer.U64(value.lastEvent);
+    WriteOptional(writer, value.privatePiles, [&](const PrivatePileView& piles) { Write(writer, piles); });
 }
 
 BattleSnapshot ReadBattleSnapshot(BinaryReader& reader)
@@ -356,6 +421,7 @@ BattleSnapshot ReadBattleSnapshot(BinaryReader& reader)
     value.pendingChoice = ReadOptional<ChoiceView>(reader, [&]() { return ReadChoiceView(reader); });
     value.outcome = ReadOptional<BattleOutcome>(reader, [&]() { return ReadEnum(reader, BattleOutcome::Defeat); });
     value.lastEvent = reader.U64();
+    value.privatePiles = ReadOptional<PrivatePileView>(reader, [&]() { return ReadPrivatePileView(reader); });
     return value;
 }
 
@@ -390,6 +456,13 @@ void Write(BinaryWriter& writer, const BattleCommand& value)
             WriteId(writer, command.request);
             WriteVector(writer, command.cards, [&](CardInstanceId card) { WriteId(writer, card); });
         }
+        else if constexpr (std::is_same_v<T, UsePotionCommand>)
+        {
+            writer.U8(6);
+            WriteId(writer, command.potion);
+            WriteVector(writer, command.targets, [&](EntityId target) { WriteId(writer, target); });
+            writer.U32(*command.slot);  // EncodePayload verifies presence before writing.
+        }
     }, value);
 }
 
@@ -423,6 +496,14 @@ BattleCommand ReadBattleCommand(BinaryReader& reader)
         ChooseCardsCommand command;
         command.request = ReadId<ChoiceRequestId>(reader);
         command.cards = ReadVector<CardInstanceId>(reader, [&]() { return ReadId<CardInstanceId>(reader); });
+        return command;
+    }
+    if (tag == 6)
+    {
+        UsePotionCommand command;
+        command.potion = ReadId<PotionDefinitionId>(reader);
+        command.targets = ReadVector<EntityId>(reader, [&]() { return ReadId<EntityId>(reader); });
+        command.slot = reader.U32();
         return command;
     }
     reader.Fail();
@@ -563,7 +644,7 @@ DamageAppliedEvent ReadDamageAppliedEvent(BinaryReader& reader)
     DamageAppliedEvent value;
     value.source = ReadOptional<EntityId>(reader, [&]() { return ReadId<EntityId>(reader); });
     value.target = ReadId<EntityId>(reader);
-    value.kind = ReadEnum(reader, DamageKind::HpCost);
+    value.kind = ReadEnum(reader, DamageKind::Retaliation);
     value.blockAbsorbed = reader.I32();
     value.hpLost = reader.I32();
     return value;
@@ -691,6 +772,154 @@ BattleEndedEvent ReadBattleEndedEvent(BinaryReader& reader)
     return value;
 }
 
+/***************************************************************************
+  函数名称：Write / ReadEnergyGainedEvent
+  功    能：编解码玩家实际资源恢复事件。
+  输入参数：writer/reader、事件值。
+  返 回 值：无 / 解码事件。
+  说    明：实际增量必须为正。
+ ***************************************************************************/
+void Write(BinaryWriter& writer, const EnergyGainedEvent& value)
+{
+    WriteId(writer, value.player);
+    writer.I32(value.amount);
+}
+
+EnergyGainedEvent ReadEnergyGainedEvent(BinaryReader& reader)
+{
+    EnergyGainedEvent value;
+    value.player = ReadId<PlayerId>(reader);
+    value.amount = reader.I32();
+    if (value.amount <= 0) reader.Fail();
+    return value;
+}
+
+/***************************************************************************
+  函数名称：Write / ReadHpHealedEvent
+  功    能：编解码玩家实际资源恢复事件。
+  输入参数：writer/reader、事件值。
+  返 回 值：无 / 解码事件。
+  说    明：实际增量必须为正。
+ ***************************************************************************/
+void Write(BinaryWriter& writer, const HpHealedEvent& value)
+{
+    WriteId(writer, value.player);
+    writer.I32(value.amount);
+}
+
+HpHealedEvent ReadHpHealedEvent(BinaryReader& reader)
+{
+    HpHealedEvent value;
+    value.player = ReadId<PlayerId>(reader);
+    value.amount = reader.I32();
+    if (value.amount <= 0) reader.Fail();
+    return value;
+}
+
+/***************************************************************************
+  函数名称：Write / ReadEnemyPhaseChangedEvent
+  功    能：编解码同场第二生命转换事件。
+  输入参数：writer/reader、事件。
+  返 回 值：无 / 事件。
+  说    明：阶段固定 2，生命恢复至新的最大生命。
+ ***************************************************************************/
+void Write(BinaryWriter& writer, const EnemyPhaseChangedEvent& value)
+{
+    WriteId(writer, value.enemy);
+    writer.U32(value.phase);
+    writer.I32(value.hp);
+    writer.I32(value.maxHp);
+}
+EnemyPhaseChangedEvent ReadEnemyPhaseChangedEvent(BinaryReader& reader)
+{
+    EnemyPhaseChangedEvent value;
+    value.enemy = ReadId<EntityId>(reader);
+    value.phase = reader.U32();
+    value.hp = reader.I32();
+    value.maxHp = reader.I32();
+    if (value.phase != 2 || value.hp <= 0 || value.hp != value.maxHp) reader.Fail();
+    return value;
+}
+void Write(BinaryWriter& writer, const DeckEntry& value);
+DeckEntry ReadDeckEntry(BinaryReader& reader);
+
+bool IsValidCardChangedEvent(const CardChangedEvent& value)
+{
+    if (value.zone != CardZone::Hand && value.zone != CardZone::Discard &&
+        value.zone != CardZone::Exhaust)
+    {
+        return false;
+    }
+    if (value.kind == CardChangeKind::Acquired)
+    {
+        return !value.previous;
+    }
+    return value.kind == CardChangeKind::Transformed && value.previous &&
+        (value.previous->definition != value.card.definition ||
+         value.previous->upgraded != value.card.upgraded);
+}
+
+void Write(BinaryWriter& writer, const CardChangedEvent& value)
+{
+    WriteId(writer, value.player);
+    WriteEnum(writer, value.kind);
+    Write(writer, value.card);
+    WriteEnum(writer, value.zone);
+    WriteOptional(writer, value.previous, [&](const DeckEntry& entry) { Write(writer, entry); });
+}
+
+CardChangedEvent ReadCardChangedEvent(BinaryReader& reader)
+{
+    CardChangedEvent value;
+    value.player = ReadId<PlayerId>(reader);
+    value.kind = ReadEnum(reader, CardChangeKind::Transformed);
+    value.card = ReadCardView(reader);
+    value.zone = ReadEnum(reader, CardZone::Exhaust);
+    value.previous = ReadOptional<DeckEntry>(reader, [&]() { return ReadDeckEntry(reader); });
+    if (!IsValidCardChangedEvent(value)) reader.Fail();
+    return value;
+}
+
+void Write(BinaryWriter& writer, const PrivateCardChangeEvent& value)
+{
+    WriteVector(writer, value.outcomes, [&](const HiddenCardChange& change)
+    {
+        WriteId(writer, change.player);
+        WriteEnum(writer, change.kind);
+        Write(writer, change.result);
+    });
+}
+
+PrivateCardChangeEvent ReadPrivateCardChangeEvent(BinaryReader& reader)
+{
+    return {ReadVector<HiddenCardChange>(reader, [&]()
+    {
+        HiddenCardChange change;
+        change.player = ReadId<PlayerId>(reader);
+        change.kind = ReadEnum(reader, CardChangeKind::Transformed);
+        change.result = ReadDeckEntry(reader);
+        return change;
+    })};
+}
+
+void Write(BinaryWriter& writer, const AllyAttackAssistEvent& value)
+{
+    WriteId(writer, value.player);
+    writer.I32(value.prevented);
+    writer.I32(value.bonus);
+}
+
+AllyAttackAssistEvent ReadAllyAttackAssistEvent(BinaryReader& reader)
+{
+    AllyAttackAssistEvent value;
+    value.player = ReadId<PlayerId>(reader);
+    value.prevented = reader.I32();
+    value.bonus = reader.I32();
+    if (value.prevented < 0 || value.bonus < 0 || (value.prevented == 0 && value.bonus == 0))
+        reader.Fail();
+    return value;
+}
+
 void Write(BinaryWriter& writer, const BattleEvent& value)
 {
     WriteId(writer, value.battle);
@@ -755,6 +984,30 @@ void Write(BinaryWriter& writer, const BattleEvent& value)
         {
             writer.U8(14);
         }
+        else if constexpr (std::is_same_v<T, EnergyGainedEvent>)
+        {
+            writer.U8(15);
+        }
+        else if constexpr (std::is_same_v<T, HpHealedEvent>)
+        {
+            writer.U8(16);
+        }
+        else if constexpr (std::is_same_v<T, EnemyPhaseChangedEvent>)
+        {
+            writer.U8(17);
+        }
+        else if constexpr (std::is_same_v<T, CardChangedEvent>)
+        {
+            writer.U8(18);
+        }
+        else if constexpr (std::is_same_v<T, PrivateCardChangeEvent>)
+        {
+            writer.U8(19);
+        }
+        else if constexpr (std::is_same_v<T, AllyAttackAssistEvent>)
+        {
+            writer.U8(20);
+        }
         Write(writer, event);
     }, value.data);
 }
@@ -809,6 +1062,24 @@ BattleEvent ReadBattleEvent(BinaryReader& reader)
         break;
     case 14:
         value.data = ReadBattleEndedEvent(reader);
+        break;
+    case 15:
+        value.data = ReadEnergyGainedEvent(reader);
+        break;
+    case 16:
+        value.data = ReadHpHealedEvent(reader);
+        break;
+    case 17:
+        value.data = ReadEnemyPhaseChangedEvent(reader);
+        break;
+    case 18:
+        value.data = ReadCardChangedEvent(reader);
+        break;
+    case 19:
+        value.data = ReadPrivateCardChangeEvent(reader);
+        break;
+    case 20:
+        value.data = ReadAllyAttackAssistEvent(reader);
         break;
     default:
         reader.Fail();
@@ -933,12 +1204,72 @@ BattleSetup ReadBattleSetup(BinaryReader& reader)
     return value;
 }
 
+void Write(BinaryWriter& writer, const BattleMapView& map)
+{
+    writer.U8(map.stage);
+    writer.U16(map.current);
+    writer.U16(static_cast<std::uint16_t>(map.nodes.size()));
+    for (const BattleMapNode& node : map.nodes)
+    {
+        writer.U8(node.floor);
+        writer.U8(node.column);
+        WriteEnum(writer, node.type);
+        writer.Bool(node.visited);
+        writer.U16(static_cast<std::uint16_t>(node.next.size()));
+        for (const std::uint16_t target : node.next)
+        {
+            writer.U16(target);
+        }
+    }
+}
+
+BattleMapView ReadBattleMapView(BinaryReader& reader)
+{
+    BattleMapView map;
+    map.stage = reader.U8();
+    map.current = reader.U16();
+    const std::uint16_t count = reader.U16();
+    constexpr std::size_t kMinNodeBytes = 6;
+    if (!reader.Ok() || count > kMaxBattleMapNodes || map.current >= count ||
+        count > reader.Remaining() / kMinNodeBytes)
+    {
+        reader.Fail();
+        return {};
+    }
+    map.nodes.reserve(count);
+    for (std::uint16_t i = 0; i < count; ++i)
+    {
+        BattleMapNode& node = map.nodes.emplace_back();
+        node.floor = reader.U8();
+        node.column = reader.U8();
+        node.type = ReadEnum(reader, RoomType::Dragon);
+        node.visited = reader.Bool();
+        const std::uint16_t nextCount = reader.U16();
+        if (!reader.Ok() || nextCount >= count || nextCount > reader.Remaining() / sizeof(std::uint16_t))
+        {
+            reader.Fail();
+            return {};
+        }
+        node.next.reserve(nextCount);
+        for (std::uint16_t j = 0; j < nextCount; ++j)
+        {
+            node.next.push_back(reader.U16());
+        }
+    }
+    if (!IsValidBattleMap(map))
+    {
+        reader.Fail();
+    }
+    return map;
+}
+
 void Write(BinaryWriter& writer, const RoomPlayer& value)
 {
     WriteId(writer, value.player);
     writer.String(value.displayName);
     writer.Bool(value.ready);
     writer.Bool(value.isHost);
+    writer.Bool(value.connected);
 }
 
 RoomPlayer ReadRoomPlayer(BinaryReader& reader)
@@ -948,6 +1279,7 @@ RoomPlayer ReadRoomPlayer(BinaryReader& reader)
     value.displayName = reader.String();
     value.ready = reader.Bool();
     value.isHost = reader.Bool();
+    value.connected = reader.Bool();
     return value;
 }
 
@@ -984,6 +1316,7 @@ void WritePayload(BinaryWriter& writer, const Message& message)
             writer.U64(value.room);
             writer.Bool(value.hasRoom);
             writer.String(value.displayName);
+            writer.String(value.credential);
         }
         else if constexpr (std::is_same_v<T, JoinRoomResponse>)
         {
@@ -991,6 +1324,9 @@ void WritePayload(BinaryWriter& writer, const Message& message)
             WriteEnum(writer, value.reason);
             Write(writer, value.state);
             WriteId(writer, value.player);
+            WriteId(writer, value.runId);
+            writer.String(value.issuedCredential);
+            writer.Bool(value.resumed);
         }
         else if constexpr (std::is_same_v<T, RoomStateUpdate>)
         {
@@ -1003,6 +1339,7 @@ void WritePayload(BinaryWriter& writer, const Message& message)
         else if constexpr (std::is_same_v<T, StartBattleMessage>)
         {
             Write(writer, value.setup);
+            WriteOptional(writer, value.map, [&](const BattleMapView& map) { Write(writer, map); });
         }
         else if constexpr (std::is_same_v<T, CommandEnvelopeMessage>)
         {
@@ -1043,6 +1380,32 @@ void WritePayload(BinaryWriter& writer, const Message& message)
             writer.U16(value.code);
             writer.String(value.detail);
         }
+        else if constexpr (std::is_same_v<T, AdventureActionMessage>)
+        {
+            writer.U64(value.request);
+            writer.U32(static_cast<std::uint32_t>(value.payload.size()));
+            writer.Raw(value.payload.data(), value.payload.size());
+        }
+        else if constexpr (std::is_same_v<T, AdventureStateMessage>)
+        {
+            writer.U64(value.revision);
+            writer.U32(static_cast<std::uint32_t>(value.payload.size()));
+            writer.Raw(value.payload.data(), value.payload.size());
+        }
+        else if constexpr (std::is_same_v<T, LeaveRoomRequest>)
+        {
+            WriteEnum(writer, value.reason);
+        }
+        else if constexpr (std::is_same_v<T, LeaveRoomAck>)
+        {
+            writer.Bool(value.accepted);
+        }
+        else if constexpr (std::is_same_v<T, RoomPausedNotice>)
+        {
+            WriteEnum(writer, value.reason);
+            writer.U64(value.room);
+            WriteId(writer, value.runId);
+        }
     }, message);
 }
 
@@ -1064,14 +1427,35 @@ void ReadJoinRoomRequest(BinaryReader& reader, JoinRoomRequest& value)
     value.room = reader.U64();
     value.hasRoom = reader.Bool();
     value.displayName = reader.String();
+    value.credential = reader.String();
 }
 
 void ReadJoinRoomResponse(BinaryReader& reader, JoinRoomResponse& value)
 {
     value.accepted = reader.Bool();
-    value.reason = ReadEnum(reader, JoinRejectReason::InvalidName);
+    value.reason = ReadEnum(reader, JoinRejectReason::RoomCompleted);
     value.state = ReadRoomState(reader);
     value.player = ReadId<PlayerId>(reader);
+    value.runId = ReadId<RunId>(reader);
+    value.issuedCredential = reader.String();
+    value.resumed = reader.Bool();
+}
+
+void ReadLeaveRoomRequest(BinaryReader& reader, LeaveRoomRequest& value)
+{
+    value.reason = ReadEnum(reader, LeaveRoomReason::SavedAndQuit);
+}
+
+void ReadLeaveRoomAck(BinaryReader& reader, LeaveRoomAck& value)
+{
+    value.accepted = reader.Bool();
+}
+
+void ReadRoomPausedNotice(BinaryReader& reader, RoomPausedNotice& value)
+{
+    value.reason = ReadEnum(reader, RoomPauseReason::HostSavedAndQuit);
+    value.room = reader.U64();
+    value.runId = ReadId<RunId>(reader);
 }
 
 void ReadRoomStateUpdate(BinaryReader& reader, RoomStateUpdate& value)
@@ -1087,6 +1471,7 @@ void ReadReadyRequest(BinaryReader& reader, ReadyRequest& value)
 void ReadStartBattleMessage(BinaryReader& reader, StartBattleMessage& value)
 {
     value.setup = ReadBattleSetup(reader);
+    value.map = ReadOptional<BattleMapView>(reader, [&]() { return ReadBattleMapView(reader); });
 }
 
 void ReadCommandEnvelopeMessage(BinaryReader& reader, CommandEnvelopeMessage& value)
@@ -1137,10 +1522,71 @@ void ReadProtocolErrorMessage(BinaryReader& reader, ProtocolErrorMessage& value)
     value.detail = reader.String();
 }
 
+void ReadAdventureActionMessage(BinaryReader& reader, AdventureActionMessage& value)
+{
+    value.request = reader.U64();
+    value.payload = reader.Bytes(kMaxPayloadBytes);
+}
+
+void ReadAdventureStateMessage(BinaryReader& reader, AdventureStateMessage& value)
+{
+    value.revision = reader.U64();
+    value.payload = reader.Bytes(kMaxPayloadBytes);
+}
+
 } // namespace
+
+bool IsValidBattleMap(const BattleMapView& map)
+{
+    const std::size_t count = map.nodes.size();
+    if (map.stage == 0 || count > kMaxBattleMapNodes || map.current >= count ||
+        !map.nodes[map.current].visited)
+    {
+        return false;
+    }
+    for (const BattleMapNode& node : map.nodes)
+    {
+        if (node.floor == 0 || node.column == 0 || node.type > RoomType::Dragon ||
+            node.next.size() >= count)
+        {
+            return false;
+        }
+        bool seen[kMaxBattleMapNodes]{};
+        for (const std::uint16_t target : node.next)
+        {
+            if (target >= count || seen[target] || map.nodes[target].floor != node.floor + 1)
+            {
+                return false;
+            }
+            seen[target] = true;
+        }
+    }
+    return true;
+}
 
 std::vector<std::uint8_t> EncodePayload(const Message& message, std::uint16_t* typeOut)
 {
+    if (const auto* start = std::get_if<StartBattleMessage>(&message);
+        start && start->map && !IsValidBattleMap(*start->map))
+    {
+        return {};
+    }
+    if (const auto* envelope = std::get_if<CommandEnvelopeMessage>(&message))
+    {
+        const auto* potion = std::get_if<UsePotionCommand>(&envelope->envelope.command);
+        if (potion && !potion->slot.has_value())
+        {
+            return {};
+        }
+    }
+    if (const auto* frame = std::get_if<BattleFrameMessage>(&message))
+    {
+        for (const auto& event : frame->frame.events)
+        {
+            const auto* changed = std::get_if<CardChangedEvent>(&event.data);
+            if (changed && !IsValidCardChangedEvent(*changed)) return {};
+        }
+    }
     BinaryWriter writer;
     WritePayload(writer, message);
     if (typeOut != nullptr)
@@ -1154,6 +1600,10 @@ std::vector<std::uint8_t> EncodeMessage(const Message& message)
 {
     std::uint16_t type = 0;
     const std::vector<std::uint8_t> payload = EncodePayload(message, &type);
+    if (type == 0)
+    {
+        return {};
+    }
     BinaryWriter writer;
     writer.Raw(kMagic, 4);
     writer.U16(kProtocolVersion);
@@ -1211,6 +1661,21 @@ DecodeStatus DecodeMessage(std::uint16_t type, const std::uint8_t* payload,
         break;
     case MessageType::ProtocolError:
         ok = ReadInto(reader, out, ReadProtocolErrorMessage);
+        break;
+    case MessageType::AdventureAction:
+        ok = ReadInto(reader, out, ReadAdventureActionMessage);
+        break;
+    case MessageType::AdventureState:
+        ok = ReadInto(reader, out, ReadAdventureStateMessage);
+        break;
+    case MessageType::LeaveRoomRequest:
+        ok = ReadInto(reader, out, ReadLeaveRoomRequest);
+        break;
+    case MessageType::LeaveRoomAck:
+        ok = ReadInto(reader, out, ReadLeaveRoomAck);
+        break;
+    case MessageType::RoomPausedNotice:
+        ok = ReadInto(reader, out, ReadRoomPausedNotice);
         break;
     default:
         return DecodeStatus::UnknownType;
@@ -1285,7 +1750,7 @@ FrameStatus FrameDecoder::Next(FrameHeader* header, std::vector<std::uint8_t>* p
     const std::uint16_t type = static_cast<std::uint16_t>(frame[6]) |
                                static_cast<std::uint16_t>(static_cast<std::uint16_t>(frame[7]) << 8);
     if (type < static_cast<std::uint16_t>(MessageType::JoinRoomRequest) ||
-        type > static_cast<std::uint16_t>(MessageType::ProtocolError))
+        type > static_cast<std::uint16_t>(MessageType::RoomPausedNotice))
     {
         fatalStatus_ = FrameStatus::UnknownMessage;
         return fatalStatus_;

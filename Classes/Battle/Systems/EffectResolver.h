@@ -9,6 +9,7 @@
 #define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_EFFECTRESOLVER_H_
 
 #include <memory>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -41,7 +42,9 @@ class EffectResolver {
    ***************************************************************************/
   static EffectResolution Resolve(
       const std::vector<EffectSpec>& effects, EntityId actor,
-      const std::vector<EntityId>& command_targets);
+      const std::vector<EntityId>& command_targets,
+      bool card_modifier = true, bool card_attack = false,
+      std::optional<EntityId> actor_status_source = std::nullopt);
 };
 
 }  // namespace cts::battle

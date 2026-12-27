@@ -1,11 +1,14 @@
 ﻿#ifndef COCOSTHESPIRE_CLASSES_MODEL_BATTLE_STATE_H_
 #define COCOSTHESPIRE_CLASSES_MODEL_BATTLE_STATE_H_
 
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <random>
 #include <vector>
 
 #include "Battle/Systems/BattleEventDispatcher.h"
+#include "Battle/Systems/EnemyGold.h"
 #include "Common/Ids.h"
 #include "Core/Contracts/BattleTypes.h"
 #include "Model/EnemyState.h"
@@ -45,6 +48,24 @@ namespace cts::battle
 
   // 房主独立敌人决策流，不使用任何玩家的 shuffleRandom。
   std::mt19937_64 enemyDecisionRandom{};
+  // 联机合作规则开关；由 BattleSetup 传入，仅影响敌人攻击型目标选择。
+  bool enemyHitsAllPlayers = false;
+  // Fixed at admission; deaths and revivals never change the multiplier.
+  int enemyScalingMultiplier = kEnemyScalingDenominator;
+  std::vector<CardDefinitionId> monsterPlayedThisRound;  // 模仿：全队出牌顺序。
+  std::map<PlayerId, unsigned> monsterHearingPlaysThisRound;
+  std::optional<std::uint64_t> monsterPrivateSeed;
+  EnemyDefeatBatchState defeatBatch;
+  EnemyGold enemyGold;
+  // 开局实例分配结束后设置；新实例单调递增，死亡删除也不重用编号。
+  std::uint64_t nextCardInstanceId = 1;
+  // 本场按需校验并登记的可信定义，不写回永久牌组或全局卡库。
+  std::vector<CardDefinition> generatedCardDefinitions;
+  // 借用已装配的只读注册表，供触发、报价和自动打出校验。只在本场有效。
+  const ContentRegistry* content = nullptr;
+  // One token for the actual move and all of its attack segments, not for the intent or round.
+  std::optional<EntityId> actingEnemy;
+  std::uint64_t enemyActionSequence = 0;
 };
 
 } // namespace cts::battle

@@ -29,7 +29,8 @@ class GainBlockAction final : public GameAction {
     返 回 值：无。
     说    明：构造不修改战斗状态。
    ***************************************************************************/
-  GainBlockAction(EntityId target, std::int32_t amount);
+  GainBlockAction(EntityId target, std::int32_t amount,
+                  bool card_modifier = false);
 
   /***************************************************************************
     函数名称：advance
@@ -44,6 +45,7 @@ class GainBlockAction final : public GameAction {
  private:
   EntityId target_;
   std::int32_t amount_;
+  bool card_modifier_;  // 仅卡牌格挡应用敏捷与脆弱。
 };
 
 }  // namespace cts::battle

@@ -126,6 +126,7 @@ bool HookSystem::Valid(const BattleState& state,
       case HookPoint::TurnStarting:
       case HookPoint::CardResolved:
       case HookPoint::TurnEnding:
+      case HookPoint::AfterNormalDraw:
         break;
       default:
         return false;

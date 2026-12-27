@@ -162,7 +162,7 @@ bool runChoiceTests() {
                    "Choice: replay after consumption rejected") && passed;
     if (reply.selection) {
       const auto invalid = MoveSelectedHandCards(state, *reply.selection,
-                                                 CardZone::Draw);
+                                                 CardZone::Resolving);
       passed = check(invalid == ChoiceMoveResult::InvalidSelection &&
                          state.players[0].piles.hand.size() == 2,
                      "Choice move: illegal destination no mutation") && passed;

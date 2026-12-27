@@ -9,6 +9,8 @@
 
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Systems/DrawSystem.h"
+#include "Battle/Systems/CardTriggers.h"
+#include "Model/BattleState.h"
 
 namespace cts::battle {
 
@@ -30,7 +32,15 @@ ReshuffleAction::ReshuffleAction(PlayerId player) : player_(player) {}
  ***************************************************************************/
 StepResult ReshuffleAction::advance(ActionContext& context,
                                     const ResumeInput&) {
-  const auto result = DrawSystem::Reshuffle(context.state(), player_);
+  std::vector<CardInstanceId> moved;
+  const auto result = DrawSystem::Reshuffle(context.state(), player_, &moved);
+  if (result == ShuffleResult::Shuffled) {
+    const auto* seat = context.state().findPlayer(player_);
+    if (seat) {
+      QueueCardTriggers(context, seat->entity, CardTiming::Shuffled);
+      EventRelicRuntime::QueueAfterReshuffle(context, player_, moved);
+    }
+  }
   if (result == ShuffleResult::Fault) {
     return ActionFault{ActionFaultCode::StateInvariant};
   }

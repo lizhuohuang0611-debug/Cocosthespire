@@ -7,10 +7,13 @@
 
 #include "Battle/Actions/GainBlockAction.h"
 
+#include <algorithm>
 #include <limits>
 
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/CardTriggers.h"
+#include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -22,8 +25,9 @@ namespace cts::battle {
   返 回 值：无。
   说    明：ID 和数值按值保存。
  ***************************************************************************/
-GainBlockAction::GainBlockAction(EntityId target, std::int32_t amount)
-    : target_(target), amount_(amount) {}
+GainBlockAction::GainBlockAction(EntityId target, std::int32_t amount,
+                                 bool card_modifier)
+    : target_(target), amount_(amount), card_modifier_(card_modifier) {}
 
 /***************************************************************************
   函数名称：GainBlockAction::advance
@@ -42,6 +46,7 @@ StepResult GainBlockAction::advance(ActionContext& context,
     return ActionFault{ActionFaultCode::InvalidEffect};
   }
   int* block = nullptr;
+  PlayerState* recipient = nullptr;
   bool alive = false;
   // EntityId 同时覆盖双方玩家和敌人，因此统一检查是否唯一。
   for (auto& player : state.players) {
@@ -49,6 +54,7 @@ StepResult GainBlockAction::advance(ActionContext& context,
       if (block) {
         return ActionFault{ActionFaultCode::StateInvariant};
       }
+      recipient = &player;
       block = &player.block;
       alive = player.isAlive();
     }
@@ -69,10 +75,32 @@ StepResult GainBlockAction::advance(ActionContext& context,
     return StepCompleted{};
   }
   // 在执行加法前检查上界，避免有符号整数溢出。
-  if (amount_ > std::numeric_limits<int>::max() - *block) {
+  std::int64_t actual = amount_;
+  if (card_modifier_) {
+    const auto dexterity = StatusSystem::EffectiveStacks(state, target_, kDexterityStatus);
+    const auto frail = StatusSystem::EffectiveStacks(state, target_, kFrailStatus);
+    const auto temporary = StatusSystem::EffectiveStacks(state, target_, kTemporaryDexterityStatus);
+    if (!dexterity || !frail || !temporary) return ActionFault{ActionFaultCode::StateInvariant};
+    // 调节气息跨轮保留，不能写入轮末清除的临时敏捷或永久属性。
+    const int bonus = recipient ? recipient->attackDexterity : 0;
+    actual = std::max<std::int64_t>(0, actual + *dexterity + *temporary + bonus);
+    if (*frail > 0) actual = actual * 3 / 4;
+  }
+  if (!actual) return StepCompleted{};
+  const auto round = state.stamp.round;
+  const bool first = recipient && round && card_modifier_ && recipient->firstCardBlock &&
+                     recipient->firstBlockRound != round;
+  if (recipient && round) {
+    if (card_modifier_ && recipient->noCardBlockUntil >= round) return StepCompleted{};
+    if (recipient->doubleBlockRound == round) actual *= 2;
+    if (first) actual *= 2;
+  }
+  if (actual > std::numeric_limits<int>::max() - *block) {
     return ActionFault{ActionFaultCode::StateInvariant};
   }
-  *block += amount_;
+  *block += static_cast<int>(actual);
+  if (first) recipient->firstBlockRound = round;
+  QueueCardTriggers(context, target_, CardTiming::GainedBlock);
   return StepCompleted{};
 }
 

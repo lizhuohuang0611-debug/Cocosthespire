@@ -12,6 +12,13 @@ namespace cts::content {
 inline constexpr battle::CharacterDefinitionId kIroncladCharacter{1};
 inline constexpr battle::CharacterDefinitionId kSilentCharacter{2};
 inline constexpr battle::CharacterDefinitionId kRoninCharacter{3};
+
+// B04 试玩参数，独立于另外两名角色，调整时同步更新浪人角色设计。
+inline constexpr int kRoninMaxHp = 75;
+inline constexpr int kRoninStartingGold = 99;
+inline constexpr int kRoninBaseEnergy = 3;
+inline constexpr unsigned kRoninDrawPerTurn = 5;
+
 inline constexpr battle::RelicDefinitionId kBurningBlood{1};
 inline constexpr battle::RelicDefinitionId kSnakeRing{2};
 inline constexpr battle::RelicDefinitionId kMindsEye{3};

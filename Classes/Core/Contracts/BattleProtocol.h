@@ -63,13 +63,24 @@ struct ChooseCardsCommand {
 };
 
 /***************************************************************************
+  类型名称：UsePotionCommand
+  功    能：请求在战斗中使用一瓶已持有的药水。
+  说    明：只携带药水定义身份与目标；库存校验由冒险层负责。
+ ***************************************************************************/
+struct UsePotionCommand {
+  PotionDefinitionId potion{};
+  std::vector<EntityId> targets;
+  std::optional<std::uint32_t> slot;
+};
+
+/***************************************************************************
   类型名称：BattleCommand
   功    能：统一命令载荷
   说    明：公共值类型；不持有内部状态引用。
  ***************************************************************************/
 using BattleCommand = std::variant<
   PlayCardCommand, EndTurnCommand, CancelEndTurnCommand,
-  ChooseTargetCommand, ChooseCardsCommand
+  ChooseTargetCommand, ChooseCardsCommand, UsePotionCommand
 >;
 
 /***************************************************************************
@@ -82,6 +93,7 @@ struct ChoiceView {
   PlayerId owner;
   TargetRule rule;
   std::vector<std::variant<EntityId, CardInstanceId>> options;
+  std::vector<CardView> cardOptions;  // 仅公开本次合法选牌候选；不公开牌堆顺序。
 };
 
 /***************************************************************************
@@ -105,6 +117,8 @@ struct PlayerView {
   bool ready;
   std::vector<CardView> hand;
   PileCounts piles;
+  std::vector<PotionDefinitionId> potions;
+  std::uint32_t potionCapacity = 0;
 };
 
 /***************************************************************************
@@ -115,6 +129,7 @@ struct PlayerView {
 struct EnemyView {
   CombatantView combatant;
   std::optional<EnemyIntent> intent;
+  std::uint32_t phase = 1;
 };
 
 /***************************************************************************
@@ -274,15 +289,68 @@ struct BattleEndedEvent {
 };
 
 /***************************************************************************
+  类型名称：EnergyGainedEvent / HpHealedEvent
+  功    能：通知一次已实际发生的回能或生命恢复。
+  说    明：amount 为正的实际增量，不是请求值；零增量无事件。
+ ***************************************************************************/
+struct EnergyGainedEvent { PlayerId player; std::int32_t amount; };
+struct HpHealedEvent { PlayerId player; std::int32_t amount; };
+
+/***************************************************************************
   类型名称：BattleEventData
   功    能：统一事件载荷（P5B 已接入）
   说    明：公共值类型；不持有内部状态引用。
  ***************************************************************************/
+/***************************************************************************
+  类型名称：EnemyPhaseChangedEvent
+  功    能：记录同一敌人恢复第二条生命的实际变化。
+  说    明：不是敌人死亡事件；客户端按快照恢复阶段。
+ ***************************************************************************/
+struct EnemyPhaseChangedEvent {
+  EntityId enemy;
+  std::uint32_t phase;
+  std::int32_t hp, maxHp;
+};
+enum class CardChangeKind { Acquired, Transformed };
+
+// The card and zone are captured just after mutation, in Hand, Discard, or Exhaust.
+// The event is not published if that instance is hidden or gone at the commit boundary.
+// Acquired means a new battle instance, including copies; it never includes the source.
+// Transformed keeps the instance ID and includes only its previous definition and form.
+struct CardChangedEvent {
+  PlayerId player;
+  CardChangeKind kind;
+  CardView card;
+  CardZone zone;
+  std::optional<DeckEntry> previous;
+};
+
+// Owner-only notices for committed hidden results. No previous face, instance,
+// zone, or position. Outcomes are sorted by face, not in mutation or pile order.
+// Network delivery keeps the same sequence, with only the recipient's outcomes.
+struct HiddenCardChange {
+  PlayerId player;
+  CardChangeKind kind;
+  DeckEntry result;
+};
+struct PrivateCardChangeEvent {
+  std::vector<HiddenCardChange> outcomes;
+};
+
+// The contributing seat's status-driven attack delta, before block and card
+// relic modifiers. Both amounts are nonnegative and at least one is positive.
+struct AllyAttackAssistEvent {
+  PlayerId player;
+  std::int32_t prevented, bonus;
+};
+
 using BattleEventData = std::variant<
   CardPlayedEvent, CardDrawnEvent, CardMovedEvent, PileReshuffledEvent,
   DamageAppliedEvent, StatusChangedEvent, EnemyIntentChangedEvent, EnemyDiedEvent,
   ReadyChangedEvent, PhaseChangedEvent, ChoiceRequestedEvent,
-  PlayerDiedEvent, PlayerRevivedEvent, BattleEndedEvent
+  PlayerDiedEvent, PlayerRevivedEvent, BattleEndedEvent,
+  EnergyGainedEvent, HpHealedEvent, EnemyPhaseChangedEvent, CardChangedEvent, PrivateCardChangeEvent,
+  AllyAttackAssistEvent
 >;
 
 /***************************************************************************
@@ -398,6 +466,12 @@ struct PlayerSetup {
   std::int32_t maxHp;
   std::vector<DeckEntry> permanentDeck;
   std::vector<RelicDefinitionId> relics;
+  std::int32_t gold = 0;  // 房主的开战余额，仅用于权威托管；不下发。
+  std::vector<PotionDefinitionId> potions;
+  std::uint32_t potionCapacity = 0;
+  bool canGainPotion = true;
+  bool sacredBark = false;
+  bool lizardTail = false;
 };
 
 /***************************************************************************
@@ -410,6 +484,10 @@ struct BattleSetup {
   std::uint64_t seed;
   std::vector<PlayerSetup> players;
   std::vector<EnemyDefinitionId> encounter;
+  // 旧调用方的入场元数据；实际敌方攻击规则由权威核心按开战席位数确定。
+  bool enemyHitsAllPlayers = false;
+  // Trusted adventure classification; never sent on the wire. Unset retains legacy tuning.
+  std::optional<EnemyScalingProfile> enemyScaling;
 };
 
 /***************************************************************************

@@ -1,0 +1,3031 @@
+diff --git a/Classes/Battle/Actions/PlayCardAction.cpp b/Classes/Battle/Actions/PlayCardAction.cpp
+index 0a91332aac09dc02affdca00bd2e9ba35ac7a564..f718a85549ea590ebffc98dbc7e0b5338f86cf2d 100644
+--- a/Classes/Battle/Actions/PlayCardAction.cpp
++++ b/Classes/Battle/Actions/PlayCardAction.cpp
+@@ -9,17 +9,51 @@
+ #include <algorithm>
+ #include <cstddef>
+ #include <iterator>
++#include <limits>
+ #include <memory>
++#include <optional>
+ #include <utility>
++#include <vector>
+ 
+ #include "Battle/Actions/ActionContext.h"
++#include "Battle/Actions/DamageAction.h"
+ #include "Battle/Systems/BattleLifecycle.h"
+ #include "Battle/Systems/CardPileSystem.h"
++#include "Battle/Systems/EnemyCards.h"
+ #include "Model/BattleState.h"
+ 
+ namespace cts::battle {
+ namespace {
+ 
++// 只在本次离手的失血之后、牌面效果之前执行，重放不重新传播。
++class SpreadInfectionAction final : public GameAction {
++ public:
++  SpreadInfectionAction(PlayerId player, std::vector<CardInstanceId> neighbors)
++      : player_(player), neighbors_(std::move(neighbors)) {}
++
++  StepResult advance(ActionContext& context, const ResumeInput&) override {
++    auto& state = context.state();
++    const auto* player = state.findPlayer(player_);
++    if (!player) return ActionFault{ActionFaultCode::StateInvariant};
++    // HpLoss 不等同于主动支付 HpCost；队友存活时仍需取消死者的出牌链。
++    if (!player->isAlive()) return StepCancelChain{};
++    std::vector<CardInstance*> cards;
++    for (const auto id : neighbors_) {
++      auto* card = EnemyCards::HandCard(state, *player, id);
++      if (!card || card->infection == std::numeric_limits<int>::max()) {
++        return ActionFault{ActionFaultCode::StateInvariant};
++      }
++      cards.push_back(card);
++    }
++    for (auto* card : cards) ++card->infection;
++    return StepCompleted{};
++  }
++
++ private:
++  PlayerId player_;
++  std::vector<CardInstanceId> neighbors_;
++};
++
+ /***************************************************************************
+   类型名称：FinishPlayCardAction
+   功    能：执行普通出牌收尾。
+@@ -97,7 +131,22 @@ StepResult PlayCardAction::advance(ActionContext& context,
+     return ActionFault{ActionFaultCode::StateInvariant};
+   }
+ 
+-  // 先分配收尾对象及登记计划。若分配失败，尚未扣费或移牌。
++  const auto* card = EnemyCards::HandCard(state, *player, card_);
++  if (!card) return ActionFault{ActionFaultCode::StateInvariant};
++  const auto definition = card->definition;
++  const auto& hand = player->piles.hand;
++  const auto position = std::find(hand.begin(), hand.end(), card_);
++  const auto hand_index = static_cast<std::size_t>(std::distance(hand.begin(), position));
++  if (card->infection > 0) {
++    // 支付检查已通过，按离手前的真实顺序冻结邻居；移牌失败不会提交子计划。
++    std::vector<CardInstanceId> neighbors;
++    if (position != hand.begin()) neighbors.push_back(*std::prev(position));
++    if (std::next(position) != hand.end()) neighbors.push_back(*std::next(position));
++    context.scheduleFollowUp(std::make_unique<DamageAction>(
++        std::nullopt, player->entity, card->infection, DamageKind::HpLoss));
++    context.scheduleFollowUp(std::make_unique<SpreadInfectionAction>(
++        player_, std::move(neighbors)));
++  }
+   auto finish = std::make_unique<FinishPlayCardAction>(
+       player_, card_, destination_);
+   for (auto& effect : effects_) {
+@@ -106,14 +155,6 @@ StepResult PlayCardAction::advance(ActionContext& context,
+   context.scheduleFollowUp(std::move(finish));
+   if (after_finish_) context.scheduleFollowUp(std::move(after_finish_));
+ 
+-  // 在离手前获取实际位置，不能用实例 ID 推断手牌下标。
+-  const auto position = std::find(player->piles.hand.begin(),
+-                                  player->piles.hand.end(), card_);
+-  if (position == player->piles.hand.end()) {
+-    return ActionFault{ActionFaultCode::StateInvariant};
+-  }
+-  const auto hand_index = static_cast<std::size_t>(
+-      std::distance(player->piles.hand.begin(), position));
+   // 只有移牌成功才扣费；Move 会检查唯一归属及源区。
+   if (CardPileSystem::Move(state, player_, card_, CardZone::Hand,
+                            CardZone::Resolving) != CardMoveResult::Moved) {
+@@ -129,6 +170,7 @@ StepResult PlayCardAction::advance(ActionContext& context,
+   player->lastDrawn.clear();
+   player->lastDrawnBeforeMutation.reset();
+   player->lastDamage.reset();
++  state.playedThisRound.push_back(definition);
+   state.events.RecordCardPlayed(state, player_, card_, cost_);
+   return StepCompleted{};
+ }
+diff --git a/Classes/Battle/Actions/ReshuffleAction.cpp b/Classes/Battle/Actions/ReshuffleAction.cpp
+index c0e815c883908c1a24614eb7c1f867d3e02994be..1f5dd6c196daa773a79c51da7c136e7a1e231473 100644
+--- a/Classes/Battle/Actions/ReshuffleAction.cpp
++++ b/Classes/Battle/Actions/ReshuffleAction.cpp
+@@ -26,7 +26,8 @@ ReshuffleAction::ReshuffleAction(PlayerId player) : player_(player) {}
+   功    能：执行一次受检的洗牌。
+   输入参数：context：战斗状态；恢复输入不使用。
+   返 回 值：完成或内部故障。
+-  说    明：正常跳过不停止整个战斗，非法牌区则停止执行器。
++  说    明：回填和洗牌反应在同一事务内完成，成功后才允许继续抽牌；
++            跳过不触发反应，非法牌区或整组复制超限则停止执行器。
+  ***************************************************************************/
+ StepResult ReshuffleAction::advance(ActionContext& context,
+                                     const ResumeInput&) {
+diff --git a/Classes/Battle/Systems/BattleLifecycle.cpp b/Classes/Battle/Systems/BattleLifecycle.cpp
+index 55f82a586817db81ae636b7e7e8e736cd47616f3..b74cb764bef6b0b80e7050738a6227f5206d64d0 100644
+--- a/Classes/Battle/Systems/BattleLifecycle.cpp
++++ b/Classes/Battle/Systems/BattleLifecycle.cpp
+@@ -8,8 +8,10 @@
+ 
+ #include <algorithm>
+ 
+-#include "Model/BattleState.h"
++#include "Battle/Systems/EnemyDefeat.h"
++#include "Battle/Systems/EnemyReactions.h"
+ #include "Battle/Systems/StatusSystem.h"
++#include "Model/BattleState.h"
+ 
+ namespace cts::battle {
+ namespace {
+@@ -64,8 +66,7 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
+   if (!result.skipped) {
+     state.events.Record(DamageAppliedEvent{request.source, request.target,
+         request.kind, result.block_absorbed, result.hp_lost});
+-  }
+-  if (!result.skipped) {
++    EnemyReactions::RecordDamage(state, request, result);
+     for (auto& player : state.players) {
+       if (request.source == player.entity) {
+         player.lastDamage = DamageReadResult{request.target, request.kind,
+@@ -135,38 +136,23 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
+     }
+   }
+ 
+-  for (auto& enemy : state.enemies) {
+-    if (enemy.entity != request.target) continue;
+-    state.events.Record(EnemyDiedEvent{enemy.entity});
+-    if (enemy.intent) {
+-      enemy.intent.reset();
+-      state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
++  // 爆炸的每段仍要登记失血、退场及意图变更，但不能中断同一桶的其他目标或连锁。
++  const auto* source = request.source ? state.findEnemy(*request.source) : nullptr;
++  const bool explosion = source && source->traits.barrel && source->traits.retired &&
++                         request.kind == DamageKind::Attack;
++  if (auto* enemy = state.findEnemy(request.target)) {
++    const auto step = EnemyDefeat::OnZero(state, *enemy, explosion);
++    if (!std::holds_alternative<StepCompleted>(step)) return step;
++    if (enemy->hp == 0 && !enemy->traits.retired && (enemy->traits.ghoul || enemy->traits.linked)) {
++      for (auto& player : state.players) {
++        if (request.source == player.entity && player.lastDamage) player.lastDamage->killed = false;
++      }
+     }
+-    enemy.plannedMove.reset();
+-    break;
+-  }
+-
+-  // 初始化应保证至少一名玩家与一名敌人；空容器不能被当成全灭。
+-  const auto alive = [](const auto& entity) { return entity.isAlive(); };
+-  if (!state.players.empty() &&
+-      std::none_of(state.players.begin(), state.players.end(), alive)) {
+-    state.phase = BattlePhase::Defeat;
+-    state.outcome = BattleOutcome::Defeat;
+-    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+-    state.events.Record(BattleEndedEvent{BattleOutcome::Defeat});
+-    return StepCancelChain{};
+   }
+-  if (!state.players.empty() && !state.enemies.empty() &&
+-      std::any_of(state.players.begin(), state.players.end(), alive) &&
+-      std::none_of(state.enemies.begin(), state.enemies.end(), alive)) {
+-    state.phase = BattlePhase::VictorySettlement;
+-    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+-    return StepCancelChain{};
+-  }
+-
++  if (explosion) return StepCompleted{};
++  const auto outcome = EnemyDefeat::CheckOutcome(state);
+   // 烧血导致当前施放者死亡时，队友仍然可以开启下一条根行为链。
+-  return actor_died ? StepResult{StepCancelChain{}}
+-                    : StepResult{StepCompleted{}};
++  return actor_died ? StepResult{StepCancelChain{}} : outcome;
+ }
+ 
+ }  // namespace cts::battle
+diff --git a/Classes/Battle/Systems/BattleSystem.cpp b/Classes/Battle/Systems/BattleSystem.cpp
+index 37ca74ff9fbc74b04be43db3f17b5db116731b79..3193f3d6e687a86e1b25c22c59373d577ba5a60b 100644
+--- a/Classes/Battle/Systems/BattleSystem.cpp
++++ b/Classes/Battle/Systems/BattleSystem.cpp
+@@ -129,7 +129,7 @@ CardView HandCard(const BattleState& state,
+     throw std::logic_error("Snapshot missing card definition");
+   }
+   const auto& form = instance->upgraded ? *definition->upgraded : definition->base;
+-  return {id, instance->definition, instance->upgraded, form.energyCost};
++  return {id, instance->definition, instance->upgraded, form.energyCost, instance->infection};
+ }
+ 
+ /***************************************************************************
+@@ -735,4 +735,10 @@ BattleUpdate BattleSystem::abort(BattleId battle, BattleStopReason reason) {
+   }
+   return update;
+ }
++int BattleSystem::escapedGold(PlayerId owner, int available) const {
++  if (!session_ || !session_->state.outcome || !session_->state.goldEscaped || available <= 0) return 0;
++  const auto& victims = session_->state.stolenFrom;
++  return std::min(available, 15 * static_cast<int>(std::count(victims.begin(), victims.end(), owner)));
++}
++
+ }  // namespace cts::battle
+diff --git a/Classes/Battle/Systems/CardPileSystem.cpp b/Classes/Battle/Systems/CardPileSystem.cpp
+index 21cdde0efb66be61938940a98483613c3a7d6124..de65efcd0da2eaa2949c6078836ee22a5fbaf28d 100644
+--- a/Classes/Battle/Systems/CardPileSystem.cpp
++++ b/Classes/Battle/Systems/CardPileSystem.cpp
+@@ -93,8 +93,8 @@ namespace cts::battle
+     }
+ 
+     // 先查实例表，确认真实存在且唯一，再验证归属。
+-    const CardInstance *instance = nullptr;
+-    for (const auto &candidate : state.cardInstances)
++    CardInstance *instance = nullptr;
++    for (auto &candidate : state.cardInstances)
+     {
+       if (candidate.id == card)
+       {
+@@ -133,6 +133,7 @@ namespace cts::battle
+     // 若 push_back 分配失败，来源仍未改变。实例 ID 的删除不抛异常。
+     destination->push_back(card);
+     source->erase(position);
++    if (from == CardZone::Hand) instance->infection = 0;
+     // 普通或胜利收尾离开 Resolving 后，本次选择和位置不得流入下一张牌。
+     if (from == CardZone::Resolving && player->resolvingCard == card) {
+       player->resolvingHandIndex.reset();
+diff --git a/Classes/Battle/Systems/ChoiceSystem.cpp b/Classes/Battle/Systems/ChoiceSystem.cpp
+index 0b788da6043c7b5510f60e3dc4bc43924b929396..2cd9d4cdcef0e16ecb823cdf8d5166766994c761 100644
+--- a/Classes/Battle/Systems/ChoiceSystem.cpp
++++ b/Classes/Battle/Systems/ChoiceSystem.cpp
+@@ -392,6 +392,12 @@ ChoiceMoveResult MoveCardBatch(BattleState& state, PlayerId owner,
+   swap(player->piles, staged_player->piles);
+   swap(player->roundHistory, staged_player->roundHistory);
+   swap(player->battleHistory, staged_player->battleHistory);
++  // Move 不改变实例的数量和次序。感染只在整批成功时随手牌离开而清除。
++  if (source == CardZone::Hand) {
++    for (std::size_t i = 0; i < state.cardInstances.size(); ++i) {
++      state.cardInstances[i].infection = staged.cardInstances[i].infection;
++    }
++  }
+   // 仅在整批移牌验证成功后提交同一批值事件；原待发事件也随副本保留。
+   swap(state.events, staged.events);
+   return ChoiceMoveResult::Moved;
+diff --git a/Classes/Battle/Systems/DrawSystem.cpp b/Classes/Battle/Systems/DrawSystem.cpp
+index 8eef13722281180b3b432574f28229aef9bfde2f..a66f1672670b70b38e67b6c79efb337bf6655b79 100644
+--- a/Classes/Battle/Systems/DrawSystem.cpp
++++ b/Classes/Battle/Systems/DrawSystem.cpp
+@@ -10,12 +10,15 @@
+ #include <algorithm>
+ #include <cstddef>
+ #include <cstdint>
++#include <limits>
+ #include <random>
++#include <unordered_map>
+ #include <utility>
+ #include <vector>
+ 
+ #include "Battle/Systems/BattleLifecycle.h"
+ #include "Battle/Systems/CardPileSystem.h"
++#include "Battle/Systems/StatusSystem.h"
+ #include "Model/BattleState.h"
+ #include "Model/CardPiles.h"
+ 
+@@ -92,6 +95,108 @@ bool ValidDiscard(const BattleState& state, const PlayerState& player) {
+   return true;
+ }
+ 
++void Refill(BattleState& state, PlayerState& owner) {
++  owner.piles.draw.swap(owner.piles.discard);
++  Shuffle(owner.piles.draw, owner.shuffleRandom);
++  state.events.Record(PileReshuffledEvent{owner.player,
++      static_cast<std::uint32_t>(owner.piles.draw.size())});
++}
++
++// 在洗回后的暂存状态中校验全部实例和归属。只按牌区顺序取快照，
++// 哈希表用于查重而不决定副本顺序；每条记录必须恰好被消费一次。
++bool SnapshotDeck(const BattleState& state, const PlayerState& owner,
++                  std::vector<CardInstance>& snapshot) {
++  std::unordered_map<CardInstanceId, const CardInstance*> remaining;
++  remaining.reserve(state.cardInstances.size());
++  for (const auto& card : state.cardInstances) {
++    if (card.id == CardInstanceId{} ||
++        static_cast<std::uint64_t>(card.id) >= state.nextCardInstanceId ||
++        !remaining.emplace(card.id, &card).second) return false;
++  }
++  for (const auto& seat : state.players) {
++    const auto& p = seat.piles;
++    for (const auto* zone : {&p.hand, &p.draw, &p.discard, &p.resolving, &p.exhaust}) {
++      const bool copy = &seat == &owner && zone != &p.resolving && zone != &p.exhaust;
++      for (const auto id : *zone) {
++        const auto it = remaining.find(id);
++        if (it == remaining.end() || it->second->owner != seat.player) return false;
++        if (copy) snapshot.push_back(*it->second);
++        remaining.erase(it);
++      }
++    }
++  }
++  return remaining.empty();
++}
++
++// 在线性时间内随机插入所有副本。先给原牌留空位，新增 ID 每次
++// 与一个均匀选取的位置交换，最后再依原顺序填空，不重洗原牌。
++void InsertCopies(BattleState& state, PlayerState& owner,
++                  const std::vector<CardInstance>& snapshot) {
++  auto& draw = owner.piles.draw;
++  std::vector<CardInstanceId> slots(draw.size());
++  slots.reserve(draw.size() + snapshot.size());
++  state.cardInstances.reserve(state.cardInstances.size() + snapshot.size());
++  for (auto copy : snapshot) {
++    copy.id = CardInstanceId{state.nextCardInstanceId++};
++    copy.infection = 0;
++    state.cardInstances.push_back(copy);
++    slots.push_back(copy.id);
++    const auto index = UniformIndex(owner.effectRandom, slots.size());
++    std::swap(slots.back(), slots[index]);
++  }
++  auto original = draw.begin();
++  for (auto& id : slots) {
++    if (id == CardInstanceId{}) id = *original++;
++  }
++  draw.swap(slots);
++}
++
++bool Shatters(const EnemyState& enemy) {
++  return enemy.isAlive() && enemy.traits.shatter;
++}
++
++ShuffleResult ReshuffleWithCopies(BattleState& state, PlayerState& owner) {
++  // 整组反应不受主动造牌规格的 count 限制，但共用 P8 全场实例容量。
++  constexpr std::size_t kMaxInstances = 16384;
++  if (owner.piles.discard.size() > kMaxInstances) return ShuffleResult::Fault;
++  const auto count = owner.piles.hand.size() + owner.piles.discard.size();
++  if (count > kMaxInstances || state.cardInstances.size() > kMaxInstances - count ||
++      state.nextCardInstanceId == 0 ||
++      state.nextCardInstanceId > std::numeric_limits<std::uint64_t>::max() - count) {
++    return ShuffleResult::Fault;
++  }
++  // 回填、复制、状态及其事件是同一个事务；失败不消耗任一随机流。
++  BattleState staged = state;
++  auto& player = *staged.findPlayer(owner.player);
++  Refill(staged, player);
++  std::vector<CardInstance> snapshot;
++  snapshot.reserve(count);
++  if (!SnapshotDeck(staged, player, snapshot) || snapshot.size() != count) {
++    return ShuffleResult::Fault;
++  }
++  for (const auto& enemy : staged.enemies) {
++    if (!Shatters(enemy)) continue;
++    if (StatusSystem::Apply(staged, enemy.entity, enemy.entity, kShatterStatus, 1) !=
++            StatusResult::Changed ||
++        StatusSystem::Apply(staged, enemy.entity, enemy.entity, kStrengthStatus, 2) !=
++            StatusResult::Changed) return ShuffleResult::Fault;
++  }
++  InsertCopies(staged, player, snapshot);
++
++  // 保持玩家和敌人对象地址稳定，其他席位的牌区与引擎均不变。
++  owner.piles.draw.swap(player.piles.draw);
++  owner.piles.discard.clear();
++  owner.shuffleRandom = player.shuffleRandom;
++  owner.effectRandom = player.effectRandom;
++  state.cardInstances.swap(staged.cardInstances);
++  state.nextCardInstanceId = staged.nextCardInstanceId;
++  for (std::size_t i = 0; i < state.enemies.size(); ++i) {
++    if (Shatters(state.enemies[i])) state.enemies[i].statuses.swap(staged.enemies[i].statuses);
++  }
++  state.events = std::move(staged.events);
++  return ShuffleResult::Shuffled;
++}
++
+ }  // namespace
+ 
+ /***************************************************************************
+@@ -177,15 +282,13 @@ ShuffleResult DrawSystem::Reshuffle(BattleState& state, PlayerId player) {
+     return ShuffleResult::Fault;
+   }
+   auto* owner = state.findPlayer(player);
++  if (std::any_of(state.enemies.begin(), state.enemies.end(), Shatters)) {
++    return ReshuffleWithCopies(state, *owner);
++  }
+   if (!ValidDiscard(state, *owner)) {
+     return ShuffleResult::Fault;
+   }
+-  // draw 此时为空，swap 直接交换两份 vector 的内容与所有权。
+-  // 不逐张移牌，因此不会因前几张合法、后一张非法而留下半套洗牌。
+-  owner->piles.draw.swap(owner->piles.discard);
+-  Shuffle(owner->piles.draw, owner->shuffleRandom);
+-  state.events.Record(PileReshuffledEvent{player,
+-      static_cast<std::uint32_t>(owner->piles.draw.size())});
++  Refill(state, *owner);
+   return ShuffleResult::Shuffled;
+ }
+ 
+diff --git a/Classes/Battle/Systems/EnemyCards.cpp b/Classes/Battle/Systems/EnemyCards.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..633378e842d1a3d844bcd3ea0f175ebef20e897b
+--- /dev/null
++++ b/Classes/Battle/Systems/EnemyCards.cpp
+@@ -0,0 +1,134 @@
++#include "Battle/Systems/EnemyCards.h"
++
++#include <algorithm>
++#include <cstdint>
++#include <limits>
++#include <memory>
++#include <optional>
++#include <random>
++#include <vector>
++
++#include "Battle/Actions/ActionContext.h"
++#include "Battle/Actions/DamageAction.h"
++#include "Battle/Systems/BattleLifecycle.h"
++#include "Battle/Systems/CardMutationSystem.h"
++#include "Model/BattleState.h"
++
++namespace cts::battle {
++namespace {
++
++StepResult Fault() { return ActionFault{ActionFaultCode::StateInvariant}; }
++
++// 从同一优先级中无放回取样。全选无需消耗随机流。
++void Choose(std::vector<CardInstance*>& pool, std::mt19937_64& random,
++            std::vector<CardInstance*>& chosen) {
++  while (!pool.empty() && chosen.size() < 2) {
++    if (pool.size() > 2 - chosen.size()) {
++      const auto bound = static_cast<std::uint64_t>(pool.size());
++      const auto threshold = (std::uint64_t{0} - bound) % bound;
++      std::uint64_t value;
++      do { value = random(); } while (value < threshold);
++      std::swap(pool[static_cast<std::size_t>(value % bound)], pool.back());
++    }
++    chosen.push_back(pool.back());
++    pool.pop_back();
++  }
++}
++
++}  // namespace
++
++CardInstance* EnemyCards::HandCard(BattleState& state, const PlayerState& player,
++                                  CardInstanceId id) {
++  const auto& hand = player.piles.hand;
++  if (std::count(hand.begin(), hand.end(), id) != 1) return nullptr;
++  CardInstance* found = nullptr;
++  for (auto& card : state.cardInstances) {
++    if (card.id != id) continue;
++    if (found || card.owner != player.player || card.infection < 0) return nullptr;
++    found = &card;
++  }
++  return found;
++}
++
++StepResult EnemyCards::AfterDraw(ActionContext& context, PlayerId player) {
++  auto& state = context.state();
++  if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
++  auto* owner = state.findPlayer(player);
++  if (!owner) return Fault();
++  if (!owner->isAlive() || std::none_of(state.enemies.begin(), state.enemies.end(),
++      [](const auto& enemy) { return enemy.isAlive() && enemy.traits.infection; })) {
++    return StepCompleted{};
++  }
++  std::vector<CardInstance*> fresh, infected, chosen;
++  for (const auto id : owner->piles.hand) {
++    auto* card = HandCard(state, *owner, id);
++    if (!card) return Fault();
++    (card->infection ? infected : fresh).push_back(card);
++  }
++  auto random = owner->effectRandom;
++  Choose(fresh, random, chosen);
++  Choose(infected, random, chosen);
++  for (const auto* card : chosen) {
++    if (card->infection == std::numeric_limits<int>::max()) return Fault();
++  }
++  for (auto* card : chosen) ++card->infection;
++  owner->effectRandom = random;
++  return StepCompleted{};
++}
++
++bool EnemyCards::IsBurn(const BattleState& state, CardDefinitionId definition) {
++  // 施加者死亡不改变已生成牌的身份；原位变牌则按新定义处理。
++  return definition != CardDefinitionId{} && std::any_of(
++      state.enemies.begin(), state.enemies.end(), [&](const auto& enemy) {
++        return enemy.traits.burnCard == definition;
++      });
++}
++
++StepResult EnemyCards::BeforeDiscard(ActionContext& context, PlayerId player) {
++  auto& state = context.state();
++  if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
++  const auto* owner = state.findPlayer(player);
++  if (!owner) return Fault();
++  if (!owner->isAlive() || std::none_of(state.enemies.begin(), state.enemies.end(),
++      [](const auto& enemy) { return enemy.traits.burnCard != CardDefinitionId{}; })) {
++    return StepCompleted{};
++  }
++  for (const auto id : owner->piles.hand) {
++    const auto* card = HandCard(state, *owner, id);
++    if (!card) return Fault();
++    if (IsBurn(state, card->definition)) {
++      context.scheduleFollowUp(std::make_unique<DamageAction>(
++          std::nullopt, owner->entity, 2, DamageKind::NonAttack));
++    }
++  }
++  return StepCompleted{};
++}
++
++StepResult EnemyCards::Burn(ActionContext& context, EntityId target, CardZone zone,
++                           const ContentRegistry& registry) {
++  auto& state = context.state();
++  if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
++  if (zone != CardZone::Hand && zone != CardZone::Discard) return Fault();
++  const PlayerState* owner = nullptr;
++  for (const auto& player : state.players) {
++    if (player.entity != target) continue;
++    if (owner) return Fault();
++    owner = &player;
++  }
++  if (!owner) return Fault();
++  if (!owner->isAlive()) return StepCompleted{};
++  CardDefinitionId burn{};
++  for (const auto& enemy : state.enemies) {
++    const auto id = enemy.traits.burnCard;
++    if (id == CardDefinitionId{}) continue;
++    if (burn != CardDefinitionId{} && burn != id) return Fault();
++    burn = id;
++  }
++  if (burn == CardDefinitionId{} || !CardMutationSystem::Generate(
++      state, registry, {owner->player}, GenerateCardsSpec{{{burn, false}}, 2, zone})) {
++    return Fault();
++  }
++  return StepCompleted{};
++}
++
++}  // namespace cts::battle
+diff --git a/Classes/Battle/Systems/EnemyCards.h b/Classes/Battle/Systems/EnemyCards.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..09153d30e7d6a4b9ffb9a6f61335de3f6645dd4f
+--- /dev/null
++++ b/Classes/Battle/Systems/EnemyCards.h
+@@ -0,0 +1,27 @@
++#ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_ENEMY_CARDS_H_
++#define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_ENEMY_CARDS_H_
++
++#include "Battle/Actions/GameAction.h"
++#include "Core/Contracts/ContentTypes.h"
++
++namespace cts::battle {
++struct BattleState;
++struct CardInstance;
++struct PlayerState;
++class ContentRegistry;
++
++// 按遭遇能力处理手牌；回合入口在各席位实际抽牌后、弃牌前分别调用一次。
++class EnemyCards {
++ public:
++  static StepResult AfterDraw(ActionContext& context, PlayerId player);
++  static StepResult BeforeDiscard(ActionContext& context, PlayerId player);
++  static StepResult Burn(ActionContext& context, EntityId target, CardZone zone,
++                         const ContentRegistry& registry);
++  static bool IsBurn(const BattleState& state, CardDefinitionId definition);
++  // 仅在当前步骤内借用；失血可能使玩家退场并移除实例。
++  static CardInstance* HandCard(BattleState& state, const PlayerState& player,
++                                CardInstanceId id);
++};
++
++}  // namespace cts::battle
++#endif  // COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_ENEMY_CARDS_H_
+diff --git a/Classes/Battle/Systems/EnemyDefeat.cpp b/Classes/Battle/Systems/EnemyDefeat.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..655b9805486048a735d7eacc82f87272de2dfd51
+--- /dev/null
++++ b/Classes/Battle/Systems/EnemyDefeat.cpp
+@@ -0,0 +1,256 @@
++#include "Battle/Systems/EnemyDefeat.h"
++
++#include <algorithm>
++#include <cstdint>
++#include <limits>
++#include <vector>
++
++#include "Battle/Actions/ActionContext.h"
++#include "Battle/Systems/BattleLifecycle.h"
++#include "Battle/Systems/StatusSystem.h"
++#include "Model/BattleState.h"
++
++namespace cts::battle {
++namespace {
++
++ActionFault Fault() { return {ActionFaultCode::StateInvariant}; }
++
++void ClearIntent(BattleState& state, EnemyState& enemy) {
++  if (enemy.intent) {
++    enemy.intent.reset();
++    state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
++  }
++  enemy.plannedMove.reset();
++}
++
++void Retire(BattleState& state, EnemyState& enemy) {
++  auto& traits = enemy.traits;
++  if (traits.retired) return;
++  traits.retired = true;
++  traits.wakeRound = 0;
++  traits.stunned = false;
++  if (traits.linked) {
++    traits.feignUsed = false;
++    traits.savedStrength = 0;
++  }
++  state.events.Record(EnemyDiedEvent{enemy.entity});
++  ClearIntent(state, enemy);
++}
++
++// 失效不是又一次击杀，也不能触发炸药桶的归零分支。
++void Disarm(BattleState& state) {
++  for (auto& enemy : state.enemies) {
++    if (!enemy.traits.barrel || !enemy.isAlive()) continue;
++    enemy.hp = 0;
++    enemy.traits.retired = true;
++    ClearIntent(state, enemy);
++  }
++}
++
++// 死士的 feignUsed 仅标记本次新倒下、尚未结算复仇；不限制下次假死。
++// 按倒下者逐一发放，避免同批靠后归零者临时获得力量并保存到下次复活。
++StepResult SettleRevenge(BattleState& state) {
++  for (auto& fallen : state.enemies) {
++    if (!fallen.traits.linked || !fallen.traits.feignUsed) continue;
++    for (const auto& ally : state.enemies) {
++      if (ally.traits.linked && ally.isAlive() &&
++          StatusSystem::Apply(state, fallen.entity, ally.entity, kStrengthStatus, 2) == StatusResult::Fault) {
++        return Fault();
++      }
++    }
++    fallen.traits.feignUsed = false;
++  }
++  return StepCompleted{};
++}
++
++StepResult Revive(BattleState& state, EnemyState& enemy) {
++  auto& traits = enemy.traits;
++  const int hp = traits.linked ? 15 : 12;
++  if (enemy.maxHp < hp || state.stamp.round == std::numeric_limits<std::uint32_t>::max()) return Fault();
++  enemy.hp = hp;
++  enemy.block = 0;
++  traits.wakeRound = 0;
++  traits.skipAction = true;
++  if (traits.ghoul) traits.firstRound = state.stamp.round + 1;
++  // 状态系统不修改零血目标。恢复实体后统一清理，不继承中毒或临时力量。
++  while (!enemy.statuses.empty()) {
++    if (StatusSystem::Remove(state, enemy.entity, enemy.statuses.back().type, std::nullopt) !=
++        StatusResult::Changed) return Fault();
++  }
++  if (traits.linked && traits.savedStrength != 0 &&
++      StatusSystem::Apply(state, enemy.entity, enemy.entity, kStrengthStatus, traits.savedStrength) ==
++          StatusResult::Fault) return Fault();
++  traits.savedStrength = 0;
++  // 复活后的 HP 由快照同步。EnemyPhaseChangedEvent 只允许满血进入第 2 阶段。
++  return StepCompleted{};
++}
++
++// 定时到期和被击杀走同一入口。桶已退场，不能安排要求攻击者存活的普通攻击动作；
++// 直接组合其底层的攻击修正、伤害解析和生命周期，整条连锁只在最后检查胜负。
++StepResult Detonate(BattleState& state, EntityId first) {
++  const auto caster = std::find_if(state.players.begin(), state.players.end(),
++      [](const auto& player) { return !player.piles.resolving.empty(); });
++  std::vector<EntityId> pending{first};
++  bool bomberDied = false;
++  for (std::size_t i = 0; i < pending.size(); ++i) {
++    const auto source = pending[i];
++    auto* barrel = state.findEnemy(source);
++    if (!barrel || !barrel->traits.barrel) return Fault();
++    if (barrel->traits.retired) continue;
++    barrel->hp = 0;
++    Retire(state, *barrel);
++
++    std::vector<EntityId> targets;
++    for (const auto& p : state.players) if (p.isAlive()) targets.push_back(p.entity);
++    for (const auto& e : state.enemies) if (e.isAlive()) targets.push_back(e.entity);
++    for (const auto target : targets) {
++      const auto amount = StatusSystem::AttackAmount(state, source, target, 8);
++      if (!amount) return Fault();
++      const DamageRequest request{source, target, *amount, DamageKind::Attack};
++      const auto hit = DamageResolver::Resolve(state, request);
++      if (const auto* fault = std::get_if<ActionFault>(&hit)) return *fault;
++      const auto& result = std::get<DamageResult>(hit);
++      const auto step = BattleLifecycle::AfterDamage(state, request, result);
++      if (!std::holds_alternative<StepCompleted>(step)) return step;
++      if (auto* enemy = state.findEnemy(target)) {
++        // 只有从站立变为归零的这一段能入队；已归零者不会进入下一桶的目标表。
++        if (enemy->traits.barrel && result.target_died) pending.push_back(target);
++        if (enemy->traits.bomber && result.hp_lost > 0) {
++          if (result.target_died) bomberDied = true;
++          else enemy->traits.stunned = true;
++        }
++      }
++    }
++    for (const auto target : targets) {
++      if (StatusSystem::Apply(state, source, target, kVulnerableStatus, 2) == StatusResult::Fault) return Fault();
++    }
++  }
++  if (bomberDied) Disarm(state);
++  // 双人出牌者若被炸死，死亡清理已删除结算中的牌，必须取消普通移牌收尾。
++  // 队友存活时由 ActorDied 的 SettleBatch 锁胜；全员死亡仍在本次伤害后立即判负。
++  if (caster != state.players.end() && !caster->isAlive() &&
++      std::any_of(state.players.begin(), state.players.end(), [](const auto& p) { return p.isAlive(); })) {
++    return StepCancelChain{};
++  }
++  return StepCompleted{};
++}
++
++}  // namespace
++
++StepResult EnemyDefeat::OnZero(BattleState& state, EnemyState& enemy, bool explosion) {
++  auto& traits = enemy.traits;
++  if (traits.barrel) {
++    // 由外层爆炸在所有目标结算完易伤后消费连锁，禁止递归引爆。
++    if (explosion) return StepCompleted{};
++    return Detonate(state, enemy.entity);
++  }
++  if (traits.ghoul) {
++    if (!traits.feignUsed) {
++      if (state.stamp.round == std::numeric_limits<std::uint32_t>::max()) return Fault();
++      for (auto& other : state.enemies) if (other.traits.ghoul) other.traits.feignUsed = true;
++      traits.wakeRound = state.stamp.round + 1;
++      ClearIntent(state, enemy);
++      return StepCompleted{};
++    }
++    for (auto& other : state.enemies) {
++      if (other.traits.ghoul && other.traits.wakeRound != 0) Retire(state, other);
++    }
++  }
++  if (traits.linked) {
++    const bool standing = std::any_of(state.enemies.begin(), state.enemies.end(),
++        [](const auto& e) { return e.traits.linked && e.isAlive(); });
++    if (!standing) {
++      for (auto& other : state.enemies) if (other.traits.linked) Retire(state, other);
++      return StepCompleted{};
++    }
++    // Stacks 对零血目标返回 0；这里读取归零前一直保留的永久力量记录。
++    traits.savedStrength = 0;
++    for (const auto& status : enemy.statuses) {
++      if (status.type == kStrengthStatus) traits.savedStrength = status.stacks;
++    }
++    traits.feignUsed = true;
++    traits.wakeRound = 0;  // 从本人下一次行动开始计时，不能把本次行动起点的毒死算作空过。
++    ClearIntent(state, enemy);
++    if (state.phase == BattlePhase::EnemyAction) return SettleRevenge(state);
++    return StepCompleted{};
++  }
++  Retire(state, enemy);
++  if (traits.bomber && !explosion) Disarm(state);
++  return StepCompleted{};
++}
++
++StepResult EnemyDefeat::CheckOutcome(BattleState& state) {
++  if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
++  // 与原有伤害入口共用同一个终局判断：双方同时归零先判玩家失败。
++  if (state.players.empty()) return StepCompleted{};
++  const auto alive = [](const auto& entity) { return entity.isAlive(); };
++  if (std::none_of(state.players.begin(), state.players.end(), alive)) {
++    state.phase = BattlePhase::Defeat;
++    state.outcome = BattleOutcome::Defeat;
++    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
++    state.events.Record(BattleEndedEvent{BattleOutcome::Defeat});
++    return StepCancelChain{};
++  }
++  if (!state.enemies.empty() && std::none_of(state.enemies.begin(), state.enemies.end(), alive)) {
++    state.phase = BattlePhase::VictorySettlement;
++    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
++    return StepCancelChain{};
++  }
++  return StepCompleted{};
++}
++
++StepResult EnemyDefeat::SettleBatch(ActionContext& context) {
++  auto& state = context.state();
++  const auto outcome = CheckOutcome(state);
++  if (!std::holds_alternative<StepCompleted>(outcome)) return outcome;
++  return SettleRevenge(state);
++}
++
++StepResult EnemyDefeat::BeginPhase(ActionContext& context) {
++  const auto batch = SettleBatch(context);
++  if (!std::holds_alternative<StepCompleted>(batch)) return batch;
++  auto& state = context.state();
++  for (auto& enemy : state.enemies) {
++    const auto& traits = enemy.traits;
++    // 食尸鬼的阻止窗口到玩家回合结束，不受下一敌方阶段其他站位毒伤的影响。
++    if (traits.ghoul && traits.wakeRound != 0 && traits.wakeRound <= state.stamp.round) {
++      const auto step = Revive(state, enemy);
++      if (!std::holds_alternative<StepCompleted>(step)) return step;
++    }
++    if (traits.barrel && enemy.isAlive() && traits.fuse != 0 && traits.fuse <= state.stamp.round) {
++      const auto step = Detonate(state, enemy.entity);
++      if (!std::holds_alternative<StepCompleted>(step)) return step;
++      const auto outcome = CheckOutcome(state);
++      if (!std::holds_alternative<StepCompleted>(outcome)) return outcome;
++    }
++  }
++  return StepCompleted{};
++}
++
++StepResult EnemyDefeat::BeginAction(ActionContext& context, EntityId id) {
++  auto& state = context.state();
++  if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
++  auto* enemy = state.findEnemy(id);
++  if (!enemy) return Fault();
++  auto& traits = enemy->traits;
++  if (traits.retired) return StepCompleted{};
++  if (traits.linked && !enemy->isAlive()) {
++    traits.skipAction = true;
++    if (traits.wakeRound == 0) {
++      if (state.stamp.round == std::numeric_limits<std::uint32_t>::max()) return Fault();
++      traits.wakeRound = state.stamp.round + 1;
++    } else if (state.stamp.round >= traits.wakeRound) {
++      return Revive(state, *enemy);
++    }
++  }
++  if (traits.ghoul && (!enemy->isAlive() || state.stamp.round < traits.firstRound)) {
++    traits.skipAction = true;
++  }
++  if (traits.bomber && traits.stunned) {
++    traits.stunned = false;
++    traits.skipAction = true;
++  }
++  return StepCompleted{};
++}
++
++}  // namespace cts::battle
+diff --git a/Classes/Battle/Systems/EnemyDefeat.h b/Classes/Battle/Systems/EnemyDefeat.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..f3224d3c819906375d3956e6bf6f424b60bd6ba8
+--- /dev/null
++++ b/Classes/Battle/Systems/EnemyDefeat.h
+@@ -0,0 +1,28 @@
++#ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_ENEMY_DEFEAT_H_
++#define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_ENEMY_DEFEAT_H_
++
++#include "Battle/Actions/ActionTypes.h"
++#include "Common/Ids.h"
++
++namespace cts::battle {
++
++class ActionContext;
++struct BattleState;
++struct EnemyState;
++
++// 所有跨行动标记都随战斗实体保存；不依赖怪物编号、站位或全局队列。
++class EnemyDefeat {
++ public:
++  static StepResult BeginPhase(ActionContext& context);
++  static StepResult BeginAction(ActionContext& context, EntityId id);
++  static StepResult SettleBatch(ActionContext& context);
++
++ private:
++  friend class BattleLifecycle;
++  static StepResult OnZero(BattleState& state, EnemyState& enemy, bool explosion);
++  static StepResult CheckOutcome(BattleState& state);
++};
++
++}  // namespace cts::battle
++
++#endif  // COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_ENEMY_DEFEAT_H_
+diff --git a/Classes/Battle/Systems/EnemyPlanning.cpp b/Classes/Battle/Systems/EnemyPlanning.cpp
+index 71a103bf53d581c25ff07863fff6c04367f2ed58..c503399be7e882d834241adfd488d01ea519d101 100644
+--- a/Classes/Battle/Systems/EnemyPlanning.cpp
++++ b/Classes/Battle/Systems/EnemyPlanning.cpp
+@@ -17,6 +17,8 @@
+ #include "Battle/Actions/StatusActions.h"
+ #include "Battle/Systems/BattleLifecycle.h"
+ #include "Battle/Systems/StatusSystem.h"
++#include "Battle/Systems/EnemyReactions.h"
++#include "Battle/Systems/EnemyDefeat.h"
+ #include "Battle/Systems/TurnManager.h"
+ #include "Model/BattleState.h"
+ 
+@@ -249,7 +251,9 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
+     enemy.plannedMove.reset();
+     return true;
+   }
+-  if (reason != DecisionReason::RoundPlanning && enemy.intent && enemy.plannedMove) {
++  const bool reactive = enemy.traits.ability != EnemyAbility::None;
++  if (reactive && !EnemyReactions::BeforePlan(state, enemy, reason)) return false;
++  if (!reactive && reason != DecisionReason::RoundPlanning && enemy.intent && enemy.plannedMove) {
+     if (!ValidPlan(state, *enemy.plannedMove)) return false;
+     const auto& targets = enemy.intent->targets;
+     const bool valid = std::all_of(targets.begin(), targets.end(), [&](auto id) {
+@@ -263,7 +267,12 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
+   auto engine = state.enemyDecisionRandom;
+   RandomAdapter random(engine);
+   try {
+-    auto plan = policy.plan(MakeView(state, enemy, reason), random);
++    auto view = MakeView(state, enemy, reason);
++    if (reason == DecisionReason::BeforeAction && enemy.traits.ability == EnemyAbility::ShieldBash) {
++      for (auto& unit : view.enemies) if (unit.id == enemy.entity) unit.block = enemy.traits.savedBlock;
++    }
++    auto plan = reactive ? policy.react(view, random, EnemyReactions::Facts(state, enemy))
++                         : policy.plan(view, random);
+     if (!ValidPlan(state, plan)) return false;
+     auto intent = MakeIntent(plan, ChooseTargets(state, plan, random));
+     const bool changed = !SameIntent(enemy.intent, std::optional<EnemyIntent>{intent});
+@@ -298,6 +307,8 @@ void AppendEffects(const EnemyState& enemy,
+     for (const auto target : targets) {
+       if (const auto* damage = std::get_if<DealDamageSpec>(&spec.effect)) {
+         actions.push_back(std::make_unique<StatusDamageAction>(enemy.entity, target, damage->amount));
++        if (enemy.traits.ability == EnemyAbility::Drain && enemy.intent->moveId % 10 == 2)
++          actions.push_back(EnemyReactions::Drain(enemy.entity));
+       } else if (const auto* status = std::get_if<ApplyStatusSpec>(&spec.effect)) {
+         actions.push_back(std::make_unique<ApplyStatusAction>(enemy.entity, target,
+                                                              status->status, status->stacks));
+@@ -347,6 +358,10 @@ StepResult RefreshEnemyPlansAction::advance(ActionContext& context,
+                                             const ResumeInput&) {
+   auto& state = context.state();
+   if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
++  if (reason_ == DecisionReason::BoardChanged || reason_ == DecisionReason::RoundPlanning) {
++    const auto settled = EnemyDefeat::SettleBatch(context);
++    if (!std::holds_alternative<StepCompleted>(settled)) return settled;
++  }
+   if (!config_ || !EnemyPlanning::Refresh(state, *config_, reason_)) {
+     return ActionFault{ActionFaultCode::InvalidEffect};
+   }
+@@ -385,8 +400,10 @@ StepResult ExecuteEnemyPlanAction::advance(ActionContext& context,
+       !RefreshOne(state, *enemy, *binding->policy, DecisionReason::BeforeAction)) {
+     return ActionFault{ActionFaultCode::InvalidEffect};
+   }
++  if (!EnemyReactions::BeforeMove(state, *enemy)) return ActionFault{ActionFaultCode::StateInvariant};
+   std::vector<std::unique_ptr<GameAction>> actions;
+   AppendEffects(*enemy, actions);
++  EnemyReactions::Append(state, *enemy, *binding->policy, config_->registry, actions);
+   // 强制开场行动由 B 在 phaseOpeningPending=true 时返回；实际执行才消费。
+   enemy->phaseOpeningPending = false;
+   for (auto& action : actions) context.scheduleFollowUp(std::move(action));
+diff --git a/Classes/Battle/Systems/EnemyReactions.cpp b/Classes/Battle/Systems/EnemyReactions.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..fdca3cd97c97658bff3d4e09b072f8821468c16c
+--- /dev/null
++++ b/Classes/Battle/Systems/EnemyReactions.cpp
+@@ -0,0 +1,249 @@
++#include "Battle/Systems/EnemyReactions.h"
++
++#include <algorithm>
++#include <limits>
++
++#include "Battle/Actions/ActionContext.h"
++#include "Battle/Actions/GainBlockAction.h"
++#include "Battle/Actions/ResourceActions.h"
++#include "Battle/Actions/StatusActions.h"
++#include "Battle/Systems/BattleLifecycle.h"
++#include "Battle/Systems/EnemyCards.h"
++#include "Battle/Systems/EnemyDefeat.h"
++#include "Battle/Systems/StatusSystem.h"
++#include "Battle/Systems/TurnManager.h"
++#include "Core/Contracts/StatusIds.h"
++#include "Model/BattleState.h"
++
++namespace cts::battle {
++namespace {
++using Ability = EnemyAbility;
++using Actions = std::vector<std::unique_ptr<GameAction>>;
++
++bool Add(BattleState& s, EnemyState& e, StatusTypeId type, int n) {
++  return !n || StatusSystem::Apply(s, e.entity, e.entity, type, n) != StatusResult::Fault;
++}
++
++bool Wake(BattleState& s, EnemyState& e) {
++  if (!e.isAlive() || e.traits.awake) return true;
++  e.traits.awake = true;
++  return StatusSystem::Remove(s, e.entity, kSleepingStatus, std::nullopt) != StatusResult::Fault &&
++         StatusSystem::Remove(s, e.entity, kMetallicizeStatus, std::nullopt) != StatusResult::Fault;
++}
++
++// 在实际伤害子链后执行，逐段重置命中标记；不能按整次预计伤害推算吸血。
++class DrainAction final : public GameAction {
++ public:
++  explicit DrainAction(EntityId id) : id_(id) {}
++  StepResult advance(ActionContext& context, const ResumeInput&) override {
++    auto* enemy = context.state().findEnemy(id_);
++    if (!enemy) return ActionFault{ActionFaultCode::StateInvariant};
++    if (enemy->isAlive() && enemy->traits.dealtDamage) enemy->hp += std::min(4, enemy->maxHp - enemy->hp);
++    enemy->traits.dealtDamage = false;
++    return StepCompleted{};
++  }
++ private:
++  EntityId id_;
++};
++
++class FinishEnemyMove final : public GameAction {
++ public:
++  FinishEnemyMove(EntityId id, const ContentRegistry* registry) : id_(id), registry_(registry) {}
++  StepResult advance(ActionContext& context, const ResumeInput&) override {
++    auto& s = context.state();
++    if (BattleLifecycle::IsClosed(s)) return StepCancelChain{};
++    auto* e = s.findEnemy(id_);
++    if (!e || !e->isAlive() || !e->intent) return StepCompleted{};
++    auto& t = e->traits;
++    const auto move = e->intent->moveId % 10;
++    t.lastMove = e->intent->moveId;
++    t.lastRound = s.stamp.round;
++    switch (t.ability) {
++      case Ability::Burn:
++        if ((move == 1 || move == 3) && !e->intent->targets.empty() && registry_) {
++          return EnemyCards::Burn(context, e->intent->targets.front(), move == 1 ? CardZone::Hand : CardZone::Discard,
++                                  *registry_);
++        }
++        break;
++      case Ability::Steal:
++        if (move == 3) {
++          s.goldEscaped = true;
++          e->hp = 0;
++          t.retired = true;
++          e->intent.reset();
++          e->plannedMove.reset();
++          s.events.Record(EnemyIntentChangedEvent{e->entity, std::nullopt});
++          return EnemyDefeat::SettleBatch(context);
++        }
++        for (const auto& p : s.players) {
++          if (!e->intent->targets.empty() && p.entity == e->intent->targets.front()) s.stolenFrom.push_back(p.player);
++        }
++        break;
++      case Ability::Reflection:
++        if (move == 1) t.charge = std::min(t.maxAttackLoss, 15);
++        if (move == 2) t.charge = 0;
++        break;
++      case Ability::Bell:
++        if (move == 2 && !Wake(s, s.enemies.front())) return ActionFault{ActionFaultCode::StateInvariant};
++        break;
++      case Ability::Pride: {
++        if (move == 1 && !Add(s, *e, kRegenerationStatus, 3)) return ActionFault{ActionFaultCode::StateInvariant};
++        const auto regen = StatusSystem::Stacks(s, id_, kRegenerationStatus);
++        if (!regen) return ActionFault{ActionFaultCode::StateInvariant};
++        e->hp += std::min(*regen, e->maxHp - e->hp);
++        if (*regen && StatusSystem::Decay(s, id_, kRegenerationStatus) == StatusResult::Fault)
++          return ActionFault{ActionFaultCode::StateInvariant};
++        break;
++      }
++      default: break;
++    }
++    return StepCompleted{};
++  }
++ private:
++  EntityId id_;
++  const ContentRegistry* registry_;
++};
++}  // namespace
++
++bool EnemyReactions::Initialize(BattleState& s, const TurnConfig& config) {
++  std::vector<EnemyState*> barrels;
++  for (const auto& entry : config.enemies) {
++    if (!entry.policy) continue;
++    auto* e = s.findEnemy(entry.enemy);
++    if (!e) return false;
++    const auto def = entry.policy->traits();
++    auto& t = e->traits;
++    t.ability = def.ability;
++    t.ghoul = t.ability == Ability::FeignDeath;
++    t.linked = t.ability == Ability::LifeLink;
++    t.barrel = t.ability == Ability::Barrel;
++    t.bomber = t.ability == Ability::Demolition;
++    t.shatter = t.ability == Ability::Shatter;
++    t.infection = t.ability == Ability::Infection;
++    t.burnCard = def.burnCard;
++    if (t.barrel) barrels.push_back(e);
++    const auto& start = def.opening;
++    if (start.block < 0 || start.block > std::numeric_limits<int>::max() - e->block) return false;
++    e->block += start.block;
++    if (!Add(s, *e, kArtifactStatus, start.artifact) || !Add(s, *e, kBarricadeStatus, start.barricade) ||
++        !Add(s, *e, kSleepingStatus, start.asleep) || !Add(s, *e, kMetallicizeStatus, start.metallicize) ||
++        !Add(s, *e, kRegenerationStatus, start.regeneration)) return false;
++  }
++  if (barrels.size() == 2) {
++    const auto first = s.enemyDecisionRandom() & 1u;
++    barrels[first]->traits.fuse = 3;
++    barrels[1 - first]->traits.fuse = 5;
++  }
++  return true;
++}
++
++int EnemyReactions::BaseEnergy(const BattleState& s, int base) {
++  if (s.stamp.round <= 1) return base;
++  for (const auto& e : s.enemies) {
++    if (!e.isAlive() || e.traits.ability != Ability::Pendulum) continue;
++    if ((s.stamp.round - 2) % 3 != 2) return std::max(0, base - 1);
++    return base == std::numeric_limits<int>::max() ? base : base + 1;
++  }
++  return base;
++}
++
++void EnemyReactions::RecordDamage(BattleState& s, const DamageRequest& request, const DamageResult& result) {
++  if (request.kind != DamageKind::Attack || !result.hp_lost) return;
++  if (request.source) {
++    auto* source = s.findEnemy(*request.source);
++    if (source) source->traits.dealtDamage = true;
++  }
++  if (s.phase != BattlePhase::PlayerAction) return;
++  auto* e = s.findEnemy(request.target);
++  if (!e || !e->intent || !e->isAlive()) return;
++  auto& t = e->traits;
++  const auto move = e->intent->moveId % 10;
++  if (t.ability == Ability::Reflection && move == 1) t.maxAttackLoss = std::max(t.maxAttackLoss, result.hp_lost);
++  if (t.ability == Ability::Fury && move == 2 && t.attackLossCount < 3) ++t.attackLossCount;
++}
++
++EnemyFacts EnemyReactions::Facts(const BattleState& s, const EnemyState& e) {
++  const auto& t = e.traits;
++  EnemyFacts facts;
++  if (t.ability == Ability::Imitate || t.ability == Ability::Hearing || t.ability == Ability::Discipline)
++    facts.played = s.playedThisRound;
++  facts.previousHit = t.dealtDamage;
++  facts.awakened = t.awake;
++  facts.reflectedLoss = t.charge;
++  facts.enraged = t.enraged;
++  facts.crossedThreshold = t.actionRound == s.stamp.round;
++  facts.skipped = t.skipAction;
++  facts.firstRound = t.firstRound;
++  if (t.ability == Ability::Mirror) {
++    const auto& leader = s.enemies.front().traits;
++    if (leader.lastRound && leader.lastRound == s.stamp.round - 1) facts.leaderMove = leader.lastMove;
++  }
++  return facts;
++}
++
++bool EnemyReactions::BeforePlan(BattleState& s, EnemyState& e, DecisionReason reason) {
++  auto& t = e.traits;
++  if (reason == DecisionReason::RoundPlanning) {
++    t.maxAttackLoss = 0;
++    t.attackLossCount = 0;
++    t.appliedFury = 0;
++  }
++  if (t.ability == Ability::Sleep && !t.awake && (e.hp < e.maxHp || !s.enemies.back().isAlive())) {
++    if (!Wake(s, e)) return false;
++  }
++  if (t.ability == Ability::Enrage && !t.enraged && 2LL * e.hp <= e.maxHp) {
++    t.enraged = true;
++    if (!Add(s, e, kStrengthStatus, 3)) return false;
++  }
++  if (t.ability == Ability::Champion) {
++    for (unsigned quarter = 1; quarter <= 3; ++quarter) {
++      const auto mask = 1u << quarter;
++      if (!(t.crossed & mask) && 4LL * e.hp <= static_cast<std::int64_t>(quarter) * e.maxHp) {
++        t.crossed |= mask;
++        t.actionRound = s.stamp.round;
++      }
++    }
++  }
++  if (t.ability == Ability::Fury && t.appliedFury < t.attackLossCount) {
++    if (!Add(s, e, kTemporaryStrengthStatus, (t.attackLossCount - t.appliedFury) * 2)) return false;
++    t.appliedFury = t.attackLossCount;
++  }
++  return true;
++}
++
++bool EnemyReactions::BeforeMove(BattleState& s, EnemyState& e) {
++  e.traits.dealtDamage = false;
++  if (e.traits.ability == Ability::Pride && e.hp == e.maxHp) return Add(s, e, kStrengthStatus, 2);
++  if (e.traits.ability == Ability::Judgment && e.intent->moveId % 10 == 4)
++    return StatusSystem::Decay(s, e.entity, kArtifactStatus) == StatusResult::Changed;
++  return true;
++}
++
++void EnemyReactions::Append(const BattleState& s, const EnemyState& e, const IEnemyPolicy& policy,
++                            const ContentRegistry* registry, Actions& actions) {
++  const auto aid = policy.support(e.intent->moveId);
++  if (aid.target != EnemySupport::None) {
++    for (std::size_t slot = 0; slot < s.enemies.size(); ++slot) {
++      const auto& other = s.enemies[slot];
++      if (!other.isAlive() || other.entity == e.entity ||
++          (aid.target == EnemySupport::First && slot != 0) || (aid.target == EnemySupport::Second && slot != 1)) continue;
++      if (aid.strength) actions.push_back(std::make_unique<ApplyStatusAction>(e.entity, other.entity, kStrengthStatus, aid.strength));
++      if (aid.block) actions.push_back(std::make_unique<GainBlockAction>(other.entity, aid.block));
++    }
++  }
++  if (e.traits.shatter && e.intent->moveId % 10 == 4) {
++    actions.push_back(std::make_unique<RemoveStatusAction>(e.entity, kWeakStatus, std::nullopt));
++    actions.push_back(std::make_unique<RemoveStatusAction>(e.entity, kVulnerableStatus, std::nullopt));
++  }
++  if (e.traits.ability != Ability::None) actions.push_back(std::make_unique<FinishEnemyMove>(e.entity, registry));
++}
++
++std::unique_ptr<GameAction> EnemyReactions::Drain(EntityId id) { return std::make_unique<DrainAction>(id); }
++
++StepResult EnemyCardPhase::advance(ActionContext& context, const ResumeInput&) {
++  return draw_ ? EnemyCards::AfterDraw(context, owner_) : EnemyCards::BeforeDiscard(context, owner_);
++}
++StepResult EnemyPhaseStart::advance(ActionContext& context, const ResumeInput&) {
++  return EnemyDefeat::BeginPhase(context);
++}
++}  // namespace cts::battle
+diff --git a/Classes/Battle/Systems/EnemyReactions.h b/Classes/Battle/Systems/EnemyReactions.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ad70f9a4a4c565c9c344ece5a091e95e7c96afd4
+--- /dev/null
++++ b/Classes/Battle/Systems/EnemyReactions.h
+@@ -0,0 +1,43 @@
++#ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_ENEMYREACTIONS_H_
++#define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_ENEMYREACTIONS_H_
++
++#include <memory>
++#include <vector>
++
++#include "Battle/Actions/GameAction.h"
++#include "Battle/Systems/DamageResolver.h"
++#include "Core/Contracts/ContentProvider.h"
++
++namespace cts::battle {
++struct TurnConfig;
++struct EnemyState;
++
++// 仅处理规则实际发生的时点。AI 查询只读取结算事实，不在选招时叠加状态。
++class EnemyReactions {
++ public:
++  static bool Initialize(BattleState& state, const TurnConfig& config);
++  static int BaseEnergy(const BattleState& state, int base);
++  static void RecordDamage(BattleState& state, const DamageRequest& request, const DamageResult& result);
++  static EnemyFacts Facts(const BattleState& state, const EnemyState& enemy);
++  static bool BeforePlan(BattleState& state, EnemyState& enemy, DecisionReason reason);
++  static bool BeforeMove(BattleState& state, EnemyState& enemy);
++  static void Append(const BattleState& state, const EnemyState& enemy, const IEnemyPolicy& policy,
++                     const ContentRegistry* registry, std::vector<std::unique_ptr<GameAction>>& actions);
++  static std::unique_ptr<GameAction> Drain(EntityId id);
++};
++
++class EnemyCardPhase final : public GameAction {
++ public:
++  EnemyCardPhase(PlayerId owner, bool draw) : owner_(owner), draw_(draw) {}
++  StepResult advance(ActionContext& context, const ResumeInput&) override;
++ private:
++  PlayerId owner_;
++  bool draw_;
++};
++
++class EnemyPhaseStart final : public GameAction {
++ public:
++  StepResult advance(ActionContext& context, const ResumeInput&) override;
++};
++}  // namespace cts::battle
++#endif
+diff --git a/Classes/Battle/Systems/PlayCardSystem.cpp b/Classes/Battle/Systems/PlayCardSystem.cpp
+index dfc14da3cf6160dd2c84672352a1a3908b3f0813..b6fcec36070e4f1b900e7c271b6bcdf91ee34bae 100644
+--- a/Classes/Battle/Systems/PlayCardSystem.cpp
++++ b/Classes/Battle/Systems/PlayCardSystem.cpp
+@@ -17,6 +17,7 @@
+ #include "Battle/Systems/BattleLifecycle.h"
+ #include "Battle/Systems/CardPileSystem.h"
+ #include "Battle/Systems/EffectResolver.h"
++#include "Battle/Systems/EnemyCards.h"
+ #include "Model/BattleState.h"
+ #include "Battle/Systems/RuntimeEffectSystem.h"
+ 
+@@ -169,6 +170,9 @@ PlayCardResult PlayCardSystem::TryPlay(
+       (instance->upgraded && !definition.upgraded)) {
+     return PlayCardResult::InvalidContent;
+   }
++  if (EnemyCards::IsBurn(state, instance->definition)) {
++    return PlayCardResult::ConditionNotMet;
++  }
+   const auto& form =
+       instance->upgraded ? *definition.upgraded : definition.base;
+   if (form.energyCost < 0) {
+diff --git a/Classes/Battle/Systems/StatusSystem.cpp b/Classes/Battle/Systems/StatusSystem.cpp
+index 9695d944cb01def27878ca37eaaa8b699c66cee7..911589a55a808e133902cc72bc77d852ba463a9f 100644
+--- a/Classes/Battle/Systems/StatusSystem.cpp
++++ b/Classes/Battle/Systems/StatusSystem.cpp
+@@ -134,7 +134,9 @@ bool StatusSystem::IsSupported(StatusTypeId type) {
+          type == kWeakStatus || type == kVulnerableStatus ||
+          type == kDexterityStatus || type == kFrailStatus ||
+          type == kArtifactStatus || type == kTemporaryStrengthStatus ||
+-         type == kTemporaryDexterityStatus || type == kFocusStatus || type == kRendStatus;
++         type == kTemporaryDexterityStatus || type == kFocusStatus || type == kRendStatus ||
++         type == kShatterStatus || type == kRegenerationStatus ||
++         type == kBarricadeStatus || type == kSleepingStatus || type == kMetallicizeStatus;
+ }
+ 
+ /***************************************************************************
+@@ -314,7 +316,8 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
+   const auto temporary = Stacks(state, actor, kTemporaryStrengthStatus);
+   const auto focus = Stacks(state, actor, kFocusStatus);
+   const auto rend = Stacks(state, target, kRendStatus);
+-  if (base < 0 || !strength || !weak || !vulnerable || !temporary || !focus || !rend) {
++  const auto shatter = Stacks(state, target, kShatterStatus);
++  if (base < 0 || !strength || !weak || !vulnerable || !temporary || !focus || !rend || !shatter) {
+     return std::nullopt;
+   }
+   std::int64_t numerator = std::max<std::int64_t>(0,
+@@ -329,6 +332,15 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(
+     numerator *= 3;
+     denominator *= 2;
+   }
++  // 破碎每层加算 50%，与虚弱、易伤乘算后只在最后取整。
++  if (*shatter > 0) {
++    const auto factor = std::int64_t{2} + *shatter;
++    if (numerator > std::numeric_limits<std::int64_t>::max() / factor) {
++      return std::nullopt;
++    }
++    numerator *= factor;
++    denominator *= 2;
++  }
+   const auto damage = numerator / denominator;
+   if (damage > std::numeric_limits<std::int32_t>::max()) {
+     return std::nullopt;
+diff --git a/Classes/Battle/Systems/TurnManager.cpp b/Classes/Battle/Systems/TurnManager.cpp
+index 16445dc6431eca0f067cb903696ce67223e9fbbb..b382ac5a658d99c74426fde17ff34a589ab7c9de 100644
+--- a/Classes/Battle/Systems/TurnManager.cpp
++++ b/Classes/Battle/Systems/TurnManager.cpp
+@@ -26,6 +26,9 @@
+ #include "Battle/Actions/StatusActions.h"
+ #include "Battle/Systems/HookSystem.h"
+ #include "Battle/Systems/EnemyPlanning.h"
++#include "Battle/Systems/EnemyReactions.h"
++#include "Battle/Systems/EnemyDefeat.h"
++#include "Battle/Systems/EnemyCards.h"
+ 
+ namespace cts::battle {
+ namespace {
+@@ -337,6 +340,8 @@ class EndPlayerTurnAction final : public GameAction {
+     }
+     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
+         Hooks(config_), HookPoint::TurnEnding, player->entity));
++    if (std::any_of(state.enemies.begin(), state.enemies.end(), [](const auto& e) { return e.traits.burnCard != CardDefinitionId{}; }))
++      context.scheduleFollowUp(std::make_unique<EnemyCardPhase>(player_, false));
+     context.scheduleFollowUp(
+         std::make_unique<DiscardHandAction>(player_, config_));
+     context.scheduleFollowUp(
+@@ -432,10 +437,12 @@ class FinishStartPlayerTurnAction final : public GameAction {
+     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
+         Hooks(config_), HookPoint::TurnStarting, player->entity));
+     context.scheduleFollowUp(std::make_unique<NormalDrawAction>(player_));
++    if (std::any_of(state.enemies.begin(), state.enemies.end(), [](const auto& e) { return e.traits.infection; }))
++      context.scheduleFollowUp(std::make_unique<EnemyCardPhase>(player_, true));
+     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
+         Hooks(config_), HookPoint::AfterNormalDraw, player->entity));
+     // 格挡已在毒伤前由 StartPlayerTurnAction 清除。
+-    player->energy = seat->baseEnergy;
++    player->energy = EnemyReactions::BaseEnergy(state, seat->baseEnergy);
+     player->normalDrawPending = seat->drawPerTurn;
+     return StepCompleted{};
+   }
+@@ -578,6 +585,7 @@ class PrepareRoundAction final : public GameAction {
+     if (!first_) {
+       state.phase = BattlePhase::NextRound;
+     }
++    state.playedThisRound.clear();
+     ++state.stamp.round;
+     // PhaseChanged 同时携带轮次：首轮 Initialization 的轮次变化也记录。
+     state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+@@ -627,6 +635,7 @@ class BeginBattleHooksAction final : public GameAction {
+     }
+     // CTS_P48_SEED：独立于每席位洗牌的敌人决策流。
+     context.state().enemyDecisionRandom.seed(config_->enemyDecisionSeed ^ 0x454E454D59524E47ULL);
++    if (!EnemyReactions::Initialize(context.state(), *config_)) return Fault();
+     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
+         Hooks(config_), HookPoint::BattleStarted, std::nullopt));
+     context.scheduleFollowUp(std::make_unique<PrepareRoundAction>(config_, true));
+@@ -734,13 +743,15 @@ class EnemyAction final : public GameAction {
+     if (state.phase != BattlePhase::EnemyAction || !enemy) {
+       return Fault();
+     }
+-    if (!enemy->isAlive()) {
+-      return StepCompleted{};
+-    }
++    enemy->traits.skipAction = false;
++    const auto result = EnemyDefeat::BeginAction(context, enemy_);
++    if (!std::holds_alternative<StepCompleted>(result)) return result;
++    if (!enemy->isAlive() || enemy->traits.skipAction) return StepCompleted{};
++    enemy->traits.savedBlock = enemy->block;
+     context.scheduleFollowUp(std::make_unique<PoisonTickAction>(enemy_));
+     context.scheduleFollowUp(
+         std::make_unique<PerformEnemyAttackAction>(enemy_, config_));
+-    enemy->block = 0;
++    if (enemy->traits.ability != EnemyAbility::Overload) enemy->block = 0;
+     return StepCompleted{};
+   }
+ 
+@@ -831,6 +842,9 @@ class BeginEnemyPhaseAction final : public GameAction {
+     if (state.phase != BattlePhase::EndTurnSettlement) {
+       return Fault();
+     }
++    if (std::any_of(state.enemies.begin(), state.enemies.end(), [](const auto& e) {
++          return e.traits.barrel || e.traits.ghoul || e.traits.linked;
++        })) context.scheduleFollowUp(std::make_unique<EnemyPhaseStart>());
+     context.scheduleFollowUp(std::make_unique<EnemySequenceAction>(config_, 0));
+     state.phase = BattlePhase::EnemyAction;
+     state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+diff --git a/Classes/Common/BattleFacadeAdapter.cpp b/Classes/Common/BattleFacadeAdapter.cpp
+index 8bd5545c588b49be0e4381ed2f5246687b69bff6..8090fef687929fc23684ffa8d60ca27a5811d8ed 100644
+--- a/Classes/Common/BattleFacadeAdapter.cpp
++++ b/Classes/Common/BattleFacadeAdapter.cpp
+@@ -4,6 +4,8 @@
+ #include <string>
+ 
+ #include "Core/Contracts/StatusIds.h"
++#include "Content/Monsters.h"
++#include "Content/CardCatalog.h"
+ #include "Core/Contracts/ContentTypes.h"
+ 
+ namespace cocosthespire {
+@@ -38,6 +40,11 @@ StatusType FromStatusId(battle::StatusTypeId id)
+             return StatusType::kRend;
+         case 11:
+             return StatusType::kTemporaryDexterity;
++        case 12: return StatusType::kShatter;
++        case 13: return StatusType::kRegeneration;
++        case 14: return StatusType::kBarricade;
++        case 15: return StatusType::kSleeping;
++        case 16: return StatusType::kMetallicize;
+         default:
+             return StatusType::kThorns;
+     }
+@@ -214,7 +221,9 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
+         view.max_hp = enemy.combatant.maxHp;
+         view.block = enemy.combatant.block;
+         view.alive = enemy.combatant.hp > 0;
+-        view.is_boss = view.max_hp >= 100;
++        const auto* monster = enemy.intent ? cts::content::FindMonster(enemy.intent->moveId / 10) : nullptr;
++        view.is_boss = !monster && view.max_hp >= 100;
++        if (monster) view.name = std::string(monster->name);
+         for (const auto& status : enemy.combatant.statuses)
+         {
+             view.statuses.push_back(StatusStack{FromStatusId(status.type), status.stacks});
+@@ -226,6 +235,52 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
+             view.intent.value = preview.amount;
+             view.intent.hits = static_cast<int>(preview.repetitions);
+         }
++        if (monster && enemy.intent)
++        {
++            const auto& intent = *enemy.intent;
++            const auto* action = monster->FindMove(intent.moveId);
++            if (action)
++            {
++                std::string line(action->name);
++                if (intent.targets.size() == 1 && snapshot.players.size() == 2)
++                    line += intent.targets.front() == player.combatant.id ? " → 你" : " → 队友";
++                std::string effects;
++                const auto add = [&](const std::string& text) {
++                    if (!effects.empty()) effects += " · ";
++                    effects += text;
++                };
++                for (std::size_t i = 0; i < intent.previews.size(); ++i)
++                {
++                    const auto& part = intent.previews[i];
++                    const auto value = std::to_string(part.amount);
++                    if (part.kind == battle::IntentKind::Attack)
++                    {
++                        unsigned hits = part.repetitions;
++                        while (i + 1 < intent.previews.size() && intent.previews[i + 1].kind == part.kind &&
++                               intent.previews[i + 1].amount == part.amount) hits += intent.previews[++i].repetitions;
++                        add("基础 " + value + (hits > 1 ? "×" + std::to_string(hits) : ""));
++                        view.intent.hits = static_cast<int>(hits);
++                    }
++                    else if (part.kind == battle::IntentKind::Block) add("格挡 " + value);
++                    else if (part.status) add(std::string(ToDisplayName(FromStatusId(*part.status))) + " " + value);
++                }
++                const auto& aid = action->allies;
++                const auto slot = aid.target == cts::content::MonsterSupport::Second ? 1u : 0u;
++                if (aid.target == cts::content::MonsterSupport::AllOthers) add("全队");
++                else if (aid.target != cts::content::MonsterSupport::None && slot < snapshot.enemies.size() &&
++                         snapshot.enemies[slot].combatant.hp > 0)
++                {
++                    if (aid.block) add("援盾 " + std::to_string(aid.block));
++                    if (aid.strength) add("援力 " + std::to_string(aid.strength));
++                }
++                if (monster->ability == cts::content::MonsterAbility::Steal && intent.moveId % 10 != 3) add("偷金 15");
++                if (monster->ability == cts::content::MonsterAbility::Burn && !action->special.empty())
++                    add(intent.moveId % 10 == 1 ? "手牌灼伤×2" : "弃牌灼伤×2");
++                if (monster->ability == cts::content::MonsterAbility::Drain && intent.moveId % 10 == 2) add("吸血 4/段");
++                if (monster->ability == cts::content::MonsterAbility::Barrel) add("击破即爆炸");
++                view.intent.text = effects.empty() ? line : line + "\n" + effects;
++            }
++        }
+         view_.enemies.push_back(view);
+     }
+ 
+@@ -263,6 +318,18 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
+                 data.damage_modified = true;
+             }
+         }
++        if (card.definition == cts::content::CardId(cts::content::CardPool::Special, 5))
++        {
++            data.name = "灼伤";
++            data.description = "不能打出。回合结束时若仍在手牌中，受到 2 点可格挡伤害。";
++            data.playable = false;
++            data.type = CardType::kStatus;
++        }
++        if (card.infection > 0)
++        {
++            data.name += " · 感染" + std::to_string(card.infection);
++            data.description = "打出失去" + std::to_string(card.infection) + "生命，感染相邻手牌。" + data.description;
++        }
+         view_.hand.push_back(data);
+     }
+ 
+diff --git a/Classes/Common/GameSession.cpp b/Classes/Common/GameSession.cpp
+index 6b7280a058896554712cd194c3900c7cb53926ba..12188bc209e13c501617a3ed10b8660f87f2104e 100644
+--- a/Classes/Common/GameSession.cpp
++++ b/Classes/Common/GameSession.cpp
+@@ -913,7 +913,9 @@ std::vector<std::string> GameSession::current_enemy_names() const
+     {
+         return names;
+     }
+-    const auto lineup = cts::content::CurrentEnemies(run_->Rooms().Rooms(), 1);
++    const auto& entry = run_->StartedSetup();
++    const auto lineup = entry ? std::optional<cts::content::EnemyLineup>(entry->encounter)
++                              : cts::content::CurrentEnemies(run_->Rooms().Rooms(), 1);
+     if (!lineup)
+     {
+         return names;
+diff --git a/Classes/Common/GameTypes.h b/Classes/Common/GameTypes.h
+index 3ba728083d2d56402f0524141d443c0c4089839e..f94c11962d07387067083f0151a66e88001c20f0 100644
+--- a/Classes/Common/GameTypes.h
++++ b/Classes/Common/GameTypes.h
+@@ -48,7 +48,12 @@ enum class StatusType
+     kTemporaryStrength,
+     kFocus,
+     kRend,
+-    kTemporaryDexterity
++    kTemporaryDexterity,
++    kShatter,
++    kRegeneration,
++    kBarricade,
++    kSleeping,
++    kMetallicize
+ };
+ enum class TurnPhase
+ {
+@@ -156,6 +161,11 @@ inline const char* ToDisplayName(StatusType type)
+             return "撕裂";
+         case StatusType::kTemporaryDexterity:
+             return "临时敏捷";
++        case StatusType::kShatter: return "破碎";
++        case StatusType::kRegeneration: return "再生";
++        case StatusType::kBarricade: return "壁垒";
++        case StatusType::kSleeping: return "沉睡";
++        case StatusType::kMetallicize: return "金属化";
+     }
+     return "状态";
+ }
+diff --git a/Classes/Content/AdventureRun.cpp b/Classes/Content/AdventureRun.cpp
+index 4ed7616f001be47c0eddf4d15970960d7f76d8bd..fb59a2e2067a50bc2630d86f718fc74f307d733f 100644
+--- a/Classes/Content/AdventureRun.cpp
++++ b/Classes/Content/AdventureRun.cpp
+@@ -281,6 +281,7 @@ std::optional<BattleSettlement> AdventureRun::Finish() {
+     auto& p = *resources_.Find(seat.player);
+     p.hp = seat.hp;
+     p.maxHp = seat.maxHp;
++    p.gold -= core_.escapedGold(p.player, p.gold);
+     ConsumeBenefits(p, dragon, victory);
+     if (!victory) continue;
+     const auto& relics = resources_.assets_.at(p.player).relics;
+diff --git a/Classes/Content/BattleContent.cpp b/Classes/Content/BattleContent.cpp
+index 3177653bf3eafe0ac5acd0f264ec8b139d2c8fa4..18d4fa20c491ac6bc794eccc22602e90f4c7f247 100644
+--- a/Classes/Content/BattleContent.cpp
++++ b/Classes/Content/BattleContent.cpp
+@@ -25,6 +25,12 @@ struct MindsEye final : IContentRule {
+ 
+ class Registry final : public CardRegistry {
+  public:
++  const CardDefinition* findCard(CardDefinitionId id) const override {
++    // 仅战斗生成，非冒险可选牌；不能经 PreparePlayer 塞入永久牌组。
++    static const CardDefinition burn{CardId(CardPool::Special, 5), "灼伤", {}, std::nullopt};
++    return id == burn.id ? &burn : CardRegistry::findCard(id);
++  }
++
+   const CharacterDefinition* findCharacter(CharacterDefinitionId id) const override {
+     const auto* hero = FindCharacterInfo(id);
+     return hero && hero->definition ? &*hero->definition : nullptr;
+@@ -119,6 +125,7 @@ PlayerSetupResult PreparePlayer(battle::PlayerSetup player) {
+   if (player.hp <= 0 || player.hp > player.maxHp) return PlayerSetupIssue::InvalidHp;
+   if (player.permanentDeck.size() > 4096) return PlayerSetupIssue::CardUnavailable;
+   for (const auto& entry : player.permanentDeck) {
++    if (entry.definition == CardId(CardPool::Special, 5)) return PlayerSetupIssue::CardUnavailable;
+     const auto* card = registry.findCard(entry.definition);
+     if (!card || (entry.upgraded && !card->upgraded)) return PlayerSetupIssue::CardUnavailable;
+   }
+diff --git a/Classes/Content/CMakeLists.txt b/Classes/Content/CMakeLists.txt
+index 79e37e21f5364aa98d533e2719d0248e9b5e4c00..2fa74fdad0a629b94a249737005011ec4677d110 100644
+--- a/Classes/Content/CMakeLists.txt
++++ b/Classes/Content/CMakeLists.txt
+@@ -46,6 +46,9 @@ if(BUILD_TESTING)
+     cts_content_test(cts_stage_boss_tests StageBossTests.cpp)
+     cts_content_test(cts_monster_tests MonsterTests.cpp)
+     cts_content_test(cts_monster_roster_tests MonsterRosterTests.cpp)
++    cts_content_test(cts_monster_defeat_tests MonsterDefeatTests.cpp)
++    cts_content_test(cts_monster_card_mechanics_tests MonsterCardMechanicsTests.cpp)
++    cts_content_test(cts_monster_reaction_tests MonsterReactionTests.cpp)
+     cts_content_test(cts_ancient_tests AncientTests.cpp)
+     cts_content_test(cts_relic_pool_tests RelicPoolTests.cpp)
+     cts_content_test(cts_potion_tests PotionTests.cpp)
+diff --git a/Classes/Content/Monsters.cpp b/Classes/Content/Monsters.cpp
+index 1027f647fc5b2f11dee3a1bfa7d8765f61862989..149ba639bc4395120304358c54a59d80a4d17cea 100644
+--- a/Classes/Content/Monsters.cpp
++++ b/Classes/Content/Monsters.cpp
+@@ -119,6 +119,15 @@ const MonsterMove* MonsterInfo::FindMove(std::uint32_t moveId) const {
+   return nullptr;
+ }
+ 
++EnemyTraits MonsterInfo::traits() const {
++  return {ability, opening, ability == Ability::Burn ? CardId(CardPool::Special, 5) : CardDefinitionId{}};
++}
++
++EnemyAid MonsterInfo::support(std::uint32_t id) const {
++  const auto* move = FindMove(id);
++  return move ? move->allies : EnemyAid{};
++}
++
+ EnemyPlan MonsterInfo::plan(const EnemyDecisionView& view, DecisionRandom& random) const {
+   return Decide(view, random, {});
+ }
+diff --git a/Classes/Content/Monsters.h b/Classes/Content/Monsters.h
+index 359d0ee2c07124b7f2482e6254d999e7abb3874d..4486491a7584ab5095cf548de986620a6870da08 100644
+--- a/Classes/Content/Monsters.h
++++ b/Classes/Content/Monsters.h
+@@ -12,29 +12,10 @@
+ namespace cts::content {
+ 
+ // 与组号、实体 ID 分离。同种敌人共享只读定义，按开战站位选择各自的行动序列。
+-struct MonsterOpening {
+-  int block = 0;
+-  int artifact = 0;
+-  bool barricade = false;
+-  bool asleep = false;
+-  int metallicize = 0;
+-  int regeneration = 0;
+-};
+-
+-// 不是玩家牌的 TargetBinding。友方支援指向开战站位，绝不能发给预告中的玩家。
+-enum class MonsterSupport { None, First, Second, AllOthers };
+-struct AllyEffect {
+-  MonsterSupport target = MonsterSupport::None;
+-  int block = 0;
+-  int strength = 0;
+-};
+-
+-enum class MonsterAbility {
+-  None, Overload, Probe, Burn, Supply, Demolition, Barrel, Hearing, FeignDeath, Reflection,
+-  Imitate, Sleep, Bell, Steal, ProtectThief, ShieldBash, Drain, Swordsman, Mirror,
+-  Pendulum, Shatter, Infection, Enrage, Pride, Escort, Fury, Judgment, Train,
+-  LifeLink, Champion, Imbalance, Discipline
+-};
++using MonsterOpening = battle::EnemyOpening;
++using MonsterSupport = battle::EnemySupport;
++using AllyEffect = battle::EnemyAid;
++using MonsterAbility = battle::EnemyAbility;
+ 
+ struct MonsterMove {
+   std::uint32_t id;
+@@ -46,17 +27,7 @@ struct MonsterMove {
+ };
+ 
+ // 只读的实际结算事实。缺值表示当前核心未提供，不用玩家剩余 HP 或状态猜测上次伤害。
+-struct MonsterFacts {
+-  std::optional<bool> previousHit;
+-  std::optional<std::uint32_t> leaderMove;
+-  std::optional<bool> awakened;
+-  std::vector<battle::CardDefinitionId> played;
+-  int reflectedLoss = 0;
+-  bool crossedThreshold = false;
+-  bool enraged = false;
+-  bool skipped = false;
+-  std::uint32_t firstRound = 1;
+-};
++using MonsterFacts = battle::EnemyFacts;
+ 
+ struct MonsterInfo final : battle::IEnemyPolicy {
+   std::uint32_t code;
+@@ -73,6 +44,10 @@ struct MonsterInfo final : battle::IEnemyPolicy {
+               MonsterAbility ability, std::vector<MonsterMove> moves,
+               std::vector<std::vector<unsigned>> rotations);
+   const MonsterMove* FindMove(std::uint32_t moveId) const;
++  battle::EnemyTraits traits() const override;
++  battle::EnemyAid support(std::uint32_t id) const override;
++  battle::EnemyPlan react(const battle::EnemyDecisionView& view, battle::DecisionRandom& random,
++                          const battle::EnemyFacts& facts) const override { return Decide(view, random, facts); }
+   battle::EnemyPlan Decide(const battle::EnemyDecisionView& view, battle::DecisionRandom& random,
+                            const MonsterFacts& facts) const;
+   battle::EnemyPlan plan(const battle::EnemyDecisionView& view, battle::DecisionRandom& random) const override;
+diff --git a/Classes/Content/Tests/FullRunTests.cpp b/Classes/Content/Tests/FullRunTests.cpp
+index 6784e6aa46ad8079d77f1eb4ca77ec2598cb1179..9f4723695b94e92bc941f9480087d4f03f6eb00e 100644
+--- a/Classes/Content/Tests/FullRunTests.cpp
++++ b/Classes/Content/Tests/FullRunTests.cpp
+@@ -90,7 +90,7 @@ void TakeReward(AdventureRun& run, BattleId id, RoomType type, RunRandom& random
+   }
+ }
+ 
+-// 继续集火已叠易伤的敌人；否则先消除本轮攻击最高的威胁，同伤害先收掉血盾少的。
++// 继续集火已叠易伤的敌人；否则优先打没有人工制品的目标，再比较攻击意图和血盾。
+ auto TargetPriority(const EnemyView& enemy) {
+   const auto& unit = enemy.combatant;
+   int attack = 0;
+@@ -99,7 +99,8 @@ auto TargetPriority(const EnemyView& enemy) {
+       if (preview.kind == IntentKind::Attack) attack += preview.amount * preview.repetitions;
+     }
+   }
+-  return std::make_tuple(unit.hp > 0, enemy::Stacks(unit, kVulnerableStatus), attack, -unit.hp - unit.block);
++  return std::make_tuple(unit.hp > 0, enemy::Stacks(unit, kVulnerableStatus),
++                         -enemy::Stacks(unit, kArtifactStatus), attack, -unit.hp - unit.block);
+ }
+ 
+ BattleCommand NextCommand(const BattleSnapshot& state, bool starter) {
+@@ -113,10 +114,20 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter) {
+     enemy = std::max_element(enemy, state.enemies.end(), [](const auto& a, const auto& b) {
+       return TargetPriority(a) < TargetPriority(b);
+     });
+-    // 每张牌结算后重读易伤：先用战栗、主宰或痛击起手，有易伤才优先翻倍再转力量。
+-    constexpr std::array<int, 9> setup{119, 310, 3, 107, 205, 111, 203, 1, 2};
++    // 先用战栗或痛击铺易伤，再翻倍、转力量。易伤残血目标优先用零费欺凌收尾，
++    // 留下能量和消耗牌对付下一只；无虚弱时一层易伤的基础欺凌即可打 9 点。
++    constexpr std::array<int, 9> setup{119, 3, 310, 107, 205, 111, 203, 1, 2};
+     constexpr std::array<int, 9> combo{119, 107, 310, 205, 111, 3, 203, 1, 2};
+-    for (const auto number : enemy::Stacks(enemy->combatant, kVulnerableStatus) ? combo : setup) {
++    const auto& target = enemy->combatant;
++    const bool vulnerable = enemy::Stacks(target, kVulnerableStatus) > 0;
++    if (vulnerable && target.hp + target.block <= 9 && !enemy::Stacks(player.combatant, kWeakStatus)) {
++      for (const auto& card : player.hand) {
++        if (card.definition == CardId(CardPool::Ironclad, 203) && card.energyCost == 0) {
++          return PlayCardCommand{card.id, {target.id}};
++        }
++      }
++    }
++    for (const auto number : vulnerable ? combo : setup) {
+       for (const auto& card : player.hand) {
+         if (card.definition != CardId(CardPool::Ironclad, number) || card.energyCost > player.energy) continue;
+         if (number == 111 || number == 2) return PlayCardCommand{card.id, {}};
+diff --git a/Classes/Content/Tests/MonsterCardMechanicsTests.cpp b/Classes/Content/Tests/MonsterCardMechanicsTests.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..32e2c46a71776a8085a9e994357acd1b4cc6f08a
+--- /dev/null
++++ b/Classes/Content/Tests/MonsterCardMechanicsTests.cpp
+@@ -0,0 +1,362 @@
++#include <algorithm>
++#include <cstdint>
++#include <iostream>
++#include <limits>
++#include <memory>
++#include <optional>
++#include <set>
++#include <stdexcept>
++#include <utility>
++#include <variant>
++#include <vector>
++
++#include "Battle/Actions/ActionExecutor.h"
++#include "Battle/Actions/DamageAction.h"
++#include "Battle/Actions/DrawCardsAction.h"
++#include "Battle/Actions/ReshuffleAction.h"
++#include "Battle/Actions/StatusActions.h"
++#include "Battle/Systems/CardPileSystem.h"
++#include "Battle/Systems/ChoiceSystem.h"
++#include "Battle/Systems/ContentAssembly.h"
++#include "Battle/Systems/DrawSystem.h"
++#include "Battle/Systems/RuntimeEffectSystem.h"
++#include "Battle/Systems/StatusSystem.h"
++#include "Content/BattleContent.h"
++#include "Content/Monsters.h"
++#include "Model/BattleState.h"
++
++namespace {
++using namespace cts::battle;
++using namespace cts::content;
++
++void Check(bool ok, const char* message) {
++  if (!ok) throw std::runtime_error(message);
++}
++
++// 使用正式遭遇、内容注册、开战和回合动作；不给敌人手工注入能力。
++struct Fight {
++  BattleState state;
++  ActionExecutor executor{state};
++  std::optional<TurnManager> turns;
++
++  Fight(EncounterGroup key, int count, CardDefinitionId definition = CardId(CardPool::Ironclad, 1),
++        std::uint32_t seats = 1) {
++    const auto& registry = BattleContent();
++    state.events.Enable(registry);
++    std::vector<SeatContentBinding> players;
++    std::vector<EnemyContentBinding> enemies;
++    for (std::uint32_t i = 0; i < seats; ++i) {
++      auto& p = state.players.emplace_back();
++      p.player = PlayerId{10 + i};
++      p.entity = EntityId{20 + i};
++      p.hp = p.maxHp = 80;
++      players.push_back({p.player, kIroncladCharacter, {}});
++      for (int j = 0; j < count; ++j) {
++        const CardInstanceId id{state.nextCardInstanceId++};
++        state.cardInstances.push_back({id, definition, p.player, false});
++        p.piles.draw.push_back(id);
++      }
++      DrawSystem::SeedShuffleRandom(p, 37, i);
++      DrawSystem::ShuffleInitialDeck(p);
++    }
++    const auto lineup = ResolveEncounter(key, seats).value();
++    for (const auto id : lineup) {
++      const auto* def = registry.findEnemy(id);
++      Check(def != nullptr, "未登记正式遭遇");
++      auto& enemy = state.enemies.emplace_back();
++      enemy.entity = EntityId{100 + state.enemies.size()};
++      enemy.hp = enemy.maxHp = def->maxHp;
++      enemies.push_back({enemy.entity, id});
++    }
++    auto config = ContentAssembly::Build(state, registry, players, enemies, 37);
++    Check(config.has_value(), "装配战斗失败");
++    turns.emplace(executor, std::move(*config));
++    Check(turns->StartFirstRound() == TurnResult::Advanced, "开战失败");
++    state.events.CommitBatch();
++  }
++
++  CardInstance& Card(CardInstanceId id) {
++    for (auto& card : state.cardInstances) if (card.id == id) return card;
++    throw std::runtime_error("未找到牌区实例");
++  }
++  void Run(std::unique_ptr<GameAction> action) {
++    executor.begin(std::move(action));
++    Check(executor.runUntilBlocked() == ExecutorState::Idle, "动作结算失败");
++  }
++  void Next() {
++    for (auto& p : state.players) {
++      if (!p.isAlive()) continue;
++      const auto result = turns->EndTurn(p.player);
++      if (result == TurnResult::Advanced) return;
++      Check(result == TurnResult::Applied, "回合推进失败");
++    }
++    throw std::runtime_error("没有进入下一轮");
++  }
++  void Move(CardInstanceId id, CardZone from, CardZone to) {
++    Check(CardPileSystem::Move(state, Card(id).owner, id, from, to) == CardMoveResult::Moved,
++          "移牌失败");
++  }
++  int Infected(const PlayerState& player) {
++    int result = 0;
++    for (const auto id : player.piles.hand) result += Card(id).infection;
++    return result;
++  }
++  int Burns(const std::vector<CardInstanceId>& zone) {
++    const auto burn = state.enemies.front().traits.burnCard;
++    return static_cast<int>(std::count_if(zone.begin(), zone.end(),
++        [&](auto id) { return Card(id).definition == burn; }));
++  }
++};
++
++void CheckBurn() {
++  const EncounterGroup lizard{EncounterPool::Strong, 1, 2};
++  Fight f(lizard, 25);
++  auto& p = f.state.players.front();
++  f.Next();
++  Check(p.hp == 70 && f.Burns(p.piles.hand) == 2 && p.piles.hand.size() == 7,
++        "火星应造成 10 伤害并发两张灼伤，不立即触发");
++  const auto burn = f.state.enemies.front().traits.burnCard;
++  for (const auto id : p.piles.hand) {
++    if (f.Card(id).definition != burn) continue;
++    Check(f.turns->TryPlay(p.player, id, {}) == PlayCardResult::ConditionNotMet &&
++          f.state.playedThisRound.empty() && p.energy == 3, "灼伤不可打出");
++  }
++  p.block = 3;
++  StatusSystem::Apply(f.state, std::nullopt, p.entity, kVulnerableStatus, 1);
++  f.state.events.CommitBatch();
++  f.Next();
++  std::vector<DamageAppliedEvent> hits;
++  for (const auto& event : f.state.events.BuildBatch(f.state.stamp)) {
++    if (const auto* hit = std::get_if<DamageAppliedEvent>(&event.data)) hits.push_back(*hit);
++  }
++  Check(hits.size() == 4 && hits[0].kind == DamageKind::NonAttack &&
++        hits[1].kind == DamageKind::NonAttack && hits[0].blockAbsorbed == 2 &&
++        hits[1].blockAbsorbed == 1 && hits[1].hpLost == 1 && p.hp == 57 &&
++        f.Burns(p.piles.discard) == 2 && p.piles.exhaust.empty(),
++        "灼伤逐张受格挡、不受易伤、结算后正常弃置");
++  f.Next();
++  Check(p.hp == 43 && f.Burns(p.piles.discard) == 4 && f.Burns(p.piles.hand) == 0,
++        "熔岩喷吐应对同一人造成 14 伤害并向弃牌堆加两张");
++
++  Fight duo(lizard, 9, CardId(CardPool::Colorless, 46), 2);  // 保留牌
++  auto& a = duo.state.players[0];
++  auto& b = duo.state.players[1];
++  duo.Run(std::make_unique<DrawCardsAction>(a.entity, 4));
++  duo.Next();
++  Check(a.hp == 70 && a.piles.hand.size() == 10 && duo.Burns(a.piles.hand) == 1 &&
++        duo.Burns(a.piles.discard) == 1 && b.hp == 80 && !duo.Burns(b.piles.hand),
++        "灼伤须跟随攻击目标，仅溢出的一张进弃牌堆");
++}
++
++void CheckInfection() {
++  const EncounterGroup doctor{EncounterPool::Elite, 2, 3};
++  Fight retained(doctor, 3, CardId(CardPool::Colorless, 46));
++  auto& r = retained.state.players.front();
++  Check(retained.Infected(r) == 2, "首轮按实例感染两张");
++  const auto fresh = std::find_if(r.piles.hand.begin(), r.piles.hand.end(),
++      [&](auto id) { return retained.Card(id).infection == 0; });
++  Check(fresh != r.piles.hand.end(), "应留一张未感染");
++  const auto clean = *fresh;
++  retained.Next();
++  Check(retained.Infected(r) == 4 && retained.Card(clean).infection == 1 &&
++        StatusSystem::Stacks(retained.state, r.entity, kPoisonStatus) == 0,
++        "正常抽牌结束优先未感染者，保留牌跨轮叠层且不施毒");
++  const auto& source = retained.state.enemies.front();
++  retained.Run(std::make_unique<DamageAction>(r.entity, source.entity, source.hp, DamageKind::NonAttack));
++  retained.Next();
++  Check(!source.isAlive() && retained.Infected(r) == 4, "医生死亡停发，不清旧感染");
++  const auto kept = r.piles.hand;
++  const int hpBefore = r.hp;
++  const int first = retained.Card(kept[0]).infection;
++  const int middle = retained.Card(kept[1]).infection;
++  const int last = retained.Card(kept[2]).infection;
++  Check(retained.turns->TryPlay(r.player, kept[0], {}) == PlayCardResult::Resolved &&
++        r.hp == hpBefore - first && retained.Card(kept[1]).infection == middle + 1 &&
++        retained.Card(kept[2]).infection == last, "医生死亡后仍传播，首牌不能传至尾牌");
++  const AutomaticCardSelectionSpec all{TargetDomain::OwnHand, CardSelectionMode::All,
++                                       CardZone::Draw, std::nullopt};
++  Check(ApplyAutomaticCardSelection(retained.state, r.player, all) == ChoiceMoveResult::Moved &&
++        !retained.Card(kept[1]).infection && !retained.Card(kept[2]).infection &&
++        r.hp == hpBefore - first, "批量选牌移回抽牌堆也必须清感染，不能触发失血");
++
++  Fight f(doctor, 8, CardId(CardPool::Ironclad, 1), 2);
++  auto& p = f.state.players.front();
++  auto& target = f.state.enemies.front();
++  f.Run(std::make_unique<DrawCardsAction>(p.entity, 2));
++  Check(f.Infected(p) == 2 && f.Infected(f.state.players.back()) == 2,
++        "双人独立感染，额外抽牌不能再次触发");
++  while (p.piles.hand.size() > 3) f.Move(p.piles.hand.back(), CardZone::Hand, CardZone::Discard);
++  const auto hand = p.piles.hand;
++  f.Card(hand[0]).infection = 0;
++  f.Card(hand[1]).infection = 2;
++  f.Card(hand[2]).infection = 1;
++  p.block = 9;
++  p.energy = 0;
++  Check(f.turns->TryPlay(p.player, hand[1], {target.entity}) == PlayCardResult::InsufficientEnergy,
++        "费用不足必须拒绝");
++  p.energy = 3;
++  Check(f.turns->TryPlay(p.player, hand[1], {}) == PlayCardResult::InvalidTarget &&
++        f.state.playedThisRound.empty() && p.hp == 80 && f.Infected(p) == 3,
++        "被拒绝的出牌不触发感染或记牌");
++  const auto hp = target.hp;
++  const auto definition = f.Card(hand[1]).definition;
++  Check(f.turns->TryPlay(p.player, hand[1], {target.entity}) == PlayCardResult::Resolved,
++        "合法感染牌出牌失败");
++  // 使用同一张牌的正式效果链再结算一次，不重新提交一次离手命令。
++  auto replay = RuntimeEffectSystem::Resolve(BattleContent().findCard(definition)->base.effects,
++                                             p.entity, {target.entity}, &BattleContent());
++  for (auto& action : std::get<0>(replay)) f.Run(std::move(action));
++  Check(target.hp == hp - 12 && p.hp == 78 && p.block == 9 && p.energy == 2 &&
++        f.Card(hand[0]).infection == 1 && !f.Card(hand[1]).infection &&
++        f.Card(hand[2]).infection == 2 && f.state.playedThisRound == std::vector{definition},
++        "[0,2,1] 中牌离手只失 2 血，传播后为 [1,2]，效果重放不重复触发");
++  f.Move(hand[0], CardZone::Hand, CardZone::Exhaust);
++  f.Move(hand[2], CardZone::Hand, CardZone::Discard);
++  Check(!f.Card(hand[0]).infection && !f.Card(hand[2]).infection && p.hp == 78,
++        "消耗、弃置离手仅清除感染");
++
++  Fight fatal(doctor, 1, CardId(CardPool::Ironclad, 1), 2);
++  auto& actor = fatal.state.players.front();
++  const auto& enemy = fatal.state.enemies.front();
++  actor.hp = 1;
++  Check(fatal.Infected(actor) == 1 &&
++        fatal.turns->TryPlay(actor.player, actor.piles.hand.front(), {enemy.entity}) == PlayCardResult::ActorDied &&
++        enemy.hp == enemy.maxHp && actor.piles.resolving.empty() && fatal.executor.canBegin(),
++        "感染致死时取消死者牌面效果与普通收尾，队友可继续");
++}
++
++void CheckShatter() {
++  const EncounterGroup knight{EncounterPool::Elite, 2, 2};
++  Fight f(knight, 10);
++  auto& s = f.state;
++  auto& p = s.players.front();
++  auto& e = s.enemies.front();
++  f.Run(std::make_unique<DrawCardsAction>(p.entity, 6));
++  Check(p.piles.hand.size() == 10 && s.cardInstances.size() == 10 &&
++        StatusSystem::Stacks(s, e.entity, kShatterStatus) == 0, "开局、满手不触发破碎");
++  while (!p.piles.hand.empty()) f.Move(p.piles.hand.back(), CardZone::Hand, CardZone::Discard);
++  s.events.CommitBatch();
++  auto baseline = p;
++  baseline.piles.draw.swap(baseline.piles.discard);
++  DrawSystem::ShuffleInitialDeck(baseline);
++  const auto ai = s.enemyDecisionRandom;
++  f.Run(std::make_unique<DrawCardsAction>(p.entity, 1));
++  auto original = p.piles.draw;
++  original.push_back(p.piles.hand.at(0));
++  original.erase(std::remove_if(original.begin(), original.end(),
++      [](auto id) { return id > CardInstanceId{10}; }), original.end());
++  const auto events = s.events.BuildBatch(s.stamp);
++  Check(events.size() == 4 && std::get<PileReshuffledEvent>(events.front().data).count == 10 &&
++        std::holds_alternative<CardDrawnEvent>(events.back().data) && s.cardInstances.size() == 20 &&
++        original == baseline.piles.draw && p.shuffleRandom == baseline.shuffleRandom &&
++        p.effectRandom != baseline.effectRandom && s.enemyDecisionRandom == ai,
++        "一次实际洗牌后续抽前整组复制，保留原牌顺序且插入随机独立");
++  Check(StatusSystem::Stacks(s, e.entity, kShatterStatus) == 1 &&
++        StatusSystem::Stacks(s, e.entity, kStrengthStatus) == 2, "首次洗牌破碎和力量");
++  StatusSystem::Apply(s, p.entity, e.entity, kVulnerableStatus, 2);
++  Check(StatusSystem::AttackAmount(s, p.entity, e.entity, 1) == 2,
++        "一破碎和易伤应统一向下取整");
++  f.Move(p.piles.hand.back(), CardZone::Hand, CardZone::Discard);
++  while (!p.piles.draw.empty()) f.Move(p.piles.draw.back(), CardZone::Draw, CardZone::Discard);
++  auto restored = s;
++  f.Run(std::make_unique<ReshuffleAction>(p.player));
++  Check(DrawSystem::Reshuffle(restored, p.player) == ShuffleResult::Shuffled &&
++        p.piles.draw == restored.players.front().piles.draw &&
++        std::set<CardInstanceId>(p.piles.draw.begin(), p.piles.draw.end()).size() == 40 &&
++        s.cardInstances.size() == 40 && StatusSystem::Stacks(s, e.entity, kStrengthStatus) == 4 &&
++        StatusSystem::Stacks(s, e.entity, kShatterStatus) == 2 &&
++        StatusSystem::AttackAmount(s, p.entity, e.entity, 10) == 30,
++        "第二次洗牌应复制上次副本，恢复后结果一致，破碎与易伤乘算");
++  StatusSystem::Remove(s, e.entity, kVulnerableStatus, std::nullopt);
++  Check(StatusSystem::AttackAmount(s, p.entity, e.entity, 10) == 20, "破碎层间加算");
++  const auto hp = e.hp;
++  f.Run(std::make_unique<DamageAction>(p.entity, e.entity, 10, DamageKind::NonAttack));
++  Check(e.hp == hp && e.block == 0, "非攻击伤害不放大");
++  f.Run(std::make_unique<StatusDamageAction>(p.entity, e.entity, 10));
++  Check(e.hp == hp - 20, "真实攻击链应用破碎倍率");
++
++  f.Next();
++  Check(p.hp == 61 && StatusSystem::Stacks(s, e.entity, kShatterStatus) == 2 &&
++        StatusSystem::Stacks(s, e.entity, kStrengthStatus) == 4,
++        "敌方实际攻击应加永久力量且自身回合后破碎不衰减");
++
++  Fight duo(knight, 5, CardId(CardPool::Ironclad, 109), 2);  // 剑柄打击：伤害后抽一张
++  auto& a = duo.state.players.front();
++  auto& b = duo.state.players.back();
++  const auto hand = a.piles.hand;
++  const auto other = b;
++  duo.Move(hand[1], CardZone::Hand, CardZone::Exhaust);
++  duo.Move(hand[2], CardZone::Hand, CardZone::Discard);
++  duo.Card(hand[3]).upgraded = true;
++  duo.Card(hand[3]).infection = 1;
++  Check(duo.turns->TryPlay(a.player, hand[0], {duo.state.enemies.front().entity}) == PlayCardResult::Resolved &&
++        a.piles.draw.size() == 3 && a.lastDrawn.size() == 1 && duo.state.cardInstances.size() == 13 &&
++        b.piles.hand == other.piles.hand && b.shuffleRandom == other.shuffleRandom &&
++        b.effectRandom == other.effectRandom && duo.Card(hand[3]).infection == 1,
++        "只复制本席手牌与抽牌堆，排除消耗、结算区和队友");
++  auto inserted = a.piles.draw;
++  inserted.push_back(a.lastDrawn.front());
++  int upgraded = 0;
++  for (auto id : inserted) {
++    const auto& card = duo.Card(id);
++    Check(card.owner == a.player && !card.infection, "副本归属或感染错误");
++    upgraded += card.upgraded;
++  }
++  Check(upgraded == 1, "升级形态未复制");
++  duo.Move(b.piles.hand.back(), CardZone::Hand, CardZone::Discard);
++  duo.Run(std::make_unique<ReshuffleAction>(b.player));
++  Check(duo.state.cardInstances.size() == 18 &&
++        StatusSystem::Stacks(duo.state, duo.state.enemies.front().entity, kShatterStatus) == 2,
++        "双人独立牌组，共享骑士层数");
++}
++
++void CheckCopyLimits() {
++  Fight f({EncounterPool::Elite, 2, 2}, 1);
++  auto& s = f.state;
++  auto& p = s.players.front();
++  const auto enemy = s.enemies.front().entity;
++  f.Move(p.piles.hand.back(), CardZone::Hand, CardZone::Discard);
++  auto invalid = s;
++  invalid.players.front().piles.exhaust = p.piles.discard;
++  Check(DrawSystem::Reshuffle(invalid, p.player) == ShuffleResult::Fault &&
++        invalid.players.front().piles.draw.empty(), "重叠归属必须拒绝");
++  invalid = s;
++  invalid.nextCardInstanceId = std::numeric_limits<std::uint64_t>::max();
++  Check(DrawSystem::Reshuffle(invalid, p.player) == ShuffleResult::Fault, "实例 ID 溢出必须拒绝");
++  invalid = s;
++  StatusSystem::Apply(invalid, enemy, enemy, kStrengthStatus, std::numeric_limits<std::int32_t>::max());
++  Check(DrawSystem::Reshuffle(invalid, p.player) == ShuffleResult::Fault &&
++        StatusSystem::Stacks(invalid, enemy, kShatterStatus) == 0 &&
++        invalid.players.front().effectRandom == p.effectRandom, "力量溢出不能提交破碎或副本");
++  for (std::size_t count = 2; count <= 16384; count *= 2) {
++    Check(DrawSystem::Reshuffle(s, p.player) == ShuffleResult::Shuffled &&
++          s.cardInstances.size() == count && p.piles.draw.size() == count,
++          "连续翻倍不应在主动造牌的单批上限截断");
++    // 下一轮压力测试从全部实例处于弃牌堆的合法快照开始。
++    p.piles.discard.swap(p.piles.draw);
++  }
++  const auto before = p;
++  const auto next = s.nextCardInstanceId;
++  f.executor.begin(std::make_unique<DrawCardsAction>(p.entity, 1));
++  Check(f.executor.runUntilBlocked() == ExecutorState::Stopped &&
++        f.executor.lastFault() == ActionFaultCode::StateInvariant && s.cardInstances.size() == 16384 &&
++        s.nextCardInstanceId == next && p.piles.draw.empty() && p.piles.discard == before.piles.discard &&
++        p.shuffleRandom == before.shuffleRandom && p.effectRandom == before.effectRandom &&
++        StatusSystem::Stacks(s, enemy, kShatterStatus) == 14 &&
++        StatusSystem::Stacks(s, enemy, kStrengthStatus) == 28, "超出全场容量应整批报错、不消耗随机或续抽");
++}
++}  // namespace
++
++int main() {
++  try {
++    CheckBurn();
++    CheckInfection();
++    CheckShatter();
++    CheckCopyLimits();
++    std::cout << "Monster card mechanics passed\n";
++    return 0;
++  } catch (const std::exception& error) {
++    std::cerr << error.what() << '\n';
++    return 1;
++  }
++}
+diff --git a/Classes/Content/Tests/MonsterDefeatTests.cpp b/Classes/Content/Tests/MonsterDefeatTests.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a4731ac1d1c6f76d8195cf85f255889a92d10e5f
+--- /dev/null
++++ b/Classes/Content/Tests/MonsterDefeatTests.cpp
+@@ -0,0 +1,387 @@
++#include <algorithm>
++#include <cstdint>
++#include <iostream>
++#include <optional>
++#include <stdexcept>
++#include <utility>
++#include <variant>
++#include <vector>
++
++#include "Battle/Actions/ActionExecutor.h"
++#include "Battle/Systems/ContentAssembly.h"
++#include "Battle/Systems/DrawSystem.h"
++#include "Battle/Systems/StatusSystem.h"
++#include "Content/BattleContent.h"
++#include "Content/Monsters.h"
++#include "Core/Contracts/StatusIds.h"
++#include "Model/BattleState.h"
++
++namespace {
++using namespace cts::battle;
++using namespace cts::content;
++
++constexpr EncounterGroup kGhouls{EncounterPool::Elite, 1, 2};
++constexpr EncounterGroup kLinked{EncounterPool::Strong, 3, 4};
++constexpr EncounterGroup kBarrels{EncounterPool::Strong, 1, 4};
++constexpr DeckEntry kHammer{CardId(CardPool::Ironclad, 202)};    // 32
++constexpr DeckEntry kQuick{CardId(CardPool::Colorless, 27)};   // 0 费，7
++constexpr DeckEntry kSweep{CardId(CardPool::Ironclad, 103)};   // 自损 1，全体 9
++constexpr PlayerId kOwner{1};
++constexpr EntityId kHero{41};
++
++void Check(bool ok, const char* why) {
++  if (!ok) throw std::runtime_error(why);
++}
++
++// 只准备正式内容的入场状态和牌堆。伤害、行动、复活、刷新与终局均由实战根链产生。
++struct Fight {
++  BattleState state;
++  ActionExecutor executor{state};
++  std::optional<TurnManager> turns;
++
++  explicit Fight(EncounterGroup key, std::vector<DeckEntry> deck = {kHammer, kQuick},
++                 bool duo = false, std::uint64_t seed = 13) {
++    const auto& registry = BattleContent();
++    state.events.Enable(registry);
++    std::vector<SeatContentBinding> seats;
++    for (unsigned i = 0; i < (duo ? 2u : 1u); ++i) {
++      auto& p = state.players.emplace_back();
++      p.entity = i ? EntityId{31} : kHero;
++      p.player = i ? PlayerId{2} : kOwner;
++      p.hp = p.maxHp = 80;
++      DrawSystem::SeedShuffleRandom(p, seed, i);
++      seats.push_back({p.player, kIroncladCharacter, {}});
++      for (const auto& card : deck) {
++        const auto id = static_cast<CardInstanceId>(state.nextCardInstanceId++);
++        state.cardInstances.push_back({id, card.definition, p.player, card.upgraded});
++        p.piles.draw.push_back(id);
++      }
++    }
++    std::vector<EnemyContentBinding> enemies;
++    const auto lineup = ResolveEncounter(key, seats.size()).value();
++    Check(lineup.size() == 3, "特殊遭遇必须按三名独立敌人装配");
++    for (const auto definition : lineup) {
++      const auto* def = registry.findEnemy(definition);
++      Check(def != nullptr, "特殊遭遇未登记正式定义");
++      auto& e = state.enemies.emplace_back();
++      e.entity = static_cast<EntityId>(70 + state.enemies.size());
++      e.hp = e.maxHp = def->maxHp;
++      enemies.push_back({e.entity, definition});
++    }
++    auto config = ContentAssembly::Build(state, registry, seats, enemies, seed);
++    Check(config.has_value(), "特殊遭遇正式装配失败");
++    turns.emplace(executor, std::move(*config));
++    Check(turns->StartFirstRound() == TurnResult::Advanced, "特殊遭遇开战失败");
++  }
++
++  EnemyState& E(std::size_t slot) { return state.enemies.at(slot); }
++  PlayerState& Hero() { return state.players.front(); }
++  int Stacks(EntityId target, StatusTypeId status) {
++    return StatusSystem::Stacks(state, target, status).value();
++  }
++  void Add(EntityId target, StatusTypeId status, int count) {
++    Check(StatusSystem::Apply(state, kHero, target, status, count) == StatusResult::Changed,
++          "准备测试状态失败");
++  }
++  std::uint32_t Move(std::size_t slot) {
++    const auto& e = E(slot);
++    Check(e.intent && e.plannedMove && e.intent->moveId == e.plannedMove->moveId, "预告与实际计划不一致");
++    return e.intent->moveId;
++  }
++  PlayCardResult Play(std::uint64_t id, std::optional<std::size_t> slot = std::nullopt) {
++    std::vector<EntityId> targets;
++    if (slot) targets.push_back(E(*slot).entity);
++    return turns->TryPlay(kOwner, CardInstanceId{id}, targets);
++  }
++  void Next() {
++    for (const auto& player : state.players) {
++      if (!player.isAlive() || player.ready) continue;
++      const auto result = turns->EndTurn(player.player);
++      if (result == TurnResult::Advanced) return;
++      Check(result == TurnResult::Applied, "敌人阶段未正常结算");
++    }
++    throw std::runtime_error("玩家回合未推进");
++  }
++  std::vector<BattleEvent> Events() { return state.events.BuildBatch(state.stamp); }
++};
++
++void GhoulRevival() {
++  Fight f(kGhouls);
++  auto& pick = f.E(0);
++  Check(f.Move(0) == 1221 && f.Move(1) == 1231 && f.Move(2) == 1241 && f.E(1).block == 8,
++        "E02 首招或初始格挡错误");
++  f.Add(pick.entity, kPoisonStatus, 5);
++  f.Add(pick.entity, kStrengthStatus, 3);
++  Check(f.Play(1, 0) == PlayCardResult::Resolved && !pick.isAlive() && !pick.intent && !pick.plannedMove &&
++        f.Hero().lastDamage && f.Hero().lastDamage->depletedHp && !f.Hero().lastDamage->killed &&
++        f.Play(2, 0) == PlayCardResult::InvalidTarget, "E02 首次假死不可选，且不应触发击杀");
++  for (const auto& event : f.Events()) {
++    Check(!std::holds_alternative<EnemyDiedEvent>(event.data), "E02 假死不是真正死亡");
++  }
++  f.Next();
++  Check(!pick.isAlive() && pick.block == 0 && f.Hero().hp == 80, "E02 假死者攻击、被掩护或提早复活");
++  f.Next();
++  Check(pick.hp == 12 && pick.statuses.empty() && pick.block == 0 && f.Hero().hp == 69 &&
++        f.Move(0) == 1221 && f.Move(1) == 1233 && f.Move(2) == 1243,
++        "E02 第 2 轮空过复活，只有复活者应从首招重开");
++  for (const auto& event : f.Events()) {
++    Check(!std::holds_alternative<EnemyPhaseChangedEvent>(event.data), "E02 复活不能发布 Boss 满血转阶段事件");
++  }
++  f.Next();
++  Check(f.Hero().hp == 45 && f.Move(0) == 1222, "E02 重开后未实际执行首招或没有推进");
++  Check(f.Play(1, 0) == PlayCardResult::Resolved && pick.traits.retired, "E02 第二次击倒应永久退场");
++  f.Next();
++  f.Next();
++  Check(!pick.isAlive() && !pick.intent, "E02 已耗尽的假死不能再次生效");
++}
++
++void GhoulCancellation() {
++  Fight later(kGhouls);
++  Check(later.Play(1, 0) == PlayCardResult::Resolved, "E02 首次击倒失败");
++  later.Next();
++  Check(later.Play(1, 2) == PlayCardResult::Resolved, "E02 下一个玩家窗口仍应允许阻止复活");
++  later.Next();
++  Check(!later.E(0).isAlive() && !later.E(2).isAlive() && later.Hero().hp == 74 &&
++        later.Play(1, 1) == PlayCardResult::VictoryLocked, "E02 取消复活或最后一只锁胜失败");
++
++  Fight together(kGhouls, {kSweep});
++  together.Add(kHero, kStrengthStatus, 19);  // 28 点群攻，只留下有 8 格挡的背筐者。
++  Check(together.Play(1) == PlayCardResult::Resolved && together.E(1).hp == 4 &&
++        together.E(0).traits.retired && together.E(2).traits.retired,
++        "E02 同批两只归零必须立即取消共享假死");
++  together.Next();
++  together.Next();
++  Check(!together.E(0).isAlive() && !together.E(2).isAlive(), "E02 同批取消后仍有复活行动");
++}
++
++void LinkedRevenge() {
++  Fight f(kLinked, {kSweep, kQuick});
++  f.E(0).hp = f.E(1).hp = 9;
++  Check(f.Play(1) == PlayCardResult::Resolved && f.E(2).hp == 21 &&
++        f.Stacks(f.E(2).entity, kStrengthStatus) == 4 && !f.E(0).intent && !f.E(1).intent &&
++        f.Play(2, 1) == PlayCardResult::InvalidTarget, "S12 同批两人假死只能给第三人加 4 力量");
++  bool finalHit = false;
++  for (const auto& event : f.Events()) {
++    if (const auto* hit = std::get_if<DamageAppliedEvent>(&event.data)) {
++      if (hit->target == f.E(2).entity) finalHit = true;
++    } else if (const auto* change = std::get_if<StatusChangedEvent>(&event.data)) {
++      if (change->status == kStrengthStatus) {
++        Check(finalHit && change->target == f.E(2).entity, "S12 群攻尚未结束就给临时站立者结算了复仇");
++      }
++    }
++  }
++  f.Next();
++  Check(f.Hero().hp == 69 && !f.E(0).isAlive() && !f.E(1).isAlive(), "S12 第一轮应只受 6+4 点攻击");
++  f.Next();
++  Check(f.Hero().hp == 57 && f.E(0).hp == 15 && f.E(1).hp == 15 &&
++        f.Stacks(f.E(0).entity, kStrengthStatus) == 0 && f.Stacks(f.E(1).entity, kStrengthStatus) == 0 &&
++        f.Move(0) == 3153 && f.Move(1) == 3153 && f.Move(2) == 3153,
++        "S12 复活轮不能攻击，下一轮需同步 A3 且不得继承同批错误复仇");
++  f.Next();
++  Check(f.Hero().hp == 25, "S12 同步 A3 应造成 8+8+16，力量必须逐段生效");
++}
++
++void LinkedRepeatAndVictory() {
++  Fight f(kLinked);
++  Check(f.Play(1, 0) == PlayCardResult::Resolved && f.Stacks(f.E(1).entity, kStrengthStatus) == 2,
++        "S12 站立者没有获得首次复仇");
++  f.Next();
++  Check(f.Play(1, 1) == PlayCardResult::Resolved && f.Stacks(f.E(2).entity, kStrengthStatus) == 4,
++        "S12 跨回合复仇没有逐人累积");
++  f.Next();
++  Check(f.E(0).hp == 15 && !f.E(1).isAlive() && f.Hero().hp == 52, "S12 复活应按各自行动分别计时");
++  f.Next();
++  Check(f.Hero().hp == 28 && f.E(1).hp == 15 && f.Stacks(f.E(1).entity, kStrengthStatus) == 2,
++        "S12 复活丢失既有力量或复活轮错误攻击");
++  Check(f.Play(1, 0) == PlayCardResult::Resolved && !f.E(0).traits.retired &&
++        f.Stacks(f.E(1).entity, kStrengthStatus) == 4 && f.Stacks(f.E(2).entity, kStrengthStatus) == 6,
++        "S12 同一死士必须能多次假死并触发复仇");
++  f.Next();
++  f.Hero().block = 40;
++  f.Next();
++  Check(f.E(0).hp == 15 && f.Move(0) == 3153, "S12 第二次复活没有重新同步全组进度");
++
++  for (bool together : {true, false}) {
++    Fight end(kLinked, {kSweep, kHammer});
++    end.E(0).hp = end.E(1).hp = 9;
++    if (together) end.E(2).hp = 9;
++    auto result = end.Play(1);
++    if (!together) {
++      Check(result == PlayCardResult::Resolved, "S12 仍有站立者时误锁胜");
++      end.Next();
++      result = end.Play(2, 2);
++    }
++    Check(result == PlayCardResult::VictoryLocked && end.state.phase == BattlePhase::VictorySettlement &&
++          end.turns->EndTurn(kOwner) == TurnResult::BattleClosed, "S12 站立者全部归零必须立即锁胜");
++    for (const auto& enemy : end.state.enemies) {
++      Check(!enemy.isAlive() && enemy.traits.retired && !enemy.traits.wakeRound && !enemy.intent,
++            "S12 终局不能残留复活行动");
++    }
++  }
++}
++
++void LinkedPoison() {
++  Fight f(kLinked);
++  f.Add(f.E(0).entity, kPoisonStatus, 30);
++  f.Next();
++  Check(!f.E(0).isAlive() && f.Hero().hp == 64, "S12 自身行动起点毒死后应立即让后续死士复仇");
++  f.Next();
++  Check(!f.E(0).isAlive() && f.Hero().hp == 44, "S12 不能将中毒致死的本次行动算作下一次空过");
++  f.Next();
++  Check(f.E(0).hp == 15 && f.Move(0) == 3151 && f.Hero().hp == 20, "S12 毒死后的复活时点错误");
++}
++
++void DuoRevival() {
++  for (const auto key : {kGhouls, kLinked}) {
++    Fight f(key, {kHammer}, true);
++    f.Add(kHero, kStrengthStatus, 25);
++    Check(f.Play(1, 0) == PlayCardResult::Resolved && !f.E(0).isAlive(), "双人首次归零应假死");
++    f.Next();
++    f.Next();
++    const bool ghoul = key.pool == EncounterPool::Elite;
++    Check(f.E(0).hp == (ghoul ? 12 : 15) && f.E(0).maxHp == (ghoul ? 51 : 54),
++          "双人只放大生命上限，不应放大固定复活量");
++    if (ghoul) {
++      Check(f.Play(1, 2) == PlayCardResult::Resolved && f.E(2).traits.retired,
++            "E02 另一只不能在首只复活后获得自己的假死机会");
++    }
++  }
++}
++
++void TimedBarrels() {
++  bool seenLeft = false, seenRight = false;
++  for (std::uint64_t seed = 0; seed < 16; ++seed) {
++    Fight f(kBarrels, {}, false, seed);
++    const auto left = f.E(1).traits.fuse;
++    const auto right = f.E(2).traits.fuse;
++    Check((left == 3 && right == 5) || (left == 5 && right == 3), "S04 开场必须各指定一枚第 3/5 轮的桶");
++    seenLeft |= left == 3;
++    seenRight |= right == 3;
++    Check(SameIntent(f.E(1).intent, f.E(2).intent) && f.Move(1) == 1161 &&
++          f.E(1).intent->previews.empty(), "S04 隐藏引信不应通过公开意图泄漏");
++  }
++  Check(seenLeft && seenRight, "S04 不同种子下的先炸位置始终固定");
++  Fight f(kBarrels);
++  const auto early = f.E(1).traits.fuse == 3 ? 1u : 2u;
++  const auto late = 3u - early;
++  f.Next();
++  f.Next();
++  Check(f.Hero().hp == 73 && f.E(0).block == 15 && f.Move(0) == 1153 && f.Move(early) == 1161 &&
++        SameIntent(f.E(early).intent, f.E(late).intent), "S04 定时桶提早爆炸或泄漏倒计时");
++  f.Next();
++  Check(!f.E(early).isAlive() && f.E(late).hp == 4 && f.E(0).hp == 40 && f.Hero().hp == 46 &&
++        f.Move(0) == 1151, "S04 第 3 轮应先炸后攻：15 盾挡下 8，玩家失血 8+19");
++  f.Next();
++  Check(f.E(late).hp == 4 && f.Move(0) == 1152 && f.Hero().hp == 36, "S04 第 4 轮不能提早引爆第二桶");
++  f.Next();
++  Check(!f.E(late).isAlive() && f.Hero().hp == 28 && f.E(0).hp == 32 && f.E(0).block == 0 &&
++        f.Move(0) == 1152, "S04 第 5 轮实际失血后必须空过防护并保留该招");
++  f.Next();
++  Check(f.E(0).block == 15 && f.Move(0) == 1153, "S04 晕眩结束后应补执行防护，再进铁镐");
++}
++
++void EarlyBarrels() {
++  Fight shield(kBarrels);
++  shield.Next();
++  shield.Next();
++  const auto early = shield.E(1).traits.fuse == 3 ? 1u : 2u;
++  Check(shield.Play(1, early) == PlayCardResult::Resolved && shield.E(0).block == 7 &&
++        shield.E(0).hp == 40 && !shield.E(0).traits.stunned && shield.Hero().hp == 65,
++        "S04 提前引爆只破盾时应剩 7 格挡且不晕眩");
++  shield.Next();
++  Check(shield.Hero().hp == 46 && shield.Move(0) == 1151, "S04 已提前击杀的桶不能定时重复爆炸");
++
++  for (int block : {7, 8}) {
++    Fight edge(kBarrels);
++    edge.E(0).block = block;
++    Check(edge.Play(1, 1) == PlayCardResult::Resolved && edge.E(0).block == 0 &&
++          edge.E(0).traits.stunned == (block == 7), "S04 恰好破盾不晕，穿盾 1 点必须晕眩");
++  }
++
++  Fight poison(kBarrels);
++  const auto first = poison.E(1).traits.fuse == 3 ? 1u : 2u;
++  poison.Add(poison.E(first).entity, kPoisonStatus, 12);
++  poison.Next();
++  Check(poison.Hero().hp == 65 && poison.E(0).traits.stunned && poison.Move(0) == 1152,
++        "S04 爆破工已行动后桶被毒杀，应延迟至下一次行动晕眩");
++  poison.Next();
++  Check(poison.E(0).block == 0 && poison.Move(0) == 1152, "S04 行动后晕眩应跳过下轮防护");
++  poison.Next();
++  Check(poison.E(0).block == 15 && poison.Move(0) == 1153, "S04 延迟晕眩恢复后应继续防护");
++
++  Fight f(kBarrels);
++  Check(f.Play(2, 2) == PlayCardResult::Resolved && f.E(2).hp == 5, "S04 未能准备连锁目标");
++  f.state.events.Discard();
++  Check(f.Play(1, 1) == PlayCardResult::Resolved && f.Hero().hp == 60 && f.E(0).hp == 20 &&
++        f.Hero().battleHistory.enemyAttackHpLost == 20 && f.Stacks(kHero, kVulnerableStatus) == 4 &&
++        f.Stacks(f.E(0).entity, kVulnerableStatus) == 4 && !f.E(1).isAlive() && !f.E(2).isAlive(),
++        "S04 提前秒杀连锁应各失血 8+12 并累计 4 易伤");
++  int hits = 0, debuffs = 0;
++  for (const auto& event : f.Events()) {
++    if (const auto* hit = std::get_if<DamageAppliedEvent>(&event.data)) {
++      if (hit->source == kHero) continue;
++      Check(hit->kind == DamageKind::Attack && hit->source == f.E(hits < 3 ? 1 : 2).entity &&
++            debuffs == (hits < 3 ? 0 : 2), "S04 必须全场先伤后易伤，再结算下一桶");
++      ++hits;
++    } else if (const auto* change = std::get_if<StatusChangedEvent>(&event.data)) {
++      if (change->status == kVulnerableStatus) {
++        Check(hits == (debuffs < 2 ? 3 : 5), "S04 易伤插入了同一桶的全场伤害中间");
++        ++debuffs;
++      }
++    }
++  }
++  Check(hits == 5 && debuffs == 4, "S04 爆炸目标缺失或同桶重复入队");
++  f.Next();
++  Check(f.Move(0) == 1151 && f.Hero().hp == 60, "S04 连锁晕眩应保留投掷碎石");
++  f.Next();
++  Check(f.Move(0) == 1152 && f.Hero().hp == 50, "S04 多次晕眩只空过一次，之后继续原招");
++}
++
++void BarrelOutcomes() {
++  Fight direct(kBarrels, {{kHammer.definition, true}});
++  Check(direct.Play(1, 0) == PlayCardResult::VictoryLocked && direct.Hero().hp == 80 &&
++        !direct.E(1).isAlive() && !direct.E(2).isAlive() && !direct.E(1).intent && !direct.E(2).intent,
++        "S04 直接击杀爆破工应令存活随从失效并立即锁胜");
++  for (bool chain : {false, true}) {
++    Fight f(kBarrels);
++    f.E(0).hp = 8;
++    if (chain) Check(f.Play(2, 2) == PlayCardResult::Resolved, "S04 同批击杀准备失败");
++    Check(f.Play(1, 1) == PlayCardResult::VictoryLocked && f.Hero().hp == (chain ? 60 : 72) &&
++          !f.E(2).isAlive() && f.state.phase == BattlePhase::VictorySettlement,
++          "S04 爆破工同批归零时只失效活桶，已炸死的桶仍须完成连锁再锁胜");
++  }
++  Fight mutual(kBarrels);
++  mutual.Hero().hp = mutual.E(0).hp = mutual.E(2).hp = 8;
++  Check(mutual.Play(1, 1) == PlayCardResult::Defeat && !mutual.E(0).isAlive() && !mutual.E(2).isAlive() &&
++        mutual.state.outcome == BattleOutcome::Defeat, "S04 玩家先归零不能截断剩余伤害，同时全灭判负");
++
++  for (bool victory : {false, true}) {
++    Fight duo(kBarrels, {kHammer}, true);
++    duo.Hero().hp = 8;
++    if (victory) duo.E(0).hp = 8;
++    const auto result = duo.Play(1, 1);
++    Check(result == (victory ? PlayCardResult::VictoryLocked : PlayCardResult::ActorDied) &&
++          !duo.Hero().isAlive() && duo.Hero().piles.resolving.empty() && duo.state.players.back().hp == 72 &&
++          !duo.executor.lastFault(), "S04 双人出牌者被炸死后仍应处理队友、清理结算牌及正确锁胜");
++  }
++}
++}  // namespace
++
++int main() {
++  try {
++    GhoulRevival();
++    GhoulCancellation();
++    LinkedRevenge();
++    LinkedRepeatAndVictory();
++    LinkedPoison();
++    DuoRevival();
++    TimedBarrels();
++    EarlyBarrels();
++    BarrelOutcomes();
++    std::cout << "[PASS] E02 共享假死、S12 生命链接和复仇、S04 定时与连锁爆炸实战\n";
++    return 0;
++  } catch (const std::exception& error) {
++    std::cerr << "[FAIL] " << error.what() << '\n';
++    return 1;
++  }
++}
+diff --git a/Classes/Content/Tests/MonsterReactionTests.cpp b/Classes/Content/Tests/MonsterReactionTests.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e27333c55e595b8b70f77bd86bc28412c7e85eda
+--- /dev/null
++++ b/Classes/Content/Tests/MonsterReactionTests.cpp
+@@ -0,0 +1,262 @@
++#include <algorithm>
++#include <iostream>
++#include <stdexcept>
++#include <vector>
++
++#include "Content/AdventureRun.h"
++#include "Content/EnemyEffects.h"
++#include "Core/Contracts/StatusIds.h"
++
++namespace {
++using namespace cts::battle;
++using namespace cts::content;
++constexpr auto W = EncounterPool::Weak, S = EncounterPool::Strong, E = EncounterPool::Elite;
++constexpr PlayerId a{1}, b{2};
++void Check(bool ok, const char* text) { if (!ok) throw std::runtime_error(text); }
++DeckEntry Card(std::uint16_t n, bool upgraded = false) { return {CardId(CardPool::Ironclad, n), upgraded}; }
++struct Fight {
++  BattleSystem core{BattleContent()};
++  BattleSnapshot s{};
++  std::uint64_t commands[2]{};
++  Fight(EncounterGroup group, std::vector<DeckEntry> deck = {}, bool duo = false, unsigned seed = 42) {
++    std::vector<PlayerSetup> seats{{a, kIroncladCharacter, 1000, 1000, deck, {}}};
++    if (duo) seats.push_back({b, kIroncladCharacter, 1000, 1000, deck, {}});
++    auto result = core.start({BattleId{1}, seed, seats, ResolveEncounter(group, seats.size()).value()});
++    Check(!result.error && result.update.frame && !result.update.stopped, "实战开局失败");
++    s = result.update.frame->snapshot;
++  }
++  void Submit(BattleCommand cmd, int seat = 0) {
++    auto id = ++commands[seat];
++    auto player = s.players.at(seat).player;
++    auto result = core.submit(player, {s.stamp, player, CommandId{id}, id, std::move(cmd)});
++    if (!result.frame || result.stopped || result.results.front().state != CommandState::Resolved) {
++      std::cerr << "round=" << s.stamp.round << " seat=" << seat << " cmd=" << id << " hp=" << Hp(seat)
++                << " error=" << (result.results.empty() ? -1 : static_cast<int>(result.results.front().error)) << '\n';
++      throw std::runtime_error("真实战斗命令未结算");
++    }
++    s = result.frame->snapshot;
++  }
++  void Play(int number, int target = 0, int seat = 0) {
++    for (const auto& c : s.players.at(seat).hand) if (c.definition == Card(number).definition) {
++      std::vector<EntityId> targets;
++      if (target >= 0) targets.push_back(s.enemies.at(target).combatant.id);
++      Submit(PlayCardCommand{c.id, targets}, seat);
++      return;
++    }
++    throw std::runtime_error("手牌中没有指定的测试卡");
++  }
++  void Next() {
++    const auto round = s.stamp.round;
++    for (unsigned seat = 0; seat < s.players.size() && !s.outcome && s.stamp.round == round; ++seat) {
++      if (s.players[seat].combatant.hp > 0 && !s.players[seat].ready) Submit(EndTurnCommand{}, seat);
++    }
++    Check(s.outcome || s.stamp.round > round, "没有推进玩家回合");
++  }
++  const CombatantView& Unit(int n = 0) const { return s.enemies.at(n).combatant; }
++  int Stacks(StatusTypeId type, int n = 0) const { return enemy::Stacks(Unit(n), type); }
++  unsigned Move(int n = 0) const { return s.enemies.at(n).intent.value().moveId % 10; }
++  int Attack(int n = 0) const {
++    for (const auto& p : s.enemies.at(n).intent->previews) if (p.kind == IntentKind::Attack) return p.amount;
++    return 0;
++  }
++  int Hp(int n = 0) const { return s.players.at(n).combatant.hp; }
++};
++
++void Mines() {
++  for (bool broken : {false, true}) {
++    Fight f({W, 1, 2}, {Card(206), Card(206)});
++    f.Next();
++    Check(f.Unit().block == 30 && f.Stacks(kStrengthStatus) == 3 && f.Move() == 2, "蓄力清除了壁垒");
++    if (broken) {
++      f.Play(206); f.Play(206);
++      Check(f.Unit().hp == 15 && !f.Unit().block, "恰好破盾应能触发过载，无需打掉生命");
++    }
++    const int before = f.Hp();
++    Check(f.Move() == (broken ? 3 : 2), "破盾后未实时过载");
++    f.Next();
++    Check(before - f.Hp() == (broken ? 17 : 11) && f.Move() == 4 &&
++          enemy::Stacks(f.s.players[0].combatant, kFrailStatus) == (broken ? 0 : 2), "冲撞与过载未分开");
++    const auto hp = f.Hp();
++    f.Next();
++    Check(f.Hp() == hp - 12 && f.Move() == 1, "排气未逐段加力量");
++  }
++  for (bool block : {false, true}) {
++    Fight f({S, 1, 1}, {Card(2, true)});
++    if (block) f.Play(2, -1);
++    f.Next();
++    Check(f.Move() == (block ? 3 : 2) && enemy::Stacks(f.s.players[0].combatant, kVulnerableStatus) == 1,
++          "试探一击未以实际生命损失选招");
++    f.Next();
++    Check(f.Move() == 1, "试探分支未回到首招");
++  }
++  Fight supply({S, 1, 3}, {Card(202, true)});
++  supply.Next();
++  Check(supply.Hp() == 991 && supply.Stacks(kStrengthStatus) == 2 && supply.Unit(1).block == 10, "增压顺序错误");
++  supply.Play(202);
++  Check(supply.Move(1) == 4, "风镐工击杀未刷新供气工");
++  supply.Next();
++  Check(supply.Move(1) == 5 && supply.Stacks(kStrengthStatus, 1) == 3, "独存加压错误");
++  Fight hearing({E, 1, 1}, {Card(2), Card(2), Card(2)}, true);
++  hearing.Play(2, -1); hearing.Play(2, -1, 1);
++  Check(hearing.Move() == 1, "两张时提前循声");
++  hearing.Play(2, -1);
++  Check(hearing.Move() == 4, "双人第三张未合并");
++  hearing.Next();
++  Check(hearing.Move() == 2, "循声未回到原后继");
++  Fight crystal({E, 1, 3}, {Card(113, true), Card(1, true), Card(206, true)});
++  crystal.Play(113); crystal.Play(1); crystal.Next();
++  Check(crystal.Attack() == 17, "反冲误取单张总伤害");
++  crystal.Play(206);
++  Check(crystal.Attack() == 17, "反冲期间的攻击修改已锁定记录");
++  Fight cap({E, 1, 3}, {Card(206, true)});
++  cap.Play(206); cap.Next();
++  Check(cap.Attack() == 23, "最高伤害未封顶");
++}
++
++void City() {
++  Fight mimic({W, 2, 2}, {Card(2), Card(1)}, true);
++  mimic.Play(2, -1, 1); mimic.Play(1);
++  Check(mimic.Move() == 4, "模仿读取了第二张牌");
++  mimic.Next();
++  Check(mimic.Unit().block == 12 && mimic.Move() == 2, "模仿格挡或后继错误");
++  Fight sleep({W, 2, 3}, {Card(1), Card(1)});
++  sleep.Play(1);
++  Check(sleep.Move() == 0 && sleep.Stacks(kSleepingStatus), "全挡不应唤醒");
++  sleep.Play(1);
++  Check(sleep.Move() == 1 && !sleep.Stacks(kMetallicizeStatus) && !sleep.Stacks(kSleepingStatus), "未立即唤醒");
++  sleep.Next(); sleep.Next();
++  Check(sleep.Move() == 3 && sleep.Stacks(kStrengthStatus) == 2, "再次鸣钟不应重复僵直");
++  Fight bell({W, 2, 3});
++  bell.Next(); bell.Next();
++  Check(bell.Move() == 1 && bell.Stacks(kStrengthStatus) == 2, "鸣钟后僵直应占用次轮行动");
++  Fight thief({W, 2, 4}, {Card(2, true)}, true);
++  thief.Play(2, -1); thief.Next(); thief.Next(); thief.Next();
++  Check(!thief.Unit().hp && thief.Stacks(kStrengthStatus, 2) == 0, "窃金鼠未逃离或提前暴躁");
++  while (!thief.s.outcome) thief.Next();
++  Check(thief.core.escapedGold(a, 99) == 15 && thief.core.escapedGold(b, 4) == 4, "失窃按席位截断错误");
++  Fight guard({S, 2, 1}, {Card(1), Card(106), Card(1)});
++  guard.Next();
++  Check(guard.Attack() == 24, "满盾盾击错误");
++  guard.Play(1); guard.Play(106);
++  Check(guard.Attack() == 13, "剩五点盾的预告错误");
++  guard.Play(1); const auto hp = guard.Hp(); guard.Next();
++  Check(guard.Hp() == hp - 3, "盾击实际值或单段格挡错误");
++  Fight leech({S, 2, 2}, {Card(2, true), Card(206, true)});
++  leech.Play(206); leech.Next(); leech.Play(2, -1); leech.Next();
++  Check(leech.Unit().hp == 56, "三段仅两段失血应治疗 8");
++  Fight sword({S, 2, 3});
++  for (int turn = 1; turn <= 8; ++turn) {
++    const auto previous = sword.Move();
++    Check((previous == 3) == (turn % 3 == 0), "重斩时点错误");
++    sword.Next();
++    Check(sword.Move(1) == previous && (previous != 4 || sword.Move() != 4), "倒影未复用实招或连续剑阵");
++  }
++  Fight pendulum({E, 2, 1}, {}, true);
++  for (int energy : {3, 2, 2, 4, 2, 2, 4}) {
++    Check(pendulum.s.players[0].energy == energy && pendulum.s.players[1].energy == energy, "双人钟摆错位");
++    pendulum.Next();
++  }
++}
++
++void CheckStealSettlement() {
++  StageMap map;
++  map.stage = 2;
++  map.nodes.push_back({1, 1, RoomType::Monster, {}});
++  unsigned seed = 0;
++  for (; seed < 128; ++seed) {
++    StageEncounters rooms(map, seed);
++    if (rooms.Enter(0)->encounter->group == 4) break;
++  }
++  Check(seed < 128, "未生成窃金鼠测试遭遇");
++  for (bool escape : {false, true}) {
++    AncientResult initial{ancient::C06, std::vector<DeckEntry>(10, Card(202, true)), 300, 300};
++    AdventureRun run({{a, kIroncladCharacter, initial}}, map, seed, {}, {15, 15, 35, 45, 0});
++    Check(run.Enter(0) && run.StartBattle(BattleId{1}, 99).update.frame, "窃金鼠入场失败");
++    Check(run.Submit(a, {run.Snapshot().stamp, a, CommandId{1}, 1, EndTurnCommand{}}).frame &&
++          run.Cancel(BattleId{1}) && run.Resources().Players().front().gold == 99 &&
++          run.StartBattle(BattleId{2}, 99).update.frame, "取消战斗提前核销失窃金额");
++    for (std::uint64_t i = 1; i <= 20 && !run.Snapshot().outcome; ++i) {
++      const auto snap = run.Snapshot();
++      const auto& player = snap.players.at(0);
++      BattleCommand next = EndTurnCommand{};
++      if (player.energy >= 3 && snap.stamp.round >= (escape ? 4u : 2u)) {
++        for (const auto& enemy : snap.enemies) {
++          if (enemy.combatant.hp <= 0) continue;
++          next = PlayCardCommand{player.hand.front().id, {enemy.combatant.id}};
++          break;
++        }
++      }
++      Check(run.Submit(a, {snap.stamp, a, CommandId{i}, i, next}).frame.has_value(), "窃金鼠过关命令遭拒");
++    }
++    Check(run.Snapshot().outcome == BattleOutcome::Victory && run.Finish() && !run.Finish() &&
++          run.Resources().Players().front().gold == (escape ? 84 : 114), "击杀返还、逃跑扣款或正常战利品错误");
++  }
++}
++
++void Temple() {
++  Fight fighter({W, 3, 2}, {Card(202, true)});
++  fighter.Play(202);
++  Check(fighter.Move() == 4 && fighter.Stacks(kStrengthStatus) == 3, "半血未立即强化");
++  for (int damage : {24, 27, 30}) {
++    const int hp = fighter.Hp(); fighter.Next();
++    Check(fighter.Hp() == hp - damage, "狂暴连击成长错误");
++  }
++  Fight pride({W, 3, 4});
++  for (int block : {12, 12, 8}) {
++    const auto round = pride.s.stamp.round;
++    const int hp = pride.Hp(); pride.Next();
++    Check(pride.Unit().block == block && pride.Stacks(kStrengthStatus) == 2 * round &&
++          hp - pride.Hp() == (round == 1 ? 7 : round == 2 ? 25 : 32), "使者满血增力或卫兵次序错误");
++  }
++  Fight fury({S, 3, 1}, {Card(113, true), Card(113, true), Card(113, true)});
++  fury.Next(); fury.Play(113); fury.Play(113); fury.Play(113);
++  Check(fury.Stacks(kTemporaryStrengthStatus) == 6, "反击强化未按失血段计数或超限");
++  int hp = fury.Hp(); fury.Next();
++  Check(hp - fury.Hp() == 30 && !fury.Stacks(kTemporaryStrengthStatus), "反击过期时点错误");
++  Fight judge({S, 3, 2}, {Card(119)});
++  judge.Next();
++  Check(judge.Attack() == 28 && judge.Stacks(kArtifactStatus) == 1, "审判预告消耗了人工制品");
++  judge.Play(119);
++  Check(judge.Attack() == 18, "人工制品被消耗后未修正审判");
++  judge.Next(); judge.Next(); judge.Next(); judge.Next();
++  Check(!judge.Stacks(kArtifactStatus), "强化审判未消耗一层人工制品");
++  Fight trainer({S, 3, 3});
++  trainer.Next(); trainer.Next(); hp = trainer.Hp(); trainer.Next();
++  Check(trainer.Stacks(kStrengthStatus, 1) == 3 && trainer.Unit().block == 10 && hp - trainer.Hp() == 17,
++        "战狮未在同轮获得力量");
++  Fight champion({E, 3, 1}, {Card(206, true), Card(206, true), Card(206, true)});
++  champion.Play(206); champion.Play(206); champion.Play(206);
++  Check(champion.Unit().hp == 60 && champion.Move() == 4, "冠军未在同轮跨两线后替换");
++  champion.Next();
++  Check(champion.Move() == 2 && champion.Stacks(kStrengthStatus) == 2, "冠军未恢复原后继或重复强化");
++  champion.Play(206);
++  Check(champion.Move() == 2, "重复触发已越过的血线");
++  champion.Play(206);
++  Check(champion.Move() == 4, "遗漏最后一条血线");
++  Fight lions({E, 3, 2}, {Card(113, true), Card(210), Card(202, true)});
++  lions.Play(113);
++  Check(lions.Attack(1) == 7, "生命差 14 不能加伤");
++  lions.Play(210);
++  Check(lions.Attack(1) == 15, "高血狮未失衡");
++  lions.Next(); lions.Play(202);
++  Check(!lions.Unit().hp && lions.Attack(1) == 14, "同伴死亡未清除失衡");
++  Fight priest({E, 3, 3}, {Card(1), Card(2)}, true);
++  priest.Play(2, -1);
++  Check(priest.Attack() == 14, "错误触发禁武");
++  priest.Play(1, 0, 1);
++  Check(priest.Attack() == 22, "第二席未触发禁武");
++  priest.Next(); priest.Play(2, -1);
++  Check(priest.Attack() == 12, "未触发禁术");
++}
++}  // namespace
++
++int main() {
++  try {
++    Mines(); City(); CheckStealSettlement(); Temple();
++    std::cout << "[PASS] Opening, reactive intents, support, trigger windows and per-seat combat facts\n";
++    return 0;
++  } catch (const std::exception& e) {
++    std::cerr << "[FAIL] " << e.what() << '\n';
++    return 1;
++  }
++}
+diff --git a/Classes/Content/Tests/MonsterRosterTests.cpp b/Classes/Content/Tests/MonsterRosterTests.cpp
+index 7abf8807ec11f381c8a13dd135b3d2d007cbc36a..64c0c8fd28855d29fb6f79b94bde3f776ce21026 100644
+--- a/Classes/Content/Tests/MonsterRosterTests.cpp
++++ b/Classes/Content/Tests/MonsterRosterTests.cpp
+@@ -219,6 +219,15 @@ void CheckBattle(const Group& group, const MonsterEncounter& encounter, std::siz
+     const auto hp = member.initial.MaxHp(seats);
+     Check(entities.insert(enemy.combatant.id).second, where + "实体编号重复");
+     Check(enemy.combatant.hp == hp && enemy.combatant.maxHp == hp, where + "未按人数满血开战");
++    Check(enemy.combatant.block == member.initial.block, where + "首帧格挡错误");
++    Statuses initial, actual;
++    if (member.initial.artifact) initial[kArtifactStatus] = member.initial.artifact;
++    if (member.initial.barricade) initial[kBarricadeStatus] = 1;
++    if (member.initial.asleep) initial[kSleepingStatus] = 1;
++    if (member.initial.metallicize) initial[kMetallicizeStatus] = member.initial.metallicize;
++    if (member.initial.regeneration) initial[kRegenerationStatus] = member.initial.regeneration;
++    for (const auto& status : enemy.combatant.statuses) actual.emplace(status.type, status.stacks);
++    Check(actual == initial, where + "开局状态错误");
+     CheckIntent(member, *monster, enemy, opening.players[i % seats].combatant.id, expectedHits, where);
+   }
+ 
+diff --git a/Classes/Core/CMakeLists.txt b/Classes/Core/CMakeLists.txt
+index d553bbdc939268b8320b3150b64e53fee1e09989..6397b7b71635c941bc8c1e04eb34835b82294a0f 100644
+--- a/Classes/Core/CMakeLists.txt
++++ b/Classes/Core/CMakeLists.txt
+@@ -151,4 +151,7 @@ target_sources(cts_core PRIVATE
+ target_sources(cts_core PRIVATE
+     ../Battle/Systems/CardMutationSystem.h
+     ../Battle/Systems/CardMutationSystem.cpp
++    ../Battle/Systems/EnemyDefeat.h ../Battle/Systems/EnemyDefeat.cpp
++    ../Battle/Systems/EnemyCards.h ../Battle/Systems/EnemyCards.cpp
++    ../Battle/Systems/EnemyReactions.h ../Battle/Systems/EnemyReactions.cpp
+ )
+diff --git a/Classes/Core/Contracts/BattleSystem.h b/Classes/Core/Contracts/BattleSystem.h
+index cc2d95eeacef17ded5b4820f8f64d90b659402d3..c80406eb7443a155d3ddc32660dc3af4412e22f9 100644
+--- a/Classes/Core/Contracts/BattleSystem.h
++++ b/Classes/Core/Contracts/BattleSystem.h
+@@ -62,6 +62,8 @@ class BattleSystem {
+     说    明：没有已发布帧时抛出 logic_error；不泄露抽牌顺序或 RNG。
+    ***************************************************************************/
+   BattleSnapshot snapshot() const;
++  // 只查询实际逃走者的偷取次数，未逃离、已中止或非终局均不产生永久损失。
++  int escapedGold(PlayerId owner, int available) const;
+ 
+   /***************************************************************************
+     函数名称：abort
+diff --git a/Classes/Core/Contracts/ContentProvider.h b/Classes/Core/Contracts/ContentProvider.h
+index 4c1d2a000eb791a5a57f8e71bbf80091df8d7d76..b13b53e4964eee21df95fed8e9caf49b79606a0b 100644
+--- a/Classes/Core/Contracts/ContentProvider.h
++++ b/Classes/Core/Contracts/ContentProvider.h
+@@ -80,6 +80,7 @@ struct CardView {
+     CardDefinitionId definition;
+     bool upgraded;
+     std::int32_t energyCost;
++    std::int32_t infection = 0;  // 本地手牌投影，联机同步另行协商。
+ };
+ 
+ /***************************************************************************
+@@ -113,6 +114,38 @@ struct RelicDefinition { RelicDefinitionId id; std::vector<HookSpec> hooks; };
+   功    能：静态敌人定义；可选第二条生命，使用同一策略读取 phase。
+   说    明：默认无阶段；第二阶段生命必须为正，转换丢弃溢出伤害。
+  ***************************************************************************/
++// 普通遭遇规则只在可信内容装配中提供，不作为网络输入；默认值保留旧策略。
++enum class EnemyAbility {
++  None, Overload, Probe, Burn, Supply, Demolition, Barrel, Hearing, FeignDeath, Reflection,
++  Imitate, Sleep, Bell, Steal, ProtectThief, ShieldBash, Drain, Swordsman, Mirror,
++  Pendulum, Shatter, Infection, Enrage, Pride, Escort, Fury, Judgment, Train,
++  LifeLink, Champion, Imbalance, Discipline
++};
++struct EnemyOpening {
++  int block = 0, artifact = 0;
++  bool barricade = false, asleep = false;
++  int metallicize = 0, regeneration = 0;
++};
++struct EnemyTraits {
++  EnemyAbility ability = EnemyAbility::None;
++  EnemyOpening opening{};
++  CardDefinitionId burnCard{};
++};
++enum class EnemySupport { None, First, Second, AllOthers };
++struct EnemyAid {
++  EnemySupport target = EnemySupport::None;
++  int block = 0, strength = 0;
++};
++struct EnemyFacts {
++  std::optional<bool> previousHit;
++  std::optional<std::uint32_t> leaderMove;
++  std::optional<bool> awakened;
++  std::vector<CardDefinitionId> played;
++  int reflectedLoss = 0;
++  bool crossedThreshold = false, enraged = false, skipped = false;
++  std::uint32_t firstRound = 1;
++};
++
+ struct EnemyDefinition {
+     EnemyDefinitionId id;
+     std::int32_t maxHp;
+@@ -282,6 +315,10 @@ class IEnemyPolicy {
+ public:
+     virtual ~IEnemyPolicy() = default;
+     virtual EnemyPlan plan(const EnemyDecisionView&, DecisionRandom&) const = 0;
++    virtual EnemyTraits traits() const { return {}; }
++    virtual EnemyAid support(std::uint32_t) const { return {}; }
++    virtual EnemyPlan react(const EnemyDecisionView& view, DecisionRandom& random,
++                            const EnemyFacts&) const { return plan(view, random); }
+ };
+ 
+ /***************************************************************************
+diff --git a/Classes/Core/Contracts/StatusIds.h b/Classes/Core/Contracts/StatusIds.h
+index 8965043384120eee218b3b420fa0e7c4a26eb74b..217f1cba7296c478f7e63b5a7844b3441102cadd 100644
+--- a/Classes/Core/Contracts/StatusIds.h
++++ b/Classes/Core/Contracts/StatusIds.h
+@@ -25,6 +25,11 @@ inline constexpr StatusTypeId kTemporaryStrengthStatus{8};
+ inline constexpr StatusTypeId kFocusStatus{9};
+ inline constexpr StatusTypeId kRendStatus{10};
+ inline constexpr StatusTypeId kTemporaryDexterityStatus{11};
++inline constexpr StatusTypeId kShatterStatus{12};
++inline constexpr StatusTypeId kRegenerationStatus{13};
++inline constexpr StatusTypeId kBarricadeStatus{14};
++inline constexpr StatusTypeId kSleepingStatus{15};
++inline constexpr StatusTypeId kMetallicizeStatus{16};
+ 
+ }  // namespace cts::battle
+ 
+diff --git a/Classes/Model/BattleState.h b/Classes/Model/BattleState.h
+index e64034a953406cc2dc36d673e43ec6344e102e87..5c04e83b0dd4c84db53ef06129c12908330291bd 100644
+--- a/Classes/Model/BattleState.h
++++ b/Classes/Model/BattleState.h
+@@ -50,6 +50,10 @@ namespace cts::battle
+   std::uint64_t nextCardInstanceId = 1;
+   // 本场按需校验并登记的可信定义，不写回永久牌组或全局卡库。
+   std::vector<CardDefinition> generatedCardDefinitions;
++  // 两席按实际支付顺序共用，选牌重试和被拒绝的出牌不计。
++  std::vector<CardDefinitionId> playedThisRound;
++  std::vector<PlayerId> stolenFrom;
++  bool goldEscaped = false;
+ };
+ 
+ } // namespace cts::battle
+diff --git a/Classes/Model/CardInstance.h b/Classes/Model/CardInstance.h
+index 0e43d809b4777131a19533e7464c48bdd5d0bdb9..dd62d3a2d73e8b05986e66d619c90fbe25cc58e1 100644
+--- a/Classes/Model/CardInstance.h
++++ b/Classes/Model/CardInstance.h
+@@ -22,6 +22,7 @@ struct CardInstance {
+   CardDefinitionId definition{};  // 指向静态定义的 ID。
+   PlayerId owner{};  // 拥有该牌的玩家。
+   bool upgraded = false;  // 是否使用升级形态。
++  int infection = 0;  // 仅本实例留在手牌期间有效，离手清零。
+ };
+ 
+ }  // namespace cts::battle
+diff --git a/Classes/Model/EnemyState.h b/Classes/Model/EnemyState.h
+index 3c70a3256c9bb93264a2cf36d732400a25a96985..61c46915f9d288840f028d2f307ac75410f10d2b 100644
+--- a/Classes/Model/EnemyState.h
++++ b/Classes/Model/EnemyState.h
+@@ -34,6 +34,22 @@ namespace cts::battle
+   std::optional<std::int32_t> secondPhaseHp;
+   std::uint32_t phase = 1;
+   bool phaseOpeningPending = false;
++
++  // 每个实例单独记录；不将倒计时或尚未公开的分支放进快照。
++  struct Traits {
++    EnemyAbility ability = EnemyAbility::None;
++    bool ghoul = false, linked = false, bomber = false, barrel = false;
++    std::uint32_t fuse = 0, wakeRound = 0;
++    bool stunned = false, retired = false, feignUsed = false, skipAction = false;
++    int savedStrength = 0;
++    bool shatter = false, infection = false;
++    CardDefinitionId burnCard{};
++    int savedBlock = 0, maxAttackLoss = 0, charge = 0, attackLossCount = 0;
++    int appliedFury = 0;
++    bool dealtDamage = false, enraged = false, awake = false;
++    std::uint32_t lastMove = 0, lastRound = 0, firstRound = 1, crossed = 0;
++    std::uint32_t actionRound = 0;
++  } traits;
+ };
+ 
+ } // namespace cts::battle
+diff --git a/Classes/Scenes/BattleScene.cpp b/Classes/Scenes/BattleScene.cpp
+index 09561ec9c1e36f91b546a32aa13fa9346703d160..8706b7975e8bef3ae1cdf4c5bfd5b70c4a7de000 100644
+--- a/Classes/Scenes/BattleScene.cpp
++++ b/Classes/Scenes/BattleScene.cpp
+@@ -452,6 +452,14 @@ void BattleScene::RefreshBars()
+             widget.hp->SetBlock(enemy.block);
+             widget.intent->SetIntent(enemy.intent);
+             widget.statuses->SetStatuses(enemy.statuses);
++            if (enemy.alive && !widget.alive)
++            {
++                widget.root->stopAllActions();
++                widget.root->setVisible(true);
++                widget.root->setOpacity(255);
++                widget.root->setScale(1.0f);
++                widget.alive = true;
++            }
+             if (!enemy.alive && widget.alive)
+             {
+                 widget.alive = false;
+diff --git a/Classes/Scenes/MapScene.cpp b/Classes/Scenes/MapScene.cpp
+index f10f09f867b1d59c65dfc5d3202bfcc827dd4a0b..08bc9d76a978594146e9632fdafb33d629901c30 100644
+--- a/Classes/Scenes/MapScene.cpp
++++ b/Classes/Scenes/MapScene.cpp
+@@ -409,6 +409,13 @@ private:
+             FinishNode();
+             return;
+         }
++        if (event->phase == cts::content::EventPhase::Rematch && event->id == cts::content::EventId::T23)
++        {
++            BeginModal("地下擂台 · 首战告捷", 330.0f);
++            AddEventOption(391.0f, 64.0f, "收手：领取 45 金币并离开。", [this]() { ChooseEventOption(0); });
++            AddEventOption(309.0f, 64.0f, "加赛：放弃首胜奖金，连胜获得一件罕见遗物。", [this]() { ChooseEventOption(1); });
++            return;
++        }
+         const int count = static_cast<int>(info->options.size());
+         std::vector<float> heights;
+         heights.reserve(static_cast<std::size_t>(count));
+diff --git a/Classes/UI/IntentBadge.cpp b/Classes/UI/IntentBadge.cpp
+index 80bc56d50844b1dd8dd94bd3ef60643915526478..aac716f927a0ae793acbe7ec860953460bb0cb58 100644
+--- a/Classes/UI/IntentBadge.cpp
++++ b/Classes/UI/IntentBadge.cpp
+@@ -73,12 +73,17 @@ void IntentBadge::SetIntent(const IntentView& intent)
+             text += "x" + std::to_string(intent.hits);
+         }
+     }
++    if (!intent.text.empty()) text = intent.text;
+     label_->setString(text);
++    label_->setAlignment(TextHAlignment::CENTER);
++    const float scale = std::min(1.0f, 186.0f / std::max(1.0f, label_->getContentSize().width));
++    label_->setScale(scale);
+     theme::SetLabelColor(label_, theme::kText);
+ 
+-    const float width = std::max(54.0f, label_->getContentSize().width + 20.0f);
++    const float width = std::max(54.0f, label_->getContentSize().width * scale + 18.0f);
++    const float height = std::max(28.0f, label_->getContentSize().height * scale + 8.0f);
+     background_->clear();
+-    Rect rect(-width * 0.5f, -14.0f, width, 28.0f);
++    Rect rect(-width * 0.5f, -height * 0.5f, width, height);
+     theme::FillRoundRect(background_, rect, 8.0f, theme::ToColor4F(style.color, 0.92f));
+     theme::StrokeRoundRect(
+         background_, rect, 8.0f,
+diff --git a/Classes/UI/StatusRow.cpp b/Classes/UI/StatusRow.cpp
+index b2fd2bc1839d2c41da094877d9b1f0487d042e90..a9d030f9bf17693531ee29206d427de06ba7f3e3 100644
+--- a/Classes/UI/StatusRow.cpp
++++ b/Classes/UI/StatusRow.cpp
+@@ -41,6 +41,11 @@ Color3B ColorOf(StatusType type)
+             return Color3B(190, 80, 100);
+         case StatusType::kTemporaryDexterity:
+             return Color3B(110, 190, 140);
++        case StatusType::kShatter: return Color3B(192, 95, 120);
++        case StatusType::kRegeneration: return Color3B(70, 158, 116);
++        case StatusType::kSleeping: return Color3B(130, 105, 189);
++        case StatusType::kBarricade:
++        case StatusType::kMetallicize: return Color3B(75, 128, 184);
+     }
+     return Color3B(140, 148, 168);
+ }
+@@ -73,6 +78,11 @@ const char* ShortName(StatusType type)
+             return "裂";
+         case StatusType::kTemporaryDexterity:
+             return "敏";
++        case StatusType::kShatter: return "碎";
++        case StatusType::kRegeneration: return "再生";
++        case StatusType::kBarricade: return "垒";
++        case StatusType::kSleeping: return "眠";
++        case StatusType::kMetallicize: return "金属";
+     }
+     return "?";
+ }

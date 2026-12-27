@@ -6,6 +6,9 @@
 
 #include <algorithm>
 
+#include "Battle/Systems/StatusSystem.h"
+#include "Core/Contracts/StatusIds.h"
+#include "Battle/Systems/EnemyReactions.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -15,28 +18,47 @@ namespace {
 // hp 和 block 是原对象成员的引用；给它们赋值就会修改真实战斗状态。
 // 这样无需为两个状态结构体引入共同父类，也不需要复制伤害公式。
 DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
-                               const DamageRequest& request) {
+                               const DamageRequest& request, bool intangible, BattleState& state,
+                               PlayerState* player = nullptr, const EnemyState* enemy = nullptr) {
   // 不合法的数据属于核心内部故障，不尝试偷偷修正它。
   if (max_hp <= 0 || hp < 0 || hp > max_hp || block < 0) {
     return ActionFault{ActionFaultCode::StateInvariant};
   }
 
   DamageResult result;
-  // 目标可能在前一个行为中死亡。此时跳过，而不是再次扣血。
-  if (hp == 0) {
+  // 死亡或处于换阶段保护的目标都不结算伤害，但后者仍然存活、可以行动。
+  if (hp == 0 || (enemy && enemy->dragonTransitionGuard)) {
     result.skipped = true;
     return result;
   }
 
   // 只有普通攻击消耗格挡；中毒与 HP 消耗直接影响生命值。
-  if (request.kind == DamageKind::Attack) {
+  if (!request.deferredFocusLoss && (request.kind == DamageKind::Attack ||
+      request.kind == DamageKind::NonAttack || request.kind == DamageKind::Retaliation)) {
     result.block_absorbed = std::min(block, request.amount);
   }
   const int remaining = request.amount - result.block_absorbed;
+  // 无实体：格挡照常吸收，实际生命损失每次最多 1 点。
+  const int limited = intangible && !request.deferredFocusLoss ? std::min(remaining, 1) : remaining;
+  const bool deferred = player && RoninCardRuntime::DeferEnemyAttack(state, *player, request, limited);
 
   // 实际扣血不能大于当前 HP，否则会出现负数生命值。
   // 先计算全部结果，再统一写回，避免在计算途中改变状态。
-  result.hp_lost = std::min(hp, remaining);
+  result.hp_lost = deferred ? 0 : std::min(hp, limited);
+  if (enemy) result.hp_lost = EnemyReactions::LimitHpLoss(*enemy, result.hp_lost);
+  if (enemy && enemy->monster == MonsterMechanic::Swordsman && result.hp_lost >= 4) {
+    for (auto& mirror : state.enemies) {
+      if (mirror.monster != MonsterMechanic::Mirror || !mirror.isAlive() || mirror.dragonTransitionGuard ||
+          EnemyReactions::MirrorLeader(state, mirror) != enemy) continue;
+      if (mirror.hp > mirror.maxHp || mirror.block < 0) return ActionFault{ActionFaultCode::StateInvariant};
+      // 分伤以剑士扣盾、减伤及当前生命上限后的实际失血为基数；不再应用倒影的防御。
+      const int shared = std::min(mirror.hp, result.hp_lost / 4);
+      result.hp_lost -= shared;
+      mirror.hp -= shared;
+      result.shared = SharedHpLoss{mirror.entity, shared, mirror.hp == 0};
+      break;
+    }
+  }
   block -= result.block_absorbed;
   hp -= result.hp_lost;
   // 前面已经排除了死亡目标，因此这里的 0 HP 表示本次新死亡。
@@ -56,6 +78,9 @@ DamageResolution DamageResolver::Resolve(BattleState& state,
     case DamageKind::Attack:
     case DamageKind::Poison:
     case DamageKind::HpCost:
+    case DamageKind::NonAttack:
+    case DamageKind::HpLoss:
+    case DamageKind::Retaliation:
       break;
     default:
       return ActionFault{ActionFaultCode::InvalidEffect};
@@ -64,14 +89,20 @@ DamageResolution DamageResolver::Resolve(BattleState& state,
   // DamageRequest 使用 EntityId，而不是 PlayerId，因为玩家和敌人
   // 都可以受到伤害。这里从当前状态重新查找，而不是使用旧指针。
   // 战斗初始化应保证同场 EntityId 唯一；本阶段沿用这个不变量。
+  const auto intangible = StatusSystem::Stacks(state, request.target, kIntangibleStatus);
+  const bool limited = intangible && *intangible > 0;
   for (auto& player : state.players) {
     if (player.entity == request.target) {
-      return ApplyToTarget(player.hp, player.maxHp, player.block, request);
+      const auto card_intangible = StatusSystem::Stacks(state, request.target, kCardIntangibleStatus);
+      const bool card_limited = card_intangible && *card_intangible > 0 &&
+          request.kind != DamageKind::HpLoss && request.kind != DamageKind::HpCost;
+      return ApplyToTarget(player.hp, player.maxHp, player.block, request,
+                           limited || card_limited, state, &player);
     }
   }
   for (auto& enemy : state.enemies) {
     if (enemy.entity == request.target) {
-      return ApplyToTarget(enemy.hp, enemy.maxHp, enemy.block, request);
+      return ApplyToTarget(enemy.hp, enemy.maxHp, enemy.block, request, limited, state, nullptr, &enemy);
     }
   }
 

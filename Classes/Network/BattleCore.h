@@ -29,8 +29,26 @@ public:
     virtual protocol::BattleUpdate Submit(protocol::PlayerId authenticated,
                                           const protocol::CommandEnvelope& envelope) = 0;
 
+    // 权威核心按自身规则装配出的最近一次开场配置；为空表示沿用调用方传入的 setup。
+    virtual std::optional<protocol::BattleSetup> StartedSetup() const
+    {
+        return std::nullopt;
+    }
+
+    // Optional display-only map for the same battle as StartedSetup(), read after Start succeeds.
+    virtual std::optional<protocol::BattleMapView> StartedMap() const
+    {
+        return std::nullopt;
+    }
+
     // 读取最近发布的权威快照，供在线补足展示使用。
     virtual protocol::BattleSnapshot Snapshot() const = 0;
+
+    // Authority-only. HostSession strips identity before projecting the receiving seat's faces.
+    virtual std::vector<protocol::CardView> PileCards(protocol::PlayerId, protocol::CardZone) const
+    {
+        return {};
+    }
 
     // 中止指定活跃战斗；只处理匹配的 BattleId。
     virtual protocol::BattleUpdate Abort(protocol::BattleId battle,

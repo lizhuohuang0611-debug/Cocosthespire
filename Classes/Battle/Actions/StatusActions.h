@@ -17,6 +17,14 @@
 
 namespace cts::battle {
 
+struct BattleState;
+
+// 估算按当前战况触发一次毒伤链时，目标当前生命条会失去的生命。
+int PreviewPoisonDamage(const BattleState& state, EntityId target);
+
+// 轮末实际结算时读取覆甲，先获非卡牌格挡，再衰减一层。
+void QueuePlating(ActionContext& context, EntityId target);
+
 /***************************************************************************
   类型名称：ApplyStatusAction
   功    能：施加状态
@@ -68,7 +76,8 @@ class StatusDamageAction final : public GameAction {
     说    明：构造时不修改真实状态。
    ***************************************************************************/
   StatusDamageAction(EntityId actor, EntityId target, std::int32_t base,
-                     DamageKind kind = DamageKind::Attack);
+                     DamageKind kind = DamageKind::Attack, bool card_attack = false,
+                     int focus_multiplier = 1);
 
   /***************************************************************************
     函数名称：advance
@@ -85,12 +94,14 @@ class StatusDamageAction final : public GameAction {
   EntityId target_;
   std::int32_t base_;
   DamageKind kind_;
+  bool card_attack_;
+  int focus_multiplier_;
 };
 
 /***************************************************************************
   类型名称：PoisonTickAction
-  功    能：实体行动起点的中毒结算
-  说    明：按当前毒层登记 Poison DamageAction，再登记存活者减一层。
+  功    能：实体行动起点或卡牌主动触发的中毒结算。
+  说    明：每次独立结算当前层数并衰减；只有首段汇总触媒次数。
  ***************************************************************************/
 class PoisonTickAction final : public GameAction {
  public:
@@ -101,7 +112,8 @@ class PoisonTickAction final : public GameAction {
     返 回 值：无。
     说    明：构造时不修改真实状态。
    ***************************************************************************/
-  explicit PoisonTickAction(EntityId target);
+  enum class Trigger { Natural, Extra };
+  explicit PoisonTickAction(EntityId target, Trigger trigger = Trigger::Natural);
 
   /***************************************************************************
     函数名称：advance
@@ -115,6 +127,9 @@ class PoisonTickAction final : public GameAction {
 
  private:
   EntityId target_;
+  Trigger trigger_;
+  // 空值为初次触发，0 表示最后一段；不按触媒数一次分配整批行为。
+  std::optional<std::int64_t> remaining_;
 };
 
 /***************************************************************************

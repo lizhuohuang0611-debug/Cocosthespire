@@ -10,6 +10,8 @@
 #include "Content/Characters.h"
 #include "Content/Events/EventRun.h"
 #include "Content/Relics/RelicPool.h"
+#include "Content/Relics/BossRewards.h"
+#include "Content/Shop.h"
 #include "Content/Potions/PotionCatalog.h"
 
 namespace cts::content {
@@ -29,6 +31,8 @@ struct PendingBenefit {
   unsigned remaining = 1;
 };
 
+enum class PotionRewardSource : std::uint8_t { Starting = 1, Map, Event, Battle, Relic };
+
 struct SeatAssets {
   battle::CharacterDefinitionId character;
   std::set<battle::RelicDefinitionId> relics;
@@ -44,6 +48,20 @@ struct SeatAssets {
   bool spentInShop = false;
   std::set<std::pair<int, MapNodeId>> removalShops;
   std::map<std::pair<int, MapNodeId>, RelicOffer> relicOffers;
+  std::vector<battle::RelicDefinitionId> acquisitionOrder;
+  BossRewards bosses;
+  std::map<std::pair<int, MapNodeId>, ShopStock> shops;
+  std::vector<PotionId> drops;  // 掉落时已锁定品种，不在领取时重抽。
+  // Only the live run needs exact attribution. Old solo saves still use the generic
+  // reward path, retaining the original queue layout and pending front entry.
+  std::vector<std::optional<PotionRewardSource>> dropSources;
+  void QueuePotionDrop(PotionId id, PotionRewardSource source);
+  bool showingDrop = false;
+  bool lizardTailSpent = false;
+  std::uint32_t potionRolls = 0;
+  int nextBattleEnergy = 0, nextBattleDraw = 0;  // 上一战的斩杀收益，入场只读，终局替换。
+  bool AddRelic(battle::RelicDefinitionId id);
+  bool TradeIn(battle::RelicDefinitionId id);
 };
 
 enum class CampAction { Rest, Upgrade, Remove };
@@ -76,16 +94,21 @@ class AdventureResources {
 
  private:
   friend class AdventureRun;
+  friend struct SaveLoadAccess;
+  AdventureResources() = default;
   using RoomKey = std::pair<int, MapNodeId>;
   using OfferKey = std::pair<battle::PlayerId, std::size_t>;
   EventPlayer* Find(battle::PlayerId player);
   bool Apply(const EventResult& result);
   static void OnCardAdded(EventPlayer& player, SeatAssets& assets, battle::DeckEntry& card);
+  static bool GainRegularRelic(EventPlayer& player, SeatAssets& assets,
+                               battle::RelicDefinitionId id, battle::DecisionRandom& random);
   const RelicOffer* OpenRelics(const EventRun& rooms, battle::PlayerId player, RelicRoom source);
   bool ChooseRelic(battle::PlayerId player, RoomKey room, std::optional<std::size_t> slot,
                    std::optional<std::size_t> copyTarget);
   void RefreshEventRelics(int stage, int floor);
   void EnterMap(int stage);
+  std::optional<PotionRewardSource> NextPotionSource(battle::PlayerId player) const;
   std::uint64_t seed_;
   std::set<battle::PlayerId> disabledUncommon_;
   std::vector<EventPlayer> players_;

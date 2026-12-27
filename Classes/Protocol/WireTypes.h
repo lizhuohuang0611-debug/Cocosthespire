@@ -9,6 +9,7 @@
 #ifndef COCOSTHESPIRE_CLASSES_PROTOCOL_WIRE_TYPES_H_
 #define COCOSTHESPIRE_CLASSES_PROTOCOL_WIRE_TYPES_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -28,6 +29,7 @@ enum class RunId : std::uint64_t {};
 enum class AdventureRoomId : std::uint64_t {};
 
 enum class CardDefinitionId : std::uint32_t {};
+enum class PotionDefinitionId : std::uint32_t {};
 enum class CharacterDefinitionId : std::uint32_t {};
 enum class EnemyDefinitionId : std::uint32_t {};
 enum class RelicDefinitionId : std::uint32_t {};
@@ -75,7 +77,10 @@ enum class DamageKind
 {
     Attack,
     Poison,
-    HpCost
+    HpCost,
+    NonAttack,
+    HpLoss,
+    Retaliation
 };
 
 enum class TargetDomain
@@ -84,7 +89,12 @@ enum class TargetDomain
     Self,
     LivingPlayers,
     LivingEnemies,
-    OwnHand
+    OwnHand,
+    OwnDiscard,
+    OwnExhaust,
+    OwnDraw,
+    OtherLivingPlayers,
+    GeneratedCards
 };
 
 enum class IntentKind
@@ -160,6 +170,10 @@ struct CardView
     CardDefinitionId definition{};
     bool upgraded = false;
     std::int32_t energyCost = 0;
+    std::int32_t infection = 0;
+    bool inky = false;
+    std::uint8_t addedKeywords = 0;  // 1 Ethereal, 2 Exhaust, 4 Retain, 8 Sly.
+    std::uint8_t replay = 0;         // 0–32 additional plays.
 };
 
 struct TargetRule
@@ -199,12 +213,15 @@ struct PlayerView
     bool ready = false;
     std::vector<CardView> hand;
     PileCounts piles;
+    std::vector<PotionDefinitionId> potions;
+    std::uint32_t potionCapacity = 0;
 };
 
 struct EnemyView
 {
     CombatantView combatant;
     std::optional<EnemyIntent> intent;
+    std::uint32_t phase = 1;
 };
 
 using ChoiceOption = std::variant<EntityId, CardInstanceId>;
@@ -215,6 +232,27 @@ struct ChoiceView
     PlayerId owner{};
     TargetRule rule;
     std::vector<ChoiceOption> options;
+    std::vector<CardView> cardOptions;
+};
+
+// Only rendered card faces. No instance identity or position is on the wire.
+struct PileCardFace
+{
+    CardDefinitionId definition{};
+    bool upgraded = false;
+    std::int32_t energyCost = 0;
+    std::int32_t infection = 0;
+    bool inky = false;
+    std::uint8_t addedKeywords = 0;
+    std::uint8_t replay = 0;
+};
+
+struct PrivatePileView
+{
+    PlayerId owner{};
+    std::vector<PileCardFace> draw;
+    std::vector<PileCardFace> discard;
+    std::vector<PileCardFace> exhaust;
 };
 
 struct BattleSnapshot
@@ -226,6 +264,7 @@ struct BattleSnapshot
     std::optional<ChoiceView> pendingChoice;
     std::optional<BattleOutcome> outcome;
     EventSequence lastEvent = 0;
+    std::optional<PrivatePileView> privatePiles;
 };
 
 struct PlayCardCommand
@@ -254,12 +293,20 @@ struct ChooseCardsCommand
     std::vector<CardInstanceId> cards;
 };
 
+struct UsePotionCommand
+{
+    PotionDefinitionId potion{};
+    std::vector<EntityId> targets;
+    std::optional<std::uint32_t> slot = std::nullopt;  // 仅本地旧调用可省略；v8 帧必须指定零基槽位。
+};
+
 using BattleCommand = std::variant<
     PlayCardCommand,
     EndTurnCommand,
     CancelEndTurnCommand,
     ChooseTargetCommand,
-    ChooseCardsCommand>;
+    ChooseCardsCommand,
+    UsePotionCommand>;
 
 struct CardPlayedEvent
 {
@@ -348,6 +395,56 @@ struct BattleEndedEvent
     BattleOutcome outcome = BattleOutcome::Victory;
 };
 
+// P6：追加资源实际变化事件；保持旧事件的编码标签。
+struct EnergyGainedEvent { PlayerId player{}; std::int32_t amount = 0; };
+struct HpHealedEvent { PlayerId player{}; std::int32_t amount = 0; };
+
+// 同场转阶段事件，编号固定为 17；不是 EnemyDiedEvent。
+struct EnemyPhaseChangedEvent
+{
+    EntityId enemy{};
+    std::uint32_t phase = 2;
+    std::int32_t hp = 0, maxHp = 0;
+};
+struct DeckEntry
+{
+    CardDefinitionId definition{};
+    bool upgraded = false;
+};
+
+enum class CardChangeKind : std::uint8_t { Acquired, Transformed };
+
+// v12 event tag 18. Only Hand, Discard, or Exhaust are valid; previous is
+// present exactly for Transformed, and no source instance is included for Acquired.
+struct CardChangedEvent
+{
+    PlayerId player{};
+    CardChangeKind kind = CardChangeKind::Acquired;
+    CardView card;
+    CardZone zone = CardZone::Hand;
+    std::optional<DeckEntry> previous;
+};
+
+// Event tag 19. Each seat gets only its own outcomes at the same sequence.
+struct HiddenCardChange
+{
+    PlayerId player{};
+    CardChangeKind kind = CardChangeKind::Acquired;
+    DeckEntry result;
+};
+struct PrivateCardChangeEvent
+{
+    std::vector<HiddenCardChange> outcomes;
+};
+
+// Event tag 20. Status-driven attack aid, before block and card relic modifiers.
+struct AllyAttackAssistEvent
+{
+    PlayerId player{};
+    std::int32_t prevented = 0;
+    std::int32_t bonus = 0;
+};
+
 using BattleEventData = std::variant<
     CardPlayedEvent,
     CardDrawnEvent,
@@ -362,7 +459,13 @@ using BattleEventData = std::variant<
     ChoiceRequestedEvent,
     PlayerDiedEvent,
     PlayerRevivedEvent,
-    BattleEndedEvent>;
+    BattleEndedEvent,
+    EnergyGainedEvent,
+    HpHealedEvent,
+    EnemyPhaseChangedEvent,
+    CardChangedEvent,
+    PrivateCardChangeEvent,
+    AllyAttackAssistEvent>;
 
 struct BattleEvent
 {
@@ -403,12 +506,6 @@ struct CommandResult
     ClientSequence nextExpectedSequence = 0;
     BattleVersion version = 0;
     std::optional<ChoiceRequestId> pendingChoice;
-};
-
-struct DeckEntry
-{
-    CardDefinitionId definition{};
-    bool upgraded = false;
 };
 
 struct RunPlayerState
@@ -504,6 +601,8 @@ struct RoomPlayer
     std::string displayName;
     bool ready = false;
     bool isHost = false;
+    // 保留席位但暂时断线的玩家 connected 为 false，凭证重连后恢复为 true。
+    bool connected = true;
 };
 
 struct RoomState
@@ -520,7 +619,11 @@ enum class JoinRejectReason : std::uint8_t
     RoomNotFound,
     RoomFull,
     RoomInProgress,
-    InvalidName
+    InvalidName,
+    InvalidCredential,
+    SeatOccupied,
+    RoomExpired,
+    RoomCompleted
 };
 
 struct JoinRoomRequest
@@ -528,6 +631,8 @@ struct JoinRoomRequest
     RoomId room = 0;
     bool hasRoom = false;
     std::string displayName;
+    // 非空表示携带重连凭证恢复原席位；空串表示新加入。
+    std::string credential;
 };
 
 struct JoinRoomResponse
@@ -536,6 +641,10 @@ struct JoinRoomResponse
     JoinRejectReason reason = JoinRejectReason::None;
     RoomState state;
     PlayerId player{};
+    // 以下字段自协议 v26 起使用：同一次冒险的稳定标识、新加入时房主签发的凭证、是否凭证重连。
+    RunId runId{};
+    std::string issuedCredential;
+    bool resumed = false;
 };
 
 struct RoomStateUpdate
@@ -548,9 +657,72 @@ struct ReadyRequest
     bool ready = false;
 };
 
+enum class LeaveRoomReason : std::uint8_t
+{
+    Left = 0,
+    SavedAndQuit = 1
+};
+
+// 访客主动离开：Left 永久离席，SavedAndQuit 保留席位等待凭证重连。
+struct LeaveRoomRequest
+{
+    LeaveRoomReason reason = LeaveRoomReason::SavedAndQuit;
+};
+
+struct LeaveRoomAck
+{
+    bool accepted = false;
+};
+
+enum class RoomPauseReason : std::uint8_t
+{
+    HostSavedAndQuit = 0
+};
+
+// 房主保存并退出前发给访客：房间暂停，等待房主恢复后凭凭证重新加入。
+struct RoomPausedNotice
+{
+    RoomPauseReason reason = RoomPauseReason::HostSavedAndQuit;
+    RoomId room = 0;
+    RunId runId{};
+};
+
+enum class RoomType : std::uint8_t
+{
+    Monster = 0,
+    Event,
+    Shop,
+    Campfire,
+    Elite,
+    Chest,
+    Boss,
+    Dragon
+};
+
+inline constexpr std::size_t kMaxBattleMapNodes = 64;
+
+// Display-only projection of the current stage: coordinates are one-based,
+// while current and next contain zero-based indices into nodes.
+struct BattleMapNode
+{
+    std::uint8_t floor = 0;
+    std::uint8_t column = 0;
+    RoomType type = RoomType::Monster;
+    bool visited = false;
+    std::vector<std::uint16_t> next;
+};
+
+struct BattleMapView
+{
+    std::uint8_t stage = 0;
+    std::uint16_t current = 0;
+    std::vector<BattleMapNode> nodes;
+};
+
 struct StartBattleMessage
 {
     BattleSetup setup;
+    std::optional<BattleMapView> map = std::nullopt;
 };
 
 struct CommandEnvelopeMessage
@@ -601,6 +773,18 @@ struct ProtocolErrorMessage
     std::string detail;
 };
 
+struct AdventureActionMessage
+{
+    std::uint64_t request = 0;
+    std::vector<std::uint8_t> payload;
+};
+
+struct AdventureStateMessage
+{
+    std::uint64_t revision = 0;
+    std::vector<std::uint8_t> payload;
+};
+
 using Message = std::variant<
     JoinRoomRequest,
     JoinRoomResponse,
@@ -615,7 +799,12 @@ using Message = std::variant<
     BattleStoppedMessage,
     PingMessage,
     PongMessage,
-    ProtocolErrorMessage>;
+    ProtocolErrorMessage,
+    AdventureActionMessage,
+    AdventureStateMessage,
+    LeaveRoomRequest,
+    LeaveRoomAck,
+    RoomPausedNotice>;
 
 } // namespace cts::protocol
 

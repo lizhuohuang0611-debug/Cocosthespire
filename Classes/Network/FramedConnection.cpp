@@ -47,6 +47,11 @@ bool FramedConnection::Send(const protocol::Message& message)
         return false;
     }
     const std::vector<std::uint8_t> bytes = protocol::EncodeMessage(message);
+    if (bytes.empty())
+    {
+        lastError_ = "cannot encode message";
+        return false;
+    }
     txBuffer_.insert(txBuffer_.end(), bytes.begin(), bytes.end());
     return Flush();
 }
@@ -98,7 +103,8 @@ bool FramedConnection::DecodeAvailable(std::vector<protocol::Message>& out)
         if (status != protocol::FrameStatus::Ok)
         {
             protocolError_ = true;
-            lastError_ = "invalid frame header or payload length";
+            lastError_ = status == protocol::FrameStatus::UnsupportedVersion
+                ? "unsupported protocol version" : "invalid frame header or payload length";
             open_ = false;
             socket_.Close();
             return false;

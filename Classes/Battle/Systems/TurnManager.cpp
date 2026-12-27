@@ -19,12 +19,24 @@
 #include "Battle/Actions/DamageAction.h"
 #include "Battle/Actions/DrawCardsAction.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/BossMechanics.h"
+#include "Battle/Systems/EnemyReactions.h"
+#include "Battle/Systems/EnemyCards.h"
+#include "Battle/Systems/PotionEffectsRuntime.h"
+#include "Battle/Systems/EnemyDefeat.h"
 #include "Battle/Systems/CardPileSystem.h"
+#include "Battle/Systems/CardMutationSystem.h"
+#include "Battle/Systems/CardCostSystem.h"
+#include "Battle/Systems/CardTriggers.h"
+#include "Battle/Systems/AutoPlaySystem.h"
+#include "Battle/Systems/StatusSystem.h"
+#include "Core/Contracts/StatusIds.h"
 #include "Model/BattleState.h"
 #include "Model/CardPiles.h"
 #include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/HookSystem.h"
 #include "Battle/Systems/EnemyPlanning.h"
+#include "Battle/Systems/PotionSystem.h"
 
 namespace cts::battle {
 namespace {
@@ -179,8 +191,7 @@ bool ValidConfig(const BattleState& state, const TurnConfig& config) {
     return false;
   }
   for (const auto& card : state.cardInstances) {
-    const auto* definition = FindUnique(config.cards, card.definition,
-                                        &CardDefinition::id);
+    const auto* definition = FindBattleCard(state, config.cards, card.definition);
     if (!definition || (card.upgraded && !definition->upgraded)) {
       return false;
     }
@@ -268,30 +279,32 @@ class DiscardHandAction final : public GameAction {
     if (!player->piles.resolving.empty()) {
       return Fault();
     }
-    std::vector<CardInstanceId> discard;
+    std::vector<std::pair<CardInstanceId, CardZone>> destinations;
     // 遍历原手牌而不立即修改，避免 erase 使迭代器失效。
     for (const auto id : player->piles.hand) {
       const auto* card = FindUnique(state.cardInstances, id, &CardInstance::id);
       if (!card || card->owner != player_) {
         return Fault();
       }
-      const auto* definition = FindUnique(config_->cards, card->definition,
-                                          &CardDefinition::id);
+      const auto* definition = FindBattleCard(state, config_->cards, card->definition);
       if (!definition || (card->upgraded && !definition->upgraded)) {
         return Fault();
       }
       const auto& form = card->upgraded ? *definition->upgraded
                                         : definition->base;
-      if (!form.retain) {
-        discard.push_back(id);
-      }
+      if (CardCostSystem::Ethereal(*card, form)) destinations.emplace_back(id, CardZone::Exhaust);
+      else if (player->potionRetainRounds == 0 && player->keepHandRound != state.stamp.round && !CardCostSystem::Retained(*card, form) &&
+               !(form.shivTag && player->firstShivBonus > 0) &&
+               !EventRelicRuntime::RetainsForCleanup(*player, id, state.stamp.round))
+        destinations.emplace_back(id, CardZone::Discard);
     }
-    for (const auto id : discard) {
-      if (CardPileSystem::Move(state, player_, id, CardZone::Hand,
-                               CardZone::Discard) != CardMoveResult::Moved) {
+    for (const auto& [id, destination] : destinations) {
+      if (CardPileSystem::Move(state, player_, id, CardZone::Hand, destination) != CardMoveResult::Moved)
         return Fault();
-      }
+      if (destination == CardZone::Exhaust) OnCardExhausted(context, player->entity, id, false);
     }
+    PotionEffectsRuntime::ExpireTurn(*player);
+    CardCostSystem::EndRound(state, player_);
     return StepCompleted{};
   }
 
@@ -301,10 +314,53 @@ class DiscardHandAction final : public GameAction {
 };
 
 /***************************************************************************
-  类型名称：EndPlayerTurnAction
-  功    能：组织单个玩家的回合结束触发、手牌清理和持续状态衰减。
-  说    明：必须处于统一结束阶段；触发的全部子行为先于弃牌。
+  类型名称：EndHandEffects
+  功    能：在已安装的结束效果之后、清手之前逐张结算留手惩罚。
+  说    明：非攻击伤害由统一伤害行为扣除，终局时取消剩余步骤。
  ***************************************************************************/
+class EndHandEffects final : public GameAction {
+ public:
+  EndHandEffects(PlayerId player, Config config, std::shared_ptr<std::vector<int>> vulnerable)
+      : player_(player), config_(std::move(config)), vulnerable_(std::move(vulnerable)) {}
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    auto& state = context.state();
+    const auto* player = state.findPlayer(player_);
+    if (!player) return Fault();
+    if (!player->isAlive()) return StepCompleted{};
+    // 保留只改变清手时的归宿，不免除仍在手牌的状态牌惩罚。
+    for (const auto id : player->piles.hand) {
+      const auto* card = FindUnique(state.cardInstances, id, &CardInstance::id);
+      if (!card || card->owner != player_) return Fault();
+      const auto* def = FindBattleCard(state, config_->cards, card->definition);
+      if (!def || (card->upgraded && !def->upgraded)) return Fault();
+      const auto& form = card->upgraded ? *def->upgraded : def->base;
+      if (form.endTurnDamage) context.scheduleFollowUp(std::make_unique<DamageAction>(
+          std::nullopt, player->entity, form.endTurnDamage, DamageKind::NonAttack));
+      if (form.endTurnVulnerable) vulnerable_->push_back(form.endTurnVulnerable);
+    }
+    return StepCompleted{};
+  }
+ private:
+  PlayerId player_;
+  Config config_;
+  std::shared_ptr<std::vector<int>> vulnerable_;
+};
+
+class ApplyEndHandVulnerable final : public GameAction {
+ public:
+  ApplyEndHandVulnerable(EntityId player, std::shared_ptr<const std::vector<int>> amounts)
+      : player_(player), amounts_(std::move(amounts)) {}
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    // 各牌独立施加，人工制品每次只抵消一张；不能让本轮衰减立即消掉新层数。
+    for (const int amount : *amounts_) context.scheduleFollowUp(std::make_unique<ApplyStatusAction>(
+        std::nullopt, player_, kVulnerableStatus, amount));
+    return StepCompleted{};
+  }
+ private:
+  EntityId player_;
+  std::shared_ptr<const std::vector<int>> amounts_;
+};
+
 class EndPlayerTurnAction final : public GameAction {
  public:
   /***************************************************************************
@@ -338,10 +394,20 @@ class EndPlayerTurnAction final : public GameAction {
     }
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::TurnEnding, player->entity));
+    QueueCardTriggers(context, player->entity, CardTiming::TurnEnd);
+    QueueExhaustedAtEnd(context, player->entity);
+    QueuePlating(context, player->entity);
+    context.scheduleFollowUp(PotionEffectsRuntime::AtTurnEnd(player_));
+    BossMechanics::BeforeHandDamage(context, player_);
+    auto vulnerable = std::make_shared<std::vector<int>>();
+    context.scheduleFollowUp(std::make_unique<EndHandEffects>(player_, config_, vulnerable));
+    EventRelicRuntime::QueueEndTurn(context, player_);
+    context.scheduleFollowUp(RoninCardRuntime::BeforeTurnCleanup(player_));
     context.scheduleFollowUp(
         std::make_unique<DiscardHandAction>(player_, config_));
     context.scheduleFollowUp(
         std::make_unique<DecayTimedStatusesAction>(player->entity));
+    context.scheduleFollowUp(std::make_unique<ApplyEndHandVulnerable>(player->entity, std::move(vulnerable)));
     return StepCompleted{};
   }
 
@@ -356,6 +422,47 @@ class EndPlayerTurnAction final : public GameAction {
   功    能：完成一个存活玩家的轮初准备。
   说    明：清除格挡、恢复基础能量，随后交给 P2 抽牌行为；状态和触发后续插入。
  ***************************************************************************/
+/***************************************************************************
+  类型名称：NormalDrawAction
+  功    能：轮初钩子完成后读取最终常规抽牌请求，并交给已有抽牌行为。
+  说    明：只处理本席位；额外抽牌不经过此入口。
+ ***************************************************************************/
+class NormalDrawAction final : public GameAction {
+ public:
+  /***************************************************************************
+    函数名称：NormalDrawAction / advance
+    功    能：保存席位；消费修正后的请求并登记 DrawCardsAction。
+    输入参数：player；context、恢复输入。
+    返 回 值：构造无；完成、取消或故障。
+    说    明：一次清空待处理值，常规抽牌数不跨轮保存。
+   ***************************************************************************/
+  explicit NormalDrawAction(PlayerId player) : player_(player) {}
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    auto& state = context.state();
+    if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
+    auto* player = state.findPlayer(player_);
+    if (!player) return Fault();
+    if (!player->isAlive()) {
+      player->normalDrawPending.reset();
+      return StepCompleted{};
+    }
+    if (!player->normalDrawPending ||
+        *player->normalDrawPending > std::numeric_limits<std::uint32_t>::max()) {
+      return Fault();
+    }
+    // 石化只作用于本次常规补牌，不扣除遗物或卡牌的额外抽牌。
+    const auto petrify = StatusSystem::EffectiveStacks(state, player->entity, kPetrifyStatus);
+    if (!petrify) return Fault();
+    const auto count = *player->normalDrawPending > *petrify
+        ? static_cast<std::uint32_t>(*player->normalDrawPending - *petrify) : 0u;
+    player->normalDrawPending.reset();
+    context.scheduleFollowUp(std::make_unique<DrawCardsAction>(player->entity, count, true));
+    return StepCompleted{};
+  }
+ private:
+  PlayerId player_;
+};
+
 class FinishStartPlayerTurnAction final : public GameAction {
  public:
   /***************************************************************************
@@ -391,13 +498,21 @@ class FinishStartPlayerTurnAction final : public GameAction {
     if (!player->isAlive()) {
       return StepCompleted{};
     }
+    EventRelicRuntime::OnTurnStarting(state, *player, config_->cards);
     // 抽牌动作及其所有洗牌续接都结束后，才轮到下一席位。
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::TurnStarting, player->entity));
-    context.scheduleFollowUp(std::make_unique<DrawCardsAction>(
-        player->entity, seat->drawPerTurn));
+    QueueCardTriggers(context, player->entity, CardTiming::TurnStart);
+    context.scheduleFollowUp(std::make_unique<NormalDrawAction>(player_));
+    context.scheduleFollowUp(EnemyCards::AfterNormalDraw(player_));
+    context.scheduleFollowUp(RoninCardRuntime::AfterNormalDraw(player_, config_->registry));
+    context.scheduleFollowUp(PotionEffectsRuntime::AfterNormalDraw(player_));
+    context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
+        Hooks(config_), HookPoint::AfterNormalDraw, player->entity));
+    QueueCardTriggers(context, player->entity, CardTiming::AfterDraw);
     // 格挡已在毒伤前由 StartPlayerTurnAction 清除。
-    player->energy = seat->baseEnergy;
+    player->energy = EnemyReactions::BaseEnergy(state, seat->baseEnergy);
+    player->normalDrawPending = seat->drawPerTurn;
     return StepCompleted{};
   }
 
@@ -411,6 +526,35 @@ class FinishStartPlayerTurnAction final : public GameAction {
   功    能：清除普通格挡、结算中毒，再准备存活玩家的能量与手牌。
   说    明：用后续步骤检查毒伤后的真实存活状态，不提前抽牌。
  ***************************************************************************/
+/***************************************************************************
+  类型名称：DecayIntangibleAction
+  功    能：玩家轮初减少 1 层无实体。
+  说    明：无实体覆盖其后的敌方行动；敌方行动结束、新轮开始时才衰减，
+            不能沿用回合末衰减导致刚获得的 1 层立刻消失。
+ ***************************************************************************/
+class DecayIntangibleAction final : public GameAction {
+ public:
+  explicit DecayIntangibleAction(EntityId target) : target_(target) {}
+
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    auto& state = context.state();
+    if (BattleLifecycle::IsClosed(state)) {
+      return StepCancelChain{};
+    }
+    if (!StatusSystem::Stacks(state, target_, kIntangibleStatus)) {
+      return Fault();
+    }
+    if (StatusSystem::Decay(state, target_, kIntangibleStatus) == StatusResult::Fault ||
+        StatusSystem::Decay(state, target_, kCardIntangibleStatus) == StatusResult::Fault) {
+      return Fault();
+    }
+    return StepCompleted{};
+  }
+
+ private:
+  EntityId target_;
+};
+
 class StartPlayerTurnAction final : public GameAction {
  public:
   /***************************************************************************
@@ -444,9 +588,24 @@ class StartPlayerTurnAction final : public GameAction {
       return StepCompleted{};
     }
     context.scheduleFollowUp(std::make_unique<PoisonTickAction>(player->entity));
+    context.scheduleFollowUp(std::make_unique<DecayIntangibleAction>(player->entity));
     context.scheduleFollowUp(
         std::make_unique<FinishStartPlayerTurnAction>(player_, config_));
-    player->block = 0;
+    player->blockBeforeTurn = player->block;
+    if (!KeepBlock(state, *player)) player->block = 0;
+    // 防御性效果覆盖上轮敌方行动，不能在玩家点击结束时提前失效。
+    if (state.stamp.round > 1) ExpireCardTriggers(*player, state.stamp.round - 1);
+    player->xValue = 0;
+    player->flankedEnemies.clear();
+    player->thirdAttackExecution = 0;
+    player->playDamage.clear();
+    player->previousRoundHistory = player->roundHistory;
+    player->roundHistory = {};
+    player->resolvingCard.reset();
+    player->paidEnergy = 0;
+    player->lastDrawn.clear();
+    player->lastDrawnBeforeMutation.reset();
+    player->lastDamage.reset();
     return StepCompleted{};
   }
 
@@ -532,6 +691,8 @@ class PrepareRoundAction final : public GameAction {
       state.phase = BattlePhase::NextRound;
     }
     ++state.stamp.round;
+    BossMechanics::BeginRound(state);
+    EnemyReactions::BeginRound(state);
     // PhaseChanged 同时携带轮次：首轮 Initialization 的轮次变化也记录。
     state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
     for (auto& player : state.players) {
@@ -579,7 +740,15 @@ class BeginBattleHooksAction final : public GameAction {
       return Fault();
     }
     // CTS_P48_SEED：独立于每席位洗牌的敌人决策流。
+    context.state().content = config_->registry;
     context.state().enemyDecisionRandom.seed(config_->enemyDecisionSeed ^ 0x454E454D59524E47ULL);
+    if (!BossMechanics::Initialize(context.state(), *config_) ||
+        !EnemyDefeat::Initialize(context.state())) return Fault();
+    for (const auto& seat : config_->seats) {
+      auto* player = context.state().findPlayer(seat.player);
+      if (!player) return Fault();
+      player->eventRelics = seat.eventRelics;
+    }
     context.scheduleFollowUp(std::make_unique<HookDispatchAction>(
         Hooks(config_), HookPoint::BattleStarted, std::nullopt));
     context.scheduleFollowUp(std::make_unique<PrepareRoundAction>(config_, true));
@@ -591,6 +760,20 @@ class BeginBattleHooksAction final : public GameAction {
 };
 
 
+
+// Keep the actual move in scope through its queued segments and their responses.
+class FinishEnemyMove final : public ActionFinalizer {
+ public:
+  StepResult advance(ActionContext& context, const ResumeInput&) override {
+    context.state().actingEnemy.reset();
+    return StepCompleted{};
+  }
+
+  CancelResult cancel(BattleState& state) override {
+    state.actingEnemy.reset();
+    return CancelResult::Unwind;
+  }
+};
 
 /***************************************************************************
   类型名称：EnemyAction
@@ -637,12 +820,24 @@ class PerformEnemyAttackAction final : public GameAction {
       return Fault();
     }
     // CTS_P48_EXECUTE：正式策略走完整计划；保留 P3 固定攻击原型。
+    if (enemy->defeat.skipAction) {
+      context.scheduleFollowUp(std::make_unique<DecayTimedStatusesAction>(enemy_));
+      return StepCompleted{};
+    }
+    if (state.actingEnemy || state.enemyActionSequence == std::numeric_limits<std::uint64_t>::max())
+      return Fault();
+    state.actingEnemy = enemy_;
+    ++state.enemyActionSequence;
     if (plan->policy) {
       context.scheduleFollowUp(std::make_unique<ExecuteEnemyPlanAction>(enemy_, config_));
     } else {
-      context.scheduleFollowUp(std::make_unique<StatusDamageAction>(
-        enemy_, target->entity, plan->attack));
+      for (auto player = target; player != state.players.end(); ++player) {
+        if (!player->isAlive()) continue;
+        context.scheduleFollowUp(std::make_unique<StatusDamageAction>(enemy_, player->entity, plan->attack));
+        if (!state.enemyHitsAllPlayers) break;
+      }
     }
+    context.scheduleFollowUp(std::make_unique<FinishEnemyMove>());
     context.scheduleFollowUp(
         std::make_unique<DecayTimedStatusesAction>(enemy_));
     return StepCompleted{};
@@ -668,8 +863,8 @@ class EnemyAction final : public GameAction {
     返 回 值：无。
     说    明：不保存目标玩家指针。
    ***************************************************************************/
-  EnemyAction(EntityId enemy, Config config)
-      : enemy_(enemy), config_(std::move(config)) {}
+  EnemyAction(EntityId enemy, Config config, int greedBlock)
+      : enemy_(enemy), config_(std::move(config)), greedBlock_(greedBlock) {}
 
   /***************************************************************************
     函数名称：advance
@@ -687,19 +882,30 @@ class EnemyAction final : public GameAction {
     if (state.phase != BattlePhase::EnemyAction || !enemy) {
       return Fault();
     }
+    const auto begin = EnemyDefeat::BeginAction(context, enemy_);
+    if (!std::holds_alternative<StepCompleted>(begin)) return begin;
     if (!enemy->isAlive()) {
       return StepCompleted{};
     }
+    const auto barricade = StatusSystem::Stacks(state, enemy_, kBarricadeStatus);
+    if (!barricade) return Fault();
+    if (enemy->monster == MonsterMechanic::ShieldBash) enemy->monsterShieldBeforeClear = enemy->block;
+    if (*barricade == 0) enemy->block = 0;
+    BossMechanics::QueueDragonGreedBlock(context, *enemy, greedBlock_);
     context.scheduleFollowUp(std::make_unique<PoisonTickAction>(enemy_));
-    context.scheduleFollowUp(
-        std::make_unique<PerformEnemyAttackAction>(enemy_, config_));
-    enemy->block = 0;
+    // 已召唤的矿石可正常吃毒，但没有主动招式或意图。
+    if (BossMechanics::IsOre(enemy->mechanic)) {
+      context.scheduleFollowUp(std::make_unique<DecayTimedStatusesAction>(enemy_));
+    } else {
+      context.scheduleFollowUp(std::make_unique<PerformEnemyAttackAction>(enemy_, config_));
+    }
     return StepCompleted{};
   }
 
  private:
   EntityId enemy_;
   Config config_;
+  int greedBlock_;
 };
 
 
@@ -717,8 +923,8 @@ class EnemySequenceAction final : public GameAction {
     返 回 值：无。
     说    明：不保存 vector 元素指针。
    ***************************************************************************/
-  EnemySequenceAction(Config config, std::size_t index)
-      : config_(std::move(config)), index_(index) {}
+  EnemySequenceAction(Config config, std::size_t index, int greedBlock)
+      : config_(std::move(config)), index_(index), greedBlock_(greedBlock) {}
 
   /***************************************************************************
     函数名称：advance
@@ -741,9 +947,9 @@ class EnemySequenceAction final : public GameAction {
           config_, false));
     } else {
       context.scheduleFollowUp(std::make_unique<EnemyAction>(
-          state.enemies[index_].entity, config_));
+          state.enemies[index_].entity, config_, greedBlock_));
       context.scheduleFollowUp(std::make_unique<EnemySequenceAction>(
-          config_, index_ + 1));
+          config_, index_ + 1, greedBlock_));
     }
     return StepCompleted{};
   }
@@ -751,6 +957,7 @@ class EnemySequenceAction final : public GameAction {
  private:
   Config config_;
   std::size_t index_;
+  int greedBlock_;
 };
 
 /***************************************************************************
@@ -767,7 +974,7 @@ class BeginEnemyPhaseAction final : public GameAction {
     返 回 值：无。
     说    明：等待前面的玩家清理完成。
    ***************************************************************************/
-  explicit BeginEnemyPhaseAction(Config config) : config_(std::move(config)) {}
+  BeginEnemyPhaseAction(Config config, int greedBlock) : config_(std::move(config)), greedBlock_(greedBlock) {}
 
   /***************************************************************************
     函数名称：advance
@@ -784,14 +991,17 @@ class BeginEnemyPhaseAction final : public GameAction {
     if (state.phase != BattlePhase::EndTurnSettlement) {
       return Fault();
     }
-    context.scheduleFollowUp(std::make_unique<EnemySequenceAction>(config_, 0));
     state.phase = BattlePhase::EnemyAction;
     state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+    const auto begin = EnemyDefeat::BeginPhase(context);
+    if (!std::holds_alternative<StepCompleted>(begin)) return begin;
+    context.scheduleFollowUp(std::make_unique<EnemySequenceAction>(config_, 0, greedBlock_));
     return StepCompleted{};
   }
 
  private:
   Config config_;
+  int greedBlock_;
 };
 
 /***************************************************************************
@@ -823,13 +1033,16 @@ class BeginEndTurnAction final : public GameAction {
         BattleLifecycle::IsClosed(state) || !IsReady(state)) {
       return Fault();
     }
+    state.phase = BattlePhase::EndTurnSettlement;
+    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+    // 只在全员确认时读取实际余能和手牌；格挡待敌方行动清掉旧盾后才加。
+    const auto greedBlock = BossMechanics::SettleDragonGreed(state);
+    if (!greedBlock) return Fault();
     for (const auto& player : state.players) {
       context.scheduleFollowUp(std::make_unique<EndPlayerTurnAction>(
           player.player, config_));
     }
-    context.scheduleFollowUp(std::make_unique<BeginEnemyPhaseAction>(config_));
-    state.phase = BattlePhase::EndTurnSettlement;
-    state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+    context.scheduleFollowUp(std::make_unique<BeginEnemyPhaseAction>(config_, *greedBlock));
     return StepCompleted{};
   }
 
@@ -881,6 +1094,8 @@ TurnResult Run(ActionExecutor& executor, std::unique_ptr<GameAction> root,
                TurnResult success) {
   executor.begin(std::move(root));
   const auto execution = executor.runUntilBlocked();
+  if (execution == ExecutorState::WaitingForChoice && success == TurnResult::Advanced)
+    return TurnResult::WaitingForInput;
   if (execution != ExecutorState::Idle) {
     if (execution != ExecutorState::Stopped) {
       executor.stopForFault(ActionFaultCode::InvalidContinuation);
@@ -1073,8 +1288,7 @@ PlayCardResult TurnManager::TryPlay(
   if (!instance) {
     return PlayCardResult::UnknownCard;
   }
-  const auto* definition = FindUnique(config_->cards, instance->definition,
-                                      &CardDefinition::id);
+  const auto* definition = FindBattleCard(state, config_->cards, instance->definition);
   if (!definition) {
     StopFault(executor_);
     return PlayCardResult::InternalFault;
@@ -1095,6 +1309,47 @@ PlayCardResult TurnManager::TryPlay(
 }
 
 /***************************************************************************
+  函数名称：TurnManager::UsePotion
+  功    能：受理药水使用并检查回合门槛。
+  输入参数：player：身份；definition：可信定义；targets：目标实体。
+  返 回 值：药水结果，必要时转换为后续回合的终局或故障。
+  说    明：定义来自内容注册表；不让客户端提交费用与效果。
+ ***************************************************************************/
+PlayCardResult TurnManager::UsePotion(PlayerId player,
+                                      const PotionDefinition& definition,
+                                      const std::vector<EntityId>& targets, std::optional<std::uint32_t> slot) {
+  if (executor_.lastFault()) {
+    return PlayCardResult::InternalFault;
+  }
+  if (!executor_.canBegin()) {
+    return PlayCardResult::Busy;
+  }
+  const auto& state = executor_.state();
+  if (BattleLifecycle::IsClosed(state)) {
+    return PlayCardResult::BattleClosed;
+  }
+  if (state.phase != BattlePhase::PlayerAction) {
+    return PlayCardResult::WrongPhase;
+  }
+  const auto* owner = state.findPlayer(player);
+  if (!owner) {
+    return PlayCardResult::UnknownPlayer;
+  }
+  if (!owner->isAlive()) {
+    return PlayCardResult::PlayerDead;
+  }
+  if (owner->ready) {
+    return PlayCardResult::AlreadyReady;
+  }
+  if (state.stamp.round == 0 || !ValidConfig(state, *config_)) {
+    StopFault(executor_);
+    return PlayCardResult::InternalFault;
+  }
+  return AfterPlay(PotionSystem::TryUse(executor_, player, definition, targets,
+                                        config_->registry, slot));
+}
+
+/***************************************************************************
   函数名称：TurnManager::ResumePlay
   功    能：通过原出牌入口恢复并处理结算后的门槛。
   输入参数：battle/request/owner/values。
@@ -1104,6 +1359,19 @@ PlayCardResult TurnManager::TryPlay(
 PlayResumeResult TurnManager::ResumePlay(
     BattleId battle, ChoiceRequestId request, PlayerId owner,
     const std::vector<ChoiceOption>& values) {
+  // 常规抽牌后的自动打出、洗牌检索也可能暂停；恢复原回合根链，不能再次扣费或重新开轮。
+  if (!executor_.hasPlayContinuation() && !executor_.hasPotionContinuation() && executor_.pendingChoice()) {
+    const auto reply = executor_.submitChoice(battle, request, owner, values);
+    if (reply != ChoiceReplyResult::Accepted) return {reply, std::nullopt};
+    const auto execution = executor_.runUntilBlocked();
+    if (execution == ExecutorState::WaitingForChoice) return {reply, PlayCardResult::WaitingForChoice};
+    if (execution != ExecutorState::Idle) return {reply, PlayCardResult::InternalFault};
+    const auto phase = executor_.state().phase;
+    if (phase == BattlePhase::VictorySettlement || phase == BattlePhase::Victory)
+      return {reply, PlayCardResult::VictoryLocked};
+    if (phase == BattlePhase::Defeat) return {reply, PlayCardResult::Defeat};
+    return {reply, phase == BattlePhase::PlayerAction ? PlayCardResult::Resolved : PlayCardResult::InternalFault};
+  }
   auto result = PlayCardSystem::Resume(executor_, battle, request, owner, values);
   if (result.play) result.play = AfterPlay(*result.play);
   return result;
@@ -1130,6 +1398,7 @@ PlayCardResult TurnManager::AfterPlay(PlayCardResult result) {
     if (refresh != TurnResult::Applied) return PlayCardResult::InternalFault;
   }
   const auto next = AdvanceIfReady();
+  if (next == TurnResult::WaitingForInput) return PlayCardResult::WaitingForChoice;
   if (next == TurnResult::InternalFault) {
     return PlayCardResult::InternalFault;
   }

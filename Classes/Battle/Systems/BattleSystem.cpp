@@ -11,18 +11,58 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <random>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/ActionExecutor.h"
+#include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
+#include "Battle/Systems/BossMechanics.h"
+#include "Battle/Systems/EnemyReactions.h"
+#include "Core/Contracts/StatusIds.h"
 #include "Battle/Systems/ContentAssembly.h"
+#include "Battle/Systems/CardMutationSystem.h"
+#include "Battle/Systems/CardCostSystem.h"
 #include "Battle/Systems/DrawSystem.h"
+#include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
 namespace {
+/***************************************************************************
+  函数名称：PrioritizeOpeningCards
+  功    能：把每个席位的固有实例稳定移到初始抽牌堆顶。
+  输入参数：state：已初始洗牌的战斗；config：已校验的内容定义。
+  返 回 值：无。
+  说    明：back() 为堆顶；组内保留原洗牌顺序，不消耗额外 RNG，
+    不创建抽牌事件或改变补牌次数。只由正式开场入口调用一次。
+ ***************************************************************************/
+void PrioritizeOpeningCards(BattleState& state, const TurnConfig& config) {
+  std::vector<CardInstanceId> innate_ids;
+  for (const auto& instance : state.cardInstances) {
+    const auto definition = std::find_if(config.cards.begin(), config.cards.end(),
+        [&](const auto& card) { return card.id == instance.definition; });
+    // ContentAssembly 已验证定义存在且升级形态可用。
+    if (definition == config.cards.end() ||
+        (instance.upgraded && !definition->upgraded)) {
+      throw std::logic_error("Invalid opening card definition");
+    }
+    const auto& form = instance.upgraded ? *definition->upgraded : definition->base;
+    if (form.innate) innate_ids.push_back(instance.id);
+  }
+  if (innate_ids.empty()) return;
+  std::sort(innate_ids.begin(), innate_ids.end());
+  for (auto& player : state.players) {
+    auto& draw = player.piles.draw;
+    std::stable_partition(draw.begin(), draw.end(), [&](CardInstanceId id) {
+      return !std::binary_search(innate_ids.begin(), innate_ids.end(), id);
+    });
+  }
+}
+
 /***************************************************************************
   函数名称：SameCommand
   功    能：逐字段比较命令载荷，不以哈希碰撞代替相等。
@@ -43,6 +83,10 @@ bool SameCommand(const BattleCommand& a, const BattleCommand& b) {
   if (const auto* x = std::get_if<ChooseCardsCommand>(&a)) {
     const auto& y = std::get<ChooseCardsCommand>(b);
     return x->request == y.request && x->cards == y.cards;
+  }
+  if (const auto* x = std::get_if<UsePotionCommand>(&a)) {
+    const auto& y = std::get<UsePotionCommand>(b);
+    return x->potion == y.potion && x->targets == y.targets && x->slot == y.slot;
   }
   return true;
 }
@@ -78,6 +122,181 @@ CombatantView Combatant(const Entity& entity) {
   return view;
 }
 
+using Ability = PlayerAbility;
+using Timing = CardTiming;
+using Response = CardResponse;
+
+// 依据已登记的触发规格而不是卡名、手牌或已打出事件。不同触发各自展示：
+// 即使数值相同，两次独立伤害/抽牌也不等于一次合并的效果。
+std::optional<Ability> TriggerAbility(const CardTriggerSpec& spec) {
+  const auto when = spec.timing;
+  switch (spec.response) {
+    case Response::KeepBlock: return Ability::KeepBlock;
+    case Response::KeepHand: return spec.once ? Ability::KeepHandThisTurn : Ability::KeepHand;
+    case Response::Block:
+      switch (when) {
+        case Timing::TurnStart: return Ability::OpeningBlock;
+        case Timing::Played: return spec.filter == CardClass::Attack ? Ability::AttackBlock : Ability::PlayedBlock;
+        case Timing::Exhausted: return Ability::ExhaustBlock;
+        case Timing::GainedFocus: return Ability::FocusBlock;
+        case Timing::AllyAttackSegment: return Ability::AllyAttackBlock;
+        default: return std::nullopt;
+      }
+    case Response::Energy:
+      switch (when) {
+        case Timing::TurnStart: return Ability::OpeningEnergy;
+        case Timing::Drew: return Ability::EveryTenthDrawEnergy;
+        case Timing::PaidFixedCard: return Ability::PaidCardOnceEnergy;
+        default: return std::nullopt;
+      }
+    case Response::Draw:
+      switch (when) {
+        case Timing::TurnStart: return Ability::OpeningDraw;
+        case Timing::AfterDraw: return Ability::AfterDrawExtra;
+        case Timing::Exhausted: return Ability::ExhaustDraw;
+        case Timing::AppliedVulnerable: return Ability::VulnerableDraw;
+        case Timing::Shuffled: return Ability::ShuffleOnceDraw;
+        default: return std::nullopt;
+      }
+    case Response::Strength: return when == Timing::LostHp ? Ability::HpLossStrength : Ability::OpeningStrength;
+    case Response::Focus: return when == Timing::Drew ? Ability::DrawFocus : Ability::AttackFocus;
+    case Response::DamageAll:
+      switch (when) {
+        case Timing::TurnStart: return Ability::GrowingDamage;
+        case Timing::TurnEnd: return Ability::EndBomb;
+        case Timing::Played: return Ability::EveryFifthDamage;
+        case Timing::LostHp: return Ability::HpLossDamage;
+        case Timing::PlayerDrew: return Ability::DrawDamage;
+        default: return std::nullopt;
+      }
+    case Response::DamageRandom: return when == Timing::GainedBlock ? Ability::GainBlockDamage : Ability::PlayedDamage;
+    case Response::PoisonAll: return when == Timing::Drew ? Ability::DrawPoison : Ability::OpeningPoison;
+    case Response::Generate: return spec.once ? Ability::Nightmare : Ability::OpeningShiv;
+    case Response::Retaliate: return Ability::Thorns;
+    case Response::RendSource: return Ability::RendAttacker;
+    case Response::PoisonSource: return Ability::HitPoison;
+    case Response::PlayRandomAttack: return Ability::EndRandomAttack;
+    case Response::ReturnAttack: return Ability::ReturnAttack;
+    case Response::RandomDiscardReturn: return Ability::DiscardReturn;
+    case Response::ReturnCard: return Ability::ReturnCard;
+    case Response::DrawIfFocused: return Ability::FocusDraw;
+    case Response::ClearFocus: return Ability::EndClearFocus;
+    case Response::AdjustDraw: return Ability::DrawPenalty;
+    case Response::LoseHp: return Ability::OpeningHpLoss;
+    case Response::Vulnerable: return Ability::OpeningVulnerable;
+    case Response::Dexterity: return Ability::OpeningDexterity;
+    case Response::AutoPlay: return Ability::AfterDrawAutoPlay;
+    case Response::AttackBoost: return Ability::AttackBoostNext;
+    case Response::BlockStored: return Ability::StoredBlock;
+    case Response::DrawOnShuffle: return Ability::ShuffleFetch;
+    case Response::BlockOnDefend: return Ability::DefendBlock;
+    case Response::DamageSource: return Ability::DebuffDamage;
+    case Response::DiscardOne: return Ability::AfterDrawDiscard;
+    case Response::CopyThirdAttack: return Ability::ThirdAttackCopy;
+    case Response::BoundHpLoss: return Ability::BoundHpLoss;
+    case Response::WeakenOnAttack: return Ability::WeakenOnAttack;
+    case Response::PoisonAllyTarget: return Ability::PoisonAllyTarget;
+    case Response::Magnetism: return Ability::Magnetism;
+    case Response::Calamity: return Ability::Calamity;
+    case Response::Entropy: return Ability::Entropy;
+    default: return std::nullopt;  // 即时响应已结算，或由下方独立运行态投影。
+  }
+}
+
+void AppendPlayerAbilities(const BattleState& state, const PlayerState& player, CombatantView& view) {
+  if (!player.isAlive() || BattleLifecycle::IsClosed(state)) return;
+  const auto round = state.stamp.round;
+  const auto add = [&](Ability ability, int amount = 1, std::optional<std::uint32_t> remaining = std::nullopt,
+                       std::uint32_t untilTrigger = 0) {
+    if (amount != 0) view.statuses.push_back({PlayerAbilityId(ability, untilTrigger), amount, remaining});
+  };
+  const auto thisRound = [&](Ability ability, std::uint32_t marker) {
+    if (marker && marker == round) add(ability, 1, 1);
+  };
+  const auto liveEnemy = [&](EntityId id) {
+    const auto* enemy = state.findEnemy(id);
+    return enemy && enemy->isAlive();
+  };
+
+  if (player.attackDexterity != 0)
+    view.statuses.push_back({kAttackDexterityViewStatus, player.attackDexterity, std::nullopt});
+  if (player.keepBlockRound > round) {
+    const auto nextStarts = player.keepBlockRound - round;
+    add(Ability::KeepBlockNext, static_cast<int>(std::min<std::uint32_t>(nextStarts, std::numeric_limits<int>::max())),
+        nextStarts + 1);
+  }
+  thisRound(Ability::NoDraw, player.noDrawRound);
+  thisRound(Ability::FocusGuard, player.protectFocusRound);
+  thisRound(Ability::DoubleBlock, player.doubleBlockRound);
+  thisRound(Ability::AttackBoost, player.attackBoostRound);
+  thisRound(Ability::Colossus, player.colossusRound);
+  if (player.noCardBlockUntil && player.noCardBlockUntil >= round)
+    add(Ability::NoCardBlock, 1, player.noCardBlockUntil - round + 1);
+  add(Ability::FreeAttack, player.freeAttacks);
+  add(Ability::FreeSkill, player.freeSkills);
+  add(Ability::ReplayAttack, player.replayAttacks, 1);
+  add(Ability::ReplaySkill, player.replaySkills, 1);
+  if (player.replayFirstAttack) add(Ability::ReplayFirstAttack, 1, 1);
+  if (player.slySkills) add(Ability::SlySkills);
+  if (player.returnFirstCard)
+    add(player.returnedCardRound == round ? Ability::NostalgiaSpent : Ability::Nostalgia);
+  if (player.autoPlayStrikes) add(Ability::AutoStrikes);
+  if (player.corruption) add(Ability::Corruption);
+  add(Ability::Cruelty, player.crueltyPercent);
+  if (player.firstCardBlock)
+    add(player.firstBlockRound == round ? Ability::FirstBlockSpent : Ability::FirstBlock);
+  if (player.bodyguard) add(Ability::Bodyguard);
+  add(Ability::ShivBonus, player.shivBonus);
+  add(player.shivPlayedRound == round ? Ability::FirstShivSpent : Ability::FirstShiv, player.firstShivBonus);
+  add(Ability::PoisonTicks, player.extraPoisonTicks);
+  add(Ability::Tracking, player.weakTargetAttackBonus);
+  add(Ability::Flank, static_cast<int>(std::count_if(player.flankedEnemies.begin(), player.flankedEnemies.end(), liveEnemy)), 1);
+
+  const auto feintsPlus = static_cast<std::size_t>(std::count_if(
+      player.ronin.feints.begin(), player.ronin.feints.end(), [](const auto& entry) { return entry.upgraded; }));
+  add(Ability::RoninFeint, static_cast<int>(player.ronin.feints.size() - feintsPlus));
+  add(Ability::RoninFeintPlus, static_cast<int>(feintsPlus));
+  add(Ability::RoninFlow, static_cast<int>(player.ronin.flowLoss));
+  if (player.ronin.delayEnemyAttacks) add(Ability::RoninDelay);
+  std::map<std::uint32_t, int> deferred;
+  for (const auto& hit : player.ronin.deferredHits)
+    ++deferred[hit.hitRound < round ? 1u : 2u];  // 到期后仍要等实际结算动作。
+  for (const auto& [remaining, count] : deferred) add(Ability::DeferredHits, count, remaining);
+
+  for (const auto& active : player.triggers) {
+    const auto& spec = active.spec;
+    if (spec.timing == Timing::Killed || (spec.thisTurn && active.startRound < round)) continue;
+    if ((spec.response == Response::BoundHpLoss || spec.response == Response::WeakenOnAttack) &&
+        !liveEnemy(active.boundTarget)) continue;
+    if (spec.response == Response::PoisonAllyTarget &&
+        std::none_of(state.players.begin(), state.players.end(), [&](const auto& ally) {
+          return ally.entity == active.boundTarget && ally.isAlive();
+        })) continue;
+    if (spec.response == Response::ReturnCard &&
+        std::none_of(state.cardInstances.begin(), state.cardInstances.end(), [&](const auto& card) {
+          return card.id == active.source && card.owner == player.player;
+        })) continue;
+    const auto ability = TriggerAbility(spec);
+    if (!ability) continue;
+    std::optional<std::uint32_t> remaining;
+    if (spec.thisTurn || (spec.once && (spec.timing == Timing::TurnStart || spec.timing == Timing::TurnEnd)) ||
+        active.startRound > round)
+      remaining = active.startRound > round ? active.startRound - round + 1 : 1;
+    auto amount = spec.response == Response::ClearFocus ? 1 : spec.amount;
+    if (spec.growth && spec.interval) {
+      // 与触发结算相同，显示下一次实际响应的数值，不在生成快照时推进计数。
+      const auto steps = active.occurrences / spec.interval;
+      const auto limit = (std::numeric_limits<int>::max() - amount) / spec.growth;
+      amount = steps > static_cast<std::uint64_t>(limit) ? std::numeric_limits<int>::max()
+                                                       : amount + static_cast<int>(steps) * spec.growth;
+    }
+    const auto interval = *ability == Ability::EveryFifthDamage || *ability == Ability::EveryTenthDrawEnergy ? spec.interval : 0u;
+    const auto progress = interval && interval <= (*ability == Ability::EveryFifthDamage ? 5u : 10u)
+                            ? interval - static_cast<std::uint32_t>(active.occurrences % interval) : 0u;
+    add(*ability, amount, remaining, progress);
+  }
+}
+
 /***************************************************************************
   函数名称：HandCard
   功    能：从实例和已装配的定义生成手牌视图。
@@ -85,20 +304,27 @@ CombatantView Combatant(const Entity& entity) {
   返 回 值：包含实际升级形态费用的 CardView。
   说    明：缺失实例或定义是内部不变量损坏，不虚构默认费用。
  ***************************************************************************/
-CardView HandCard(const BattleState& state,
-                  const std::vector<CardDefinition>& cards, CardInstanceId id) {
-  const auto instance = std::find_if(state.cardInstances.begin(),
-      state.cardInstances.end(), [id](const auto& c) { return c.id == id; });
-  if (instance == state.cardInstances.end()) {
-    throw std::logic_error("Snapshot missing card instance");
-  }
-  const auto definition = std::find_if(cards.begin(), cards.end(),
-      [&](const auto& c) { return c.id == instance->definition; });
-  if (definition == cards.end() || (instance->upgraded && !definition->upgraded)) {
+using CardIndex = std::unordered_map<std::uint64_t, const CardInstance*>;
+CardIndex IndexCards(const BattleState& state) {
+  CardIndex index;
+  index.reserve(state.cardInstances.size());
+  for (const auto& instance : state.cardInstances) index.emplace(static_cast<std::uint64_t>(instance.id), &instance);
+  return index;
+}
+
+CardView HandCard(const BattleState& state, const std::vector<CardDefinition>& cards,
+                  const CardIndex& index, CardInstanceId id) {
+  const auto found = index.find(static_cast<std::uint64_t>(id));
+  if (found == index.end()) throw std::logic_error("Snapshot missing card instance");
+  const auto* instance = found->second;
+  const auto* definition = FindBattleCard(state, cards, instance->definition);
+  if (!definition || (instance->upgraded && !definition->upgraded)) {
     throw std::logic_error("Snapshot missing card definition");
   }
   const auto& form = instance->upgraded ? *definition->upgraded : definition->base;
-  return {id, instance->definition, instance->upgraded, form.energyCost};
+  const auto* owner = state.findPlayer(instance->owner);
+  if (!owner) throw std::logic_error("Snapshot missing card owner");
+  return CardCostSystem::Project(*instance, form, CardCostSystem::Quote(*owner, *instance, form, &state));
 }
 
 /***************************************************************************
@@ -116,14 +342,33 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
   result.phase = state.phase;
   result.outcome = state.outcome;
   result.lastEvent = state.events.lastPublished();
+  const auto index = IndexCards(state);
+  const auto appendStatusPreviews = [&](CombatantView& unit) {
+    if (std::any_of(unit.statuses.begin(), unit.statuses.end(), [](const auto& status) {
+          return IsSleepStatus(status.type) && status.stacks > 0;
+        })) {
+      for (const auto type : {kStrengthStatus, kTemporaryStrengthStatus, kDexterityStatus, kTemporaryDexterityStatus}) {
+        const auto recorded = StatusSystem::Stacks(state, unit.id, type).value_or(0);
+        const auto active = StatusSystem::EffectiveStacks(state, unit.id, type).value_or(0);
+        if (active > std::max(0, recorded))
+          unit.statuses.push_back({SleepStatPreviewStatus(type), active, std::nullopt});
+      }
+    }
+    if (const int damage = PreviewPoisonDamage(state, unit.id); damage > 0)
+      unit.statuses.push_back({kPoisonDamagePreviewViewStatus, damage, std::nullopt});
+  };
   for (const auto& player : state.players) {
     PlayerView view{};
     view.player = player.player;
     view.combatant = Combatant(player);
+    appendStatusPreviews(view.combatant);
+    AppendPlayerAbilities(state, player, view.combatant);
     view.energy = player.energy;
     view.ready = player.ready;
+    view.potions = player.potions;
+    view.potionCapacity = player.potionCapacity;
     for (const auto id : player.piles.hand) {
-      view.hand.push_back(HandCard(state, cards, id));
+      view.hand.push_back(HandCard(state, cards, index, id));
     }
     view.piles = {static_cast<std::uint32_t>(player.piles.draw.size()),
                   static_cast<std::uint32_t>(player.piles.discard.size()),
@@ -131,12 +376,46 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
     result.players.push_back(std::move(view));
   }
   for (const auto& enemy : state.enemies) {
-    result.enemies.push_back({Combatant(enemy),
-                              enemy.isAlive() ? enemy.intent : std::nullopt});
+    auto combatant = Combatant(enemy);
+    appendStatusPreviews(combatant);
+    if (enemy.isAlive() && enemy.dragonTransitionGuard)
+      combatant.statuses.push_back({kDragonTransitionGuardViewStatus, 1, std::nullopt});
+    if (EnemyDefeat::IsFeigning(enemy)) combatant.statuses.push_back({kFeigningViewStatus, 1, std::nullopt});
+    if (enemy.monsterEscaped) combatant.statuses.push_back({kEscapedViewStatus, 1, std::nullopt});
+    if (enemy.isAlive() && (enemy.monster == MonsterMechanic::Mirror ||
+                            enemy.monster == MonsterMechanic::InfectionMinion))
+      combatant.statuses.push_back({kMinionViewStatus, 1, std::nullopt});
+    if (const auto remaining = EnemyDefeat::UndyingRemaining(enemy); remaining > 0)
+      combatant.statuses.push_back({kUndyingViewStatus, remaining, std::nullopt});
+    if (enemy.isAlive()) {
+      if (enemy.monster != MonsterMechanic::None && enemy.monster != MonsterMechanic::InfectionMinion &&
+          enemy.monster != MonsterMechanic::BatSwarm) {
+        combatant.statuses.push_back({StatusTypeId{kMonsterAbilityStatusBase +
+            static_cast<std::uint32_t>(enemy.monster)}, 1, std::nullopt});
+      }
+      if (enemy.mechanic == BossMechanic::Dragon && enemy.phase == 1) {
+        const auto multiplier = state.enemyScalingMultiplier;
+        combatant.statuses.push_back({kDragonGreedViewStatus,
+            multiplier == kEnemyScalingDenominator ? 1 : multiplier, std::nullopt});
+      } else if (enemy.mechanic != BossMechanic::None) {
+        combatant.statuses.push_back({StatusTypeId{kBossAbilityStatusBase +
+            static_cast<std::uint32_t>(enemy.mechanic)}, 1, std::nullopt});
+      }
+    }
+    result.enemies.push_back({std::move(combatant), enemy.isAlive() ? enemy.intent : std::nullopt, enemy.phase});
   }
   if (pending) {
     result.pendingChoice = ChoiceView{pending->request, pending->owner,
                                       pending->rule, pending->options};
+    if (pending->rule.domain == TargetDomain::GeneratedCards) {
+      result.pendingChoice->cardOptions = pending->generatedOptions;
+    } else {
+      for (const auto& option : pending->options) {
+        if (const auto* id = std::get_if<CardInstanceId>(&option)) {
+          result.pendingChoice->cardOptions.push_back(HandCard(state, cards, index, *id));
+        }
+      }
+    }
   }
   return result;
 }
@@ -184,7 +463,7 @@ class FinishVictoryAction final : public GameAction {
     for (std::size_t i = 0; i < state.players.size(); ++i) {
       auto& player = state.players[i];
       if (!player.isAlive()) {
-        player.maxHp = baseline_[i].maxHp;
+        player.maxHp = std::max(player.maxHp, baseline_[i].maxHp);
         player.hp = 1;
         player.block = 0;
         player.energy = 0;
@@ -253,6 +532,8 @@ DispatchResult MapPlay(PlayCardResult result) {
     case PlayCardResult::CardNotInHand: return Reject(CommandError::CardNotInHand);
     case PlayCardResult::InsufficientEnergy: return Reject(CommandError::InsufficientEnergy);
     case PlayCardResult::InvalidTarget: return Reject(CommandError::InvalidTarget);
+    // 协议 v5 暂复用既有拒绝值；出牌命令中的 InvalidChoice 表示前置条件不满足。
+    case PlayCardResult::ConditionNotMet: return Reject(CommandError::InvalidChoice);
     case PlayCardResult::InvalidContent:
     case PlayCardResult::InternalFault: return Fault();
   }
@@ -273,6 +554,7 @@ DispatchResult MapTurn(TurnResult result) {
     case TurnResult::NoTransition:
     case TurnResult::VictoryLocked:
     case TurnResult::Defeat: return {};
+    case TurnResult::WaitingForInput: return {CommandState::WaitingForInput, CommandError::None, false};
     case TurnResult::Busy: return Reject(CommandError::WaitingForChoice);
     case TurnResult::BattleClosed: return Reject(CommandError::BattleClosed);
     case TurnResult::WrongPhase: return Reject(CommandError::WrongPhase);
@@ -357,6 +639,7 @@ struct BattleSystem::Session {
     }
     auto next = MakeSnapshot(state, cards, executor.pendingChoice());
     ++next.stamp.version;
+    state.events.FinalizeCardChanges(state);
     auto events = state.events.BuildBatch(next.stamp);
     if (!events.empty()) next.lastEvent = events.back().sequence;
     // 所有可分配内存的复制均在提交公开版本之前完成。
@@ -472,6 +755,11 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
   }
   BattleState initial;
   initial.stamp.battle = setup.battle;
+  initial.enemyHitsAllPlayers = setup.players.size() > 1;
+  if (setup.enemyScaling) {
+    initial.enemyScalingMultiplier = EnemyScalingMultiplier(*setup.enemyScaling, setup.players.size());
+    if (!initial.enemyScalingMultiplier) return {SetupError::InvalidEncounter, {}};
+  }
   std::vector<SeatContentBinding> seats;
   std::vector<EnemyContentBinding> enemies;
   std::optional<TurnConfig> config;
@@ -480,7 +768,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
     std::uint64_t card_id = 1;
     for (const auto& entry : setup.players) {
       if (initial.findPlayer(entry.player)) return {SetupError::InvalidParticipants, {}};
-      if (entry.hp <= 0 || entry.maxHp <= 0 || entry.hp > entry.maxHp) {
+      if (entry.hp <= 0 || entry.maxHp <= 0 || entry.hp > entry.maxHp || entry.gold < 0) {
         return {SetupError::InvalidStats, {}};
       }
       // 原型上限避免异常规模；空永久牌组是实际空牌组，不是缺省值。
@@ -490,6 +778,19 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
       player.entity = EntityId{entity_id++};
       player.hp = entry.hp;
       player.maxHp = entry.maxHp;
+      if (entry.potionCapacity > 6 || entry.potions.size() > entry.potionCapacity ||
+          std::any_of(entry.potions.begin(), entry.potions.end(), [&](auto id) {
+            return !content_.canHoldPotion(entry.character, id);
+          })) return {SetupError::InvalidContent, {}};
+      player.potionCharacter = entry.character;
+      player.potions = entry.potions;
+      player.potionCapacity = entry.potionCapacity;
+      player.canGainPotion = entry.canGainPotion;
+      player.sacredBark = entry.sacredBark;
+      player.lizardTail = entry.lizardTail;
+      std::seed_seq potionSeed{static_cast<std::uint32_t>(setup.seed),
+          static_cast<std::uint32_t>(setup.seed >> 32), static_cast<std::uint32_t>(entry.player), 0x504F544Eu};
+      player.potionRandom.seed(potionSeed);
       for (const auto& deck : entry.permanentDeck) {
         const CardInstanceId id{card_id++};
         initial.cardInstances.push_back({id, deck.definition, entry.player, deck.upgraded});
@@ -499,21 +800,37 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
                                     static_cast<std::uint32_t>(initial.players.size()));
       DrawSystem::ShuffleInitialDeck(player);
       initial.players.push_back(std::move(player));
+      initial.enemyGold.AddSeat(entry.player, entry.gold);
       seats.push_back({entry.player, entry.character, entry.relics});
     }
     for (const auto id : setup.encounter) {
       const auto* definition = content_.findEnemy(id);
-      if (!definition || definition->id != id || definition->maxHp <= 0) {
+      if (!definition || definition->id != id || definition->maxHp <= 0 ||
+          (definition->soloMaxHp && *definition->soloMaxHp <= 0)) {
         return {SetupError::InvalidContent, {}};
       }
       EnemyState enemy;
       enemy.entity = EntityId{entity_id++};
-      enemy.hp = enemy.maxHp = definition->maxHp;
+      enemy.maxHp = EnemyReactions::OpeningHp(*definition, setup.seed, initial.enemies.size(),
+                                             setup.players.size(), initial.enemyScalingMultiplier);
+      enemy.hp = BossMechanics::IsOre(definition->mechanic) ? 0 : enemy.maxHp;
       initial.enemies.push_back(enemy);
       enemies.push_back({enemy.entity, id});
     }
+    if (setup.players.size() == 2 && std::any_of(setup.encounter.begin(), setup.encounter.end(), [&](auto id) {
+          return content_.findEnemy(id)->monster == MonsterMechanic::Barrel;
+        })) {
+      // 双席公开开战种子不足以推导引信；同一房主和种子重开仍用同一份局部随机流。
+      if (!private_monster_salt_) {
+        std::random_device noise;
+        private_monster_salt_ = (static_cast<std::uint64_t>(noise()) << 32) ^ noise();
+      }
+      initial.monsterPrivateSeed = setup.seed ^ *private_monster_salt_;
+    }
+    initial.nextCardInstanceId = card_id;
     config = ContentAssembly::Build(initial, content_, seats, enemies, setup.seed);
     if (!config) return {SetupError::InvalidContent, {}};
+    PrioritizeOpeningCards(initial, *config);
   } catch (const std::exception&) {
     return {SetupError::InvalidContent, {}};
   }
@@ -614,7 +931,7 @@ BattleUpdate BattleSystem::submit(PlayerId authenticatedPlayer,
           for (const auto id : choose_target->targets) values.emplace_back(id);
         }
         // 即使空选项，也必须使用与选择域匹配的命令类型。
-        if ((pending->rule.domain == TargetDomain::OwnHand) != (choose_cards != nullptr)) {
+        if (IsCardChoiceDomain(pending->rule.domain) != (choose_cards != nullptr)) {
           dispatched = Reject(CommandError::InvalidChoice);
         } else {
           const auto reply = s.turns.ResumePlay(s.state.stamp.battle, request,
@@ -632,6 +949,11 @@ BattleUpdate BattleSystem::submit(PlayerId authenticatedPlayer,
       }
     } else if (const auto* play = std::get_if<PlayCardCommand>(&envelope.command)) {
       dispatched = MapPlay(s.turns.TryPlay(authenticatedPlayer, play->card, play->targets));
+    } else if (const auto* potion = std::get_if<UsePotionCommand>(&envelope.command)) {
+      const auto* definition = content_.findPotion(potion->potion);
+      dispatched = definition ? MapPlay(s.turns.UsePotion(authenticatedPlayer, *definition,
+                                                          potion->targets, potion->slot))
+                              : Reject(CommandError::InvalidChoice);
     } else if (std::holds_alternative<EndTurnCommand>(envelope.command)) {
       dispatched = MapTurn(s.turns.EndTurn(authenticatedPlayer));
     } else {
@@ -675,6 +997,90 @@ BattleUpdate BattleSystem::submit(PlayerId authenticatedPlayer,
 BattleSnapshot BattleSystem::snapshot() const {
   if (!session_ || !session_->published) throw std::logic_error("No published battle");
   return *session_->published;
+}
+
+KillReward BattleSystem::killReward(PlayerId player) const {
+  if (!session_ || !session_->published || session_->published->outcome != BattleOutcome::Victory) return {};
+  const auto* seat = session_->state.findPlayer(player);
+  if (!seat) return {};
+  return {seat->earnedMaxHp, seat->nextBattleEnergy, seat->nextBattleDraw, seat->extraCardGroups};
+}
+
+bool BattleSystem::spentLizardTail(PlayerId player) const {
+  if (!session_ || !session_->published || !session_->published->outcome) return false;
+  const auto* actor = session_->state.findPlayer(player);
+  return actor && actor->lizardTailSpent;
+}
+
+int BattleSystem::escapedGold(BattleId battle, PlayerId player) const {
+  if (!session_ || session_->stopped || !session_->published ||
+      session_->published->stamp.battle != battle || !session_->published->outcome) return 0;
+  return session_->state.enemyGold.EscapedLoss(player);
+}
+
+void BattleSystem::debugAddGold(BattleId battle, PlayerId player, int amount) {
+  if (session_ && session_->state.stamp.battle == battle && !session_->Closed()) {
+    session_->state.enemyGold.AddGold(player, amount);
+  }
+}
+
+BattleUpdate BattleSystem::debugWin(BattleId battle) {
+  BattleUpdate update;
+  if (!session_ || session_->state.stamp.battle != battle || session_->Closed()) return update;
+  auto& state = session_->state;
+  for (auto& enemy : state.enemies) {
+    if (enemy.isAlive()) {
+      enemy.hp = 0;
+      enemy.block = 0;
+      state.events.Record(EnemyDiedEvent{enemy.entity});
+    }
+    if (enemy.intent) {
+      enemy.intent.reset();
+      state.events.Record(EnemyIntentChangedEvent{enemy.entity, std::nullopt});
+    }
+    enemy.plannedMove.reset();
+  }
+  state.phase = BattlePhase::VictorySettlement;
+  state.events.Record(PhaseChangedEvent{state.phase, state.stamp.round});
+  if (!session_->FinalizeVictory()) {
+    session_->Stop(BattleStopReason::InternalFault, update);
+    return update;
+  }
+  update.frame = session_->Publish();
+  return update;
+}
+
+std::vector<CardView> BattleSystem::pileCards(PlayerId player, CardZone zone) const {
+  std::vector<CardView> result;
+  if (!session_ || !session_->published) return result;
+  const auto* seat = session_->state.findPlayer(player);
+  if (!seat) return result;
+  const std::vector<CardInstanceId>* ids = nullptr;
+  switch (zone) {
+    case CardZone::Draw: ids = &seat->piles.draw; break;
+    case CardZone::Hand: ids = &seat->piles.hand; break;
+    case CardZone::Discard: ids = &seat->piles.discard; break;
+    case CardZone::Exhaust: ids = &seat->piles.exhaust; break;
+    default: return result;
+  }
+  const auto index = IndexCards(session_->state);
+  for (const auto id : *ids) {
+    const auto entry = index.find(static_cast<std::uint64_t>(id));
+    if (entry == index.end()) continue;
+    const auto* found = entry->second;
+    const auto* definition = FindBattleCard(session_->state, session_->cards, found->definition);
+    if (!definition || (found->upgraded && !definition->upgraded)) continue;
+    const auto& form = found->upgraded ? *definition->upgraded : definition->base;
+    result.push_back(CardCostSystem::Project(*found, form,
+        CardCostSystem::Quote(*seat, *found, form, &session_->state)));
+  }
+  // 界面只展示牌堆内容，不暴露真实抽牌顺序；按定义排序。
+  std::sort(result.begin(), result.end(), [](const CardView& a, const CardView& b) {
+    if (a.definition != b.definition) return a.definition < b.definition;
+    if (a.upgraded != b.upgraded) return a.upgraded < b.upgraded;
+    return a.id < b.id;
+  });
+  return result;
 }
 
 /***************************************************************************

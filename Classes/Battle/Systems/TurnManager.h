@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "Battle/Systems/PlayCardSystem.h"
+#include "Battle/Systems/EventRelicRuntime.h"
 #include "Common/Ids.h"
 #include "Core/Contracts/ContentTypes.h"
 #include "Battle/Systems/HookSystem.h"
@@ -31,6 +32,9 @@ struct SeatRoundConfig {
   PlayerId player{};
   int baseEnergy = 3;
   std::uint32_t drawPerTurn = 5;
+  std::vector<DragonRelicEffect> dragonEffects;
+  bool drawOnFirstHeavyAttack = false;
+  EventRelicState eventRelics{};
 };
 
 /***************************************************************************
@@ -44,6 +48,13 @@ struct EnemyTurnConfig {
 
   // nullptr 表示旧 P3 固定攻击；非空策略由注册表保持整场有效。
   const IEnemyPolicy* policy = nullptr;
+  BossMechanic mechanic = BossMechanic::None;
+  int openingBlock = 0;
+  int openingArtifact = 0;
+  std::optional<std::int32_t> secondPhaseHp;
+  std::optional<EntityId> bossParent;
+  std::vector<ApplyStatusSpec> openingStatuses{};
+  MonsterMechanic monster = MonsterMechanic::None;
 };
 
 /***************************************************************************
@@ -74,7 +85,7 @@ struct TurnConfig {
 enum class TurnResult {
   Applied, Advanced, NoTransition, Busy, BattleClosed, WrongPhase,
   UnknownPlayer, PlayerDead, AlreadyReady, NotReady, VictoryLocked,
-  Defeat, InternalFault
+  Defeat, InternalFault, WaitingForInput
 };
 
 /***************************************************************************
@@ -146,6 +157,9 @@ class TurnManager {
   返 回 值：回应结果及出牌结果。
   说    明：普通入口等待期间仍返回 Busy。
  ***************************************************************************/
+  PlayCardResult UsePotion(PlayerId player, const PotionDefinition& definition,
+                           const std::vector<EntityId>& targets, std::optional<std::uint32_t> slot = std::nullopt);
+
   PlayResumeResult ResumePlay(BattleId battle, ChoiceRequestId request,
                               PlayerId owner,
                               const std::vector<ChoiceOption>& values);

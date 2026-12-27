@@ -108,9 +108,22 @@ void CheckPreview() {
           cards[2].definition == CardId(Colorless, 3), "无色牌应从完整 58 张中不放回抽取");
   Require(!book.Confirm({A03, {}, {std::nullopt}}, 80, 80, random) &&
           !book.Confirm({A03, {}, {3}}, 80, 80, random), "A03 必须且只能拿展示的一张");
-  auto result = book.Confirm({A03, {}, {0}}, 80, 80, random).value();
-  Require(!result.HasPlayableDeck() && SameCard(cards[0], result.deck.back()) &&
-          !result.deck.back().upgraded, "未发布的设计牌不能被替换或宣称可战斗");
+  // 用相同的抽取脚本独立确认三种选择；全都应原样发放且无需重抽。
+  for (std::size_t pick = 0; pick < cards.size(); ++pick) {
+    auto repeat = Offer(A03);
+    const auto playable = repeat.Confirm({A03, {}, {pick}}, 80, 80, random).value();
+    Require(CardRegistry{}.findCard(cards[pick].definition) && playable.HasPlayableDeck() &&
+            SameCard(cards[pick], playable.deck.back()) && !playable.deck.back().upgraded && random.bounds.size() == 6,
+            "包括发现的三张展示牌都应直接入战，确认时不得重抽");
+  }
+  auto invalidDeck = book.Confirm({A03, {}, {1}}, 80, 80, random).value();
+  const auto curse = CardId(CardPool::Special, 7);
+  invalidDeck.deck.back() = {curse, false};
+  Require(invalidDeck.HasPlayableDeck(), "铃铛的诅咒基础形态应能入战");
+  invalidDeck.deck.back().upgraded = true;
+  Require(!invalidDeck.HasPlayableDeck(), "非法诅咒升级不得通过牌组形态检查");
+  invalidDeck.deck.back() = {CardId(Colorless, 69), false};
+  Require(!invalidDeck.HasPlayableDeck(), "未知编号不得通过牌组形态检查");
 
   for (bool multi : {false, true}) {
     std::vector<CardDefinitionId> rare;
@@ -130,18 +143,13 @@ void CheckPreview() {
 
 void CheckStarterDecks() {
   struct Example { CardPool pool; int hp; std::size_t strikes, defends; };
-  for (const auto& x : {Example{Ironclad, 80, 5, 4}, Example{Silent, 70, 5, 5}, Example{Ronin, 63, 4, 4}}) {
+  for (const auto& x : {Example{Ironclad, 80, 5, 4}, Example{Silent, 70, 5, 5}, Example{Ronin, 75, 4, 4}}) {
     const auto original = StarterDeck(x.pool);
     const auto copy = Choose({A06}, x.hp, x.hp, x.pool);
-#if defined(CTS_CONTENT_HAS_P5B)
-    const bool playable = x.pool == Ironclad || x.pool == Silent;
-#else
-    const bool playable = x.pool == Ironclad;
-#endif
     Require(copy.deck.size() == 2 * original.size() && copy.hp == x.hp + 30 && copy.maxHp == copy.hp &&
             std::equal(original.begin(), original.end(), copy.deck.begin(), SameCard) &&
             std::equal(original.begin(), original.end(), copy.deck.begin() + original.size(), SameCard) &&
-            copy.HasPlayableDeck() == playable, "A06 未保留完整初始牌或生命错误");
+            copy.HasPlayableDeck(), "A06 未保留完整可用的初始牌或生命错误");
     for (auto id : {A07, A08}) {
       const auto gift = Choose({id}, x.hp, x.hp, x.pool);
       Require(gift.deck.size() == original.size() + 1 &&
