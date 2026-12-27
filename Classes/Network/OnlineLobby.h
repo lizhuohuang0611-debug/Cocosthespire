@@ -123,6 +123,7 @@ public:
     bool HasHostSave() const;
     // 访客保存并退出：写入访客存档并通知房主保留席位。
     bool SaveGuestAndQuit();
+    bool ResumeGuestFromSave();
     bool ForgetGuestSave();
     bool HasGuestSave() const;
     bool GuestRoomPaused() const;

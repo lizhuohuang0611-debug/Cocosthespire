@@ -785,9 +785,11 @@ void BattleScene::BuildPauseOverlay()
     pause_overlay_->addChild(veil);
 
     const bool can_save = !online_ && !boss_test_session_ && !tutorial_;
+    const bool can_save_online = online_;
     const bool can_reset = online_ && online_host_;
-    const bool three_options = can_save || can_reset || tutorial_;
-    const float panel_height = three_options ? 340.0f : 260.0f;
+    const bool four_options = can_save_online && can_reset;
+    const bool three_options = can_save || can_save_online || can_reset || tutorial_;
+    const float panel_height = four_options ? 420.0f : three_options ? 340.0f : 260.0f;
     const Rect panel_rect(kDesignWidth * 0.5f - 220.0f,
                           kDesignHeight * 0.5f - panel_height * 0.5f, 440.0f, panel_height);
     auto* panel = DrawNode::create();
@@ -803,7 +805,8 @@ void BattleScene::BuildPauseOverlay()
     pause_status_label_->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 86.0f);
     pause_overlay_->addChild(pause_status_label_);
 
-    const float resume_y = three_options ? panel_rect.getMidY() + 46.0f
+    const float resume_y = four_options ? panel_rect.getMidY() + 92.0f
+                                         : three_options ? panel_rect.getMidY() + 46.0f
                                          : panel_rect.getMidY() - 6.0f;
     auto* resume = FlatButton::Create("继续战斗", Size(260, 54), [this]() { TogglePause(); });
     resume->SetAccent(true);
@@ -815,9 +818,18 @@ void BattleScene::BuildPauseOverlay()
     swallow->onTouchBegan = [this](Touch*, Event*) { return paused_; };
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
 
-    if (can_save)
+    if (can_save || can_save_online)
     {
-        auto* save_quit = FlatButton::Create("保存并返回主菜单", Size(260, 54), [this]() {
+        auto* save_quit = FlatButton::Create(can_save_online ? "保存并退出联机" : "保存并返回主菜单",
+                                             Size(260, 54), [this, can_save_online]() {
+            if (can_save_online)
+            {
+                if (!SaveOnlineAndQuit())
+                {
+                    Toast::Show(this, OnlineGame::Get().lobby().LastError());
+                }
+                return;
+            }
             if (local_session_ == nullptr || !local_session_->SaveRoomEntry(SaveFilePath()))
             {
                 Toast::Show(this, "保存失败，无法退出");
@@ -825,7 +837,9 @@ void BattleScene::BuildPauseOverlay()
             }
             SceneRouter::GoToMainMenu();
         });
-        save_quit->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 18.0f);
+        save_quit->setPosition(panel_rect.getMidX(),
+                               four_options ? panel_rect.getMidY() + 22.0f
+                                            : panel_rect.getMidY() - 18.0f);
         pause_overlay_->addChild(save_quit);
     }
 
@@ -843,7 +857,9 @@ void BattleScene::BuildPauseOverlay()
             battle_finished_ = true;
             SceneRouter::GoToOnlineBattle();
         });
-        reset->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 18.0f);
+        reset->setPosition(panel_rect.getMidX(),
+                           four_options ? panel_rect.getMidY() - 48.0f
+                                        : panel_rect.getMidY() - 18.0f);
         pause_overlay_->addChild(reset);
     }
 
@@ -883,7 +899,8 @@ void BattleScene::BuildPauseOverlay()
         }
         ShowAbandonConfirmation();
     });
-    const float abandon_y = three_options ? panel_rect.getMidY() - 82.0f
+    const float abandon_y = four_options ? panel_rect.getMidY() - 116.0f
+                                      : three_options ? panel_rect.getMidY() - 82.0f
                                      : panel_rect.origin.y + 52.0f;
     abandon->setPosition(panel_rect.getMidX(), abandon_y);
     pause_overlay_->addChild(abandon);
@@ -2793,6 +2810,22 @@ void BattleScene::LeaveOnlineToMainMenu()
     }
     OnlineGame::Get().Reset();
     SceneRouter::GoToMainMenu();
+}
+
+bool BattleScene::SaveOnlineAndQuit()
+{
+    if (!online_)
+    {
+        return false;
+    }
+    auto& lobby = OnlineGame::Get().lobby();
+    const bool saved = online_host_ ? lobby.SaveHostAndQuit() : lobby.SaveGuestAndQuit();
+    if (!saved)
+    {
+        return false;
+    }
+    LeaveOnlineToMainMenu();
+    return true;
 }
 
 void BattleScene::LeaveOnlineToMap()

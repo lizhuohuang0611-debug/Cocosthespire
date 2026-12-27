@@ -15,6 +15,7 @@
 #include "cocos2d.h"
 
 #if defined(_WIN32)
+#include <Windows.h>
 #include <ShlObj.h>
 #endif
 
@@ -74,6 +75,19 @@ const std::filesystem::path& ActiveSavePath()
         return directory.empty() ? std::filesystem::path{} : directory / "cts_save.dat";
     }();
     return path;
+}
+
+bool ReplaceFileAtomically(const std::filesystem::path& from,
+                           const std::filesystem::path& to)
+{
+#if defined(_WIN32)
+    return MoveFileExW(from.c_str(), to.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    std::error_code error;
+    std::filesystem::rename(from, to, error);
+    return !error;
+#endif
 }
 
 class BinWriter
@@ -323,9 +337,15 @@ bool GameSession::SaveSnapshot(const std::string& path,
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
         if (!out) return false;
         out.write(writer.data.data(), static_cast<std::streamsize>(writer.data.size()));
+        out.flush();
+        if (!out)
+        {
+            out.close();
+            std::filesystem::remove(temp, error);
+            return false;
+        }
         out.close();
-        if (out) std::filesystem::rename(temp, destination, error);
-        if (!out || error)
+        if (!ReplaceFileAtomically(temp, destination))
         {
             std::filesystem::remove(temp, error);
             return false;

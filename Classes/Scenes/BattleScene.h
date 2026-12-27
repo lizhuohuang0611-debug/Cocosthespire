@@ -119,6 +119,7 @@ private:
     void OnlineTick();
     void LeaveOnlineToMainMenu();
     void LeaveOnlineToMap();
+    bool SaveOnlineAndQuit();
     void LeaveBossTest(BossTestResult result);
     void ResolveEvents(bool refresh_if_idle = true);
     void PlayNextEvent(float dt);
