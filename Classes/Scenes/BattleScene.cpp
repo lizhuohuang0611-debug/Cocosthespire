@@ -2440,9 +2440,13 @@ void BattleScene::LeaveOnlineToMainMenu()
     unschedule("online_battle_poll");
     unschedule("battle_event");
     battle_finished_ = true;
-    CancelQueuedPlay();
-    CloseInspection();
-    RefreshPlayNotice();
+    auto& lobby = OnlineGame::Get().lobby();
+    if (lobby.Hosting() || lobby.GuestJoined())
+    {
+        CancelQueuedPlay();
+        CloseInspection();
+        RefreshPlayNotice();
+    }
     paused_ = false;
     if (pause_overlay_ != nullptr)
     {
