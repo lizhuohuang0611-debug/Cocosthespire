@@ -345,7 +345,7 @@ bool GameSession::SaveSnapshot(const std::string& path,
             return false;
         }
         out.close();
-        if (!ReplaceFileAtomically(temp, destination))
+        if (!out || !ReplaceFileAtomically(temp, destination))
         {
             std::filesystem::remove(temp, error);
             return false;
@@ -380,6 +380,21 @@ bool GameSession::SaveGame(const std::string& path) const
            WriteLiveCheckpoint(path, false);
 }
 
+bool GameSession::CanLeaveCompletedRoom() const
+{
+    return room_transaction_open_ && !event_victory_unsaved_ && !IsTutorial() &&
+           run_ && !active_battle_ && CanSaveCompletedRoom() && run_->Checkpoint().has_value();
+}
+
+bool GameSession::LeaveCompletedRoomWithoutSaving()
+{
+    if (!CanLeaveCompletedRoom()) return false;
+    room_transaction_open_ = false;
+    ClearRoomEntry();
+    ClearResumeRoom();
+    return true;
+}
+
 bool GameSession::SaveCompletedRoom(const std::string& path)
 {
     if (!room_transaction_open_ || event_victory_unsaved_ || !CanSaveCompletedRoom() ||
@@ -389,16 +404,30 @@ bool GameSession::SaveCompletedRoom(const std::string& path)
     }
     room_transaction_open_ = false;
     ClearRoomEntry();
+    ClearResumeRoom();
+    return true;
+}
+
+bool GameSession::CanContinueWonEvent() const
+{
+    using Phase = cts::content::EventPhase;
+    const auto* event = current_event();
+    return event_victory_unsaved_ && event && event->victoryRound > 0 &&
+           (event->phase == Phase::Reward || event->phase == Phase::Rematch);
+}
+
+bool GameSession::ContinueWonEventWithoutSaving()
+{
+    if (!CanContinueWonEvent() || IsTutorial() || !room_transaction_open_ ||
+        active_battle_ || !run_ || !run_->Checkpoint()) return false;
+    ClearRoomEntry();
+    event_victory_unsaved_ = false;
     return true;
 }
 
 bool GameSession::SaveWonEvent(const std::string& path)
 {
-    using Phase = cts::content::EventPhase;
-    const auto* event = current_event();
-    if (!event_victory_unsaved_ || event == nullptr || event->victoryRound == 0 ||
-        (event->phase != Phase::Reward && event->phase != Phase::Rematch) ||
-        !WriteLiveCheckpoint(path, false))
+    if (!CanContinueWonEvent() || !WriteLiveCheckpoint(path, false))
     {
         return false;
     }
@@ -421,12 +450,11 @@ bool GameSession::SaveRoomEntry(const std::string& path)
         return path == rollback_save_path_ &&
                std::filesystem::is_regular_file(std::filesystem::u8path(path), error);
     }
-    if (run_ == nullptr || random_ == nullptr || !room_entry_ || room_entry_->node != current_node_ ||
-        (room_transaction_open_ && room_entry_write_attempted_))
+    if (run_ == nullptr || random_ == nullptr || !room_entry_ || room_entry_->node != current_node_)
     {
         return false;
     }
-    if (room_transaction_open_) room_entry_write_attempted_ = true;
+    // 失败后仍可重试固定的入口快照。首次写入成功后由 rollback_save_path_ 保护旧档。
     const bool saved = SaveSnapshot(path, room_entry_->checkpoint, true, room_entry_->next_battle_id,
                                     room_entry_->cards_played, room_entry_->damage_dealt,
                                     room_entry_->random_state);

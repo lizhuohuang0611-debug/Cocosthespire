@@ -495,6 +495,16 @@ void CheckShop(const std::string& path)
               session.gold() == spent && session.deck().size() == deck + 1 &&
               session.held_potions().size() == 1 && session.OpenShopStock()->cards.at(0).sold &&
               session.EnterNode(1), "completed purchase or route did not survive Continue");
+    Check(!session.SaveRoomEntry(path + "/invalid") && session.SaveRoomEntry(path),
+          "second shop entrance could not be retried after a failed write");
+    const auto previous = ReadFile(path);
+    Check(session.BuyShopCard(0) && !session.SaveCompletedRoom(path + "/invalid") &&
+              session.HasOpenRoomTransaction() && session.LeaveCompletedRoomWithoutSaving() &&
+              !session.HasRoomEntryCheckpoint() && !session.HasOpenRoomTransaction() &&
+              !session.LeaveCompletedRoomWithoutSaving() && ReadFile(path) == previous,
+          "failed shop save blocked safe exit or damaged the prior checkpoint");
+    Check(session.SaveGame(path) && session.LoadGame(path) && !session.ShouldResumeRoom() &&
+              session.deck().size() == deck + 2, "later save lost the pending shop purchase");
 }
 
 void StartEvent(const std::string& path, EventId id)
@@ -528,7 +538,7 @@ void CheckEventChoices(const std::string& path)
     const auto entry = ReadFile(path);
     const auto deck = session.deck().size();
     Check(session.Vote(1) && session.SettleEvent() && session.NextEventCardGroup() == 0 &&
-              !session.SaveCompletedRoom(path), "event commit allowed with open reward groups");
+              !session.SaveCompletedRoom(path) && !session.LeaveCompletedRoomWithoutSaving(), "event commit allowed with open reward groups");
     Check(session.ChooseEventCard(0, 0) && session.NextEventCardGroup() == 1 &&
               session.ChooseEventCard(1, std::nullopt) && session.deck().size() == deck + 1 &&
               !session.SaveGame(path) && ReadFile(path) == entry,
@@ -543,7 +553,7 @@ void CheckEventChoices(const std::string& path)
           "event completion did not persist or could reward twice");
 }
 
-void CheckEventWin(const std::string& path, EventId id)
+void CheckEventWinPath(const std::string& path, EventId id, bool skipSave)
 {
     auto& session = GameSession::Get();
     const bool arena = id == EventId::T23;
@@ -558,12 +568,22 @@ void CheckEventWin(const std::string& path, EventId id)
     if (!arena)
     {
         Check(session.PendingCardRewardGroup().has_value() && !session.SaveWonEvent(path) &&
+                  !session.ContinueWonEventWithoutSaving() &&
                   ReadFile(path) == entry, "normal-fight victory checkpoint bypassed unresolved card rewards");
         while (const auto group = session.PendingCardRewardGroup())
         {
             Check(session.OpenCardRewards(*group).has_value() && session.ChooseCard(std::nullopt, *group),
                   "could not skip normal-fight card reward");
         }
+    }
+    if (skipSave)
+    {
+        Check(!session.SaveWonEvent(path + "/invalid") && !session.LeaveCompletedRoomWithoutSaving() &&
+                  session.ContinueWonEventWithoutSaving() && !session.ContinueWonEventWithoutSaving() &&
+                  !session.LeaveCompletedRoomWithoutSaving() && session.HasOpenRoomTransaction() &&
+                  (!arena || session.Vote(0)) && session.SettleEvent() && ReadFile(path) == entry,
+              "victory retry fallback should preserve the checkpoint and require event settlement");
+        return;
     }
     Check(session.current_event()->phase == nextPhase && session.SaveWonEvent(path),
           "won event could not checkpoint its continuing phase");
@@ -592,6 +612,12 @@ void CheckEventWin(const std::string& path, EventId id)
     Check(session.SaveCompletedRoom(path) && session.LoadGame(path) && !session.HasOpenRoomTransaction() &&
               session.gold() == gold + (arena ? 45 : 20) && !session.SettleEvent(),
           "won event could not complete exactly once");
+}
+
+void CheckEventWin(const std::string& path, EventId id)
+{
+    CheckEventWinPath(path, id, true);
+    CheckEventWinPath(path, id, false);
 }
 } // namespace
 

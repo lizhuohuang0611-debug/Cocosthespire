@@ -55,7 +55,17 @@ public:
         {
             return false;
         }
-        art::Background(this, "overture", 255);
+        art::Background(this, "overture", 245);
+        if (auto* mist = art::Tile(this, "mist", 0, 1, 1, 860, 178, -95))
+        {
+            mist->setPosition(836, 127);
+            mist->setOpacity(35);
+            mist->runAction(RepeatForever::create(Sequence::create(
+                EaseSineInOut::create(MoveBy::create(12, Vec2(66, 9))),
+                EaseSineInOut::create(MoveBy::create(12, Vec2(-66, -9))), nullptr)));
+            mist->runAction(RepeatForever::create(Sequence::create(
+                FadeTo::create(7, 90), FadeTo::create(7, 35), nullptr)));
+        }
         MusicManager::Get().PlayMainMenu();
         menu_ = Node::create();
         addChild(menu_);
