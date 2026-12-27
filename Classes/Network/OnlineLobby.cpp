@@ -11,6 +11,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
+
 #include "Common/AdventureSave.h"
 #include "Content/AdventureRun.h"
 #include "Content/AdventureSave.h"
@@ -205,6 +209,96 @@ struct HostSetupState
     std::uint64_t lastGuestRequest = 0;
 };
 
+// 十进制字段逐位检查，避免房间号溢出或被截断。
+static bool ParseUnsigned(const std::string& text, std::uint64_t& value)
+{
+    if (text.empty())
+    {
+        return false;
+    }
+    std::uint64_t result = 0;
+    for (const char ch : text)
+    {
+        if (ch < '0' || ch > '9')
+        {
+            return false;
+        }
+        const std::uint64_t digit = static_cast<std::uint64_t>(ch - '0');
+        if (result > (18446744073709551615ull - digit) / 10ull)
+        {
+            return false;
+        }
+        result = result * 10ull + digit;
+    }
+    value = result;
+    return true;
+}
+
+/***************************************************************************
+  函数名称：ParseDirectInput
+  功    能：校验大厅共用的 IPv4/端口/房间号。
+  输入参数：input 为地址文本，其余参数接收解析结果。
+  返 回 值：全部字段有效时返回 true。
+  说    明：仅在成功时更新输出，拒绝广播、未指定地址和非规范 IPv4。
+ ***************************************************************************/
+bool ParseDirectInput(const std::string& input, std::string& address, std::uint16_t& port,
+                      cts::protocol::RoomId& room)
+{
+    const std::size_t first = input.find('/');
+    if (first == std::string::npos)
+    {
+        return false;
+    }
+    const std::size_t second = input.find('/', first + 1);
+    if (second == std::string::npos || input.find('/', second + 1) != std::string::npos)
+    {
+        return false;
+    }
+    // 中文输入法可能将句点转成中文句号，保留原有四段数字校验。
+    auto ip = input.substr(0, first);
+    for (const std::string separator : {"。", "．"})
+    {
+        std::size_t offset = 0;
+        while ((offset = ip.find(separator, offset)) != std::string::npos)
+        {
+            ip.replace(offset, separator.size(), ".");
+            ++offset;
+        }
+    }
+    std::size_t start = 0;
+    for (int part = 0; part < 4; ++part)
+    {
+        const auto end = ip.find('.', start);
+        if ((part == 3) != (end == std::string::npos))
+        {
+            return false;
+        }
+        const auto octet = ip.substr(start, end - start);
+        std::uint64_t value = 0;
+        if (octet.size() > 3 || (octet.size() > 1 && octet.front() == '0') ||
+            !ParseUnsigned(octet, value) || value > 255 ||
+            (part == 0 && (value == 0 || value >= 224)))
+        {
+            return false;
+        }
+        start = end + 1;
+    }
+    const std::string port_text = input.substr(first + 1, second - first - 1);
+    const std::string room_text = input.substr(second + 1);
+    std::uint64_t port_value = 0;
+    std::uint64_t room_value = 0;
+    if (!ParseUnsigned(port_text, port_value) ||
+        !ParseUnsigned(room_text, room_value) || port_value == 0 || port_value > 65535 ||
+        room_value == 0)
+    {
+        return false;
+    }
+    address = ip;
+    port = static_cast<std::uint16_t>(port_value);
+    room = static_cast<cts::protocol::RoomId>(room_value);
+    return true;
+}
+
 OnlineLobby::OnlineLobby() = default;
 
 OnlineLobby::~OnlineLobby()
@@ -254,9 +348,19 @@ bool OnlineLobby::StartHostInternal(const std::string& roomName, const std::stri
     {
         lastError_ = "房间发现服务启动失败：" + discoveryHost_->LastError();
         discoveryHost_.reset();
-        host_.reset();
-        return false;
+        if (!config.allowDirectOnly)
+        {
+            host_.reset();
+            return false;
+        }
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_WARN, "CTS_NET", "UDP unavailable: %s", lastError_.c_str());
+#endif
     }
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "host listen 0.0.0.0:%u room=%llu UDP=%u",
+                        HostTcpPort(), static_cast<unsigned long long>(actualRoom), HostDiscoveryPort());
+#endif
     hostName_ = hostName;
     hostRoomName_ = roomName;
     hostRoomId_ = actualRoom;
@@ -1046,6 +1150,9 @@ bool OnlineLobby::SaveHostAndQuit()
         lastError_ = "保存多人存档失败：" + error;
         return false;
     }
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "host save written");
+#endif
     host_->PauseAndCloseGuests(protocol::RoomPauseReason::HostSavedAndQuit);
     StopHost();
     lastError_.clear();
@@ -1154,12 +1261,21 @@ bool OnlineLobby::RestoreHostFromSave(const RoomDiscoveryConfig& config)
         {
             pendingGuestActions_.push_back(payload);
         });
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "host save restored");
+#endif
     lastError_.clear();
     return true;
 }
 
 void OnlineLobby::StopHost()
 {
+#if defined(__ANDROID__)
+    if (host_)
+    {
+        __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "host stopped");
+    }
+#endif
     presentedHostCardNotices_ = 0;
     setup_.reset();
     setupPhase_ = false;
@@ -1258,8 +1374,10 @@ bool OnlineLobby::BothReady() const
         return false;
     }
     const protocol::RoomState state = host_->CurrentRoom();
-    return state.phase == protocol::RoomPhase::Lobby && state.players.size() == 2 &&
-           state.players[0].ready && state.players[1].ready;
+    return state.phase == protocol::RoomPhase::Lobby &&
+           state.players.size() == protocol::kDiscoveryMaxPlayers &&
+           std::all_of(state.players.begin(), state.players.end(),
+                       [](const auto& player) { return player.connected && player.ready; });
 }
 
 bool OnlineLobby::StartAdventure()
@@ -1350,7 +1468,7 @@ bool OnlineLobby::SubmitAdventureAction(OnlineAdventureAction action)
         ProcessHostAdventure();
         return applied;
     }
-    if (guest_ && guestViewValid_)
+    if (GuestJoined() && guestViewValid_)
     {
         action.requestId = nextAdventureRequest_++;
         const std::vector<std::uint8_t> payload = EncodeOnlineAdventureAction(action);
@@ -1542,6 +1660,10 @@ void OnlineLobby::PollGuest()
     if (discoveryClient_)
     {
         discoveryClient_->Poll();
+        if (!discoveryClient_->LastError().empty())
+        {
+            lastError_ = "搜索失败，请尝试手动直连：" + discoveryClient_->LastError();
+        }
     }
     if (!guest_)
     {
@@ -1550,6 +1672,11 @@ void OnlineLobby::PollGuest()
     guest_->Poll();
     ClientSession* session = guest_->Session();
     if (session == nullptr)
+    {
+        return;
+    }
+    // 已处理的拒绝回执保留给界面读取，避免每帧重复清理存档。
+    if (guestDisconnected_ && !session->JoinAccepted())
     {
         return;
     }
@@ -1583,6 +1710,10 @@ void OnlineLobby::PollGuest()
             }
             guestReadyOnJoin_ = false;
         }
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "guest joined resumed=%d", session->JoinResumed());
+#endif
+        lastError_.clear();
         PersistGuestSave();
     }
     protocol::RoomPausedNotice paused;
@@ -1598,17 +1729,30 @@ void OnlineLobby::PollGuest()
         const protocol::JoinRejectReason reason = session->JoinReason();
         if (reason != protocol::JoinRejectReason::None)
         {
+            guestDisconnected_ = true;
             std::string message;
             if (ParseJoinRejected(reason, message))
             {
                 lastError_ = message;
             }
+#if defined(__ANDROID__)
+            __android_log_print(ANDROID_LOG_WARN, "CTS_NET", "join rejected reason=%d",
+                                static_cast<int>(reason));
+#endif
             if (reason == protocol::JoinRejectReason::InvalidCredential ||
                 reason == protocol::JoinRejectReason::RoomExpired ||
                 reason == protocol::JoinRejectReason::RoomCompleted)
             {
                 ForgetGuestSave();
             }
+            return;
+        }
+        if (!session->Connected() || std::chrono::steady_clock::now() >= joinDeadline_)
+        {
+            lastError_ = session->Connected() ? "房主响应超时，请重试" :
+                         "加入前连接已关闭，请检查房间和游戏版本";
+            guest_.reset();
+            guestDisconnected_ = true;
             return;
         }
     }
@@ -1627,6 +1771,12 @@ void OnlineLobby::PollGuest()
     }
     if (guestJoinedSeen_ && !session->Connected())
     {
+#if defined(__ANDROID__)
+        if (!guestDisconnected_)
+        {
+            __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "guest disconnected");
+        }
+#endif
         guestDisconnected_ = true;
         guestReadyOnJoin_ = false;
         if (!guestRoomPaused_)
@@ -1637,10 +1787,6 @@ void OnlineLobby::PollGuest()
     else if (session->JoinAccepted())
     {
         guestDisconnected_ = false;
-        if (!guestRoomPaused_)
-        {
-            lastError_.clear();
-        }
         if (joinedNow && guestReadyOnJoin_)
         {
             guestReadyOnJoin_ = false;
@@ -1781,7 +1927,12 @@ bool OnlineLobby::JoinDirect(const std::string& address, std::uint16_t port,
         lastError_ = "无法连接房主：" + (connectError.empty() ? client->LastError() : connectError);
         return false;
     }
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "joining %s:%u room=%llu",
+                        address.c_str(), port, static_cast<unsigned long long>(room));
+#endif
     guest_ = std::move(client);
+    joinDeadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     guestJoinedSeen_ = false;
     lastError_.clear();
     return true;
@@ -1846,6 +1997,7 @@ void OnlineLobby::LeaveGuest()
     // prepare its recovery battle. SaveGuestAndQuit sends the explicit
     // SavedAndQuit protocol request when a graceful departure is intended.
     ResetGuestSession(false, false);
+    lastError_.clear();
 }
 
 bool OnlineLobby::ReadMatchingGuestSave(protocol::RoomId room, protocol::RunId runIdHint,
@@ -1872,15 +2024,20 @@ bool OnlineLobby::ReadMatchingGuestSave(protocol::RoomId room, protocol::RunId r
     return true;
 }
 
-void OnlineLobby::PersistGuestSave()
+/***************************************************************************
+  函数名称：PersistGuestSave
+  功    能：将访客席位及原房间地址保存到私有目录。
+  输入参数：无。
+  返 回 值：存档成功返回 true。
+  说    明：错误信息不包含重连凭证。
+ ***************************************************************************/
+bool OnlineLobby::PersistGuestSave()
 {
-    if (guestCredential_.empty() || lastGuestRoom_ == 0 || static_cast<std::uint64_t>(guestRunId_) == 0)
+    if (guestCredential_.empty() || lastGuestRoom_ == 0 || static_cast<std::uint64_t>(guestRunId_) == 0 ||
+        lastGuestAddress_.empty() || lastGuestPort_ == 0)
     {
-        return;
-    }
-    if (lastGuestAddress_.empty() || lastGuestPort_ == 0)
-    {
-        return;
+        lastError_ = "访客身份或房间地址不完整";
+        return false;
     }
     OnlineGuestSave save;
     save.room = lastGuestRoom_;
@@ -1900,12 +2057,20 @@ void OnlineLobby::PersistGuestSave()
     if (!WriteGuestSave(save, GuestSavePath(saveDirectory_), &error))
     {
         lastError_ = "写入访客存档失败：" + error;
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_WARN, "CTS_NET", "guest save failed");
+#endif
+        return false;
     }
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "guest save written");
+#endif
+    return true;
 }
 
 bool OnlineLobby::SaveGuestAndQuit()
 {
-    if (!guest_ || !guest_->JoinAccepted() || !guest_->Connected())
+    if (!GuestJoined())
     {
         lastError_ = "尚未加入房间，无法保存退出";
         return false;
@@ -1913,6 +2078,11 @@ bool OnlineLobby::SaveGuestAndQuit()
     if (guestCredential_.empty())
     {
         lastError_ = "缺少重连凭证，无法保存退出";
+        return false;
+    }
+    // 先确认凭证已落盘，再通知房主释放连接，写入失败时允许重试。
+    if (!PersistGuestSave())
+    {
         return false;
     }
     if (!guest_->LeaveRoom(protocol::LeaveRoomReason::SavedAndQuit))
@@ -1932,7 +2102,6 @@ bool OnlineLobby::SaveGuestAndQuit()
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    PersistGuestSave();
     ResetGuestSession(false, false);
     lastError_.clear();
     return true;
@@ -1993,7 +2162,7 @@ bool OnlineLobby::Discovering() const
 
 bool OnlineLobby::GuestJoined() const
 {
-    return guest_ && guest_->JoinAccepted();
+    return guest_ && guest_->Connected() && guest_->JoinAccepted();
 }
 
 bool OnlineLobby::GuestConnected() const
@@ -2026,7 +2195,7 @@ GuestBattleClient* OnlineLobby::GuestClient() const
 
 bool OnlineLobby::GuestBattleStarted() const
 {
-    if (!guest_ || !guest_->ActiveBattle().has_value())
+    if (!GuestJoined() || !guest_->ActiveBattle().has_value())
     {
         return false;
     }
@@ -2083,11 +2252,13 @@ bool OnlineLobby::ReconnectGuest()
     }
     if (!client->Valid() || !client->StartJoin())
     {
+        guestDisconnected_ = true;
         guestReadyOnJoin_ = false;
         lastError_ = "重新连接失败：" + (connectError.empty() ? client->LastError() : connectError);
         return false;
     }
     guest_ = std::move(client);
+    joinDeadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     lastError_.clear();
     return true;
 }

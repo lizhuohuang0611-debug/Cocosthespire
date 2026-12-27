@@ -1,7 +1,13 @@
 #include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
+#if defined(__ANDROID__)
+#include <android/log.h>
+#include "ui/UIEditBox/UIEditBox.h"
+#endif
 #include <exception>
 #include <string>
 #include <vector>
@@ -32,59 +38,6 @@ std::string RoomKey(const std::vector<cts::network::DiscoveredRoom>& rooms)
         key += ";";
     }
     return key;
-}
-
-bool ParseUnsigned(const std::string& text, std::uint64_t& value)
-{
-    if (text.empty())
-    {
-        return false;
-    }
-    std::uint64_t result = 0;
-    for (const char ch : text)
-    {
-        if (ch < '0' || ch > '9')
-        {
-            return false;
-        }
-        const std::uint64_t digit = static_cast<std::uint64_t>(ch - '0');
-        if (result > (18446744073709551615ull - digit) / 10ull)
-        {
-            return false;
-        }
-        result = result * 10ull + digit;
-    }
-    value = result;
-    return true;
-}
-
-bool ParseDirectInput(const std::string& input, std::string& address, std::uint16_t& port,
-                      cts::protocol::RoomId& room)
-{
-    const std::size_t first = input.find('/');
-    if (first == std::string::npos)
-    {
-        return false;
-    }
-    const std::size_t second = input.find('/', first + 1);
-    if (second == std::string::npos || input.find('/', second + 1) != std::string::npos)
-    {
-        return false;
-    }
-    address = input.substr(0, first);
-    const std::string port_text = input.substr(first + 1, second - first - 1);
-    const std::string room_text = input.substr(second + 1);
-    std::uint64_t port_value = 0;
-    std::uint64_t room_value = 0;
-    if (address.empty() || !ParseUnsigned(port_text, port_value) ||
-        !ParseUnsigned(room_text, room_value) || port_value == 0 || port_value > 65535 ||
-        room_value == 0)
-    {
-        return false;
-    }
-    port = static_cast<std::uint16_t>(port_value);
-    room = static_cast<cts::protocol::RoomId>(room_value);
-    return true;
 }
 
 class OnlineLayer : public Layer
@@ -230,6 +183,11 @@ public:
         addChild(guest_title);
 
         guest_refresh_ = FlatButton::Create("搜索 / 刷新", Size(200, 46), [this]() {
+            if (lobby_.GuestDisconnected() ||
+                lobby_.GuestRejectReason() != cts::protocol::JoinRejectReason::None)
+            {
+                lobby_.LeaveGuest();
+            }
             if (!lobby_.Discovering())
             {
                 if (!lobby_.StartDiscovery("访客"))
@@ -287,6 +245,12 @@ public:
         guest_resume_->setPosition(1080, 191);
         addChild(guest_resume_);
 
+#if defined(__ANDROID__)
+        auto* direct = FlatButton::Create("手动直连 · 输入房主 IP / 端口 / 房间号",
+                                          Size(840, 64), [this]() { ShowDirectInput(); });
+        direct->setPosition(640, 98);
+        addChild(direct);
+#else
         direct_hint_ = theme::MakeLabel(
             "手动直连：输入「房主IP/端口/房间号」，例如 127.0.0.1/26888/100001，按回车连接",
             15.0f, theme::kText);
@@ -303,6 +267,7 @@ public:
         };
         getEventDispatcher()->addEventListenerWithSceneGraphPriority(keyboard, this);
 
+#endif
         schedule([this](float) {
             lobby_.Poll();
             RefreshUi();
@@ -347,6 +312,80 @@ private:
         scheduleOnce([](float) { SceneRouter::GoToOnlineMap(); }, 0.0f, "online_enter_map");
     }
 
+#if defined(__ANDROID__)
+    /***************************************************************************
+      函数名称：ShowDirectInput
+      功    能：在屏幕上方打开可粘贴的单行输入框和触摸操作按钮。
+      输入参数：无。
+      返 回 值：无。
+      说    明：输入框复用引擎原生 EditText，关闭面板时由 EditBox 收起键盘。
+     ***************************************************************************/
+    void ShowDirectInput()
+    {
+        if (direct_panel_) return;
+        if (lobby_.GuestJoined())
+        {
+            Toast::Show(this, "请先离开当前房间");
+            return;
+        }
+        direct_panel_ = LayerColor::create(Color4B(0, 0, 0, 195));
+        addChild(direct_panel_, 100);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [](Touch*, Event*) { return true; };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, direct_panel_);
+        auto* panel = DrawNode::create();
+        theme::DrawPanel(panel, Rect(105, 482, 1070, 215), 12, theme::kPanelFill, theme::kPanelBorder);
+        theme::DrawPanel(panel, Rect(155, 548, 970, 64), 8, theme::kPanelFillLight, theme::kPanelBorder);
+        direct_panel_->addChild(panel);
+        auto* input = ui::EditBox::create(Size(930, 60), "");
+        if (!input)
+        {
+            direct_panel_->removeFromParent();
+            direct_panel_ = nullptr;
+            Toast::Show(this, "无法打开输入框，请重试");
+            return;
+        }
+        input->setPosition(Vec2(640, 580));
+        input->setFont("sans-serif", 24);
+        input->setFontColor(theme::kGold);
+        input->setInputMode(ui::EditBox::InputMode::URL);
+        input->setMaxLength(64);
+        input->setPlaceHolder("IP/端口/房间号");
+        input->setText(direct_text_.c_str());
+        direct_panel_->addChild(input);
+        auto* hint = theme::MakeLabel("输入或长按粘贴  IP/端口/房间号", 20, theme::kText);
+        hint->setPosition(640, 518);
+        direct_panel_->addChild(hint);
+        auto* clear = FlatButton::Create("清空", Size(180, 50), [input]() {
+            input->setText("");
+            input->openKeyboard();
+        });
+        clear->setPosition(370, 655);
+        direct_panel_->addChild(clear);
+        auto* cancel = FlatButton::Create("取消", Size(180, 50), [this, input]() {
+            direct_text_ = input->getText();
+            direct_panel_->removeFromParent();
+            direct_panel_ = nullptr;
+        });
+        cancel->setPosition(910, 655);
+        direct_panel_->addChild(cancel);
+        auto* connect = FlatButton::Create("连接", Size(240, 50), [this, input, hint]() {
+            direct_text_ = input->getText();
+            if (!ConnectDirect())
+            {
+                hint->setString("检查 IPv4、端口（1–65535）和房间号");
+                return;
+            }
+            direct_panel_->removeFromParent();
+            direct_panel_ = nullptr;
+        });
+        connect->SetAccent(true);
+        connect->setPosition(640, 655);
+        direct_panel_->addChild(connect);
+        input->openKeyboard();
+    }
+#else
     void OnKeyPressed(EventKeyboard::KeyCode code)
     {
         char ch = '\0';
@@ -390,15 +429,17 @@ private:
         theme::FitLabelToBox(direct_input_, 850, 29);
     }
 
-    void ConnectDirect()
+#endif
+    // 触摸和键盘入口共用解析及加入流程，输入错误时保留编辑内容。
+    bool ConnectDirect()
     {
         std::string address;
         std::uint16_t port = 0;
         cts::protocol::RoomId room = 0;
-        if (!ParseDirectInput(direct_text_, address, port, room))
+        if (!cts::network::ParseDirectInput(direct_text_, address, port, room))
         {
-            Toast::Show(this, "格式应为 地址/端口/房间号，例如 127.0.0.1/26888/100001");
-            return;
+            Toast::Show(this, "格式应为 IPv4/端口/房间号");
+            return false;
         }
         guest_ready_ = false;
         if (!lobby_.JoinDirect(address, port, room))
@@ -406,6 +447,7 @@ private:
             Toast::Show(this, lobby_.LastError());
         }
         RefreshUi();
+        return true;
     }
 
     void JoinRoomClick(const cts::network::DiscoveredRoom& room)
@@ -439,6 +481,7 @@ private:
         std::string host_text;
         if (!lobby_.Hosting())
         {
+            next_address_refresh_ = {};
             host_text = "创建房间后，队友可在局域网中搜索加入。";
             host_create_->SetEnabled(true);
             host_ready_button_->SetEnabled(false);
@@ -449,16 +492,47 @@ private:
         else
         {
             const auto state = lobby_.HostRoomState();
-            std::string guest_text = "等待访客加入";
-            if (state.players.size() >= 2)
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next_address_refresh_)
             {
-                guest_text = "访客已加入";
+                next_address_refresh_ = now + std::chrono::seconds(2);
+                const auto addresses = cts::network::ListLocalIPv4Addresses();
+#if defined(__ANDROID__)
+                const auto previous = host_address_;
+#endif
+                host_address_.clear();
+                for (const auto& address : addresses)
+                {
+                    if (!host_address_.empty()) host_address_ += "  ";
+                    host_address_ += address;
+                    if (host_address_.size() >= 32) break;
+                }
+#if defined(__ANDROID__)
+                if (host_address_ != previous)
+                {
+                    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "local IPv4=%s", host_address_.c_str());
+                }
+#endif
             }
-            host_text = "房间 " + std::to_string(lobby_.HostRoomId()) + "    " + guest_text +
-                        "\nTCP " + std::to_string(lobby_.HostTcpPort()) +
-                        "    UDP " + std::to_string(lobby_.HostDiscoveryPort()) +
-                        "\n" + (lobby_.BothReady() ? "双方已准备" :
-                                host_ready_ ? "房主已准备" : "房主未准备");
+            const auto ready = std::count_if(state.players.begin(), state.players.end(),
+                                             [](const auto& player) { return player.ready; });
+            const auto connected = std::count_if(state.players.begin(), state.players.end(),
+                                                 [](const auto& player) { return player.connected; });
+            host_text = host_address_.empty() ? "未找到局域网地址，请检查 Wi-Fi" : host_address_;
+            host_text += "\nTCP " + std::to_string(lobby_.HostTcpPort()) +
+                         "   房间 " + std::to_string(lobby_.HostRoomId()) +
+                         "\n已连接 " + std::to_string(connected) + "/" +
+                         std::to_string(cts::protocol::kDiscoveryMaxPlayers) +
+                         "   已准备 " + std::to_string(ready) + " 人";
+            if (state.players.size() > static_cast<std::size_t>(connected))
+            {
+                host_text += " · 等待队友重连";
+            }
+            if (!lobby_.HostDiscoveryPort()) host_text += " · 请用手动直连";
+            for (const auto& player : state.players)
+            {
+                if (player.isHost) host_ready_ = player.ready;
+            }
             host_create_->SetEnabled(false);
             host_ready_button_->SetEnabled(true);
             host_ready_button_->SetText(host_ready_ ? "取消准备" : "准备");
@@ -492,18 +566,20 @@ private:
             int ready = 0;
             if (state.has_value())
             {
-                joined = static_cast<int>(state->players.size());
                 for (const auto& player : state->players)
                 {
+                    if (player.connected) ++joined;
+                    if (player.player == cts::protocol::kGuestPlayer) guest_ready_ = player.ready;
                     if (player.ready)
                     {
                         ++ready;
                     }
                 }
             }
-            std::string text = "已加入房间（" + std::to_string(joined) + "/2），已准备 " +
+            std::string text = "已加入房间（" + std::to_string(joined) + "/" +
+                               std::to_string(cts::protocol::kDiscoveryMaxPlayers) + "），已准备 " +
                                std::to_string(ready) + " 人";
-            if (lobby_.BothReady())
+            if (ready == cts::protocol::kDiscoveryMaxPlayers)
             {
                 text += "\n双方已准备，等待房主点击“开始冒险”。";
             }
@@ -520,7 +596,9 @@ private:
         }
         guest_ready_button_->SetEnabled(false);
         guest_ready_button_->SetText("准备");
-        guest_resume_->SetEnabled(lobby_.HasGuestSave() && lobby_.GuestClient() == nullptr);
+        const bool retry = lobby_.GuestDisconnected() || lobby_.GuestRejectReason() !=
+                           cts::protocol::JoinRejectReason::None;
+        guest_resume_->SetEnabled(lobby_.HasGuestSave() && (lobby_.GuestClient() == nullptr || retry));
         if (lobby_.GuestClient() != nullptr)
         {
             std::string text = "正在连接房主并加入房间...";
@@ -530,7 +608,7 @@ private:
             }
             guest_status_->setString(text);
             guest_leave_->SetEnabled(true);
-            guest_refresh_->SetEnabled(false);
+            guest_refresh_->SetEnabled(retry);
             return;
         }
         std::string text = lobby_.Discovering() ? "正在搜索局域网房间..." :
@@ -599,6 +677,8 @@ private:
     bool entering_ = false;
     std::string direct_text_;
     std::string room_key_;
+    std::string host_address_;
+    std::chrono::steady_clock::time_point next_address_refresh_;
     bool rooms_rebuild_pending_ = false;
     std::vector<cts::network::DiscoveredRoom> shown_rooms_;
     std::vector<FlatButton*> room_buttons_;
@@ -606,8 +686,12 @@ private:
     Label* seed_label_ = nullptr;
     FlatButton* seed_roll_ = nullptr;
     Label* guest_status_ = nullptr;
+#if defined(__ANDROID__)
+    LayerColor* direct_panel_ = nullptr;
+#else
     Label* direct_hint_ = nullptr;
     Label* direct_input_ = nullptr;
+#endif
     FlatButton* host_create_ = nullptr;
     FlatButton* host_ready_button_ = nullptr;
     FlatButton* host_start_ = nullptr;
