@@ -1417,20 +1417,20 @@ void CheckOnlineStarters() {
   for (const auto& hero : content::Characters()) {
     Require(registry.findCharacter(hero.id) && hero.startingGold == 99, "Incomplete character roster");
   }
-  const auto* beetle = content::FindMonster(101);
-  Require(beetle, "Missing official opening monster");
+  const auto* hound = content::FindMonster(101);
+  Require(hound, "Missing official opening monster");
   OnlinePair pair(registry, {
       std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kSilentCharacter)),
       std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kRoninCharacter))});
-  const auto start = pair.Start(beetle->duo.id);
-  pair.RequireEnemyNames({beetle->name});
+  const auto start = pair.Start(hound->duo.id);
+  pair.RequireEnemyNames({hound->name});
   const auto hunter = FindPlayer(start, kHost);
   const auto ronin = FindPlayer(start, kGuest);
   Require(hunter.combatant.hp == 70 && hunter.combatant.maxHp == 70 && hunter.energy == 3 &&
               hunter.hand.size() == 7 && hunter.piles.draw == 5 && ronin.combatant.hp == 75 &&
               ronin.combatant.maxHp == 75 && ronin.energy == 3 && ronin.hand.size() == 5 &&
               ronin.piles.draw == 5 && pair.CountHostEvents<battle::CardDrawnEvent>() == 12 &&
-              start.enemies.front().combatant.hp == beetle->duo.maxHp,
+              start.enemies.front().combatant.hp == hound->duo.maxHp,
           "Official Silent/Ronin entry, deck sizes or starter relics incorrect");
   CheckStarterChoice(pair, kHost, kSurvivor, 8, battle::CardZone::Discard);
   const auto top = CheckStarterChoice(pair, kGuest, kPrepare, 7, battle::CardZone::Draw);
@@ -1439,11 +1439,19 @@ void CheckOnlineStarters() {
               FindPlayer(ready, kGuest).piles.discard == 1 && FindPlayer(ready, kGuest).piles.draw == 6,
           "Starter selections changed the wrong pile");
   const auto next = pair.Send(kGuest, battle::EndTurnCommand{});
+  const auto host = FindPlayer(next, kHost);
   const auto guest = FindPlayer(next, kGuest);
-  Require(next.stamp.round == 2 && FindPlayer(next, kHost).hand.size() == 5 &&
+  Require(next.stamp.round == 2 && host.hand.size() == 5 &&
               guest.combatant.hp == 75 && guest.hand.size() == 6 && guest.hand.front().id == top &&
               pair.CountHostEvents<battle::CardDrawnEvent>() == 11,
           "Wrong draw order, repeated Snake Ring or missing Mind's Eye draw");
+  for (const auto& seat : {host, guest}) {
+    Require(std::count_if(pair.Events().begin(), pair.Events().end(), [&](const auto& event) {
+      const auto* hit = std::get_if<battle::DamageAppliedEvent>(&event.data);
+      return hit && hit->source == start.enemies.front().combatant.id && hit->target == seat.combatant.id &&
+             hit->kind == battle::DamageKind::Attack && hit->hpLost == 0 && hit->blockAbsorbed == 6;
+    }) == 1, "The hound must hit both seats; Survivor and Prepare each absorb 6");
+  }
   std::cout << "[PASS] TCP v8: official Silent/Ronin choices, rejects, replay, resume and next draw\n";
 }
 
@@ -1587,42 +1595,77 @@ void CheckOnlineDrawSample() {
 /***************************************************************************
   函数名称：CheckOnlineDragon
   功    能：以正式卡牌在同场打穿双人巨龙两条生命；转阶段的访客命令重发一次。
-  说    明：仅此场使用定制永久牌组。首阶段用绊倒、熔融之拳和欺凌，
-            换阶段后必须重新叠易伤再用欺凌击杀；不替换敌人、策略或伤害数值。
- **************************************************************************/
+  说    明：访客用破击消耗人工制品并击杀；房主的小牌组保证抽到熔化金属。
+ ***************************************************************************/
 void CheckOnlineDragon() {
-  constexpr auto trip = content::CardId(content::CardPool::Colorless, 28);
-  constexpr auto fist = content::CardId(content::CardPool::Ironclad, 107);
-  constexpr auto bully = content::CardId(content::CardPool::Ironclad, 203);
+  using Move = content::DragonMove;
+  constexpr auto armorBreak = content::CardId(content::CardPool::Ironclad, 501);
+  constexpr auto coin = content::CardId(content::CardPool::Special, 3);
+  constexpr auto molten = content::CardId(content::CardPool::Special, 4);
   constexpr auto burn = content::CardId(content::CardPool::Special, 5);
   const auto* dragon = content::DragonDefinition(2);
   Require(dragon && dragon->maxHp == 333 && dragon->secondPhaseHp == 333, "Wrong duo dragon definition");
-  auto hunter = std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kSilentCharacter));
-  auto warrior = std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kIroncladCharacter));
-  hunter.hp = hunter.maxHp = 490;
-  warrior.hp = warrior.maxHp = 500;
-  hunter.permanentDeck.assign(7, {trip, false});
-  warrior.permanentDeck = {{fist, true}, {fist, true}, {fist, true}, {bully, true}, {bully, true}};
-  OnlinePair pair(content::BattleContent(), {hunter, warrior});
+  auto host = std::get<battle::PlayerSetup>(content::NewPlayer(kHost, content::kIroncladCharacter));
+  auto guest = std::get<battle::PlayerSetup>(content::NewPlayer(kGuest, content::kIroncladCharacter));
+  host.hp = host.maxHp = 490;
+  guest.hp = guest.maxHp = 500;
+  host.permanentDeck = {{kDefend, false}};
+  guest.permanentDeck.assign(80, {armorBreak, true});
+  OnlinePair pair(content::BattleContent(), {host, guest});
   const auto start = pair.Start(dragon->id);
   pair.RequireEnemyNames({"巨龙"});
   const auto& first = start.enemies.front();
+  const auto isMove = [](const battle::BattleSnapshot& state, Move move) {
+    const auto& intent = state.enemies.front().intent;
+    return intent && intent->moveId == static_cast<std::uint32_t>(move);
+  };
+  const auto stacks = [](const auto& entity, battle::StatusTypeId type) {
+    for (const auto& status : entity.combatant.statuses) if (status.type == type) return status.stacks;
+    return 0;
+  };
+  const auto countCards = [](const battle::PlayerView& player, battle::CardDefinitionId card) {
+    return static_cast<int>(std::count_if(player.hand.begin(), player.hand.end(),
+        [&](const auto& face) { return face.definition == card; }));
+  };
+  const auto nextRound = [&] {
+    pair.Send(kHost, battle::EndTurnCommand{});
+    return pair.Send(kGuest, battle::EndTurnCommand{});
+  };
+  const auto playBreaks = [&](int count) {
+    for (int i = 0; i < count; ++i) pair.Play(kGuest, armorBreak, true);
+  };
   Require(first.phase == 1 && first.combatant.hp == 333 && first.combatant.maxHp == 333 &&
-              first.intent->moveId == static_cast<std::uint32_t>(content::DragonMove::G1),
-          "Missing dragon first life or opening intent");
-  for (int i = 0; i < 6; ++i) pair.Play(kHost, trip, true);
-  for (int i = 0; i < 3; ++i) pair.Play(kGuest, fist, true);
-  const auto before = pair.Snapshot();
-  Require(before.enemies.front().combatant.hp == 270, "Wrong pre-transition damage");
-  pair.Submit(kGuest, battle::PlayCardCommand{FindCard(before, kGuest, bully).id, {first.combatant.id}},
+              isMove(start, Move::G1) && stacks(first, battle::kArtifactStatus) == 3,
+          "Dragon must open at full HP with G1 and three Artifact");
+  for (int remaining = 2; remaining >= 0; --remaining) {
+    const auto hit = pair.Play(kGuest, armorBreak, true).enemies.front();
+    Require(stacks(hit, battle::kArtifactStatus) == remaining && stacks(hit, battle::kVulnerableStatus) == 0,
+            "Each of the first three Breaks must spend one Artifact instead of applying Vulnerable");
+  }
+  Require(isMove(nextRound(), Move::G2), "Damaging the first life must advance G1 to G2");
+  playBreaks(3);
+  Require(isMove(nextRound(), Move::G3), "G2 must advance to G3");
+  playBreaks(3);
+  Require(isMove(nextRound(), Move::G4), "G3 must advance to G4");
+  auto before = nextRound();
+  Require(isMove(before, Move::G2), "G4 must advance to G2");
+  for (int i = 0; i < 2 && before.enemies.front().combatant.hp + before.enemies.front().combatant.block > 45; ++i) {
+    before = pair.Play(kGuest, armorBreak, true);
+  }
+  Require(before.enemies.front().phase == 1 && before.enemies.front().combatant.hp > 0 &&
+              before.enemies.front().combatant.hp + before.enemies.front().combatant.block <= 45 &&
+              stacks(before.enemies.front(), battle::kStrengthStatus) > 0 &&
+              stacks(before.enemies.front(), battle::kVulnerableStatus) > 0,
+          "Dragon fixture must reach a lethal hit with phase-one Strength and Vulnerable");
+  pair.Submit(kGuest, battle::PlayCardCommand{FindCard(before, kGuest, armorBreak).id, {first.combatant.id}},
               battle::CommandState::Resolved, true);
   const auto second = pair.Snapshot();
   const auto& enemy = second.enemies.front();
-  Require(second.stamp.battle == start.stamp.battle && second.stamp.round == start.stamp.round &&
+  Require(second.stamp.battle == start.stamp.battle && second.stamp.round == before.stamp.round &&
               !second.outcome && second.phase == battle::BattlePhase::PlayerAction &&
               enemy.phase == 2 && enemy.combatant.id == first.combatant.id &&
-              enemy.combatant.hp == 333 && enemy.combatant.maxHp == 333 && enemy.intent &&
-              enemy.intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W1) &&
+              enemy.combatant.hp == 333 && enemy.combatant.maxHp == 333 && enemy.combatant.block == 0 &&
+              isMove(second, Move::W1) &&
               pair.CountHostEvents<battle::EnemyPhaseChangedEvent>() == 1 &&
               pair.CountHostEvents<battle::EnemyDiedEvent>() == 0 &&
               pair.CountHostEvents<battle::BattleEndedEvent>() == 0,
@@ -1633,24 +1676,12 @@ void CheckOnlineDragon() {
                   phase->hp == 333 && phase->maxHp == 333, "Wrong v5 phase event payload");
     }
   }
-  const auto stacks = [](const auto& player, battle::StatusTypeId type) {
-    for (const auto& status : player.combatant.statuses) if (status.type == type) return status.stacks;
-    return 0;
-  };
   Require(stacks(enemy, battle::kDragonTransitionGuardViewStatus) == 1 &&
-          stacks(enemy, battle::kVulnerableStatus) == 0,
-          "The public phase change must publish guard and cleanse Vulnerable");
-  for (const auto player : {kHost, kGuest}) {
-    const auto card = FindCard(second, player, player == kHost ? trip : bully);
-    pair.Submit(player, battle::PlayCardCommand{card.id, {first.combatant.id}},
-                battle::CommandState::Rejected, false, battle::CommandError::InvalidTarget);
-  }
-  const auto guarded = pair.Snapshot();
-  Require(stacks(guarded.enemies.front(), battle::kVulnerableStatus) == 0 &&
-          stacks(guarded.enemies.front(), battle::kDragonTransitionGuardViewStatus) == 1 &&
-          guarded.enemies.front().combatant.hp == 333 &&
-          !pair.CountHostEvents<battle::DamageAppliedEvent>(),
-          "Both seats must respect damage and hostile-status immunity during the transition round");
+              stacks(enemy, battle::kVulnerableStatus) == 0 && stacks(enemy, battle::kStrengthStatus) == 0,
+          "The phase change must publish guard and clear Vulnerable and Strength");
+  const auto card = FindCard(second, kGuest, armorBreak);
+  pair.Submit(kGuest, battle::PlayCardCommand{card.id, {first.combatant.id}},
+              battle::CommandState::Rejected, false, battle::CommandError::InvalidTarget);
   const auto fresh = pair.Send(kHost, battle::EndTurnCommand{});
   for (const auto player : {kHost, kGuest}) {
     Require(stacks(FindPlayer(fresh, player), battle::kWeakStatus) == 0 &&
@@ -1658,42 +1689,68 @@ void CheckOnlineDragon() {
             "Defeating phase one or readying a single seat must not apply W1 debuffs yet");
   }
   const auto next = pair.Send(kGuest, battle::EndTurnCommand{});
-  Require(next.stamp.round == 2 && next.enemies.front().intent &&
-              next.enemies.front().intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W2) &&
+  Require(next.stamp.round == second.stamp.round + 1 && isMove(next, Move::W2) &&
               stacks(next.enemies.front(), battle::kDragonTransitionGuardViewStatus) == 0 &&
-              FindPlayer(next, kHost).combatant.hp == 490 && FindPlayer(next, kGuest).combatant.hp == 500 &&
               pair.CountHostEvents<battle::DamageAppliedEvent>() == 0,
           "W1 must stagger without attacking, then advance to W2");
   for (const auto player : {kHost, kGuest}) {
-    Require(stacks(FindPlayer(next, player), battle::kWeakStatus) == 99 &&
-            stacks(FindPlayer(next, player), battle::kVulnerableStatus) == 99,
-            "W1 must apply both debuffs to each living seat");
+    const auto seat = FindPlayer(next, player);
+    Require(seat.combatant.hp == FindPlayer(second, player).combatant.hp &&
+                stacks(seat, battle::kWeakStatus) == 99 && stacks(seat, battle::kVulnerableStatus) == 99,
+            "W1 must apply both debuffs, but no damage, to each living seat");
   }
-  pair.Send(kHost, battle::EndTurnCommand{});
-  const auto afterW2 = pair.Send(kGuest, battle::EndTurnCommand{});
-  Require(afterW2.stamp.round == 3 && afterW2.enemies.front().intent &&
-              afterW2.enemies.front().intent->moveId == static_cast<std::uint32_t>(content::DragonMove::W3) &&
-              FindPlayer(afterW2, kHost).combatant.hp == 446 && FindPlayer(afterW2, kGuest).combatant.hp == 456 &&
-              pair.CountHostEvents<battle::DamageAppliedEvent>() == 4,
-          "W2 did not deliver two hits to each seat before W3");
-  for (const auto player : {kHost, kGuest}) {
-    const auto hand = FindPlayer(afterW2, player).hand;
-    Require(std::count_if(hand.begin(), hand.end(), [&](const auto& card) { return card.definition == burn; }) == 2,
-            "W2 burns missing from a seat's TCP hand snapshot");
-  }
-  // 净化清掉原有易伤。两席按正常回合重新叠层并使用欺凌，直到第二条生命耗尽。
-  auto end = afterW2;
-  for (int round = 0; round < 12 && !end.outcome; ++round) {
-    const auto copies = [&](battle::PlayerId id, battle::CardDefinitionId definition) {
-      const auto& hand = FindPlayer(end, id).hand;
-      return std::count_if(hand.begin(), hand.end(), [&](const auto& card) { return card.definition == definition; });
-    };
-    for (auto count = copies(kHost, trip); count > 0 && !end.outcome; --count) end = pair.Play(kHost, trip, true);
-    for (auto count = copies(kGuest, bully); count > 0 && !end.outcome; --count) end = pair.Play(kGuest, bully, true);
-    if (!end.outcome) {
-      pair.Send(kHost, battle::EndTurnCommand{});
-      end = pair.Send(kGuest, battle::EndTurnCommand{});
+  const auto hostW2 = FindPlayer(next, kHost);
+  const int moltenCount = countCards(hostW2, molten);
+  Require(moltenCount > 0 && countCards(hostW2, coin) == 0,
+          "W1 must transform the host's accumulated Coins into Molten Metal");
+
+  // End-of-hand damage from Metal/Burn is separate from the dragon's attack.
+  const auto checkEnemyHits = [&](const battle::BattleSnapshot& state, int hits, int damage) {
+    for (const auto& player : state.players) {
+      int seen = 0;
+      for (const auto& event : pair.Events()) {
+        const auto* hit = std::get_if<battle::DamageAppliedEvent>(&event.data);
+        if (!hit || hit->source != first.combatant.id || hit->target != player.combatant.id) continue;
+        Require(hit->kind == battle::DamageKind::Attack && hit->hpLost == damage && hit->blockAbsorbed == 0,
+                "Wrong per-hit phase-two attack damage");
+        ++seen;
+      }
+      Require(seen == hits, "Wrong number of dragon attack hits on a seat");
     }
+  };
+  const auto checkNewBurns = [&](int expected) {
+    for (const auto player : {kHost, kGuest}) {
+      const auto gained = std::count_if(pair.Events().begin(), pair.Events().end(), [&](const auto& event) {
+        const auto* changed = std::get_if<battle::CardChangedEvent>(&event.data);
+        return changed && changed->player == player && changed->kind == battle::CardChangeKind::Acquired &&
+               changed->card.definition == burn && changed->zone == battle::CardZone::Hand;
+      });
+      Require(gained == expected, "Wrong number of new Burns in a seat's hand");
+    }
+  };
+  const auto afterW2 = nextRound();
+  Require(isMove(afterW2, Move::W3) &&
+              FindPlayer(afterW2, kHost).piles.exhaust == hostW2.piles.exhaust + moltenCount,
+          "W2 must advance to W3 and the host's Ethereal Molten Metal must exhaust");
+  checkEnemyHits(afterW2, 1, 22);  // 15 base with Vulnerable; phase-one Strength is gone.
+  checkNewBurns(1);
+  const auto afterW3 = nextRound();
+  Require(isMove(afterW3, Move::W4) && afterW3.enemies.front().combatant.block == 30 &&
+              stacks(afterW3.enemies.front(), battle::kStrengthStatus) == 3,
+          "W3 must add 30 Block and 3 Strength before W4");
+  checkEnemyHits(afterW3, 0, 0);
+  const auto afterW4 = nextRound();
+  Require(isMove(afterW4, Move::W5), "W4 must advance to W5");
+  checkEnemyHits(afterW4, 2, 16);  // (8 base + 3 Strength) with Vulnerable, per hit.
+  checkNewBurns(2);
+  auto end = nextRound();
+  Require(isMove(end, Move::W2) && end.enemies.front().combatant.block == 30 &&
+              stacks(end.enemies.front(), battle::kStrengthStatus) == 6,
+          "W5 must add another 30 Block and 3 Strength, then return to W2");
+  checkEnemyHits(end, 0, 0);
+  for (int round = 0; round < 8 && !end.outcome; ++round) {
+    for (int i = 0; i < 3 && !end.outcome; ++i) end = pair.Play(kGuest, armorBreak, true);
+    if (!end.outcome) end = nextRound();
   }
   Require(end.outcome == battle::BattleOutcome::Victory && end.enemies.front().phase == 2 &&
               end.enemies.front().combatant.id == first.combatant.id && end.enemies.front().combatant.hp == 0 &&
@@ -1770,9 +1827,34 @@ void CheckOnlineMonsterCards() {
   guest.permanentDeck.assign(1, {kDefend, false});
   auto shielded = host;
   shielded.relics.push_back(content::CommonRelic(1));
+  const auto* beetle = content::FindMonster(103);
+  const auto* acid = content::FindMonster(104);
   const auto* doctor = content::FindMonster(223);
   const auto* knight = content::FindMonster(222);
-  Require(doctor && knight, "Missing official E05/E06 content");
+  Require(beetle && acid && doctor && knight, "Missing official W03/E05/E06 content");
+  {
+    OnlinePair pair(content::BattleContent(), {host, guest});
+    const auto initial = pair.Start(std::vector{beetle->duo.id, acid->duo.id});
+    const auto& attack = initial.enemies[0].intent;
+    const auto& debuff = initial.enemies[1].intent;
+    const auto a = initial.players[0].combatant.id;
+    const auto b = initial.players[1].combatant.id;
+    Require(attack && attack->targets.size() == 2 &&
+                std::count(attack->targets.begin(), attack->targets.end(), a) == 1 &&
+                std::count(attack->targets.begin(), attack->targets.end(), b) == 1 &&
+                debuff && debuff->targets.size() == 1,
+            "W03 must expand the Beetle's attack but not the Acid Bug's separate debuff");
+    pair.Send(kHost, battle::EndTurnCommand{});
+    const auto after = pair.Send(kGuest, battle::EndTurnCommand{});
+    for (std::size_t i = 0; i < after.players.size(); ++i) {
+      const auto& seat = after.players[i].combatant;
+      const auto frail = std::count_if(seat.statuses.begin(), seat.statuses.end(), [](const auto& status) {
+        return status.type == battle::kFrailStatus && status.stacks == 1;
+      });
+      Require(seat.hp == initial.players[i].combatant.hp - 6 && frail == (seat.id == debuff->targets.front()),
+              "W03 must hit each living seat for 6 but apply Frail only to its intended target");
+    }
+  }
   {
     OnlinePair pair(content::BattleContent(), {shielded, guest});
     const auto initial = pair.Start(doctor->duo.id);

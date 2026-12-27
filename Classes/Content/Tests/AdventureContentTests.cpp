@@ -164,6 +164,8 @@ void CheckEncounters() {
   for (bool duo : {false, true}) {
     std::vector<PlayerSetup> players{Warrior()};
     if (duo) players.push_back(Hunter());
+    // Keep both seats alive through every lineup's opening attack; deck and relics remain official.
+    for (auto& player : players) player.hp = player.maxHp = 200;
     Run run(players);
     std::uint64_t total = 0;
     const auto verify = [&](BattleEncounter room, const EnemyLineup& lineup) {
@@ -213,10 +215,17 @@ void CheckEncounters() {
                 "小天使甲乙生命、顺序或首招错误");
         }
       }
-      for (const auto& seat : players) run.Submit(seat.player, EndTurnCommand{});
+      BattleUpdate end;
+      for (const auto& seat : players) end = run.Submit(seat.player, EndTurnCommand{});
       const auto second = run.core.snapshot();
-      Check(second.stamp.round == 2 && (!duo || second.players[1].hand.size() == 5),
-            "敌人行动未结束或蛇戒重复抽牌");
+      Check(second.stamp.round == 2, "敌人行动未结束");
+      if (duo) {
+        const auto draws = std::count_if(end.frame->events.begin(), end.frame->events.end(), [](const auto& event) {
+          const auto* drawn = std::get_if<CardDrawnEvent>(&event.data);
+          return drawn && drawn->player == kSecond;
+        });
+        Check(draws == 5, "蛇戒不应在第二轮额外抽牌；敌人塞入手牌的灼伤不算抽牌");
+      }
       if (boss) {
         for (std::size_t i = 0; i < players.size(); ++i) {
           Check(second.players[i].combatant.hp == players[i].hp - openingDamage,

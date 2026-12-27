@@ -116,21 +116,26 @@ struct Fight {
     return frame;
   }
 
-  void BlockBite(PlayerId owner) {
+  void BlockBite() {
     const auto snapshot = run.Snapshot();
     const auto& thief = snapshot.enemies.front();
-    const auto seat = std::find_if(snapshot.players.begin(), snapshot.players.end(), [&](const auto& value) {
-      return value.player == owner;
-    });
-    Check(seat != snapshot.players.end() && thief.intent &&
-          thief.intent->targets == std::vector<EntityId>{seat->combatant.id}, "撕咬公布的席位不符");
-    Guard(owner);
+    std::vector<EntityId> living;
+    for (const auto& seat : snapshot.players) {
+      if (seat.combatant.hp > 0) living.push_back(seat.combatant.id);
+    }
+    Check(!living.empty() && thief.intent && thief.intent->targets == living, "撕咬未公布所有存活席位");
+    for (const auto& seat : snapshot.players) {
+      if (seat.combatant.hp > 0) Guard(seat.player);
+    }
     const auto frame = EndRound();
-    Check(std::any_of(frame.events.begin(), frame.events.end(), [&](const auto& entry) {
+    std::vector<EntityId> bitten;
+    for (const auto& entry : frame.events) {
       const auto* damage = std::get_if<DamageAppliedEvent>(&entry.data);
-      return damage && damage->source == thief.combatant.id && damage->target == seat->combatant.id &&
-             damage->blockAbsorbed == 6 && damage->hpLost == 0;
-    }), "窃金鼠撕咬未由同一席位完全格挡");
+      if (!damage || damage->source != thief.combatant.id) continue;
+      bitten.push_back(damage->target);
+      Check(damage->blockAbsorbed == 6 && damage->hpLost == 0, "窃金鼠撕咬未被该席位完全格挡");
+    }
+    Check(bitten == living, "窃金鼠未依次撕咬所有存活席位各一次");
   }
 
   std::optional<BattleFrame> Hit(EntityId target) {
@@ -229,7 +234,7 @@ void CheckGuardReactsToKill() {
   Check(run.Enter(0).has_value(), "护巢鼠测试未入房");
   Start(run);
   Fight fight{run};
-  fight.BlockBite(a);
+  fight.BlockBite();
   const auto round2 = run.Snapshot();
   const auto thief = round2.enemies.front().combatant.id;
   const auto& guard = round2.enemies.at(1);
@@ -250,15 +255,19 @@ void CheckDuo(bool escape) {
   Start(run);
   Fight fight{run};
   Check(!run.Finish(), "未终局可结算");
-  fight.BlockBite(a);
-  fight.BlockBite(b);
-  const auto thief = run.Snapshot().enemies.front().combatant.id;
+  fight.BlockBite();
+  fight.BlockBite();
+  const auto round3 = run.Snapshot();
+  const auto& rat = round3.enemies.front();
+  Check(rat.intent && rat.intent->moveId == 2053 && rat.intent->targets.empty(), "逃跑不应选取玩家目标");
+  const auto thief = rat.combatant.id;
   if (escape) {
     const auto frame = fight.EndRound();
     Check(Escaped(frame.snapshot.enemies.front()) && !DiedIn(frame, thief),
           "窃金鼠逃走未退场、无逃走标记或被误记为击杀");
     const auto& guard = frame.snapshot.enemies.at(2);
-    Check(guard.intent && guard.intent->moveId == 2064, "窃金鼠逃后护巢鼠仍预告掩护");
+    Check(guard.intent && guard.intent->moveId == 2064 && guard.intent->targets.empty(),
+          "窃金鼠逃后护巢鼠未改为无玩家目标的狂躁");
   } else {
     // 双人窃金鼠可能有护巢鼠的盾，必须使用实际伤害击杀而非调试结算。
     bool died = false;
@@ -274,7 +283,7 @@ void CheckDuo(bool escape) {
   Check(players[0].gold == 99 && players[1].gold == 4, "局内托管提前修改了永久余额");
   const auto result = run.Finish();
   Check(result && result->outcome == BattleOutcome::Victory && !run.Finish() &&
-        players[0].gold == (escape ? 99 : 114) && players[1].gold == (escape ? 15 : 19),
+        players[0].gold == (escape ? 84 : 114) && players[1].gold == (escape ? 15 : 19),
         "双人失窃、击杀归还、全挡偷取或普通战利品错误");
 }
 
@@ -283,8 +292,8 @@ void CheckCancelAndRestore() {
   Check(run.Enter(0).has_value(), "取消测试未入房");
   Start(run);
   Fight original{run};
-  original.BlockBite(a);
-  original.BlockBite(a);
+  original.BlockBite();
+  original.BlockBite();
   original.EndRound();
   const auto saved = run.Checkpoint();
   Check(saved && saved->resources.Players().front().gold == 16 && run.Cancel(first) && !run.Finish() &&
@@ -294,8 +303,8 @@ void CheckCancelAndRestore() {
   for (auto* attempt : {&run, &restored}) {
     Start(*attempt, retry);
     Fight fight{*attempt};
-    fight.BlockBite(a);
-    fight.BlockBite(a);
+    fight.BlockBite();
+    fight.BlockBite();
     fight.EndRound();
     fight.Win();
     Check(attempt->Finish() && !attempt->Finish() && attempt->Resources().Players().front().gold == 15,
@@ -308,9 +317,9 @@ void CheckDebugAndLootOrder(int startGold, int added, int expected) {
   Check(run.Enter(0).has_value(), "调试金币测试未入房");
   Start(run);
   Fight fight{run};
-  fight.BlockBite(a);
+  fight.BlockBite();
   Check(run.DebugAddGold(added), "战斗中的本地调试金币未生效");
-  fight.BlockBite(a);
+  fight.BlockBite();
   fight.EndRound();
   fight.Win();
   Check(run.Finish() && run.Resources().Players().front().gold == expected, "局内增量未入账或扣款未先于饱和奖励");
@@ -336,8 +345,8 @@ void CheckBattleTest() {
   Check(run.Enter(0).has_value(), "预定遭遇的战斗测试未入房");
   Start(run);
   Fight fight{run};
-  fight.BlockBite(a);
-  fight.BlockBite(a);
+  fight.BlockBite();
+  fight.BlockBite();
   fight.EndRound();
   fight.Win();
   const auto& player = run.Resources().Players().front();

@@ -161,7 +161,9 @@ StepResult BattleLifecycle::AfterSingleDamage(BattleState& state, const DamageRe
     enemy.phaseOpeningPending = true;
     if (enemy.mechanic == BossMechanic::Dragon) {
       enemy.dragonTransitionGuard = true;
-      if (StatusSystem::CleanseDragon(state, enemy.entity) == StatusResult::Fault)
+      if (StatusSystem::Remove(state, enemy.entity, kStrengthStatus, std::nullopt) == StatusResult::Fault ||
+          StatusSystem::Remove(state, enemy.entity, kTemporaryStrengthStatus, std::nullopt) == StatusResult::Fault ||
+          StatusSystem::CleanseDragon(state, enemy.entity) == StatusResult::Fault)
         return ActionFault{ActionFaultCode::StateInvariant};
       for (auto& player : state.players) {
         auto& flank = player.flankedEnemies;

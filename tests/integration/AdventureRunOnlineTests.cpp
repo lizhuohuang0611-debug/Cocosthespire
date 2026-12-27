@@ -582,8 +582,11 @@ void CheckThiefAfterReconnect() {
   letThiefEscape();
   pair.FinishBattle();
   const auto settled = pair.hostApi_.Finish();
+  // Both bite-and-steal moves target both living seats. The host can pay twice,
+  // but the guest only has four coins to lose before the fixed 15-gold reward.
   Require(settled && settled->outcome == battle::BattleOutcome::Victory && !pair.hostApi_.Finish() &&
-              run.Resources().Players().at(0).gold == hostGold && run.Resources().Players().at(1).gold == 15,
+              run.Resources().Players().at(0).gold == hostGold - 2 * 15 + 15 &&
+              run.Resources().Players().at(1).gold == 15,
           "Authoritative retry did not apply each seat's actual loss exactly once, before normal loot");
   std::cout << "[PASS] AdventureRun host: W08 escape, disconnect restore and one-time settlement\n";
 }

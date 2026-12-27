@@ -598,6 +598,32 @@ bool TestFacadeConfirmsOnlyMatchingTerminalReceiptAndVersion()
            std::holds_alternative<battle::EndTurnCommand>(script->commands.back());
 }
 
+bool TestEnemyIntentUsesLocalDamageWithoutTargetLabels()
+{
+    using namespace battle;
+    BattleSnapshot snapshot{};
+    snapshot.stamp = {BattleId{108}, 1, 1};
+    snapshot.phase = BattlePhase::PlayerAction;
+    PlayerView host{}, guest{};
+    host.player = kHostSeat;
+    host.combatant = {EntityId{1}, 50, 50};
+    guest.player = kGuestSeat;
+    guest.combatant = {EntityId{2}, 50, 50};
+    guest.combatant.statuses.push_back({kVulnerableStatus, 1});
+    snapshot.players = {host, guest};
+    auto& enemy = snapshot.enemies.emplace_back();
+    enemy.combatant = {EntityId{3}, 50, 50};
+    enemy.intent = EnemyIntent{1012, {host.combatant.id, guest.combatant.id},
+        {{IntentKind::Attack, 8, 1}, {IntentKind::Attack, 8, 1}}};
+    const auto textFor = [&](PlayerId player) {
+        auto client = std::make_unique<ScriptedBattleClient>();
+        client->snapshot = snapshot;
+        cocosthespire::BattleFacadeAdapter facade(std::move(client), player);
+        return facade.GetState().enemies.front().intent.text;
+    };
+    return textFor(kHostSeat) == "攻击 8×2" && textFor(kGuestSeat) == "攻击 12×2";
+}
+
 bool TestGuardedDragonKeepsHudButCannotBeAimed()
 {
     auto client = std::make_unique<ScriptedBattleClient>();
@@ -841,11 +867,11 @@ bool Test4EndTurnAndCancel()
     const int guestHp = FindPlayer(host, kGuestSeat)->combatant.hp;
     ok = ok && SameSnapshot(host, guest) && host.stamp.round == 2 &&
          !FindPlayer(host, kHostSeat)->ready && !FindPlayer(host, kGuestSeat)->ready &&
-         hostHp + guestHp == 94 && FindPlayer(host, kHostSeat)->energy == 3 &&
+         hostHp == 44 && guestHp == 44 && FindPlayer(host, kHostSeat)->energy == 3 &&
          FindPlayer(host, kGuestSeat)->energy == 3 &&
          FindResult(pair.hostUpdates, endAgain) != nullptr &&
          FindResult(pair.guestUpdates, guestEnd) != nullptr &&
-         CountEvents<battle::DamageAppliedEvent>(pair.guestUpdates) == 1;
+         CountEvents<battle::DamageAppliedEvent>(pair.guestUpdates) == 2;
     return ok;
 }
 
@@ -1333,6 +1359,8 @@ bool RunRealCoreIntegrationTests()
           "battle facade: multiple choices wait for owning receipt and snapshot, with one action in flight");
     Check(TestGuardedDragonKeepsHudButCannotBeAimed(),
           "battle facade: guarded Dragon retains health and intent but cannot be aimed; poison is not duplicated");
+    Check(TestEnemyIntentUsesLocalDamageWithoutTargetLabels(),
+          "battle facade: both seats display local multi-hit damage without target-scope labels");
     Check(Test2InterleavedPlays(),
           "real integration 2: host and guest interleaved plays share one authoritative state");
     Check(Test3DuplicateCommand(),

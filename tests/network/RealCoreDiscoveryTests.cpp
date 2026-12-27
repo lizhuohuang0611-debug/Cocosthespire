@@ -451,7 +451,7 @@ void TestDiscoverJoinBattleAndDiscoveryStop()
               !FindPlayer(roundTwo, kHostSeat)->ready &&
               !FindPlayer(roundTwo, kGuestSeat)->ready &&
               FindPlayer(roundTwo, kHostSeat)->energy == 3 &&
-              FindPlayer(roundTwo, kGuestSeat)->energy == 3 && hostHp + guestHp == 94 &&
+              FindPlayer(roundTwo, kGuestSeat)->energy == 3 && hostHp == 44 && guestHp == 44 &&
               roundTwo.enemies[0].combatant.hp == 30,
           "real core: round two snapshots match on both ends");
     Check(pair.guest->Connected() && pair.host->BattleRunning(),
