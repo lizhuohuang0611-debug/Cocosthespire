@@ -27,6 +27,8 @@ CocosTheSpire 是本组开发的一款基于 C++17 和 Cocos2d-x 4.0 的卡组�
 
 ### 视频演示
 
+有一些动图，请耐心等待加载
+
 | 角色选择、卡牌图鉴与战斗 | 历史战报与战斗回放 |
 |:---:|:---:|
 | ![角色选择、卡牌图鉴与战斗](docs/clips/01-content-showcase.gif) | ![历史战报与战斗回放](docs/clips/04-recap-and-replay.gif) |
