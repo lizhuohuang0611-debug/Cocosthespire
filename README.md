@@ -55,23 +55,39 @@ CocosTheSpire 是本组开发的一款基于 C++17 和 Cocos2d-x 4.0 的卡组�
 
 ## 项目架构
 
-```text
-场景与交互 · Scenes / UI
-  ↓
-冒险系统 · AdventureRun 管理路线、牌组与资源
-  ├─ 非战斗房间 → 处理事件、交易或休整 → 返回地图
-  └─ 战斗房间 → 加载角色、卡牌、敌人与遗物
-  ↓
-战斗指令
-  ├─ 单机玩家或房主 → 本地提交
-  └─ 联机访客 → Network / Protocol → 房主接收
-  ↓
-战斗核心 · BattleSystem 校验指令并调用内容规则
-  ↓
-行为执行 · ActionExecutor
-  ├─ 快照与事件 → 本地界面刷新，联机时同步给访客
-  ├─ 战斗记录 → 复盘与回放
-  └─ 胜负结果 → AdventureRun 更新进度 → 下一房间或整局结算
+### 分层架构
+
+单机和联机共用战斗规则。单机由本地会话推进冒险，联机由房主处理双方的操作。图中实线表示调用或数据传递，虚线表示结算结果回传。
+
+```mermaid
+flowchart TB
+    subgraph UI["场景与交互 · Cocos2d-x"]
+        Route["场景切换<br/>SceneRouter"] --> Scene["地图与战斗场景<br/>MapScene · BattleScene"]
+        Scene --> Widgets["界面控件<br/>卡牌、目标与状态栏"]
+    end
+    subgraph Access["会话与联机"]
+        Solo["单机会话<br/>GameSession"]
+        Lobby["双人大厅<br/>OnlineLobby"]
+        Host["房主会话<br/>HostSession"]
+        Lobby -->|"席位与玩家指令"| Host
+    end
+    subgraph RunLayer["冒险与内容"]
+        Run["冒险进度<br/>AdventureRun"]
+        Data["内容目录<br/>角色、卡牌、敌人与遗物"]
+        Run -->|"读取配置"| Data
+    end
+    subgraph Rules["战斗核心"]
+        Battle["命令校验与回合推进<br/>BattleSystem"]
+        Actions["效果执行<br/>ActionExecutor"]
+        Battle --> Actions
+    end
+    Scene --> Solo
+    Scene --> Lobby
+    Solo --> Run
+    Host -->|"房主推进冒险"| Run
+    Run -->|"建立战斗"| Battle
+    Data -->|"卡牌效果与敌人策略"| Battle
+    Battle -.->|"胜负与剩余生命"| Run
 ```
 
 ## 团队分工
