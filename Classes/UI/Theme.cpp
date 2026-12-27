@@ -258,6 +258,31 @@ void FlatButton::SetAccent(bool accent)
     Redraw();
 }
 
+void FlatButton::SetGothicMenuStyle()
+{
+    if (gothic_menu_) return;
+    gothic_menu_ = true;
+    // WenKai keeps the Chinese menu text legible; the frame and ink treatment echo the blackletter title.
+    label_->enableOutline(Color4B(12, 6, 9, 240), 2);
+    label_->enableShadow(Color4B(0, 0, 0, 210), Size(2, -2), 1);
+    label_->runAction(RepeatForever::create(Sequence::create(FadeTo::create(3.2f, 228), FadeTo::create(3.2f, 255), nullptr)));
+    gothic_frame_ = DrawNode::create();
+    const float w = getContentSize().width * 0.5f;
+    const float h = getContentSize().height * 0.5f;
+    const Color4F ink(0.72f, 0.38f, 0.25f, 0.85f);
+    gothic_frame_->drawSegment(Vec2(-w + 14, -h + 7), Vec2(w - 14, -h + 7), 0.8f, ink);
+    gothic_frame_->drawSegment(Vec2(-w + 14, h - 7), Vec2(w - 14, h - 7), 0.8f, ink);
+    gothic_frame_->drawSegment(Vec2(-w + 14, -h + 7), Vec2(-w + 6, 0), 0.8f, ink);
+    gothic_frame_->drawSegment(Vec2(-w + 6, 0), Vec2(-w + 14, h - 7), 0.8f, ink);
+    gothic_frame_->drawSegment(Vec2(w - 14, -h + 7), Vec2(w - 6, 0), 0.8f, ink);
+    gothic_frame_->drawSegment(Vec2(w - 6, 0), Vec2(w - 14, h - 7), 0.8f, ink);
+    addChild(gothic_frame_, 1);
+    gothic_frame_->setOpacity(130);
+    gothic_frame_->runAction(RepeatForever::create(Sequence::create(FadeTo::create(3.0f, 210), FadeTo::create(3.0f, 130), nullptr)));
+    gothic_frame_->runAction(RepeatForever::create(Sequence::create(EaseSineInOut::create(ScaleTo::create(3.0f, 1.015f)), EaseSineInOut::create(ScaleTo::create(3.0f, 1.0f)), nullptr)));
+    Redraw();
+}
+
 void FlatButton::SetFontSize(float size)
 {
     font_size_ = size;
@@ -272,6 +297,16 @@ void FlatButton::Redraw()
 {
     if (background_ == nullptr)
     {
+        return;
+    }
+    if (gothic_menu_)
+    {
+        background_->setColor(!enabled_ ? Color3B(52, 46, 47) : pressed_ ? Color3B(94, 55, 54) : hovered_ ? Color3B(126, 76, 68) : Color3B(66, 48, 50));
+        const auto box = getContentSize();
+        theme::FitLabelToBox(label_, box.width * 0.82f, box.height * 0.72f);
+        theme::SetLabelColor(label_, !enabled_ ? theme::kDisabled : hovered_ || accent_ ? Color3B(255, 220, 176) : Color3B(232, 221, 207));
+        label_->setPosition(0, pressed_ ? -2.0f : 0.0f);
+        gothic_frame_->setColor(hovered_ || accent_ ? Color3B(255, 220, 180) : Color3B(190, 150, 140));
         return;
     }
     background_->setColor(!enabled_ ? Color3B(82, 78, 73) :
