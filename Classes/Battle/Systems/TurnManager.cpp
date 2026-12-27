@@ -119,7 +119,7 @@ bool ValidConfig(const BattleState& state, const TurnConfig& config) {
   if (!HookSystem::Valid(state, config.hooks)) {
     return false;
   }
-  if (state.players.empty() || state.players.size() > 2 ||
+  if (state.players.empty() || state.players.size() > 4 ||
       state.enemies.empty() || config.seats.size() != state.players.size() ||
       config.enemies.size() != state.enemies.size()) {
     return false;

@@ -21,7 +21,8 @@ RoomStateMachine::RoomStateMachine(protocol::RoomId room, const std::string& hos
                                    std::size_t maxPlayers)
     : room_(room), hostPlayer_(hostPlayer), guestPlayer_(guestPlayer),
       phase_(protocol::RoomPhase::Lobby), hostName_(hostName), hostReady_(false),
-      battle_(std::nullopt), revision_(1), maxPlayers_(std::max<std::size_t>(2, maxPlayers)),
+      battle_(std::nullopt), revision_(1),
+      maxPlayers_(std::max<std::size_t>(2, std::min<std::size_t>(4, maxPlayers))),
       seats_(maxPlayers_ - 1)
 {
 }
@@ -185,15 +186,43 @@ std::size_t RoomStateMachine::PlayerCount() const
     return 1 + static_cast<std::size_t>(std::count_if(seats_.begin(), seats_.end(), [](const Seat& seat) { return seat.present; }));
 }
 
+protocol::PlayerId RoomStateMachine::FirstFreeGuestSeat() const
+{
+    for (std::uint64_t id = 2; id <= maxPlayers_; ++id)
+    {
+        if (!HasPlayer(protocol::PlayerId{id})) return protocol::PlayerId{id};
+    }
+    return protocol::PlayerId{0};
+}
+
+std::optional<protocol::PlayerId> RoomStateMachine::FindGuestByCredential(
+    const std::string& credential) const
+{
+    if (credential.empty()) return std::nullopt;
+    for (std::uint64_t id = 2; id <= maxPlayers_; ++id)
+    {
+        const protocol::PlayerId player{id};
+        if (HasPlayer(player) && CredentialsEqual(credential, PlayerCredential(player)))
+        {
+            return player;
+        }
+    }
+    return std::nullopt;
+}
+
 bool RoomStateMachine::CanStart() const
 {
-    if (phase_ != protocol::RoomPhase::Lobby || !hostReady_ || PlayerCount() != maxPlayers_) return false;
-    return std::all_of(seats_.begin(), seats_.end(), [](const Seat& seat) { return seat.present && seat.connected && seat.ready; });
+    // A room is capped at four players but may start with any 2-4 currently
+    // connected participants. The host locks further joins when starting.
+    if (phase_ != protocol::RoomPhase::Lobby || !hostReady_ || PlayerCount() < 2) return false;
+    return std::all_of(seats_.begin(), seats_.end(), [](const Seat& seat) {
+        return !seat.present || (seat.connected && seat.ready);
+    });
 }
 RoomError RoomStateMachine::BeginStart()
 {
     if (phase_ != protocol::RoomPhase::Lobby) return RoomError::WrongPhase;
-    if (PlayerCount() != maxPlayers_) return RoomError::GuestMissing;
+    if (PlayerCount() < 2) return RoomError::GuestMissing;
     if (!CanStart()) return RoomError::NotReady;
     phase_ = protocol::RoomPhase::Starting;
     ++revision_;

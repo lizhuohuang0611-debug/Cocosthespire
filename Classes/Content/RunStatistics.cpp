@@ -17,7 +17,7 @@ constexpr std::string_view kMagic = "CTSREC2";
 constexpr std::string_view kReplayMagic = "CTSREC3";
 constexpr std::string_view kAbandonedMagic = "CTSREC4";
 constexpr std::size_t kMaxRunIdBytes = 96;
-constexpr std::size_t kMaxSeats = 2;
+constexpr std::size_t kMaxSeats = 4;
 
 struct Writer {
   std::string bytes;

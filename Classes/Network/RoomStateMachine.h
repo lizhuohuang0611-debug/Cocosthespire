@@ -2,8 +2,8 @@
   文件名称：RoomStateMachine.h
   功    能：维护联机房间的席位、准备状态与开始/中止/恢复转换。
   调用关系：HostSession 持有；房间准备由本模块负责，战斗内 Ready 由核心负责。
-  说    明：房主席位固定为 PlayerId 1，访客席位固定为 PlayerId 2；
-            只有房主可发起开始，双方都在房间且都已准备时才允许开始。
+  说    明：房主席位固定为 PlayerId 1，访客席位为 PlayerId 2 起，最多 4 人；
+            只有房主可发起开始，当前所有在场席位都已连接并准备时才允许开始。
  ***************************************************************************/
 
 #ifndef COCOSTHESPIRE_CLASSES_NETWORK_ROOM_STATE_MACHINE_H_
@@ -77,12 +77,16 @@ public:
                            const std::string& credential, const std::string& issuedCredential);
     void SetPlayerConnected(protocol::PlayerId player, bool connected);
     void LeavePlayer(protocol::PlayerId player);
+    // 返回第一个尚未占用的访客席位；满员返回 PlayerId{0}。
+    protocol::PlayerId FirstFreeGuestSeat() const;
+    // 按重连凭证查找已保留的访客席位；找不到返回 nullopt。
+    std::optional<protocol::PlayerId> FindGuestByCredential(const std::string& credential) const;
 
-    // Lobby -> Starting；要求双方在场且均已准备。
+    // Lobby -> Starting；要求至少两人且当前所有在场、已连接席位均已准备。
     RoomError BeginStart();
     // Starting -> InBattle，记录本场 BattleId。
     RoomError MarkBattleStarted(protocol::BattleId battle);
-    // InBattle -> Lobby；中止当前战斗并清空双方准备，可选择保留或移除访客席位。
+    // InBattle -> Lobby；中止当前战斗并清空准备，可选择保留或移除访客席位。
     RoomError AbortBattle(bool keepGuest);
     // InBattle -> Lobby；正常结束战斗，清空准备并保留访客席位。
     RoomError FinishBattle();
@@ -106,8 +110,8 @@ private:
         bool ready = false;
         std::string credential;
     };
-    std::vector<Seat> seats_;
     std::size_t maxPlayers_;
+    std::vector<Seat> seats_;
     protocol::RoomPhase phase_;
     std::string hostName_;
     std::string guestName_;

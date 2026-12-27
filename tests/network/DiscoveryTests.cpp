@@ -345,7 +345,7 @@ void TestLiveHostAndClientDiscovery()
         Check(room.room == kDiscoveryRoom && room.roomName == "Sky Room" &&
                   room.hostName == "HostPlayer" && room.hostAddress == "127.0.0.1" &&
                   room.tcpPort == session->Port() && room.playerCount == 1 &&
-                  room.maxPlayers == 2 && room.roomPhase == protocol::DiscoveryRoomPhase::Lobby &&
+                  room.maxPlayers == 4 && room.roomPhase == protocol::DiscoveryRoomPhase::Lobby &&
                   room.joinable,
               "discovered room reflects live host fields and joinable state");
         Check(room.StableKey() ==
@@ -372,9 +372,9 @@ void TestLiveHostAndClientDiscovery()
                 guest.Poll();
                 const std::vector<DiscoveredRoom> latest = client.Rooms();
                 return latest.size() == 1 && latest.front().playerCount == 2 &&
-                       !latest.front().joinable;
+                       latest.front().joinable;
             });
-            Check(updated, "discovery refreshes player count and joinable state live");
+            Check(updated, "discovery refreshes player count live");
         }
 
         host.Stop();
@@ -405,9 +405,9 @@ void TestLiveHostAndClientDiscovery()
             guest.Poll();
             const std::vector<DiscoveredRoom> latest = restarted.Rooms();
             return latest.size() == 1 && latest.front().playerCount == 2 &&
-                   !latest.front().joinable;
+                   latest.front().joinable;
         });
-        Check(rediscovered, "restarted host discovery reports current full lobby");
+        Check(rediscovered, "restarted host discovery reports current room state");
         restarted.Stop();
         host.Stop();
     }
@@ -458,17 +458,17 @@ void TestScriptedResponderCacheAndDedupe()
         Check(room.room == protocol::RoomId{100} && room.tcpPort == 5001 &&
                   room.roomName == "Zeta" && room.hostName == "HostA" &&
                   room.hostAddress == "127.0.0.1" && room.playerCount == 1 &&
-                  room.maxPlayers == 2 && room.joinable,
+                  room.maxPlayers == 4 && room.joinable,
               "cached room uses recvfrom source IP and reply fields");
     }
 
     SendReply(responder, clientAddress, clientPort,
-              MakeReply(query.queryId, 100, 5001, 2, protocol::DiscoveryRoomPhase::Lobby, "Alpha",
+              MakeReply(query.queryId, 100, 5001, 4, protocol::DiscoveryRoomPhase::Lobby, "Alpha",
                         "HostA"));
     const bool updatedA = PumpClient(client, [&]() {
         const std::vector<DiscoveredRoom> rooms = client.Rooms();
         return rooms.size() == 1 && rooms.front().roomName == "Alpha" &&
-               rooms.front().playerCount == 2 && !rooms.front().joinable;
+               rooms.front().playerCount == 4 && !rooms.front().joinable;
     });
     Check(updatedA, "duplicate reply refreshes existing entry without duplicating");
 

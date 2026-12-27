@@ -52,7 +52,8 @@ struct NoRandom final : DecisionRandom {
 void DefinitionsAndReplanning() {
   const auto* solo = DragonDefinition(1);
   const auto* duo = DragonDefinition(2);
-  Check(solo && duo && !DragonDefinition(0) && !DragonDefinition(3) && solo->id != duo->id &&
+  Check(solo && duo && !DragonDefinition(0) && !DragonDefinition(5) &&
+        DragonDefinition(3) == duo && DragonDefinition(4) == duo && solo->id != duo->id &&
         solo->maxHp == 333 && solo->secondPhaseHp == 333 && duo->maxHp == 333 &&
         duo->secondPhaseHp == 333 && solo->policy == duo->policy, "巨龙定义或生命值错误");
   const auto* policy = FindDragonPolicy(solo->policy);

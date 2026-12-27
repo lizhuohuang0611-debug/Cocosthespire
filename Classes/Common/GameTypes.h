@@ -38,6 +38,7 @@ enum class TargetType
 {
     kNone,
     kSingleEnemy,
+    kSingleAlly,
     kSelf,
     kAllEnemies
 };

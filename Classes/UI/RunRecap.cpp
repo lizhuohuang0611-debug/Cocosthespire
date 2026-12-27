@@ -463,10 +463,11 @@ void RunRecap::Render()
         for (std::size_t i = 0; i < run->seats.size(); ++i) total_damage += contribution(i).damage;
         ContributionHeader(body_, 431.0f);
         if (run->seats.empty()) LabelAt(body_, "尚无席位统计", kCenter, 362.0f, 18.0f, theme::kTextDim);
+        const float rowStep = run->seats.size() > 2 ? 46.0f : 56.0f;
         for (std::size_t i = 0; i < run->seats.size(); ++i)
         {
             const auto value = contribution(i);
-            const float y = 376.0f - i * 56.0f;
+            const float y = 376.0f - i * rowStep;
             ContributionRow(body_, y, SeatName(run->seats[i], i, run->seats.size()), value, total_damage);
             if (run->seats.size() == 2)
             {
@@ -480,7 +481,7 @@ void RunRecap::Render()
         }
         Contribution unassigned{};
         unassigned.damage = unattributed;
-        const float footer_y = 376.0f - run->seats.size() * 56.0f;
+        const float footer_y = 376.0f - run->seats.size() * rowStep;
         ContributionRow(body_, footer_y, "未归属伤害", unassigned, total_damage, true, theme::kTextDim);
         Rule(body_, footer_y - 27.0f);
         if (run->seats.size() == 2)

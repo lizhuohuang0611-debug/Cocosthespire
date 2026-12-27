@@ -323,7 +323,7 @@ private:
     {
         if (!lobby_.BothReady())
         {
-            Toast::Show(this, "需要双方都准备后才能开始冒险");
+            Toast::Show(this, "需要所有在场玩家都准备后才能开始冒险");
             RefreshUi();
             return;
         }
@@ -449,15 +449,13 @@ private:
         else
         {
             const auto state = lobby_.HostRoomState();
-            std::string guest_text = "等待访客加入";
-            if (state.players.size() >= 4)
-            {
-                guest_text = "访客已加入";
-            }
+            const int joined = static_cast<int>(state.players.size());
+            std::string guest_text = joined <= 1 ? "等待访客加入"
+                                                  : "当前玩家 " + std::to_string(joined) + "/4";
             host_text = "房间 " + std::to_string(lobby_.HostRoomId()) + "    " + guest_text +
                         "\nTCP " + std::to_string(lobby_.HostTcpPort()) +
                         "    UDP " + std::to_string(lobby_.HostDiscoveryPort()) +
-                        "\n" + (lobby_.BothReady() ? "双方已准备" :
+                        "\n" + (lobby_.BothReady() ? "所有在场玩家已准备" :
                                 host_ready_ ? "房主已准备" : "房主未准备");
             host_create_->SetEnabled(false);
             host_ready_button_->SetEnabled(true);
@@ -501,11 +499,11 @@ private:
                     }
                 }
             }
-            std::string text = "已加入房间（" + std::to_string(joined) + "/2），已准备 " +
+            std::string text = "已加入房间（" + std::to_string(joined) + "/4），已准备 " +
                                std::to_string(ready) + " 人";
             if (lobby_.BothReady())
             {
-                text += "\n双方已准备，等待房主点击“开始冒险”。";
+                text += "\n所有在场玩家已准备，等待房主点击“开始冒险”。";
             }
             if (!lobby_.LastError().empty())
             {

@@ -108,7 +108,7 @@ std::optional<TurnConfig> ContentAssembly::Build(
     const std::vector<SeatContentBinding>& seats,
     const std::vector<EnemyContentBinding>& enemies, std::uint64_t seed) {
   if (state.phase != BattlePhase::Initialization || state.stamp.round != 0 ||
-      state.players.empty() || state.players.size() > 2 ||
+      state.players.empty() || state.players.size() > 4 ||
       state.enemies.empty() || seats.size() != state.players.size() ||
       enemies.size() != state.enemies.size()) {
     return std::nullopt;

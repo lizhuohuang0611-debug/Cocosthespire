@@ -252,6 +252,25 @@ private:
                upgraded->upgraded == committed.upgraded;
     }
 
+    int LocalSeatIndex(const cts::network::OnlineAdventureView& view) const
+    {
+        auto& lobby = OnlineGame::Get().lobby();
+        std::uint64_t local = static_cast<std::uint64_t>(cts::battle::PlayerId{2});
+        if (lobby.Hosting())
+        {
+            local = 1;
+        }
+        else if (lobby.GuestClient())
+        {
+            local = static_cast<std::uint64_t>(lobby.GuestClient()->Self());
+        }
+        for (std::size_t i = 0; i < view.players.size(); ++i)
+        {
+            if (view.players[i].player == local) return static_cast<int>(i);
+        }
+        return -1;
+    }
+
     void Tick()
     {
         auto& lobby = OnlineGame::Get().lobby();
@@ -297,8 +316,9 @@ private:
             dirty_ = true;
         }
 
-        const auto localSeat = static_cast<std::size_t>(host ? 0 : 1);
-        const auto* me = localSeat < view.players.size() ? &view.players[localSeat] : nullptr;
+        const int localSeatIndex = LocalSeatIndex(view);
+        const auto* me = localSeatIndex >= 0 && static_cast<std::size_t>(localSeatIndex) < view.players.size()
+            ? &view.players[static_cast<std::size_t>(localSeatIndex)] : nullptr;
         if (me != nullptr)
         {
             ReadCardConfirmations(view, *me);
@@ -583,7 +603,8 @@ private:
             action.type == ActionType::ShopBuyCard)
         {
             const auto view = lobby.AdventureView();
-            const std::size_t seat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
+            const int localSeatIndex = LocalSeatIndex(view);
+        const std::size_t seat = localSeatIndex >= 0 ? static_cast<std::size_t>(localSeatIndex) : view.players.size();
             const bool shop = action.type == ActionType::ShopBuyCard;
             const auto phase = shop ? Phase::Shop : action.type == ActionType::ChooseCard
                 ? Phase::RewardCards : Phase::EventCards;
@@ -706,7 +727,8 @@ private:
         if (disconnected_ || ContentInputBlocked()) return;
         auto& lobby = OnlineGame::Get().lobby();
         const auto view = lobby.AdventureView();
-        const std::size_t seat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
+        const int localSeatIndex = LocalSeatIndex(view);
+        const std::size_t seat = localSeatIndex >= 0 ? static_cast<std::size_t>(localSeatIndex) : view.players.size();
         if (seat >= view.players.size() || view.players[seat].potionToken != token || !token) return;
         auto action = cts::network::OnlineAdventureAction{type, arg, expected};
         action.potionToken = token;
@@ -773,7 +795,8 @@ private:
         }
         auto& lobby = OnlineGame::Get().lobby();
         const auto view = lobby.AdventureView();
-        const std::size_t seat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
+        const int localSeatIndex = LocalSeatIndex(view);
+        const std::size_t seat = localSeatIndex >= 0 ? static_cast<std::size_t>(localSeatIndex) : view.players.size();
         const bool characterAction = type == ActionType::ChooseCharacter || type == ActionType::ConfirmCharacter;
         const auto phase = characterAction ? Phase::CharacterSelect : Phase::AncientSelect;
         if (view.revision != shownRevision_ || view.phase != phase || seat >= view.players.size())
@@ -1303,7 +1326,7 @@ private:
         }
         if (deckSwitch_ != nullptr)
         {
-            const int localSeat = OnlineGame::Get().lobby().Hosting() ? 0 : (OnlineGame::Get().lobby().GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(OnlineGame::Get().lobby().GuestClient()->Self()) - 1) : 1);
+            const int localSeat = LocalSeatIndex(view);
             deckSwitch_->SetText(deckOwner_ == localSeat ? "查看队友牌组" : "查看我的牌组");
         }
         const int perPage = 8;
@@ -1360,7 +1383,8 @@ private:
     {
         auto& lobby = OnlineGame::Get().lobby();
         const auto view = lobby.AdventureView();
-        const std::size_t seat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
+        const int localSeatIndex = LocalSeatIndex(view);
+        const std::size_t seat = localSeatIndex >= 0 ? static_cast<std::size_t>(localSeatIndex) : view.players.size();
         if (seat >= view.players.size() || (view.phase != Phase::Map && view.phase != Phase::Shop)) return;
         const auto& me = view.players[seat];
         if (!me.potionToken) return;
@@ -1461,21 +1485,26 @@ private:
         const Rect rect(160.0f, 10.0f, 960.0f, 700.0f);
         infoPanel_ = MakeModalRoot(rect);
         const cts::network::OnlineAdventureView view = OnlineGame::Get().lobby().AdventureView();
-        const int localSeat = OnlineGame::Get().lobby().Hosting() ? 0 : (OnlineGame::Get().lobby().GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(OnlineGame::Get().lobby().GuestClient()->Self()) - 1) : 1);
+        const int localSeat = LocalSeatIndex(view);
 
         auto* title = theme::MakeLabel("遗物与药水", 22.0f);
         title->setPosition(rect.getMidX(), rect.getMaxY() - 32.0f);
         infoPanel_->addChild(title);
 
-        const char* seatNames[4] = {"房主", "访客1", "访客2", "访客3"};
-        for (int p = 0; p < 4 && p < static_cast<int>(view.players.size()); ++p)
+        const int shownPlayers = std::min<int>(4, static_cast<int>(view.players.size()));
+        const float gap = shownPlayers <= 2 ? 40.0f : 12.0f;
+        const float columnWidth = (rect.size.width - 60.0f - gap * static_cast<float>(shownPlayers - 1)) /
+                                  static_cast<float>(shownPlayers);
+        for (int p = 0; p < shownPlayers; ++p)
         {
             const auto& player = view.players[static_cast<std::size_t>(p)];
-            const float colX = rect.origin.x + 36.0f + static_cast<float>(p) * 470.0f;
-            const float colWidth = 430.0f;
+            const float colX = rect.origin.x + 30.0f + static_cast<float>(p) * (columnWidth + gap);
+            const float colWidth = columnWidth;
             float y = rect.getMaxY() - 86.0f;
+            const std::string seatName = player.player == 1 ? "房主"
+                : "访客" + std::to_string(player.player > 1 ? player.player - 1 : 1);
 
-            std::string head = std::string(p == localSeat ? "你" : "队友") + "（" + seatNames[p] + "）";
+            std::string head = std::string(p == localSeat ? "你" : "队友") + "（" + seatName + "）";
             head += "  HP " + std::to_string(player.hp) + "/" + std::to_string(player.maxHp);
             head += "  金币 " + std::to_string(player.gold);
             head += "  牌组 " + std::to_string(player.deckSize);
@@ -1559,11 +1588,11 @@ private:
     void addInfoLine(const std::string& text, float size, float x, float y, float width,
                      const Color3B& color, float gap)
     {
-        (void)width;
         (void)gap;
         auto* label = theme::MakeLabel(text, size, color);
         label->setAnchorPoint(Vec2(0.0f, 0.5f));
         label->setPosition(x, y);
+        theme::FitLabelToBox(label, width, 30.0f);
         infoPanel_->addChild(label);
     }
 
@@ -1595,17 +1624,34 @@ private:
             }, !disconnected_, false, 16.0f);
         }
 
-        std::string players;
-        for (std::size_t i = 0; i < view.players.size() && i < 4; ++i)
+        const int playerCount = std::min<int>(4, static_cast<int>(view.players.size()));
+        const float stride = playerCount <= 2 ? 628.0f : 308.0f;
+        const float infoWidth = playerCount <= 2 ? 550.0f : 296.0f;
+        for (int i = 0; i < playerCount; ++i)
         {
-            const auto& p = view.players[i];
-            const float x = 24 + i * 628.f;
-            const bool self = static_cast<int>(i) == localSeat;
-            std::string name = i == 0 ? "房主" : "访客";
+            const auto& p = view.players[static_cast<std::size_t>(i)];
+            const float x = 24.0f + static_cast<float>(i) * stride;
+            const bool self = i == localSeat;
+            const auto playerId = p.player;
+            std::string name = playerId == 1 ? "房主"
+                : (playerCount <= 2 ? "访客" : "访客" + std::to_string(playerId - 1));
             if (self) name += "（你）";
             if (const auto* info = p.character ? cts::content::FindCharacterInfo(
                     static_cast<cts::battle::CharacterDefinitionId>(p.character)) : nullptr)
                 name += " " + std::string(info->name);
+            const std::string status = view.phase == Phase::Map ? (p.vote >= 0 ? "已投票" : "未投票")
+                                                               : (p.done ? "已完成" : "");
+            if (playerCount > 2)
+            {
+                const std::string summary = name + "  HP " + std::to_string(p.hp) + "/" +
+                    std::to_string(p.maxHp) + "  金 " + std::to_string(p.gold) +
+                    "  牌组 " + std::to_string(p.deckSize) +
+                    (status.empty() ? "" : "  " + status);
+                auto* label = AddLabel(summary, 14, Vec2(x, 650), self ? theme::kGold : theme::kText);
+                label->setAnchorPoint(Vec2(0, 0.5f));
+                theme::FitLabelToBox(label, infoWidth, 22);
+                continue;
+            }
             auto* role = AddLabel(name, 16, Vec2(x, 650), self ? theme::kGold : theme::kText);
             role->setAnchorPoint(Vec2(0, 0.5f));
             theme::FitLabelToBox(role, 145, 22);
@@ -1618,8 +1664,6 @@ private:
             auto* gold = AddLabel(std::to_string(p.gold), 16, Vec2(x + 350, 650), theme::kGold);
             theme::FitLabelToBox(gold, 72, 22);
             AddLabel("牌组 " + std::to_string(p.deckSize), 15, Vec2(x + 448, 650));
-            const std::string status = view.phase == Phase::Map ? (p.vote >= 0 ? "已投票" : "未投票")
-                                                               : (p.done ? "已完成" : "");
             AddLabel(status, 15, Vec2(x + 550, 650), theme::kTextDim);
         }
 
@@ -1663,7 +1707,7 @@ private:
         shownPhase_ = view.phase;
 
         auto& lobby = OnlineGame::Get().lobby();
-        const int localSeat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
+        const int localSeat = LocalSeatIndex(view);
 
         if (!lobby.Hosting() && !lobby.GuestAdventureStarted())
         {
@@ -1794,7 +1838,7 @@ private:
                 }
                 else
                 {
-                    AddLabel("双方正在战斗中…", 26.0f, Vec2(640.0f, 360.0f));
+                    AddLabel("队伍正在战斗中…", 26.0f, Vec2(640.0f, 360.0f));
                 }
                 break;
             case cts::network::OnlineAdventurePhase::RewardCards:
@@ -1907,7 +1951,7 @@ private:
 
     void BuildCharacterSelect(const cts::network::OnlineAdventureView& view, int localSeat)
     {
-        AddLabel("双方各自选择并确定角色，可以选择同一角色。", 17.0f, Vec2(640.0f, 620.0f),
+        AddLabel("每名玩家各自选择并确定角色，可以选择同一角色。", 17.0f, Vec2(640.0f, 620.0f),
                  theme::kTextDim);
         if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size())) return;
         const auto& me = view.players[static_cast<std::size_t>(localSeat)];
@@ -1972,11 +2016,18 @@ private:
         AddButton(me.characterConfirmed ? "已确定" : "确定角色", Size(230, 50), Vec2(640.0f, 98.0f),
                   [this]() { SubmitSetup(ActionType::ConfirmCharacter); },
                   canConfirm && !me.characterConfirmed && !pendingSetup_, true, 19.0f);
-        const auto mateSeat = static_cast<std::size_t>(1 - localSeat);
-        if (mateSeat < view.players.size())
+        int waiting = 0;
+        int others = 0;
+        for (std::size_t i = 0; i < view.players.size(); ++i)
         {
-            const auto& mate = view.players[mateSeat];
-            AddLabel(mate.characterConfirmed ? "队友已确定角色" : "队友正在选择角色…",
+            if (static_cast<int>(i) == localSeat) continue;
+            ++others;
+            if (!view.players[i].characterConfirmed) ++waiting;
+        }
+        if (others > 0)
+        {
+            AddLabel(waiting > 0 ? "还有 " + std::to_string(waiting) + " 名玩家正在选择角色…"
+                                 : "其他玩家已确定角色",
                      16.0f, Vec2(982.0f, 108.0f), theme::kTextDim);
         }
     }
@@ -2109,10 +2160,18 @@ private:
     {
         if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size())) return;
         const auto& me = view.players[static_cast<std::size_t>(localSeat)];
-        const auto mateSeat = static_cast<std::size_t>(1 - localSeat);
-        if (mateSeat < view.players.size())
+        int waiting = 0;
+        int others = 0;
+        for (std::size_t i = 0; i < view.players.size(); ++i)
         {
-            AddLabel(view.players[mateSeat].ancientConfirmed ? "队友已确定先古遗物" : "队友正在选择先古遗物…",
+            if (static_cast<int>(i) == localSeat) continue;
+            ++others;
+            if (!view.players[i].ancientConfirmed) ++waiting;
+        }
+        if (others > 0)
+        {
+            AddLabel(waiting > 0 ? "还有 " + std::to_string(waiting) + " 名玩家正在选择先古遗物…"
+                                 : "其他玩家已确定先古遗物",
                      16.0f, Vec2(1045.0f, 115.0f), theme::kTextDim);
         }
         if (me.ancientConfirmed)
@@ -2121,7 +2180,7 @@ private:
                 [&](const auto& option) { return option.id == me.ancientId; });
             AddLabel(chosen == me.ancientChoices.end() ? "你已确定先古遗物" : "你已确定：" + chosen->name,
                      24.0f, Vec2(640.0f, 390.0f), theme::kGold);
-            AddLabel("等待队友确定后进入地图…", 18.0f, Vec2(640.0f, 330.0f), theme::kTextDim);
+            AddLabel("等待其他玩家确定后进入地图…", 18.0f, Vec2(640.0f, 330.0f), theme::kTextDim);
             return;
         }
         if (me.ancientChoices.empty())
@@ -2235,7 +2294,7 @@ private:
         std::string hint;
         if (!routeDraw)
         {
-            hint = "金色为房主，青色为访客。路线不同时随机抽取。";
+            hint = "不同颜色代表不同玩家；路线不同时随机抽取。";
         }
         else if (highlightNode == view.drawChosen && animStep >= 99)
         {
@@ -2244,14 +2303,15 @@ private:
             {
                 if (view.players[p].vote == view.drawChosen)
                 {
-                    who = p == 0 ? "房主" : "访客";
+                    const auto id = view.players[p].player;
+                    who = id == 1 ? "房主" : "访客" + std::to_string(id - 1);
                 }
             }
             hint = "随机抽取结果：抽中了" + who + "的选择";
         }
         else
         {
-            hint = "双方路线不同，正在随机抽取…";
+            hint = "玩家路线不一致，正在随机抽取…";
         }
         AddLabel(hint, 16.0f, Vec2(kDesignWidth * 0.5f, 40.0f),
                  routeDraw ? theme::kGold : theme::kTextDim);
@@ -2336,13 +2396,18 @@ private:
             {
                 if (view.players[p].vote == node.id)
                 {
+                    static const Vec2 offsets[4] = {{-13.0f, 17.0f}, {13.0f, 17.0f},
+                                                    {-13.0f, -17.0f}, {13.0f, -17.0f}};
+                    static const Color3B colors[4] = {Color3B(255, 208, 96), Color3B(96, 210, 220),
+                                                      Color3B(196, 156, 255), Color3B(128, 230, 150)};
+                    const auto id = static_cast<std::size_t>(view.players[p].player);
+                    const Vec2 offset = offsets[p % 4];
+                    const Color3B color = id >= 1 && id <= 4 ? colors[id - 1]
+                        : Color3B(210, 216, 230);
                     auto* marker = DrawNode::create();
-                    const Vec2 offset(p == 0 ? -13.0f : 13.0f, 17.0f);
-                    marker->drawSolidCircle(offset, 7.5f, 0, 16,
-                                            theme::ToColor4F(p == 0 ? Color3B(255, 208, 96)
-                                                                    : Color3B(96, 210, 220)));
+                    marker->drawSolidCircle(offset, 7.5f, 0, 16, theme::ToColor4F(color));
                     root->addChild(marker, 4);
-                    auto* tag = theme::MakeLabel(p == 0 ? "房" : "访", 10.0f);
+                    auto* tag = theme::MakeLabel(id == 1 ? "房" : std::to_string(id > 1 ? id - 1 : 1), 10.0f);
                     tag->setPosition(offset);
                     root->addChild(tag, 5);
                 }
@@ -2375,14 +2440,10 @@ private:
 
     std::string WaitText(const cts::network::OnlineAdventureView& view, int localSeat) const
     {
-        const int other = 1 - localSeat;
-        if (other >= 0 && other < static_cast<int>(view.players.size()))
+        for (std::size_t i = 0; i < view.players.size(); ++i)
         {
-            const auto& mate = view.players[static_cast<std::size_t>(other)];
-            if (!mate.done)
-            {
-                return "等待队友操作…";
-            }
+            if (static_cast<int>(i) != localSeat && !view.players[i].done)
+                return "等待其他玩家操作…";
         }
         return "等待结算…";
     }
@@ -2390,12 +2451,17 @@ private:
     void BuildMateStatus(const cts::network::OnlineAdventureView& view, int localSeat,
                          const Vec2& pos)
     {
-        const int other = 1 - localSeat;
-        if (other >= 0 && other < static_cast<int>(view.players.size()))
+        int waiting = 0;
+        int others = 0;
+        for (std::size_t i = 0; i < view.players.size(); ++i)
         {
-            const auto& mate = view.players[static_cast<std::size_t>(other)];
-            AddLabel(mate.done ? "队友已完成" : "队友正在选择…", 16.0f, pos, theme::kTextDim);
+            if (static_cast<int>(i) == localSeat) continue;
+            ++others;
+            if (!view.players[i].done) ++waiting;
         }
+        if (others == 0) return;
+        AddLabel(waiting > 0 ? "还有 " + std::to_string(waiting) + " 名玩家正在选择…"
+                             : "其他玩家已完成", 16.0f, pos, theme::kTextDim);
     }
 
     void AddPickerCard(const CardRef& card, const Vec2& position, bool selected, float scale,
@@ -2807,10 +2873,18 @@ private:
         }
         AddButton("离开，不置换", Size(220, 46), Vec2(640.0f, 205.0f),
                   [this]() { SubmitEventVote(1); });
-        const auto other = static_cast<std::size_t>(1 - localSeat);
-        if (other < view.players.size())
+        int waiting = 0;
+        int others = 0;
+        for (std::size_t i = 0; i < view.players.size(); ++i)
         {
-            AddLabel(view.players[other].done ? "队友已确认，等你选择后结算。" : "双方各自选择，确认后一起结算。",
+            if (static_cast<int>(i) == localSeat) continue;
+            ++others;
+            if (!view.players[i].done) ++waiting;
+        }
+        if (others > 0)
+        {
+            AddLabel(waiting > 0 ? "还有 " + std::to_string(waiting) + " 名玩家未确认，全部确认后一起结算。"
+                                 : "其他玩家已确认，等你选择后结算。",
                      16.0f, Vec2(640.0f, 150.0f), theme::kTextDim);
         }
     }
@@ -2905,7 +2979,7 @@ private:
         {
             const bool voted = localSeat >= 0 && localSeat < static_cast<int>(view.players.size()) &&
                                view.players[static_cast<std::size_t>(localSeat)].vote >= 0;
-            AddLabel(voted ? "已选择，等待队友。" : "双方各选一项；意见不同时随机采用其中一项。",
+            AddLabel(voted ? "已选择，等待其他玩家。" : "所有玩家各选一项；意见不一致时按投票规则决定。",
                      15.0f, Vec2(640.0f, 165.0f), theme::kTextDim);
         }
     }
@@ -3097,7 +3171,8 @@ private:
     {
         auto& lobby = OnlineGame::Get().lobby();
         const auto view = lobby.AdventureView();
-        const std::size_t localSeat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
+        const int localSeatIndex = LocalSeatIndex(view);
+        const std::size_t localSeat = localSeatIndex >= 0 ? static_cast<std::size_t>(localSeatIndex) : view.players.size();
         if (view.phase != Phase::Shop || view.stage != stage || view.current != node ||
             localSeat >= view.players.size())
         {
@@ -3120,7 +3195,8 @@ private:
     {
         auto& lobby = OnlineGame::Get().lobby();
         const auto view = lobby.AdventureView();
-        const std::size_t localSeat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
+        const int localSeatIndex = LocalSeatIndex(view);
+        const std::size_t localSeat = localSeatIndex >= 0 ? static_cast<std::size_t>(localSeatIndex) : view.players.size();
         if (localSeat < view.players.size() && ShopMirrorStillCurrent(view, view.players[localSeat]))
         {
             const auto& targets = view.players[localSeat].shopRelicCopyTargets;

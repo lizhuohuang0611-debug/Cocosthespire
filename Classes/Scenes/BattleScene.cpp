@@ -620,7 +620,10 @@ void BattleScene::BuildPlayerArea()
 
 void BattleScene::BuildAllyArea()
 {
-    const int ally_seat = online_host_ ? 1 : 0;
+    const BattleViewState& initial = facade_->GetState();
+    const int ally_seat = initial.allies.empty()
+        ? (online_host_ ? 1 : 0)
+        : std::clamp(initial.allies.front().seat - 1, 0, 3);
     const Color3B color = OnlineCharacterColor(ally_seat);
     std::string character_name = OnlineCharacterName(ally_seat);
 
@@ -635,7 +638,7 @@ void BattleScene::BuildAllyArea()
 
     ally_state_label_ = AddPartyBanner(ally_body_, character_name, false);
     ally_hp_ = HealthBar::Create(kPartyBarWidth, true);
-    ally_hp_->SetPoisonPreview(facade_->GetState().ally.poison_preview);
+    ally_hp_->SetPoisonPreview(initial.ally.poison_preview);
     ally_hp_->setPosition(kAllyBarX, 296.0f);
     addChild(ally_hp_, 10);
 
@@ -648,6 +651,38 @@ void BattleScene::BuildAllyArea()
     ally_hp_->setVisible(false);
     ally_status_->setVisible(false);
     ally_state_label_->setVisible(false);
+
+    // 3-4 人时左侧空间不足以摆放三名完整立绘，改用三条紧凑队友栏。
+    party_rows_.clear();
+    for (int i = 0; i < 3; ++i)
+    {
+        PartyRow row;
+        row.root = Node::create();
+        row.root->setPosition(kAllyBarX, 558.0f - i * 74.0f);
+        row.root->setVisible(false);
+        addChild(row.root, 10);
+        auto* plate = DrawNode::create();
+        theme::DrawPanel(plate, Rect(-4.0f, -4.0f, kPartyBarWidth + 8.0f, 70.0f), 8.0f,
+                         theme::ToColor4F(Color3B(18, 16, 18), 0.88f),
+                         theme::ToColor4F(theme::kGold, 0.45f));
+        row.root->addChild(plate);
+        row.name = theme::MakeLabel("", 16.0f, theme::kText);
+        row.name->setAnchorPoint(Vec2(0.0f, 0.5f));
+        row.name->setPosition(4.0f, 54.0f);
+        row.root->addChild(row.name, 1);
+        row.state = theme::MakeLabel("", 14.0f, theme::kTextDim);
+        row.state->setAnchorPoint(Vec2(1.0f, 0.5f));
+        row.state->setPosition(kPartyBarWidth - 4.0f, 54.0f);
+        row.root->addChild(row.state, 1);
+        row.hp = HealthBar::Create(kPartyBarWidth, true);
+        row.hp->setPosition(0.0f, 28.0f);
+        row.root->addChild(row.hp, 1);
+        row.statuses = StatusRow::Create();
+        row.statuses->SetMaxWidth(kPartyBarWidth);
+        row.statuses->setPosition(0.0f, 0.0f);
+        row.root->addChild(row.statuses, 1);
+        party_rows_.push_back(row);
+    }
 }
 
 void BattleScene::BuildEnemies()
@@ -1075,16 +1110,21 @@ void BattleScene::RefreshBars()
     discard_label_->setString("弃牌堆 " + std::to_string(state.discard_pile_size));
     exhaust_label_->setString("消耗堆 " + std::to_string(state.exhaust_pile_size));
 
+    std::vector<AllyView> allies = state.allies;
+    if (allies.empty() && state.ally.present) allies.push_back(state.ally);
+    const bool compact = allies.size() > 1;
+    compact_party_ = compact;
     if (ally_body_ != nullptr && ally_hp_ != nullptr && ally_status_ != nullptr &&
         ally_state_label_ != nullptr)
     {
-        const AllyView& ally = state.ally;
-        ally_body_->setVisible(ally.present);
-        ally_hp_->setVisible(ally.present);
-        ally_status_->setVisible(ally.present);
-        ally_state_label_->setVisible(ally.present);
-        if (ally.present)
+        const bool show_big = !compact && !allies.empty();
+        ally_body_->setVisible(show_big);
+        ally_hp_->setVisible(show_big);
+        ally_status_->setVisible(show_big);
+        ally_state_label_->setVisible(show_big);
+        if (show_big)
         {
+            const AllyView& ally = allies.front();
             ally_hp_->SetValue(ally.hp, ally.max_hp, true);
             ally_hp_->SetBlock(ally.block);
             ally_hp_->SetPoisonPreview(ally.poison_preview);
@@ -1092,6 +1132,30 @@ void BattleScene::RefreshBars()
             UpdatePartyState(ally_state_label_, ally.alive, ally.ready, player_turn);
             ally_body_->setOpacity(ally.alive ? 255 : 178);
         }
+    }
+    for (std::size_t i = 0; i < party_rows_.size(); ++i)
+    {
+        PartyRow& row = party_rows_[i];
+        const bool show = compact && i < allies.size();
+        if (row.root != nullptr) row.root->setVisible(show);
+        if (!show) continue;
+        const AllyView& ally = allies[i];
+        const int seat = std::clamp(ally.seat - 1, 0, 3);
+        if (row.name != nullptr)
+        {
+            row.name->setString("队友 · " + OnlineCharacterName(seat));
+            theme::SetLabelColor(row.name, OnlineCharacterColor(seat));
+            theme::FitLabelToBox(row.name, 104.0f, 24.0f);
+        }
+        if (row.state != nullptr) UpdatePartyState(row.state, ally.alive, ally.ready, player_turn);
+        if (row.hp != nullptr)
+        {
+            row.hp->SetValue(ally.hp, ally.max_hp, true);
+            row.hp->SetBlock(ally.block);
+            row.hp->SetPoisonPreview(ally.poison_preview);
+        }
+        if (row.statuses != nullptr) row.statuses->SetStatuses(ally.statuses);
+        if (row.root != nullptr) row.root->setOpacity(ally.alive ? 255 : 178);
     }
 
     if (potion_bar_ != nullptr)
@@ -1680,10 +1744,16 @@ void BattleScene::ShowPotionTargets(std::size_t slot, int potion_id,
         {
             targets.emplace_back(state.player.id, "自己");
         }
-        if (state.ally.present && state.ally.alive && (definition.canAid ||
-            domain == Domain::LivingPlayers || domain == Domain::OtherLivingPlayers))
+        std::vector<AllyView> allies = state.allies;
+        if (allies.empty() && state.ally.present) allies.push_back(state.ally);
+        for (std::size_t i = 0; i < allies.size(); ++i)
         {
-            targets.emplace_back(-1, state.ally.name);
+            const AllyView& ally = allies[i];
+            if (!ally.alive || !(definition.canAid ||
+                domain == Domain::LivingPlayers || domain == Domain::OtherLivingPlayers)) continue;
+            const int seat = ally.seat > 0 ? ally.seat - 1 : -1;
+            const std::string name = seat >= 0 ? OnlineCharacterName(seat) : ally.name;
+            targets.emplace_back(-static_cast<int>(i) - 2, name);
         }
     }
     if (targets.empty())
@@ -2020,6 +2090,8 @@ std::optional<int> BattleScene::ValidateQueuedPlay(const BattleViewState& state,
         std::none_of(state.enemies.begin(), state.enemies.end(), [&](const auto& enemy) {
             return IsTargetableEnemy(enemy) && enemy.id == play.target_id;
         })) return std::nullopt;
+    if (card.target == TargetType::kSingleAlly && !ValidAllyTarget(state, play.target_id))
+        return std::nullopt;
     return index;
 }
 
@@ -2115,6 +2187,69 @@ void BattleScene::TrySubmitQueuedPlay(const BattleViewState& state)
     }
 }
 
+bool BattleScene::ValidAllyTarget(const BattleViewState& state, int target_id) const
+{
+    if (target_id >= 0) return false;
+    const int index = target_id == -1 ? 0 : -target_id - 2;
+    if (state.allies.empty())
+    {
+        return state.ally.present && state.ally.alive && index == 0;
+    }
+    return index >= 0 && static_cast<std::size_t>(index) < state.allies.size() &&
+           state.allies[static_cast<std::size_t>(index)].present &&
+           state.allies[static_cast<std::size_t>(index)].alive;
+}
+
+cocos2d::Node* BattleScene::AllyVisual(int index) const
+{
+    if (compact_party_)
+        return index >= 0 && static_cast<std::size_t>(index) < party_rows_.size()
+            ? party_rows_[static_cast<std::size_t>(index)].root : nullptr;
+    return index == 0 ? ally_body_ : nullptr;
+}
+
+void BattleScene::ShowAllyTargetPicker(const CardViewData& card, int hand_index,
+                                       int instance_id, bool dragged)
+{
+    (void)instance_id;
+    const auto& state = facade_->GetState();
+    std::vector<AllyView> allies = state.allies;
+    if (allies.empty() && state.ally.present) allies.push_back(state.ally);
+    std::vector<std::pair<int, std::string>> targets;
+    for (std::size_t i = 0; i < allies.size(); ++i)
+    {
+        if (!allies[i].alive) continue;
+        const int seat = allies[i].seat > 0 ? allies[i].seat - 1 : -1;
+        targets.emplace_back(-static_cast<int>(i) - 2,
+                             seat >= 0 ? OnlineCharacterName(seat) : allies[i].name);
+    }
+    if (targets.empty())
+    {
+        hand_->RejectCard(instance_id);
+        Toast::Show(this, "没有可选的存活队友");
+        return;
+    }
+    const float height = 140.0f + targets.size() * 64.0f;
+    auto* panel = BeginPotionPanel(520.0f, height,
+        card.name + " · 选择队友目标");
+    float y = (kDesignHeight + height) * 0.5f - 90.0f;
+    for (const auto& [id, name] : targets)
+    {
+        auto* button = FlatButton::Create(name, Size(360, 48),
+            [this, card, id, hand_index, dragged]() {
+                (void)hand_index;
+                ClosePotionPanel();
+                OnPlayRequested(card, id, dragged);
+            });
+        button->setPosition(kDesignWidth * 0.5f, y);
+        panel->addChild(button);
+        y -= 64.0f;
+    }
+    auto* cancel = FlatButton::Create("取消", Size(160, 44), [this]() { ClosePotionPanel(); });
+    cancel->setPosition(kDesignWidth * 0.5f, (kDesignHeight - height) * 0.5f + 40.0f);
+    panel->addChild(cancel);
+}
+
 void BattleScene::OnPlayRequested(const CardViewData& released, int target_id, bool dragged)
 {
     const auto& state = facade_->GetState();
@@ -2132,7 +2267,27 @@ void BattleScene::OnPlayRequested(const CardViewData& released, int target_id, b
         Toast::Show(this, "卡牌已变化，请重新出牌");
         return;
     }
-    if (target_id == -2)
+    if (card.target == TargetType::kSingleAlly)
+    {
+        int alive = 0;
+        for (const auto& ally : state.allies) alive += ally.present && ally.alive ? 1 : 0;
+        if (state.allies.empty() && state.ally.present && state.ally.alive) alive = 1;
+        if (target_id == -1)
+        {
+            if (alive == 1) target_id = -2;
+            else if (alive > 1)
+            {
+                ShowAllyTargetPicker(card, *index, instance_id, dragged);
+                return;
+            }
+        }
+        if (!ValidAllyTarget(state, target_id))
+        {
+            Toast::Show(this, "请选择一名存活队友");
+            return;
+        }
+    }
+    if (target_id == -2 && card.target == TargetType::kSingleEnemy)
     {
         int alive = 0;
         int only_enemy = -1;
@@ -2320,7 +2475,10 @@ float BattleScene::ApplyEvent(const BattleEvent& event)
         }
         case BattleEventType::kBlockGained:
             if (event.target_id == 0) battle_art::Act(player_body_, 2, 9);
-            if (event.target_id == -1) battle_art::Act(ally_body_, 2, 9);
+            if (event.target_id < 0)
+            {
+                if (auto* ally = AllyVisual(-event.target_id - 1)) battle_art::Act(ally, 2, 9);
+            }
             ShowFloating(PositionOf(event.target_id) + Vec2(0, 44),
                          "+" + std::to_string(event.value) + " 盾", theme::kBlock);
             delay = 0.24f;
@@ -2519,6 +2677,11 @@ void BattleScene::ShakeAt(const Vec2& position)
     for (auto* hero : {player_body_, ally_body_})
         if (hero && hero->getPosition().distance(position) < 1.0f)
             battle_art::Recoil(hero);
+    for (const auto& row : party_rows_)
+    {
+        if (row.root && row.root->isVisible() && row.root->getPosition().distance(position) < 1.0f)
+            battle_art::Recoil(row.root);
+    }
 }
 
 Vec2 BattleScene::PositionOf(int entity_id) const
@@ -2527,9 +2690,10 @@ Vec2 BattleScene::PositionOf(int entity_id) const
     {
         return player_body_ != nullptr ? player_body_->getPosition() : Vec2(kPlayerX, kPlayerY);
     }
-    if (entity_id == -1 && ally_body_ != nullptr)
+    if (entity_id < 0)
     {
-        return ally_body_->getPosition();
+        if (auto* ally = AllyVisual(-entity_id - 1)) return ally->getPosition();
+        if (ally_body_ != nullptr) return ally_body_->getPosition();
     }
     for (const auto& widget : enemies_)
     {

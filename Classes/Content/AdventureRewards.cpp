@@ -175,7 +175,7 @@ bool AdventureRun::ChooseBossRelic(PlayerId player, StageBoss boss, RelicDefinit
   if (!choice || !assets.AddRelic(id)) return false;
   const auto& rooms = rooms_.Rooms();
   RoomRandom random(seed_, player, rooms.Map().stage, *rooms.Current(), 0x434F5000u);
-  const bool duo = resources_.Players().size() == 2;
+  const bool duo = resources_.Players().size() > 1;
   if (choice->upgradedCopy) {
     if (!p.canAddCard || p.deck.size() >= 4096) return false;
     p.deck[*stamp] = *choice->upgradedCopy;
@@ -249,7 +249,7 @@ bool AdventureRun::PrepareShop(AdventureResources& resources, int stage, MapNode
   for (const auto& p : resources.Players()) {
     auto& shops = resources.assets_.at(p.player).shops;
     RoomRandom random(seed_, p.player, stage, node, 0x53485000u);
-    auto shop = GenerateShop(p.character, resources.Players().size() == 2, stage, random);
+    auto shop = GenerateShop(p.character, resources.Players().size() > 1, stage, random);
     if (shop.cards.size() != 6 || shop.potions.size() != 3) return false;
     shops.emplace(std::make_pair(stage, node), std::move(shop));
   }

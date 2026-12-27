@@ -362,7 +362,7 @@ bool TestDecodeFieldAndUtf8Errors()
                      "reply maxPlayers 1 InvalidField");
     ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 1, 5, 0, "R", "H"), packet) ==
                          DiscoveryDecodeStatus::InvalidField,
-                     "reply maxPlayers 3 InvalidField");
+                     "reply maxPlayers 5 InvalidField");
     ok = ok && Check(Decode(ReplyBytes(9, 4, 37020, 1, 2, 3, "R", "H"), packet) ==
                          DiscoveryDecodeStatus::InvalidField,
                      "reply phase 3 InvalidField");

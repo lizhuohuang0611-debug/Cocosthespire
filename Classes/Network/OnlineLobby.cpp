@@ -202,7 +202,6 @@ struct HostSetupState
 {
     HostSetupSeat seats[4];
     OnlineCardNoticeHistory cardNotices;
-    std::uint64_t lastGuestRequest = 0;
 };
 
 OnlineLobby::OnlineLobby() = default;
@@ -261,7 +260,8 @@ bool OnlineLobby::StartHostInternal(const std::string& roomName, const std::stri
     hostRoomName_ = roomName;
     hostRoomId_ = actualRoom;
     hostClient_ = std::make_unique<HostBattleClient>(*host_);
-    lastGuestFlowRequest_ = 0;
+    lastSetupRequest_.fill(0);
+    lastFlowRequest_.fill(0);
     lastError_.clear();
     return true;
 }
@@ -305,12 +305,14 @@ bool OnlineLobby::StartAdventureHost(const std::string& roomName, const std::str
     lastBroadcastRevision_ = 0;
     hasBroadcastRevision_ = false;
     pendingGuestActions_.clear();
+    activeSeats_.clear();
     lastGuestJoined_ = false;
-    lastGuestFlowRequest_ = 0;
+    lastSetupRequest_.fill(0);
+    lastFlowRequest_.fill(0);
     host_->SetAdventureHandler(
-        [this](protocol::PlayerId, const std::vector<std::uint8_t>& payload)
+        [this](protocol::PlayerId player, const std::vector<std::uint8_t>& payload)
         {
-            pendingGuestActions_.push_back(payload);
+            pendingGuestActions_.emplace_back(player, payload);
         });
     lastError_.clear();
     return true;
@@ -377,6 +379,10 @@ void OnlineLobby::PollHost()
     {
         discoveryHost_->Poll();
     }
+    if (flow_ && host_->ActiveBattle().has_value())
+    {
+        flow_->AdoptActiveBattle(*host_->ActiveBattle());
+    }
     if (host_->PendingRestoredBattle().has_value() && host_->AllGuestsJoined())
     {
         const protocol::RoomState state = host_->CurrentRoom();
@@ -405,6 +411,36 @@ std::uint64_t OnlineLobby::CurrentAdventureRevision() const
     return flow_ ? flow_->Revision() : 0;
 }
 
+int OnlineLobby::ActiveSeatIndex(protocol::PlayerId player) const
+{
+    for (std::size_t i = 0; i < activeSeats_.size(); ++i)
+        if (activeSeats_[i] == player) return static_cast<int>(i);
+    return -1;
+}
+
+void OnlineLobby::RefreshActiveSeats()
+{
+    activeSeats_.clear();
+    if (hostRun_ && !setupPhase_)
+    {
+        for (const auto& player : hostRun_->Resources().Players())
+        {
+            activeSeats_.push_back(protocol::PlayerId{
+                static_cast<std::uint64_t>(player.player)});
+        }
+        return;
+    }
+    if (!host_) return;
+    for (const auto& player : host_->CurrentRoom().players)
+        activeSeats_.push_back(player.player);
+}
+
+void OnlineLobby::ResetGuestRequestTracking()
+{
+    lastSetupRequest_.fill(0);
+    lastFlowRequest_.fill(0);
+}
+
 void OnlineLobby::ProcessHostAdventure()
 {
     if (!host_ || !adventureStarted_)
@@ -412,8 +448,14 @@ void OnlineLobby::ProcessHostAdventure()
         return;
     }
     const bool joined = host_->AllGuestsJoined();
-    const bool guestSavedQuit = host_->TakeGuestSavedQuit();
-    const bool guestLeft = host_->TakeGuestLeft();
+    bool guestSavedQuit = false;
+    bool guestLeft = false;
+    for (const auto player : activeSeats_)
+    {
+        if (player == protocol::kHostPlayer) continue;
+        guestSavedQuit = host_->TakeGuestSavedQuit(player) || guestSavedQuit;
+        guestLeft = host_->TakeGuestLeft(player) || guestLeft;
+    }
     if (guestLeft || guestSavedQuit)
     {
         // A final frame and a leave request can arrive in the same host poll.
@@ -422,10 +464,45 @@ void OnlineLobby::ProcessHostAdventure()
         TrySettleHostBattle();
         if (setupPhase_ && guestLeft && setup_)
         {
-            for (std::size_t i = 1; i < 4; ++i)
-                setup_->seats[i].random.engine.seed(runSeed_ ^ (0x9E3779B97F4A7C15ULL + i));
-            setup_->lastGuestRequest = 0;
-            TouchSetup();
+            // A participant left before the adventure was created. Compact the
+            // remaining setup seats so the host can continue with the players
+            // who are still present (as long as at least one guest remains).
+            std::vector<protocol::PlayerId> nextActive;
+            for (const auto& player : host_->CurrentRoom().players) nextActive.push_back(player.player);
+            if (nextActive.size() < 2)
+            {
+                setup_.reset();
+                setupPhase_ = false;
+                adventureStarted_ = false;
+                activeSeats_.clear();
+                pendingGuestActions_.clear();
+                ResetGuestRequestTracking();
+            }
+            else
+            {
+                HostSetupState compact;
+                bool ok = true;
+                for (std::size_t newIndex = 0; newIndex < nextActive.size(); ++newIndex)
+                {
+                    const auto player = nextActive[newIndex];
+                    const auto found = std::find(activeSeats_.begin(), activeSeats_.end(), player);
+                    if (found == activeSeats_.end())
+                    {
+                        ok = false;
+                        break;
+                    }
+                    const auto oldIndex = static_cast<std::size_t>(found - activeSeats_.begin());
+                    compact.seats[newIndex] = std::move(setup_->seats[oldIndex]);
+                    compact.cardNotices[newIndex] = setup_->cardNotices[oldIndex];
+                }
+                if (ok)
+                {
+                    setup_ = std::make_unique<HostSetupState>(std::move(compact));
+                    activeSeats_ = std::move(nextActive);
+                    ResetGuestRequestTracking();
+                    TouchSetup();
+                }
+            }
         }
         else if (flow_ && !setupPhase_ && !IsTerminalAdventurePhase(flow_->Phase()))
         {
@@ -435,7 +512,7 @@ void OnlineLobby::ProcessHostAdventure()
                 currentPhase == OnlineAdventurePhase::RouteDraw;
             if (guestLeft || (guestSavedQuit && !wasInBattle && !atSafePoint))
             {
-                lastGuestFlowRequest_ = 0;
+                ResetGuestRequestTracking();
                 RollbackHostRoomToEntry();
             }
         }
@@ -445,34 +522,30 @@ void OnlineLobby::ProcessHostAdventure()
     {
         lastGuestJoined_ = joined;
         joinedChanged = true;
-        if (setup_)
-        {
-            setup_->lastGuestRequest = 0;
-        }
-        lastGuestFlowRequest_ = 0;
+        ResetGuestRequestTracking();
     }
-    std::vector<std::vector<std::uint8_t>> actions;
+    std::vector<std::pair<protocol::PlayerId, std::vector<std::uint8_t>>> actions;
     actions.swap(pendingGuestActions_);
-    for (const auto& payload : actions)
+    for (const auto& [sender, payload] : actions)
     {
         OnlineAdventureAction action;
-        if (!DecodeOnlineAdventureAction(payload, action))
-        {
-            continue;
-        }
+        if (!DecodeOnlineAdventureAction(payload, action)) continue;
+        const int seat = ActiveSeatIndex(sender);
+        if (seat < 0) continue;
         if (setupPhase_)
         {
             // Starter clicks toggle a slot. Do not apply the same guest request twice.
-            if (joined && action.requestId > setup_->lastGuestRequest)
+            if (joined && action.requestId > lastSetupRequest_[seat])
             {
-                setup_->lastGuestRequest = action.requestId;
-                ApplySetupAction(1, action);
+                lastSetupRequest_[seat] = action.requestId;
+                ApplySetupAction(seat, action);
             }
         }
-        else if (flow_ && joined && action.requestId > lastGuestFlowRequest_)
+        else if (flow_ && joined && action.requestId > lastFlowRequest_[seat])
         {
-            lastGuestFlowRequest_ = action.requestId;
-            flow_->Apply(cts::battle::PlayerId{2}, action);
+            lastFlowRequest_[seat] = action.requestId;
+            flow_->Apply(cts::battle::PlayerId{
+                static_cast<std::uint64_t>(sender)}, action);
         }
     }
     if (setupPhase_)
@@ -533,7 +606,8 @@ void OnlineLobby::TouchSetup()
 
 bool OnlineLobby::ApplySetupAction(int seat, const OnlineAdventureAction& action)
 {
-    if (!setup_ || seat < 0 || seat > 3 || (seat > 0 && !host_->AllGuestsJoined()))
+    if (!setup_ || seat < 0 || seat >= static_cast<int>(activeSeats_.size()) ||
+        (seat > 0 && !host_->AllGuestsJoined()))
     {
         return false;
     }
@@ -586,9 +660,10 @@ bool OnlineLobby::ApplySetupAction(int seat, const OnlineAdventureAction& action
         return true;
     }
 
-    if (!setup_->seats[0].characterConfirmed || !setup_->seats[1].characterConfirmed ||
-        !setup_->seats[2].characterConfirmed || !setup_->seats[3].characterConfirmed ||
-        !target.offer || target.ancientResult)
+    bool allCharacters = true;
+    for (std::size_t i = 0; i < activeSeats_.size() && i < 4; ++i)
+        allCharacters = allCharacters && setup_->seats[i].characterConfirmed;
+    if (!allCharacters || !target.offer || target.ancientResult)
     {
         return false;
     }
@@ -694,7 +769,7 @@ bool OnlineLobby::TryFinishSetup()
     {
         return false;
     }
-    for (int i = 0; i < 4; ++i)
+    for (std::size_t i = 0; i < activeSeats_.size() && i < 4; ++i)
     {
         if (!setup_->seats[i].characterConfirmed || !setup_->seats[i].ancientResult)
         {
@@ -710,10 +785,11 @@ bool OnlineLobby::TryFinishSetup()
     try
     {
         std::vector<cts::content::AdventureSeat> seats;
-        for (int i = 0; i < 4; ++i)
+        for (std::size_t i = 0; i < activeSeats_.size() && i < 4; ++i)
         {
             cts::content::AdventureSeat seat;
-            seat.player = static_cast<cts::battle::PlayerId>(i + 1);
+            seat.player = static_cast<cts::battle::PlayerId>(
+                static_cast<std::uint64_t>(activeSeats_[i]));
             seat.character = static_cast<cts::battle::CharacterDefinitionId>(setup_->seats[i].character);
             seat.ancient = setup_->seats[i].ancientResult;
             seats.push_back(std::move(seat));
@@ -743,6 +819,8 @@ bool OnlineLobby::TryFinishSetup()
         flow_->Initialize(setup_->cardNotices);
         setupPhase_ = false;
         setup_.reset();
+        RefreshActiveSeats();
+        ResetGuestRequestTracking();
         hasBroadcastRevision_ = false;
         lastError_.clear();
         return true;
@@ -758,21 +836,20 @@ OnlineAdventureView OnlineLobby::BuildSetupView()
 {
     OnlineAdventureView view;
     view.revision = setupRevision_;
-    const bool bothChars = setup_ &&
-                           setup_->seats[0].characterConfirmed &&
-                           setup_->seats[1].characterConfirmed && setup_->seats[2].characterConfirmed &&
-                           setup_->seats[3].characterConfirmed;
+    bool bothChars = setup_ != nullptr;
+    for (std::size_t i = 0; i < activeSeats_.size() && i < 4; ++i)
+        bothChars = bothChars && setup_ && setup_->seats[i].characterConfirmed;
     view.phase = bothChars ? OnlineAdventurePhase::AncientSelect : OnlineAdventurePhase::CharacterSelect;
     view.stage = 1;
     if (!setup_)
     {
         return view;
     }
-    for (int i = 0; i < 4; ++i)
+    for (std::size_t i = 0; i < activeSeats_.size() && i < 4; ++i)
     {
         const HostSetupSeat& seat = setup_->seats[i];
         OnlinePlayerAdventureView pv;
-        pv.player = static_cast<std::uint64_t>(i + 1);
+        pv.player = static_cast<std::uint64_t>(activeSeats_[i]);
         pv.character = seat.character;
         pv.characterConfirmed = seat.characterConfirmed;
         pv.ancientSelection = seat.ancientSelection;
@@ -1023,7 +1100,7 @@ bool OnlineLobby::SaveHostAndQuit()
         seat.displayName = player.displayName;
         if (!player.isHost)
         {
-            seat.credential = host_->GuestCredential();
+            seat.credential = host_->PlayerCredential(player.player);
         }
         for (const OnlinePlayerAdventureView& pv : view.players)
         {
@@ -1113,7 +1190,8 @@ bool OnlineLobby::RestoreHostFromSave(const RoomDiscoveryConfig& config)
     setupRevision_ = 0;
     pendingGuestActions_.clear();
     lastGuestJoined_ = false;
-    lastGuestFlowRequest_ = 0;
+    lastSetupRequest_.fill(0);
+    lastFlowRequest_.fill(0);
     hasBroadcastRevision_ = false;
     lastBroadcastRevision_ = 0;
     routeDrawPending_ = false;
@@ -1133,9 +1211,10 @@ bool OnlineLobby::RestoreHostFromSave(const RoomDiscoveryConfig& config)
     {
         if (!seat.isHost)
         {
-            host_->RestoreGuestSeat(seat.displayName, seat.credential);
+            host_->RestorePlayerSeat(seat.player, seat.displayName, seat.credential);
         }
     }
+    RefreshActiveSeats();
     // HostSession can arm a recovery battle only after the saved guest seat is
     // reserved. Without a reservation, leave the fight queued in the flow.
     if (point.atRoomEntry && host_->Resumable())
@@ -1152,9 +1231,9 @@ bool OnlineLobby::RestoreHostFromSave(const RoomDiscoveryConfig& config)
         }
     }
     host_->SetAdventureHandler(
-        [this](protocol::PlayerId, const std::vector<std::uint8_t>& payload)
+        [this](protocol::PlayerId player, const std::vector<std::uint8_t>& payload)
         {
-            pendingGuestActions_.push_back(payload);
+            pendingGuestActions_.emplace_back(player, payload);
         });
     lastError_.clear();
     return true;
@@ -1201,7 +1280,9 @@ void OnlineLobby::StopHost()
     hostName_.clear();
     hostRoomName_.clear();
     hostRoomId_ = 0;
-    lastGuestFlowRequest_ = 0;
+    activeSeats_.clear();
+    lastSetupRequest_.fill(0);
+    lastFlowRequest_.fill(0);
 }
 
 bool OnlineLobby::Hosting() const
@@ -1260,8 +1341,12 @@ bool OnlineLobby::BothReady() const
         return false;
     }
     const protocol::RoomState state = host_->CurrentRoom();
-    return state.phase == protocol::RoomPhase::Lobby && state.players.size() == 4 &&
-           state.players[0].ready && state.players[1].ready;
+    if (state.phase != protocol::RoomPhase::Lobby || state.players.size() < 2) return false;
+    for (const auto& player : state.players)
+    {
+        if (!player.connected || !player.ready) return false;
+    }
+    return true;
 }
 
 bool OnlineLobby::StartAdventure()
@@ -1278,7 +1363,7 @@ bool OnlineLobby::StartAdventure()
     }
     if (!BothReady())
     {
-        lastError_ = "需要双方都准备后才能开始冒险";
+        lastError_ = "需要所有在场玩家准备后才能开始冒险";
         return false;
     }
     if (adventureStarted_)
@@ -1286,12 +1371,22 @@ bool OnlineLobby::StartAdventure()
         lastError_ = "冒险已经开始";
         return false;
     }
+    RefreshActiveSeats();
+    if (activeSeats_.size() < 2) return false;
+    host_->LockJoins();
+    for (const auto player : activeSeats_)
+    {
+        if (player == protocol::kHostPlayer) continue;
+        (void)host_->TakeGuestSavedQuit(player);
+        (void)host_->TakeGuestLeft(player);
+    }
+    ResetGuestRequestTracking();
     adventureStarted_ = true;
     setupPhase_ = true;
     setup_ = std::make_unique<HostSetupState>();
     setup_->seats[0].random.engine.seed(runSeed_ ^ 0xC0FFEE123456789ULL);
     for (std::size_t i = 1; i < 4; ++i)
-        setup_->seats[i].random.engine.seed(runSeed_ ^ (0x9E3779B97F4A7C15ULL + i));
+        setup_->seats[i].random.engine.seed(runSeed_ ^ (0x9E3779B97F4A7C15ULL + (i - 1)));
     setupRevision_ = 0;
     TouchSetup();
     hasBroadcastRevision_ = false;
