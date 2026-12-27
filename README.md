@@ -1,23 +1,17 @@
-# CocosTheSpire · 场景、界面与游戏交互
+# 场景、界面与游戏交互
 
-**高明轩** · `feature/c-ui` · [分支提交记录](https://github.com/lizhuohuang0611-debug/Cocosthespire/commits/feature/c-ui/)
+本模块负责玩家在主菜单、角色选择、地图、战斗和结算之间的操作流程，将游戏状态转换为画面、动画和音频反馈。
 
-负责将游戏状态呈现给玩家，并将点击、拖动和选牌等输入转换为游戏操作。主要工作包括地图导航、战斗交互、奖励界面和音频表现。
+## 地图与场景导航
 
-## 从地图选择到战后奖励
+地图展示当前位置、可选路线和房间类型。鼠标悬停在图例上时，对应类型的节点会高亮，方便玩家比较路线。进入奖励界面后，玩家仍可查看地图和牌组，再决定是否选牌。
 
-1. [SceneRouter.cpp](Classes/Common/SceneRouter.cpp)　统一处理场景切换，串联角色选择、地图、战斗和结算。
-2. [MapScene.cpp](Classes/Scenes/MapScene.cpp)　展示路线与节点图例，处理节点选择和类型高亮。
-3. [BattleScene.cpp](Classes/Scenes/BattleScene.cpp)　显示手牌、能量与敌人意图，接收出牌和目标选择，按战斗更新刷新画面。
-4. [MusicManager.cpp](Classes/Audio/MusicManager.cpp)　管理背景音乐播放与切换。
+## 战斗交互
 
-## 验证与阅读
+- 展示双方生命、格挡、状态、手牌、能量和敌人意图，帮助玩家判断出牌顺序。
+- 处理卡牌选择、拖动、目标指定、药水使用和结束回合。遇到额外选牌时，显示候选卡牌并支持滚动浏览。
+- 根据战斗结果更新数值和牌区，通过动画与战斗日志呈现伤害、抽牌和状态变化。
 
-进入地图后，将鼠标移到图例上检查同类节点高亮。完成战斗后，检查战利品界面的地图、牌组入口及滚动选牌。详见[界面与交互设计](docs/成员C-界面与交互设计.md)。
+## 奖励与辅助界面
 
-## 代表提交
-
-- [`69e7c8a`](https://github.com/lizhuohuang0611-debug/Cocosthespire/commit/69e7c8ae8d4e54cdcc84545be343f49c01de0919) feat(ui): 地图增加节点图例与类型悬停高亮
-- [`e9012e5`](https://github.com/lizhuohuang0611-debug/Cocosthespire/commit/e9012e5494617261679b351df8ee1019438eab1f) feat(audio): 主界面音乐替换并默认开启
-
-[项目首页与运行说明](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/main) · [团队集成分支](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/develop)
+战后展示候选卡牌、遗物和跳过入口。商店、火堆和事件界面根据当前资源提供可用操作。新手教程引导玩家完成首次战斗，图鉴用于比较卡牌升级前后的效果。音频模块管理主菜单和游戏场景的背景音乐。
