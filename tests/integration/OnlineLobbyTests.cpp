@@ -5,7 +5,6 @@
   说    明：使用临时 UDP 发现端口，避免与本机其他测试或真实房间冲突。
  ***************************************************************************/
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -1070,12 +1069,11 @@ void StartOnlineAdventure(network::OnlineLobby& host, network::OnlineLobby& gues
 }
 
 void RequireSharedStatistics(const network::OnlineAdventureView& host,
-                             const network::OnlineAdventureView& guest,
-                             std::size_t expectedSeats = 2) {
-  Require(host.statistics && guest.statistics && host.statistics->seats.size() == expectedSeats &&
-              guest.statistics->seats.size() == expectedSeats && host.players.size() == expectedSeats &&
-              guest.players.size() == expectedSeats,
-          "Host and guest must each receive all recap seats");
+                             const network::OnlineAdventureView& guest) {
+  Require(host.statistics && guest.statistics && host.statistics->seats.size() == 2 &&
+              guest.statistics->seats.size() == 2 && host.players.size() == 2 &&
+              guest.players.size() == 2,
+          "Host and guest must each receive both recap seats");
   const auto projection = cts::content::RunStatisticsEncoding::OnlineProjection;
   const auto bytes = cts::content::EncodeRunStatistics(*host.statistics, projection);
   Require(!bytes.empty() && bytes == cts::content::EncodeRunStatistics(*guest.statistics) &&
@@ -3132,15 +3130,14 @@ void CheckT23Arena(bool rematch) {
   std::cout << "[PASS] OnlineAdventureFlow: T23 " << (rematch ? "rematch relics" : "take gold") << '\n';
 }
 
-void CheckFullOnlineAdventureFlow(int playerCount) {
+void CheckFullOnlineAdventureFlow() {
   constexpr std::uint64_t seed = 236;
   auto map = cts::content::GenerateStageMap(1, seed);
   Require(map.has_value(), "Stage map generation failed");
   FlowStrongSeat strong;
   std::vector<cts::content::AdventureSeat> seats;
-  for (int seat = 0; seat < playerCount; ++seat) {
-    seats.push_back(strong.Seat(cts::battle::PlayerId{static_cast<std::uint64_t>(seat + 1)}));
-  }
+  seats.push_back(strong.Seat(cts::battle::PlayerId{1}));
+  seats.push_back(strong.Seat(cts::battle::PlayerId{2}));
   cts::content::AdventureRun run(seats, std::move(*map), seed);
   network::OnlineAdventureFlow flow(run, seed);
   flow.Initialize();
@@ -3188,9 +3185,8 @@ void CheckFullOnlineAdventureFlow(int playerCount) {
       network::OnlineAdventureAction action;
       action.type = network::OnlineAdventureActionType::MapVote;
       action.arg = chosen;
-      for (int seat = 0; seat < playerCount; ++seat) {
-        Require(submit(seat, action), "Flow map vote failed");
-      }
+      Require(submit(0, action), "Flow host map vote failed");
+      Require(submit(1, action), "Flow guest map vote failed");
       const auto next = flow.View();
       Require(next.current == chosen, "Same vote did not enter node");
       ++visited_types[static_cast<int>(next.phase)];
@@ -3206,7 +3202,7 @@ void CheckFullOnlineAdventureFlow(int playerCount) {
               "Flow battle finish failed");
     } else if (view.phase == network::OnlineAdventurePhase::RewardCards) {
       bool any = false;
-      for (int seat = 0; seat < playerCount; ++seat) {
+      for (int seat = 0; seat < 2; ++seat) {
         const auto& pv = view.players[static_cast<std::size_t>(seat)];
         if (pv.done) continue;
         network::OnlineAdventureAction action;
@@ -3219,7 +3215,7 @@ void CheckFullOnlineAdventureFlow(int playerCount) {
       Require(any, "RewardCards phase has no pending seat");
     } else if (view.phase == Phase::RewardPotion) {
       bool any = false;
-      for (int seat = 0; seat < playerCount; ++seat) {
+      for (int seat = 0; seat < 2; ++seat) {
         const auto& pv = view.players.at(static_cast<std::size_t>(seat));
         if (pv.done) continue;
         Require(submit(seat, PotionAction(Action::ChoosePotionReward, pv, -2)), "Flow potion skip failed");
@@ -3229,7 +3225,7 @@ void CheckFullOnlineAdventureFlow(int playerCount) {
     } else if (view.phase == network::OnlineAdventurePhase::RewardRelic ||
                view.phase == network::OnlineAdventurePhase::Chest ||
                view.phase == network::OnlineAdventurePhase::Shop) {
-      for (int seat = 0; seat < playerCount; ++seat) {
+      for (int seat = 0; seat < 2; ++seat) {
         const auto& pv = view.players[static_cast<std::size_t>(seat)];
         if (pv.done) continue;
         network::OnlineAdventureAction action;
@@ -3251,7 +3247,7 @@ void CheckFullOnlineAdventureFlow(int playerCount) {
       }
     } else if (view.phase == network::OnlineAdventurePhase::RewardBossRelic) {
       bool any = false;
-      for (int seat = 0; seat < playerCount; ++seat) {
+      for (int seat = 0; seat < 2; ++seat) {
         const auto& pv = view.players[static_cast<std::size_t>(seat)];
         if (pv.done) continue;
         Require(!pv.relicChoices.empty(), "Boss relic choices missing");
@@ -3275,7 +3271,7 @@ void CheckFullOnlineAdventureFlow(int playerCount) {
       Require(any, "Boss relic phase has no pending seat");
     } else if (view.phase == network::OnlineAdventurePhase::Campfire) {
       bool any = false;
-      for (int seat = 0; seat < playerCount; ++seat) {
+      for (int seat = 0; seat < 2; ++seat) {
         const auto& pv = view.players[static_cast<std::size_t>(seat)];
         if (pv.done) continue;
         network::OnlineAdventureAction action;
@@ -3288,7 +3284,7 @@ void CheckFullOnlineAdventureFlow(int playerCount) {
       Require(any, "Campfire phase has no pending seat");
     } else if (view.phase == network::OnlineAdventurePhase::Event) {
       bool any = false;
-      for (int seat = 0; seat < playerCount && !any; ++seat) {
+      for (int seat = 0; seat < 2 && !any; ++seat) {
         const auto& pv = view.players[static_cast<std::size_t>(seat)];
         if (pv.eventTargetOption >= 0 && !pv.done) {
           Require(pv.eventTargetSlots.size() >= pv.eventTargetMin, "Flow event cannot satisfy its target rule");
@@ -3320,7 +3316,7 @@ void CheckFullOnlineAdventureFlow(int playerCount) {
       Require(any, "Event phase cannot accept any vote");
     } else if (view.phase == network::OnlineAdventurePhase::EventCards) {
       bool any = false;
-      for (int seat = 0; seat < playerCount; ++seat) {
+      for (int seat = 0; seat < 2; ++seat) {
         const auto& pv = view.players[static_cast<std::size_t>(seat)];
         if (pv.done || pv.cards.empty()) continue;
         network::OnlineAdventureAction action;
@@ -3345,23 +3341,21 @@ void CheckFullOnlineAdventureFlow(int playerCount) {
         }
         throw std::runtime_error(detail);
       }
-      Require(view.stage == 4 &&
-                  run.Resources().Players().size() == static_cast<std::size_t>(playerCount),
+      Require(view.stage == 4 && run.Resources().Players().size() == 2,
               "Full online adventure final stage or players invalid");
-      RequireSharedStatistics(view, decoded, static_cast<std::size_t>(playerCount));
+      RequireSharedStatistics(view, decoded);
       Require(view.statistics->outcome == battle::BattleOutcome::Victory &&
                   !view.statistics->active && !view.statistics->fights.empty() &&
                   view.statistics->fights.back().room == content::RoomType::Dragon &&
                   view.statistics->fights.back().outcome == battle::BattleOutcome::Victory &&
-                  view.statistics->fights.back().seats.size() ==
-                      static_cast<std::size_t>(playerCount),
-              "Dragon victory must survive the view codec as a settled recap");
+                  view.statistics->fights.back().seats.size() == 2,
+              "Dragon victory must survive the view codec as a settled two-seat recap");
       Require(visited_types.count(static_cast<int>(network::OnlineAdventurePhase::Event)) > 0 &&
                   visited_types.count(static_cast<int>(network::OnlineAdventurePhase::Shop)) > 0,
               "Full flow did not exercise event and shop rooms");
       flow.OnBattleFinished(std::nullopt);
-      std::cout << "[PASS] OnlineAdventureFlow: " << playerCount
-                << "-player map, rooms, rewards, boss relics, stage advance and dragon victory\n";
+      std::cout << "[PASS] OnlineAdventureFlow: two-player map, rooms, rewards, boss relics, "
+                   "stage advance and dragon victory\n";
       return;
     } else {
       Require(false, "Unknown adventure phase");
@@ -3374,321 +3368,6 @@ void CheckFullOnlineAdventureFlow(int playerCount) {
         " stage=" + std::to_string(view.stage);
     throw std::runtime_error(detail);
   }
-}
-
-void CheckFourPlayerOnlineAdventure() {
-  using Action = network::OnlineAdventureActionType;
-  using Phase = network::OnlineAdventurePhase;
-  using namespace cts::battle;
-  TestLobby host;
-  std::array<TestLobby, 3> guests;
-  Require(host.StartAdventureHost("四人测试", "房主", 20261227, protocol::RoomId{6791},
-                                  HostConfig()),
-          "four-player host failed to start");
-  for (auto& guest : guests) {
-    Require(guest.JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()),
-            "four-player guest join failed");
-  }
-  auto pump = [&](auto done) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
-    do {
-      host.Poll();
-      for (auto& guest : guests) guest.Poll();
-      if (done()) return;
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    } while (std::chrono::steady_clock::now() < deadline);
-    throw std::runtime_error("four-player lobby timeout: host=" + host.LastError() +
-                             (guests[0].LastError().empty() ? std::string{} : " guest=" + guests[0].LastError()));
-  };
-  pump([&] {
-    return host.Host()->CurrentRoom().players.size() == 4 && host.Host()->AllGuestsJoined();
-  });
-  for (int i = 0; i < 3; ++i) {
-    Require(guests[static_cast<std::size_t>(i)].GuestClient() &&
-                static_cast<std::uint64_t>(guests[static_cast<std::size_t>(i)].GuestClient()->Self()) ==
-                    static_cast<std::uint64_t>(i + 2),
-            "four-player guest received the wrong seat");
-  }
-  Require(host.ReadyHost(true), "four-player host ready failed");
-  for (auto& guest : guests) Require(guest.ReadyGuest(true), "four-player guest ready failed");
-  pump([&] {
-    if (!host.BothReady()) return false;
-    for (auto& guest : guests) {
-      const auto state = guest.GuestRoomState();
-      if (!state.has_value() || state->players.size() != 4) return false;
-      if (std::any_of(state->players.begin(), state->players.end(),
-                      [](const auto& player) { return !player.ready; })) return false;
-    }
-    return true;
-  });
-  Require(host.StartAdventure(), "four-player adventure failed to start");
-  pump([&] {
-    if (!host.HostAdventureStarted()) return false;
-    for (auto& guest : guests) if (!guest.GuestAdventureStarted()) return false;
-    return true;
-  });
-  auto actor = [&](int seat) -> network::OnlineLobby& {
-    return seat == 0 ? host : guests[static_cast<std::size_t>(seat - 1)];
-  };
-  auto view = host.AdventureView();
-  Require(view.players.size() == 4, "four-player setup does not expose four seats");
-  for (std::size_t i = 0; i < view.players.size(); ++i) {
-    Require(view.players[i].player == i + 1, "four-player setup seat ids are not contiguous");
-  }
-  const int characters[4] = {1, 2, 3, 1};
-  for (int seat = 0; seat < 4; ++seat) {
-    Require(actor(seat).SubmitAdventureAction({Action::ChooseCharacter, characters[seat], -1}),
-            "four-player character choice failed");
-  }
-  pump([&] {
-    const auto current = host.AdventureView();
-    if (current.players.size() != 4) return false;
-    for (int seat = 0; seat < 4; ++seat) {
-      if (current.players[static_cast<std::size_t>(seat)].character !=
-          static_cast<std::uint32_t>(characters[seat])) return false;
-    }
-    return true;
-  });
-  for (int seat = 0; seat < 4; ++seat) {
-    Require(actor(seat).SubmitAdventureAction({Action::ConfirmCharacter, -1, -1}),
-            "four-player character confirm failed");
-  }
-  pump([&] {
-    const auto current = host.AdventureView();
-    if (current.phase != Phase::AncientSelect || current.players.size() != 4) return false;
-    return std::all_of(current.players.begin(), current.players.end(),
-                       [](const auto& player) { return player.characterConfirmed; });
-  });
-  for (int seat = 0; seat < 4; ++seat) {
-    Require(actor(seat).SubmitAdventureAction({Action::ChooseAncient, 0, -1}),
-            "four-player Ancient choice failed");
-  }
-  pump([&] {
-    const auto current = host.AdventureView();
-    return current.players.size() == 4 &&
-           std::all_of(current.players.begin(), current.players.end(),
-                       [](const auto& player) { return player.ancientSelection == 0; });
-  });
-  view = host.AdventureView();
-  for (int seat = 0; seat < 4; ++seat) {
-    const auto& player = view.players[static_cast<std::size_t>(seat)];
-    int starterCount = 0;
-    for (const auto& choice : player.ancientChoices) {
-      if (choice.id == player.ancientId) starterCount = choice.starterCount;
-    }
-    for (int pick = 0;
-         pick < starterCount && static_cast<std::size_t>(pick) < player.ancientStarterTargets.size();
-         ++pick) {
-      Require(actor(seat).SubmitAdventureAction({Action::SelectAncientStarter,
-          static_cast<int>(player.ancientStarterTargets[static_cast<std::size_t>(pick)]), 0}),
-          "four-player Ancient starter selection failed");
-    }
-    for (std::size_t group = 0; group < player.ancientCardGroups.size(); ++group) {
-      const int index = player.ancientCardGroups[group].size() > 2 ? 2 :
-          static_cast<int>(player.ancientCardGroups[group].size()) - 1;
-      Require(actor(seat).SubmitAdventureAction({Action::SelectAncientCard,
-          static_cast<int>(group), index}), "four-player Ancient card selection failed");
-    }
-  }
-  pump([&] {
-    const auto current = host.AdventureView();
-    return current.players.size() == 4 &&
-           std::all_of(current.players.begin(), current.players.end(),
-                       [](const auto& player) { return player.ancientReady; });
-  });
-  for (int seat = 0; seat < 4; ++seat) {
-    Require(actor(seat).SubmitAdventureAction({Action::ConfirmAncient, -1, -1}),
-            "four-player Ancient confirm failed");
-  }
-  pump([&] {
-    const auto current = host.AdventureView();
-    if (current.players.size() != 4) return false;
-    return current.phase == Phase::Map || current.phase == Phase::RewardPotion ||
-           current.phase == Phase::Battle;
-  });
-  for (int step = 0; step < 12; ++step) {
-    const auto current = host.AdventureView();
-    if (current.phase == Phase::Map) break;
-    Require(current.phase == Phase::RewardPotion,
-            "four-player setup reached an unexpected phase");
-    const std::uint64_t revision = current.revision;
-    for (int seat = 0; seat < 4; ++seat) {
-      const auto& player = current.players[static_cast<std::size_t>(seat)];
-      if (!player.done) {
-        Require(actor(seat).SubmitAdventureAction(PotionAction(
-                    Action::ChoosePotionReward, player, -2)),
-                "four-player setup potion skip failed");
-      }
-    }
-    pump([&] { return host.AdventureView().revision > revision; });
-    if (step == 11) Require(false, "four-player setup potion phases did not settle");
-  }
-  view = host.AdventureView();
-  Require(view.phase == Phase::Map && !view.available.empty(),
-          "four-player adventure did not reach the map");
-  const int chosen = view.available[0];
-  for (int seat = 0; seat < 4; ++seat) {
-    network::OnlineAdventureAction vote;
-    vote.type = Action::MapVote;
-    vote.arg = chosen;
-    Require(actor(seat).SubmitAdventureAction(vote), "four-player map vote failed");
-  }
-  pump([&] {
-    if (host.AdventureView().phase != Phase::Battle || !host.HostBattleStarted()) return false;
-    for (auto& guest : guests) if (!guest.GuestBattleStarted()) return false;
-    return true;
-  });
-  Require(host.Host()->CurrentRoom().phase == protocol::RoomPhase::InBattle,
-          "four-player room did not enter battle");
-  const auto setup = host.Host()->CurrentSetup();
-  Require(setup.has_value() && setup->players.size() == 4, "four-player battle setup is missing seats");
-  for (const auto& player : setup->players) {
-    const auto id = static_cast<int>(static_cast<std::uint64_t>(player.player));
-    Require(id >= 1 && id <= 4, "four-player battle setup contains an invalid seat");
-  }
-  Require(host.HostClient()->latestSnapshot().has_value() &&
-              host.HostClient()->latestSnapshot()->players.size() == 4,
-          "four-player host battle snapshot is missing seats");
-  for (int i = 0; i < 3; ++i) {
-    const auto snapshot = guests[static_cast<std::size_t>(i)].GuestClient()->latestSnapshot();
-    Require(snapshot.has_value() && snapshot->players.size() == 4,
-            "four-player guest battle snapshot is missing seats");
-  }
-
-  std::vector<std::unique_ptr<cocosthespire::BattleFacadeAdapter>> facades;
-  facades.push_back(std::make_unique<cocosthespire::BattleFacadeAdapter>(
-      std::make_unique<cocosthespire::OnlineBattleView>(*host.HostClient()), PlayerId{1}));
-  for (int i = 0; i < 3; ++i) {
-    facades.push_back(std::make_unique<cocosthespire::BattleFacadeAdapter>(
-        std::make_unique<cocosthespire::OnlineBattleView>(*guests[static_cast<std::size_t>(i)].GuestClient()),
-        PlayerId{static_cast<std::uint64_t>(i + 2)}));
-  }
-  auto poll_all = [&] {
-    host.Poll();
-    for (auto& guest : guests) guest.Poll();
-    for (auto& facade : facades) facade->Poll();
-  };
-  const auto turn_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  while (std::chrono::steady_clock::now() < turn_deadline) {
-    poll_all();
-    if (std::all_of(facades.begin(), facades.end(), [](const auto& facade) {
-          const auto& state = facade->GetState();
-          return state.battle_id != 0 && state.phase == cocosthespire::TurnPhase::kPlayerTurn &&
-                 !state.enemies.empty();
-        })) break;
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
-  for (auto& facade : facades) {
-    const auto& state = facade->GetState();
-    Require(state.battle_id != 0 && !state.enemies.empty(), "four-player battle did not start for a seat");
-    Require(facade->EndTurn().ok(), "four-player seat could not end its turn");
-  }
-  const auto next_round_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  bool next_round = false;
-  while (std::chrono::steady_clock::now() < next_round_deadline) {
-    poll_all();
-    next_round = std::all_of(facades.begin(), facades.end(), [](const auto& facade) {
-      const auto& state = facade->GetState();
-      return state.battle_id != 0 && state.turn_number >= 2;
-    });
-    if (next_round) break;
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
-  Require(next_round, "four-player battle did not advance after all four seats ended their turn");
-  facades.clear();
-  const auto dropped_battle = host.HostActiveBattle();
-  guests[1].LeaveGuest();
-  pump([&] {
-    return !host.Host()->GuestJoined(protocol::PlayerId{3}) &&
-           host.Host()->PendingRestoredBattle().has_value() &&
-           host.Host()->PendingRestoredBattle() != dropped_battle;
-  });
-  Require(host.Host()->Resumable() && host.Host()->CurrentRoom().phase == protocol::RoomPhase::Lobby,
-          "dropping an extra guest did not reserve its seat and reset the fight");
-  for (const auto& player : host.Host()->CurrentRoom().players) {
-    if (player.player == protocol::PlayerId{2} || player.player == protocol::PlayerId{4}) {
-      Require(player.ready, "remaining connected guests were not auto-readied for recovery");
-    }
-  }
-  Require(guests[1].HasGuestSave() &&
-              guests[1].JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()),
-          "dropped seat could not reconnect");
-  pump([&] {
-    if (!host.HostBattleStarted()) return false;
-    for (auto& guest : guests) if (!guest.GuestBattleStarted()) return false;
-    return true;
-  });
-  Require(host.HostActiveBattle() != dropped_battle &&
-              host.HostClient()->latestSnapshot().has_value() &&
-              host.HostClient()->latestSnapshot()->players.size() == 4,
-          "four-player recovery did not start a fresh battle for every seat");
-  for (int i = 0; i < 3; ++i) {
-    const auto snapshot = guests[static_cast<std::size_t>(i)].GuestClient()->latestSnapshot();
-    Require(snapshot.has_value() && snapshot->players.size() == 4,
-            "four-player recovered guest battle is missing seats");
-  }
-  std::cout << "[PASS] OnlineLobby: extra guest disconnect, auto-ready and reconnect\n";
-  const auto run = host.Host()->RunId();
-  const auto recovered_battle = host.HostActiveBattle();
-  Require(host.SaveHostAndQuit() && host.HasHostSave(), "four-player host save failed");
-  pump([&] {
-    for (auto& guest : guests) if (!guest.GuestDisconnected()) return false;
-    return true;
-  });
-  for (auto& guest : guests) {
-    guest.Poll();
-    Require(guest.HasGuestSave() && guest.GuestRoomPaused(),
-            "four-player guest lost its reconnect save when the host paused");
-  }
-  Require(host.RestoreHostFromSave(HostConfig()) && host.Host()->RunId() == run &&
-              host.Host()->Resumable() && host.Host()->PendingRestoredBattle(),
-          "four-player restore did not arm a battle for all reserved seats");
-  for (int i = 0; i < 3; ++i) {
-    auto& guest = guests[static_cast<std::size_t>(i)];
-    guest.LeaveGuest();
-    Require(guest.StartDiscovery("访客" + std::to_string(i + 2),
-                                 GuestConfig(host.HostDiscoveryPort())),
-            "four-player restore discovery failed");
-  }
-  {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
-    int tick = 0;
-    bool found = false;
-    do {
-      host.Poll();
-      found = true;
-      for (auto& guest : guests) {
-        guest.Poll();
-        if (tick % 5 == 0) guest.RefreshRooms();
-        if (guest.Rooms().empty()) found = false;
-      }
-      if (found) break;
-      ++tick;
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    } while (std::chrono::steady_clock::now() < deadline);
-    Require(found, "four-player restored room was not discoverable");
-  }
-  for (auto& guest : guests) {
-    const auto room = guest.Rooms().front();
-    Require(room.runId == run && room.resumable && guest.JoinRoom(room),
-            "four-player guest could not rejoin its saved seat");
-  }
-  pump([&] {
-    if (!host.HostBattleStarted()) return false;
-    for (auto& guest : guests) if (!guest.GuestBattleStarted()) return false;
-    return true;
-  });
-  Require(host.HostActiveBattle() != recovered_battle &&
-              host.HostClient()->latestSnapshot().has_value() &&
-              host.HostClient()->latestSnapshot()->players.size() == 4,
-          "four-player restored battle did not start a fresh four-seat attempt");
-  for (int i = 0; i < 3; ++i) {
-    const auto snapshot = guests[static_cast<std::size_t>(i)].GuestClient()->latestSnapshot();
-    Require(snapshot.has_value() && snapshot->players.size() == 4,
-            "four-player restored guest battle is missing seats");
-  }
-  std::cout << "[PASS] OnlineLobby: four-player save, restore and rejoin\n";
-  std::cout << "[PASS] OnlineLobby: four-player setup, battle sync and four-seat turn boundary\n";
 }
 
 }  // namespace
@@ -3806,16 +3485,9 @@ int main() {
     std::cerr << "[FAIL] OnlineAdventureFlow event/relic potions: " << e.what() << '\n';
     ok = false;
   }
-  try {
-    CheckFullOnlineAdventureFlow(2);
-    CheckFullOnlineAdventureFlow(4);
-  } catch (const std::exception& e) {
-    std::cerr << "[FAIL] OnlineAdventureFlow full run: " << e.what() << '\n';
-    ok = false;
-  }
-  try { CheckFourPlayerOnlineAdventure(); }
+  try { CheckFullOnlineAdventureFlow(); }
   catch (const std::exception& e) {
-    std::cerr << "[FAIL] OnlineLobby four players: " << e.what() << '\n';
+    std::cerr << "[FAIL] OnlineAdventureFlow full run: " << e.what() << '\n';
     ok = false;
   }
   return ok ? 0 : 1;

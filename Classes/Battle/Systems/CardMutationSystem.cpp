@@ -329,7 +329,7 @@ bool CardMutationSystem::Generate(BattleState& state,
                                   const GenerateCardsSpec& spec,
                                   GeneratedModifier modifier) {
   if (BattleLifecycle::IsClosed(state) || !ValidGeneration(spec, registry) ||
-      owners.size() > 4 ||
+      owners.size() > 2 ||
       static_cast<std::size_t>(spec.count) * owners.size() > kMaxBatch) return false;
   BattleState staged = state;
   std::vector<PlayerId> seen;

@@ -794,7 +794,6 @@ void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step, const Repl
     auto* field = Node::create();
     body_->addChild(field, 10);
     const bool coop = record.seats.size() > 1;
-    const bool wideParty = record.seats.size() > 2;
     for (const auto& player : snapshot.players)
     {
         const bool ally = player.player != record.viewer;
@@ -802,16 +801,8 @@ void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step, const Repl
         const auto seat = std::find_if(record.seats.begin(), record.seats.end(), [&](const auto& value) { return value.player == player.player; });
         const auto seat_index = static_cast<std::size_t>(seat - record.seats.begin());
         auto* root = Node::create();
-        if (wideParty)
-        {
-            root->setPosition(92.0f + static_cast<float>(seat_index) * 158.0f, battle_art::kPlayerY);
-            root->setScale(0.62f);
-        }
-        else
-        {
-            root->setPosition(ally ? battle_art::kAllyX : coop ? battle_art::kOnlineSelfX : battle_art::kPlayerX,
-                              battle_art::kPlayerY);
-        }
+        root->setPosition(ally ? battle_art::kAllyX : coop ? battle_art::kOnlineSelfX : battle_art::kPlayerX,
+                          battle_art::kPlayerY);
         field->addChild(root);
         auto* art = DrawNode::create();
         auto color = battle_art::HeroColor(HeroCharacter(seat == record.seats.end() ? 0 : seat->character));

@@ -154,7 +154,7 @@ void AdventureResources::OnCardAdded(EventPlayer& player, SeatAssets& assets, De
 
 AdventureResources::AdventureResources(const std::vector<AdventureSeat>& seats, std::uint64_t seed)
     : seed_(seed) {
-  if (seats.empty() || seats.size() > 4) throw std::invalid_argument("冒险需要一至四名玩家");
+  if (seats.empty() || seats.size() > 2) throw std::invalid_argument("冒险需要一至两名玩家");
   for (const auto& seat : seats) {
     const auto* hero = FindCharacterInfo(seat.character);
     if (!hero || !hero->definition || !hero->startingGold || assets_.count(seat.player)) {

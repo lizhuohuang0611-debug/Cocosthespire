@@ -177,7 +177,7 @@ const battle::EnemyDefinition* BossDefinition(StageBoss boss, std::size_t player
   for (const auto& info : StageBosses()) {
     if (info.boss != boss) continue;
     if (playerCount == 1) return &info.solo;
-    if (playerCount >= 2 && playerCount <= 4) return &info.duo;
+    if (playerCount == 2) return &info.duo;
   }
   return nullptr;
 }

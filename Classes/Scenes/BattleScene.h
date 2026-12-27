@@ -53,15 +53,6 @@ private:
         bool targetable = true;
     };
 
-    struct PartyRow
-    {
-        cocos2d::Node* root = nullptr;
-        HealthBar* hp = nullptr;
-        StatusRow* statuses = nullptr;
-        cocos2d::Label* name = nullptr;
-        cocos2d::Label* state = nullptr;
-    };
-
     void BuildTopBar();
     std::string OnlineBattleTitle();
     cocos2d::Color3B OnlineCharacterColor(int seat);
@@ -122,9 +113,6 @@ private:
     void FinishQueuedAction(const std::optional<PlayResult>& failure);
     void TrySubmitQueuedPlay(const BattleViewState& state);
     void OnPlayRequested(const CardViewData& released, int target_id, bool dragged);
-    void ShowAllyTargetPicker(const CardViewData& card, int hand_index, int instance_id, bool dragged);
-    bool ValidAllyTarget(const BattleViewState& state, int target_id) const;
-    cocos2d::Node* AllyVisual(int index) const;
     void SubmitPlay(int hand_index, int instance_id, int target_id);
     void OnEndTurn();
     void OnlineTick();
@@ -168,8 +156,6 @@ private:
     cocos2d::Node* ally_body_ = nullptr;
     HealthBar* ally_hp_ = nullptr;
     StatusRow* ally_status_ = nullptr;
-    std::vector<PartyRow> party_rows_;
-    bool compact_party_ = false;
 
     std::vector<EnemyWidget> enemies_;
     cocos2d::Node* enemy_layer_ = nullptr;

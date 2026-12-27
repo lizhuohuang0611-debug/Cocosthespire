@@ -87,7 +87,7 @@ class DragonPolicy final : public IEnemyPolicy {
 
 const battle::EnemyDefinition* DragonDefinition(std::size_t playerCount) {
   if (playerCount == 1) return &kSolo;
-  if (playerCount >= 2 && playerCount <= 4) return &kDuo;
+  if (playerCount == 2) return &kDuo;
   return nullptr;
 }
 

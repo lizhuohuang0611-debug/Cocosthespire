@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：OnlineLobby.h
-  功    能：联机大厅控制器：房主建房与 UDP 房间发布、客机发现与加入、所有玩家准备状态。
+  功    能：联机大厅控制器：房主建房与 UDP 房间发布、客机发现与加入、双方准备状态。
   调用关系：C 的联机场景持有一个 OnlineLobby；每帧调用 Poll 并读取快照刷新界面。
   说    明：只做真实 TCP/UDP 网络与状态管理，不创建 Cocos 节点。房主未注入
             IBattleCore 时使用拒绝开战的占位核心，大厅仍可完成加入与准备。
@@ -9,7 +9,6 @@
 #ifndef COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_LOBBY_H_
 #define COCOSTHESPIRE_CLASSES_NETWORK_ONLINE_LOBBY_H_
 
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -17,7 +16,6 @@
 #include <optional>
 #include <set>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "Network/BattleCore.h"
@@ -163,9 +161,6 @@ private:
     bool TryFinishSetup();
     OnlineAdventureView BuildSetupView();
     std::uint64_t CurrentAdventureRevision() const;
-    int ActiveSeatIndex(protocol::PlayerId player) const;
-    void RefreshActiveSeats();
-    void ResetGuestRequestTracking();
 
     std::string hostName_;
     std::string hostRoomName_;
@@ -182,10 +177,7 @@ private:
     bool adventureStarted_ = false;
     std::uint64_t lastBroadcastRevision_ = 0;
     bool hasBroadcastRevision_ = false;
-    std::vector<std::pair<protocol::PlayerId, std::vector<std::uint8_t>>> pendingGuestActions_;
-    std::vector<protocol::PlayerId> activeSeats_;
-    std::array<std::uint64_t, 4> lastSetupRequest_{};
-    std::array<std::uint64_t, 4> lastFlowRequest_{};
+    std::vector<std::vector<std::uint8_t>> pendingGuestActions_;
     std::unique_ptr<HostSetupState> setup_;
     bool setupPhase_ = false;
     std::uint64_t setupRevision_ = 0;
@@ -193,6 +185,7 @@ private:
     bool lastGuestJoined_ = false;
     bool routeDrawPending_ = false;
     std::chrono::steady_clock::time_point routeDrawDeadline_;
+    std::uint64_t lastGuestFlowRequest_ = 0;
     std::string saveDirectory_;
 
     std::string guestDisplayName_;

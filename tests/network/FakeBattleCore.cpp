@@ -265,7 +265,7 @@ BattleStartResult FakeBattleCore::Start(const BattleSetup& setup)
         startResult.error = SetupError::AlreadyActive;
         return startResult;
     }
-    if (setup.players.empty() || setup.players.size() > 4)
+    if (setup.players.empty() || setup.players.size() > 2)
     {
         startResult.error = SetupError::InvalidParticipants;
         return startResult;

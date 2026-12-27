@@ -244,8 +244,7 @@ void CatalogAndOpening() {
       }
     }
   }
-  Check(BossLineup(StageBoss::Angel, 3).size() == 3 && BossLineup(StageBoss::Angel, 4).size() == 3 &&
-        BossLineup(StageBoss::Angel, 5).empty() && !registry.findEnemy(EnemyDefinitionId{}) &&
+  Check(BossLineup(StageBoss::Angel, 3).empty() && !registry.findEnemy(EnemyDefinitionId{}) &&
         BossEnemyName(EnemyDefinitionId{}).empty() && !FindBossMove(606) &&
         !registry.findEnemyPolicy(EnemyPolicyId{}), "无效内容不应发布");
   const auto* ronin = registry.findCharacter(kRoninCharacter);

@@ -1,9 +1,9 @@
-#include "Model/BattleState.h"
+﻿#include "Model/BattleState.h"
 
 namespace cts::battle
 {
 
-    // 玩家至多四名，敌人数量也较少，因此线性查找已足够。
+    // 玩家只有一至两名，敌人数量也较少，因此线性查找已足够。
     PlayerState *BattleState::findPlayer(PlayerId id)
     {
         for (auto &player : players)

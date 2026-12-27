@@ -11,7 +11,6 @@
 #include <iterator>
 #include <mutex>
 #include <random>
-#include <set>
 #include <string_view>
 #include <thread>
 #include <type_traits>
@@ -147,14 +146,13 @@ bool ValidMetadata(const ReplayRecord& record) {
       record.stage < 0 || record.stage > 4 || record.floor < 0 || record.floor > 128 ||
       record.room < content::RoomType::Monster || record.room > content::RoomType::Dragon ||
       !ValidText(record.gameVersion) || !ValidText(record.contentVersion) ||
-      record.viewer != kViewer || record.seats.empty() || record.seats.size() > 4 ||
+      record.viewer != kViewer || record.seats.empty() || record.seats.size() > 2 ||
       record.enemies.empty() || record.enemies.size() > kMaxEnemies) return false;
-  bool host = false;
-  std::set<wire::PlayerId> seats;
+  bool host = false, guest = false;
   for (const auto& seat : record.seats) {
-    const auto id = static_cast<std::uint64_t>(seat.player);
-    if (id < 1 || id > 4 || !seats.insert(seat.player).second) return false;
-    if (seat.player == kViewer) host = true;
+    if (seat.player == kViewer && !host) host = true;
+    else if (seat.player == wire::kGuestPlayer && !guest) guest = true;
+    else return false;
     if (seat.character == 0 || !ValidText(seat.name)) return false;
   }
   // The core commits all encounter slots at setup, including inactive minions.
@@ -205,7 +203,7 @@ bool ReadMetadata(wire::BinaryReader& reader, ReplayRecord& out) {
   out.contentVersion = reader.String();
   out.viewer = static_cast<wire::PlayerId>(reader.U64());
   const auto seats = reader.U8();
-  if (seats < 1 || seats > 4) return false;
+  if (seats < 1 || seats > 2) return false;
   for (unsigned i = 0; i < seats; ++i) {
     out.seats.push_back({static_cast<wire::PlayerId>(reader.U64()), reader.U32(), reader.String()});
   }
@@ -491,7 +489,7 @@ std::string EntityName(const ReplayRecord& record, wire::EntityId target) {
   const auto index = static_cast<std::size_t>(target) - 1;
   if (index >= record.seats.size()) return record.enemies[index - record.seats.size()].name;
   const auto& seat = record.seats[index];
-  return "席" + std::to_string(index + 1) + " " + seat.name;
+  return (seat.player == kViewer ? "席1 " : "席2 ") + seat.name;
 }
 
 std::string CardName(const wire::CardView& view) {
@@ -528,10 +526,7 @@ ActionDescription Describe(const ReplayRecord& record, const wire::BattleFrame& 
   };
   if (accepted) {
     const auto seat = net::ToProtocol(accepted->claimedPlayer);
-    const auto seatIt = std::find_if(record.seats.begin(), record.seats.end(),
-        [seat](const auto& value) { return value.player == seat; });
-    action = "席" + std::to_string(seatIt == record.seats.end()
-        ? 0 : static_cast<std::size_t>(seatIt - record.seats.begin()) + 1) + "：";
+    action = seat == kViewer ? "席1：" : "席2：";
     std::visit([&](const auto& command) {
       using T = std::decay_t<decltype(command)>;
       if constexpr (std::is_same_v<T, battle::PlayCardCommand>) {
@@ -823,7 +818,7 @@ class Recorder final : public content::ReplayCapture {
     Abort();
     try {
       if (wire::kBattleFramePayloadVersion != kPayloadCodec || root_.empty() || !ValidRunId(runId) ||
-          setup.battle != fight.id || setup.players.empty() || setup.players.size() > 4 ||
+          setup.battle != fight.id || setup.players.empty() || setup.players.size() > 2 ||
           setup.encounter.empty() || setup.encounter.size() > kMaxEnemies) return;
       ReplayRecord record;
       record.runId = runId;

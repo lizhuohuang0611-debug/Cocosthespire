@@ -67,7 +67,7 @@ BattleStartResult AdventureContent::StartEvent(EventRun& events, BattleId id, st
     for (const auto code : fight->monsters) {
       const auto* monster = FindMonster(code);
       if (!monster) return {SetupError::InvalidEncounter, {}};
-      lineup.push_back(players.size() > 1 ? monster->duo.id : monster->solo.id);
+      lineup.push_back(players.size() == 2 ? monster->duo.id : monster->solo.id);
     }
   }
   auto result = StartLineup(id, seed, lineup, std::nullopt, started);
@@ -213,7 +213,7 @@ const AdventureCardOffer* AdventureContent::OpenCards(BattleId id, PlayerId play
   if (options.questionCard) ++offer.required;
   if (options.rarity != Rarity::Common && options.rarity != Rarity::Uncommon &&
       options.rarity != Rarity::Rare) return nullptr;
-  auto pool = PlayableRewardCards(it->second.pool, rewards_.size() > 1, options.rarity, options.upgraded);
+  auto pool = PlayableRewardCards(it->second.pool, rewards_.size() == 2, options.rarity, options.upgraded);
   if (pool.size() < offer.required && options.mode != RewardMode::AllowShortfallForTesting) {
     reward.shortfall = true;
     return nullptr;
