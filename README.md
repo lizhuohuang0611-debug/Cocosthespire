@@ -47,15 +47,11 @@ CocosTheSpire 是本组开发的一款基于 C++17 和 Cocos2d-x 4.0 的卡组�
 ## 团队分工
 
 | 成员姓名学号 | 主要职责 | 开发分支 |
-
-| 唐习之2551214| 核心架构、战斗规则、接口与集成测试 | [feature/a-core](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/a-core) |
-
-| 李卓桓2551213| 角色、卡牌、敌人、遗物和冒险内容 | [feature/b-content](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/b-content) |
-
-| 李欣桐2552744| 通信协议、局域网联机、断线重连、UI设计 | [feature/d-network](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/d-network) |
-
-| 高明轩2553466| 场景、界面、游戏交互和表现设计 | [feature/c-ui](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/c-ui) |
-
+| --- | --- | --- |
+| 唐习之 2551214 | 核心架构、战斗规则、接口与集成测试 | [feature/a-core](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/a-core) |
+| 李卓桓 2551213 | 角色、卡牌、敌人、遗物和冒险内容 | [feature/b-content](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/b-content) |
+| 李欣桐 2552744 | 通信协议、局域网联机、断线重连、UI设计 | [feature/d-network](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/d-network) |
+| 高明轩 2553466 | 场景、界面、游戏交互和表现设计 | [feature/c-ui](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/feature/c-ui) |
 
 ## 版本与运行
 
