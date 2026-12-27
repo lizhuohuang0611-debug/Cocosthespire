@@ -1,22 +1,19 @@
-# CocosTheSpire · 游戏内容与冒险流程
+# 游戏内容与冒险流程
 
-**李卓桓** · `feature/b-content` · [分支提交记录](https://github.com/lizhuohuang0611-debug/Cocosthespire/commits/feature/b-content/)
+本模块负责角色、卡牌、敌人和地图内容，管理玩家从选择角色、规划路线到挑战最终巨龙的整局冒险。
 
-负责角色、卡牌、遗物、药水、敌人和地图内容，以及战斗之间的奖励、牌组和冒险进度。
+## 角色与卡组构筑
 
-## 从地图节点到下一场战斗
+战士、猎手和浪人拥有不同的起始牌组与卡牌选择。玩家可以通过战斗奖励、商店和事件获得新卡，也可以跳过奖励、升级或移除卡牌，调整后续战斗的抽牌组合。
 
-1. [地图生成系统设计.md](Classes/Content/地图生成系统设计.md)　说明路线、房间类型和遭遇选择。地图节点确定房间类型，进入节点时再选择具体遭遇。
-2. [CardCatalog.cpp](Classes/Content/CardCatalog.cpp)　管理卡牌定义与查询，为战斗和界面提供统一的卡牌信息。
-3. [AdventureRun.cpp](Classes/Content/AdventureRun.cpp)　组织战斗入场、结算与奖励选择，将获得的卡牌写入永久牌组，供下一场战斗使用。
+遗物在满足条件时自动触发，药水由玩家选择使用时机和目标。卡牌图鉴与战斗界面使用同一套卡牌定义，展示费用、效果和升级变化。
 
-## 验证与阅读
+## 地图与房间
 
-从[整局冒险测试](Classes/Content/Tests/FullRunTests.cpp)查看固定种子下的路线推进。双人平衡调整重点包括不同章节的敌方生命、防御数值和攻击目标。
+- **路线生成**：三张常规地图和一张最终地图组成冒险路线。地图先确定节点类型，玩家进入战斗节点时再选择具体遭遇。
+- **资源管理**：商店提供购卡、购买遗物和药水、移除卡牌等服务。火堆提供休息和牌组调整，宝箱与事件带来额外奖励或选择。
+- **冒险进度**：房间结束后更新生命、金币、牌组和遗物。下一场战斗根据这些数据生成入场状态。
 
-## 代表提交
+## 敌人与首领
 
-- [`7333d25`](https://github.com/lizhuohuang0611-debug/Cocosthespire/commit/7333d257010169d09993f0a3769d2ecd656c0225) feat: 统一联机敌方攻击目标并更新巨龙机制
-- [`b9f488d`](https://github.com/lizhuohuang0611-debug/Cocosthespire/commit/b9f488d71af3b5ba40b1892c4ca4603ec2f4f13b) feat: 按章节调整双人敌方生命与防御数值
-
-[项目首页与运行说明](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/main) · [团队集成分支](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/develop)
+普通敌人、精英和首领各有行动规则。敌人根据战场状态选择招式和目标，并向玩家展示行动意图。双人模式按章节调整敌人的生命和防御数值。
