@@ -8,15 +8,7 @@ CocosTheSpire 是本组开发的一款基于 C++17 和 Cocos2d-x 4.0 的卡组�
 
 
 
-| 角色选择与初始牌组 | 卡牌图鉴 · 痛击与痛击+ |
-|:---:|:---:|
-| ![角色选择与初始牌组](docs/screenshots/02-character-selection.png) | ![卡牌图鉴 · 痛击与痛击+](docs/screenshots/07-card-library.png) |
-
 战斗胜利后，可以从候选牌中选择一张加入永久牌组，也可以跳过奖励。想让关键牌更快回到手中，还可以在商店删去使用频率低的牌。
-
-| 战后选牌 | 商店与删牌服务 |
-|:---:|:---:|
-| ![战后选牌](docs/screenshots/06-card-reward.png) | ![商店与删牌服务](docs/screenshots/05-shop.png) |
 
 ### 分岔地图与随机事件
 
@@ -24,23 +16,11 @@ CocosTheSpire 是本组开发的一款基于 C++17 和 Cocos2d-x 4.0 的卡组�
 
 选路时可以提前查看后续节点。生命充足时，可以挑战精英争取遗物；如果即将迎战首领，也可以绕道火堆，在恢复生命和升级关键牌之间做选择。问号房间还可能出现事件、商店或战斗。
 
-| 冒险地图与路线选择 | 单人战斗 |
-|:---:|:---:|
-| ![冒险地图与路线选择](docs/screenshots/03-adventure-map.png) | ![单人战斗](docs/screenshots/04-solo-battle.png) |
-
 ### 战斗决策与双人合作
 
 敌人头顶的意图会提示下一步行动。面对高伤害攻击，可以消耗能量叠加格挡，也可以喝下格挡药水，把能量留给攻击。战斗日志会记录每次出牌、伤害和状态变化。
 
-| 药水与角色状态 | 敌人意图与战斗日志 |
-|:---:|:---:|
-| ![药水与角色状态](docs/screenshots/09-potions-and-status.png) | ![敌人意图与战斗日志](docs/screenshots/10-enemy-intent.png) |
-
 双人模式下，两人投票选择路线，分别管理手牌、能量和牌组，共同面对同一批敌人。比如战士可以先给敌人施加易伤，队友再集中攻击。两人都结束行动后，敌人才会出手。战后双方各自选牌，可以围绕不同的战术继续构筑。
-
-| 联机大厅 · 双方准备 | 双人合作战斗 |
-|:---:|:---:|
-| ![联机大厅 · 双方准备](docs/screenshots/11-online-lobby.png) | ![双人合作战斗](docs/screenshots/12-coop-battle.png) |
 
 ## 运行示例
 
@@ -54,13 +34,33 @@ CocosTheSpire 是本组开发的一款基于 C++17 和 Cocos2d-x 4.0 的卡组�
 |:---:|:---:|
 | ![单机存档与继续冒险](docs/clips/02-solo-save-load.gif) | ![双人联机存档与恢复战斗](docs/clips/03-coop-save-load.gif) |
 
-### 教程与战斗回放
+### 游戏截图
 
 新手教程引导玩家完成出牌、格挡和结束回合。战斗结束后，可以在战报中比较两名玩家的伤害、格挡与出牌次数，也可以逐步回放，查看哪一次出牌改变了战局。
 
 | 主菜单 | 新手教程 |
 |:---:|:---:|
 | ![主菜单](docs/screenshots/01-main-menu.png) | ![新手教程](docs/screenshots/08-tutorial.png) |
+
+| 角色选择与初始牌组 | 卡牌图鉴 · 痛击与痛击+ |
+|:---:|:---:|
+| ![角色选择与初始牌组](docs/screenshots/02-character-selection.png) | ![卡牌图鉴 · 痛击与痛击+](docs/screenshots/07-card-library.png) |
+
+| 冒险地图与路线选择 | 单人战斗 |
+|:---:|:---:|
+| ![冒险地图与路线选择](docs/screenshots/03-adventure-map.png) | ![单人战斗](docs/screenshots/04-solo-battle.png) |
+
+| 药水与角色状态 | 敌人意图与战斗日志 |
+|:---:|:---:|
+| ![药水与角色状态](docs/screenshots/09-potions-and-status.png) | ![敌人意图与战斗日志](docs/screenshots/10-enemy-intent.png) |
+
+| 战后选牌 | 商店与删牌服务 |
+|:---:|:---:|
+| ![战后选牌](docs/screenshots/06-card-reward.png) | ![商店与删牌服务](docs/screenshots/05-shop.png) |
+
+| 联机大厅 · 双方准备 | 双人合作战斗 |
+|:---:|:---:|
+| ![联机大厅 · 双方准备](docs/screenshots/11-online-lobby.png) | ![双人合作战斗](docs/screenshots/12-coop-battle.png) |
 
 | 战斗复盘 | 战斗回放 |
 |:---:|:---:|
