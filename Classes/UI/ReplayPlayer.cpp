@@ -259,6 +259,13 @@ IntentView Intent(const ReplayRecord& record, const wire::BattleSnapshot& snapsh
             case wire::IntentKind::Special:
                 style = IntentKind::kSpecial;
                 text = "特殊行动";
+                // 旧版 W2 塞入两张灼伤；只使用回放实际记录的效果和数量。
+                if (record.room == content::RoomType::Dragon && !preview.status && preview.amount > 0 &&
+                    (intent.moveId == static_cast<unsigned>(content::DragonMove::W2) ||
+                     intent.moveId == static_cast<unsigned>(content::DragonMove::W4)))
+                {
+                    text = "加入手牌灼伤×" + std::to_string(preview.amount);
+                }
                 break;
         }
         if (first) result.kind = style;
@@ -434,7 +441,8 @@ bool IsBadgeStatus(const wire::StatusView& status)
 {
     using namespace cts::battle;
     const auto id = static_cast<StatusTypeId>(status.type);
-    return status.stacks != 0 && id != kPoisonDamagePreviewViewStatus && id != kDragonTransitionGuardViewStatus;
+    return status.stacks != 0 && id != kPoisonDamagePreviewViewStatus &&
+        id != kDragonTransitionGuardViewStatus && !IsSleepStatPreviewStatus(id);
 }
 
 constexpr std::size_t kStatusesPerPage = 3;
@@ -450,7 +458,7 @@ void Combatant(Node* node, const wire::CombatantView& view, float hp_y, float wi
     node->addChild(bar, 1);
 
     std::vector<StatusStack> statuses;
-    const bool asleep = RecordedStatus(view, kSleepingStatus) > 0;
+    const bool asleep = RecordedStatus(view, kSleepingStatus) > 0 || RecordedStatus(view, kDormantStatus) > 0;
     std::size_t skipped = 0;
     for (const auto& status : view.statuses)
     {
@@ -458,7 +466,7 @@ void Combatant(Node* node, const wire::CombatantView& view, float hp_y, float wi
         if (skipped++ < status_page * kStatusesPerPage) continue;
         const auto id = static_cast<StatusTypeId>(status.type);
         statuses.push_back({StatusKind(id), status.stacks, static_cast<std::uint32_t>(id),
-                            asleep && SuppressedByGiantSleep(id, status.stacks), status.remainingTurns});
+                            asleep && SuppressedBySleep(id, status.stacks), status.remainingTurns});
         if (statuses.size() == kStatusesPerPage) break;
     }
     if (statuses.empty()) return;

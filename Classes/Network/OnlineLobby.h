@@ -41,6 +41,10 @@ class AdventureRunBattleCore;
 struct OnlineGuestSave;
 struct HostSetupState;
 
+// 大厅键盘与触摸输入共用同一套直连地址校验。
+bool ParseDirectInput(const std::string& input, std::string& address, std::uint16_t& port,
+                      protocol::RoomId& room);
+
 class OnlineLobby
 {
 public:
@@ -146,7 +150,7 @@ private:
     void RollbackHostRoomToEntry();
     bool ReadMatchingGuestSave(protocol::RoomId room, protocol::RunId runIdHint,
                                OnlineGuestSave& out) const;
-    void PersistGuestSave();
+    bool PersistGuestSave();
     void ResetGuestSession(bool notifyHost, bool forgetSave);
     void ProcessHostAdventure();
     bool TrySettleHostBattle();
@@ -195,6 +199,7 @@ private:
     std::unique_ptr<RoomDiscoveryClient> discoveryClient_;
     std::unique_ptr<GuestBattleClient> guest_;
     bool guestJoinedSeen_ = false;
+    std::chrono::steady_clock::time_point joinDeadline_;
     OnlineAdventureView guestView_;
     bool guestViewValid_ = false;
     std::uint64_t nextAdventureRequest_ = 1;

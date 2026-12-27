@@ -80,6 +80,12 @@ struct RoomDiscoveryConfig
     std::size_t maxRooms = 128;
     std::size_t maxRepliesPerSource = 10;
     std::size_t maxRepliesGlobal = 100;
+    // 移动端允许在 UDP 端口不可用时通过 TCP 直连。
+#if defined(__ANDROID__)
+    bool allowDirectOnly = true;
+#else
+    bool allowDirectOnly = false;
+#endif
 };
 
 /***************************************************************************

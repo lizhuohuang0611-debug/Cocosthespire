@@ -32,16 +32,12 @@ void Check(bool ok, const std::string& message) {
 struct Registry final : ContentRegistry, IEnemyPolicy {
   CharacterDefinition hero{kIroncladCharacter, 100, 10, 5, {{kStrike, false}}, {}};
   EnemyDefinition enemy{EnemyDefinitionId{6000}, 500, EnemyPolicyId{6000}, {}};
-  CardDefinition etherealStatus = *BattleContent().findCard(kBurn);
-  bool useEtherealStatus = false;
   int attack = 0;
 
   const CharacterDefinition* findCharacter(CharacterDefinitionId id) const override {
     return id == hero.id ? &hero : nullptr;
   }
-  const CardDefinition* findCard(CardDefinitionId id) const override {
-    return useEtherealStatus && id == etherealStatus.id ? &etherealStatus : BattleContent().findCard(id);
-  }
+  const CardDefinition* findCard(CardDefinitionId id) const override { return BattleContent().findCard(id); }
   const RelicDefinition* findRelic(RelicDefinitionId id) const override { return BattleContent().findRelic(id); }
   const IContentRule* findRule(ContentRuleId id) const override { return BattleContent().findRule(id); }
   const PotionDefinition* findPotion(PotionDefinitionId id) const override { return BattleContent().findPotion(id); }
@@ -317,7 +313,9 @@ void NeedleAndAsh() {
         "ER04 failed to retain the X card without discounting its quote");
 
   Fight ash;
-  ash.Start({Fight::Player(kA, {{kDefend}, {kMetal}, {kMetal}, {kMetal}}, {kAsh})});
+  ash.registry.hero.drawPerTurn = 4;
+  // Use non-ethereal Burn so the untouched status is still available next round.
+  ash.Start({Fight::Player(kA, {{kDefend}, {kBurn}, {kBurn}, {kBurn}}, {kAsh})});
   ash.Potion(PotionId::Ashwater, CommandState::WaitingForInput);
   ash.Choose(TargetDomain::OwnHand, {ash.Hand(kDefend).id});
   Check(ash.Seat().combatant.block == 0, "ordinary exhausted card charged ER09");
@@ -326,9 +324,11 @@ void NeedleAndAsh() {
   ash.Choose(TargetDomain::OwnHand, {hand[0].id, hand[1].id});
   Check(ash.Seat().combatant.block == 6 && ash.Seat().piles.exhaust == 3,
         "active potion exhaust must award ER09 only once for a batch");
+  const auto untouched = ash.Hand(kBurn).id;
   ash.End();
+  Check(ash.Hand(kBurn).id == untouched, "untouched Burn must recycle for the second-round exhaust");
   ash.Potion(PotionId::Ashwater, CommandState::WaitingForInput);
-  ash.Choose(TargetDomain::OwnHand, {ash.Hand(kMetal).id});
+  ash.Choose(TargetDomain::OwnHand, {untouched});
   Check(ash.Seat().combatant.block == 6, "ER09 did not reset next player round");
 
   Fight activeSkill;
@@ -342,13 +342,11 @@ void NeedleAndAsh() {
         "playing a status card into exhaust reused ER09 in the same round");
 
   Fight ethereal;
-  ethereal.registry.useEtherealStatus = true;
-  ethereal.registry.etherealStatus.base.ethereal = true;
   ethereal.registry.attack = 10;
-  ethereal.Start({Fight::Player(kA, {{kBurn}}, {kAsh})});
+  ethereal.Start({Fight::Player(kA, {{kMetal}}, {kAsh})});
   ethereal.End();
-  Check(ethereal.Seat().piles.exhaust == 1 && ethereal.Seat().combatant.hp == 88,
-        "passive ethereal cleanup must not award ER09");
+  Check(ethereal.Seat().piles.exhaust == 1 && ethereal.Seat().combatant.hp == 83,
+        "Molten Metal must deal 2 damage, amplify the enemy hit to 15, and exhaust without awarding ER09");
 }
 }  // namespace
 

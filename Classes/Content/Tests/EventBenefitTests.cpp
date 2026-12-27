@@ -420,18 +420,19 @@ void OpeningStatuses() {
   Check(Stacks(seats[0].combatant, kStrengthStatus) == 1 && Stacks(seats[1].combatant, kArtifactStatus) == 2,
         "开战状态不应每轮重发");
 
-  // 美杜莎不再施毒。用 S06 的毒液，在相同站位对照人工制品的实际抵消和中毒扣血。
+  // S06 的毒液在双人战命中双方；互换遗物持有者，确认人工制品只保护持有者。
   const auto leech = ResolveEncounter({EncounterPool::Strong, 2, 2}, 2).value();
   Fight shield({Warrior(kFirst, {Benefit(Id::Z06, 1)}), Warrior(kSecond)}, leech);
   Fight exposed({Warrior(kFirst), Warrior(kSecond, {Benefit(Id::Z06, 1)})}, leech);
   shield.Next();
   exposed.Next();
-  const auto& guarded = shield.state.players[0].combatant;
-  const auto& poisoned = exposed.state.players[0].combatant;
-  Check(!Stacks(guarded, kArtifactStatus) && !Stacks(guarded, kPoisonStatus) && guarded.hp == 59 &&
-        Stacks(poisoned, kPoisonStatus) == 2 && poisoned.hp == 56 &&
-        Stacks(exposed.state.players[1].combatant, kArtifactStatus) == 1 &&
-        !Stacks(exposed.state.players[1].combatant, kPoisonStatus), "人工制品未正确消耗或保护了错误席位");
+  for (std::size_t seat = 0; seat < 2; ++seat) {
+    const auto& guarded = (seat == 0 ? shield : exposed).state.players[seat].combatant;
+    const auto& poisoned = (seat == 0 ? exposed : shield).state.players[seat].combatant;
+    Check(!Stacks(guarded, kArtifactStatus) && !Stacks(guarded, kPoisonStatus) && guarded.hp == 59 &&
+          !Stacks(poisoned, kArtifactStatus) && Stacks(poisoned, kPoisonStatus) == 2 && poisoned.hp == 56,
+          "人工制品未正确消耗或保护了错误席位");
+  }
 
   Fight group({Warrior(kFirst), Warrior(kSecond, {Benefit(Id::D05, 1)})},
               ResolveEncounter({EncounterPool::Weak, 1, 3}, 2).value());
@@ -483,14 +484,9 @@ void CheckDragonW2(const Fight& fight, std::size_t seat, int block) {
   const auto hits = fight.Damage(seat, DamageKind::Attack);
   const auto& boss = fight.state.enemies.front().combatant;
   const int raw = (15 + Stacks(boss, kStrengthStatus)) * 3 / 2;
-  Check(hits.size() == 2, "W2 应对该席位攻击两次");
-  for (const auto& hit : hits) {
-    const int absorbed = std::min(block, raw);
-    Check(hit.source == boss.id && hit.blockAbsorbed == absorbed && hit.hpLost == raw - absorbed,
-          "W2 没有按预期格挡或结算易伤");
-    block -= absorbed;
-  }
-  Check(block == 0, "W2 未检验全部预期格挡");
+  const int absorbed = std::min(block, raw);
+  Check(hits.size() == 1 && hits.front().source == boss.id && hits.front().blockAbsorbed == absorbed &&
+        hits.front().hpLost == raw - absorbed && absorbed == block, "W2 单段攻击没有按预期格挡或结算易伤");
 }
 
 void G2ShieldAndArtifact() {
@@ -521,13 +517,24 @@ void G2ShieldAndArtifact() {
   CheckDragonHit(fight, 0, 15, 0);
   CheckDragonHit(fight, 1, 15, 0);
   AttackGreed(fight, 0);
+  AttackGreed(fight, 1, 1);  // 开场人工制品与沉睡减弱首轮进攻，留到此轮补足伤害。
   CheckDragonW1(fight);
   fight.Next();
   fight.Expect(DragonMove::W3);
   CheckDragonW2(fight, 0, 0);  // F01 已用于 G2。
   CheckDragonW2(fight, 1, 20);
-  fight.Next();
-  fight.Expect(DragonMove::W2);
+  for (const auto next : {DragonMove::W4, DragonMove::W5, DragonMove::W2}) {
+    fight.Next();
+    fight.Expect(next);
+    if (next == DragonMove::W5) {
+      for (std::size_t seat = 0; seat < 2; ++seat) {
+        const auto hits = fight.Damage(seat, DamageKind::Attack);
+        Check(hits.size() == 2 && std::all_of(hits.begin(), hits.end(), [](const auto& hit) {
+          return hit.blockAbsorbed == 0 && hit.hpLost == 16;
+        }), "F03 的首个 W2 护盾不应在 W4 多段攻击重复触发");
+      }
+    }
+  }
   fight.Next();
   CheckDragonW2(fight, 0, 0);
   CheckDragonW2(fight, 1, 0);  // F03 仅保护首个 W2。
@@ -588,8 +595,12 @@ void EndHandGuard() {
               {DragonDefinition(2)->id});
   const auto endHand = [&](int expectedBlock) {
     std::vector<int> damage;
+    std::vector<CardInstanceId> metals;
     for (const auto& card : fight.state.players[1].hand) {
-      if (card.definition == kMetal) damage.push_back(2);
+      if (card.definition == kMetal) {
+        metals.push_back(card.id);
+        damage.push_back(2);
+      }
       if (card.definition == kBurn) damage.push_back(2);
     }
     Check(damage.size() >= 2, "夹具未留下足够状态牌验证逐张扣盾");
@@ -603,6 +614,12 @@ void EndHandGuard() {
       expectedBlock -= absorbed;
     }
     Check(expectedBlock == 0, "手牌伤害未用尽预期格挡");
+    const auto exhausted = fight.core.pileCards(kSecond, CardZone::Exhaust);
+    for (const auto id : metals) {
+      Check(std::any_of(exhausted.begin(), exhausted.end(), [=](const auto& card) {
+        return card.id == id && card.definition == kMetal;
+      }), "薄衬格挡不应阻止熔化金属的虚无消耗");
+    }
   };
   for (int i = 0; i < 8 && fight.state.enemies.front().phase == 1; ++i) {
     AttackGreed(fight, 0);

@@ -153,7 +153,8 @@ void CheckRegistration(const MonsterInfo& monster, const Initial& expected, cons
 }
 
 void CheckIntent(const Member& member, const MonsterInfo& monster, const EnemyView& enemy,
-                 EntityId target, Hits& expectedHits, const std::string& where) {
+                 const std::vector<EntityId>& seats, EntityId target, Hits& expectedHits,
+                 const std::string& where) {
   Check(enemy.intent.has_value(), where + "缺少首招预告");
   const auto& intent = *enemy.intent;
   const auto* move = monster.FindMove(intent.moveId);
@@ -182,18 +183,20 @@ void CheckIntent(const Member& member, const MonsterInfo& monster, const EnemyVi
     }
   }
   Check(hits == first->hits, where + "首招基础伤害或段数错误");
-  const bool single = !first->hits.empty() || !first->debuffs.empty();
+  const bool targetsPlayer = !first->hits.empty() || !first->debuffs.empty();
   // 炸药桶首轮意图和护巢鼠的掩护没有对玩家或自身的基础效果，不约束特殊效果的接入形式。
-  if (!single && !first->block && !first->strength && first->selfStatuses.empty()) return;
+  if (!targetsPlayer && !first->block && !first->strength && first->selfStatuses.empty()) return;
   Check(block == first->block, where + "首招自身格挡错误");
   auto expectedStatuses = first->debuffs;
   expectedStatuses.insert(first->selfStatuses.begin(), first->selfStatuses.end());
   if (first->strength) expectedStatuses[kStrengthStatus] = first->strength;
   Check(statuses == expectedStatuses, where + "首招状态类型或层数错误");
-  Check(single ? intent.targets == std::vector<EntityId>{target} : intent.targets.empty(),
-        where + "首招目标不符");
+  const auto targets = !first->hits.empty() ? seats : targetsPlayer ? std::vector{target} : std::vector<EntityId>{};
+  Check(intent.targets == targets, where + "首招目标不符");
   const auto& resolved = first->resolvedHits.empty() ? first->hits : first->resolvedHits;
-  for (int amount : resolved) expectedHits.emplace_back(enemy.combatant.id, target, amount);
+  for (int amount : resolved) {
+    for (const auto seat : targets) expectedHits.emplace_back(enemy.combatant.id, seat, amount);
+  }
 }
 
 void CheckBattle(const Group& group, const MonsterEncounter& encounter, std::size_t seats) {
@@ -209,10 +212,12 @@ void CheckBattle(const Group& group, const MonsterEncounter& encounter, std::siz
   Check(opening.stamp.round == 1 && opening.players.size() == seats &&
         opening.enemies.size() == group.lineup.size(), label + "首帧人数或敌人数错误");
   std::set<EntityId> entities;
+  std::vector<EntityId> seatIds;
   for (std::size_t i = 0; i < seats; ++i) {
     const auto& player = opening.players[i];
     Check(player.player == players[i].player && entities.insert(player.combatant.id).second,
           label + "开战席位顺序或实体错误");
+    seatIds.push_back(player.combatant.id);
   }
   Hits expectedHits;
   for (std::size_t i = 0; i < group.lineup.size(); ++i) {
@@ -248,7 +253,7 @@ void CheckBattle(const Group& group, const MonsterEncounter& encounter, std::siz
             where + "开场状态不应重复或有剩余回合字段");
     }
     Check(actual == expected, where + "正式首帧状态与设计不符");
-    CheckIntent(member, *monster, enemy, opening.players[i % seats].combatant.id, expectedHits, where);
+    CheckIntent(member, *monster, enemy, seatIds, seatIds[i % seats], expectedHits, where);
   }
 
   if (group.tag == "S12") {

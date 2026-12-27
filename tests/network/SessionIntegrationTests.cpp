@@ -545,6 +545,18 @@ BattleFrame ScriptFrame(BattleId battle, BattleVersion version, EventSequence la
     return frame;
 }
 
+// 在本机分配临时端口，关闭监听后验证连接拒绝不会产生有效套接字。
+void TestConnectionRefused()
+{
+    std::string error;
+    auto listener = TcpSocket::Listen("127.0.0.1", 0, 1, &error);
+    const auto port = listener.LocalPort();
+    Check(listener.IsValid() && port != 0, "connect: reserve loopback port");
+    listener.Close();
+    auto client = TcpSocket::Connect("127.0.0.1", port, 2000, &error);
+    Check(!client.IsValid() && !error.empty(), "connect: refused port is not a connected socket");
+}
+
 void TestRoomLifecycleAndStart()
 {
     TestHost host;
@@ -2212,6 +2224,7 @@ void TestScriptedBattleMapLifetime()
 
 bool RunSessionIntegrationTests()
 {
+    TestConnectionRefused();
     TestRoomLifecycleAndStart();
     TestLegalAndIllegalCommands();
     TestRawPeerEnforcement();

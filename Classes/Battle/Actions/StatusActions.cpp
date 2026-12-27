@@ -220,7 +220,8 @@ StepResult StatusDamageAction::advance(ActionContext& context,
   返 回 值：无。
   说    明：不提前取层数。
  ***************************************************************************/
-PoisonTickAction::PoisonTickAction(EntityId target) : target_(target) {}
+PoisonTickAction::PoisonTickAction(EntityId target, Trigger trigger)
+    : target_(target), trigger_(trigger) {}
 
 /***************************************************************************
   函数名称：PoisonTickAction::advance
@@ -245,7 +246,8 @@ StepResult PoisonTickAction::advance(ActionContext& context,
   const auto effective = StatusSystem::EffectiveStacks(state, target_, kPoisonStatus);
   if (!effective) return Fault();
   if (*effective == 0) {
-    // 打盹时不产生毒伤或额外触媒结算，但正常行动时仍衰减一层。
+    // 沉睡时只衰减自然结算的一层；主动触毒和触媒追加均不消耗层数。
+    if (trigger_ == Trigger::Extra) return StepCompleted{};
     return Result(StatusSystem::Remove(state, target_, kPoisonStatus, kPoisonDecayPerHit));
   }
   // 仅首段汇总存活玩家的触媒。每次仅接续一段，减层后重读，死亡或无毒即止。
@@ -255,7 +257,7 @@ StepResult PoisonTickAction::advance(ActionContext& context,
       std::nullopt, target_, *effective, DamageKind::Poison));
   context.scheduleFollowUp(std::make_unique<RemoveStatusAction>(target_, kPoisonStatus, kPoisonDecayPerHit));
   if (extra > 0) {
-    auto next = std::make_unique<PoisonTickAction>(target_);
+    auto next = std::make_unique<PoisonTickAction>(target_, Trigger::Extra);
     next->remaining_ = extra - 1;
     context.scheduleFollowUp(std::move(next));
   }

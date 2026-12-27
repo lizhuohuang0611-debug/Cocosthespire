@@ -290,7 +290,7 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter, bool dragon
     auto order = closeToLethal ? finish : vulnerable ? combo : setup;
     if (dragon && enemy->intent) {
       const auto move = static_cast<DragonMove>(enemy->intent->moveId);
-      if (move == DragonMove::G3 || move == DragonMove::W2) {
+      if (move == DragonMove::G3 || move == DragonMove::W4) {
         // 先挡多段攻击；耸肩无视也为攻击链补牌。W1 不攻击。
         const auto block = std::find(order.begin(), order.end(), 117);
         std::rotate(order.begin(), block, block + 1);
@@ -380,7 +380,9 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor, RunRandom*
     const auto& enemy = opening.enemies.at(0);
     Check(dragon && setup->encounter == EnemyLineup{dragon->id} && dragon->secondPhaseHp &&
           opening.enemies.size() == 1 && enemy.phase == 1 && enemy.combatant.hp == dragon->maxHp && enemy.intent &&
-          enemy.intent->moveId == static_cast<unsigned>(DragonMove::G1), "未进入真实巨龙第一阶段");
+          enemy.intent->moveId == static_cast<unsigned>(DragonMove::G1) &&
+          enemy::Stacks(enemy.combatant, kDormantStatus) == 1 && enemy::Stacks(enemy.combatant, kArtifactStatus) == 3,
+          "未进入沉睡并拥有三层人工制品的真实巨龙第一阶段");
   }
 
   int transitions = 0, endings = 0;

@@ -102,7 +102,7 @@ bool ScaleHit(BattleState& state, PlayerState& owner, RepeatedAttackSpec& attack
 void ScheduleHit(ActionContext& context, EntityId actor, EntityId target,
                  const RepeatedAttackSpec* attack, bool card_attack) {
   if (!attack) {
-    context.scheduleFollowUp(std::make_unique<PoisonTickAction>(target));
+    context.scheduleFollowUp(std::make_unique<PoisonTickAction>(target, PoisonTickAction::Trigger::Extra));
     return;
   }
   context.scheduleFollowUp(std::make_unique<StatusDamageAction>(
@@ -203,8 +203,8 @@ class AdvancedAttackAction final : public GameAction {
       if (!enemy.canReceiveHostileTarget() || (spec_.targets == TargetBinding::CommandTargets &&
                               enemy.entity != command_target_)) continue;
       if (attack && attack->requiredStatus) {
-        const auto stacks = StatusSystem::Stacks(state, enemy.entity,
-                                                  *attack->requiredStatus);
+        const auto stacks = StatusSystem::EffectiveStacks(state, enemy.entity,
+                                                           *attack->requiredStatus);
         if (!stacks) return ActionFault{ActionFaultCode::StateInvariant};
         if (*stacks == 0) continue;
       }

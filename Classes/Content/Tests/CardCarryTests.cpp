@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "Content/AdventureSave.h"
+#include "Core/Contracts/StatusIds.h"
 
 namespace {
 using namespace cts::battle;
@@ -91,7 +92,7 @@ void CheckCarry(bool up, bool roninLast) {
   AncientResult b{ancient::C01, std::vector<DeckEntry>(16, {momentum, up}), 75, 75};
   AdventureRun run({{warrior, kIroncladCharacter, a}, {ronin, kRoninCharacter, b}}, route, RouteSeed());
   Check(run.Enter(0).has_value(), "首战房间不可达");
-  // 双人蝙蝠按站位抽生命；逐段削血后各斩杀一只，再取消重打。
+  // 逐段削血后各斩杀一只蝙蝠，再取消重打。
   for (const auto id : {BattleId{1}, BattleId{2}}) {
     Fight fight(run, id);
     const int hp = fight.state.enemies[1].combatant.hp;
@@ -168,9 +169,11 @@ void CheckCarry(bool up, bool roninLast) {
   retry.Hit(1, 0);
   Check(retry.state.enemies[0].combatant.hp == before - (up ? 25 : 20), "势如破竹伤害错误");
   for (int i = 0; i < 3; ++i) retry.Hit(0, 0);
+  const int roninHp = retry.state.players[1].combatant.hp;
   retry.NextRound();
-  Check(retry.state.players[1].energy == 3 && retry.state.players[1].hand.size() == 6,
-        "第二轮除未受伤的心眼外不应重复开局收益");
+  Check(retry.state.stamp.round == 2 && retry.state.players[1].combatant.hp < roninHp &&
+        retry.state.players[1].energy == 3 && retry.state.players[1].hand.size() == 5,
+        "猎犬命中双人后，受伤浪人应只抽五张牌且不重复获得开局能量或额外抽牌");
   retry.Hit(0, 0);
   if (!up) retry.Hit(0, 0);
   retry.Finish();
@@ -213,7 +216,10 @@ struct HuntFight {
           [](const auto& enemy) { return enemy.combatant.hp > 0; });
       Check(target != state.enemies.end(), "狩猎测试未结束却没有存活的敌人");
       const auto& p = state.players.front();
-      if (p.energy > 0 && std::any_of(p.hand.begin(), p.hand.end(), [](const auto& card) {
+      const bool guarded = std::any_of(target->combatant.statuses.begin(), target->combatant.statuses.end(), [](const auto& status) {
+        return status.type == kDragonTransitionGuardViewStatus && status.stacks > 0;
+      });
+      if (!guarded && p.energy > 0 && std::any_of(p.hand.begin(), p.hand.end(), [](const auto& card) {
           return card.definition == hunt && card.energyCost <= 1;
       })) {
         Hit(0, hunt, static_cast<std::size_t>(target - state.enemies.begin()));

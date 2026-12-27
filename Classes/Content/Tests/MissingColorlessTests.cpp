@@ -552,10 +552,11 @@ void Entropy() {
         registry.colorlessPool(Kind::Transform, kIroncladCharacter, false, Special(2)).empty(),
         "Entropy must not cross categories, offer Bell, or involve special tokens");
   Fight game;
-  game.Start({{C(60), true}, {I(2), true}, {Special(4)}, {Special(8)}, {Special(2)}});
+  // Burn survives the previous hand's cleanup; Ethereal Molten Metal does not.
+  game.Start({{C(60), true}, {I(2), true}, {Special(5)}, {Special(8)}, {Special(2)}});
   game.Play(C(60));
   const auto upgraded = game.Find(I(2));
-  const auto status = game.Find(Special(4));
+  const auto status = game.Find(Special(5));
   game.Send(kA, EndTurnCommand{}, kWaiting);
   const auto prompt = game.Choice();
   Check(prompt.rule.domain == TargetDomain::OwnHand && prompt.cardOptions.size() == 2 &&
@@ -566,7 +567,7 @@ void Entropy() {
   const auto after = std::find_if(hand.begin(), hand.end(), [&](const auto& card) { return card.id == upgraded.id; });
   Check(after != hand.end() && after->definition != upgraded.definition && !after->upgraded &&
         FindCardInfo(after->definition)->pool == CardPool::Ironclad &&
-        FindCardInfo(after->definition)->IsCharacterReward(false) && game.Find(Special(4)).id == status.id &&
+        FindCardInfo(after->definition)->IsCharacterReward(false) && game.Find(Special(5)).id == status.id &&
         !game.Events<CardDrawnEvent>(), "Entropy must transform only the selected original instance");
   Check(game.Events<CardChangedEvent>() == 1 && !game.Events<PrivateCardChangeEvent>(),
         "an ordinary visible Entropy result uses the existing public notice");

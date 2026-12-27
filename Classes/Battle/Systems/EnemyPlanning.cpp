@@ -6,6 +6,8 @@
  ***************************************************************************/
 #include "Battle/Systems/EnemyPlanning.h"
 
+#include "Content/Dragon.h"
+
 #include <algorithm>
 #include <limits>
 #include <random>
@@ -243,22 +245,26 @@ bool PlanHasAttack(const EnemyPlan& plan) {
   });
 }
 
+bool TargetsAllLiving(const BattleState& state, const EnemyPlan& plan) {
+  return plan.targetPolicy == EnemyTargetPolicy::AllLiving ||
+      (state.enemyHitsAllPlayers && PlanHasAttack(plan));
+}
+
+std::vector<EntityId> LivingTargets(const BattleState& state) {
+  std::vector<EntityId> targets;
+  for (const auto& player : state.players) if (player.isAlive()) targets.push_back(player.entity);
+  return targets;
+}
+
 std::vector<EntityId> ChooseTargets(const BattleState& state, const EnemyPlan& plan,
                                     DecisionRandom& random) {
   if (!NeedsTargets(plan)) return {};
+  if (TargetsAllLiving(state, plan)) return LivingTargets(state);
   std::vector<const PlayerState*> living;
   for (const auto& p : state.players) {
     if (p.isAlive()) living.push_back(&p);
   }
   if (living.empty()) return {};
-  // 招式可自行指定全体目标；联机合作开关仍按原规则影响攻击招式。
-  if (plan.targetPolicy == EnemyTargetPolicy::AllLiving ||
-      (state.enemyHitsAllPlayers && PlanHasAttack(plan))) {
-    std::vector<EntityId> all;
-    all.reserve(living.size());
-    for (const auto* player : living) all.push_back(player->entity);
-    return all;
-  }
   if (plan.targetPolicy == EnemyTargetPolicy::RandomLiving) {
     return {living[random.uniformIndex(static_cast<std::uint32_t>(living.size()))]->entity};
   }
@@ -365,6 +371,15 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
   if (reason != DecisionReason::RoundPlanning && !force && enemy.intent && enemy.plannedMove) {
     if (!ValidPlan(state, enemy, *enemy.plannedMove)) return false;
     const auto& targets = enemy.intent->targets;
+    if (NeedsTargets(*enemy.plannedMove) && TargetsAllLiving(state, *enemy.plannedMove)) {
+      auto living = LivingTargets(state);
+      if (targets != living) {
+        enemy.intent = MakeIntent(MakeView(state, enemy, reason), enemy.mechanic,
+                                 *enemy.plannedMove, std::move(living));
+        state.events.Record(EnemyIntentChangedEvent{enemy.entity, enemy.intent});
+      }
+      return true;
+    }
     const bool valid = std::all_of(targets.begin(), targets.end(), [&](auto id) {
       return std::any_of(state.players.begin(), state.players.end(),
                          [&](const auto& p) { return p.entity == id && p.isAlive(); });
@@ -380,8 +395,9 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
     auto plan = policy.plan(view, random);
     if (!ValidPlan(state, enemy, plan)) return false;
     std::vector<EntityId> targets;
-    // 明确要求全体的招式（如循声扑击）不能继承被替换意图的单体目标。
-    if (force && plan.targetPolicy != EnemyTargetPolicy::AllLiving &&
+    // 全体攻击不继承旧目标，纯减益也不继承上一招的全体攻击范围。
+    if (force && !TargetsAllLiving(state, plan) &&
+        !(enemy.plannedMove && TargetsAllLiving(state, *enemy.plannedMove)) &&
         enemy.monster != MonsterMechanic::None && enemy.intent && NeedsTargets(plan) &&
         !enemy.intent->targets.empty() && std::all_of(enemy.intent->targets.begin(), enemy.intent->targets.end(),
           [&](auto id) { return std::any_of(view.players.begin(), view.players.end(), [&](const auto& p) {
@@ -392,6 +408,15 @@ bool RefreshOne(BattleState& state, EnemyState& enemy, const IEnemyPolicy& polic
       targets = ChooseTargets(state, plan, random);
     }
     auto intent = MakeIntent(view, enemy.mechanic, plan, std::move(targets));
+    if (enemy.mechanic == BossMechanic::Dragon) {
+      const bool asleep = StatusSystem::Stacks(state, enemy.entity, kDormantStatus).value_or(0) > 0;
+      const bool g1 = plan.moveId == static_cast<std::uint32_t>(content::DragonMove::G1);
+      if (g1 != asleep) {
+        const auto result = g1 ? StatusSystem::Apply(state, enemy.entity, enemy.entity, kDormantStatus, 1)
+            : StatusSystem::Remove(state, enemy.entity, kDormantStatus, std::nullopt);
+        if (result == StatusResult::Fault) return false;
+      }
+    }
     const bool changed = !SameIntent(enemy.intent, std::optional<EnemyIntent>{intent});
     enemy.plannedMove = std::move(plan);
     enemy.intent = std::move(intent);

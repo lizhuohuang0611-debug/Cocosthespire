@@ -265,12 +265,18 @@ void ExerciseAllGroups() {
                                              m.ability == MonsterAbility::Steal)) continue;
               const auto* move = e.intent ? m.FindMove(e.intent->moveId) : nullptr;
               Check(move, f.label + "存活敌人的意图缺失或未登记");
-              const bool single = std::any_of(move->effects.begin(), move->effects.end(), [](const auto& effect) {
+              const bool attack = std::any_of(move->effects.begin(), move->effects.end(), [](const auto& effect) {
+                return std::holds_alternative<DealDamageSpec>(std::get<PrimitiveEffectSpec>(effect).effect);
+              });
+              const bool targetsPlayer = std::any_of(move->effects.begin(), move->effects.end(), [](const auto& effect) {
                 return std::get<PrimitiveEffectSpec>(effect).targets == TargetBinding::IntentTargets;
               });
-              if (single) {
+              if (duo && attack) {
+                Check(e.intent->targets == std::vector{f.Player(0).id, f.Player(1).id},
+                      f.label + "攻击应命中所有存活席位");
+              } else if (targetsPlayer) {
                 const auto target = f.Player((i + round - 1) % seats.size()).id;
-                Check(e.intent->targets == std::vector<EntityId>{target}, f.label + "单体招式未按开战站位轮换目标");
+                Check(e.intent->targets == std::vector{target}, f.label + "非攻击招式目标错误");
               }
             }
             f.Next();  // 第四轮也实际结算，而非只看第四轮预告。
@@ -302,11 +308,17 @@ void CheckOpeningEffects() {
         Stacks(lions.Enemy(1).combatant, kArtifactStatus) == 1,
         "E08 人工制品应分别记账，只抵消被命中者的减益");
 
-  Fight statue({Weak, 2, 3});
+  const auto poison = CardId(CardPool::Silent, 114);
+  Fight statue({Weak, 2, 3}, {{a, kSilentCharacter, kHp, kHp, {{poison}}, {}}});
   statue.Move(0, 2030);
+  statue.PlayCard(0, poison, 0);
+  Check(Stacks(statue.Enemy().combatant, kPoisonStatus) == 5 &&
+        !Stacks(statue.Enemy().combatant, kPoisonDamagePreviewViewStatus),
+        "W07 沉睡石像鬼收下毒层，但不预计毒伤");
   statue.Next();
-  Check(statue.Enemy().combatant.block == 8 && Stacks(statue.Enemy().combatant, kMetallicizeStatus) == 8,
-        "W07 沉睡每次只获得8盾");
+  Check(statue.Enemy().combatant.block == 8 && Stacks(statue.Enemy().combatant, kMetallicizeStatus) == 8 &&
+        statue.Enemy().combatant.hp == 50 && Stacks(statue.Enemy().combatant, kPoisonStatus) == 4,
+        "W07 沉睡每次只获得8盾，毒层正常衰减而不造成失血");
   statue.Move(0, 2030);
   statue.Next();  // 守钟人的鸣钟发生在石像鬼当轮已经行动之后。
   Check(!Stacks(statue.Enemy().combatant, kDormantStatus) && !Stacks(statue.Enemy().combatant, kMetallicizeStatus) &&
@@ -550,12 +562,11 @@ void CheckHearing() {
       duo.PlayCard(loud, kAttack, 0);
       duo.Move(0, 1212);
       duo.Next();
-      const auto ordinaryTargets = allAttacks ? targets : std::vector{targets.front()};
       duo.PlayCard(loud, kSkill);
-      duo.Move(0, 1213, ordinaryTargets);  // 同一席上轮 2 张加本轮 1 张不触发。
+      duo.Move(0, 1213, targets);  // 同一席上轮 2 张加本轮 1 张不触发。
       duo.PlayCard(loud, kSkill);
       duo.PlayCard(loud, kAttack, 0);
-      duo.Move(0, 1213, targets);  // 由普通单体 A3 变为全体 A3。
+      duo.Move(0, 1213, targets);  // 循声换招仍攻击两席。
       duo.Next();
       duo.Move(0, 1211);
     }
@@ -834,21 +845,21 @@ void CheckBeetles() {
   Fight duo(pair, {Tester(a), Tester(b)});
   const auto first = duo.Player().id, second = duo.Player(1).id;
   Check(!duo.Enemy(1).combatant.block, "W03 酸囊虫没有初始格挡");
-  duo.Move(0, 1031, {first});
+  duo.Move(0, 1031, {first, second});
   duo.Move(1, 1041, {second});
   duo.Next();
-  Check(duo.Player().hp == kHp - 6 && duo.Player(1).hp == kHp &&
+  Check(duo.Player().hp == kHp - 6 && duo.Player(1).hp == kHp - 6 &&
         !Stacks(duo.Player(), kFrailStatus) && !Stacks(duo.Player(), kWeakStatus) &&
         Stacks(duo.Player(1), kFrailStatus) == 1 && !Stacks(duo.Player(1), kWeakStatus),
-        "W03 钳击与酸液未分别命中两席");
-  duo.Move(0, 1032, {second});
-  duo.Move(1, 1042, {first});
+        "W03 钳击应打两席，纯酸液减益只选一席");
+  duo.Move(0, 1032, {first, second});
+  duo.Move(1, 1042, {first, second});
   duo.Next();
-  Check(duo.Player().hp == kHp - 9 && duo.Player(1).hp == kHp - 9, "W03 重击和喷射落点错误");
+  Check(duo.Player().hp == kHp - 18 && duo.Player(1).hp == kHp - 18, "W03 重击和喷射应各命中两席");
   duo.Move(0, 1033);
-  duo.Move(1, 1043, {second});
+  duo.Move(1, 1043, {first, second});
   duo.Next();
-  Check(duo.Enemy().combatant.block == 8 && duo.Player().hp == kHp - 9 && duo.Player(1).hp == kHp - 14,
+  Check(duo.Enemy().combatant.block == 8 && duo.Player().hp == kHp - 23 && duo.Player(1).hp == kHp - 23,
         "W03 缩壳或啃咬错误");
 
   Fight kill(pair, {Tester(a, {{kHammer}, {kHammer}})});
@@ -879,13 +890,11 @@ void CheckBeetles() {
 }
 
 void CheckRetarget() {
-  // 第二席首轮未受击，次轮被晶体反冲锁定后用御血术付血退场。
-  Fight f({Elite, 1, 3}, {Tester(a), Tester(b, {{kBlood}}, 2)});
+  // 第二席被首轮攻击打倒，之后的晶体反冲只能命中第一席。
+  Fight f({Elite, 1, 3}, {Tester(a), Tester(b, {}, 2)});
   const auto first = f.Player().id, second = f.Player(1).id;
-  f.Move(0, 1251, {first});
+  f.Move(0, 1251, {first, second});
   f.Next();
-  f.Move(0, 1252, {second});
-  f.Play(1, 0);
   f.Move(0, 1252, {first});
   Check(!f.Player(1).hp && f.Enemy().combatant.maxHp == 144, "E03 目标退场或双人生命锁定错误");
   f.Next();

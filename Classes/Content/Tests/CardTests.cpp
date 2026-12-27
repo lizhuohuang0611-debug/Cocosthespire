@@ -518,11 +518,12 @@ struct Fight {
     Check(partner.hand == expected.hand && partner.draw == expected.draw && partner.discard == expected.discard &&
           partner.exhaust == expected.exhaust && partner.resolving.empty(), "队友牌区变化错误");
   }
-  void ExpectRetain(bool retain) {
+  void ExpectRetain(bool retain, bool ethereal = false) {
     Check(turns.value().EndTurn(kA) == TurnResult::Applied &&
           turns->EndTurn(kB) == TurnResult::Advanced && state.stamp.round == 2 &&
           ContainsCard(Actor().piles.hand) == retain &&
-          ContainsCard(Actor().piles.discard) == !retain, "跨回合保留错误");
+          ContainsCard(Actor().piles.discard) == (!retain && !ethereal) &&
+          ContainsCard(Actor().piles.exhaust) == ethereal, "跨回合保留或虚无消耗错误");
   }
 };
 
@@ -550,7 +551,8 @@ void CheckForms(const CardInfo& card) {
                                 card.id == CardId(Ironclad, 231) || card.id == CardId(Ironclad, 317) ||
                                 card.id == CardId(Ronin, 309) || card.id == CardId(Silent, 235) ||
                                 card.id == CardId(Colorless, 60)));
-    const bool ethereal = card.id == CardId(Ronin, 118) || card.id == CardId(Ronin, 601);
+    const bool melt = card.id == CardId(CardPool::Special, 4);
+    const bool ethereal = melt || card.id == CardId(Ronin, 118) || card.id == CardId(Ronin, 601);
     const bool midnight = card.id == CardId(Ironclad, 404);
     const auto reduction = card.id == CardId(Ironclad, 211) ? CostReduction::AttacksThisRound :
                            card.id == CardId(Silent, 207) ? CostReduction::SkillsThisRound :
@@ -604,7 +606,6 @@ void CheckForms(const CardInfo& card) {
     Fight active(card, up, {kAttack, card.id == CardId(Colorless, 23) ? CardId(Ironclad, 2) : kSkill}, stock);
     if (form.unplayable) {
       const int bonus = card.id == CardId(Ronin, 222) ? (up ? 2 : 1) : 0;
-      const bool melt = card.id == CardId(CardPool::Special, 4);
       const int damage = melt || card.id == CardId(CardPool::Special, 5) ? 2 : 0;
       game.Check(form.energyOnDraw == bonus && form.endTurnDamage == damage && form.endTurnVulnerable == (melt ? 1 : 0) &&
                  game.Actor().energy == registry.hero.baseEnergy + bonus, "禁打牌的抽取回能或回合末伤害错误");
@@ -612,7 +613,7 @@ void CheckForms(const CardInfo& card) {
       for (auto* fight : {&game, &active}) {
         checkForbidden(*fight);
         const int loss = std::max(0, damage - fight->Actor().block);
-        fight->ExpectRetain(false);
+        fight->ExpectRetain(false, ethereal);
         fight->ExpectStatus(kActor, kVulnerableStatus, melt ? 1 : 0);
         fight->ExpectStatus(kAlly, kVulnerableStatus, 0);
         fight->Check(fight->Actor().hp == registry.hero.baseMaxHp - loss &&

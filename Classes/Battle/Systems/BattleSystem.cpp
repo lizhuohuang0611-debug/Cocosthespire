@@ -27,6 +27,7 @@
 #include "Battle/Systems/CardMutationSystem.h"
 #include "Battle/Systems/CardCostSystem.h"
 #include "Battle/Systems/DrawSystem.h"
+#include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -342,7 +343,17 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
   result.outcome = state.outcome;
   result.lastEvent = state.events.lastPublished();
   const auto index = IndexCards(state);
-  const auto appendPoisonPreview = [&](CombatantView& unit) {
+  const auto appendStatusPreviews = [&](CombatantView& unit) {
+    if (std::any_of(unit.statuses.begin(), unit.statuses.end(), [](const auto& status) {
+          return IsSleepStatus(status.type) && status.stacks > 0;
+        })) {
+      for (const auto type : {kStrengthStatus, kTemporaryStrengthStatus, kDexterityStatus, kTemporaryDexterityStatus}) {
+        const auto recorded = StatusSystem::Stacks(state, unit.id, type).value_or(0);
+        const auto active = StatusSystem::EffectiveStacks(state, unit.id, type).value_or(0);
+        if (active > std::max(0, recorded))
+          unit.statuses.push_back({SleepStatPreviewStatus(type), active, std::nullopt});
+      }
+    }
     if (const int damage = PreviewPoisonDamage(state, unit.id); damage > 0)
       unit.statuses.push_back({kPoisonDamagePreviewViewStatus, damage, std::nullopt});
   };
@@ -350,7 +361,7 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
     PlayerView view{};
     view.player = player.player;
     view.combatant = Combatant(player);
-    appendPoisonPreview(view.combatant);
+    appendStatusPreviews(view.combatant);
     AppendPlayerAbilities(state, player, view.combatant);
     view.energy = player.energy;
     view.ready = player.ready;
@@ -366,7 +377,7 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
   }
   for (const auto& enemy : state.enemies) {
     auto combatant = Combatant(enemy);
-    appendPoisonPreview(combatant);
+    appendStatusPreviews(combatant);
     if (enemy.isAlive() && enemy.dragonTransitionGuard)
       combatant.statuses.push_back({kDragonTransitionGuardViewStatus, 1, std::nullopt});
     if (EnemyDefeat::IsFeigning(enemy)) combatant.statuses.push_back({kFeigningViewStatus, 1, std::nullopt});
@@ -742,7 +753,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
   }
   BattleState initial;
   initial.stamp.battle = setup.battle;
-  initial.enemyHitsAllPlayers = setup.enemyHitsAllPlayers;
+  initial.enemyHitsAllPlayers = setup.players.size() > 1;
   std::vector<SeatContentBinding> seats;
   std::vector<EnemyContentBinding> enemies;
   std::optional<TurnConfig> config;

@@ -306,13 +306,20 @@ CardViewData ProjectCard(const IBattleViewClient& client, const battle::CardView
 
 int StatusStacks(const std::vector<battle::StatusView>& statuses, battle::StatusTypeId type)
 {
+    if (const auto projection = battle::SleepStatPreviewStatus(type); projection != battle::StatusTypeId{})
+    {
+        const auto active = std::find_if(statuses.begin(), statuses.end(), [&](const auto& status) {
+            return status.type == projection;
+        });
+        if (active != statuses.end()) return active->stacks;
+    }
     for (const auto& status : statuses)
     {
         if (status.type == type)
         {
-            const bool asleep = battle::SuppressedByGiantSleep(type, status.stacks) &&
+            const bool asleep = battle::SuppressedBySleep(type, status.stacks) &&
                 std::any_of(statuses.begin(), statuses.end(), [](const auto& other) {
-                    return other.type == battle::kSleepingStatus && other.stacks > 0;
+                    return battle::IsSleepStatus(other.type) && other.stacks > 0;
                 });
             return asleep ? 0 : status.stacks;
         }
@@ -506,7 +513,8 @@ std::string SpecialPreview(const battle::EnemyIntent& intent, const battle::Inte
             return "金币×" + std::to_string(preview.amount) + "放入弃牌堆";
         case static_cast<unsigned>(cts::content::DragonMove::W1): return "熔化金币";
         case static_cast<unsigned>(cts::content::DragonMove::W2):
-            return "加入灼伤×" + std::to_string(preview.amount);
+        case static_cast<unsigned>(cts::content::DragonMove::W4):
+            return "加入手牌灼伤×" + std::to_string(preview.amount);
         default: return "特殊行动";
     }
 }
@@ -572,10 +580,8 @@ IntentView ProjectIntent(const battle::BattleSnapshot& snapshot, const battle::E
                     ++i;
                 }
                 view.kind = IntentKind::kAttack;
-                std::string who = "攻";
-                if (snapshot.players.size() > 1)
-                    who = intent.targets.size() > 1 ? "群攻" : local_target ? "攻你" : "攻队友";
-                append(who + " " + std::to_string(amount) + repeat(hits));
+                append(std::string(snapshot.players.size() > 1 ? "攻击 " : "攻 ") +
+                       std::to_string(amount) + repeat(hits));
                 break;
             }
             case battle::IntentKind::Block:
@@ -897,10 +903,12 @@ void BattleFacadeAdapter::ConvertSnapshot(const battle::BattleSnapshot& snapshot
         for (const auto& status : enemy.combatant.statuses)
         {
             if (status.type == battle::kPoisonDamagePreviewViewStatus ||
-                status.type == battle::kDragonTransitionGuardViewStatus) continue;
+                status.type == battle::kDragonTransitionGuardViewStatus ||
+                battle::IsSleepStatPreviewStatus(status.type)) continue;
             view.statuses.push_back(ProjectStatus(status,
-                battle::SuppressedByGiantSleep(status.type, status.stacks) &&
-                    StatusStacks(enemy.combatant.statuses, battle::kSleepingStatus) > 0));
+                battle::SuppressedBySleep(status.type, status.stacks) &&
+                    (StatusStacks(enemy.combatant.statuses, battle::kSleepingStatus) > 0 ||
+                     StatusStacks(enemy.combatant.statuses, battle::kDormantStatus) > 0)));
         }
         view.has_intent = view.alive && enemy.intent.has_value();
         if (view.has_intent)

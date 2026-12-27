@@ -399,7 +399,7 @@ void StatusRow::ShowTooltip(int index)
         status.type != StatusType::kMinion && status.type != StatusType::kHearing)
         text += "（" + std::to_string(status.amount) + (status.type == StatusType::kAttackDexterity ? "）" : " 层）");
     text.push_back('\n');
-    if (status.suppressed) text += std::string("打盹期间不生效，层数照常衰减。") + '\n';
+    if (status.suppressed) text += std::string("沉睡期间不生效，层数照常衰减。") + '\n';
     text += StatusDescription(status);
 
     tooltip_ = Node::create();
