@@ -2,6 +2,26 @@
 
 本模块负责局域网内的房间发现、连接管理、指令传输和战斗状态同步。房主运行战斗核心并保存冒险进度，访客提交操作，两端根据房主返回的结果更新画面。
 
+## 模块流程
+
+```text
+房主创建房间，监听 TCP 连接
+  ↑
+访客加入 ─┬─ UDP 搜索 → 选择房间
+          └─ 手动直连 → 输入地址、端口和房间号
+  ↓
+OnlineLobby · 绑定玩家席位 → 同步准备状态 → 房主开战
+  ↓
+访客操作 → 编码并通过 TCP 发送 ─┐
+房主操作 → 本地提交 ────────────┴→ 房主战斗核心统一校验和结算
+                                    ├─ 操作回执 → 发起者
+                                    └─ 快照与事件 → 双方界面
+  ↓
+战斗结束 → AdventureRunHost 写回结果和奖励
+```
+
+源码入口：[OnlineLobby.cpp](Classes/Network/OnlineLobby.cpp) · [Codec.cpp](Classes/Protocol/Codec.cpp) · [AdventureRunHost.cpp](Classes/Network/AdventureRunHost.cpp)
+
 ## 房间发现与连接
 
 访客通过 UDP 广播查找局域网内的房间，也可以输入房主地址、TCP 端口和房间号直接加入。连接建立后，房主将连接绑定到玩家席位，并向双方同步加入、准备和取消准备等状态。
