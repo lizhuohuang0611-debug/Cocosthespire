@@ -206,7 +206,7 @@ class Respond final : public GameAction {
       case Response::DamageRandom:
       case Response::PoisonAll: {
         std::vector<EntityId> targets;
-        for (const auto& e : state.enemies) if (e.isAlive()) targets.push_back(e.entity);
+        for (const auto& e : state.enemies) if (e.canReceiveHostileTarget()) targets.push_back(e.entity);
         if (spec_.response == Response::DamageRandom && targets.size() > 1) {
           const auto target = targets[card_detail::RandomIndex(p->effectRandom, targets.size())];
           targets.assign(1, target);
@@ -232,7 +232,7 @@ class Respond final : public GameAction {
       case Response::LoseStrength:
       case Response::Retaliate: {
         const auto* enemy = state.findEnemy(other_);
-        if (!enemy || !enemy->isAlive()) break;
+        if (!enemy || !enemy->canReceiveHostileTarget()) break;
         if (spec_.response == Response::Retaliate) {
           next(std::make_unique<DamageAction>(owner_, other_, n, DamageKind::Retaliation));
         } else {
@@ -320,7 +320,7 @@ class Respond final : public GameAction {
       case Response::WeakenOnAttack:
       case Response::PoisonAllyTarget: {
         const auto* enemy = state.findEnemy(other_);
-        if (!enemy || !enemy->isAlive()) break;
+        if (!enemy || !enemy->canReceiveHostileTarget()) break;
         if (spec_.response == Response::WeakenOnAttack)
           next(std::make_unique<ApplyStatusAction>(owner_, other_, kTemporaryStrengthStatus, -n));
         else if (spec_.response == Response::PoisonAllyTarget)
@@ -394,6 +394,10 @@ class CardRuleAction final : public GameAction {
     if (!p->isAlive()) return StepCompleted{};
     const auto fault = ActionFault{ActionFaultCode::InvalidEffect};
     if (const auto* rule = std::get_if<CardTriggerSpec>(&effect_)) {
+      if (rule->response == Response::Flank || rule->response == Response::BoundHpLoss) {
+        const auto* enemy = state.findEnemy(target_);
+        if (enemy && enemy->dragonTransitionGuard) return StepCompleted{};
+      }
       const auto round = state.stamp.round;
       if (rule->delay > UINT32_MAX - round) return fault;
       const auto source = p->resolvingCard.value_or(CardInstanceId{});

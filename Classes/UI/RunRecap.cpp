@@ -12,9 +12,12 @@
 #include <vector>
 
 #include "Common/Constants.h"
+#include "Common/ReplayLocal.h"
 #include "Common/RunHistory.h"
+#include "UI/Toast.h"
 #include "Content/CardCatalog.h"
 #include "Content/Characters.h"
+#include "UI/ReplayPlayer.h"
 #include "UI/Theme.h"
 
 USING_NS_CC;
@@ -157,7 +160,7 @@ std::string FightName(std::size_t index, const FightStatistics& fight, bool acti
     return "第 " + std::to_string(index + 1) + " 战  ·  阶段 " + std::to_string(fight.stage) +
            "  /  层 " + std::to_string(fight.floor) + "  ·  " + RoomName(fight.room) +
            "  ·  " + std::to_string(fight.rounds) + " 回合  ·  " +
-           (active ? "进行中" : fight.outcome ? ResultName(fight.outcome) : "未记录结果");
+           (active ? "进行中" : fight.abandoned ? "主动放弃" : fight.outcome ? ResultName(fight.outcome) : "未记录结果");
 }
 
 }  // namespace
@@ -169,6 +172,7 @@ struct RunRecap::Model
     std::vector<RunStatistics> history;
     std::optional<std::size_t> history_selection;
     std::optional<std::size_t> fight;
+    std::string replay_notice;
     Tab tab = Tab::Totals;
     std::size_t page = 0;
     std::size_t history_page = 0;
@@ -196,11 +200,12 @@ RunRecap* RunRecap::Open(Node* parent, RunStatistics statistics, OnClose on_clos
 
 RunRecap* RunRecap::OpenHistory(Node* parent, OnClose on_close)
 {
+    (void)RetryPendingRunHistory();
     auto model = std::make_unique<Model>();
     model->history = LoadRunHistory();
     auto& history = model->history;
     history.erase(std::remove_if(history.begin(), history.end(), [](const RunStatistics& run) {
-        return !run.outcome || run.assisted;
+        return !cts::content::IsTerminalRun(run) || run.assisted;
     }), history.end());
     // Persistence returns the most recently completed records first.
     if (history.size() > kHistoryLimit) history.resize(kHistoryLimit);
@@ -226,12 +231,14 @@ bool RunRecap::Init(std::unique_ptr<Model> model, OnClose on_close)
     model_ = std::move(model);
     on_close_ = std::move(on_close);
 
+    chrome_ = Node::create();
+    addChild(chrome_);
     auto* veil = DrawNode::create();
     veil->drawSolidRect(Vec2::ZERO, Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.66f));
-    addChild(veil);
+    chrome_->addChild(veil);
     auto* swallow = EventListenerTouchOneByOne::create();
     swallow->setSwallowTouches(true);
-    swallow->onTouchBegan = [this](Touch*, Event*) { return !closed_; };
+    swallow->onTouchBegan = [this](Touch*, Event*) { return !closed_ && !replay_open_; };
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
     auto* wheel = EventListenerMouse::create();
     wheel->onMouseScroll = [this](Event* event) {
@@ -240,7 +247,7 @@ bool RunRecap::Init(std::unique_ptr<Model> model, OnClose on_close)
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(wheel, veil);
     auto* keyboard = EventListenerKeyboard::create();
     keyboard->onKeyPressed = [this](EventKeyboard::KeyCode key, Event* event) {
-        if (closed_ || key != EventKeyboard::KeyCode::KEY_ESCAPE) return;
+        if (closed_ || replay_open_ || key != EventKeyboard::KeyCode::KEY_ESCAPE) return;
         event->stopPropagation();
         Close();
     };
@@ -250,10 +257,10 @@ bool RunRecap::Init(std::unique_ptr<Model> model, OnClose on_close)
     theme::DrawPanel(panel, Rect(kLeft - 22.0f, 45.0f, kRight - kLeft + 44.0f, 630.0f),
                      12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
                      theme::ToColor4F(theme::kGold, 0.65f));
-    addChild(panel);
-    ButtonAt(this, "关闭 (Esc)", kRight - 68.0f, 641.0f, 136.0f, [this]() { Close(); });
+    chrome_->addChild(panel);
+    ButtonAt(chrome_, "关闭 (Esc)", kRight - 68.0f, 641.0f, 136.0f, [this]() { Close(); });
     body_ = Node::create();
-    addChild(body_);
+    chrome_->addChild(body_);
     Render();
     return true;
 }
@@ -278,6 +285,40 @@ void RunRecap::RequestRender()
     }
 }
 
+void RunRecap::OpenFightReplay()
+{
+    using cts::records::ReplayStatus;
+    auto& m = *model_;
+    const auto* run = m.Selected();
+    if (closed_ || replay_open_ || !run || !cts::content::IsTerminalRun(*run) || !m.fight || *m.fight >= run->fights.size()) return;
+    const auto& fight = run->fights[*m.fight];
+    if (!cts::content::IsArchivedFight(fight) || !fight.replayAttempt) return;
+
+    auto replay = LoadLocalReplay(run->id, fight.id, fight.replayAttempt);
+    switch (replay.status)
+    {
+        case ReplayStatus::Ready:
+            if (replay.record && ReplayPlayer::Open(this, std::move(*replay.record), [this]() {
+                replay_open_ = false;
+                chrome_->setVisible(true);
+                RequestRender();
+            }))
+            {
+                m.replay_notice.clear();
+                replay_open_ = true;
+                chrome_->setVisible(false);
+                return;
+            }
+            m.replay_notice = "无法打开此战回放。";
+            break;
+        case ReplayStatus::Missing: m.replay_notice = "本机找不到此战回放；文件可能已被清理。"; break;
+        case ReplayStatus::Unsupported: m.replay_notice = "此战回放与当前版本不兼容。"; break;
+        case ReplayStatus::Invalid: m.replay_notice = "此战回放记录不完整或已损坏。"; break;
+        case ReplayStatus::IoError: m.replay_notice = "暂时无法读取此战回放，请稍后重试。"; break;
+    }
+    RequestRender();
+}
+
 void RunRecap::Render()
 {
     using Tab = Model::Tab;
@@ -285,6 +326,16 @@ void RunRecap::Render()
     body_->removeAllChildren();
     const auto* run = m.Selected();
     LabelAt(body_, run ? "冒险复盘" : "冒险历史", kCenter, 642.0f, 32.0f, theme::kGold);
+    if ((!run || cts::content::IsTerminalRun(*run)) && HasPendingRunHistory())
+    {
+        ButtonAt(body_, "历史未写入 · 重试", 398.0f, 641.0f, 184.0f, [this]() {
+            const bool saved = RetryPendingRunHistory();
+            if (!model_->current && !model_->history_selection)
+                model_->history = LoadRunHistory();
+            Toast::Show(this, saved ? "冒险历史已保存" : "暂时无法写入冒险历史，请稍后重试");
+            RequestRender();
+        }, true, true);
+    }
 
     const auto paginate = [this](std::size_t& page, std::size_t count) {
         const std::size_t pages = count == 0 ? 1 : (count + kRows - 1) / kRows;
@@ -304,22 +355,27 @@ void RunRecap::Render()
     {
         LabelAt(body_, "本机最近 100 场已结束的冒险", kCenter, 599.0f, 17.0f, theme::kTextDim);
         const std::array<const char*, 3> modes{{"全部模式", "单人", "联机合作"}};
-        const std::array<const char*, 3> outcomes{{"全部结果", "胜利", "失败"}};
+        const std::array<const char*, 4> outcomes{{"全部结果", "胜利", "失败", "主动放弃"}};
         for (int i = 0; i < 3; ++i)
         {
             ButtonAt(body_, modes[i], 212.0f + i * 131.0f, 551.0f, 120.0f,
                      [this, i]() { model_->mode_filter = i; model_->history_page = 0; RequestRender(); },
                      true, m.mode_filter == i);
-            ButtonAt(body_, outcomes[i], 781.0f + i * 131.0f, 551.0f, 120.0f,
+
+        }
+        for (int i = 0; i < static_cast<int>(outcomes.size()); ++i)
+        {
+            ButtonAt(body_, outcomes[i], 727.0f + i * 113.0f, 551.0f, 106.0f,
                      [this, i]() { model_->outcome_filter = i; model_->history_page = 0; RequestRender(); },
                      true, m.outcome_filter == i);
         }
+
         std::vector<std::size_t> entries;
         for (std::size_t i = 0; i < m.history.size(); ++i)
         {
             const auto& rec = m.history[i];
             const int mode = rec.seats.size() > 1 ? 2 : 1;
-            const int outcome = rec.outcome == BattleOutcome::Victory ? 1 : 2;
+            const int outcome = rec.abandoned ? 3 : rec.outcome == BattleOutcome::Victory ? 1 : 2;
             if ((!m.mode_filter || m.mode_filter == mode) &&
                 (!m.outcome_filter || m.outcome_filter == outcome)) entries.push_back(i);
         }
@@ -332,7 +388,7 @@ void RunRecap::Render()
             const bool coop = rec.seats.size() > 1;
             const float y = 489.0f - (i - start) * 48.0f;
             std::string label = DateLabel(rec.startedAt) + "    ·    " + (coop ? "联机合作" : "单人") +
-                "    ·    " + ResultName(rec.outcome) + "    ·    " + std::to_string(rec.fights.size()) + " 战";
+                "    ·    " + (rec.abandoned ? "主动放弃" : ResultName(rec.outcome)) + "    ·    " + std::to_string(rec.fights.size()) + " 战";
             if (rec.partial) label += "    ·    部分记录";
             ButtonAt(body_, label, kCenter, y, 926.0f, [this, index]() {
                 auto& model = *model_;
@@ -347,7 +403,7 @@ void RunRecap::Render()
     }
 
     std::string subtitle = std::string(run->seats.size() > 1 ? "联机合作" : "单人") +
-        "  ·  " + ResultName(run->outcome) + "  ·  " + std::to_string(run->fights.size()) + " 场已记录战斗";
+        "  ·  " + (run->abandoned ? "主动放弃" : ResultName(run->outcome)) + "  ·  " + std::to_string(run->fights.size()) + " 场已记录战斗";
     if (run->partial) subtitle += "  ·  旧存档：仅统计恢复后的记录";
     if (run->assisted) subtitle += "  ·  调试局：不计入历史";
     LabelAt(body_, subtitle, kCenter, 600.0f, 17.0f, theme::kTextDim);
@@ -359,7 +415,7 @@ void RunRecap::Render()
         });
     }
     const std::array<const char*, 4> tabs{{"贡献总览", "战斗索引", "常用卡牌",
-                                           run->outcome ? "最终牌组" : "当前牌组"}};
+                                           cts::content::IsTerminalRun(*run) ? "最终牌组" : "当前牌组"}};
     for (std::size_t i = 0; i < tabs.size(); ++i)
     {
         const auto tab = static_cast<Tab>(i);
@@ -379,6 +435,21 @@ void RunRecap::Render()
             const bool active = *m.fight == run->fights.size();
             fight = active ? (run->active ? &*run->active : nullptr) : &run->fights[*m.fight];
             if (fight) LabelAt(body_, FightName(*m.fight, *fight, active), kCenter, 489.0f, 21.0f, theme::kGold);
+            if (cts::content::IsTerminalRun(*run) && !active && fight && cts::content::IsArchivedFight(*fight))
+            {
+                if (fight->replayAttempt)
+                {
+                    ButtonAt(body_, "观看战斗回放", kRight - 92.0f, 85.0f, 184.0f,
+                             [this]() { OpenFightReplay(); }, true, true);
+                    if (!m.replay_notice.empty())
+                        LabelAt(body_, m.replay_notice, kRight - 205.0f, 129.0f, 15.0f, theme::kTextDim, false, 405.0f);
+                }
+                else
+                {
+                    LabelAt(body_, "本机没有此战回放（旧记录或访客）", kRight - 167.0f, 85.0f,
+                            15.0f, theme::kTextDim, false, 328.0f);
+                }
+            }
             ButtonAt(body_, "返回战斗索引", kCenter, 85.0f, 180.0f, [this]() {
                 model_->fight.reset();
                 RequestRender();
@@ -448,7 +519,7 @@ void RunRecap::Render()
             const bool active = i == run->fights.size();
             const auto& fight = active ? *run->active : run->fights[i];
             ButtonAt(body_, FightName(i, fight, active), kCenter, 490.0f - (i - start) * 48.0f,
-                     926.0f, [this, i]() { model_->fight = i; RequestRender(); }, true, active);
+                     926.0f, [this, i]() { model_->fight = i; model_->replay_notice.clear(); RequestRender(); }, true, active);
         }
         return;
     }

@@ -123,6 +123,17 @@ protocol::BattleUpdate AdventureRunBattleCore::Submit(protocol::PlayerId authent
     return ToProtocol(run_->Submit(ToBattle(authenticated), ToBattle(envelope)));
 }
 
+std::vector<protocol::CardView> AdventureRunBattleCore::PileCards(protocol::PlayerId player,
+                                                        protocol::CardZone zone) const
+{
+    if (!run_) return {};
+    const auto cards = run_->PileCards(ToBattle(player), ToBattle(zone));
+    std::vector<protocol::CardView> result;
+    result.reserve(cards.size());
+    for (const auto& card : cards) result.push_back(ToProtocol(card));
+    return result;
+}
+
 protocol::BattleSnapshot AdventureRunBattleCore::Snapshot() const
 {
     if (run_ == nullptr)

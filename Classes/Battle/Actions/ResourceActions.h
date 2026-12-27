@@ -76,14 +76,15 @@ class RemoveStatusAction final : public GameAction {
     说    明：由 StatusSystem 统一维护状态记录与事件。
    ***************************************************************************/
   RemoveStatusAction(EntityId target, StatusTypeId type,
-                     std::optional<std::uint32_t> count)
-      : target_(target), type_(type), count_(count) {}
+                     std::optional<std::uint32_t> count, std::optional<EntityId> source = std::nullopt)
+      : target_(target), type_(type), count_(count), source_(source) {}
   StepResult advance(ActionContext& context, const ResumeInput&) override;
 
  private:
   EntityId target_;
   StatusTypeId type_;
   std::optional<std::uint32_t> count_;
+  std::optional<EntityId> source_;
 };
 
 /***************************************************************************

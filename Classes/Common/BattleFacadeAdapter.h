@@ -33,6 +33,8 @@ public:
     std::vector<CardViewData> GetPileCards(PileKind pile) const override;
     bool IsOver() const override;
     void Poll() override;
+    bool CombatActionPending() const override;
+    std::optional<PlayResult> ConsumeCombatActionFailure() override;
     std::uint64_t Revision() const override;
 
 private:
@@ -43,7 +45,7 @@ private:
     std::string TargetName(battle::EntityId id) const;
     PlayResult Submit(battle::BattleCommand command);
     void ApplyUpdates(std::vector<battle::BattleUpdate> updates,
-                      std::optional<battle::CommandId> immediate_potion = std::nullopt);
+                      std::optional<battle::CommandId> immediate = std::nullopt);
     void TrackChoice(const battle::BattleFrame& frame);
     void ConvertSnapshot(const battle::BattleSnapshot& snapshot) const;
     void AppendBlockDiff(const battle::BattleSnapshot& snapshot);
@@ -54,6 +56,15 @@ private:
     mutable BattleViewState view_;
     std::optional<battle::BattleId> event_battle_;
     std::vector<BattleEvent> events_;
+    struct ActionFlight
+    {
+        battle::BattleId battle;
+        battle::CommandId id;
+        bool playing;
+        std::optional<battle::CommandResult> terminal;
+    };
+    std::optional<ActionFlight> action_flight_;
+    std::optional<PlayResult> action_failure_;
     std::optional<battle::CommandId> pending_potion_use_;
     std::optional<battle::BattleVersion> pending_potion_version_;
     std::optional<battle::CardPlayedEvent> choice_source_;

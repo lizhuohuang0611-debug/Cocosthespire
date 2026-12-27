@@ -3,6 +3,7 @@
 // 正式单机战斗视图：把 AdventureBattleClient 适配为界面使用的 IBattleViewClient。
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -16,7 +17,8 @@ class AdventureBattleView final : public IBattleViewClient
 {
 public:
     AdventureBattleView(cts::content::AdventureBattleClient& client,
-                        const std::vector<battle::EnemyDefinitionId>& lineup);
+                        const std::vector<battle::EnemyDefinitionId>& lineup,
+                        std::function<void(const battle::BattleUpdate&)> observer = {});
 
     battle::CommandId submit(battle::BattleViewStamp observed,
                              battle::BattleCommand command) override;
@@ -33,6 +35,7 @@ private:
     const CardData* BuildCard(battle::CardDefinitionId definition, bool upgraded) const;
 
     cts::content::AdventureBattleClient& client_;
+    std::function<void(const battle::BattleUpdate&)> observer_;
     mutable std::unordered_map<std::uint32_t, CardData> card_cache_;
     mutable std::unordered_map<std::uint32_t, CardData> upgraded_card_cache_;
     struct EnemyInfo

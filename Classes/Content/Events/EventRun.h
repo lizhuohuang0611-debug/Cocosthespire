@@ -85,7 +85,8 @@ class EventRun {
   friend class AdventureResources;
   friend struct SaveLoadAccess;
   std::optional<RoomResult> Enter(MapNodeId node, const std::vector<EventPlayer>& players,
-                                  std::optional<EncounterGroup> fixedEncounter);
+                                  std::optional<EncounterGroup> fixedEncounter,
+                                  std::optional<EventId> fixedEvent = std::nullopt);
   static std::optional<EventResult> ResolveEventEffects(const EventRoom& room,
       const std::vector<EventPlayer>& players, const EventTargets& targets,
       const EventRelicTargets& tradeIns, map_detail::Random& random);

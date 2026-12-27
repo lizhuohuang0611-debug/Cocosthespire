@@ -29,6 +29,7 @@ public:
                              battle::BattleCommand command) override;
     std::optional<battle::BattleSnapshot> latestSnapshot() const override;
     std::vector<battle::BattleUpdate> pollUpdates() override;
+    std::vector<battle::CardView> PileCards(battle::CardZone zone) const override;
 
     const CardData* FindCard(battle::CardDefinitionId definition) const override;
     const CardData* FindCardForm(battle::CardDefinitionId definition, bool upgraded) const override;

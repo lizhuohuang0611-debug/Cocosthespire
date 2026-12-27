@@ -11,8 +11,10 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -26,6 +28,7 @@
 namespace cts::content
 {
 class AdventureRun;
+class ReplayCapture;
 }
 
 namespace cts::network
@@ -33,7 +36,12 @@ namespace cts::network
 
 class AdventureRunHost;
 class AdventureRunBattleCore;
+struct OnlineGuestSave;
 struct HostSetupState;
+
+// 大厅键盘与触摸输入共用同一套直连地址校验。
+bool ParseDirectInput(const std::string& input, std::string& address, std::uint16_t& port,
+                      protocol::RoomId& room);
 
 class OnlineLobby
 {
@@ -48,10 +56,15 @@ public:
                    std::unique_ptr<IBattleCore> core = nullptr,
                    protocol::RoomId room = 0,
                    const RoomDiscoveryConfig& config = {});
+    // Optional application hook for subsequently created host runs; never used by guests.
+    void SetReplayRecorderFactory(std::function<std::unique_ptr<cts::content::ReplayCapture>()> factory);
+    static std::uint64_t RollAdventureSeed();
     bool StartAdventureHost(const std::string& roomName, const std::string& hostName,
-                            std::uint64_t seed = 20261220,
+                            std::uint64_t seed,
                             protocol::RoomId room = 0,
                             const RoomDiscoveryConfig& config = {});
+    std::optional<std::uint64_t> HostAdventureSeed() const;
+    bool RerollAdventureSeed();
     bool ReadyHost(bool ready);
     void PollHost();
     void StopHost();
@@ -75,6 +88,7 @@ public:
     std::size_t PresentedCardNoticeCount() const;
     void MarkCardNoticePresented(std::size_t index);
     bool SubmitAdventureAction(OnlineAdventureAction action);
+    // Compatibility for callers that used to settle after their battle animation.
     bool FinishAdventureBattle();
     bool RestartAdventureBattle();
     bool DebugWinAdventureBattle();
@@ -102,16 +116,45 @@ public:
     bool GuestDisconnected() const;
     bool ReconnectGuest();
 
+    // ---------- 多人存档与断线重连 ----------
+    // 指定多人存档目录；为空时使用默认目录（见 OnlineSessionSave）。
+    void SetMultiplayerSaveDirectory(const std::string& directory);
+    const std::string& SaveDirectory() const;
+    // 房主保存并退出：写入房主存档，通知访客房间暂停后关闭房间。
+    bool SaveHostAndQuit();
+    // 房主重启后按存档恢复原房间，等待原访客凭证重连。
+    bool RestoreHostFromSave(const RoomDiscoveryConfig& config = {});
+    bool HasHostSave() const;
+    // 访客保存并退出：写入访客存档并通知房主保留席位。
+    bool SaveGuestAndQuit();
+    bool ResumeGuestFromSave();
+    bool ForgetGuestSave();
+    bool HasGuestSave() const;
+    bool GuestRoomPaused() const;
+
     // ---------- 公共 ----------
+    // Receives one settled run per ID. Only the host copy can carry local replay keys.
+    void SetTerminalHistorySink(std::function<void(const cts::content::RunStatistics&)> sink);
     void Poll();
     void CloseAll();
     const std::string& LastError() const;
 
 private:
     static bool ParseJoinRejected(protocol::JoinRejectReason reason, std::string& message);
+    bool StartHostInternal(const std::string& roomName, const std::string& hostName,
+                           std::unique_ptr<IBattleCore> core, protocol::RoomId room,
+                           const RoomDiscoveryConfig& config, std::uint16_t listenPort,
+                           protocol::RunId runId);
+    void RollbackHostRoomToEntry();
+    bool ReadMatchingGuestSave(protocol::RoomId room, protocol::RunId runIdHint,
+                               OnlineGuestSave& out) const;
+    bool PersistGuestSave();
+    void ResetGuestSession(bool notifyHost, bool forgetSave);
     void ProcessHostAdventure();
+    bool TrySettleHostBattle();
     void RefreshHostBattleStatistics();
     void BroadcastHostAdventureState();
+    void PublishTerminalHistory(const OnlineAdventureView& view);
     bool StartPendingHostBattle();
     bool ApplySetupAction(int seat, const OnlineAdventureAction& action);
     void TouchSetup();
@@ -122,13 +165,14 @@ private:
     std::string hostName_;
     std::string hostRoomName_;
     protocol::RoomId hostRoomId_ = 0;
+    std::function<std::unique_ptr<cts::content::ReplayCapture>()> replayRecorderFactory_;
     std::unique_ptr<cts::content::AdventureRun> hostRun_;
     std::unique_ptr<AdventureRunHost> hostAdventure_;
     std::unique_ptr<HostBattleClient> hostClient_;
     std::unique_ptr<HostSession> host_;
     std::unique_ptr<RoomDiscoveryHost> discoveryHost_;
     std::uint64_t runSeed_ = 0;
-    std::uint64_t nextBattleId_ = 1;
+    std::optional<protocol::BattleId> lastSettledHostBattle_;
     std::unique_ptr<OnlineAdventureFlow> flow_;
     bool adventureStarted_ = false;
     std::uint64_t lastBroadcastRevision_ = 0;
@@ -141,11 +185,14 @@ private:
     bool lastGuestJoined_ = false;
     bool routeDrawPending_ = false;
     std::chrono::steady_clock::time_point routeDrawDeadline_;
+    std::uint64_t lastGuestFlowRequest_ = 0;
+    std::string saveDirectory_;
 
     std::string guestDisplayName_;
     std::unique_ptr<RoomDiscoveryClient> discoveryClient_;
     std::unique_ptr<GuestBattleClient> guest_;
     bool guestJoinedSeen_ = false;
+    std::chrono::steady_clock::time_point joinDeadline_;
     OnlineAdventureView guestView_;
     bool guestViewValid_ = false;
     std::uint64_t nextAdventureRequest_ = 1;
@@ -154,9 +201,19 @@ private:
     protocol::RoomId lastGuestRoom_ = 0;
     bool guestReadyOnJoin_ = false;
     bool guestDisconnected_ = false;
+    bool guestRoomPaused_ = false;
+    std::string guestCredential_;
+    protocol::RunId guestRunId_{};
+    std::string guestSaveRoomName_;
+    std::string guestSaveHostName_;
+    protocol::RunId pendingJoinRunId_{};
+    std::string pendingJoinRoomName_;
+    std::string pendingJoinHostName_;
 
     std::size_t presentedHostCardNotices_ = 0;
     std::size_t presentedGuestCardNotices_ = 0;
+    std::function<void(const cts::content::RunStatistics&)> terminalHistorySink_;
+    std::set<std::string> publishedTerminalRuns_;
     std::string lastError_;
 };
 

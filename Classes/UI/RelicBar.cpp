@@ -1,6 +1,8 @@
+#include "UI/ArtCatalog.h"
 #include "UI/RelicBar.h"
 
 #include <algorithm>
+#include <string>
 
 #include "Common/Constants.h"
 #include "Common/RelicInfo.h"
@@ -63,15 +65,13 @@ void RelicBar::Rebuild()
         auto* badge = DrawNode::create();
         badge->setPosition(x, 0);
         const Rect rect(-kBadgeSize * 0.5f, -kBadgeSize * 0.5f, kBadgeSize, kBadgeSize);
-        theme::FillRoundRect(badge, rect, 7.0f, theme::ToColor4F(Color3B(46, 52, 70)));
+        theme::FillRoundRect(badge, Rect(rect.origin.x + 1.0f, rect.origin.y - 2.0f,
+                                        rect.size.width, rect.size.height), 7.0f,
+                             Color4F(0, 0, 0, 0.26f));
+        theme::FillRoundRect(badge, rect, 7.0f, theme::ToColor4F(Color3B(36, 43, 61)));
         theme::StrokeRoundRect(badge, rect, 7.0f, theme::ToColor4F(theme::kGold, 0.8f), 1.5f);
+        art::Relic(badge, relics_[i], kBadgeSize);
         addChild(badge);
-
-        // 取名字的第一个 UTF-8 字符作为图标。
-        std::string glyph = relics_[i].substr(0, 3);
-        auto* label = theme::MakeLabel(glyph, 16.0f, theme::kGold);
-        label->setPosition(x, 0);
-        addChild(label, 2);
     }
 }
 

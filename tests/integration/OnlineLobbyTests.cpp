@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <initializer_list>
 #include <iostream>
 #include <map>
@@ -38,6 +39,7 @@
 #include "Network/OnlineAdventure.h"
 #include "Network/OnlineLobby.h"
 #include "Network/ProtocolConversions.h"
+#include "Records/Replay.h"
 
 namespace {
 namespace network = cts::network;
@@ -46,6 +48,34 @@ namespace protocol = cts::protocol;
 void Require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
+
+struct OnlineTestDirectory {
+  std::filesystem::path path;
+  OnlineTestDirectory() {
+    std::random_device random;
+    const auto root = std::filesystem::temp_directory_path();
+    for (int i = 0; i < 8; ++i) {
+      auto candidate = root / ("cts-lobby-test-" + std::to_string(random()) + "-" + std::to_string(random()));
+      if (std::filesystem::create_directory(candidate)) {
+        path = std::move(candidate);
+        return;
+      }
+    }
+    throw std::runtime_error("Could not reserve an isolated TCP lobby test directory");
+  }
+  ~OnlineTestDirectory() {
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+  }
+};
+
+class TestLobby final : public network::OnlineLobby {
+ public:
+  TestLobby() { SetMultiplayerSaveDirectory(save_directory_.path.u8string()); }
+
+ private:
+  OnlineTestDirectory save_directory_;
+};
 
 template <typename Predicate>
 void Pump(network::OnlineLobby& host, network::OnlineLobby& guest, Predicate done,
@@ -144,8 +174,9 @@ void CheckAimedDamagePreview() {
     const auto definition = cts::content::CardId(cts::content::CardPool::Ronin, 203);
     source->attack = ToCardData(*cts::content::FindCardInfo(definition), upgraded);
     const int base = upgraded ? 8 : 6;
-    Require(source->attack.leftmost_damage && source->attack.damage == base,
-            "Public card data must recognize the real leftmost effect");
+    Require(source->attack.leftmost_damage && source->attack.damage == base &&
+            source->attack.description.find(std::to_string(base) + "点伤害") != std::string::npos,
+            "Public card data and damage-text anchor must match the real leftmost effect");
     auto& hand = snapshot.players[0].hand;
     hand = {{CardInstanceId{31}, CardDefinitionId{1}, upgraded, 1},
             {CardInstanceId{33}, CardDefinitionId{1}, upgraded, 1}};
@@ -160,7 +191,10 @@ void CheckAimedDamagePreview() {
             "Reordering must transfer the leftmost preview to the actual front instance");
   }
   snapshot.players[0].combatant.statuses.push_back({kAttackDexterityViewStatus, 3, std::nullopt});
-  source->skill.block = 5;
+  source->skill = ToCardData(*cts::content::FindCardInfo(
+      cts::content::CardId(cts::content::CardPool::Ironclad, 2)), false);
+  Require(source->skill.block == 5 && source->skill.description.find("5点格挡") != std::string::npos,
+          "Real reduced card text must retain its dynamic block anchor");
   source->attack.block = 6;
   snapshot.players[0].hand.push_back({CardInstanceId{32}, CardDefinitionId{2}, false, 1});
   Require(facade.GetState().hand.back().block == 8 && facade.GetState().hand.front().block == 6,
@@ -218,13 +252,13 @@ void CheckAimedDamagePreview() {
 }
 
 void CheckDiscoveryJoinAndReady() {
-  network::OnlineLobby host;
+  TestLobby host;
   Require(host.StartHost("测试房间", "房主", nullptr, protocol::RoomId{8888}, HostConfig()),
           "Host failed to start");
   Require(host.Hosting() && host.HostRoomId() == protocol::RoomId{8888} &&
               host.HostTcpPort() != 0 && host.HostDiscoveryPort() != 0,
           "Host ports or room identity invalid");
-  network::OnlineLobby guest;
+  TestLobby guest;
   Require(guest.StartDiscovery("访客", GuestConfig(host.HostDiscoveryPort())),
           "Guest discovery failed to start");
   Pump(host, guest, [&] { return !guest.Rooms().empty(); }, true);
@@ -250,16 +284,64 @@ void CheckDiscoveryJoinAndReady() {
     ++polls;
   }
   guest.Poll();
-  Require(!guest.GuestConnected() && !guest.LastError().empty(),
+  Require(!guest.GuestConnected() && !guest.GuestJoined() && !guest.LastError().empty(),
           "Guest did not report host shutdown");
   std::cout << "[PASS] OnlineLobby: discovery, join, both ready and host shutdown\n";
 }
 
+// 验证手动输入边界及失败时输出不被部分覆盖。
+void CheckDirectInput() {
+  std::string address;
+  std::uint16_t port = 0;
+  protocol::RoomId room = 0;
+  Require(network::ParseDirectInput("192.168.0.10/65535/18446744073709551615",
+                                    address, port, room) &&
+              address == "192.168.0.10" && port == 65535 && room == UINT64_MAX,
+          "Valid direct endpoint rejected");
+  Require(network::ParseDirectInput("192。168．0。10/65535/18446744073709551615",
+                                    address, port, room) &&
+              address == "192.168.0.10" && port == 65535 && room == UINT64_MAX,
+          "IME punctuation should produce a canonical IPv4 address");
+  for (const char* input : {"0.0.0.0/1/1", "255.255.255.255/1/1", "1.2.3.256/1/1",
+                            "1.2.3/1/1", "1.2.3.04/1/1", "1.2.3.4/0/1",
+                            "1.2.3.4/65536/1", "1.2.3.4/1/0", "1.2.3.4/1/1/1",
+                            "1.2.3.4/1/18446744073709551616", "1.2.3.4/1/-2"}) {
+    Require(!network::ParseDirectInput(input, address, port, room) &&
+                address == "192.168.0.10" && port == 65535 && room == UINT64_MAX,
+            "Invalid direct endpoint accepted or output modified");
+  }
+}
+
+// 模拟另一个应用占用发现端口，确认手动直连和关闭监听仍然有效。
+void CheckDirectOnlyHost() {
+  TestLobby host;
+  TestLobby guest;
+  auto config = HostConfig();
+  std::string error;
+  auto occupied = network::UdpSocket::Bind(config.bindAddress, 0, false, &error);
+  Require(occupied.IsValid(), "Could not reserve the UDP port");
+  config.discoveryPort = occupied.LocalPort();
+  config.allowDirectOnly = true;
+  Require(host.StartHost("Direct", "Host", nullptr, 0, config) &&
+              host.HostDiscoveryPort() == 0 && host.HostTcpPort() != 0,
+          "TCP should remain available when discovery fails");
+  const auto port = host.HostTcpPort();
+  Require(guest.JoinDirect("127.0.0.1", port, host.HostRoomId()), "Direct-only join failed");
+  Pump(host, guest, [&] { return guest.GuestJoined() && host.Host()->GuestJoined(); });
+  guest.LeaveGuest();
+  host.StopHost();
+  Require(!network::TcpSocket::Connect("127.0.0.1", port, 1000, &error).IsValid(),
+          "Stopped host still accepts TCP connections");
+  Require(host.StartHost("Direct", "Host", nullptr, 0, config), "Host could not be recreated");
+}
+
 void CheckDirectJoinAndRejections() {
-  network::OnlineLobby host;
+  CheckDirectInput();
+  CheckDirectOnlyHost();
+  TestLobby host;
   Require(host.StartHost("直连房间", "房主二", nullptr, protocol::RoomId{9999}, HostConfig()),
           "Second host failed to start");
-  network::OnlineLobby guest;
+  TestLobby guest;
   Require(!guest.JoinDirect("", 0, protocol::RoomId{9999}) && !guest.LastError().empty(),
           "Invalid direct target accepted");
   Require(guest.JoinDirect("127.0.0.1", host.HostTcpPort(), protocol::RoomId{9999}),
@@ -268,11 +350,11 @@ void CheckDirectJoinAndRejections() {
   Require(guest.GuestRejectReason() == protocol::JoinRejectReason::None,
           "Valid direct join reported rejection");
 
-  network::OnlineLobby wrongRoomHost;
+  TestLobby wrongRoomHost;
   Require(wrongRoomHost.StartHost("空房间", "房主三", nullptr, protocol::RoomId{7777},
                                   HostConfig()),
           "Third host failed to start");
-  network::OnlineLobby wrongGuest;
+  TestLobby wrongGuest;
   Require(wrongGuest.JoinDirect("127.0.0.1", wrongRoomHost.HostTcpPort(),
                                 protocol::RoomId{1234}),
           "Wrong room request did not connect");
@@ -280,7 +362,14 @@ void CheckDirectJoinAndRejections() {
     return wrongGuest.GuestRejectReason() == protocol::JoinRejectReason::RoomNotFound &&
            wrongGuest.LastError() == "房间不存在，可能已关闭";
   });
-  Require(!wrongGuest.GuestJoined(), "Wrong room accepted");
+  Require(!wrongGuest.GuestJoined() && wrongGuest.GuestDisconnected(), "Wrong room accepted");
+  wrongGuest.LeaveGuest();
+  Require(wrongGuest.JoinDirect("127.0.0.1", wrongRoomHost.HostTcpPort(),
+                                wrongRoomHost.HostRoomId()), "Retry after rejection failed");
+  Pump(wrongRoomHost, wrongGuest, [&] { return wrongGuest.GuestJoined(); });
+  wrongGuest.SetMultiplayerSaveDirectory((wrongGuest.SaveDirectory() + "/cts_multi_guest.dat"));
+  Require(!wrongGuest.SaveGuestAndQuit() && wrongGuest.GuestJoined(),
+          "Failed save should keep the connected guest in the room");
   std::cout << "[PASS] OnlineLobby: direct join and room-not-found feedback\n";
 }
 
@@ -325,6 +414,13 @@ void ConfirmOnlineCharacters(network::OnlineLobby& host, network::OnlineLobby& g
   });
 }
 
+network::OnlineAdventureAction PotionAction(network::OnlineAdventureActionType type,
+    const network::OnlinePlayerAdventureView& seat, int arg, int expected = -1) {
+  network::OnlineAdventureAction action{type, arg, expected};
+  action.potionToken = seat.potionToken;
+  return action;
+}
+
 void FinishOnlineSetup(network::OnlineLobby& host, network::OnlineLobby& guest) {
   ConfirmOnlineCharacters(host, guest);
   SendSetupAction(host, network::OnlineAdventureActionType::ChooseAncient, 0);
@@ -349,12 +445,26 @@ void FinishOnlineSetup(network::OnlineLobby& host, network::OnlineLobby& guest) 
   });
   SendSetupAction(host, network::OnlineAdventureActionType::ConfirmAncient);
   SendSetupAction(guest, network::OnlineAdventureActionType::ConfirmAncient);
-  Pump(host, guest, [&] {
+  using Phase = network::OnlineAdventurePhase;
+  for (int step = 0; step < 8; ++step) {
+    Pump(host, guest, [&] {
+      const auto view = host.AdventureView();
+      const auto remote = guest.AdventureView();
+      return host.HostRun() && view.players.size() == 2 && remote.revision == view.revision &&
+             remote.phase == view.phase;
+    });
     const auto view = host.AdventureView();
-    return view.phase == network::OnlineAdventurePhase::Map && view.players.size() == 2 &&
-           guest.AdventureView().revision == view.revision &&
-           guest.AdventureView().phase == network::OnlineAdventurePhase::Map;
-  });
+    if (view.phase == Phase::Map) return;
+    Require(view.phase == Phase::RewardPotion, "Unexpected setup phase after confirming Ancients");
+    for (std::size_t i = 0; i < view.players.size(); ++i) {
+      if (view.players[i].done) continue;
+      Require((i == 0 ? host : guest).SubmitAdventureAction(PotionAction(
+                  network::OnlineAdventureActionType::ChoosePotionReward, view.players[i], -2)),
+              "Could not skip setup potion in the seeded battle fixture");
+    }
+    Pump(host, guest, [&] { return host.AdventureView().revision > view.revision; });
+  }
+  Require(false, "Setup potion phases did not settle");
 }
 
 bool SameReceiptCard(const network::OnlineCardRef& actual, const network::OnlineCardRef& expected) {
@@ -392,8 +502,8 @@ void CheckOnlineAncientTargets(cts::battle::RelicDefinitionId guestAncient) {
   }
   Require(seed < 4096, "Unable to draw classic Ancient fixture offers");
 
-  network::OnlineLobby host;
-  network::OnlineLobby guest;
+  TestLobby host;
+  TestLobby guest;
   Require(host.StartAdventureHost("Ancient", "Host", seed, protocol::RoomId{4105}, HostConfig()) &&
           guest.JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()), "Ancient fixture join failed");
   Pump(host, guest, [&] { return host.Host()->GuestJoined() && guest.GuestJoined(); });
@@ -522,16 +632,54 @@ void CheckOnlineAncientTargets(cts::battle::RelicDefinitionId guestAncient) {
   std::cout << "[PASS] OnlineLobby: independent classic Ancient targets, pre-confirm edits and committed decks\n";
 }
 
+void CheckHostSeedRoll() {
+  namespace content = cts::content;
+  TestLobby host, guest;
+  const auto initial = network::OnlineLobby::RollAdventureSeed();
+  Require(!host.HostAdventureSeed() && !host.RerollAdventureSeed() &&
+              host.StartAdventureHost("Seed", "Host", initial, protocol::RoomId{4106}, HostConfig()) &&
+              host.HostAdventureSeed() == initial && host.RerollAdventureSeed() &&
+              host.HostAdventureSeed() != initial,
+          "Random creation and host reroll must update only a real adventure lobby");
+  const auto locked = host.HostAdventureSeed().value();
+  Require(guest.JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()), "Seed fixture join failed");
+  Pump(host, guest, [&] { return host.Host()->GuestJoined() && guest.GuestJoined(); });
+  Require(host.ReadyHost(true) && guest.ReadyGuest(true), "Seed fixture ready failed");
+  Pump(host, guest, [&] { return host.BothReady(); });
+  Require(host.StartAdventure() && !host.RerollAdventureSeed() && host.HostAdventureSeed() == locked &&
+              !guest.HostAdventureSeed() && !guest.RerollAdventureSeed(),
+          "Only the host lobby may reroll; its seed locks at character selection");
+  Pump(host, guest, [&] { return guest.GuestAdventureStarted(); });
+  ConfirmOnlineCharacters(host, guest);
+  struct SeedRandom final : cts::battle::DecisionRandom {
+    explicit SeedRandom(std::uint64_t seed) : engine(seed) {}
+    std::uint32_t uniformIndex(std::uint32_t count) override {
+      return count <= 1 ? 0 : std::uniform_int_distribution<std::uint32_t>(0, count - 1)(engine);
+    }
+    std::mt19937_64 engine;
+  };
+  SeedRandom rng(locked ^ 0xC0FFEE123456789ULL);
+  const auto expected = content::AncientOffer::DrawPlayable(content::CardPool::Ironclad, true, rng);
+  const auto shown = guest.AdventureView().players[0].ancientChoices;
+  Require(expected && shown.size() == expected->preview().candidates.size() &&
+              std::equal(shown.begin(), shown.end(), expected->preview().candidates.begin(),
+                  [](const auto& view, const auto& candidate) {
+                    return view.id == static_cast<std::uint64_t>(candidate.id);
+                  }), "Rerolled seed did not reach the production setup RNG");
+  std::cout << "[PASS] OnlineLobby: host random seed reroll, scope and start lock\n";
+}
+
 void CheckAdventureStartAndBattleSync() {
-  network::OnlineLobby host;
+  TestLobby host;
   Require(host.StartAdventureHost("冒险房间", "房主一", 20261220, protocol::RoomId{6789},
                                   HostConfig()),
           "Adventure host failed to start");
-  Require(host.HostClient() != nullptr, "Adventure host state missing");
+  Require(host.HostClient() != nullptr && host.HostAdventureSeed() == 20261220,
+          "Explicit deterministic adventure seed missing");
   Require(!host.StartAdventureBattle() && !host.LastError().empty(),
           "Battle started before both players ready");
 
-  network::OnlineLobby guest;
+  TestLobby guest;
   Require(guest.StartDiscovery("访客一", GuestConfig(host.HostDiscoveryPort())),
           "Adventure guest discovery failed");
   Pump(host, guest, [&] { return !guest.Rooms().empty(); }, true);
@@ -597,11 +745,14 @@ void CheckAdventureStartAndBattleSync() {
     const auto* monster = cts::content::MonsterForDefinition(definition);
     if (monster != nullptr)
     {
-      const int expectedHp = cts::battle::EnemyReactions::OpeningHp(
-          monster->duo, setup->seed, i, 2);
-      Require(host_snapshot->enemies[i].combatant.maxHp == expectedHp &&
-                  guest_snapshot->enemies[i].combatant.maxHp == expectedHp,
-              "Duo monster HP does not use the 1.8x multiplier");
+      const int soloHp = cts::battle::EnemyReactions::OpeningHp(monster->solo, setup->seed, i, 1);
+      const int expectedHp = (soloHp * 22 + 9) / 10;
+      const int expectedBlock = (monster->solo.openingBlock * 22 + 9) / 10;
+      const auto& enemy = host_snapshot->enemies[i].combatant;
+      const auto& remote = guest_snapshot->enemies[i].combatant;
+      Require(enemy.hp == expectedHp && enemy.maxHp == expectedHp && enemy.block == expectedBlock &&
+                  remote.hp == expectedHp && remote.maxHp == expectedHp && remote.block == expectedBlock,
+              "Both TCP seats must see the first chapter's 2.2x enemy HP and opening Block");
     }
     const auto& intent = host_snapshot->enemies[i].intent;
     Require(intent.has_value(), "Enemy intent missing at round start");
@@ -609,20 +760,20 @@ void CheckAdventureStartAndBattleSync() {
     {
       const auto* move = monster->FindMove(intent->moveId);
       Require(move != nullptr, "Enemy intent move missing from monster catalog");
-      const bool targetsPlayer = std::any_of(
-          move->effects.begin(), move->effects.end(), [](const auto& effect) {
-            return std::get<cts::battle::PrimitiveEffectSpec>(effect).targets ==
-                   cts::battle::TargetBinding::IntentTargets;
-          });
-      const std::size_t expected = targetsPlayer ? host_snapshot->players.size() : 0;
-      Require(intent->targets.size() == expected,
-              "Duo enemy intent target count invalid");
-      if (targetsPlayer)
-      {
-        for (const auto target : intent->targets)
-        {
-          const auto id = static_cast<std::uint64_t>(target);
-          Require(id == 1 || id == 2, "Duo enemy intent did not hit all living players");
+      bool targetsPlayer = false;
+      bool attacks = false;
+      for (const auto& effect : move->effects) {
+        const auto& primitive = std::get<cts::battle::PrimitiveEffectSpec>(effect);
+        if (primitive.targets != cts::battle::TargetBinding::IntentTargets) continue;
+        targetsPlayer = true;
+        attacks |= std::holds_alternative<cts::battle::DealDamageSpec>(primitive.effect);
+      }
+      const std::size_t expected = attacks ? host_snapshot->players.size() : targetsPlayer ? 1 : 0;
+      Require(intent->targets.size() == expected, "Enemy intent must expand attacks only");
+      if (attacks) {
+        for (const auto& player : host_snapshot->players) {
+          Require(std::count(intent->targets.begin(), intent->targets.end(), player.combatant.id) == 1,
+                  "Duo enemy attack intent must list each living player exactly once");
         }
       }
     }
@@ -723,8 +874,8 @@ void CheckOnlineReplayDisplay(bool upgraded) {
   network::HostAdventure adventure(registry, protocol::RunId{1},
       {{PlayerId{1}, registry.hero.id, 100, 100, {{kAttack}}, {}, 0, {}},
        {kGuest, registry.hero.id, 100, 100, std::move(deck), {}, 0, {}}});
-  network::OnlineLobby host;
-  network::OnlineLobby guest;
+  TestLobby host;
+  TestLobby guest;
   Require(host.StartHost("Replay fixture", "Host", std::make_unique<network::BattleCoreAdapter>(registry),
                          kRoom, HostConfig()), "Replay host failed to start");
   Require(guest.JoinDirect("127.0.0.1", host.HostTcpPort(), kRoom), "Replay guest join failed");
@@ -842,7 +993,7 @@ void CheckOnlineReplayDisplay(bool upgraded) {
 bool DriveBattle(network::OnlineLobby& host, network::OnlineLobby& guest,
                  cocosthespire::IBattleFacade& host_facade,
                  cocosthespire::IBattleFacade& guest_facade,
-                 bool pass_only = false) {
+                 bool pass_only = false, bool poll_host_adventure = true) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(pass_only ? 10 : 90);
   auto act = [pass_only](cocosthespire::IBattleFacade& facade) {
     auto& state = facade.GetState();
@@ -881,7 +1032,8 @@ bool DriveBattle(network::OnlineLobby& host, network::OnlineLobby& guest,
     return facade.EndTurn().ok();
   };
   while (std::chrono::steady_clock::now() < deadline) {
-    host.Poll();
+    if (poll_host_adventure) host.Poll();
+    else host.HostClient()->Poll();
     guest.Poll();
     host_facade.Poll();
     guest_facade.Poll();
@@ -925,9 +1077,10 @@ void RequireSharedStatistics(const network::OnlineAdventureView& host,
               guest.statistics->seats.size() == 2 && host.players.size() == 2 &&
               guest.players.size() == 2,
           "Host and guest must each receive both recap seats");
-  const auto bytes = cts::content::EncodeRunStatistics(*host.statistics);
+  const auto projection = cts::content::RunStatisticsEncoding::OnlineProjection;
+  const auto bytes = cts::content::EncodeRunStatistics(*host.statistics, projection);
   Require(!bytes.empty() && bytes == cts::content::EncodeRunStatistics(*guest.statistics) &&
-              host.statistics->seed == 0,
+              host.statistics->seed == 0 && guest.statistics->seed == 0,
           "Host and guest recap payloads must match without exposing the campaign seed");
   for (std::size_t i = 0; i < host.statistics->seats.size(); ++i) {
     const auto& seat = host.statistics->seats[i];
@@ -965,10 +1118,11 @@ int EnterFirstOnlineBattle(network::OnlineLobby& host, network::OnlineLobby& gue
   return chosen;
 }
 
-void CheckOnlinePlayableBattleLoop() {
+// 复用结算断言，分别验证房主重置和访客重连。
+void CheckOnlinePlayableBattleLoop(bool reconnect) {
   using namespace cts::battle;
-  network::OnlineLobby host;
-  network::OnlineLobby guest;
+  TestLobby host;
+  TestLobby guest;
   StartOnlineAdventure(host, guest, 20261220);
   const int chosen = EnterFirstOnlineBattle(host, guest);
   const auto opening = host.AdventureView();
@@ -1021,7 +1175,8 @@ void CheckOnlinePlayableBattleLoop() {
   const auto dealt = static_cast<std::uint64_t>(enemy.hp - hit.hp);
   const auto absorbed = static_cast<std::uint64_t>(enemy.block - hit.block);
   const auto& guest_statistics = after_play.statistics->seats[1];
-  Require(dealt > 0 && after_play.statistics->active && after_play.statistics->fights.empty() &&
+  // The drill robot's opening Block can absorb the entire starter Strike.
+  Require(dealt + absorbed > 0 && after_play.statistics->active && after_play.statistics->fights.empty() &&
               after_play.statistics->active->seats[0].plays == 0 &&
               after_play.statistics->active->seats[1].plays == 1 &&
               after_play.statistics->active->seats[1].damage == dealt &&
@@ -1036,7 +1191,23 @@ void CheckOnlinePlayableBattleLoop() {
               guest.AdventureView().revision == after_play.revision,
           "An unchanged frame must not publish another recap revision");
 
-  Require(host.RestartAdventureBattle(), "Host reset battle (SL) failed");
+  if (reconnect) {
+    // 释放传输连接，保留大厅中用于重连的房间地址和访客状态。
+    {
+      auto disconnected = std::move(*guest.GuestClient()->Session());
+      Require(disconnected.Connected(), "Guest was already disconnected");
+    }
+    Pump(host, guest, [&] {
+      return guest.GuestDisconnected() && !host.Host()->GuestJoined() &&
+             host.Host()->PendingRestoredBattle().has_value();
+    });
+    Require(guest.ReconnectGuest(), "Guest could not reconnect to the same lobby");
+    Pump(host, guest, [&] { return guest.GuestJoined() && host.Host()->GuestJoined(); });
+    Require(guest.GuestClient()->Self() == protocol::kGuestPlayer,
+            "Reconnected guest changed seats");
+  } else {
+    Require(host.RestartAdventureBattle(), "Host reset battle (SL) failed");
+  }
   Pump(host, guest, [&] {
     const auto host_snapshot = host.HostClient()->latestSnapshot();
     const auto guest_snapshot = guest.GuestClient()->latestSnapshot();
@@ -1056,6 +1227,12 @@ void CheckOnlinePlayableBattleLoop() {
               restarted_host->players[0].hand.size() == 5 &&
               restarted_guest->players[0].hand.size() == 5,
           "Restarted battle did not restore the opening snapshot");
+  if (reconnect) {
+    Require(restarted_host->stamp.battle == BattleId{static_cast<std::uint64_t>(old_battle) + 1},
+            "Reconnect did not advance the battle ID");
+    Require(!guest.GuestClient()->Session()->CurrentBattleMap()->nodes.empty(),
+            "Reconnect did not restore the battle map");
+  }
   const auto restart = host.AdventureView();
   RequireSharedStatistics(restart, guest.AdventureView());
   Require(restart.statistics->id == opening.statistics->id && restart.statistics->active &&
@@ -1077,11 +1254,6 @@ void CheckOnlinePlayableBattleLoop() {
   Require(snapshot && snapshot->outcome.has_value(), "Battle outcome missing");
   Require(*snapshot->outcome == cts::battle::BattleOutcome::Victory,
           "Automated starter battle was not won");
-  Require(host.FinishAdventureBattle(), "Finish adventure battle failed");
-  Pump(host, guest, [&] {
-    return host.AdventureView().revision > guest.AdventureView().revision ||
-           host.AdventureView().phase != network::OnlineAdventurePhase::Battle;
-  });
   Pump(host, guest, [&] {
     return host.AdventureView().phase != network::OnlineAdventurePhase::Battle &&
            guest.AdventureView().phase == host.AdventureView().phase &&
@@ -1089,10 +1261,12 @@ void CheckOnlinePlayableBattleLoop() {
   });
   const auto settled = host.AdventureView();
   RequireSharedStatistics(settled, guest.AdventureView());
-  Require(!settled.statistics->active && !settled.statistics->outcome && settled.statistics->fights.size() == 1 &&
+  Require(!host.Host()->Completed() && host.HostRoomState().phase == protocol::RoomPhase::Lobby &&
+              guest.HasGuestSave() && !settled.statistics->active && !settled.statistics->outcome &&
+              settled.statistics->fights.size() == 1 &&
               settled.statistics->fights.front().id == restarted_host->stamp.battle &&
               settled.statistics->fights.front().outcome == BattleOutcome::Victory,
-          "Settlement must commit only the winning attempt, without ending the run");
+          "Settlement must commit only the winning attempt, without ending the run or clearing the guest save");
   for (std::size_t i = 0; i < settled.statistics->seats.size(); ++i) {
     const auto& contribution = settled.statistics->fights.front().seats.at(i);
     const auto& total = settled.statistics->seats[i].totals;
@@ -1116,6 +1290,13 @@ void CheckOnlinePlayableBattleLoop() {
         Require(seat == 0 ? host.SubmitAdventureAction(pick)
                           : guest.SubmitAdventureAction(pick),
                 "Reward card action failed");
+      }
+    } else if (current.phase == network::OnlineAdventurePhase::RewardPotion) {
+      for (std::size_t i = 0; i < current.players.size(); ++i) {
+        if (current.players[i].done) continue;
+        Require((i == 0 ? host : guest).SubmitAdventureAction(PotionAction(
+                    network::OnlineAdventureActionType::ChoosePotionReward, current.players[i], -2)),
+                "TCP battle potion action failed");
       }
     }
     Pump(host, guest, [&] {
@@ -1166,28 +1347,194 @@ void CheckOnlinePlayableBattleLoop() {
   std::cout << "[PASS] OnlineLobby: automated battle, reward, map advance and route conflict\n";
 }
 
+struct OnlineReplayDirectory : OnlineTestDirectory {
+  ~OnlineReplayDirectory() { cts::records::FlushReplayWrites(); }
+};
+
+struct OnlineReplayTrace {
+  std::uint64_t attempt = 0;
+  unsigned begins = 0, aborts = 0, completes = 0;
+  cts::battle::BattleId battle{};
+  bool valid = true;
+  bool hostSeen = false, guestSeen = false;
+  std::optional<cts::battle::BattleOutcome> terminal;
+};
+
+class OnlineReplaySpy final : public cts::content::ReplayCapture {
+ public:
+  OnlineReplaySpy(OnlineReplayTrace& trace, const std::filesystem::path& path)
+      : trace_(trace), recorder_(cts::records::MakeReplayRecorder(path)) {}
+
+  void Begin(const std::string& runId, const cts::content::FightStatistics& fight,
+             const cts::battle::BattleSetup& setup) noexcept override {
+    ++trace_.begins;
+    trace_.battle = fight.id;
+    trace_.valid &= !runId.empty() && setup.battle == fight.id && setup.enemyHitsAllPlayers &&
+                    setup.players.size() == 2;
+    trace_.hostSeen = trace_.guestSeen = false;
+    trace_.terminal.reset();
+    recorder_->Begin(runId, fight, setup);
+  }
+
+  void Observe(const cts::battle::BattleFrame& frame,
+               const cts::battle::CommandEnvelope* command) noexcept override {
+    trace_.valid &= frame.snapshot.stamp.battle == trace_.battle;
+    if (command) {
+      trace_.hostSeen |= command->claimedPlayer == cts::battle::PlayerId{1};
+      trace_.guestSeen |= command->claimedPlayer == cts::battle::PlayerId{2};
+    }
+    trace_.terminal = frame.snapshot.outcome;
+    recorder_->Observe(frame, command);
+  }
+
+  std::uint64_t Complete(cts::battle::BattleOutcome outcome) noexcept override {
+    ++trace_.completes;
+    trace_.valid &= trace_.terminal == outcome;
+    trace_.attempt = recorder_->Complete(outcome);
+    return trace_.attempt;
+  }
+
+  void Abort() noexcept override {
+    ++trace_.aborts;
+    recorder_->Abort();
+  }
+
+ private:
+  OnlineReplayTrace& trace_;
+  std::unique_ptr<cts::content::ReplayCapture> recorder_;
+};
+
 void CheckOnlineDefeatStatistics() {
   using namespace cts::battle;
-  network::OnlineLobby host;
-  network::OnlineLobby guest;
+  const OnlineReplayDirectory directory;
+  OnlineReplayTrace trace;
+  unsigned factories = 0;
+  std::vector<cts::content::RunStatistics> host_history, guest_history;
+  TestLobby host;
+  TestLobby guest;
+  host.SetTerminalHistorySink([&](const auto& stats) {
+    Require(host.AdventureView().phase == network::OnlineAdventurePhase::Defeat,
+            "Host sink ran before the settled phase was visible");
+    host_history.push_back(stats);
+  });
+  guest.SetTerminalHistorySink([&](const auto& stats) {
+    Require(guest.AdventureView().phase == network::OnlineAdventurePhase::Defeat && guest.HasGuestSave(),
+            "Guest must accept and archive the terminal view before clearing its reconnect save");
+    guest_history.push_back(stats);
+  });
+  host.SetReplayRecorderFactory([&] {
+    ++factories;
+    return std::make_unique<OnlineReplaySpy>(trace, directory.path);
+  });
   StartOnlineAdventure(host, guest, 20261220);
   EnterFirstOnlineBattle(host, guest);
+  const auto first = host.HostClient()->latestSnapshot().value().stamp.battle;
+  Require(factories == 1 && trace.begins == 1 && trace.battle == first,
+          "Host setup did not install the recorder for the TCP battle");
+  guest.LeaveGuest();
+  Pump(host, guest, [&] { return !host.Host()->GuestJoined() && host.Host()->PendingRestoredBattle(); });
+  Require(trace.aborts == 1 && trace.completes == 0 && host.HostRun()->Statistics().fights.empty() &&
+              !host.FinishAdventureBattle() && host_history.empty() && guest_history.empty(),
+          "Disconnect did not invalidate the old attempt, or it archived a withdrawal");
+  Require(guest.HasGuestSave() && guest.JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()),
+          "Could not reconnect to the same TCP room with the saved seat");
+  Pump(host, guest, [&] { return host.HostBattleStarted() && guest.GuestBattleStarted(); });
+  Require(guest.GuestClient()->JoinResumed() && trace.begins == 2 && trace.battle != first &&
+              trace.aborts == 1 && factories == 1,
+          "Recovery must auto-ready the reserved guest and reuse the host recorder for a fresh attempt");
+  const auto guest_snapshot = guest.GuestClient()->latestSnapshot().value();
+  const auto& hand = guest_snapshot.players[1].hand;
+  const auto defend_id = cts::content::CardId(cts::content::CardPool::Silent, 2);
+  const auto defend = std::find_if(hand.begin(), hand.end(), [=](const auto& card) {
+    return card.definition == defend_id;
+  });
+  Require(defend != hand.end() &&
+              guest.GuestClient()->submit(guest_snapshot.stamp, PlayCardCommand{defend->id, {}}) != CommandId{},
+          "Rejoined guest could not play a card from its private hand");
+  Pump(host, guest, [&] {
+    return guest.GuestClient()->latestSnapshot()->stamp.version > guest_snapshot.stamp.version;
+  });
+  auto inconsistent = host.AdventureView();
+  inconsistent.phase = network::OnlineAdventurePhase::Defeat;
+  inconsistent.defeated = true;
+  Require(host.Host()->SendAdventureState(inconsistent.revision, network::EncodeOnlineAdventureView(inconsistent)),
+          "Could not send the uncommitted terminal-phase fixture");
+  Pump(host, guest, [&] { return guest.AdventureView().phase == inconsistent.phase; });
+  Require(guest_history.empty() && guest.HasGuestSave(),
+          "An active fight disguised as a terminal phase must neither archive nor clear the reconnect save");
+  // Restore the live view before driving the real defeat.
+  const auto live = host.AdventureView();
+  Require(host.Host()->SendAdventureState(live.revision, network::EncodeOnlineAdventureView(live)),
+          "Could not resend the live view");
+  Pump(host, guest, [&] { return guest.AdventureView().phase == live.phase; });
+
   cocosthespire::BattleFacadeAdapter host_facade(
       std::make_unique<cocosthespire::OnlineBattleView>(*host.HostClient()), PlayerId{1});
   cocosthespire::BattleFacadeAdapter guest_facade(
       std::make_unique<cocosthespire::OnlineBattleView>(*guest.GuestClient()), PlayerId{2});
-  Require(DriveBattle(host, guest, host_facade, guest_facade, true),
+  Require(DriveBattle(host, guest, host_facade, guest_facade, true, false),
           "Passing both turns in the seeded TCP battle must reach defeat");
   const auto final_frame = host.HostClient()->latestSnapshot().value();
-  Require(final_frame.outcome == BattleOutcome::Defeat && host.FinishAdventureBattle(),
-          "TCP defeat did not settle on the host");
+  Require(final_frame.outcome == BattleOutcome::Defeat &&
+              guest.GuestClient()->latestSnapshot()->outcome == BattleOutcome::Defeat &&
+              guest.AdventureView().phase == network::OnlineAdventurePhase::Battle &&
+              host.HostRoomState().phase == protocol::RoomPhase::Lobby && !host.Host()->Completed() &&
+              guest.HasGuestSave() && host_history.empty() && guest_history.empty() && trace.completes == 0,
+          "A final battle frame must return the session to Lobby without completing or archiving the run by itself");
   Pump(host, guest, [&] {
     const auto remote = guest.AdventureView();
     return remote.phase == network::OnlineAdventurePhase::Defeat &&
            remote.revision == host.AdventureView().revision;
   });
   const auto terminal = host.AdventureView();
-  RequireSharedStatistics(terminal, guest.AdventureView());
+  const auto remote = guest.AdventureView();
+  RequireSharedStatistics(terminal, remote);
+  Require(host_history.size() == 1 && guest_history.size() == 1 &&
+              host_history[0].id == guest_history[0].id && host_history[0].seed == 0 &&
+              host_history[0].fights.at(0).id == final_frame.stamp.battle &&
+              host_history[0].fights.at(0).replayAttempt == trace.attempt &&
+              guest_history[0].fights.at(0).replayAttempt == 0 &&
+              cts::content::EncodeRunStatistics(host_history[0], cts::content::RunStatisticsEncoding::OnlineProjection) ==
+                  cts::content::EncodeRunStatistics(guest_history[0], cts::content::RunStatisticsEncoding::OnlineProjection),
+          "The TCP sinks must receive the same stable run, with the replay key only on the host");
+  Require(host.FinishAdventureBattle() && host.FinishAdventureBattle() &&
+              host.AdventureView().revision == terminal.revision && host_history.size() == 1 &&
+              trace.valid && trace.hostSeen && trace.guestSeen && trace.completes == 1 && trace.aborts == 1 &&
+              terminal.statistics->fights.size() == 1 && remote.statistics->fights.size() == 1 &&
+              trace.attempt != 0 && terminal.statistics->fights[0].replayAttempt == trace.attempt &&
+              remote.statistics->fights[0].replayAttempt == 0,
+          "Compatibility calls must acknowledge the result without recording again");
+  cts::records::FlushReplayWrites();
+  const auto replay = cts::records::LoadReplay(directory.path, terminal.statistics->id,
+                                              final_frame.stamp.battle, trace.attempt);
+  Require(replay.status == cts::records::ReplayStatus::Ready && replay.record &&
+              replay.record->seats.size() == 2 && !replay.record->steps.empty() &&
+              replay.record->steps.back().frame.snapshot.outcome == protocol::BattleOutcome::Defeat,
+          "Host did not persist the restarted TCP battle through the terminal frame");
+  const auto& steps = replay.record->steps;
+  Require(!steps.front().frame.snapshot.players[0].hand.empty() &&
+              steps.front().handCounts[1] == hand.size() && steps.front().handCounts[1] > 0,
+          "Replay must keep the host hand and a nonempty guest hand count");
+  bool guestPlay = false;
+  for (const auto& step : steps) {
+    Require(!step.frame.snapshot.privatePiles && step.frame.snapshot.players[1].hand.empty() &&
+                step.frame.snapshot.players[1].potions.empty() &&
+                (!step.frame.snapshot.pendingChoice || step.frame.snapshot.pendingChoice->owner != protocol::kGuestPlayer),
+            "Recorder exposed guest hand, potions, pending choices or pile order");
+    for (const auto& event : step.frame.events) {
+      if (const auto* played = std::get_if<protocol::CardPlayedEvent>(&event.data);
+          played && played->player == protocol::kGuestPlayer) {
+        guestPlay = true;
+        Require(played->card.id == protocol::CardInstanceId{}, "Guest public play leaked its private card ID");
+      }
+    }
+  }
+  Require(guestPlay, "Replay did not show the guest's publicly played card");
+  const auto files = std::count_if(std::filesystem::directory_iterator(directory.path),
+      std::filesystem::directory_iterator{}, [](const auto& file) {
+        return file.path().extension() == ".ctsreplay";
+      });
+  Require(files == 1, "Disconnected attempt left an extra replay on disk");
   Require(terminal.defeated && terminal.statistics->outcome == BattleOutcome::Defeat &&
               !terminal.statistics->active && terminal.statistics->fights.size() == 1 &&
               terminal.statistics->fights.front().id == final_frame.stamp.battle &&
@@ -1200,7 +1547,232 @@ void CheckOnlineDefeatStatistics() {
                 terminal.statistics->seats[i].totals.taken == contribution.taken,
             "Terminal recap is missing a defeated seat's actual HP loss or down");
   }
+  Require(host.Host()->Completed() && !guest.HasGuestSave(),
+          "Settled defeat must retire the room and the connected guest's reconnect save");
+  // Even an explicit departure from the terminal view must not rewind the run.
+  Require(guest.GuestClient()->LeaveRoom(protocol::LeaveRoomReason::Left),
+          "Could not leave the completed room");
+  Pump(host, guest, [&] { return !host.Host()->GuestJoined() && !guest.GuestConnected(); });
+  Require(!host.Host()->Resumable() && host.AdventureView().revision == terminal.revision &&
+              host.AdventureView().phase == terminal.phase && host_history.size() == 1 &&
+              guest_history.size() == 1 && trace.completes == 1,
+          "Leaving a completed room must preserve the settled result without recording again");
+  TestLobby late_guest;
+  unsigned late_history = 0;
+  late_guest.SetTerminalHistorySink([&](const auto&) { ++late_history; });
+  Require(late_guest.JoinDirect("127.0.0.1", host.HostTcpPort(), host.HostRoomId()),
+          "Could not connect a fresh client to check the completed-room response");
+  Pump(host, late_guest, [&] {
+    return late_guest.GuestRejectReason() == protocol::JoinRejectReason::RoomCompleted;
+  });
+  Require(!late_guest.GuestJoined() && !late_guest.GuestAdventureStarted() && late_history == 0,
+          "A completed room must reject fresh clients instead of replaying the terminal view");
   std::cout << "[PASS] OnlineLobby: settled defeat with both recap seats over TCP\n";
+}
+
+void CheckSavedBattleResumeAndCompletion() {
+  using namespace cts::battle;
+  using Phase = network::OnlineAdventurePhase;
+  TestLobby host, guest;
+  StartOnlineAdventure(host, guest, 20261220);
+  const int room_entry = EnterFirstOnlineBattle(host, guest);
+  const auto run = host.Host()->RunId();
+  const auto first_battle = host.HostActiveBattle();
+  const auto first_frame = host.HostClient()->latestSnapshot().value();
+  Require(guest.HasGuestSave() && host.SaveHostAndQuit() && host.HasHostSave(),
+          "Saving during a battle did not retain both sides' resume state");
+  Pump(host, guest, [&] { return guest.GuestDisconnected(); });
+  guest.Poll();
+  Require(guest.GuestRoomPaused() && guest.HasGuestSave() &&
+              guest.LastError() == "房主已保存并退出，房间暂时关闭",
+          "EOF must not replace the saved-and-paused notice or clear the reconnect save");
+
+  Require(host.RestoreHostFromSave(HostConfig()) && host.Host()->RunId() == run &&
+              host.Host()->Resumable() && host.Host()->PendingRestoredBattle() &&
+              host.Host()->PendingRestoredBattle() != first_battle,
+          "Restoring a battle must reserve the guest seat and arm a fresh fight");
+  // Discovery carries the run ID even if restoring the old TCP port failed.
+  guest.LeaveGuest();
+  Require(guest.StartDiscovery("访客", GuestConfig(host.HostDiscoveryPort())),
+          "Could not discover the restored room");
+  Pump(host, guest, [&] { return !guest.Rooms().empty(); }, true);
+  const auto room = guest.Rooms().front();
+  Require(room.runId == run && room.resumable && guest.JoinRoom(room),
+          "Discovery must resume the original saved run");
+  Pump(host, guest, [&] {
+    return host.HostBattleStarted() && guest.GuestBattleStarted() &&
+           guest.AdventureView().phase == Phase::Battle && guest.AdventureView().current == room_entry;
+  });
+  Require(guest.GuestClient()->JoinResumed() && !guest.GuestRoomPaused() &&
+              host.HostActiveBattle() != first_battle,
+          "The resumed guest must auto-ready into a new battle at the saved room entry");
+
+  auto& local = *host.HostClient();
+  auto& remote = *guest.GuestClient();
+  const auto opening = remote.latestSnapshot().value();
+  Require(opening.enemies.size() == first_frame.enemies.size(), "Restored enemy lineup changed");
+  for (std::size_t i = 0; i < opening.enemies.size(); ++i) {
+    const auto& before = first_frame.enemies[i].combatant;
+    const auto& after = opening.enemies[i].combatant;
+    Require(before.hp == after.hp && before.maxHp == after.maxHp && before.block == after.block,
+            "Restoring a saved fight must reproduce the same scaled opening HP and Block");
+  }
+  std::optional<BattleFrame> guestFrame;
+  const auto submit = [&](network::OnlineBattleClient& client, BattleCommand command) {
+    const auto before = client.latestSnapshot().value();
+    guestFrame.reset();
+    Require(client.submit(before.stamp, std::move(command)) != CommandId{},
+            "Could not send command to restored TCP battle");
+    // Do not poll the host adventure flow here; settlement is explicitly tested below.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    do {
+      local.Poll();
+      guest.Poll();
+      const auto a = local.latestSnapshot();
+      for (auto& update : remote.pollUpdates()) {
+        if (update.frame && update.frame->snapshot.stamp.battle == opening.stamp.battle &&
+            update.frame->snapshot.stamp.version == before.stamp.version + 1) {
+          guestFrame = std::move(update.frame);
+        }
+      }
+      if (a && guestFrame && a->stamp.battle == opening.stamp.battle &&
+          a->stamp.round == guestFrame->snapshot.stamp.round &&
+          a->stamp.version == guestFrame->snapshot.stamp.version) {
+        const auto& b = guestFrame->snapshot;
+        for (std::size_t i = 0; i < a->players.size(); ++i) {
+          Require(a->players[i].combatant.hp == b.players.at(i).combatant.hp &&
+                      a->players[i].combatant.block == b.players.at(i).combatant.block,
+                  "Restored battle HP or Block differs between the TCP seats");
+        }
+        return b;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    } while (std::chrono::steady_clock::now() < deadline);
+    throw std::runtime_error("Restored TCP battle command did not synchronize");
+  };
+  const auto target = [](const EnemyView& enemy, EntityId seat) {
+    return enemy.intent && std::count(enemy.intent->targets.begin(), enemy.intent->targets.end(), seat) == 1;
+  };
+  const auto isAttack = [](const EnemyView& enemy) {
+    return enemy.intent && std::any_of(enemy.intent->previews.begin(), enemy.intent->previews.end(),
+        [](const auto& effect) { return effect.kind == IntentKind::Attack; });
+  };
+  auto attackRound = opening;
+  // The drill robot starts by gaining Block and Strength, not by attacking.
+  for (int i = 0; i < 3 && std::none_of(attackRound.enemies.begin(), attackRound.enemies.end(), isAttack); ++i) {
+    submit(local, EndTurnCommand{});
+    attackRound = submit(remote, EndTurnCommand{});
+  }
+  Require(std::any_of(attackRound.enemies.begin(), attackRound.enemies.end(), isAttack),
+          "Restored encounter did not reach an enemy attack");
+  for (const auto& enemy : attackRound.enemies) {
+    if (!isAttack(enemy)) continue;
+    Require(enemy.intent->targets.size() == 2 && target(enemy, attackRound.players[0].combatant.id) &&
+                target(enemy, attackRound.players[1].combatant.id),
+            "Restored enemy attack intent must list both living seats once");
+  }
+  const auto defend_id = cts::content::CardId(cts::content::CardPool::Silent, 2);
+  const auto& hand = attackRound.players.at(1).hand;
+  const auto defend = std::find_if(hand.begin(), hand.end(), [defend_id](const auto& card) {
+    return card.definition == defend_id;
+  });
+  Require(defend != hand.end(), "Restored guest starter hand is missing Defend");
+  const auto protectedRound = submit(remote, PlayCardCommand{defend->id, {}});
+  Require(protectedRound.players[1].combatant.block > protectedRound.players[0].combatant.block,
+          "Guest's Defend did not give the restored seats different mitigation");
+  submit(local, EndTurnCommand{});
+  auto state = submit(remote, EndTurnCommand{});
+  const int hostLoss = attackRound.players[0].combatant.hp - state.players[0].combatant.hp;
+  const int guestLoss = attackRound.players[1].combatant.hp - state.players[1].combatant.hp;
+  const auto totals = [&](EntityId target) {
+    int lost = 0, absorbed = 0;
+    for (const auto& event : guestFrame->events) {
+      const auto* hit = std::get_if<DamageAppliedEvent>(&event.data);
+      if (hit && hit->target == target && hit->kind == DamageKind::Attack) {
+        lost += hit->hpLost;
+        absorbed += hit->blockAbsorbed;
+      }
+    }
+    return std::pair{lost, absorbed};
+  };
+  const auto [hostDamage, hostBlocked] = totals(state.players[0].combatant.id);
+  const auto [guestDamage, guestBlocked] = totals(state.players[1].combatant.id);
+  Require(state.stamp.round == attackRound.stamp.round + 1 && hostLoss > guestLoss &&
+              hostLoss == hostDamage && guestLoss == guestDamage && guestBlocked > hostBlocked &&
+              hostDamage + hostBlocked == guestDamage + guestBlocked,
+          "Restored enemy attacks must hit both seats and honor each seat's own Block");
+
+  bool sawSurvivorAttack = false;
+  for (int i = 0; i < 100 && !state.outcome; ++i) {
+    const bool hostAlive = state.players[0].combatant.hp > 0;
+    const bool guestAlive = state.players[1].combatant.hp > 0;
+    if (hostAlive && guestAlive) {
+      // Defend the healthier seat until the other falls; don't rely on exact starter HP or draw order.
+      const bool protectHost = state.players[0].combatant.hp >= state.players[1].combatant.hp;
+      const auto& defender = state.players[protectHost ? 0 : 1];
+      const auto definition = protectHost ? cts::content::CardId(cts::content::CardPool::Ironclad, 2) : defend_id;
+      const auto block = std::find_if(defender.hand.begin(), defender.hand.end(), [&](const auto& card) {
+        return card.definition == definition && card.energyCost <= defender.energy;
+      });
+      if (block != defender.hand.end()) {
+        network::OnlineBattleClient& client = protectHost ? static_cast<network::OnlineBattleClient&>(local) : remote;
+        submit(client, PlayCardCommand{block->id, {}});
+      }
+      submit(local, EndTurnCommand{});
+      state = submit(remote, EndTurnCommand{});
+      continue;
+    }
+    const auto survivor = state.players.at(hostAlive ? 0 : 1).combatant;
+    bool hasAttack = false;
+    for (const auto& enemy : state.enemies) {
+      if (!isAttack(enemy)) continue;
+      hasAttack = true;
+      Require(enemy.intent->targets.size() == 1 && target(enemy, survivor.id),
+              "After a seat goes down, attack intent must target only the survivor");
+    }
+    state = submit(hostAlive ? static_cast<network::OnlineBattleClient&>(local) : remote,
+                   EndTurnCommand{});
+    if (hasAttack) {
+      const auto& down = state.players[hostAlive ? 1 : 0].combatant;
+      Require(totals(survivor.id).first > 0 && totals(down.id) == std::pair{0, 0} && down.hp == 0,
+              "A restored enemy attack did not resolve solely against the surviving seat");
+      sawSurvivorAttack = true;
+    }
+  }
+  Require(sawSurvivorAttack && state.outcome == BattleOutcome::Defeat &&
+              host.FinishAdventureBattle() && host.Host()->Completed() && !host.HasHostSave(),
+          "Restored survivor coverage and explicit defeat settlement must retire the host save");
+  Pump(host, guest, [&] { return guest.AdventureView().phase == Phase::Defeat; });
+  Require(!guest.HasGuestSave(), "The resumed guest must retire its save on receiving the settled result");
+}
+
+void CheckStoppedAdventureDoesNotSettle() {
+  TestLobby host;
+  TestLobby guest;
+  unsigned published = 0;
+  host.SetTerminalHistorySink([&](const auto&) { ++published; });
+  guest.SetTerminalHistorySink([&](const auto&) { ++published; });
+  StartOnlineAdventure(host, guest, 20261220);
+  EnterFirstOnlineBattle(host, guest);
+  protocol::BattleUpdate stopped;
+  stopped.stopped = protocol::BattleStopReason::InternalFault;
+  host.Host()->InjectLocalUpdate(stopped);
+  Pump(host, guest, [&] { return !guest.GuestClient()->ActiveBattle(); });
+
+  // A stopped match cannot be revived by a delayed terminal-looking frame.
+  protocol::BattleUpdate late;
+  late.frame.emplace();
+  late.frame->snapshot = network::ToProtocol(host.HostRun()->Snapshot());
+  late.frame->snapshot.phase = protocol::BattlePhase::Defeat;
+  late.frame->snapshot.outcome = protocol::BattleOutcome::Defeat;
+  host.Host()->InjectLocalUpdate(late);
+  host.Poll();
+  guest.Poll();
+  const auto view = host.AdventureView();
+  Require(view.phase == network::OnlineAdventurePhase::Battle && view.statistics &&
+              view.statistics->fights.empty() && !view.statistics->outcome &&
+              !host.FinishAdventureBattle() && published == 0,
+          "Technical stop or stale terminal-looking frame incorrectly settled an adventure");
 }
 
 namespace battle = cts::battle;
@@ -1247,6 +1819,16 @@ class AdventureFlowPair {
 
   bool Submit(battle::PlayerId seat, Action type, int arg = -1, int arg2 = -1) {
     return Send(seat, {type, arg, arg2, ++requestId_});
+  }
+
+  bool SubmitPotion(battle::PlayerId seat, Action type, int arg, int expected = -1) {
+    auto action = PotionAction(type, View().players.at(seat == kHostSeat ? 0 : 1), arg, expected);
+    return SendPotion(seat, action);
+  }
+
+  bool SendPotion(battle::PlayerId seat, network::OnlineAdventureAction action) {
+    action.requestId = ++requestId_;
+    return Send(seat, action);
   }
 
   bool ConfirmTargets(battle::PlayerId seat, Action type, int option, int token,
@@ -1317,11 +1899,221 @@ class AdventureFlowPair {
   }
 
   network::OnlineAdventureFlow flow_;
-  network::OnlineLobby host_;
-  network::OnlineLobby guest_;
+  TestLobby host_;
+  TestLobby guest_;
   std::optional<bool> guestResult_;
   std::uint64_t requestId_ = 0;
 };
+
+void CheckPotionRewardsAndInventory() {
+  using content::RoomType;
+  using Source = content::PotionRewardSource;
+  using Id = content::PotionId;
+  constexpr std::uint64_t seed = 12;
+  constexpr auto blood = static_cast<int>(Id::BloodPotion);
+  constexpr auto juice = static_cast<int>(Id::FruitJuice);
+  content::AncientResult starting{content::ancient::C01,
+      content::StarterDeck(content::CardPool::Ironclad), 55, 80};
+  starting.goldBonus = 1000;
+  content::AdventureRun initial({{kHostSeat, content::kIroncladCharacter, starting},
+                                 {kGuestSeat, content::kIroncladCharacter, starting}},
+      FixtureRoute({RoomType::Monster, RoomType::Elite, RoomType::Shop}), seed, {}, {15, 15, 35, 35, 100});
+  auto checkpoint = initial.Checkpoint().value();
+  // Inject initial inventories, never the combat drop or the shop stock under test.
+  auto& host = *const_cast<content::SeatAssets*>(checkpoint.resources.Assets(kHostSeat));
+  auto& guest = *const_cast<content::SeatAssets*>(checkpoint.resources.Assets(kGuestSeat));
+  const auto install = [](content::SeatAssets& seat, std::initializer_list<Id> ids) {
+    std::vector<battle::PotionDefinitionId> potions;
+    for (const auto id : ids) potions.push_back(static_cast<battle::PotionDefinitionId>(id));
+    Require(seat.potions.ReplaceBattleContents(potions), "Could not set starter potion fixture");
+  };
+  install(host, {Id::BloodPotion, Id::BloodPotion, Id::FruitJuice});
+  install(guest, {Id::BlockPotion, Id::BlockPotion, Id::BloodPotion});
+  host.QueuePotionDrop(Id::StrengthPotion, Source::Relic);
+  content::AdventureRun run(std::move(checkpoint));
+  AdventureFlowPair pair(run, seed);
+  const auto opening = pair.View();
+  Require(opening.phase == Phase::Map && opening.players[0].potionToken && opening.players[1].potionToken,
+          "Map inventory must carry per-seat tokens");
+  const auto crossSeat = PotionAction(Action::DiscardAdventurePotion, opening.players[0], 0,
+                                      static_cast<int>(Id::BlockPotion));
+  Require(!pair.SendPotion(kGuestSeat, crossSeat) &&
+              !pair.SubmitPotion(kGuestSeat, Action::DiscardAdventurePotion, 0, blood) &&
+              !pair.SubmitPotion(kGuestSeat, Action::UseAdventurePotion, 0, static_cast<int>(Id::BlockPotion)),
+          "Host accepted another seat's token, the wrong potion ID, or a battle-only potion");
+  // A new network request ID and the same potion in the shifted slot must not replay the click.
+  const auto drink = PotionAction(Action::UseAdventurePotion, opening.players[0], 0, blood);
+  Require(pair.SendPotion(kHostSeat, drink) && !pair.SendPotion(kHostSeat, drink), "Map potion replay was accepted");
+  const auto second = pair.View();
+  Require(second.players[0].hp == 71 && second.players[0].potions.size() == 2 &&
+              second.players[1].potionToken == opening.players[1].potionToken &&
+              second.players[1].potions == opening.players[1].potions,
+          "Map use did not heal the correct seat and invalidate only its inventory token");
+  const auto preBattle = PotionAction(Action::DiscardAdventurePotion, second.players[1], 0,
+                                     static_cast<int>(Id::BlockPotion));
+  auto completeCards = [&] {
+    Require(pair.View().phase == Phase::RewardCards, "Expected card rewards before potions");
+    for (int round = 0; round < 8 && pair.View().phase == Phase::RewardCards; ++round) {
+      const auto view = pair.View();
+      for (std::size_t seat = 0; seat < 2; ++seat) {
+        if (view.players[seat].done) continue;
+        Require(!view.players[seat].potionReward &&
+                    pair.Submit(seat == 0 ? kHostSeat : kGuestSeat, Action::ChooseCard, -1,
+                                view.players[seat].rewardCardGroup),
+                "Potion offer appeared before both seats finished all card groups");
+      }
+    }
+  };
+  pair.Enter(0, Phase::Battle);
+  Require(!pair.SendPotion(kGuestSeat, preBattle), "In-battle discard used a map token");
+  pair.WinBattle(run);
+  completeCards();
+  const auto drops = pair.View();
+  const auto& hostDrop = drops.players[0];
+  const auto& guestDrop = drops.players[1];
+  Require(drops.phase == Phase::RewardPotion && hostDrop.potionRewardSource == Source::Battle &&
+              hostDrop.potionReward == static_cast<std::uint32_t>(run.Resources().Assets(kHostSeat)->drops.front()) &&
+              run.Resources().Assets(kHostSeat)->dropSources.front() == Source::Battle &&
+              guestDrop.potionRewardSource == Source::Battle && hostDrop.potionReward && guestDrop.potionReward,
+          "Battle rewards did not reveal the actual locked and correctly tagged drops");
+  Require(!pair.SubmitPotion(kGuestSeat, Action::ChoosePotionReward, -1) &&
+              !pair.SubmitPotion(kGuestSeat, Action::ChoosePotionReward, 8) &&
+              !pair.SubmitPotion(kHostSeat, Action::ChoosePotionReward, 0),
+          "Accepted a full inventory without replacement or an invalid replacement");
+  const auto replace = PotionAction(Action::ChoosePotionReward, guestDrop, 1);
+  Require(pair.SendPotion(kGuestSeat, replace) && !pair.SendPotion(kGuestSeat, replace) &&
+              pair.View().phase == Phase::RewardPotion && pair.View().players[1].done &&
+              pair.View().players[1].potions[1] == guestDrop.potionReward &&
+              pair.View().players[1].potions[0] == guestDrop.potions[0] &&
+              !pair.Submit(kGuestSeat, Action::MapVote, 1),
+          "Guest replacement was not exact, replay-safe, and independent of host confirmation");
+  Require(pair.SubmitPotion(kHostSeat, Action::ChoosePotionReward, -1) && pair.View().phase == Phase::Map &&
+              pair.View().players[0].potions.back() == hostDrop.potionReward &&
+              run.Resources().Assets(kHostSeat)->drops == std::vector{Id::StrengthPotion},
+          "Host claim did not resume the map or ate the unrelated relic queue");
+  pair.Enter(1, Phase::Battle);
+  pair.WinBattle(run);
+  completeCards();
+  Require(pair.View().phase == Phase::RewardPotion &&
+              pair.SubmitPotion(kHostSeat, Action::ChoosePotionReward, -2) &&
+              pair.SubmitPotion(kGuestSeat, Action::ChoosePotionReward, -2) &&
+              pair.View().phase == Phase::RewardRelic && pair.View().players[0].potions.size() == 3,
+          "Skipping an elite drop must leave the full bag intact and continue to relic rewards");
+  Require(pair.Submit(kHostSeat, Action::ChooseRelic, -1) && pair.Submit(kGuestSeat, Action::ChooseRelic, -1),
+          "Both seats must be able to leave an elite after potions and relics");
+  pair.Enter(2, Phase::Shop);
+  const auto shop = pair.View();
+  const auto stale = PotionAction(Action::DiscardAdventurePotion, shop.players[1], 0,
+                                  static_cast<int>(shop.players[1].potions[0]));
+  Require(pair.SubmitPotion(kHostSeat, Action::UseAdventurePotion, 1, juice) &&
+              pair.View().players[0].maxHp == shop.players[0].maxHp + 5 &&
+              pair.View().players[1].potionToken == shop.players[1].potionToken &&
+              pair.Submit(kGuestSeat, Action::LeaveRoom) && !pair.SendPotion(kGuestSeat, stale),
+          "Valid shop use must update only its seat; a left guest must not discard");
+  Require(pair.SubmitPotion(kHostSeat, Action::ShopBuyPotion, 0) &&
+              pair.Submit(kHostSeat, Action::LeaveRoom) && pair.View().phase == Phase::Map &&
+              !pair.SendPotion(kGuestSeat, stale), "Shop completion must invalidate old shop clicks on the map");
+  Require(pair.SubmitPotion(kGuestSeat, Action::DiscardAdventurePotion, 0, stale.arg2) &&
+              pair.View().players[1].potions.size() == 2, "Fresh map discard did not update its own seat");
+  std::cout << "[PASS] Post-card potion drops, exact replacement, continuation, and stale inventory actions\n";
+}
+
+void CheckEventAndRelicPotionSources() {
+  using content::EventId;
+  using content::RoomType;
+  using Source = content::PotionRewardSource;
+  content::AncientResult start{content::ancient::C01,
+      content::StarterDeck(content::CardPool::Ironclad), 80, 80};
+  start.goldBonus = 1000;
+  const std::vector<content::AdventureSeat> seats{
+      {kHostSeat, content::kIroncladCharacter, start}, {kGuestSeat, content::kIroncladCharacter, start}};
+  for (const auto eventId : {EventId::T06, EventId::T04}) {
+    const auto route = FixtureRoute({RoomType::Campfire, RoomType::Event, RoomType::Shop});
+    std::set<EventId> seen;
+    for (const auto& event : content::EventCatalog()) if (event.id != eventId) seen.insert(event.id);
+    const auto nextSeed = [&]() -> std::optional<std::uint64_t> {
+      for (std::uint64_t seed = 0; seed < 128; ++seed) {
+        content::AdventureRun probe(seats, route, seed, seen);
+        if (probe.Enter(0) && probe.Camp(kHostSeat, content::CampAction::Rest) &&
+            probe.Camp(kGuestSeat, content::CampAction::Rest) && probe.Enter(1) &&
+            probe.Rooms().Current() && probe.Rooms().Current()->id == eventId) return seed;
+      }
+      return std::nullopt;
+    }();
+    Require(nextSeed.has_value(), "Could not find the named event fixture");
+    content::AdventureRun run(seats, route, *nextSeed, seen, {15, 15, 35, 35, 100});
+    AdventureFlowPair pair(run, *nextSeed);
+    pair.Enter(0, Phase::Campfire);
+    Require(pair.Submit(kHostSeat, Action::Camp, 0) && pair.Submit(kGuestSeat, Action::Camp, 0),
+            "Could not finish fixture campfire");
+    pair.Enter(1, Phase::Event);
+    const int choice = eventId == EventId::T06 ? 0 : 1;
+    Require(pair.Submit(kHostSeat, Action::EventVote, choice) &&
+                (pair.View().phase != Phase::Event || pair.Submit(kGuestSeat, Action::EventVote, choice)),
+            "Could not choose the fixture event action");
+    if (eventId == EventId::T06) {
+      Require(pair.View().phase == Phase::Battle, "Escorting should start an ordinary event fight");
+      pair.WinBattle(run);
+      for (int step = 0; step < 8 && pair.View().phase == Phase::RewardCards; ++step) {
+        const auto reward = pair.View();
+        for (const auto& seat : reward.players) if (!seat.done) {
+          Require(pair.Submit(battle::PlayerId{seat.player}, Action::ChooseCard, -1, seat.rewardCardGroup),
+                  "Escorting battle card rewards could not settle");
+        }
+      }
+      Require(!run.Rooms().Receipt(1), "Escorting paid event bonus before battle drops were settled");
+    }
+    const Source expected = eventId == EventId::T06 ? Source::Battle : Source::Event;
+    for (int round = 0; round < (eventId == EventId::T06 ? 1 : 2); ++round) {
+      const auto reward = pair.View();
+      Require(reward.phase == Phase::RewardPotion && reward.players[0].potionRewardSource == expected &&
+                  reward.players[1].potionRewardSource == expected,
+              "Escorting normal loot and apothecary rewards must use distinct sources");
+      Require(pair.SubmitPotion(kHostSeat, Action::ChoosePotionReward, -2) &&
+                  pair.SubmitPotion(kGuestSeat, Action::ChoosePotionReward, -2), "Could not settle event potions");
+    }
+    Require(pair.View().phase == Phase::Map && run.Rooms().Receipt(1), "Event did not finish after potion settlement");
+    pair.Enter(2, Phase::Shop);
+  }
+
+  const auto cauldron = content::ShopRelic(1);
+  const auto route = FixtureRoute({RoomType::Shop, RoomType::Campfire});
+  std::optional<std::uint64_t> fixtureSeed;
+  for (std::uint64_t seed = 0; seed < 256 && !fixtureSeed; ++seed) {
+    content::AdventureRun probe(seats, route, seed);
+    if (!probe.Enter(0)) continue;
+    const auto stock = probe.OpenRelics(kHostSeat);
+    if (stock && std::any_of(stock->slots.begin(), stock->slots.end(), [cauldron](const auto& slot) {
+          return slot.id == cauldron;
+        })) fixtureSeed = seed;
+  }
+  Require(fixtureSeed.has_value(), "Cauldron missing from fixture shop");
+  content::AdventureRun run(seats, route, *fixtureSeed);
+  AdventureFlowPair pair(run, *fixtureSeed);
+  pair.Enter(0, Phase::Shop);
+  const auto shop = pair.View();
+  const auto& slots = shop.players[0].relicChoices;
+  const auto slot = std::find_if(slots.begin(), slots.end(), [cauldron](const auto& item) {
+    return item.id == static_cast<std::uint64_t>(cauldron);
+  });
+  Require(slot != slots.end() && pair.Submit(kHostSeat, Action::ShopBuyRelic, static_cast<int>(slot - slots.begin())),
+          "Could not buy cauldron");
+  const auto first = PotionAction(Action::ChoosePotionReward, pair.View().players[0], -2);
+  for (int i = 0; i < 5; ++i) {
+    const auto offer = pair.View();
+    Require(offer.phase == Phase::RewardPotion && offer.players[0].potionRewardSource == Source::Relic &&
+                offer.players[1].done && offer.players[1].potionReward == 0 &&
+                pair.SubmitPotion(kHostSeat, Action::ChoosePotionReward, -2),
+            "Cauldron must reveal five relic potions to its buyer only");
+    Require(!pair.SendPotion(kHostSeat, first), "Old cauldron action applied to another bottle");
+  }
+  Require(pair.View().phase == Phase::Shop && pair.View().players[0].gold == shop.players[0].gold - slot->price &&
+              run.Resources().Assets(kHostSeat)->drops.empty() &&
+              pair.Submit(kHostSeat, Action::LeaveRoom) && pair.Submit(kGuestSeat, Action::LeaveRoom),
+          "Cauldron must resume the same shop without a second charge, then allow map progress");
+  pair.Enter(1, Phase::Campfire);
+  std::cout << "[PASS] Escort, event potion requests and shop cauldron stay in their own reward queues\n";
+}
 
 void CheckOnlineBossStamp() {
   constexpr std::uint64_t seed = 293;
@@ -1637,7 +2429,11 @@ void CheckShopMembership() {
     };
     const auto purchase = [&](Action action, std::size_t slot, int cost, int target = -1) {
       const auto before = pair.View().players.at(seat).gold;
-      Require(pair.Submit(id, action, static_cast<int>(slot), target), "Shop purchase failed");
+      const auto submit = [&] {
+        return action == Action::ShopBuyPotion ? pair.SubmitPotion(id, action, static_cast<int>(slot), target)
+                                             : pair.Submit(id, action, static_cast<int>(slot), target);
+      };
+      Require(submit(), "Shop purchase failed");
       const auto after = pair.View();
       const auto& currentPeerDeck = resources.Players().at(1 - seat).deck;
       const auto* peer = resources.Assets(peerId);
@@ -1646,8 +2442,8 @@ void CheckShopMembership() {
                   std::equal(currentPeerDeck.begin(), currentPeerDeck.end(), peerDeck.begin(), peerDeck.end(), sameCard) &&
                   peer->relics == peerRelics && peer->potions.held() == peerPotions && peer->removalShops == peerRemovals,
               "Shop transaction must deduct exactly the shown price and change only the buying seat");
-      Require(!pair.Submit(id, action, static_cast<int>(slot), target) &&
-                  pair.View().players.at(seat).gold == before - cost, "Shop transaction applied twice");
+      Require(!submit() && pair.View().players.at(seat).gold == before - cost,
+              "Shop transaction applied twice");
       return after.players.at(seat);
     };
     const auto card = stock.shopCards.at(cardSlot).card;
@@ -1980,7 +2776,7 @@ void CheckT27TradeTargets() {
 }
 
 struct FlowStrongSeat {
-  cts::content::AdventureSeat Seat(cts::battle::PlayerId id) const {
+  cts::content::AdventureSeat Seat(cts::battle::PlayerId id, int hp = 200) const {
     const auto kBreak = cts::content::CardId(cts::content::CardPool::Ironclad, 501);
     const auto kSwift = cts::content::CardId(cts::content::CardPool::Colorless, 27);
     cts::content::AncientResult start{
@@ -1988,7 +2784,7 @@ struct FlowStrongSeat {
         {{kBreak, true}, {kBreak, true}, {kBreak, true}, {kBreak, true},
          {kBreak, true}, {kBreak, true}, {kBreak, true}, {kBreak, true},
          {kSwift, true}, {kSwift, true}},
-        200, 200};
+        hp, hp};
     return cts::content::AdventureSeat{id, cts::content::kIroncladCharacter, start};
   }
 };
@@ -2156,8 +2952,14 @@ void DriveAdventureBattleToEnd(cts::content::AdventureRun& run,
         const auto domain = form.playTargets.domain;
         if (domain == TargetDomain::LivingEnemies) {
           if (form.playTargets.maxCount != 1) continue;
-          const auto enemy = std::find_if(state.enemies.begin(), state.enemies.end(),
-                                          [](const auto& e) { return e.combatant.hp > 0; });
+          const auto enemy = std::find_if(state.enemies.begin(), state.enemies.end(), [](const auto& e) {
+            const auto& status = e.combatant.statuses;
+            return e.combatant.hp > 0 && std::none_of(status.begin(), status.end(), [](const auto& s) {
+              return s.stacks > 0 && (s.type == kDragonTransitionGuardViewStatus ||
+                                     s.type == kFeigningViewStatus || s.type == kEscapedViewStatus);
+            });
+          });
+          // If everyone is protected, only play untargeted support or ready this seat.
           if (enemy == state.enemies.end()) continue;
           command = PlayCardCommand{card.id, {enemy->combatant.id}};
         } else if (domain == TargetDomain::None || domain == TargetDomain::Self) {
@@ -2345,8 +3147,10 @@ void CheckFullOnlineAdventureFlow() {
   Require(map.has_value(), "Stage map generation failed");
   FlowStrongSeat strong;
   std::vector<cts::content::AdventureSeat> seats;
-  seats.push_back(strong.Seat(cts::battle::PlayerId{1}));
-  seats.push_back(strong.Seat(cts::battle::PlayerId{2}));
+  // This routing fixture does not play a defensive deck. Give the test seats
+  // enough endurance to exercise the longer scaled Dragon fight with real cards.
+  seats.push_back(strong.Seat(cts::battle::PlayerId{1}, 800));
+  seats.push_back(strong.Seat(cts::battle::PlayerId{2}, 800));
   cts::content::AdventureRun run(seats, std::move(*map), seed);
   network::OnlineAdventureFlow flow(run, seed);
   flow.Initialize();
@@ -2422,6 +3226,15 @@ void CheckFullOnlineAdventureFlow() {
         any = true;
       }
       Require(any, "RewardCards phase has no pending seat");
+    } else if (view.phase == Phase::RewardPotion) {
+      bool any = false;
+      for (int seat = 0; seat < 2; ++seat) {
+        const auto& pv = view.players.at(static_cast<std::size_t>(seat));
+        if (pv.done) continue;
+        Require(submit(seat, PotionAction(Action::ChoosePotionReward, pv, -2)), "Flow potion skip failed");
+        any = true;
+      }
+      Require(any, "RewardPotion phase has no pending seat");
     } else if (view.phase == network::OnlineAdventurePhase::RewardRelic ||
                view.phase == network::OnlineAdventurePhase::Chest ||
                view.phase == network::OnlineAdventurePhase::Shop) {
@@ -2608,14 +3421,29 @@ int main() {
     std::cerr << "[FAIL] OnlineLobby replay display: " << e.what() << '\n';
     ok = false;
   }
-  try { CheckOnlinePlayableBattleLoop(); }
+  try { CheckOnlinePlayableBattleLoop(false); }
   catch (const std::exception& e) {
     std::cerr << "[FAIL] OnlineLobby playable loop: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckOnlinePlayableBattleLoop(true); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineLobby reconnect: " << e.what() << '\n';
     ok = false;
   }
   try { CheckOnlineDefeatStatistics(); }
   catch (const std::exception& e) {
     std::cerr << "[FAIL] OnlineLobby terminal statistics: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckSavedBattleResumeAndCompletion(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineLobby saved battle resume: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckStoppedAdventureDoesNotSettle(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineLobby technical stop: " << e.what() << '\n';
     ok = false;
   }
   try { CheckOnlineGeneralBossTargets(); }
@@ -2654,6 +3482,21 @@ int main() {
       std::cerr << "[FAIL] OnlineAdventureFlow T23 " << (rematch ? "rematch" : "take gold") << ": " << e.what() << '\n';
       ok = false;
     }
+  }
+  try { CheckHostSeedRoll(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineLobby seed: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckPotionRewardsAndInventory(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineAdventureFlow potions: " << e.what() << '\n';
+    ok = false;
+  }
+  try { CheckEventAndRelicPotionSources(); }
+  catch (const std::exception& e) {
+    std::cerr << "[FAIL] OnlineAdventureFlow event/relic potions: " << e.what() << '\n';
+    ok = false;
   }
   try { CheckFullOnlineAdventureFlow(); }
   catch (const std::exception& e) {

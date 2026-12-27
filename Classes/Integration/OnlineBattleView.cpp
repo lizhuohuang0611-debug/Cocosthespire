@@ -31,6 +31,11 @@ std::vector<battle::BattleUpdate> OnlineBattleView::pollUpdates()
     return client_.pollUpdates();
 }
 
+std::vector<battle::CardView> OnlineBattleView::PileCards(battle::CardZone zone) const
+{
+    return online_client_ ? online_client_->PileCards(zone) : std::vector<battle::CardView>{};
+}
+
 const CardData* OnlineBattleView::BuildCard(battle::CardDefinitionId definition,
                                             bool upgraded) const
 {

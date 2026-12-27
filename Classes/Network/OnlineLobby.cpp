@@ -6,14 +6,23 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
+
+#include "Common/AdventureSave.h"
 #include "Content/AdventureRun.h"
+#include "Content/AdventureSave.h"
 #include "Content/Characters.h"
 #include "Content/Maps/StageMap.h"
 #include "Content/Relics/AncientRelics.h"
 #include "Network/AdventureRunHost.h"
+#include "Network/OnlineSessionSave.h"
 #include "Network/ProtocolConversions.h"
 #include "Network/TcpSocket.h"
 
@@ -56,8 +65,39 @@ protocol::RoomId GenerateRoomId()
     return static_cast<protocol::RoomId>(value + 100000000ull);
 }
 
+protocol::RunId GenerateRunId()
+{
+    std::random_device device;
+    std::uint64_t value = (static_cast<std::uint64_t>(device()) << 32) ^
+                          static_cast<std::uint64_t>(device());
+    if (value == 0)
+    {
+        value = 1;
+    }
+    return protocol::RunId{value};
+}
+
 constexpr int kAncientPickUnset = -2;
 constexpr int kAncientPickSkip = -1;
+
+bool IsTerminalAdventurePhase(OnlineAdventurePhase phase)
+{
+    return phase == OnlineAdventurePhase::Finished || phase == OnlineAdventurePhase::Defeat;
+}
+
+std::optional<cts::battle::BattleOutcome> TerminalOutcome(const OnlineAdventureView& view)
+{
+    using cts::battle::BattleOutcome;
+    if (view.phase == OnlineAdventurePhase::Finished && view.won && !view.defeated)
+    {
+        return BattleOutcome::Victory;
+    }
+    if (view.phase == OnlineAdventurePhase::Defeat && view.defeated && !view.won)
+    {
+        return BattleOutcome::Defeat;
+    }
+    return std::nullopt;
+}
 
 OnlineCardRef SetupCard(const cts::battle::DeckEntry& card)
 {
@@ -169,6 +209,96 @@ struct HostSetupState
     std::uint64_t lastGuestRequest = 0;
 };
 
+// 十进制字段逐位检查，避免房间号溢出或被截断。
+static bool ParseUnsigned(const std::string& text, std::uint64_t& value)
+{
+    if (text.empty())
+    {
+        return false;
+    }
+    std::uint64_t result = 0;
+    for (const char ch : text)
+    {
+        if (ch < '0' || ch > '9')
+        {
+            return false;
+        }
+        const std::uint64_t digit = static_cast<std::uint64_t>(ch - '0');
+        if (result > (18446744073709551615ull - digit) / 10ull)
+        {
+            return false;
+        }
+        result = result * 10ull + digit;
+    }
+    value = result;
+    return true;
+}
+
+/***************************************************************************
+  函数名称：ParseDirectInput
+  功    能：校验大厅共用的 IPv4/端口/房间号。
+  输入参数：input 为地址文本，其余参数接收解析结果。
+  返 回 值：全部字段有效时返回 true。
+  说    明：仅在成功时更新输出，拒绝广播、未指定地址和非规范 IPv4。
+ ***************************************************************************/
+bool ParseDirectInput(const std::string& input, std::string& address, std::uint16_t& port,
+                      cts::protocol::RoomId& room)
+{
+    const std::size_t first = input.find('/');
+    if (first == std::string::npos)
+    {
+        return false;
+    }
+    const std::size_t second = input.find('/', first + 1);
+    if (second == std::string::npos || input.find('/', second + 1) != std::string::npos)
+    {
+        return false;
+    }
+    // 中文输入法可能将句点转成中文句号，保留原有四段数字校验。
+    auto ip = input.substr(0, first);
+    for (const std::string separator : {"。", "．"})
+    {
+        std::size_t offset = 0;
+        while ((offset = ip.find(separator, offset)) != std::string::npos)
+        {
+            ip.replace(offset, separator.size(), ".");
+            ++offset;
+        }
+    }
+    std::size_t start = 0;
+    for (int part = 0; part < 4; ++part)
+    {
+        const auto end = ip.find('.', start);
+        if ((part == 3) != (end == std::string::npos))
+        {
+            return false;
+        }
+        const auto octet = ip.substr(start, end - start);
+        std::uint64_t value = 0;
+        if (octet.size() > 3 || (octet.size() > 1 && octet.front() == '0') ||
+            !ParseUnsigned(octet, value) || value > 255 ||
+            (part == 0 && (value == 0 || value >= 224)))
+        {
+            return false;
+        }
+        start = end + 1;
+    }
+    const std::string port_text = input.substr(first + 1, second - first - 1);
+    const std::string room_text = input.substr(second + 1);
+    std::uint64_t port_value = 0;
+    std::uint64_t room_value = 0;
+    if (!ParseUnsigned(port_text, port_value) ||
+        !ParseUnsigned(room_text, room_value) || port_value == 0 || port_value > 65535 ||
+        room_value == 0)
+    {
+        return false;
+    }
+    address = ip;
+    port = static_cast<std::uint16_t>(port_value);
+    room = static_cast<cts::protocol::RoomId>(room_value);
+    return true;
+}
+
 OnlineLobby::OnlineLobby() = default;
 
 OnlineLobby::~OnlineLobby()
@@ -180,13 +310,27 @@ bool OnlineLobby::StartHost(const std::string& roomName, const std::string& host
                             std::unique_ptr<IBattleCore> core, protocol::RoomId room,
                             const RoomDiscoveryConfig& config)
 {
+    return StartHostInternal(roomName, hostName, std::move(core), room, config, 0,
+                             GenerateRunId());
+}
+
+bool OnlineLobby::StartHostInternal(const std::string& roomName, const std::string& hostName,
+                                    std::unique_ptr<IBattleCore> core, protocol::RoomId room,
+                                    const RoomDiscoveryConfig& config, std::uint16_t listenPort,
+                                    protocol::RunId runId)
+{
     if (host_)
     {
         lastError_ = "房主房间已经创建";
         return false;
     }
     std::string listenError;
-    TcpSocket listener = TcpSocket::Listen("0.0.0.0", 0, 8, &listenError);
+    TcpSocket listener = TcpSocket::Listen("0.0.0.0", listenPort, 8, &listenError);
+    if (!listener.IsValid() && listenPort != 0)
+    {
+        listenError.clear();
+        listener = TcpSocket::Listen("0.0.0.0", 0, 8, &listenError);
+    }
     if (!listener.IsValid())
     {
         lastError_ = "无法监听端口：" + listenError;
@@ -198,21 +342,43 @@ bool OnlineLobby::StartHost(const std::string& roomName, const std::string& host
     }
     const protocol::RoomId actualRoom = room != 0 ? room : GenerateRoomId();
     host_ = std::make_unique<HostSession>(std::move(listener), actualRoom, hostName,
-                                          std::move(core));
+                                          std::move(core), runId);
     discoveryHost_ = std::make_unique<RoomDiscoveryHost>(config);
     if (!discoveryHost_->Start(*host_, roomName))
     {
         lastError_ = "房间发现服务启动失败：" + discoveryHost_->LastError();
         discoveryHost_.reset();
-        host_.reset();
-        return false;
+        if (!config.allowDirectOnly)
+        {
+            host_.reset();
+            return false;
+        }
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_WARN, "CTS_NET", "UDP unavailable: %s", lastError_.c_str());
+#endif
     }
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "host listen 0.0.0.0:%u room=%llu UDP=%u",
+                        HostTcpPort(), static_cast<unsigned long long>(actualRoom), HostDiscoveryPort());
+#endif
     hostName_ = hostName;
     hostRoomName_ = roomName;
     hostRoomId_ = actualRoom;
     hostClient_ = std::make_unique<HostBattleClient>(*host_);
+    lastGuestFlowRequest_ = 0;
     lastError_.clear();
     return true;
+}
+
+void OnlineLobby::SetReplayRecorderFactory(std::function<std::unique_ptr<cts::content::ReplayCapture>()> factory)
+{
+    replayRecorderFactory_ = std::move(factory);
+}
+
+std::uint64_t OnlineLobby::RollAdventureSeed()
+{
+    std::random_device entropy;
+    return std::uniform_int_distribution<std::uint64_t>{}(entropy);
 }
 
 bool OnlineLobby::StartAdventureHost(const std::string& roomName, const std::string& hostName,
@@ -232,7 +398,7 @@ bool OnlineLobby::StartAdventureHost(const std::string& roomName, const std::str
         return false;
     }
     runSeed_ = seed;
-    nextBattleId_ = 1;
+    lastSettledHostBattle_.reset();
     hostRun_.reset();
     hostAdventure_.reset();
     flow_.reset();
@@ -244,11 +410,40 @@ bool OnlineLobby::StartAdventureHost(const std::string& roomName, const std::str
     hasBroadcastRevision_ = false;
     pendingGuestActions_.clear();
     lastGuestJoined_ = false;
+    lastGuestFlowRequest_ = 0;
     host_->SetAdventureHandler(
         [this](protocol::PlayerId, const std::vector<std::uint8_t>& payload)
         {
             pendingGuestActions_.push_back(payload);
         });
+    lastError_.clear();
+    return true;
+}
+
+std::optional<std::uint64_t> OnlineLobby::HostAdventureSeed() const
+{
+    return host_ && adventureCore_ ? std::optional<std::uint64_t>{runSeed_} : std::nullopt;
+}
+
+bool OnlineLobby::RerollAdventureSeed()
+{
+    if (!HostAdventureSeed() || adventureStarted_)
+    {
+        lastError_ = "只能在冒险开始前重掷种子";
+        return false;
+    }
+    // A manual reroll must visibly change the pending seed.
+    try
+    {
+        auto next = RollAdventureSeed();
+        if (next == runSeed_) next ^= 1;
+        runSeed_ = next;
+    }
+    catch (const std::exception&)
+    {
+        lastError_ = "无法生成随机种子";
+        return false;
+    }
     lastError_.clear();
     return true;
 }
@@ -321,6 +516,34 @@ void OnlineLobby::ProcessHostAdventure()
         return;
     }
     const bool joined = host_->GuestJoined();
+    const bool guestSavedQuit = host_->TakeGuestSavedQuit();
+    const bool guestLeft = host_->TakeGuestLeft();
+    if (guestLeft || guestSavedQuit)
+    {
+        // A final frame and a leave request can arrive in the same host poll.
+        // Never roll a genuinely completed campaign back to its room entry.
+        const bool wasInBattle = flow_ && flow_->Phase() == OnlineAdventurePhase::Battle;
+        TrySettleHostBattle();
+        if (setupPhase_ && guestLeft && setup_)
+        {
+            setup_->seats[1] = HostSetupSeat{};
+            setup_->seats[1].random.engine.seed(runSeed_ ^ 0x9E3779B97F4A7C15ULL);
+            setup_->lastGuestRequest = 0;
+            TouchSetup();
+        }
+        else if (flow_ && !setupPhase_ && !IsTerminalAdventurePhase(flow_->Phase()))
+        {
+            const OnlineAdventurePhase currentPhase = flow_->Phase();
+            const bool atSafePoint =
+                currentPhase == OnlineAdventurePhase::Map ||
+                currentPhase == OnlineAdventurePhase::RouteDraw;
+            if (guestLeft || (guestSavedQuit && !wasInBattle && !atSafePoint))
+            {
+                lastGuestFlowRequest_ = 0;
+                RollbackHostRoomToEntry();
+            }
+        }
+    }
     bool joinedChanged = false;
     if (joined != lastGuestJoined_)
     {
@@ -330,6 +553,7 @@ void OnlineLobby::ProcessHostAdventure()
         {
             setup_->lastGuestRequest = 0;
         }
+        lastGuestFlowRequest_ = 0;
     }
     std::vector<std::vector<std::uint8_t>> actions;
     actions.swap(pendingGuestActions_);
@@ -349,8 +573,9 @@ void OnlineLobby::ProcessHostAdventure()
                 ApplySetupAction(1, action);
             }
         }
-        else if (flow_)
+        else if (flow_ && joined && action.requestId > lastGuestFlowRequest_)
         {
+            lastGuestFlowRequest_ = action.requestId;
             flow_->Apply(cts::battle::PlayerId{2}, action);
         }
     }
@@ -376,6 +601,7 @@ void OnlineLobby::ProcessHostAdventure()
         routeDrawPending_ = false;
     }
     StartPendingHostBattle();
+    TrySettleHostBattle();
     RefreshHostBattleStatistics();
     if ((joinedChanged && joined) || !hasBroadcastRevision_ ||
         CurrentAdventureRevision() != lastBroadcastRevision_)
@@ -599,8 +825,19 @@ bool OnlineLobby::TryFinishSetup()
             seats, std::move(*stageMap), runSeed_, std::set<cts::content::EventId>{},
             cts::content::AdventureBalance{}, cts::content::AdventureMode::Campaign,
             std::nullopt, true);
+        if (replayRecorderFactory_)
+        {
+            try
+            {
+                run->SetReplayCapture(replayRecorderFactory_());
+            }
+            catch (...)
+            {
+                // Recording is optional; a factory failure cannot stop play.
+            }
+        }
         hostRun_ = std::move(run);
-        hostAdventure_ = std::make_unique<AdventureRunHost>(*hostRun_);
+        hostAdventure_ = std::make_unique<AdventureRunHost>(*hostRun_, host_->RunId());
         if (adventureCore_ != nullptr)
         {
             adventureCore_->SetRun(*hostRun_);
@@ -746,14 +983,299 @@ void OnlineLobby::BroadcastHostAdventureState()
         return;
     }
     const OnlineAdventureView view = setupPhase_ ? BuildSetupView() : flow_->View();
-    const std::vector<std::uint8_t> payload = EncodeOnlineAdventureView(view);
-    host_->SendAdventureState(view.revision, payload);
-    lastBroadcastRevision_ = view.revision;
-    hasBroadcastRevision_ = true;
+    hasBroadcastRevision_ = !host_->GuestJoined() ||
+        host_->SendAdventureState(view.revision, EncodeOnlineAdventureView(view));
+    if (hasBroadcastRevision_)
+    {
+        lastBroadcastRevision_ = view.revision;
+    }
+    // HostSession returns to Lobby after each battle. Only the settled campaign
+    // result retires the room, and it must still reach the already joined guest.
+    if (IsTerminalAdventurePhase(view.phase) && !host_->Completed())
+    {
+        host_->MarkCompleted();
+        DeleteHostSave(HostSavePath(saveDirectory_));
+    }
+    // Archive the stable host projection, which still contains local replay keys.
+    PublishTerminalHistory(view);
+}
+
+void OnlineLobby::PublishTerminalHistory(const OnlineAdventureView& view)
+{
+    const auto outcome = TerminalOutcome(view);
+    if (!outcome || !terminalHistorySink_ || !view.statistics || view.statistics->id.empty() ||
+        view.statistics->active || view.statistics->outcome != outcome)
+    {
+        return;
+    }
+    // Mark before calling out so a repeat poll cannot publish this run twice.
+    if (publishedTerminalRuns_.insert(view.statistics->id).second)
+    {
+        const auto sink = terminalHistorySink_;
+        const auto statistics = *view.statistics;
+        sink(statistics);
+    }
+}
+
+void OnlineLobby::SetMultiplayerSaveDirectory(const std::string& directory)
+{
+    saveDirectory_ = directory;
+}
+
+const std::string& OnlineLobby::SaveDirectory() const
+{
+    return saveDirectory_;
+}
+
+bool OnlineLobby::HasHostSave() const
+{
+    OnlineHostSave save;
+    return ReadHostSave(save, HostSavePath(saveDirectory_)) && !save.completed;
+}
+
+bool OnlineLobby::HasGuestSave() const
+{
+    OnlineGuestSave save;
+    return ReadGuestSave(save, GuestSavePath(saveDirectory_));
+}
+
+void OnlineLobby::RollbackHostRoomToEntry()
+{
+    if (!flow_ || !host_)
+    {
+        return;
+    }
+    OnlineAdventureSavePoint entry;
+    if (!flow_->TakeRoomEntrySnapshot(entry))
+    {
+        return;
+    }
+    const std::string encoded(entry.checkpoint.begin(), entry.checkpoint.end());
+    const auto decoded = cts::content::DecodeAdventure(encoded);
+    if (!decoded)
+    {
+        return;
+    }
+    try
+    {
+        auto run = std::make_unique<cts::content::AdventureRun>(*decoded);
+        hostRun_ = std::move(run);
+        hostAdventure_ = std::make_unique<AdventureRunHost>(*hostRun_, host_->RunId());
+        if (adventureCore_ != nullptr)
+        {
+            adventureCore_->SetRun(*hostRun_);
+        }
+        flow_ = std::make_unique<OnlineAdventureFlow>(*hostRun_, runSeed_);
+        flow_->Initialize();
+        flow_->RestoreSavePoint(entry);
+        hasBroadcastRevision_ = false;
+        lastBroadcastRevision_ = 0;
+        routeDrawPending_ = false;
+        lastError_.clear();
+    }
+    catch (const std::exception&)
+    {
+        lastError_ = "回滚房间入口失败";
+    }
+}
+
+bool OnlineLobby::SaveHostAndQuit()
+{
+    if (!host_ || !flow_ || !adventureStarted_ || setupPhase_)
+    {
+        lastError_ = "当前没有可保存的联机冒险";
+        return false;
+    }
+    OnlineAdventureSavePoint point;
+    if (!flow_->CaptureSavePoint(point))
+    {
+        lastError_ = "当前阶段无法保存，请完成当前选择后再试";
+        return false;
+    }
+    if (point.completed)
+    {
+        lastError_ = "冒险已结束，无需保存";
+        return false;
+    }
+    OnlineHostSave save;
+    save.room = hostRoomId_;
+    save.runId = host_->RunId();
+    save.seed = runSeed_;
+    save.roomName = hostRoomName_;
+    save.hostName = hostName_;
+    save.preferredTcpPort = host_->Port();
+    save.completed = false;
+    save.atRoomEntry = point.atRoomEntry;
+    save.savePhase = point.savePhase;
+    save.roomType = point.roomType;
+    save.battleSeed = point.battleSeed;
+    save.nextBattleId = point.nextBattleId;
+    save.randomDraws = point.randomDraws;
+    save.stage = point.stage;
+    save.current = point.current;
+    save.visited = point.visited;
+    save.checkpointBytes = point.checkpoint;
+    const OnlineAdventureView view = flow_->View();
+    const protocol::RoomState room = host_->CurrentRoom();
+    for (const protocol::RoomPlayer& player : room.players)
+    {
+        OnlineSeatSave seat;
+        seat.player = player.player;
+        seat.isHost = player.isHost;
+        seat.displayName = player.displayName;
+        if (!player.isHost)
+        {
+            seat.credential = host_->GuestCredential();
+        }
+        for (const OnlinePlayerAdventureView& pv : view.players)
+        {
+            if (pv.player == static_cast<std::uint64_t>(player.player))
+            {
+                seat.character = pv.character;
+            }
+        }
+        save.seats.push_back(std::move(seat));
+    }
+    if (save.seats.empty())
+    {
+        OnlineSeatSave seat;
+        seat.player = protocol::kHostPlayer;
+        seat.isHost = true;
+        seat.displayName = hostName_;
+        save.seats.push_back(std::move(seat));
+    }
+    std::string error;
+    if (!WriteHostSave(save, HostSavePath(saveDirectory_), &error))
+    {
+        lastError_ = "保存多人存档失败：" + error;
+        return false;
+    }
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "host save written");
+#endif
+    host_->PauseAndCloseGuests(protocol::RoomPauseReason::HostSavedAndQuit);
+    StopHost();
+    lastError_.clear();
+    return true;
+}
+
+bool OnlineLobby::RestoreHostFromSave(const RoomDiscoveryConfig& config)
+{
+    if (host_)
+    {
+        lastError_ = "房主房间已经创建";
+        return false;
+    }
+    OnlineHostSave save;
+    std::string error;
+    if (!ReadHostSave(save, HostSavePath(saveDirectory_), &error))
+    {
+        lastError_ = "没有可恢复的多人存档：" + error;
+        return false;
+    }
+    if (save.completed)
+    {
+        lastError_ = "多人存档对应的冒险已经结束";
+        return false;
+    }
+    const std::string encoded(save.checkpointBytes.begin(), save.checkpointBytes.end());
+    auto decoded = cts::content::DecodeAdventure(encoded);
+    if (!decoded)
+    {
+        lastError_ = "冒险进度存档无效";
+        return false;
+    }
+    auto core = std::make_unique<AdventureRunBattleCore>();
+    adventureCore_ = core.get();
+    if (!StartHostInternal(save.roomName, save.hostName, std::move(core), save.room, config,
+                           save.preferredTcpPort, save.runId))
+    {
+        adventureCore_ = nullptr;
+        return false;
+    }
+    try
+    {
+        hostRun_ = std::make_unique<cts::content::AdventureRun>(std::move(*decoded));
+        hostAdventure_ = std::make_unique<AdventureRunHost>(*hostRun_, host_->RunId());
+        adventureCore_->SetRun(*hostRun_);
+        flow_ = std::make_unique<OnlineAdventureFlow>(*hostRun_, save.seed);
+        flow_->Initialize();
+    }
+    catch (const std::exception&)
+    {
+        lastError_ = "恢复冒险失败";
+        StopHost();
+        adventureCore_ = nullptr;
+        return false;
+    }
+    runSeed_ = save.seed;
+    hostName_ = save.hostName;
+    hostRoomName_ = save.roomName;
+    hostRoomId_ = save.room;
+    adventureStarted_ = true;
+    setupPhase_ = false;
+    setup_.reset();
+    setupRevision_ = 0;
+    pendingGuestActions_.clear();
+    lastGuestJoined_ = false;
+    lastGuestFlowRequest_ = 0;
+    hasBroadcastRevision_ = false;
+    lastBroadcastRevision_ = 0;
+    routeDrawPending_ = false;
+    OnlineAdventureSavePoint point;
+    point.atRoomEntry = save.atRoomEntry;
+    point.savePhase = save.savePhase;
+    point.roomType = save.roomType;
+    point.battleSeed = save.battleSeed;
+    point.nextBattleId = save.nextBattleId;
+    point.randomDraws = save.randomDraws;
+    point.stage = save.stage;
+    point.current = save.current;
+    point.visited = save.visited;
+    point.checkpoint = save.checkpointBytes;
+    flow_->RestoreSavePoint(point);
+    for (const OnlineSeatSave& seat : save.seats)
+    {
+        if (!seat.isHost)
+        {
+            host_->RestoreGuestSeat(seat.displayName, seat.credential);
+        }
+    }
+    // HostSession can arm a recovery battle only after the saved guest seat is
+    // reserved. Without a reservation, leave the fight queued in the flow.
+    if (point.atRoomEntry && host_->Resumable())
+    {
+        const auto restored = flow_->TakePendingBattle();
+        if (!restored ||
+            !host_->ArmPendingRestoredBattle(hostAdventure_->MakeRoomCheckpoint(save.battleSeed),
+                                             hostAdventure_->MakeRestoreFactory(save.battleSeed),
+                                             *restored))
+        {
+            StopHost();
+            lastError_ = "恢复房间战斗失败";
+            return false;
+        }
+    }
+    host_->SetAdventureHandler(
+        [this](protocol::PlayerId, const std::vector<std::uint8_t>& payload)
+        {
+            pendingGuestActions_.push_back(payload);
+        });
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "host save restored");
+#endif
+    lastError_.clear();
+    return true;
 }
 
 void OnlineLobby::StopHost()
 {
+#if defined(__ANDROID__)
+    if (host_)
+    {
+        __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "host stopped");
+    }
+#endif
     presentedHostCardNotices_ = 0;
     setup_.reset();
     setupPhase_ = false;
@@ -789,10 +1311,11 @@ void OnlineLobby::StopHost()
     hasBroadcastRevision_ = false;
     pendingGuestActions_.clear();
     runSeed_ = 0;
-    nextBattleId_ = 1;
+    lastSettledHostBattle_.reset();
     hostName_.clear();
     hostRoomName_.clear();
     hostRoomId_ = 0;
+    lastGuestFlowRequest_ = 0;
 }
 
 bool OnlineLobby::Hosting() const
@@ -851,8 +1374,10 @@ bool OnlineLobby::BothReady() const
         return false;
     }
     const protocol::RoomState state = host_->CurrentRoom();
-    return state.phase == protocol::RoomPhase::Lobby && state.players.size() == 2 &&
-           state.players[0].ready && state.players[1].ready;
+    return state.phase == protocol::RoomPhase::Lobby &&
+           state.players.size() == protocol::kDiscoveryMaxPlayers &&
+           std::all_of(state.players.begin(), state.players.end(),
+                       [](const auto& player) { return player.connected && player.ready; });
 }
 
 bool OnlineLobby::StartAdventure()
@@ -943,7 +1468,7 @@ bool OnlineLobby::SubmitAdventureAction(OnlineAdventureAction action)
         ProcessHostAdventure();
         return applied;
     }
-    if (guest_ && guestViewValid_)
+    if (GuestJoined() && guestViewValid_)
     {
         action.requestId = nextAdventureRequest_++;
         const std::vector<std::uint8_t> payload = EncodeOnlineAdventureAction(action);
@@ -958,22 +1483,70 @@ bool OnlineLobby::SubmitAdventureAction(OnlineAdventureAction action)
     return false;
 }
 
-bool OnlineLobby::FinishAdventureBattle()
+bool OnlineLobby::TrySettleHostBattle()
 {
-    if (!host_ || !hostAdventure_ || !flow_ || !adventureStarted_)
+    if (!host_ || !hostAdventure_ || !hostClient_ || !hostRun_ || !flow_ ||
+        flow_->Phase() != OnlineAdventurePhase::Battle || host_->Completed() ||
+        host_->BattleRunning() || host_->ActiveBattle() || host_->PendingRestoredBattle() ||
+        host_->CurrentRoom().phase != protocol::RoomPhase::Lobby)
     {
-        lastError_ = "尚未在联机冒险中";
         return false;
     }
-    const std::optional<cts::content::BattleSettlement> settlement = hostAdventure_->Finish();
-    if (!flow_->OnBattleFinished(settlement))
+    // Only a normal terminal dispatch leaves the current network setup in the
+    // lobby. Stops clear it; a reconnect may have installed a newer battle ID.
+    const auto& setup = host_->CurrentSetup();
+    const auto& started = hostRun_->StartedSetup();
+    if (!setup || !started || setup->battle != ToProtocol(started->battle) ||
+        setup->battle == lastSettledHostBattle_)
+    {
+        return false;
+    }
+    const auto published = hostClient_->latestSnapshot();
+    if (!published || published->stamp.battle != started->battle || !published->outcome)
+    {
+        return false;
+    }
+    // The display cache can still contain a superseded frame. Require a genuine
+    // outcome at the same authoritative version before committing the run.
+    using cts::battle::BattleOutcome;
+    using cts::battle::BattlePhase;
+    const auto terminal = hostRun_->Snapshot();
+    if (terminal.stamp.battle != started->battle || terminal.stamp.version != published->stamp.version ||
+        terminal.outcome != published->outcome ||
+        !((terminal.outcome == BattleOutcome::Victory && terminal.phase == BattlePhase::Victory) ||
+          (terminal.outcome == BattleOutcome::Defeat && terminal.phase == BattlePhase::Defeat)))
+    {
+        return false;
+    }
+    if (!flow_->OnBattleFinished(hostAdventure_->Finish()))
     {
         lastError_ = "战斗结算失败";
         return false;
     }
-    BroadcastHostAdventureState();
-    ProcessHostAdventure();
+    lastSettledHostBattle_ = setup->battle;
     lastError_.clear();
+    return true;
+}
+
+bool OnlineLobby::FinishAdventureBattle()
+{
+    if (!host_ || !flow_ || !adventureStarted_)
+    {
+        lastError_ = "尚未在联机冒险中";
+        return false;
+    }
+    if (const auto& setup = host_->CurrentSetup(); setup && setup->battle == lastSettledHostBattle_)
+    {
+        lastError_.clear();
+        return true;
+    }
+    if (!TrySettleHostBattle())
+    {
+        lastError_ = "战斗结算失败";
+        return false;
+    }
+    RefreshHostBattleStatistics();
+    BroadcastHostAdventureState();
     return true;
 }
 
@@ -1087,6 +1660,10 @@ void OnlineLobby::PollGuest()
     if (discoveryClient_)
     {
         discoveryClient_->Poll();
+        if (!discoveryClient_->LastError().empty())
+        {
+            lastError_ = "搜索失败，请尝试手动直连：" + discoveryClient_->LastError();
+        }
     }
     if (!guest_)
     {
@@ -1098,51 +1675,135 @@ void OnlineLobby::PollGuest()
     {
         return;
     }
+    // 已处理的拒绝回执保留给界面读取，避免每帧重复清理存档。
+    if (guestDisconnected_ && !session->JoinAccepted())
+    {
+        return;
+    }
     bool joinedNow = false;
     if (session->JoinAccepted() && !guestJoinedSeen_)
     {
         guestJoinedSeen_ = true;
         joinedNow = true;
-    }
-    std::uint64_t revision = 0;
-    std::vector<std::uint8_t> payload;
-    while (session->TakeAdventureState(revision, payload))
-    {
-        OnlineAdventureView decoded;
-        if (DecodeOnlineAdventureView(payload, decoded))
+        guestRoomPaused_ = false;
+        if (static_cast<std::uint64_t>(session->JoinRunId()) != 0)
         {
-            guestView_ = std::move(decoded);
-            guestViewValid_ = true;
+            guestRunId_ = session->JoinRunId();
         }
+        if (session->JoinResumed())
+        {
+            if (guestCredential_.empty())
+            {
+                OnlineGuestSave saved;
+                if (ReadMatchingGuestSave(lastGuestRoom_, guestRunId_, saved))
+                {
+                    guestCredential_ = saved.credential;
+                }
+            }
+            guestReadyOnJoin_ = true;
+        }
+        else
+        {
+            if (!session->IssuedCredential().empty())
+            {
+                guestCredential_ = session->IssuedCredential();
+            }
+            guestReadyOnJoin_ = false;
+        }
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "guest joined resumed=%d", session->JoinResumed());
+#endif
+        lastError_.clear();
+        PersistGuestSave();
+    }
+    protocol::RoomPausedNotice paused;
+    if (guest_->TakeRoomPaused(paused))
+    {
+        // Join acceptance and pause can be delivered together before EOF.
+        guestRoomPaused_ = true;
+        guestReadyOnJoin_ = false;
+        lastError_ = "房主已保存并退出，房间暂时关闭";
     }
     if (!session->JoinAccepted())
     {
         const protocol::JoinRejectReason reason = session->JoinReason();
         if (reason != protocol::JoinRejectReason::None)
         {
+            guestDisconnected_ = true;
             std::string message;
             if (ParseJoinRejected(reason, message))
             {
                 lastError_ = message;
             }
+#if defined(__ANDROID__)
+            __android_log_print(ANDROID_LOG_WARN, "CTS_NET", "join rejected reason=%d",
+                                static_cast<int>(reason));
+#endif
+            if (reason == protocol::JoinRejectReason::InvalidCredential ||
+                reason == protocol::JoinRejectReason::RoomExpired ||
+                reason == protocol::JoinRejectReason::RoomCompleted)
+            {
+                ForgetGuestSave();
+            }
             return;
+        }
+        if (!session->Connected() || std::chrono::steady_clock::now() >= joinDeadline_)
+        {
+            lastError_ = session->Connected() ? "房主响应超时，请重试" :
+                         "加入前连接已关闭，请检查房间和游戏版本";
+            guest_.reset();
+            guestDisconnected_ = true;
+            return;
+        }
+    }
+    bool receivedView = false;
+    std::uint64_t revision = 0;
+    std::vector<std::uint8_t> payload;
+    while (session->JoinAccepted() && session->TakeAdventureState(revision, payload))
+    {
+        OnlineAdventureView decoded;
+        if (DecodeOnlineAdventureView(payload, decoded) && decoded.revision == revision)
+        {
+            guestView_ = std::move(decoded);
+            guestViewValid_ = true;
+            receivedView = true;
         }
     }
     if (guestJoinedSeen_ && !session->Connected())
     {
+#if defined(__ANDROID__)
+        if (!guestDisconnected_)
+        {
+            __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "guest disconnected");
+        }
+#endif
         guestDisconnected_ = true;
         guestReadyOnJoin_ = false;
-        lastError_ = "与房主的连接已断开";
-        return;
+        if (!guestRoomPaused_)
+        {
+            lastError_ = "与房主的连接已断开";
+        }
     }
-    if (session->JoinAccepted())
+    else if (session->JoinAccepted())
     {
         guestDisconnected_ = false;
-        lastError_.clear();
         if (joinedNow && guestReadyOnJoin_)
         {
             guestReadyOnJoin_ = false;
             guest_->SendReady(true);
+        }
+    }
+    // A settled view is sufficient even without a battle snapshot. A battle
+    // frame alone must neither archive the run nor retire its reconnect save.
+    if (receivedView)
+    {
+        const auto outcome = TerminalOutcome(guestView_);
+        const bool completed = outcome && (!guestView_.statistics ||
+            (!guestView_.statistics->active && guestView_.statistics->outcome == outcome));
+        PublishTerminalHistory(guestView_);
+        if (completed)
+        {
+            ForgetGuestSave();
         }
     }
 }
@@ -1191,7 +1852,14 @@ bool OnlineLobby::JoinRoom(const DiscoveredRoom& room)
         lastError_ = "房间地址无效";
         return false;
     }
-    return JoinDirect(room.hostAddress, room.tcpPort, room.room);
+    pendingJoinRunId_ = room.runId;
+    pendingJoinRoomName_ = room.roomName;
+    pendingJoinHostName_ = room.hostName;
+    const bool joined = JoinDirect(room.hostAddress, room.tcpPort, room.room);
+    pendingJoinRunId_ = {};
+    pendingJoinRoomName_.clear();
+    pendingJoinHostName_.clear();
+    return joined;
 }
 
 bool OnlineLobby::JoinDirect(const std::string& address, std::uint16_t port,
@@ -1207,10 +1875,42 @@ bool OnlineLobby::JoinDirect(const std::string& address, std::uint16_t port,
         lastError_ = "不能加入自己创建的房间";
         return false;
     }
-    LeaveGuest();
+    OnlineGuestSave saved;
+    const bool hasRunHint = static_cast<std::uint64_t>(pendingJoinRunId_) != 0;
+    const bool foundSaved = ReadMatchingGuestSave(room, pendingJoinRunId_, saved);
+    // A direct join may target a freshly created room that reuses an old room id.
+    // Without the discovery run id, reuse a save only when the endpoint also
+    // matches the host recorded in that save. ReconnectGuest and discovery joins
+    // retain their explicit run identity.
+    const bool sameSavedEndpoint = foundSaved &&
+                                   saved.lastHostAddress == address &&
+                                   saved.lastTcpPort == port;
+    const bool useSaved = foundSaved && (hasRunHint || sameSavedEndpoint);
+    const std::string roomNameHint =
+        pendingJoinRoomName_.empty() ? (useSaved ? saved.roomName : std::string{})
+                                     : pendingJoinRoomName_;
+    const std::string hostNameHint =
+        pendingJoinHostName_.empty() ? (useSaved ? saved.hostName : std::string{})
+                                     : pendingJoinHostName_;
+    ResetGuestSession(true, false);
     lastGuestAddress_ = address;
     lastGuestPort_ = port;
     lastGuestRoom_ = room;
+    guestSaveRoomName_ = roomNameHint;
+    guestSaveHostName_ = hostNameHint;
+    std::string credential;
+    if (useSaved)
+    {
+        credential = saved.credential;
+        guestDisplayName_ = saved.displayName;
+        guestRunId_ = saved.runId;
+        guestCredential_ = saved.credential;
+    }
+    else
+    {
+        guestCredential_.clear();
+        guestRunId_ = {};
+    }
     if (guestDisplayName_.empty())
     {
         guestDisplayName_ = "Guest";
@@ -1218,12 +1918,21 @@ bool OnlineLobby::JoinDirect(const std::string& address, std::uint16_t port,
     std::string connectError;
     auto client = std::make_unique<GuestBattleClient>(address, port, room,
                                                       guestDisplayName_, 2000, &connectError);
+    if (client->Valid() && !credential.empty())
+    {
+        client->SetCredential(credential);
+    }
     if (!client->Valid() || !client->StartJoin())
     {
         lastError_ = "无法连接房主：" + (connectError.empty() ? client->LastError() : connectError);
         return false;
     }
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "joining %s:%u room=%llu",
+                        address.c_str(), port, static_cast<unsigned long long>(room));
+#endif
     guest_ = std::move(client);
+    joinDeadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     guestJoinedSeen_ = false;
     lastError_.clear();
     return true;
@@ -1244,16 +1953,29 @@ bool OnlineLobby::ReadyGuest(bool ready)
     return true;
 }
 
-void OnlineLobby::LeaveGuest()
+void OnlineLobby::ResetGuestSession(bool notifyHost, bool forgetSave)
 {
+    if (guest_)
+    {
+        if (notifyHost && guest_->Connected() && guestJoinedSeen_)
+        {
+            guest_->LeaveRoom(protocol::LeaveRoomReason::Left);
+            guest_->Poll();
+        }
+        guest_.reset();
+    }
     if (discoveryClient_)
     {
         discoveryClient_->Stop();
         discoveryClient_.reset();
     }
-    if (guest_)
+    if (forgetSave)
     {
-        guest_.reset();
+        DeleteGuestSave(GuestSavePath(saveDirectory_));
+        guestCredential_.clear();
+        guestRunId_ = {};
+        guestSaveRoomName_.clear();
+        guestSaveHostName_.clear();
     }
     guestJoinedSeen_ = false;
     guestView_ = OnlineAdventureView{};
@@ -1265,6 +1987,163 @@ void OnlineLobby::LeaveGuest()
     lastGuestRoom_ = 0;
     guestReadyOnJoin_ = false;
     guestDisconnected_ = false;
+    guestRoomPaused_ = false;
+}
+
+void OnlineLobby::LeaveGuest()
+{
+    // Keep the historical local-close behavior. The host must observe this as
+    // a transport disconnect so an in-battle room can reserve the seat and
+    // prepare its recovery battle. SaveGuestAndQuit sends the explicit
+    // SavedAndQuit protocol request when a graceful departure is intended.
+    ResetGuestSession(false, false);
+    lastError_.clear();
+}
+
+bool OnlineLobby::ReadMatchingGuestSave(protocol::RoomId room, protocol::RunId runIdHint,
+                                        OnlineGuestSave& out) const
+{
+    if (room == 0)
+    {
+        return false;
+    }
+    OnlineGuestSave save;
+    if (!ReadGuestSave(save, GuestSavePath(saveDirectory_)))
+    {
+        return false;
+    }
+    if (save.room != room)
+    {
+        return false;
+    }
+    if (static_cast<std::uint64_t>(runIdHint) != 0 && save.runId != runIdHint)
+    {
+        return false;
+    }
+    out = std::move(save);
+    return true;
+}
+
+/***************************************************************************
+  函数名称：PersistGuestSave
+  功    能：将访客席位及原房间地址保存到私有目录。
+  输入参数：无。
+  返 回 值：存档成功返回 true。
+  说    明：错误信息不包含重连凭证。
+ ***************************************************************************/
+bool OnlineLobby::PersistGuestSave()
+{
+    if (guestCredential_.empty() || lastGuestRoom_ == 0 || static_cast<std::uint64_t>(guestRunId_) == 0 ||
+        lastGuestAddress_.empty() || lastGuestPort_ == 0)
+    {
+        lastError_ = "访客身份或房间地址不完整";
+        return false;
+    }
+    OnlineGuestSave save;
+    save.room = lastGuestRoom_;
+    save.runId = guestRunId_;
+    save.roomName = guestSaveRoomName_;
+    save.hostName = guestSaveHostName_;
+    save.displayName = guestDisplayName_;
+    save.player = guest_ ? guest_->Self() : protocol::PlayerId{protocol::kGuestPlayer};
+    if (static_cast<std::uint64_t>(save.player) == 0)
+    {
+        save.player = protocol::kGuestPlayer;
+    }
+    save.credential = guestCredential_;
+    save.lastHostAddress = lastGuestAddress_;
+    save.lastTcpPort = lastGuestPort_;
+    std::string error;
+    if (!WriteGuestSave(save, GuestSavePath(saveDirectory_), &error))
+    {
+        lastError_ = "写入访客存档失败：" + error;
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_WARN, "CTS_NET", "guest save failed");
+#endif
+        return false;
+    }
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "guest save written");
+#endif
+    return true;
+}
+
+bool OnlineLobby::SaveGuestAndQuit()
+{
+    if (!GuestJoined())
+    {
+        lastError_ = "尚未加入房间，无法保存退出";
+        return false;
+    }
+    if (guestCredential_.empty())
+    {
+        lastError_ = "缺少重连凭证，无法保存退出";
+        return false;
+    }
+    // 先确认凭证已落盘，再通知房主释放连接，写入失败时允许重试。
+    if (!PersistGuestSave())
+    {
+        return false;
+    }
+    if (!guest_->LeaveRoom(protocol::LeaveRoomReason::SavedAndQuit))
+    {
+        lastError_ = "发送保存退出请求失败";
+        return false;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        // The terminal adventure view may be queued ahead of the leave ack.
+        // Process it before persisting (or clearing) the guest's resume state.
+        PollGuest();
+        if (!guest_ || guest_->LeaveAcked() || !guest_->Connected())
+        {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ResetGuestSession(false, false);
+    lastError_.clear();
+    return true;
+}
+
+bool OnlineLobby::ResumeGuestFromSave()
+{
+    OnlineGuestSave save;
+    std::string error;
+    if (!ReadGuestSave(save, GuestSavePath(saveDirectory_), &error))
+    {
+        lastError_ = "没有可恢复的访客存档：" + error;
+        return false;
+    }
+    if (save.lastHostAddress.empty() || save.lastTcpPort == 0)
+    {
+        lastError_ = "访客存档缺少房主地址，无法重连";
+        return false;
+    }
+    pendingJoinRunId_ = save.runId;
+    pendingJoinRoomName_ = save.roomName;
+    pendingJoinHostName_ = save.hostName;
+    const bool joined = JoinDirect(save.lastHostAddress, save.lastTcpPort, save.room);
+    pendingJoinRunId_ = {};
+    pendingJoinRoomName_.clear();
+    pendingJoinHostName_.clear();
+    return joined;
+}
+
+bool OnlineLobby::ForgetGuestSave()
+{
+    DeleteGuestSave(GuestSavePath(saveDirectory_));
+    guestCredential_.clear();
+    guestRunId_ = {};
+    guestSaveRoomName_.clear();
+    guestSaveHostName_.clear();
+    return true;
+}
+
+bool OnlineLobby::GuestRoomPaused() const
+{
+    return guestRoomPaused_;
 }
 
 void OnlineLobby::StopDiscovery()
@@ -1283,7 +2162,7 @@ bool OnlineLobby::Discovering() const
 
 bool OnlineLobby::GuestJoined() const
 {
-    return guest_ && guest_->JoinAccepted();
+    return guest_ && guest_->Connected() && guest_->JoinAccepted();
 }
 
 bool OnlineLobby::GuestConnected() const
@@ -1316,7 +2195,7 @@ GuestBattleClient* OnlineLobby::GuestClient() const
 
 bool OnlineLobby::GuestBattleStarted() const
 {
-    if (!guest_ || !guest_->ActiveBattle().has_value())
+    if (!GuestJoined() || !guest_->ActiveBattle().has_value())
     {
         return false;
     }
@@ -1346,22 +2225,47 @@ bool OnlineLobby::ReconnectGuest()
     {
         guest_.reset();
     }
+    if (guestCredential_.empty())
+    {
+        OnlineGuestSave saved;
+        if (ReadMatchingGuestSave(lastGuestRoom_, protocol::RunId{}, saved))
+        {
+            guestCredential_ = saved.credential;
+            guestRunId_ = saved.runId;
+            if (!saved.displayName.empty())
+            {
+                guestDisplayName_ = saved.displayName;
+            }
+        }
+    }
     guestJoinedSeen_ = false;
     guestDisconnected_ = false;
+    guestRoomPaused_ = false;
     guestReadyOnJoin_ = true;
     std::string connectError;
     auto client = std::make_unique<GuestBattleClient>(lastGuestAddress_, lastGuestPort_,
                                                       lastGuestRoom_, guestDisplayName_, 2000,
                                                       &connectError);
+    if (client->Valid() && !guestCredential_.empty())
+    {
+        client->SetCredential(guestCredential_);
+    }
     if (!client->Valid() || !client->StartJoin())
     {
+        guestDisconnected_ = true;
         guestReadyOnJoin_ = false;
         lastError_ = "重新连接失败：" + (connectError.empty() ? client->LastError() : connectError);
         return false;
     }
     guest_ = std::move(client);
+    joinDeadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     lastError_.clear();
     return true;
+}
+
+void OnlineLobby::SetTerminalHistorySink(std::function<void(const cts::content::RunStatistics&)> sink)
+{
+    terminalHistorySink_ = std::move(sink);
 }
 
 void OnlineLobby::Poll()
@@ -1373,7 +2277,7 @@ void OnlineLobby::Poll()
 void OnlineLobby::CloseAll()
 {
     StopHost();
-    LeaveGuest();
+    ResetGuestSession(false, false);
 }
 
 const std::string& OnlineLobby::LastError() const
@@ -1396,6 +2300,18 @@ bool OnlineLobby::ParseJoinRejected(protocol::JoinRejectReason reason, std::stri
         return true;
     case protocol::JoinRejectReason::InvalidName:
         message = "昵称无效";
+        return true;
+    case protocol::JoinRejectReason::InvalidCredential:
+        message = "重连凭证无效，无法恢复原席位";
+        return true;
+    case protocol::JoinRejectReason::SeatOccupied:
+        message = "该房间的访客席位已被占用";
+        return true;
+    case protocol::JoinRejectReason::RoomExpired:
+        message = "原房间已不存在或已结束";
+        return true;
+    case protocol::JoinRejectReason::RoomCompleted:
+        message = "该房间冒险已结束";
         return true;
     case protocol::JoinRejectReason::None:
         return false;

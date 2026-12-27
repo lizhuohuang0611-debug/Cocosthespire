@@ -35,6 +35,9 @@ namespace cts::battle
   std::optional<std::int32_t> secondPhaseHp;
   std::uint32_t phase = 1;
   bool phaseOpeningPending = false;
+  // Independent of W1 and liveness; expires at the next round boundary.
+  bool dragonTransitionGuard = false;
+  bool canReceiveHostileTarget() const noexcept { return isAlive() && !dragonTransitionGuard; }
 
   BossMechanic mechanic = BossMechanic::None;
   const IEnemyPolicy* bossPolicy = nullptr;

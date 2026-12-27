@@ -7,6 +7,7 @@
 
 #include "Content/AdventureContent.h"
 #include "Content/CardRewards.h"
+#include "Content/Potions/PotionCatalog.h"
 #include "Core/Contracts/StatusIds.h"
 
 namespace {
@@ -112,7 +113,11 @@ struct Run {
 
   BattleSnapshot Start(BattleEncounter room, BattleId id = kBattle, std::uint64_t seed = 42) {
     const auto result = content.Start(id, seed, room);
-    Check(!result.error && !result.update.stopped && result.update.frame.has_value(), "开战未返回首帧");
+    if (result.error || result.update.stopped || !result.update.frame) {
+      throw std::runtime_error("开战未返回首帧，原因=" +
+          std::to_string(result.error ? static_cast<int>(*result.error) : -1) + ", 停止=" +
+          std::to_string(result.update.stopped ? static_cast<int>(*result.update.stopped) : -1));
+    }
     sequences.clear();
     return result.update.frame->snapshot;
   }
@@ -160,10 +165,22 @@ struct Run {
   }
 };
 
+int MobHpMultiplier(int stage, bool duo) { return !duo ? 10 : stage == 1 ? 22 : 24; }
+
+int ExpectedScaled(int solo, int multiplier) { return (solo * multiplier + 9) / 10; }
+
+EnemyScalingProfile MobProfile(int stage) {
+  return stage == 1 ? EnemyScalingProfile::Stage1 :
+      stage == 2 ? EnemyScalingProfile::Stage2 : EnemyScalingProfile::Stage3Mobs;
+}
+
 void CheckEncounters() {
+  std::map<BattleId, std::vector<int>> soloHpByBattle;
   for (bool duo : {false, true}) {
     std::vector<PlayerSetup> players{Warrior()};
     if (duo) players.push_back(Hunter());
+    // Keep both seats alive through every lineup's opening attack; deck and relics remain official.
+    for (auto& player : players) player.hp = player.maxHp = 200;
     Run run(players);
     std::uint64_t total = 0;
     const auto verify = [&](BattleEncounter room, const EnemyLineup& lineup) {
@@ -174,6 +191,9 @@ void CheckEncounters() {
       const auto* boss = std::get_if<StageBoss>(&room);
       const bool ores = boss && *boss == StageBoss::Taotie;
       const bool cherubs = boss && *boss == StageBoss::Angel;
+      const int stage = boss ? (static_cast<int>(*boss) + 1) / 2 : std::get<EncounterGroup>(room).stage;
+      const int multiplier = boss && stage == 3 && duo ? 26 : MobHpMultiplier(stage, duo);
+      auto& soloHp = soloHpByBattle[id];
       int openingDamage = 0;
       for (std::size_t i = 0; i < lineup.size(); ++i) {
         const auto& enemy = s.enemies[i];
@@ -181,24 +201,27 @@ void CheckEncounters() {
         const bool dormant = ores && i > 0;
         Check(def != nullptr, "首轮敌人定义缺失");
         const int maxHp = enemy.combatant.maxHp;
-        const bool validHp = def->monster == MonsterMechanic::BatSwarm
-            ? (duo ? (maxHp == 24 || maxHp == 26 || maxHp == 27) : (maxHp >= 13 && maxHp <= 15))
-            : def->monster == MonsterMechanic::InfectionMinion
-                ? (duo ? (maxHp == 38 || maxHp == 40 || maxHp == 42) : (maxHp >= 21 && maxHp <= 23))
-                : maxHp == def->maxHp;
-        Check(validHp && enemy.combatant.hp == (dormant ? 0 : maxHp) && enemy.intent.has_value() != dormant,
-              "首轮意图、待召唤矿石或敌人生命倍率错误");
+        if (!duo) {
+          const bool validHp = def->monster == MonsterMechanic::BatSwarm ? maxHp >= 13 && maxHp <= 15
+              : def->monster == MonsterMechanic::InfectionMinion ? maxHp >= 21 && maxHp <= 23
+              : maxHp == def->maxHp;
+          Check(validHp, "单人首轮敌人生命错误");
+          soloHp.push_back(maxHp);
+        }
+        Check(maxHp == ExpectedScaled(soloHp.at(i), multiplier) &&
+              enemy.combatant.hp == (dormant ? 0 : maxHp) && enemy.intent.has_value() != dormant &&
+              enemy.combatant.block == ExpectedScaled(def->openingBlock, multiplier),
+              "首轮意图、待召唤矿石或敌人生命与格挡倍率错误");
       }
       if (boss) {
-        struct Opening { int solo, duo, damage, segments; unsigned move; };
-        constexpr Opening openings[] = {{140, 252, 10, 1, 101}, {135, 243, 5, 2, 201},
-            {210, 378, 16, 1, 301}, {195, 351, 16, 1, 401}, {285, 513, 18, 1, 501},
-            {270, 486, 16, 1, 601}};
+        struct Opening { int solo, damage, segments; unsigned move; };
+        constexpr Opening openings[] = {{140, 10, 1, 101}, {135, 5, 2, 201},
+            {210, 16, 1, 301}, {195, 16, 1, 401}, {285, 18, 1, 501}, {270, 16, 1, 601}};
         const auto expected = openings[static_cast<unsigned>(*boss) - 1];
         const auto& leader = s.enemies.front();
         openingDamage = expected.damage * expected.segments + (cherubs ? 8 : 0);
         Check(s.enemies.size() == (ores || cherubs ? 3u : 1u) &&
-              leader.combatant.hp == (duo ? expected.duo : expected.solo) &&
+              leader.combatant.hp == ExpectedScaled(expected.solo, multiplier) &&
               leader.intent->moveId == expected.move, "阶段 Boss 开场阵容、生命或首招不符");
         unsigned segments = 0;
         for (const auto& preview : leader.intent->previews) {
@@ -208,15 +231,23 @@ void CheckEncounters() {
         }
         Check(segments == static_cast<unsigned>(expected.segments), "阶段 Boss 首招段数错误");
         if (cherubs) {
-          Check(s.enemies[1].combatant.hp == (duo ? 87 : 48) && s.enemies[2].combatant.hp == (duo ? 87 : 48) &&
+          Check(s.enemies[1].combatant.hp == ExpectedScaled(48, multiplier) &&
+                s.enemies[2].combatant.hp == ExpectedScaled(48, multiplier) &&
                 s.enemies[1].intent->moveId == 611 && s.enemies[2].intent->moveId == 621,
                 "小天使甲乙生命、顺序或首招错误");
         }
       }
-      for (const auto& seat : players) run.Submit(seat.player, EndTurnCommand{});
+      BattleUpdate end;
+      for (const auto& seat : players) end = run.Submit(seat.player, EndTurnCommand{});
       const auto second = run.core.snapshot();
-      Check(second.stamp.round == 2 && (!duo || second.players[1].hand.size() == 5),
-            "敌人行动未结束或蛇戒重复抽牌");
+      Check(second.stamp.round == 2, "敌人行动未结束");
+      if (duo) {
+        const auto draws = std::count_if(end.frame->events.begin(), end.frame->events.end(), [](const auto& event) {
+          const auto* drawn = std::get_if<CardDrawnEvent>(&event.data);
+          return drawn && drawn->player == kSecond;
+        });
+        Check(draws == 5, "蛇戒不应在第二轮额外抽牌；敌人塞入手牌的灼伤不算抽牌");
+      }
       if (boss) {
         for (std::size_t i = 0; i < players.size(); ++i) {
           Check(second.players[i].combatant.hp == players[i].hp - openingDamage,
@@ -226,7 +257,7 @@ void CheckEncounters() {
       if (ores) {
         for (std::size_t i = 1; i <= 2; ++i) {
           Check(second.enemies[i].combatant.id == s.enemies[i].combatant.id &&
-                second.enemies[i].combatant.hp == 12 && !second.enemies[i].intent,
+                second.enemies[i].combatant.hp == ExpectedScaled(12, multiplier) && !second.enemies[i].intent,
                 "掘地后应激活原站位的两块矿石，不为矿石安排行动");
         }
       }
@@ -324,6 +355,9 @@ void CheckRoninCombat() {
   const auto blind = CardId(CardPool::Colorless, 20);
   const auto guard = CardId(CardPool::Colorless, 4);
   attacker.permanentDeck = {{card(3), false}, {card(104), false}, {card(1), false}, {blind, false}};
+  const auto weakPotion = static_cast<PotionDefinitionId>(PotionId::WeakPotion);
+  attacker.potions = {weakPotion, weakPotion};
+  attacker.potionCapacity = 2;
   defender.hp = 73;
   defender.permanentDeck = {{card(3), true}, {card(2), true}, {card(215), false}, {card(215), true}, {guard, false}};
   Run run({attacker, defender});
@@ -340,7 +374,11 @@ void CheckRoninCombat() {
   const auto play = [&](std::size_t index, unsigned n, std::vector<EntityId> targets = {}) {
     return playCard(index, card(n), std::move(targets));
   };
-  playCard(0, blind, {target});  // 先用一次正式减益消耗新版饕餮的人工制品。
+  // 三次正式减益消耗双人饕餮开场的三层人工制品，不让虚弱改变攻击测试。
+  Check(Stacks(start.enemies.front().combatant, kArtifactStatus) == 3, "双人饕餮开场人工制品不符");
+  run.Submit(kFirst, UsePotionCommand{weakPotion, {target}, 0});
+  run.Submit(kFirst, UsePotionCommand{weakPotion, {target}, 0});
+  playCard(0, blind, {target});
   play(0, 3);
   const auto thrust = play(0, 104, {target});
   const auto& torn = thrust.frame->snapshot.enemies.front().combatant;
@@ -544,10 +582,13 @@ void CheckSpecifiedRetry(Run& run, EventRun& events, EncounterGroup group, Battl
   const auto seats = run.game.players();
   const auto expected = ResolveEncounter(group, seats.size());
   std::optional<BattleSetup> started;
+  std::vector<int> originalHp;
+  const int multiplier = MobHpMultiplier(group.stage, seats.size() > 1);
   const auto start = [&](BattleId id) {
     const auto result = run.content.StartEvent(events, id, 7, &started);
     Check(result.update.frame && !result.error && !result.update.stopped && started &&
           started->battle == id && started->seed == 7 && started->players.size() == seats.size() &&
+          started->enemyScaling == MobProfile(group.stage) &&
           expected && !expected->empty() && started->encounter == *expected,
           "指定战斗开场配置与对应人数的有序阵容不符");
     const auto& s = result.update.frame->snapshot;
@@ -556,9 +597,20 @@ void CheckSpecifiedRetry(Run& run, EventRun& events, EncounterGroup group, Battl
           events.Rooms().Visited(5)->outcome == QuestionOutcome::SpecifiedBattle &&
           !events.Rooms().Visited(5)->encounter, "指定战斗首帧或问号记录错误");
     for (std::size_t i = 0; i < expected->size(); ++i) {
-      const auto* enemy = BattleContent().findEnemy(expected->at(i));
-      Check(enemy && s.enemies[i].combatant.hp == enemy->maxHp && s.enemies[i].intent,
-            "指定战斗敌人顺序、首轮生命或意图错误");
+      const auto* monster = MonsterForDefinition(expected->at(i));
+      Check(monster != nullptr, "指定战斗敌人定义缺失");
+      const auto& unit = s.enemies[i].combatant;
+      const int soloHp = monster->solo.maxHp;
+      const bool rolled = monster->ability == MonsterMechanic::BatSwarm ||
+          monster->ability == MonsterMechanic::InfectionMinion;
+      const bool validHp = unit.maxHp == ExpectedScaled(soloHp, multiplier) || (rolled &&
+          (unit.maxHp == ExpectedScaled(soloHp - 1, multiplier) ||
+           unit.maxHp == ExpectedScaled(soloHp - 2, multiplier)));
+      Check(validHp && unit.hp == unit.maxHp &&
+            unit.block == ExpectedScaled(monster->opening.block, multiplier) && s.enemies[i].intent,
+            "指定战斗敌人顺序、首轮生命、格挡或意图错误");
+      if (id == canceled) originalHp.push_back(unit.maxHp);
+      else Check(unit.maxHp == originalHp.at(i), "指定战斗重试改变敌人生命掷值");
     }
     for (std::size_t i = 0; i < seats.size(); ++i) {
       const auto& p = started->players[i];

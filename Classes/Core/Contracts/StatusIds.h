@@ -53,7 +53,22 @@ inline constexpr StatusTypeId kMinionViewStatus{34};
 inline constexpr StatusTypeId kHearingStatus{35};
 inline constexpr StatusTypeId kUndyingViewStatus{36};
 inline constexpr StatusTypeId kAttackDexterityViewStatus{37};
+// Greed block uses this numerator in tenths; 1 denotes the legacy unscaled value.
 inline constexpr StatusTypeId kDragonGreedViewStatus{38};
+// 仅公开快照：预计的下一次毒伤总失血、巨龙换阶段当轮受到的保护。
+inline constexpr StatusTypeId kPoisonDamagePreviewViewStatus{39};
+inline constexpr StatusTypeId kDragonTransitionGuardViewStatus{40};
+// 有符号属性可能有相互抵消的来源；快照按需携带沉睡时仍生效的正向值。
+inline constexpr StatusTypeId SleepStatPreviewStatus(StatusTypeId type) {
+  if (type == kStrengthStatus) return StatusTypeId{41};
+  if (type == kTemporaryStrengthStatus) return StatusTypeId{42};
+  if (type == kDexterityStatus) return StatusTypeId{43};
+  if (type == kTemporaryDexterityStatus) return StatusTypeId{44};
+  return StatusTypeId{};
+}
+inline constexpr bool IsSleepStatPreviewStatus(StatusTypeId type) {
+  return type >= StatusTypeId{41} && type <= StatusTypeId{44};
+}
 // 仅用于公开快照中的固有能力标签，不是可施加的状态。
 inline constexpr std::uint32_t kMonsterAbilityStatusBase = 1000;
 inline constexpr std::uint32_t kBossAbilityStatusBase = 1100;
@@ -103,8 +118,12 @@ inline constexpr std::uint32_t PlayerAbilityUntilTrigger(StatusTypeId id) {
   return (static_cast<std::uint32_t>(id) - kPlayerAbilityStatusBase) / 100;
 }
 
-// 打盹只禁止减益产生效果，不修改状态记录或施加规则。
-inline constexpr bool SuppressedByGiantSleep(StatusTypeId type, std::int32_t stacks) {
+inline constexpr bool IsSleepStatus(StatusTypeId type) {
+  return type == kSleepingStatus || type == kDormantStatus;
+}
+
+// 沉睡只暂停减益效果，不修改状态记录或施加规则。
+inline constexpr bool SuppressedBySleep(StatusTypeId type, std::int32_t stacks) {
   if (stacks < 0) {
     return type == kStrengthStatus || type == kTemporaryStrengthStatus ||
            type == kDexterityStatus || type == kTemporaryDexterityStatus;

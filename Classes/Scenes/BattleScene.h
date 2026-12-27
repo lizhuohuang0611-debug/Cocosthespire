@@ -2,6 +2,7 @@
 #ifndef COCOSTHESPIRE_SCENES_BATTLE_SCENE_H_
 #define COCOSTHESPIRE_SCENES_BATTLE_SCENE_H_
 
+#include <deque>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -20,13 +21,16 @@ namespace cocosthespire {
 
 class HandLayout;
 class FlatButton;
+class PotionBar;
 class RelicBar;
 class RunRecap;
+class TutorialOverlay;
+struct TutorialRunContext;
 
 class BattleScene : public cocos2d::Layer
 {
 public:
-    static BattleScene* Create();
+    static BattleScene* Create(std::shared_ptr<TutorialRunContext> tutorial = {});
     static BattleScene* CreateOnline();
     static BattleScene* CreateBossTest(const BossTestConfig& config);
     bool init() override;
@@ -65,6 +69,7 @@ private:
     void RefreshBars();
     void RefreshHand();
     void RefreshCombatInput();
+    void RefreshTutorial();
     void RefreshChoicePanel();
     void RebuildChoicePanel();
     void ChangeChoicePage(int delta);
@@ -81,8 +86,7 @@ private:
     void CloseInspection();
     void CloseInspectionIfInterrupted();
 
-    void BuildPotionButton();
-    void RefreshPotionButton();
+    void RefreshPotionPanel();
     void ShowPotions();
     void ShowPotionTargets(std::size_t slot, int potion_id, const battle::PotionDefinition& definition);
     void OnPotionClicked(std::size_t slot, int potion_id);
@@ -96,7 +100,7 @@ private:
         std::uint64_t battle_id = 0;
         int round = 0;
         int instance_id = 0;
-        std::string card_name;
+        std::uint32_t definition_id = 0;
         bool upgraded = false;
         TargetType targeting = TargetType::kNone;
         int target_id = -1;
@@ -105,7 +109,8 @@ private:
     bool CanAimCards(const BattleViewState& state) const;
     void RefreshPlayNotice();
     std::optional<int> ValidateQueuedPlay(const BattleViewState& state, const QueuedPlay& play) const;
-    void CancelQueuedPlay(bool notify = false);
+    void CancelQueuedPlay();
+    void FinishQueuedAction(const std::optional<PlayResult>& failure);
     void TrySubmitQueuedPlay(const BattleViewState& state);
     void OnPlayRequested(const CardViewData& released, int target_id, bool dragged);
     void SubmitPlay(int hand_index, int instance_id, int target_id);
@@ -113,6 +118,7 @@ private:
     void OnlineTick();
     void LeaveOnlineToMainMenu();
     void LeaveOnlineToMap();
+    bool SaveOnlineAndQuit();
     void LeaveBossTest(BossTestResult result);
     void ResolveEvents(bool refresh_if_idle = true);
     void PlayNextEvent(float dt);
@@ -130,7 +136,13 @@ private:
     cocos2d::Vec2 PositionOf(int entity_id) const;
     int HitTestEnemy(const cocos2d::Vec2& point) const;
     void TogglePause();
+    void ShowAbandonConfirmation();
+    void CloseAbandonConfirmation();
+    void RefreshPauseStatus();
 
+    std::shared_ptr<TutorialRunContext> tutorial_;
+    TutorialOverlay* tutorial_overlay_ = nullptr;
+    cocos2d::DrawNode* tutorial_focus_ = nullptr;
     BossTestConfig boss_test_config_;
     std::unique_ptr<GameSession> boss_test_session_;
     GameSession* local_session_ = nullptr;
@@ -152,16 +164,20 @@ private:
     cocos2d::Label* discard_label_ = nullptr;
     cocos2d::Label* exhaust_label_ = nullptr;
     cocos2d::Label* turn_label_ = nullptr;
+    cocos2d::Label* gold_label_ = nullptr;
+    cocos2d::Label* pause_status_label_ = nullptr;
+    cocos2d::Label* player_state_label_ = nullptr;
     cocos2d::Label* ally_state_label_ = nullptr;
     cocos2d::Label* play_notice_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
-    FlatButton* potion_button_ = nullptr;
+    PotionBar* potion_bar_ = nullptr;
     cocos2d::Node* potion_panel_ = nullptr;
     std::vector<int> displayed_potions_;
     bool potion_actions_enabled_ = false;
     RelicBar* relic_bar_ = nullptr;
     BattleLogView* log_view_ = nullptr;
     cocos2d::Node* pause_overlay_ = nullptr;
+    cocos2d::Node* abandon_confirmation_ = nullptr;
     cocos2d::Node* choice_overlay_ = nullptr;
     int choice_request_ = -1;
     int choice_page_ = 0;
@@ -174,6 +190,8 @@ private:
     FlatButton* pile_prev_ = nullptr;
     FlatButton* pile_next_ = nullptr;
     std::vector<CardViewData> inspection_cards_;
+    std::optional<PileKind> inspection_pile_;
+    std::uint64_t inspection_pile_version_ = 0;
     int pile_page_ = 0;
     int pile_page_count_ = 1;
 
@@ -181,6 +199,7 @@ private:
     size_t pending_index_ = 0;
     bool resolving_ = false;
     bool battle_finished_ = false;
+    std::optional<bool> local_terminal_settled_;
     bool paused_ = false;
     bool leaving_boss_test_ = false;
     bool online_ = false;
@@ -189,7 +208,13 @@ private:
     std::uint64_t online_battle_id_ = 0;
     std::uint64_t hand_battle_id_ = 0;
     int hand_round_ = 0;
-    std::optional<QueuedPlay> queued_play_;
+    std::deque<QueuedPlay> queued_plays_;
+    std::optional<QueuedPlay> play_in_flight_;
+    std::optional<std::uint64_t> wait_for_choice_after_;
+    bool queued_end_turn_ = false;
+    bool end_turn_in_flight_ = false;
+    std::uint64_t end_turn_battle_ = 0;
+    int end_turn_round_ = 0;
 };
 
 }  // namespace cocosthespire

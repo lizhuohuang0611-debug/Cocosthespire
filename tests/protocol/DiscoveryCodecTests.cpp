@@ -63,6 +63,8 @@ std::vector<std::uint8_t> ReplyBytes(std::uint64_t queryId, std::uint64_t roomId
     AppendText(bytes, roomName);
     AppendU16(bytes, static_cast<std::uint16_t>(hostName.size()));
     AppendText(bytes, hostName);
+    bytes.push_back(0);
+    AppendU64(bytes, 0);
     return bytes;
 }
 
@@ -94,10 +96,10 @@ bool TestQueryLayoutAndRoundTrip()
     ok = ok && Check(EncodeDiscoveryQuery(query, bytes), "query encode succeeds");
     ok = ok && Check(bytes.size() == kDiscoveryQueryBytes && bytes.size() == 15,
                      "query is exact 15 bytes");
-    const std::vector<std::uint8_t> expected = {0x43, 0x54, 0x53, 0x44, 0x01, 0x00, 0x01,
+    const std::vector<std::uint8_t> expected = {0x43, 0x54, 0x53, 0x44, 0x02, 0x00, 0x01,
                                                 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02,
                                                 0x01};
-    ok = ok && Check(bytes == expected, "query bytes are little-endian CTSD v1");
+    ok = ok && Check(bytes == expected, "query bytes are little-endian CTSD v2");
 
     DiscoveryPacket packet;
     ok = ok && Check(DecodeDiscoveryPacket(bytes.data(), bytes.size(), packet) ==
@@ -117,11 +119,11 @@ bool TestReplyLayoutAndRoundTrip()
     reply.hostName = "H";
     std::vector<std::uint8_t> bytes;
     ok = ok && Check(EncodeDiscoveryReply(reply, bytes), "reply encode succeeds");
-    ok = ok && Check(bytes.size() == kDiscoveryReplyFixedBytes + 6 && bytes.size() == 34,
-                     "reply with 1-byte names is 34 bytes");
-    const std::uint8_t prefix[] = {'C', 'T', 'S', 'D', 0x01, 0x00, 0x02};
+    ok = ok && Check(bytes.size() == kDiscoveryReplyFixedBytes + 6 && bytes.size() == 43,
+                     "reply with 1-byte names is 43 bytes");
+    const std::uint8_t prefix[] = {'C', 'T', 'S', 'D', 0x02, 0x00, 0x02};
     ok = ok && Check(std::equal(prefix, prefix + sizeof(prefix), bytes.begin()),
-                     "reply header uses CTSD v1 type 2");
+                     "reply header uses CTSD v2 type 2");
     ok = ok && Check(bytes[7] == 0x08 && bytes[14] == 0x01, "reply queryId is little-endian");
     ok = ok && Check(bytes[15] == 0x18 && bytes[22] == 0x11, "reply roomId is little-endian");
     ok = ok && Check(bytes[23] == static_cast<std::uint8_t>(37021u & 0xFFu) &&
@@ -270,9 +272,9 @@ bool TestDecodeStructuralErrors()
     ok = ok && Check(Decode(bytes, packet) == DiscoveryDecodeStatus::InvalidMagic,
                      "wrong magic InvalidMagic");
     bytes = QueryBytes(9);
-    bytes[4] = 2;
+    bytes[4] = 3;
     ok = ok && Check(Decode(bytes, packet) == DiscoveryDecodeStatus::UnsupportedVersion,
-                     "version 2 UnsupportedVersion");
+                     "version 3 UnsupportedVersion");
     bytes = QueryBytes(9);
     bytes[6] = 3;
     ok = ok && Check(Decode(bytes, packet) == DiscoveryDecodeStatus::InvalidType,

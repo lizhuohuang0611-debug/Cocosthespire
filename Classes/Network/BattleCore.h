@@ -44,6 +44,12 @@ public:
     // 读取最近发布的权威快照，供在线补足展示使用。
     virtual protocol::BattleSnapshot Snapshot() const = 0;
 
+    // Authority-only. HostSession strips identity before projecting the receiving seat's faces.
+    virtual std::vector<protocol::CardView> PileCards(protocol::PlayerId, protocol::CardZone) const
+    {
+        return {};
+    }
+
     // 中止指定活跃战斗；只处理匹配的 BattleId。
     virtual protocol::BattleUpdate Abort(protocol::BattleId battle,
                                          protocol::BattleStopReason reason) = 0;

@@ -1,24 +1,34 @@
+#include "UI/ArtCatalog.h"
 #include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
 #include <algorithm>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Common/AdventureSave.h"
 #include "Common/GameSession.h"
 #include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
+#include "Common/TutorialRunContext.h"
+#include "Common/TutorialScenario.h"
 #include "Content/CardCatalog.h"
 #include "Content/Events/EventCatalog.h"
 #include "Content/Potions/PotionCatalog.h"
 #include "Content/Relics/BossRewards.h"
 #include "Content/StageBoss.h"
+#include "Network/AdventureRunHost.h"
 #include "Scenes/Scenes.h"
+#include "UI/BattleMapPreview.h"
 #include "UI/CardReceipt.h"
 #include "UI/CardView.h"
+#include "UI/HealthBar.h"
+#include "UI/PotionBar.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
+#include "UI/TutorialOverlay.h"
 
 USING_NS_CC;
 
@@ -55,9 +65,9 @@ bool BossEditable(const cts::battle::DeckEntry& entry)
 class RewardLayer : public Layer
 {
 public:
-    static RewardLayer* Create()
+    static RewardLayer* Create(std::shared_ptr<TutorialRunContext> tutorial)
     {
-        auto* layer = new (std::nothrow) RewardLayer();
+        auto* layer = new (std::nothrow) RewardLayer(std::move(tutorial));
         if (layer != nullptr && layer->init())
         {
             layer->autorelease();
@@ -77,21 +87,771 @@ public:
         MusicManager::Get().PlayMap();
         auto* title = theme::MakeLabel("战斗胜利", 46.0f, theme::kGold);
         title->enableShadow(Color4B(0, 0, 0, 170), Size(3, -3));
-        title->setPosition(kDesignWidth * 0.5f, 596.0f);
+        title->setPosition(kDesignWidth * 0.5f, tutorial_ ? 565.0f : 596.0f);
         addChild(title);
 
-        gold_label_ = theme::MakeLabel("", 20.0f, theme::kTextDim);
-        gold_label_->setPosition(kDesignWidth * 0.5f, 552.0f);
-        addChild(gold_label_);
-        ShowNextCardGroup();
+        if (tutorial_)
+        {
+            gold_label_ = theme::MakeLabel("", 20.0f, theme::kTextDim);
+            gold_label_->setPosition(kDesignWidth * 0.5f, 525.0f);
+            addChild(gold_label_);
+
+            tutorial_overlay_ = TutorialOverlay::Create(tutorial_);
+            if (tutorial_overlay_)
+            {
+                // Keep the shared controls above the card receipt heading, not on top of it.
+                tutorial_overlay_->setPositionY(54.0f);
+                addChild(tutorial_overlay_, 110);
+            }
+            auto* keys = EventListenerKeyboard::create();
+            keys->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
+                if (code == EventKeyboard::KeyCode::KEY_ESCAPE && !tutorial_leaving_)
+                {
+                    ShowTutorialExit();
+                }
+            };
+            getEventDispatcher()->addEventListenerWithSceneGraphPriority(keys, this);
+            if (!tutorial_->session || tutorial_->controller.Step() != TutorialStep::Reward ||
+                !IsTutorialRoom())
+            {
+                ShowTutorialFailure("无法加载本场战斗的奖励。");
+                return true;
+            }
+            RefreshHud();
+        }
+        else
+        {
+            BuildTopBar();
+            RefreshHud();
+        }
+
+        // 教程保留固定引导顺序，事件战回地图继续原有事件阶段。
+        unified_rewards_ = !tutorial_ && Session().current_node_type() != NodeType::kEvent;
+        if (unified_rewards_)
+        {
+            // 没有待领战利品时会离开本场景，不能在场景创建中途切换。
+            OpenLootHubSoon();
+        }
+        else
+        {
+            ShowNextCardGroup();
+        }
         return true;
     }
 
 private:
+    enum class InspectionMode
+    {
+        None,
+        Deck,
+        Map,
+    };
+
+    void BuildTopBar()
+    {
+        top_bar_ = Node::create();
+        top_bar_->setLocalZOrder(9000);
+        addChild(top_bar_);
+
+        auto* bar = DrawNode::create();
+        bar->drawSolidRect(Vec2(0, 660), Vec2(kDesignWidth, kDesignHeight),
+                           theme::ToColor4F(Color3B(16, 18, 26), 0.96f));
+        bar->drawSegment(Vec2(0, 660), Vec2(kDesignWidth, 660), 1.0f,
+                         theme::ToColor4F(Color3B(64, 70, 92)));
+        top_bar_->addChild(bar);
+
+        floor_label_ = theme::MakeLabel("", 20.0f);
+        floor_label_->setAnchorPoint(Vec2(0, 0.5f));
+        floor_label_->setPosition(40.0f, 690.0f);
+        top_bar_->addChild(floor_label_);
+
+        hp_bar_ = HealthBar::Create(180.0f, true);
+        hp_bar_->setPosition(320.0f, 682.0f);
+        top_bar_->addChild(hp_bar_);
+
+        gold_label_ = theme::MakeLabel("", 18.0f, theme::kGold);
+        gold_label_->setAnchorPoint(Vec2(0, 0.5f));
+        gold_label_->setPosition(520.0f, 690.0f);
+        top_bar_->addChild(gold_label_);
+
+        deck_label_ = theme::MakeLabel("", 18.0f, theme::kTextDim);
+        deck_label_->setAnchorPoint(Vec2(0, 0.5f));
+        deck_label_->setPosition(650.0f, 690.0f);
+        top_bar_->addChild(deck_label_);
+
+        auto* deck_button = FlatButton::Create("查看牌组", Size(110, 44), [this]() {
+            ToggleDeckInspection();
+        });
+        deck_button->setPosition(920.0f, 690.0f);
+        top_bar_->addChild(deck_button);
+
+        auto* map_button = FlatButton::Create("地图", Size(100, 44), [this]() {
+            ToggleMapInspection();
+        });
+        map_button->setPosition(1040.0f, 690.0f);
+        top_bar_->addChild(map_button);
+
+        auto* menu_button = FlatButton::Create(tutorial_ ? "退出教程" : "主菜单", Size(110, 44),
+                                               [this]() {
+            if (tutorial_)
+            {
+                ShowTutorialExit();
+                return;
+            }
+            ShowMenuConfirm();
+        });
+        menu_button->setPosition(1170.0f, 690.0f);
+        top_bar_->addChild(menu_button);
+    }
+
+    void RefreshHud()
+    {
+        auto& session = Session();
+        if (tutorial_ && gold_label_ != nullptr)
+        {
+            gold_label_->setString(
+                "HP " + std::to_string(session.hp()) + "/" +
+                std::to_string(session.max_hp()) + " · 金币 " +
+                std::to_string(session.gold()) + " · 第 " +
+                std::to_string(session.floor_number()) + " 层 · 牌组 " +
+                std::to_string(session.deck().size()) + " 张");
+            return;
+        }
+        if (floor_label_ != nullptr)
+        {
+            if (session.IsFinalMap())
+            {
+                floor_label_->setString("最终地图 · 第 " +
+                                        std::to_string(session.floor_number()) + " 层 / 共 2 层");
+            }
+            else
+            {
+                floor_label_->setString("第 " + std::to_string(session.act() + 1) +
+                                        " 阶段 · 第 " + std::to_string(session.floor_number()) +
+                                        " 层 / 共 11 层");
+            }
+        }
+        if (hp_bar_ != nullptr)
+        {
+            hp_bar_->SetValue(session.hp(), session.max_hp(), false);
+            hp_bar_->SetBlock(0);
+        }
+        if (gold_label_ != nullptr)
+        {
+            gold_label_->setString("金币 " + std::to_string(session.gold()));
+        }
+        if (deck_label_ != nullptr)
+        {
+            deck_label_->setString("牌组 " + std::to_string(session.deck().size()) + " 张");
+        }
+    }
+
+    void CloseInspection()
+    {
+        if (inspection_panel_ != nullptr)
+        {
+            Node* old = inspection_panel_;
+            inspection_panel_ = nullptr;
+            inspection_cards_ = nullptr;
+            inspection_page_label_ = nullptr;
+            inspection_prev_ = nullptr;
+            inspection_next_ = nullptr;
+            inspection_mode_ = InspectionMode::None;
+            old->setVisible(false);
+            old->runAction(Sequence::create(DelayTime::create(0.0f), RemoveSelf::create(), nullptr));
+        }
+        else
+        {
+            inspection_mode_ = InspectionMode::None;
+        }
+    }
+
+    Node* BeginInspection(const std::string& title)
+    {
+        CloseInspection();
+        inspection_panel_ = Node::create();
+        inspection_panel_->setLocalZOrder(8000);
+        addChild(inspection_panel_);
+
+        auto* veil = DrawNode::create();
+        veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.6f));
+        inspection_panel_->addChild(veil);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [panel = inspection_panel_](Touch*, Event*) {
+            return panel->isVisible();
+        };
+        veil->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+        const Rect rect(kDesignWidth * 0.5f - 470.0f, 20.0f, 940.0f, 620.0f);
+        auto* panel = DrawNode::create();
+        theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+                         theme::ToColor4F(theme::kGold, 0.6f));
+        inspection_panel_->addChild(panel);
+        auto* label = theme::MakeLabel(title, 24.0f);
+        label->setPosition(rect.getMidX(), rect.getMaxY() - 32.0f);
+        inspection_panel_->addChild(label);
+        return inspection_panel_;
+    }
+
+    void ToggleDeckInspection()
+    {
+        if (inspection_mode_ == InspectionMode::Deck)
+        {
+            CloseInspection();
+            return;
+        }
+        ShowDeckInspection();
+    }
+
+    void ShowDeckInspection()
+    {
+        auto& session = Session();
+        BeginInspection("当前牌组（" + std::to_string(session.deck().size()) + " 张）");
+        inspection_mode_ = InspectionMode::Deck;
+        deck_page_ = 0;
+        const Rect rect(kDesignWidth * 0.5f - 470.0f, 20.0f, 940.0f, 620.0f);
+        inspection_page_label_ = theme::MakeLabel("", 14.0f, theme::kTextDim);
+        inspection_page_label_->setPosition(rect.getMidX(), rect.getMaxY() - 62.0f);
+        inspection_panel_->addChild(inspection_page_label_);
+        inspection_cards_ = Node::create();
+        inspection_panel_->addChild(inspection_cards_, 2);
+
+        inspection_prev_ = FlatButton::Create("上一页", Size(140, 44), [this]() {
+            if (deck_page_ > 0)
+            {
+                --deck_page_;
+                RefreshDeckInspectionPage();
+            }
+        });
+        inspection_prev_->setPosition(rect.getMidX() - 260.0f, rect.origin.y + 40.0f);
+        inspection_panel_->addChild(inspection_prev_);
+
+        inspection_next_ = FlatButton::Create("下一页", Size(140, 44), [this]() {
+            if (deck_page_ + 1 < deck_page_count_)
+            {
+                ++deck_page_;
+                RefreshDeckInspectionPage();
+            }
+        });
+        inspection_next_->setPosition(rect.getMidX() + 260.0f, rect.origin.y + 40.0f);
+        inspection_panel_->addChild(inspection_next_);
+
+        auto* close = FlatButton::Create("关闭", Size(140, 46), [this]() { CloseInspection(); });
+        close->setPosition(rect.getMidX(), rect.origin.y + 40.0f);
+        inspection_panel_->addChild(close);
+        RefreshDeckInspectionPage();
+    }
+
+    void RefreshDeckInspectionPage()
+    {
+        if (inspection_cards_ == nullptr)
+        {
+            return;
+        }
+        inspection_cards_->removeAllChildren();
+        const auto& deck = Session().deck();
+        constexpr int per_page = 8;
+        deck_page_count_ =
+            std::max(1, (static_cast<int>(deck.size()) + per_page - 1) / per_page);
+        deck_page_ = std::max(0, std::min(deck_page_, deck_page_count_ - 1));
+        if (inspection_page_label_ != nullptr)
+        {
+            inspection_page_label_->setString("第 " + std::to_string(deck_page_ + 1) + " / " +
+                                              std::to_string(deck_page_count_) + " 页 · 共 " +
+                                              std::to_string(deck.size()) + " 张");
+        }
+        if (inspection_prev_ != nullptr)
+        {
+            inspection_prev_->SetEnabled(deck_page_ > 0);
+        }
+        if (inspection_next_ != nullptr)
+        {
+            inspection_next_->SetEnabled(deck_page_ + 1 < deck_page_count_);
+        }
+        if (deck.empty())
+        {
+            auto* empty = theme::MakeLabel("牌组为空", 20.0f, theme::kTextDim);
+            empty->setPosition(kDesignWidth * 0.5f, 360.0f);
+            inspection_cards_->addChild(empty);
+            return;
+        }
+
+        const int start = deck_page_ * per_page;
+        const int count = std::min(per_page, static_cast<int>(deck.size()) - start);
+        const float scale = 1.0f;
+        const float card_width = kCardWidth * scale;
+        const float card_height = kCardHeight * scale;
+        const float gap_x = 16.0f;
+        const float gap_y = 12.0f;
+        const float top = 550.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const int row = i / 4;
+            const int column = i % 4;
+            const int row_start = row * 4;
+            const int row_count = std::min(4, count - row_start);
+            const float row_width = row_count * card_width + (row_count - 1) * gap_x;
+            const float start_x =
+                kDesignWidth * 0.5f - row_width * 0.5f + card_width * 0.5f;
+            const float x = start_x + column * (card_width + gap_x);
+            const float y = top - row * (card_height + gap_y) - card_height * 0.5f;
+            auto* card_view = CardView::Create(
+                ToCardViewData(deck[static_cast<std::size_t>(start + i)]));
+            card_view->setScale(scale);
+            card_view->setPosition(x, y);
+            inspection_cards_->addChild(card_view);
+        }
+    }
+
+    void ToggleMapInspection()
+    {
+        if (inspection_mode_ == InspectionMode::Map)
+        {
+            CloseInspection();
+            return;
+        }
+        ShowMapInspection();
+    }
+
+    void ShowMapInspection()
+    {
+        BeginInspection("地图 · 仅查看");
+        inspection_mode_ = InspectionMode::Map;
+        std::optional<cts::protocol::BattleMapView> map;
+        if (const auto* run = Session().run())
+        {
+            map = cts::network::ProjectBattleMap(*run);
+        }
+        if (map)
+        {
+            auto* preview = CreateBattleMapPreview(*map);
+            preview->setPosition(kDesignWidth * 0.5f, 330.0f);
+            inspection_panel_->addChild(preview);
+        }
+        else
+        {
+            auto* label = theme::MakeLabel("当前没有可查看的地图", 22.0f, theme::kTextDim);
+            label->setPosition(kDesignWidth * 0.5f, 330.0f);
+            inspection_panel_->addChild(label);
+        }
+        auto* close = FlatButton::Create("关闭", Size(140, 46), [this]() { CloseInspection(); });
+        close->setPosition(kDesignWidth * 0.5f, 60.0f);
+        inspection_panel_->addChild(close);
+    }
+
+    void ShowMenuConfirm()
+    {
+        if (menu_modal_ != nullptr)
+        {
+            return;
+        }
+        menu_modal_ = Node::create();
+        menu_modal_->setLocalZOrder(10000);
+        addChild(menu_modal_);
+
+        auto* veil = DrawNode::create();
+        veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.7f));
+        menu_modal_->addChild(veil);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [modal = menu_modal_](Touch*, Event*) {
+            return modal->isVisible();
+        };
+        veil->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+        const float cx = kDesignWidth * 0.5f;
+        auto* panel = DrawNode::create();
+        theme::DrawPanel(panel, Rect(cx - 310.0f, 235.0f, 620.0f, 250.0f), 12.0f,
+                         theme::kPanelFill, theme::kPanelBorder);
+        menu_modal_->addChild(panel);
+        auto* title = theme::MakeLabel("返回主菜单（不保存）", 24.0f, theme::kGold);
+        title->setPosition(cx, 441.0f);
+        menu_modal_->addChild(title);
+        auto* warning = theme::MakeWrappedLabel(
+            "本场战斗的奖励和选择将丢失。继续游戏时会从上次检查点恢复。",
+            18.0f, 500.0f, theme::kText);
+        warning->setPosition(cx, 364.0f);
+        menu_modal_->addChild(warning);
+
+        auto* cancel = FlatButton::Create("取消", Size(182, 46), [this]() {
+            CloseMenuConfirm();
+        });
+        cancel->SetAccent(true);
+        cancel->setPosition(cx - 126.0f, 286.0f);
+        menu_modal_->addChild(cancel);
+
+        auto* exit = FlatButton::Create("确认不保存并退出", Size(215, 46), [this]() {
+            Session().Reset();
+            SceneRouter::GoToMainMenu();
+        });
+        exit->setPosition(cx + 126.0f, 286.0f);
+        menu_modal_->addChild(exit);
+    }
+
+    void CloseMenuConfirm()
+    {
+        if (menu_modal_ == nullptr)
+        {
+            return;
+        }
+        Node* old = menu_modal_;
+        menu_modal_ = nullptr;
+        old->setVisible(false);
+        old->runAction(Sequence::create(DelayTime::create(0.0f), RemoveSelf::create(), nullptr));
+    }
+
+    explicit RewardLayer(std::shared_ptr<TutorialRunContext> tutorial)
+        : tutorial_(std::move(tutorial)) {}
+
+    GameSession& Session() const
+    {
+        return tutorial_ ? *tutorial_->session : GameSession::Get();
+    }
+
+    bool IsTutorialRoom() const
+    {
+        const auto& session = Session();
+        return session.HasRun() && session.finished_battle().has_value() &&
+               !session.HasActiveBattle() && !session.IsDead() &&
+               session.current_node() == (tutorial_->controller.IsFinalBattle() ? kTutorialFinalNode : kTutorialNode) &&
+               session.current_node_type() == NodeType::kBattle;
+    }
+
+    bool CanFinishTutorial() const
+    {
+        if (!IsTutorialRoom() || tutorial_->controller.Step() != TutorialStep::Reward ||
+            !tutorial_->controller.RewardResolved()) return false;
+        const auto& session = Session();
+        if (session.PendingCardRewardGroup() || session.CurrentRoomNeedsResume()) return false;
+        const auto& resources = session.run()->Resources();
+        const auto* assets = resources.Assets(battle::PlayerId{1});
+        return resources.Ready() && assets != nullptr && assets->drops.empty() &&
+               !assets->potions.pending();
+    }
+
+    void OpenTutorialRetry()
+    {
+        if (tutorial_leaving_) return;
+        tutorial_leaving_ = true;
+        SceneRouter::GoToTutorialEnd(tutorial_, false);
+    }
+
+    void ShowTutorialFailure(const std::string& message)
+    {
+        tutorial_->controller.Fail();
+        if (tutorial_overlay_) tutorial_overlay_->Refresh();
+        BeginRelicModal("无法完成本次教程", 280.0f);
+        auto* hint = theme::MakeLabel(message, 16.0f, theme::kTextDim);
+        hint->setPosition(kDesignWidth * 0.5f, 386.0f);
+        relic_modal_->addChild(hint);
+        AddPotionButton("查看重试选项", 310.0f, [this]() { OpenTutorialRetry(); }, true);
+    }
+
+    void ShowTutorialExit()
+    {
+        if (tutorial_exit_)
+        {
+            auto* dialog = tutorial_exit_;
+            tutorial_exit_ = nullptr;
+            dialog->setVisible(false);
+            dialog->runAction(RemoveSelf::create());
+            return;
+        }
+        tutorial_exit_ = Node::create();
+        auto* panel = DrawNode::create();
+        panel->drawSolidRect(Vec2::ZERO, Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.65f));
+        const float cx = kDesignWidth * 0.5f;
+        theme::DrawPanel(panel, Rect(cx - 310.0f, 245.0f, 620.0f, 230.0f), 12.0f,
+                         theme::kPanelFill, theme::kPanelBorder);
+        tutorial_exit_->addChild(panel);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [dialog = tutorial_exit_](Touch*, Event*) { return dialog->isVisible(); };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, panel);
+        auto* title = theme::MakeLabel("退出教程？", 24.0f, theme::kGold);
+        title->setPosition(cx, 428.0f);
+        tutorial_exit_->addChild(title);
+        auto* hint = theme::MakeLabel("本次教学进度不会保留，正式冒险存档不受影响。",
+                                      16.0f, theme::kTextDim);
+        hint->setPosition(cx, 370.0f);
+        tutorial_exit_->addChild(hint);
+        auto* cancel = FlatButton::Create("继续教程", Size(184, 46), [this]() { ShowTutorialExit(); });
+        cancel->SetAccent(true);
+        cancel->setPosition(cx - 108.0f, 302.0f);
+        tutorial_exit_->addChild(cancel);
+        auto* exit = FlatButton::Create("退出教程", Size(184, 46), [this]() {
+            if (tutorial_leaving_) return;
+            tutorial_leaving_ = true;
+            SceneRouter::ExitTutorial(tutorial_);
+        });
+        exit->setPosition(cx + 108.0f, 302.0f);
+        tutorial_exit_->addChild(exit);
+        addChild(tutorial_exit_, 120);
+    }
+
+    void ShowTutorialCompletion()
+    {
+        if (!CanFinishTutorial())
+        {
+            ShowTutorialFailure("本场奖励尚未完整结算，可重新开始练习。");
+            return;
+        }
+        BeginRelicModal("房间奖励已结算", 280.0f);
+        auto* summary = theme::MakeWrappedLabel(tutorial_deck_summary_, 18.0f, 580.0f, theme::kText);
+        summary->setPosition(kDesignWidth * 0.5f, 390.0f);
+        relic_modal_->addChild(summary);
+        const bool final_battle = tutorial_->controller.IsFinalBattle();
+        AddPotionButton(final_battle ? "完成教程" : "返回地图 · 继续教程", 309.0f, [this, final_battle]() {
+            if (tutorial_leaving_) return;
+            if (!CanFinishTutorial())
+            {
+                ShowTutorialFailure("本场奖励尚未完整结算，可重新开始练习。");
+                return;
+            }
+            tutorial_->controller.LeaveReward();
+            const auto expected = final_battle ? TutorialStep::Complete : TutorialStep::EventMap;
+            if (tutorial_->controller.Step() != expected)
+            {
+                ShowTutorialFailure("无法确认奖励步骤，可重新开始练习。");
+                return;
+            }
+            tutorial_leaving_ = true;
+            if (final_battle) SceneRouter::GoToTutorialEnd(tutorial_, true);
+            else SceneRouter::GoToMap(tutorial_);
+        }, true);
+    }
+
+    void OpenLootHubSoon()
+    {
+        scheduleOnce([this](float) { ShowLootHub(); }, 0.0f, "loot_hub_refresh");
+    }
+
+    void OpenCardRewardSoon()
+    {
+        scheduleOnce([this](float) { ShowNextCardGroup(); }, 0.0f, "card_reward_refresh");
+    }
+
+    void FinishLoot()
+    {
+        auto& session = Session();
+        if (session.current_node_type() == NodeType::kBoss && boss_relic_taken_)
+        {
+            session.AdvanceStage();
+        }
+        SceneRouter::GoToMap();
+    }
+
+    // 战斗胜利后的统一战利品页：卡牌、遗物、药水可任意顺序领取。
+    void ShowLootHub()
+    {
+        auto& session = Session();
+        RefreshHud();
+        CloseRelicModal();
+        if (cards_panel_ != nullptr)
+        {
+            cards_panel_->removeFromParent();
+            cards_panel_ = nullptr;
+        }
+        cards_.clear();
+        choices_.clear();
+        selected_ = -1;
+        confirm_ = nullptr;
+        skip_ = nullptr;
+        group_.reset();
+
+        const NodeType type = session.current_node_type();
+        const auto pending = session.PendingCardRewardGroup();
+        if (pending)
+        {
+            // 先锁定本组候选，避免首领遗物改变本场已经展示的选牌奖励。
+            session.OpenCardRewards(*pending);
+        }
+
+        std::optional<cts::content::RelicOffer> elite_offer;
+        std::optional<cts::content::BossRelicOffer> boss_offer;
+        if (type == NodeType::kElite)
+        {
+            elite_offer = session.OpenRelics();
+        }
+        else if (type == NodeType::kBoss)
+        {
+            boss_offer = session.OpenBossRelics();
+        }
+
+        std::optional<cts::content::PotionId> potion;
+        if (auto* run = session.run())
+        {
+            potion = run->RevealPotion(battle::PlayerId{1});
+        }
+
+        bool has_card = pending.has_value();
+        bool has_relic = false;
+        if (elite_offer && !elite_offer->closed)
+        {
+            has_relic = std::any_of(elite_offer->slots.begin(), elite_offer->slots.end(),
+                                    [](const auto& slot) { return !slot.taken; });
+        }
+        if (boss_offer && !boss_offer->selected)
+        {
+            has_relic = true;
+        }
+        const bool has_potion = potion.has_value();
+        if (!has_card && !has_relic && !has_potion)
+        {
+            FinishLoot();
+            return;
+        }
+
+        cards_panel_ = Node::create();
+        addChild(cards_panel_);
+        auto* heading = theme::MakeLabel("本场战利品", 24.0f, theme::kGold);
+        heading->setPosition(kDesignWidth * 0.5f, 545.0f);
+        cards_panel_->addChild(heading);
+
+        float y = 475.0f;
+        if (has_relic)
+        {
+            auto* relic_header = theme::MakeLabel("遗物", 18.0f, theme::kText);
+            relic_header->setPosition(kDesignWidth * 0.5f, y);
+            cards_panel_->addChild(relic_header);
+            y -= 28.0f;
+
+            struct RelicEntry
+            {
+                std::size_t slot = 0;
+                cts::battle::RelicDefinitionId id{};
+                bool boss = false;
+            };
+            std::vector<RelicEntry> entries;
+            if (elite_offer && !elite_offer->closed)
+            {
+                for (std::size_t i = 0; i < elite_offer->slots.size(); ++i)
+                {
+                    if (!elite_offer->slots[i].taken)
+                    {
+                        entries.push_back({i, elite_offer->slots[i].id, false});
+                    }
+                }
+            }
+            else if (boss_offer && !boss_offer->selected)
+            {
+                for (std::size_t i = 0; i < boss_offer->relics.size(); ++i)
+                {
+                    entries.push_back({i, boss_offer->relics[i], true});
+                }
+            }
+
+            const int count = static_cast<int>(entries.size());
+            const float button_width = count <= 1 ? 560.0f : count == 2 ? 380.0f : 340.0f;
+            const float spacing = count <= 1 ? 0.0f : count == 2 ? 400.0f : 380.0f;
+            const float font_size = count <= 1 ? 19.0f : count == 2 ? 17.0f : 16.0f;
+            const float desc_size = count <= 1 ? 13.0f : 12.0f;
+            const float desc_width = button_width - 20.0f;
+            float max_desc_height = 0.0f;
+            for (int i = 0; i < count; ++i)
+            {
+                const auto& entry = entries[static_cast<std::size_t>(i)];
+                const float x = kDesignWidth * 0.5f +
+                    (static_cast<float>(i) - (count - 1) * 0.5f) * spacing;
+                const std::string name = RelicName(entry.id);
+                auto* button = FlatButton::Create(
+                    (entry.boss ? "首领遗物 · " : "遗物 · ") + name,
+                    Size(button_width, 44.0f),
+                    [this, entry, name]() {
+                        if (entry.boss)
+                        {
+                            ConfirmBossRelic(entry.id);
+                            return;
+                        }
+                        if (Session().ChooseRelic(entry.slot))
+                        {
+                            RefreshHud();
+                            Toast::Show(this, "已获得：" + name);
+                            OpenLootHubSoon();
+                        }
+                        else
+                        {
+                            Toast::Show(this, "领取遗物失败");
+                        }
+                    });
+                button->SetFontSize(font_size);
+                button->setPosition(x, y);
+                cards_panel_->addChild(button);
+
+                const std::string description = RelicDescription(name);
+                auto* desc = theme::MakeWrappedLabel(
+                    description.empty() ? "（暂无说明）" : description, desc_size, desc_width,
+                    theme::kTextDim);
+                desc->setPosition(x, y - 24.0f);
+                cards_panel_->addChild(desc);
+                max_desc_height = std::max(max_desc_height, desc->getContentSize().height);
+            }
+            y -= 24.0f + max_desc_height + 14.0f;
+        }
+
+        if (has_card)
+        {
+            const bool bonus = *pending != 0;
+            std::string title;
+            std::string description;
+            if (type == NodeType::kBoss)
+            {
+                title = "首领稀有牌奖励（点击选牌）";
+                description = "选择一张稀有牌加入牌组，或跳过本次奖励";
+            }
+            else if (bonus)
+            {
+                title = "狩猎斩杀追加奖励（第 " + std::to_string(*pending + 1) + " 组）";
+                description = "选择一张牌加入牌组，或跳过这一组";
+            }
+            else
+            {
+                title = "卡牌奖励（点击选牌）";
+                description = "选择一张牌加入牌组，或跳过本次奖励";
+            }
+            auto* button = FlatButton::Create(title, Size(560, 52), [this]() {
+                OpenCardRewardSoon();
+            });
+            button->SetAccent(true);
+            button->SetFontSize(19.0f);
+            button->setPosition(kDesignWidth * 0.5f, y);
+            cards_panel_->addChild(button);
+            auto* desc = theme::MakeLabel(description, 14.0f, theme::kTextDim);
+            desc->setPosition(kDesignWidth * 0.5f, y - 32.0f);
+            cards_panel_->addChild(desc);
+            y -= 78.0f;
+        }
+
+        if (has_potion)
+        {
+            auto* potion_header = theme::MakeLabel("药水", 18.0f, theme::kText);
+            potion_header->setPosition(kDesignWidth * 0.5f, y);
+            cards_panel_->addChild(potion_header);
+            y -= 28.0f;
+            const auto* info = cts::content::FindPotionInfo(*potion);
+            const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
+            auto* button = FlatButton::Create(name, Size(560, 44), [this, id = *potion]() {
+                ShowPotionDrop(id);
+            });
+            if (auto* bottle = art::Flask(button, name, 40))
+                bottle->setPosition(-176, 0);
+            button->SetFontSize(19.0f);
+            button->setPosition(kDesignWidth * 0.5f, y);
+            cards_panel_->addChild(button);
+            const std::string description = info == nullptr ? std::string() : std::string(info->effect);
+            auto* desc = theme::MakeWrappedLabel(
+                description.empty() ? "（暂无说明）" : description, 13.0f, 620.0f,
+                theme::kTextDim);
+            desc->setPosition(kDesignWidth * 0.5f, y - 24.0f);
+            cards_panel_->addChild(desc);
+        }
+    }
+
     void ShowNextCardGroup()
     {
-        auto& session = GameSession::Get();
-        gold_label_->setString("当前金币 " + std::to_string(session.gold()));
+        auto& session = Session();
+        RefreshHud();
         if (cards_panel_ != nullptr)
         {
             cards_panel_->removeFromParent();
@@ -105,7 +865,14 @@ private:
         group_ = session.PendingCardRewardGroup();
         if (!group_)
         {
-            scheduleOnce([this](float) { AfterCards(); }, 0.0f, "finish_card_rewards");
+            if (unified_rewards_)
+            {
+                OpenLootHubSoon();
+            }
+            else
+            {
+                scheduleOnce([this](float) { AfterCards(); }, 0.0f, "finish_card_rewards");
+            }
             return;
         }
 
@@ -115,10 +882,12 @@ private:
         auto* hint = theme::MakeLabel(
             bonus ? "狩猎斩杀追加奖励：选择一张牌加入牌组，或跳过这一组"
                 : session.current_node_type() == NodeType::kBoss
-                    ? "阶段首领奖励：选择一张稀有牌加入牌组（可跳过），随后选择首领遗物"
+                    ? (unified_rewards_
+                           ? "阶段首领奖励：选择一张稀有牌加入牌组，或跳过本次奖励"
+                           : "阶段首领奖励：选择一张稀有牌加入牌组（可跳过），随后选择首领遗物")
                     : "选择一张牌加入牌组，或跳过本次奖励",
             16.0f, theme::kTextDim);
-        hint->setPosition(kDesignWidth * 0.5f, 512.0f);
+        hint->setPosition(kDesignWidth * 0.5f, tutorial_ ? 494.0f : 512.0f);
         cards_panel_->addChild(hint);
 
         const auto offer = session.OpenCardRewards(*group_);
@@ -128,7 +897,19 @@ private:
             hint->setString(bonus ? "狩猎斩杀追加奖励：本组没有可选的牌" : "本次奖励没有可选的牌");
             skip_ = FlatButton::Create("确认跳过", Size(240, 58), [this]() { SkipCard(); });
             skip_->SetAccent(true);
-            skip_->setPosition(kDesignWidth * 0.5f, 120.0f);
+            if (unified_rewards_)
+            {
+                skip_->setPosition(kDesignWidth * 0.5f + 140.0f, 120.0f);
+                auto* back = FlatButton::Create("返回战利品", Size(240, 58), [this]() {
+                    OpenLootHubSoon();
+                });
+                back->setPosition(kDesignWidth * 0.5f - 140.0f, 120.0f);
+                cards_panel_->addChild(back);
+            }
+            else
+            {
+                skip_->setPosition(kDesignWidth * 0.5f, 120.0f);
+            }
             cards_panel_->addChild(skip_);
         }
         else
@@ -141,12 +922,23 @@ private:
             confirm_ = FlatButton::Create("加入牌组", Size(240, 58), [this]() { ConfirmCard(); });
             confirm_->SetAccent(true);
             confirm_->SetEnabled(false);
-            confirm_->setPosition(kDesignWidth * 0.5f - 140.0f, 120.0f);
+            confirm_->setPosition(kDesignWidth * 0.5f - (unified_rewards_ ? 260.0f : 140.0f),
+                                  120.0f);
             cards_panel_->addChild(confirm_);
+
+            if (unified_rewards_)
+            {
+                auto* back = FlatButton::Create("返回战利品", Size(240, 58), [this]() {
+                    OpenLootHubSoon();
+                });
+                back->setPosition(kDesignWidth * 0.5f, 120.0f);
+                cards_panel_->addChild(back);
+            }
 
             skip_ = FlatButton::Create(bonus ? "跳过此组" : "跳过奖励", Size(240, 58),
                                        [this]() { SkipCard(); });
-            skip_->setPosition(kDesignWidth * 0.5f + 140.0f, 120.0f);
+            skip_->setPosition(kDesignWidth * 0.5f + (unified_rewards_ ? 260.0f : 140.0f),
+                               120.0f);
             cards_panel_->addChild(skip_);
         }
     }
@@ -205,32 +997,47 @@ private:
 
     void ConfirmCard()
     {
-        auto& session = GameSession::Get();
         if (!group_ || selected_ < 0 || selected_ >= static_cast<int>(choices_.size()))
         {
             return;
         }
-        const auto deck_size = session.deck().size();
-        if (!session.ChooseCard(static_cast<std::size_t>(selected_), *group_))
-        {
-            Toast::Show(this, "领取奖励失败");
-            return;
-        }
-        AdvanceCardGroup(session.deck().size() == deck_size + 1 ? &session.deck().back() : nullptr);
+        ResolveCardReward(static_cast<std::size_t>(selected_));
     }
 
     void SkipCard()
     {
-        if (!group_)
+        ResolveCardReward(std::nullopt);
+    }
+
+    void ResolveCardReward(std::optional<std::size_t> selected)
+    {
+        if (!group_ || tutorial_leaving_) return;
+        auto& session = Session();
+        const auto before = session.deck().size();
+        if (!session.ChooseCard(selected, *group_))
         {
+            Toast::Show(this, selected ? "领取奖励失败" : "跳过奖励失败");
             return;
         }
-        if (!GameSession::Get().ChooseCard(std::nullopt, *group_))
+        const auto after = session.deck().size();
+        const auto* committed = selected && after == before + 1 ? &session.deck().back() : nullptr;
+        if (tutorial_)
         {
-            Toast::Show(this, "跳过奖励失败");
-            return;
+            if ((selected && !committed) || (!selected && after != before))
+            {
+                group_.reset();
+                ShowTutorialFailure("牌组变化与本次选择不一致，可重新开始练习。");
+                return;
+            }
+            tutorial_->controller.CardRewardResolved(before, after);
+            if (tutorial_overlay_) tutorial_overlay_->Refresh();
+            if (!tutorial_deck_summary_.empty()) tutorial_deck_summary_ += '\n';
+            tutorial_deck_summary_ += committed ? ("已加入「" + ToCardViewData(*committed).ListLabel() + "」")
+                                                : "已跳过这组奖励";
+            tutorial_deck_summary_ += " · 牌组 " + std::to_string(before) + " → " +
+                                      std::to_string(after) + " 张";
         }
-        AdvanceCardGroup();
+        AdvanceCardGroup(committed);
     }
 
     void AdvanceCardGroup(const CardData* committed = nullptr)
@@ -239,8 +1046,9 @@ private:
         group_.reset();
         if (confirm_ != nullptr) confirm_->SetEnabled(false);
         skip_->SetEnabled(false);
-        auto& session = GameSession::Get();
-        if (session.HasUnsavedEventVictory() && !session.PendingCardRewardGroup())
+        auto& session = Session();
+        RefreshHud();
+        if (!tutorial_ && session.HasUnsavedEventVictory() && !session.PendingCardRewardGroup())
         {
             // 普通事件战到最后一组战利品选牌确认后才有可序列化的胜利快照。
             if (!session.SaveWonEvent(SaveFilePath()))
@@ -249,7 +1057,14 @@ private:
             }
         }
         const auto advance = [this]() {
-            scheduleOnce([this](float) { ShowNextCardGroup(); }, 0.0f, "next_card_reward");
+            if (unified_rewards_)
+            {
+                OpenLootHubSoon();
+            }
+            else
+            {
+                scheduleOnce([this](float) { ShowNextCardGroup(); }, 0.0f, "next_card_reward");
+            }
         };
         if (committed == nullptr ||
             ShowCardReceipt(this, *committed, "已加入牌组", advance) == nullptr)
@@ -260,8 +1075,14 @@ private:
 
     void AfterCards()
     {
-        auto& session = GameSession::Get();
+        if (tutorial_leaving_) return;
+        auto& session = Session();
         const NodeType type = session.current_node_type();
+        if (tutorial_ && !IsTutorialRoom())
+        {
+            ShowTutorialFailure("无法继续处理教程房间的奖励。");
+            return;
+        }
         if (type == NodeType::kEvent)
         {
             // 普通事件战先完成全部战后选牌，再由地图从正式 Reward 阶段继续处理事件。
@@ -270,22 +1091,32 @@ private:
         }
         if (type == NodeType::kBattle || type == NodeType::kElite)
         {
-            const auto* run = session.run();
+            auto* run = session.run();
             const auto* assets = run == nullptr ? nullptr : run->Resources().Assets(battle::PlayerId{1});
-            if (assets != nullptr && !assets->drops.empty() && assets->potions.canGainPotion)
+            if (assets != nullptr && assets->potions.canGainPotion &&
+                (!assets->drops.empty() || (tutorial_ && assets->potions.pending())))
             {
-                if (const auto potion = session.run()->RevealPotion(battle::PlayerId{1}))
+                if (const auto potion = run->RevealPotion(battle::PlayerId{1}))
                 {
                     ShowPotionDrop(*potion);
                 }
                 else
                 {
-                    BeginRelicModal("战利品 · 药水暂时无法揭示", 240.0f);
+                    BeginRelicModal("战利品 · 药水暂时无法揭示", tutorial_ ? 290.0f : 240.0f);
                     AddPotionButton("重试", kDesignHeight * 0.5f - 25.0f,
                                     [this]() { AfterCards(); }, true);
+                    if (tutorial_)
+                    {
+                        AddPotionButton("查看教程重试选项", 275.0f, [this]() { OpenTutorialRetry(); });
+                    }
                 }
                 return;
             }
+        }
+        if (tutorial_)
+        {
+            ShowTutorialCompletion();
+            return;
         }
         if (type == NodeType::kElite)
         {
@@ -329,7 +1160,7 @@ private:
         old->runAction(Sequence::create(DelayTime::create(0.0f), RemoveSelf::create(), nullptr));
     }
 
-    void BeginRelicModal(const std::string& title, float height)
+    void BeginRelicModal(const std::string& title, float height, float width = 660.0f)
     {
         CloseRelicModal();
         relic_modal_ = Node::create();
@@ -344,7 +1175,6 @@ private:
         swallow->onTouchBegan = [modal = relic_modal_](Touch*, Event*) { return modal->isVisible(); };
         veil->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
 
-        const float width = 660.0f;
         const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
                         kDesignHeight * 0.5f - height * 0.5f, width, height);
         auto* panel = DrawNode::create();
@@ -367,13 +1197,14 @@ private:
 
     void ShowPotionDrop(cts::content::PotionId id, bool replacing = false)
     {
-        const auto& session = GameSession::Get();
+        const auto& session = Session();
         const auto held = session.held_potions();
         const int capacity = session.potion_capacity();
         const bool full = held.size() >= static_cast<std::size_t>(capacity);
         const auto* info = cts::content::FindPotionInfo(id);
         const std::string name = info == nullptr ? "未知药水" : std::string(info->name);
-        const float height = replacing ? 180.0f + held.size() * 58.0f : 340.0f;
+        const float height = replacing ? 180.0f + held.size() * 58.0f
+                                       : (unified_rewards_ ? 390.0f : 340.0f);
         BeginRelicModal("战利品 · " + name, height);
         const float top = (kDesignHeight + height) * 0.5f;
         auto* hint = theme::MakeWrappedLabel(
@@ -382,6 +1213,13 @@ private:
             15.0f, 550.0f, theme::kTextDim);
         hint->setPosition(kDesignWidth * 0.5f, top - 82.0f);
         relic_modal_->addChild(hint);
+        if (!replacing)
+        {
+            auto* preview = PotionBar::Create();
+            preview->setPosition(kDesignWidth * 0.5f - 25.0f, top - 158.0f);
+            preview->SetPotions(std::vector<cts::content::PotionId>{id}, 1);
+            relic_modal_->addChild(preview, 2);
+        }
         if (replacing)
         {
             float y = top - 133.0f;
@@ -409,14 +1247,26 @@ private:
                             }, true);
         }
         AddPotionButton("跳过这瓶", top - 254.0f, [this]() { ResolvePotionDrop(false); });
+        if (unified_rewards_)
+        {
+            AddPotionButton("返回战利品", top - 314.0f, [this]() { OpenLootHubSoon(); });
+        }
     }
 
     void ResolvePotionDrop(bool take, std::optional<std::size_t> replacement = std::nullopt)
     {
-        auto* run = GameSession::Get().run();
+        auto* run = Session().run();
         if (run != nullptr && run->ResolvePotion(battle::PlayerId{1}, take, replacement))
         {
-            AfterCards();
+            RefreshHud();
+            if (unified_rewards_)
+            {
+                OpenLootHubSoon();
+            }
+            else
+            {
+                AfterCards();
+            }
         }
         else
         {
@@ -436,7 +1286,7 @@ private:
             const std::string description = RelicDescription(name);
             const float y = panel_top - 116.0f - i * 94.0f;
             auto* button = FlatButton::Create(name, Size(500, 48), [this, i]() {
-                auto& session = GameSession::Get();
+                auto& session = Session();
                 if (session.ChooseRelic(static_cast<std::size_t>(i)))
                 {
                     SceneRouter::GoToMap();
@@ -455,7 +1305,7 @@ private:
             relic_modal_->addChild(desc);
         }
         auto* skip = FlatButton::Create("放弃这件遗物", Size(260, 46), [this]() {
-            auto& session = GameSession::Get();
+            auto& session = Session();
             if (session.ChooseRelic(std::nullopt))
             {
                 SceneRouter::GoToMap();
@@ -503,7 +1353,7 @@ private:
         {
             return;
         }
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const bool has_card_effect = id == kAstrolabe || id == kPandorasBox || id == kCallingBell;
         const std::vector<CardData> before = has_card_effect ? session.deck() : std::vector<CardData>{};
         if (!session.ChooseBossRelic(id, targets))
@@ -511,7 +1361,9 @@ private:
             Toast::Show(this, failure_message);
             return;
         }
+        RefreshHud();
         boss_relic_committed_ = true;
+        boss_relic_taken_ = true;
         pending_boss_relic_ = cts::battle::RelicDefinitionId{};
         boss_targets_.clear();
         CloseRelicModal();
@@ -538,15 +1390,20 @@ private:
             }
             if (id == kCallingBell) entries.push_back({after.back(), std::nullopt});
         }
-        ShowCardReceipts(this, std::move(entries), RelicName(id) + " · 牌组结果", []() {
-            GameSession::Get().AdvanceStage();
+        ShowCardReceipts(this, std::move(entries), RelicName(id) + " · 牌组结果", [this]() {
+            if (unified_rewards_)
+            {
+                OpenLootHubSoon();
+                return;
+            }
+            Session().AdvanceStage();
             SceneRouter::GoToMap();
         });
     }
 
     void ShowBossTargetModal(cts::battle::RelicDefinitionId id, int page)
     {
-        auto& session = GameSession::Get();
+        auto& session = Session();
         const auto* run = session.run();
         if (run == nullptr || run->Resources().Players().empty())
         {
@@ -582,7 +1439,7 @@ private:
         if (static_cast<int>(legal.size()) < need)
         {
             Toast::Show(this, "可选择的牌不足");
-            ShowBossRelicModalIfAvailable();
+            OpenLootHubSoon();
             return;
         }
         constexpr int kPageSize = 6;
@@ -591,32 +1448,57 @@ private:
         page = std::max(0, std::min(page, pages - 1));
         const int count =
             std::min(kPageSize, static_cast<int>(legal.size()) - page * kPageSize);
+        const float width = 1040.0f;
         const float height = 640.0f;
         BeginRelicModal(stamp ? "仿制印章 · 选择要升级并复制的牌" :
-                        "选择 " + std::to_string(need) + " 张牌作为目标", height);
-        const float top = kDesignHeight * 0.5f + height * 0.5f;
-        float y = top - 100.0f;
+                        "选择 " + std::to_string(need) + " 张牌作为目标", height, width);
+        constexpr int kColumns = 3;
+        const float card_scale = 0.95f;
+        const float card_width = kCardWidth * card_scale;
+        const float card_height = kCardHeight * card_scale;
+        const float spacing = 200.0f;
         for (int i = 0; i < count; ++i)
         {
             const std::size_t index =
                 legal[static_cast<std::size_t>(page * kPageSize + i)];
             const bool chosen =
                 std::find(boss_targets_.begin(), boss_targets_.end(), index) != boss_targets_.end();
-            std::string text = DeckEntryName(deck[index]);
-            if (stamp)
-            {
-                text = "#" + std::to_string(index + 1) + "  " + text;
-                const auto result = cts::content::BossStampForm(deck[index]);
-                if (result && (result->definition != deck[index].definition || result->upgraded != deck[index].upgraded))
-                {
-                    text += "  →  " + DeckEntryName(*result);
-                }
-            }
+            const int column = i % kColumns;
+            const int row = i / kColumns;
+            const float x = kDesignWidth * 0.5f + (static_cast<float>(column) - 1.0f) * spacing;
+            const float y = 450.0f - static_cast<float>(row) * 200.0f;
             if (chosen)
             {
-                text += "  [已选]";
+                auto* highlight = DrawNode::create();
+                theme::DrawPanel(highlight,
+                                 Rect(x - card_width * 0.5f - 7.0f,
+                                      y - card_height * 0.5f - 7.0f,
+                                      card_width + 14.0f, card_height + 14.0f),
+                                 10.0f, theme::ToColor4F(theme::kGold, 0.22f),
+                                 theme::ToColor4F(theme::kGold, 0.95f));
+                relic_modal_->addChild(highlight, 4);
             }
-            auto* button = FlatButton::Create(text, Size(520, 46), [this, id, index, page]() {
+            auto* card = CardView::Create(
+                ToCardViewData(GameSession::BuildCardData(deck[index])));
+            card->setScale(card_scale);
+            card->setPosition(x, y);
+            relic_modal_->addChild(card, 5);
+
+            auto* listener = EventListenerTouchOneByOne::create();
+            listener->setSwallowTouches(true);
+            listener->onTouchBegan = [modal = relic_modal_, card](Touch* touch, Event*) {
+                return modal->isVisible() &&
+                    Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+                        .containsPoint(card->convertToNodeSpace(touch->getLocation()));
+            };
+            listener->onTouchEnded = [this, modal = relic_modal_, card, id, index, page](
+                                         Touch* touch, Event*) {
+                if (!modal->isVisible() ||
+                    !Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+                         .containsPoint(card->convertToNodeSpace(touch->getLocation())))
+                {
+                    return;
+                }
                 const auto it = std::find(boss_targets_.begin(), boss_targets_.end(), index);
                 if (it != boss_targets_.end())
                 {
@@ -631,15 +1513,22 @@ private:
                     Toast::Show(this, "已选满 " + std::to_string(BossTargetCount(id)) + " 张");
                 }
                 ShowBossTargetModal(id, page);
-            });
-            button->setPosition(kDesignWidth * 0.5f, y);
-            relic_modal_->addChild(button);
-            y -= 62.0f;
+            };
+            card->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, card);
         }
-        auto* count_label = theme::MakeLabel(
-            "已选 " + std::to_string(boss_targets_.size()) + " / " + std::to_string(need),
-            14.0f, theme::kTextDim);
-        count_label->setPosition(kDesignWidth * 0.5f, y - 6.0f);
+        std::string summary = "已选 " + std::to_string(boss_targets_.size()) + " / " +
+            std::to_string(need);
+        if (stamp && !boss_targets_.empty() && boss_targets_.front() < deck.size())
+        {
+            const auto result = cts::content::BossStampForm(deck[boss_targets_.front()]);
+            if (result && (result->definition != deck[boss_targets_.front()].definition ||
+                           result->upgraded != deck[boss_targets_.front()].upgraded))
+            {
+                summary += "　复制并升级为 " + DeckEntryName(*result);
+            }
+        }
+        auto* count_label = theme::MakeLabel(summary, 14.0f, theme::kTextDim);
+        count_label->setPosition(kDesignWidth * 0.5f, 610.0f);
         relic_modal_->addChild(count_label);
 
         if (pages > 1)
@@ -647,17 +1536,19 @@ private:
             auto* prev = FlatButton::Create("上一页", Size(160, 42), [this, id, page]() {
                 ShowBossTargetModal(id, page - 1);
             });
-            prev->setPosition(kDesignWidth * 0.5f - 110.0f, 190.0f);
+            prev->SetEnabled(page > 0);
+            prev->setPosition(kDesignWidth * 0.5f - 160.0f, 125.0f);
             relic_modal_->addChild(prev);
             auto* next = FlatButton::Create("下一页", Size(160, 42), [this, id, page]() {
                 ShowBossTargetModal(id, page + 1);
             });
-            next->setPosition(kDesignWidth * 0.5f + 110.0f, 190.0f);
+            next->SetEnabled(page + 1 < pages);
+            next->setPosition(kDesignWidth * 0.5f + 160.0f, 125.0f);
             relic_modal_->addChild(next);
             auto* page_label = theme::MakeLabel(
                 std::to_string(page + 1) + " / " + std::to_string(pages), 14.0f,
                 theme::kTextDim);
-            page_label->setPosition(kDesignWidth * 0.5f, 190.0f);
+            page_label->setPosition(kDesignWidth * 0.5f, 125.0f);
             relic_modal_->addChild(page_label);
         }
 
@@ -673,21 +1564,21 @@ private:
         });
         confirm->SetAccent(true);
         confirm->SetEnabled(static_cast<int>(boss_targets_.size()) == need);
-        confirm->setPosition(kDesignWidth * 0.5f - 120.0f, 120.0f);
+        confirm->setPosition(kDesignWidth * 0.5f - 120.0f, 75.0f);
         relic_modal_->addChild(confirm);
 
         auto* cancel = FlatButton::Create("取消", Size(200, 48), [this]() {
             pending_boss_relic_ = cts::battle::RelicDefinitionId{};
             boss_targets_.clear();
-            ShowBossRelicModalIfAvailable();
+            OpenLootHubSoon();
         });
-        cancel->setPosition(kDesignWidth * 0.5f + 120.0f, 120.0f);
+        cancel->setPosition(kDesignWidth * 0.5f + 120.0f, 75.0f);
         relic_modal_->addChild(cancel);
     }
 
     void ShowBossRelicModalIfAvailable()
     {
-        const auto offer = GameSession::Get().OpenBossRelics();
+        const auto offer = Session().OpenBossRelics();
         if (offer)
         {
             ShowBossRelicModal(*offer);
@@ -715,34 +1606,51 @@ private:
             desc->setPosition(kDesignWidth * 0.5f, y - 28.0f);
             relic_modal_->addChild(desc);
         }
-        auto* hint = theme::MakeLabel("选择遗物；随机牌组变更会先展示结果", 13.0f, theme::kTextDim);
-        hint->setPosition(kDesignWidth * 0.5f, 166.0f);
-        relic_modal_->addChild(hint);
     }
 
+    const std::shared_ptr<TutorialRunContext> tutorial_;
+    TutorialOverlay* tutorial_overlay_ = nullptr;
+    Node* tutorial_exit_ = nullptr;
+    bool tutorial_leaving_ = false;
+    std::string tutorial_deck_summary_;
     std::vector<CardData> choices_;
     std::vector<CardView*> cards_;
+    Node* top_bar_ = nullptr;
+    Label* floor_label_ = nullptr;
     Label* gold_label_ = nullptr;
+    Label* deck_label_ = nullptr;
+    HealthBar* hp_bar_ = nullptr;
     Node* cards_panel_ = nullptr;
     FlatButton* confirm_ = nullptr;
     FlatButton* skip_ = nullptr;
     int selected_ = -1;
     std::optional<std::size_t> group_;
     Node* relic_modal_ = nullptr;
+    Node* inspection_panel_ = nullptr;
+    Node* inspection_cards_ = nullptr;
+    Label* inspection_page_label_ = nullptr;
+    FlatButton* inspection_prev_ = nullptr;
+    FlatButton* inspection_next_ = nullptr;
+    int deck_page_ = 0;
+    int deck_page_count_ = 1;
+    InspectionMode inspection_mode_ = InspectionMode::None;
+    Node* menu_modal_ = nullptr;
+    bool unified_rewards_ = false;
     bool boss_relic_committed_ = false;
+    bool boss_relic_taken_ = false;
     cts::battle::RelicDefinitionId pending_boss_relic_{};
     std::vector<std::size_t> boss_targets_;
 };
 
 } // namespace
 
-Scene* CreateRewardScene()
+Scene* CreateRewardScene(std::shared_ptr<TutorialRunContext> tutorial)
 {
     auto* scene = Scene::create();
-    if (auto* layer = RewardLayer::Create())
-    {
-        scene->addChild(layer);
-    }
+    if (scene == nullptr) return nullptr;
+    auto* layer = RewardLayer::Create(std::move(tutorial));
+    if (layer == nullptr) return nullptr;
+    scene->addChild(layer);
     return scene;
 }
 

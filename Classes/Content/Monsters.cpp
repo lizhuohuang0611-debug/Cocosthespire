@@ -113,6 +113,7 @@ MonsterInfo::MonsterInfo(std::uint32_t number, std::string_view displayName, int
       duo{EnemyDefinitionId{2000 + number}, duoHp.value_or((hp * 9 + 4) / 5), solo.policy},
       opening(initial), ability(rule), moves(std::move(actions)), rotations(std::move(cycles)) {
   solo.monster = duo.monster = ability;
+  duo.soloMaxHp = solo.maxHp;
   solo.openingBlock = duo.openingBlock = opening.block;
   solo.openingArtifact = duo.openingArtifact = opening.artifact;
   if (opening.barricade) solo.openingStatuses.push_back({kBarricadeStatus, 1});
@@ -152,7 +153,8 @@ EnemyPlan MonsterInfo::Decide(const EnemyDecisionView& view, DecisionRandom& ran
   if (ability == Ability::Sleep && local == 0) {
     // 沉睡招式的末尾只按金属化给一次盾，不另叠加固定格挡。
     const auto layers = enemy::Stacks(*it, kMetallicizeStatus);
-    if (layers > 0) result.effects.push_back(enemy::Guard(layers));
+    if (layers > 0) result.effects.push_back(PrimitiveEffectSpec{
+        TargetBinding::Actor, GainBlockSpec{layers, true}});
   }
   if (ability == Ability::Escort && view.enemies.front().hp == 0) {
     result.effects.insert(result.effects.begin(), enemy::Guard(move->allies.block));

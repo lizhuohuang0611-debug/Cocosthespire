@@ -5,6 +5,10 @@
 #include <random>
 #include <utility>
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
+
 #include "Protocol/DiscoveryCodec.h"
 
 namespace cts::network
@@ -268,6 +272,8 @@ bool RoomDiscoveryHost::BuildReply(std::uint64_t queryId,
     reply.roomPhase = phase;
     reply.roomName = roomName_;
     reply.hostName = SanitizeHostName(host->displayName);
+    reply.resumable = session_->Resumable();
+    reply.runId = static_cast<std::uint64_t>(session_->RunId());
     return true;
 }
 
@@ -327,6 +333,10 @@ void RoomDiscoveryHost::Poll()
         }
         bool sendWouldBlock = false;
         const int sent = socket_.SendTo(sourceAddress, sourcePort, bytes, &sendWouldBlock);
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "UDP query from %s:%u reply=%d",
+                            sourceAddress.c_str(), sourcePort, sent);
+#endif
         if (sent < 0 && !sendWouldBlock)
         {
             lastError_ = "failed to send discovery reply";
@@ -473,6 +483,13 @@ bool RoomDiscoveryClient::SendQuery(DiscoveryTimePoint now)
     {
         bool wouldBlock = false;
         const int sent = socket_.SendTo(target, config_.discoveryPort, bytes, &wouldBlock);
+#if defined(__ANDROID__)
+        if (!hasSentQuery_)
+        {
+            __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "UDP query %s:%u sent=%d",
+                                target.c_str(), config_.discoveryPort, sent);
+        }
+#endif
         if (sent == static_cast<int>(bytes.size()))
         {
             sentAny = true;
@@ -490,6 +507,7 @@ bool RoomDiscoveryClient::SendQuery(DiscoveryTimePoint now)
         lastError_ = wouldBlockAny ? "discovery query would block" : "failed to send discovery query";
         return false;
     }
+    lastError_.clear();
     ++queryOrder_;
     sentQueries_.push_back(SentQuery{query.queryId, now, queryOrder_});
     PruneSentQueries(now);
@@ -509,8 +527,11 @@ void RoomDiscoveryClient::HandleReply(const protocol::DiscoveryReply& reply,
     room.playerCount = reply.playerCount;
     room.maxPlayers = reply.maxPlayers;
     room.roomPhase = reply.roomPhase;
-    room.joinable = reply.roomPhase == protocol::DiscoveryRoomPhase::Lobby &&
-                    reply.playerCount < reply.maxPlayers;
+    room.resumable = reply.resumable;
+    room.runId = protocol::RunId{reply.runId};
+    room.joinable = reply.resumable ||
+                    (reply.roomPhase == protocol::DiscoveryRoomPhase::Lobby &&
+                     reply.playerCount < reply.maxPlayers);
 
     for (RoomEntry& entry : rooms_)
     {
@@ -550,6 +571,10 @@ void RoomDiscoveryClient::HandleReply(const protocol::DiscoveryReply& reply,
         }
         rooms_.erase(oldest);
     }
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "CTS_NET", "UDP room from %s:%u", sourceAddress.c_str(),
+                        room.tcpPort);
+#endif
     RoomEntry entry;
     entry.room = std::move(room);
     entry.receivedAt = now;

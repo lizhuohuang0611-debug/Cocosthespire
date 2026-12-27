@@ -484,8 +484,10 @@ struct BattleSetup {
   std::uint64_t seed;
   std::vector<PlayerSetup> players;
   std::vector<EnemyDefinitionId> encounter;
-  // 联机合作规则：攻击型敌人意图命中所有存活玩家；单机保持原目标策略。
+  // 旧调用方的入场元数据；实际敌方攻击规则由权威核心按开战席位数确定。
   bool enemyHitsAllPlayers = false;
+  // Trusted adventure classification; never sent on the wire. Unset retains legacy tuning.
+  std::optional<EnemyScalingProfile> enemyScaling;
 };
 
 /***************************************************************************

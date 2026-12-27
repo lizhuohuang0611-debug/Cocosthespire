@@ -2,6 +2,8 @@
 #ifndef COCOSTHESPIRE_UI_STATUS_ROW_H_
 #define COCOSTHESPIRE_UI_STATUS_ROW_H_
 
+#include <functional>
+#include <optional>
 #include <vector>
 
 #include "cocos2d.h"
@@ -16,6 +18,8 @@ public:
     void SetStatuses(const std::vector<StatusStack>& statuses);
     /// 状态徽章超过该宽度时换行；0 表示不限制。
     void SetMaxWidth(float width);
+    void SetOnInspect(std::function<void(StatusType)> callback) { on_inspect_ = std::move(callback); }
+    std::optional<cocos2d::Rect> BadgeBounds(StatusType type) const;
 
     void onEnter() override;
     void onExit() override;
@@ -23,7 +27,9 @@ public:
 private:
     bool Init();
     void Rebuild();
+    int HitBadge(const cocos2d::Vec2& world_point) const;
     void UpdateHover(const cocos2d::Vec2& world_point);
+    void Inspect(const cocos2d::Vec2& world_point);
     void ShowTooltip(int index);
     void HideTooltip();
 
@@ -33,6 +39,8 @@ private:
     cocos2d::Node* container_ = nullptr;
     cocos2d::Node* tooltip_ = nullptr;
     cocos2d::EventListenerMouse* mouse_listener_ = nullptr;
+    cocos2d::EventListenerTouchOneByOne* touch_listener_ = nullptr;
+    std::function<void(StatusType)> on_inspect_;
     cocos2d::Vec2 last_mouse_;
     bool has_mouse_ = false;
     float max_width_ = 0.0f;

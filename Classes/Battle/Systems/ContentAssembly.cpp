@@ -191,10 +191,17 @@ std::optional<TurnConfig> ContentAssembly::Build(
         break;
       default: break;
     }
+    const auto multiplier = state.enemyScalingMultiplier;
+    auto secondPhaseHp = definition->secondPhaseHp;
+    if (secondPhaseHp) *secondPhaseHp = ScaleEnemyValue(*secondPhaseHp, multiplier);
+    auto openingStatuses = definition->openingStatuses;
+    for (auto& status : openingStatuses) {
+      if (status.status == kMetallicizeStatus) status.stacks = ScaleEnemyValue(status.stacks, multiplier);
+    }
     config.enemies.push_back({enemy.entity, 0, policy, definition->mechanic,
-                              definition->openingBlock, definition->openingArtifact,
-                              definition->secondPhaseHp, parent, definition->openingStatuses,
-                              definition->monster});
+                              ScaleEnemyValue(definition->openingBlock, multiplier),
+                              ScaleEnemyValue(definition->openingArtifact, multiplier),
+                              secondPhaseHp, parent, std::move(openingStatuses), definition->monster});
   }
   std::sort(entities.begin(), entities.end());
   if (std::adjacent_find(entities.begin(), entities.end()) != entities.end()) {

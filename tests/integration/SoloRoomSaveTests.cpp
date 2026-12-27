@@ -189,6 +189,129 @@ void CheckCheckpointStatistics(const std::string& path)
           "v2 save restored the wrong statistics");
 }
 
+RunStatistics SharedTerminalResult()
+{
+    auto result = Result("shared-terminal");
+    auto& fight = result.fights.emplace_back();
+    fight.id = BattleId{1};
+    fight.stage = 1;
+    fight.floor = 1;
+    fight.outcome = BattleOutcome::Victory;
+    fight.seats.resize(result.seats.size());
+    return result;
+}
+
+bool WriteGuestHistoryInChild(const fs::path& directory, bool expectContention = false)
+{
+    std::wstring module(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+    Check(length != 0 && length < module.size(), "could not locate the test executable");
+    module.resize(length);
+    auto command = L"\"" + module + (expectContention ? L"\" --history-guest-blocked \"" : L"\" --history-guest \"") +
+                   directory.native() + L"\"";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION child{};
+    Check(CreateProcessW(module.c_str(), command.data(), nullptr, nullptr, FALSE, 0,
+                         nullptr, nullptr, &startup, &child) != 0, "could not start private guest writer");
+    CloseHandle(child.hThread);
+    const auto wait = WaitForSingleObject(child.hProcess, 10000);
+    DWORD code = 1;
+    const bool success = wait == WAIT_OBJECT_0 && GetExitCodeProcess(child.hProcess, &code) && code == 0;
+    if (wait != WAIT_OBJECT_0) TerminateProcess(child.hProcess, 1);
+    CloseHandle(child.hProcess);
+    return success;
+}
+
+void CheckTerminalArchive(const std::string& savePath)
+{
+    using cocosthespire::ArchiveTerminalRun;
+    using cocosthespire::HasPendingRunHistory;
+    using cocosthespire::LoadRunHistory;
+    using cocosthespire::RetryPendingRunHistory;
+    const auto historyPath = fs::u8path(savePath).replace_filename("cts_run_history.dat");
+    auto sidecar = historyPath;
+    sidecar += ".lock";
+    const auto saveBytes = ReadFile(savePath);
+    Check(RetryPendingRunHistory() && !HasPendingRunHistory(), "empty pending history did not succeed");
+
+    auto ignored = Result("not-terminal");
+    ignored.outcome.reset();
+    Check(ArchiveTerminalRun(ignored), "unfinished result was not skipped");
+    ignored.outcome = static_cast<BattleOutcome>(127);
+    Check(ArchiveTerminalRun(ignored), "unknown outcome was not skipped");
+    ignored.outcome = BattleOutcome::Defeat;
+    ignored.assisted = true;
+    Check(ArchiveTerminalRun(ignored), "assisted defeat was not skipped");
+    ignored.assisted = false;
+    ignored.active.emplace();
+    Check(ArchiveTerminalRun(ignored), "live statistics were not skipped");
+    ignored.active.reset();
+    ignored.seats.clear();
+    Check(ArchiveTerminalRun(ignored) && !HasPendingRunHistory() && !fs::exists(historyPath),
+          "malformed statistics queued or created history");
+
+    auto defeat = Result("actual-defeat");
+    defeat.outcome = BattleOutcome::Defeat;
+    Check(ArchiveTerminalRun(defeat) && !HasPendingRunHistory(), "defeat was not archived immediately");
+    const auto before = ReadFile(historyPath.u8string());
+    Check(ArchiveTerminalRun(defeat) && ReadFile(historyPath.u8string()) == before,
+          "archiving the same result twice changed the file");
+
+    // Deny replacement of the data file but allow the read/merge to succeed.
+    const auto dataLock = CreateFileW(historyPath.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(dataLock != INVALID_HANDLE_VALUE, "cannot lock private history data");
+    const bool deferred = !ArchiveTerminalRun(Result("deferred-victory")) &&
+                          HasPendingRunHistory() && !RetryPendingRunHistory();
+    CloseHandle(dataLock);
+    Check(deferred && ReadFile(historyPath.u8string()) == before,
+          "replacement failure lost pending work or changed history");
+
+    // Hold the same OS-sidecar lock as a concurrent process; the retry must fail quickly,
+    // preserve the old pending result, and deduplicate/enrich newer pending reports.
+    const auto sidecarLock = CreateFileW(sidecar.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(sidecarLock != INVALID_HANDLE_VALUE, "cannot lock private history sidecar");
+    auto host = SharedTerminalResult();
+    const bool firstDeferred = !ArchiveTerminalRun(host);
+    host.fights.front().replayAttempt = 42;
+    const bool richerDeferred = !ArchiveTerminalRun(host);
+    host.outcome = BattleOutcome::Defeat;
+    host.fights.front().replayAttempt = 99;
+    const bool mismatchDeferred = !ArchiveTerminalRun(host) && !RetryPendingRunHistory();
+    const bool guestDeferred = WriteGuestHistoryInChild(historyPath.parent_path(), true);
+    CloseHandle(sidecarLock);
+    Check(firstDeferred && richerDeferred && mismatchDeferred && guestDeferred && HasPendingRunHistory() &&
+              ReadFile(historyPath.u8string()) == before,
+          "sidecar contention did not defer and preserve terminal results");
+
+    // A guest can publish the public record while the host is waiting to retry.
+    Check(WriteGuestHistoryInChild(historyPath.parent_path()), "guest could not publish after releasing the sidecar");
+    Check(RetryPendingRunHistory() && RetryPendingRunHistory() && !HasPendingRunHistory(),
+          "pending history did not clear on successful retry");
+    const auto history = LoadRunHistory();
+    Check(history.size() == 4 && history[0].id == "deferred-victory" && history[1].id == "guest-only" &&
+              history[2].id == "shared-terminal" && history[2].outcome == BattleOutcome::Victory &&
+              history[2].fights.at(0).replayAttempt == 42 && history[3].id == "actual-defeat",
+          "retry lost an independent guest result, duplicated a run, or attached the wrong replay");
+
+    const auto overflowLock = CreateFileW(sidecar.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(overflowLock != INVALID_HANDLE_VALUE, "cannot relock private history sidecar");
+    bool allDeferred = true;
+    for (int i = 0; i <= 101; ++i)
+        if (ArchiveTerminalRun(Result("pending-" + std::to_string(i)))) allDeferred = false;
+    CloseHandle(overflowLock);
+    Check(allDeferred && HasPendingRunHistory() && RetryPendingRunHistory() && !HasPendingRunHistory(),
+          "bounded pending history did not retry");
+    const auto bounded = LoadRunHistory();
+    Check(bounded.size() == 100 && bounded.front().id == "pending-101" && bounded.back().id == "pending-2" &&
+              ReadFile(savePath) == saveBytes,
+          "pending history did not retain the newest results or changed the private solo save");
+    Check(fs::remove(historyPath), "could not reset private history fixture");
+}
+
 void CheckRunHistory(const std::string& savePath)
 {
     using cocosthespire::LoadRunHistory;
@@ -236,15 +359,96 @@ void CheckRunHistory(const std::string& savePath)
     for (std::size_t i = 0; i < history.size(); ++i)
         Check(history[i].id == "result-" + std::to_string(100 - i), "history order or eviction was wrong");
 
-    auto corrupt = ReadFile(historyPath.u8string());
+    const auto intact = ReadFile(historyPath.u8string());
+    auto corrupt = intact;
     corrupt.pop_back();
     std::ofstream file(historyPath, std::ios::binary | std::ios::trunc);
     file.write(corrupt.data(), static_cast<std::streamsize>(corrupt.size()));
     file.close();
     Check(static_cast<bool>(file), "could not corrupt private history fixture");
     Check(LoadRunHistory().empty() && !StoreRunHistory(Result("new-result")) &&
-              ReadFile(historyPath.u8string()) == corrupt && ReadFile(savePath) == saveBytes,
-          "decode failure exposed partial history, erased history, or changed the solo save");
+              !cocosthespire::ArchiveTerminalRun(Result("new-result")) &&
+              cocosthespire::HasPendingRunHistory() && LoadRunHistory().empty() &&
+              !cocosthespire::RetryPendingRunHistory() && ReadFile(historyPath.u8string()) == corrupt &&
+              ReadFile(savePath) == saveBytes,
+          "decode failure exposed partial history, erased history, or lost the pending result");
+
+    file.open(historyPath, std::ios::binary | std::ios::trunc);
+    file.write(intact.data(), static_cast<std::streamsize>(intact.size()));
+    file.close();
+    Check(static_cast<bool>(file) && cocosthespire::RetryPendingRunHistory() &&
+              !cocosthespire::HasPendingRunHistory(), "repair did not let the pending result clear");
+    const auto recovered = LoadRunHistory();
+    Check(!recovered.empty() && recovered.front().id == "new-result", "the pending result did not persist");
+}
+
+void CheckAbandonedHistory(const std::string& savePath)
+{
+    using cocosthespire::ArchiveTerminalRun;
+    using cocosthespire::HasPendingRunHistory;
+    using cocosthespire::LoadRunHistory;
+    using cocosthespire::RetryPendingRunHistory;
+    using cocosthespire::StoreRunHistory;
+    const auto completedPath = fs::u8path(savePath).replace_filename("cts_run_history.dat");
+    const auto abandonedPath = fs::u8path(savePath).replace_filename("cts_abandoned_history.dat");
+    Check(fs::remove(completedPath), "could not reset completed history fixture");
+    Check(StoreRunHistory(Result("legacy-win", 10)), "could not create completed history");
+    const auto legacyBytes = ReadFile(completedPath.u8string());
+    Check(legacyBytes.compare(0, 8, "CTSHIST1") == 0 && legacyBytes.compare(16, 7, "CTSREC2") == 0,
+          "completed history format changed");
+
+    auto quit = SharedTerminalResult();
+    quit.id = "surrendered";
+    quit.startedAt = 20;
+    quit.outcome.reset();
+    quit.abandoned = true;
+    quit.fights.front().outcome.reset();
+    quit.fights.front().abandoned = true;
+    Check(ArchiveTerminalRun(quit) && !HasPendingRunHistory() && ReadFile(completedPath.u8string()) == legacyBytes &&
+              ReadFile(abandonedPath.u8string()).compare(16, 7, "CTSREC4") == 0,
+          "archiving abandonment changed completed history or did not write a local-only record");
+
+    auto mismatch = quit;
+    mismatch.fights.front().rounds = 1;
+    mismatch.fights.front().replayAttempt = 99;
+    Check(StoreRunHistory(mismatch), "conflicting abandonment should be a no-op");
+    auto history = LoadRunHistory();
+    Check(history.size() == 2 && history[0].id == quit.id && history[0].fights.at(0).replayAttempt == 0 &&
+              history[1].id == "legacy-win", "combined history attached a mismatched replay or sorted incorrectly");
+    quit.fights.front().replayAttempt = 42;
+    Check(StoreRunHistory(quit), "could not enrich matching abandonment with a replay reference");
+    history = LoadRunHistory();
+    Check(history.size() == 2 && history[0].abandoned && history[0].fights.at(0).abandoned &&
+              history[0].fights.at(0).replayAttempt == 42, "local abandonment lost its fight or replay reference");
+
+    auto sidecar = abandonedPath;
+    sidecar += ".lock";
+    const auto lock = CreateFileW(sidecar.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(lock != INVALID_HANDLE_VALUE, "cannot lock abandoned history sidecar");
+    auto deferred = quit;
+    deferred.id = "shared-outcome";
+    deferred.startedAt = 40;
+    const bool queued = !ArchiveTerminalRun(deferred) && HasPendingRunHistory();
+    auto actual = Result(deferred.id, 30);
+    actual.outcome = BattleOutcome::Defeat;
+    const bool completed = ArchiveTerminalRun(actual) && !RetryPendingRunHistory() && HasPendingRunHistory();
+    CloseHandle(lock);
+    Check(queued && completed && RetryPendingRunHistory() && !HasPendingRunHistory() &&
+              ReadFile(abandonedPath.u8string()).find(deferred.id) != std::string::npos,
+          "blocked abandoned history prevented a completed run from archiving or lost the retry");
+    history = LoadRunHistory();
+    Check(history.size() == 3 && history[0].id == actual.id && history[0].outcome == BattleOutcome::Defeat &&
+              !history[0].abandoned && history[0].fights.empty() && history[1].id == quit.id &&
+              history[2].id == "legacy-win", "an abandoned duplicate hid or altered a real result");
+
+    std::ofstream corrupt(abandonedPath, std::ios::binary | std::ios::trunc);
+    corrupt.put('!');
+    corrupt.close();
+    history = LoadRunHistory();
+    Check(static_cast<bool>(corrupt) && history.size() == 2 && history[0].id == actual.id &&
+              history[1].id == "legacy-win" && !StoreRunHistory(quit) && ReadFile(abandonedPath.u8string()) == "!",
+          "corrupt abandoned history affected completed history or was overwritten");
 }
 
 void CheckShop(const std::string& path)
@@ -291,6 +495,16 @@ void CheckShop(const std::string& path)
               session.gold() == spent && session.deck().size() == deck + 1 &&
               session.held_potions().size() == 1 && session.OpenShopStock()->cards.at(0).sold &&
               session.EnterNode(1), "completed purchase or route did not survive Continue");
+    Check(!session.SaveRoomEntry(path + "/invalid") && session.SaveRoomEntry(path),
+          "second shop entrance could not be retried after a failed write");
+    const auto previous = ReadFile(path);
+    Check(session.BuyShopCard(0) && !session.SaveCompletedRoom(path + "/invalid") &&
+              session.HasOpenRoomTransaction() && session.LeaveCompletedRoomWithoutSaving() &&
+              !session.HasRoomEntryCheckpoint() && !session.HasOpenRoomTransaction() &&
+              !session.LeaveCompletedRoomWithoutSaving() && ReadFile(path) == previous,
+          "failed shop save blocked safe exit or damaged the prior checkpoint");
+    Check(session.SaveGame(path) && session.LoadGame(path) && !session.ShouldResumeRoom() &&
+              session.deck().size() == deck + 2, "later save lost the pending shop purchase");
 }
 
 void StartEvent(const std::string& path, EventId id)
@@ -324,7 +538,7 @@ void CheckEventChoices(const std::string& path)
     const auto entry = ReadFile(path);
     const auto deck = session.deck().size();
     Check(session.Vote(1) && session.SettleEvent() && session.NextEventCardGroup() == 0 &&
-              !session.SaveCompletedRoom(path), "event commit allowed with open reward groups");
+              !session.SaveCompletedRoom(path) && !session.LeaveCompletedRoomWithoutSaving(), "event commit allowed with open reward groups");
     Check(session.ChooseEventCard(0, 0) && session.NextEventCardGroup() == 1 &&
               session.ChooseEventCard(1, std::nullopt) && session.deck().size() == deck + 1 &&
               !session.SaveGame(path) && ReadFile(path) == entry,
@@ -339,7 +553,7 @@ void CheckEventChoices(const std::string& path)
           "event completion did not persist or could reward twice");
 }
 
-void CheckEventWin(const std::string& path, EventId id)
+void CheckEventWinPath(const std::string& path, EventId id, bool skipSave)
 {
     auto& session = GameSession::Get();
     const bool arena = id == EventId::T23;
@@ -354,12 +568,22 @@ void CheckEventWin(const std::string& path, EventId id)
     if (!arena)
     {
         Check(session.PendingCardRewardGroup().has_value() && !session.SaveWonEvent(path) &&
+                  !session.ContinueWonEventWithoutSaving() &&
                   ReadFile(path) == entry, "normal-fight victory checkpoint bypassed unresolved card rewards");
         while (const auto group = session.PendingCardRewardGroup())
         {
             Check(session.OpenCardRewards(*group).has_value() && session.ChooseCard(std::nullopt, *group),
                   "could not skip normal-fight card reward");
         }
+    }
+    if (skipSave)
+    {
+        Check(!session.SaveWonEvent(path + "/invalid") && !session.LeaveCompletedRoomWithoutSaving() &&
+                  session.ContinueWonEventWithoutSaving() && !session.ContinueWonEventWithoutSaving() &&
+                  !session.LeaveCompletedRoomWithoutSaving() && session.HasOpenRoomTransaction() &&
+                  (!arena || session.Vote(0)) && session.SettleEvent() && ReadFile(path) == entry,
+              "victory retry fallback should preserve the checkpoint and require event settlement");
+        return;
     }
     Check(session.current_event()->phase == nextPhase && session.SaveWonEvent(path),
           "won event could not checkpoint its continuing phase");
@@ -389,12 +613,38 @@ void CheckEventWin(const std::string& path, EventId id)
               session.gold() == gold + (arena ? 45 : 20) && !session.SettleEvent(),
           "won event could not complete exactly once");
 }
+
+void CheckEventWin(const std::string& path, EventId id)
+{
+    CheckEventWinPath(path, id, true);
+    CheckEventWinPath(path, id, false);
+}
 } // namespace
 
 int wmain(int argc, wchar_t** argv)
 {
     try
     {
+        const std::wstring_view mode = argc == 3 ? argv[1] : L"";
+        if (mode == L"--history-guest" || mode == L"--history-guest-blocked")
+        {
+            const fs::path directory(argv[2]);
+            Check(directory.is_absolute() && directory.filename().native().find(L"solo-save-测试-") == 0 &&
+                      fs::is_directory(directory), "guest path was not a private fixture");
+            Check(SetEnvironmentVariableW(L"CTS_SAVE_DIR", directory.c_str()) != 0, "guest CTS_SAVE_DIR failed");
+            Check(fs::u8path(cocosthespire::SaveFilePath()).parent_path() == directory, "guest save escaped its fixture");
+            if (mode == L"--history-guest-blocked")
+            {
+                Check(!cocosthespire::StoreRunHistory(SharedTerminalResult()) &&
+                          !cocosthespire::HasPendingRunHistory(), "direct guest store bypassed the sidecar or queued work");
+            }
+            else
+            {
+                Check(cocosthespire::StoreRunHistory(SharedTerminalResult()) &&
+                          cocosthespire::StoreRunHistory(Result("guest-only")), "guest could not write private history");
+            }
+            return 0;
+        }
         Check(argc == 2, "provide an absolute private test build directory");
         PrivateSaveDirectory directory{argv[1]};
         const auto path = cocosthespire::SaveFilePath();
@@ -404,7 +654,9 @@ int wmain(int argc, wchar_t** argv)
         CheckEventWin(path, EventId::T23);
         CheckEventWin(path, EventId::T06);
         CheckCheckpointStatistics(path);
+        CheckTerminalArchive(path);
         CheckRunHistory(path);
+        CheckAbandonedHistory(path);
         std::cout << "[PASS] solo shop/event rollback, legacy/stable saves, and local run history\n";
         return 0;
     }

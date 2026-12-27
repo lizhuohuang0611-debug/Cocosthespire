@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 4.2)
-project(CocosTheSpire VERSION 0.2.5 LANGUAGES C CXX)
+include(cmake/GameSources.cmake)
+project(CocosTheSpire VERSION ${CTS_GAME_VERSION} LANGUAGES C CXX)
 set(CTS_VERSION_LABEL "v${CocosTheSpire_VERSION}")
 
 # Core and test configuration
@@ -14,6 +15,7 @@ add_subdirectory(Classes/Core)
 add_subdirectory(Classes/Content)
 add_subdirectory(Classes/Protocol)
 add_subdirectory(Classes/Network)
+add_subdirectory(Classes/Records)
 
 if(BUILD_TESTING)
     add_subdirectory(tests/core)
@@ -57,85 +59,7 @@ add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core
 configure_file(Classes/App/ProjectVersion.h.in generated/App/ProjectVersion.h @ONLY)
 
 add_executable(CocosTheSpire WIN32
-    Classes/App/AppDelegate.cpp
-    Classes/App/AppDelegate.h
-    Classes/Audio/MusicManager.cpp
-    Classes/Audio/MusicManager.h
-    Classes/Common/AdventureSave.cpp
-    Classes/Common/AdventureSave.h
-    Classes/Common/BattleApi.h
-    Classes/Common/BattleFacadeAdapter.cpp
-    Classes/Common/BattleFacadeAdapter.h
-    Classes/Common/BattleViewState.h
-    Classes/Common/BossTestConfig.h
-    Classes/Common/Constants.h
-    Classes/Common/Display.cpp
-    Classes/Common/Display.h
-    Classes/Common/GameSession.cpp
-    Classes/Common/GameSession.h
-    Classes/Common/GameTypes.h
-    Classes/Common/IBattleFacade.h
-    Classes/Common/IBattleViewClient.h
-    Classes/Common/OnlineGame.cpp
-    Classes/Common/OnlineGame.h
-    Classes/Common/RelicInfo.h
-    Classes/Common/RunHistory.cpp
-    Classes/Common/RunHistory.h
-    Classes/Common/SceneRouter.cpp
-    Classes/Common/SceneRouter.h
-    Classes/Common/UiRandom.h
-    Classes/Integration/AdventureBattleView.cpp
-    Classes/Integration/AdventureBattleView.h
-    Classes/Integration/LocalBattleView.cpp
-    Classes/Integration/LocalBattleView.h
-    Classes/Integration/OnlineBattleView.cpp
-    Classes/Integration/OnlineBattleView.h
-    Classes/Integration/TestContent.h
-    Classes/Mock/MockBattleClient.cpp
-    Classes/Mock/MockBattleClient.h
-    Classes/Mock/MockBattleFacade.cpp
-    Classes/Mock/MockBattleFacade.h
-    Classes/Mock/MockContent.cpp
-    Classes/Mock/MockContent.h
-    Classes/Scenes/BattleScene.cpp
-    Classes/Scenes/BattleScene.h
-    Classes/Scenes/BossTestScene.cpp
-    Classes/Scenes/CharacterSelectScene.cpp
-    Classes/Scenes/MainMenuScene.cpp
-    Classes/Scenes/MapScene.cpp
-    Classes/Scenes/OnlineMapScene.cpp
-    Classes/Scenes/OnlineScene.cpp
-    Classes/Scenes/ResultScene.cpp
-    Classes/Scenes/RewardScene.cpp
-    Classes/Scenes/Scenes.h
-    Classes/Scenes/TutorialDemos.h
-    Classes/Scenes/TutorialCombatDemo.cpp
-    Classes/Scenes/TutorialRouteDemo.cpp
-    Classes/UI/BattleLogView.cpp
-    Classes/UI/BattleLogView.h
-    Classes/UI/BattleMapPreview.cpp
-    Classes/UI/BattleMapPreview.h
-    Classes/UI/CardView.cpp
-    Classes/UI/CardView.h
-    Classes/UI/EnergyOrb.cpp
-    Classes/UI/EnergyOrb.h
-    Classes/UI/HandLayout.cpp
-    Classes/UI/HandLayout.h
-    Classes/UI/HealthBar.cpp
-    Classes/UI/HealthBar.h
-    Classes/UI/RelicBar.cpp
-    Classes/UI/RelicBar.h
-    Classes/UI/IntentBadge.cpp
-    Classes/UI/IntentBadge.h
-    Classes/UI/RunRecap.cpp
-    Classes/UI/RunRecap.h
-    Classes/UI/StatusRow.cpp
-    Classes/UI/StatusRow.h
-    Classes/UI/Theme.cpp
-    Classes/UI/Theme.h
-    Classes/UI/Toast.cpp
-    Classes/UI/Toast.h
-    proj.win32/main.cpp
+    ${CTS_GAME_SOURCES} proj.win32/main.cpp
 )
 target_include_directories(CocosTheSpire PRIVATE Classes "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(CocosTheSpire
@@ -144,6 +68,7 @@ target_link_libraries(CocosTheSpire
     cts_content
     cts_network
     cts_protocol
+    cts_replays
 )
 set_target_properties(CocosTheSpire PROPERTIES
     OUTPUT_NAME "${PROJECT_NAME}-${CTS_VERSION_LABEL}"

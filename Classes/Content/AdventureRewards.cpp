@@ -136,11 +136,15 @@ bool AdventureRun::RequiresBossChoice() const {
 }
 
 std::optional<BossRelicOffer> AdventureRun::OpenBossRelics(PlayerId player) {
+  if (statistics_.abandoned) return std::nullopt;
   const auto& rooms = rooms_.Rooms();
   const auto* p = resources_.Find(player);
-  if (session_ || !p || !battleCleared_ || !rooms.Current() || !rooms.Map().boss ||
-      resources_.Assets(player)->potions.pending() ||
+  const bool reward_phase = InVictoryRewardPhase();
+  if ((session_ && !reward_phase) || !p || (!battleCleared_ && !reward_phase) ||
+      !rooms.Current() || !rooms.Map().boss ||
       rooms.Visited(*rooms.Current())->type != RoomType::Boss) return std::nullopt;
+  if (!reward_phase && resources_.Players().size() > 1 &&
+      resources_.Assets(player)->potions.pending()) return std::nullopt;
   auto& assets = resources_.assets_.at(player);
   if (!IssueBossOffer(*p, assets, *rooms.Map().boss)) return std::nullopt;
   return *assets.bosses.Issued(*rooms.Map().boss);
@@ -148,9 +152,13 @@ std::optional<BossRelicOffer> AdventureRun::OpenBossRelics(PlayerId player) {
 
 bool AdventureRun::ChooseBossRelic(PlayerId player, StageBoss boss, RelicDefinitionId id,
                                     const std::vector<std::size_t>& targets) {
+  if (statistics_.abandoned) return false;
   auto* current = resources_.Find(player);
-  if (session_ || !battleCleared_ || !current || rooms_.Rooms().Map().boss != boss ||
-      !rooms_.Rooms().Current() || rooms_.Rooms().Visited(*rooms_.Rooms().Current())->type != RoomType::Boss ||
+  const bool reward_phase = InVictoryRewardPhase();
+  if ((session_ && !reward_phase) || (!battleCleared_ && !reward_phase) || !current ||
+      rooms_.Rooms().Map().boss != boss ||
+      !rooms_.Rooms().Current() || rooms_.Rooms().Visited(*rooms_.Rooms().Current())->type != RoomType::Boss) return false;
+  if (!reward_phase && resources_.Players().size() > 1 &&
       resources_.Assets(player)->potions.pending()) return false;
   const auto* offer = resources_.Assets(player)->bosses.Issued(boss);
   if (!offer || offer->selected || !HasBossEffect(id)) return false;
@@ -190,6 +198,7 @@ bool AdventureRun::ChooseBossRelic(PlayerId player, StageBoss boss, RelicDefinit
     p.canGainPotion = false;
     assets.potions.canGainPotion = false;
     assets.drops.clear();
+    assets.dropSources.clear();
     assets.mapPotions.clear();
     assets.startingPotion.reset();
     assets.pending.erase(std::remove_if(assets.pending.begin(), assets.pending.end(), [](const auto& x) {
@@ -218,7 +227,9 @@ void AdventureRun::PayCombatLoot(EventPlayer& p, RoomType type) {
       ? std::min(100, baseChance + 20) : baseChance;
   if (p.canGainPotion && (assets.relics.count(UncommonRelic(14)) ||
       random.uniformIndex(100) < static_cast<unsigned>(potionChance))) {
-    if (auto potion = RollPotion(p.character, std::nullopt, random)) assets.drops.push_back(*potion);
+    if (auto potion = RollPotion(p.character, std::nullopt, random)) {
+      assets.QueuePotionDrop(*potion, PotionRewardSource::Battle);
+    }
   }
 }
 
@@ -248,7 +259,7 @@ bool AdventureRun::PrepareShop(AdventureResources& resources, int stage, MapNode
 bool AdventureRun::CurrentShop(PlayerId player, int stage, MapNodeId node) const {
   const auto& rooms = rooms_.Rooms();
   const auto* assets = resources_.Assets(player);
-  return !session_ && resources_.Ready() && assets && rooms.Map().stage == stage &&
+  return !statistics_.abandoned && !session_ && resources_.Ready() && assets && rooms.Map().stage == stage &&
          rooms.Current() == node && rooms.Visited(node)->type == RoomType::Shop && assets->shops.count({stage, node});
 }
 
@@ -305,7 +316,7 @@ bool AdventureRun::BuyPotion(PlayerId player, int stage, MapNodeId node, std::si
 
 bool AdventureRun::UsePotionOutsideBattle(PlayerId player, std::size_t slot) {
   auto* p = resources_.Find(player);
-  if (session_ || won_ || !p) return false;
+  if (statistics_.abandoned || session_ || won_ || !p) return false;
   auto& assets = resources_.assets_.at(player);
   const auto& bag = assets.potions.held();
   if (slot >= bag.size()) return false;
@@ -318,18 +329,41 @@ bool AdventureRun::UsePotionOutsideBattle(PlayerId player, std::size_t slot) {
   return true;
 }
 
-std::optional<PotionId> AdventureRun::RevealPotion(PlayerId player) {
+std::optional<PotionId> AdventureRun::RevealPotion(PlayerId player,
+                                                  std::optional<PotionRewardSource> source) {
   const auto* p = resources_.Find(player);
-  if (session_ || won_ || !p || p->hp <= 0 || !p->canGainPotion) return std::nullopt;
+  if (statistics_.abandoned || (session_ && !InVictoryRewardPhase()) || won_ || !p ||
+      p->hp <= 0 || !p->canGainPotion) return std::nullopt;
   auto& assets = resources_.assets_.at(player);
-  if (assets.potions.pending()) return assets.potions.pending();
-  if (const auto rarity = resources_.NextPotion(player)) {
+  const auto requestSource = resources_.NextPotionSource(player);
+  if (assets.potions.pending()) {
+    const auto pendingSource = assets.showingDrop
+        ? (assets.dropSources.empty() ? std::nullopt : assets.dropSources.front()) : requestSource;
+    return !source || source == pendingSource ? assets.potions.pending() : std::nullopt;
+  }
+  if (requestSource && (!source || source == requestSource)) {
+    const auto rarity = resources_.NextPotion(player);
     RoomRandom random(seed_, player, rooms_.Rooms().Map().stage, assets.potionRolls, 0x50544E00u);
     const auto id = RollPotion(p->character, rarity, random);
     if (!id || !resources_.OfferPotion(player, *id)) return std::nullopt;
     ++assets.potionRolls;
-  } else if (!assets.drops.empty() && assets.potions.OfferSaved(assets.drops.front())) {
-    assets.showingDrop = true;
+  } else if (!assets.drops.empty()) {
+    std::size_t index = 0;
+    if (source) {
+      const auto found = std::find(assets.dropSources.begin(), assets.dropSources.end(), source);
+      if (found == assets.dropSources.end()) return std::nullopt;
+      index = static_cast<std::size_t>(found - assets.dropSources.begin());
+    }
+    if (assets.potions.OfferSaved(assets.drops[index])) {
+      // ResolvePotion removes the pending front. Rotate only the selected entry,
+      // preserving the relative order of all other rewards (and the solo save format).
+      std::rotate(assets.drops.begin(), assets.drops.begin() + index, assets.drops.begin() + index + 1);
+      if (!assets.dropSources.empty()) {
+        std::rotate(assets.dropSources.begin(), assets.dropSources.begin() + index,
+                    assets.dropSources.begin() + index + 1);
+      }
+      assets.showingDrop = true;
+    }
   }
   return assets.potions.pending();
 }

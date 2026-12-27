@@ -156,9 +156,9 @@ CombatantView ReadCombatantView(BinaryReader& reader)
     return value;
 }
 
-void Write(BinaryWriter& writer, const CardView& value)
+template <typename CardFace>
+void WriteCardFace(BinaryWriter& writer, const CardFace& value)
 {
-    WriteId(writer, value.id);
     WriteId(writer, value.definition);
     writer.Bool(value.upgraded);
     writer.I32(value.energyCost);
@@ -168,12 +168,11 @@ void Write(BinaryWriter& writer, const CardView& value)
     writer.U8(value.replay);
 }
 
-CardView ReadCardView(BinaryReader& reader)
+template <typename CardFace>
+void ReadCardFace(BinaryReader& reader, CardFace& value)
 {
     constexpr std::uint8_t kAddedKeywordMask = 0x0F;
     constexpr std::uint8_t kMaxReplay = 32;
-    CardView value;
-    value.id = ReadId<CardInstanceId>(reader);
     value.definition = ReadId<CardDefinitionId>(reader);
     value.upgraded = reader.Bool();
     value.energyCost = reader.I32();
@@ -185,6 +184,19 @@ CardView ReadCardView(BinaryReader& reader)
     {
         reader.Fail();
     }
+}
+
+void Write(BinaryWriter& writer, const CardView& value)
+{
+    WriteId(writer, value.id);
+    WriteCardFace(writer, value);
+}
+
+CardView ReadCardView(BinaryReader& reader)
+{
+    CardView value;
+    value.id = ReadId<CardInstanceId>(reader);
+    ReadCardFace(reader, value);
     return value;
 }
 
@@ -359,6 +371,34 @@ BattleViewStamp ReadBattleViewStamp(BinaryReader& reader)
     return value;
 }
 
+void Write(BinaryWriter& writer, const PrivatePileView& value)
+{
+    WriteId(writer, value.owner);
+    const auto writePile = [&](const std::vector<PileCardFace>& pile) {
+        WriteVector(writer, pile, [&](const PileCardFace& card) { WriteCardFace(writer, card); });
+    };
+    writePile(value.draw);
+    writePile(value.discard);
+    writePile(value.exhaust);
+}
+
+PrivatePileView ReadPrivatePileView(BinaryReader& reader)
+{
+    PrivatePileView value;
+    value.owner = ReadId<PlayerId>(reader);
+    const auto readPile = [&]() {
+        return ReadVector<PileCardFace>(reader, [&]() {
+            PileCardFace card;
+            ReadCardFace(reader, card);
+            return card;
+        });
+    };
+    value.draw = readPile();
+    value.discard = readPile();
+    value.exhaust = readPile();
+    return value;
+}
+
 void Write(BinaryWriter& writer, const BattleSnapshot& value)
 {
     Write(writer, value.stamp);
@@ -368,6 +408,7 @@ void Write(BinaryWriter& writer, const BattleSnapshot& value)
     WriteOptional(writer, value.pendingChoice, [&](const ChoiceView& choice) { Write(writer, choice); });
     WriteOptional(writer, value.outcome, [&](BattleOutcome outcome) { WriteEnum(writer, outcome); });
     writer.U64(value.lastEvent);
+    WriteOptional(writer, value.privatePiles, [&](const PrivatePileView& piles) { Write(writer, piles); });
 }
 
 BattleSnapshot ReadBattleSnapshot(BinaryReader& reader)
@@ -380,6 +421,7 @@ BattleSnapshot ReadBattleSnapshot(BinaryReader& reader)
     value.pendingChoice = ReadOptional<ChoiceView>(reader, [&]() { return ReadChoiceView(reader); });
     value.outcome = ReadOptional<BattleOutcome>(reader, [&]() { return ReadEnum(reader, BattleOutcome::Defeat); });
     value.lastEvent = reader.U64();
+    value.privatePiles = ReadOptional<PrivatePileView>(reader, [&]() { return ReadPrivatePileView(reader); });
     return value;
 }
 
@@ -1227,6 +1269,7 @@ void Write(BinaryWriter& writer, const RoomPlayer& value)
     writer.String(value.displayName);
     writer.Bool(value.ready);
     writer.Bool(value.isHost);
+    writer.Bool(value.connected);
 }
 
 RoomPlayer ReadRoomPlayer(BinaryReader& reader)
@@ -1236,6 +1279,7 @@ RoomPlayer ReadRoomPlayer(BinaryReader& reader)
     value.displayName = reader.String();
     value.ready = reader.Bool();
     value.isHost = reader.Bool();
+    value.connected = reader.Bool();
     return value;
 }
 
@@ -1272,6 +1316,7 @@ void WritePayload(BinaryWriter& writer, const Message& message)
             writer.U64(value.room);
             writer.Bool(value.hasRoom);
             writer.String(value.displayName);
+            writer.String(value.credential);
         }
         else if constexpr (std::is_same_v<T, JoinRoomResponse>)
         {
@@ -1279,6 +1324,9 @@ void WritePayload(BinaryWriter& writer, const Message& message)
             WriteEnum(writer, value.reason);
             Write(writer, value.state);
             WriteId(writer, value.player);
+            WriteId(writer, value.runId);
+            writer.String(value.issuedCredential);
+            writer.Bool(value.resumed);
         }
         else if constexpr (std::is_same_v<T, RoomStateUpdate>)
         {
@@ -1344,6 +1392,20 @@ void WritePayload(BinaryWriter& writer, const Message& message)
             writer.U32(static_cast<std::uint32_t>(value.payload.size()));
             writer.Raw(value.payload.data(), value.payload.size());
         }
+        else if constexpr (std::is_same_v<T, LeaveRoomRequest>)
+        {
+            WriteEnum(writer, value.reason);
+        }
+        else if constexpr (std::is_same_v<T, LeaveRoomAck>)
+        {
+            writer.Bool(value.accepted);
+        }
+        else if constexpr (std::is_same_v<T, RoomPausedNotice>)
+        {
+            WriteEnum(writer, value.reason);
+            writer.U64(value.room);
+            WriteId(writer, value.runId);
+        }
     }, message);
 }
 
@@ -1365,14 +1427,35 @@ void ReadJoinRoomRequest(BinaryReader& reader, JoinRoomRequest& value)
     value.room = reader.U64();
     value.hasRoom = reader.Bool();
     value.displayName = reader.String();
+    value.credential = reader.String();
 }
 
 void ReadJoinRoomResponse(BinaryReader& reader, JoinRoomResponse& value)
 {
     value.accepted = reader.Bool();
-    value.reason = ReadEnum(reader, JoinRejectReason::InvalidName);
+    value.reason = ReadEnum(reader, JoinRejectReason::RoomCompleted);
     value.state = ReadRoomState(reader);
     value.player = ReadId<PlayerId>(reader);
+    value.runId = ReadId<RunId>(reader);
+    value.issuedCredential = reader.String();
+    value.resumed = reader.Bool();
+}
+
+void ReadLeaveRoomRequest(BinaryReader& reader, LeaveRoomRequest& value)
+{
+    value.reason = ReadEnum(reader, LeaveRoomReason::SavedAndQuit);
+}
+
+void ReadLeaveRoomAck(BinaryReader& reader, LeaveRoomAck& value)
+{
+    value.accepted = reader.Bool();
+}
+
+void ReadRoomPausedNotice(BinaryReader& reader, RoomPausedNotice& value)
+{
+    value.reason = ReadEnum(reader, RoomPauseReason::HostSavedAndQuit);
+    value.room = reader.U64();
+    value.runId = ReadId<RunId>(reader);
 }
 
 void ReadRoomStateUpdate(BinaryReader& reader, RoomStateUpdate& value)
@@ -1585,6 +1668,15 @@ DecodeStatus DecodeMessage(std::uint16_t type, const std::uint8_t* payload,
     case MessageType::AdventureState:
         ok = ReadInto(reader, out, ReadAdventureStateMessage);
         break;
+    case MessageType::LeaveRoomRequest:
+        ok = ReadInto(reader, out, ReadLeaveRoomRequest);
+        break;
+    case MessageType::LeaveRoomAck:
+        ok = ReadInto(reader, out, ReadLeaveRoomAck);
+        break;
+    case MessageType::RoomPausedNotice:
+        ok = ReadInto(reader, out, ReadRoomPausedNotice);
+        break;
     default:
         return DecodeStatus::UnknownType;
     }
@@ -1658,7 +1750,7 @@ FrameStatus FrameDecoder::Next(FrameHeader* header, std::vector<std::uint8_t>* p
     const std::uint16_t type = static_cast<std::uint16_t>(frame[6]) |
                                static_cast<std::uint16_t>(static_cast<std::uint16_t>(frame[7]) << 8);
     if (type < static_cast<std::uint16_t>(MessageType::JoinRoomRequest) ||
-        type > static_cast<std::uint16_t>(MessageType::AdventureState))
+        type > static_cast<std::uint16_t>(MessageType::RoomPausedNotice))
     {
         fatalStatus_ = FrameStatus::UnknownMessage;
         return fatalStatus_;

@@ -17,14 +17,14 @@
 namespace cts::protocol
 {
 
-inline constexpr std::uint16_t kDiscoveryVersion = 1;
+inline constexpr std::uint16_t kDiscoveryVersion = 2;
 inline constexpr std::array<std::uint8_t, 4> kDiscoveryMagic = {'C', 'T', 'S', 'D'};
 inline constexpr std::uint16_t kDiscoveryDefaultUdpPort = 37020;
 inline constexpr std::size_t kDiscoveryMaxPacketBytes = 512;
 inline constexpr std::size_t kDiscoveryMaxNameBytes = 64;
 inline constexpr std::uint8_t kDiscoveryMaxPlayers = 2;
 inline constexpr std::size_t kDiscoveryQueryBytes = 15;
-inline constexpr std::size_t kDiscoveryReplyFixedBytes = 28;
+inline constexpr std::size_t kDiscoveryReplyFixedBytes = 37;
 
 // 发现报文类型：Query 为客机广播查询，Reply 为房主单播响应。
 enum class DiscoveryMessageType : std::uint8_t
@@ -72,6 +72,9 @@ struct DiscoveryReply
     DiscoveryRoomPhase roomPhase = DiscoveryRoomPhase::Lobby;
     std::string roomName;
     std::string hostName;
+    // 协议 v2 新增：房间是否从多人存档恢复、正在等待原访客凭证重连，以及本次冒险标识。
+    bool resumable = false;
+    std::uint64_t runId = 0;
 };
 
 // 解码后的通用报文容器，按 type 区分有效字段。

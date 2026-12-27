@@ -20,6 +20,7 @@
 #include "UI/CardReceipt.h"
 #include "UI/CardView.h"
 #include "UI/Theme.h"
+#include "UI/Art.h"
 #include "UI/Toast.h"
 
 USING_NS_CC;
@@ -27,8 +28,9 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
-constexpr float kPanelWidth = 380.0f;
-constexpr float kPanelHeight = 460.0f;
+constexpr float kPanelWidth = 354.0f;
+constexpr float kPanelHeight = 476.0f;
+const Rect kSeedField(56, 36, 334, 50);
 
 unsigned MakeRunSeed()
 {
@@ -38,36 +40,6 @@ unsigned MakeRunSeed()
     const std::uint64_t mixed = now ^ (static_cast<std::uint64_t>(device()) << 32) ^
                                 (static_cast<std::uint64_t>(device()) << 1);
     return static_cast<unsigned>(mixed);
-}
-
-std::string BuildDeckSummary(const std::vector<CardData>& deck)
-{
-    std::vector<std::pair<std::string, int>> counts;
-    for (const auto& card : deck)
-    {
-        const std::string name = card.name + (card.upgraded ? "+" : "");
-        bool found = false;
-        for (auto& entry : counts)
-        {
-            if (entry.first == name)
-            {
-                ++entry.second;
-                found = true;
-                break;
-            }
-        }
-        if (!found)
-        {
-            counts.emplace_back(name, 1);
-        }
-    }
-    std::string summary = "初始牌组（" + std::to_string(deck.size()) + " 张）\n";
-    for (size_t i = 0; i < counts.size(); ++i)
-    {
-        summary += counts[i].first + " ×" + std::to_string(counts[i].second);
-        summary += (i % 2 == 1) ? "\n" : "   ";
-    }
-    return summary;
 }
 
 class CharacterPanel : public Node
@@ -107,51 +79,13 @@ private:
         on_select_ = on_select;
         setContentSize(Size(kPanelWidth, kPanelHeight));
 
-        background_ = DrawNode::create();
-        addChild(background_, -1);
-
-        auto* portrait = DrawNode::create();
-        portrait->drawSolidCircle(Vec2(0, 128), 58.0f, 0, 40,
-                                  theme::ToColor4F(theme::CardColor(CardType::kPower), 0.85f));
-        portrait->drawCircle(Vec2(0, 128), 58.0f, 0, 40, false,
-                             theme::ToColor4F(theme::kGold, 0.55f));
-        portrait->drawSolidCircle(Vec2(0, 150), 22.0f, 0, 24,
-                                  theme::ToColor4F(Color3B(226, 232, 245), 0.85f));
-        portrait->drawSolidCircle(Vec2(0, 96), 34.0f, 0, 28,
-                                  theme::ToColor4F(Color3B(226, 232, 245), 0.7f));
-        addChild(portrait);
-
-        auto* name = theme::MakeLabel(data.name, 28.0f);
-        name->setPosition(0, 44);
+        background_ = art::Portrait(this, data.id, kPanelWidth, kPanelHeight);
+        auto* name = theme::MakeLabel(data.name, 52, theme::kGold);
+        name->enableOutline(Color4B::BLACK, 2);
+        name->enableShadow(Color4B::BLACK, Size(1, -3));
+        theme::FitLabelToBox(name, kPanelWidth - 40, 68);
+        name->setPosition(0, -175);
         addChild(name);
-
-        auto* title = theme::MakeLabel(data.title, 14.0f, theme::kTextDim);
-        title->setPosition(0, 16);
-        addChild(title);
-
-        auto* hp = theme::MakeLabel("生命上限 " + std::to_string(data.max_hp), 17.0f, theme::kHp);
-        hp->setPosition(0, -12);
-        addChild(hp);
-
-        auto* relic = theme::MakeLabel("初始遗物：" + data.starting_relic, 14.0f, theme::kGold);
-        relic->setPosition(0, -38);
-        addChild(relic);
-
-        const std::string relic_text = RelicDescription(data.starting_relic);
-        auto* relic_desc = theme::MakeWrappedLabel(
-            relic_text.empty() ? "（暂无说明）" : relic_text, 12.0f, 310.0f, theme::kTextDim);
-        relic_desc->setPosition(0, -54);
-        addChild(relic_desc);
-
-        auto* mechanic = theme::MakeWrappedLabel(
-            "角色特色：" + data.mechanic, 13.0f, 310.0f, Color3B(178, 184, 200));
-        mechanic->setPosition(0, -96);
-        addChild(mechanic);
-
-        auto* deck = theme::MakeWrappedLabel(BuildDeckSummary(data.starting_deck), 13.0f, 310.0f,
-                                             theme::kTextDim);
-        deck->setPosition(0, -148);
-        addChild(deck);
 
         auto* listener = EventListenerTouchOneByOne::create();
         listener->setSwallowTouches(true);
@@ -172,23 +106,15 @@ private:
 
     void Redraw()
     {
-        background_->clear();
-        const Rect rect(-kPanelWidth * 0.5f, -kPanelHeight * 0.5f, kPanelWidth, kPanelHeight);
-        theme::DrawPanel(background_, rect, 14.0f,
-                         theme::ToColor4F(selected_ ? Color3B(34, 39, 54) : Color3B(26, 29, 40)),
-                         theme::ToColor4F(selected_ ? theme::kGold : Color3B(64, 70, 92)));
-        if (selected_)
-        {
-            Rect inner(rect.origin.x + 6, rect.origin.y + 6, rect.size.width - 12,
-                       rect.size.height - 12);
-            theme::StrokeRoundRect(background_, inner, 10.0f, theme::ToColor4F(theme::kGold, 0.35f),
-                                   1.0f);
-        }
+        if (background_)
+            background_->setColor(selected_ ? Color3B::WHITE : Color3B(180, 172, 158));
+        stopAllActions();
+        runAction(EaseSineOut::create(ScaleTo::create(0.18f, selected_ ? 1.04f : 1.0f)));
     }
 
     CharacterData data_;
     std::function<void()> on_select_;
-    DrawNode* background_ = nullptr;
+    Sprite* background_ = nullptr;
     Rect local_rect_ = Rect(-kPanelWidth * 0.5f, -kPanelHeight * 0.5f, kPanelWidth, kPanelHeight);
     bool selected_ = false;
 };
@@ -221,12 +147,6 @@ public:
         title->setPosition(kDesignWidth * 0.5f, 636.0f);
         addChild(title);
 
-        auto* hint =
-            theme::MakeLabel("三名角色拥有不同的初始牌组与专属机制，策略差异明显。", 15.0f,
-                             theme::kTextDim);
-        hint->setPosition(kDesignWidth * 0.5f, 600.0f);
-        addChild(hint);
-
         auto* back = FlatButton::Create("← 返回", Size(120, 44), [this]() {
             if (!run_started_) SceneRouter::GoToMainMenu();
         });
@@ -242,7 +162,7 @@ public:
             auto* panel = CharacterPanel::Create(data, [this, i]() { Select(i); });
             panel->setPosition(kDesignWidth * 0.5f +
                                    (static_cast<float>(i) - 1.0f) * 400.0f,
-                               350.0f);
+                               362.0f);
             addChild(panel);
             panels_.push_back(panel);
         }
@@ -251,16 +171,16 @@ public:
         start_button_->SetAccent(true);
         start_button_->SetEnabled(false);
         start_button_->SetOnDisabledClick([this]() { Toast::Show(this, "请先选择一名角色"); });
-        start_button_->setPosition(kDesignWidth * 0.5f, 78.0f);
+        start_button_->setPosition(1052.0f, 61.0f);
         addChild(start_button_);
 
         // 本局种子：默认随机，可重掷或手动输入；开始冒险与先古抽取都使用这里显示的种子。
         run_seed_ = MakeRunSeed();
         seed_box_ = DrawNode::create();
         addChild(seed_box_, 20);
-        seed_label_ = theme::MakeLabel("", 15.0f, theme::kGold);
+        seed_label_ = theme::MakeLabel("", 18.0f, theme::kGold);
         seed_label_->setAnchorPoint(Vec2(0, 0.5f));
-        seed_label_->setPosition(54.0f, 72.0f);
+        seed_label_->setPosition(kSeedField.getMinX() + 16, kSeedField.getMidY());
         addChild(seed_label_, 21);
 
         auto* seed_touch = EventListenerTouchOneByOne::create();
@@ -270,7 +190,7 @@ public:
             {
                 return false;
             }
-            return Rect(40.0f, 56.0f, 380.0f, 32.0f).containsPoint(touch->getLocation());
+            return kSeedField.containsPoint(convertTouchToNodeSpace(touch));
         };
         seed_touch->onTouchEnded = [this](Touch*, Event*) {
             if (ancient_modal_ != nullptr)
@@ -293,7 +213,7 @@ public:
             run_seed_ = MakeRunSeed();
             RefreshSeedLabel();
         });
-        reroll->setPosition(240.0f, 36.0f);
+        reroll->setPosition(632.0f, 61.0f);
         addChild(reroll);
 
         seed_input_button_ = FlatButton::Create("输入种子", Size(130, 40), [this]() {
@@ -310,7 +230,7 @@ public:
             seed_input_text_.clear();
             RefreshSeedLabel();
         });
-        seed_input_button_->setPosition(370.0f, 36.0f);
+        seed_input_button_->setPosition(480.0f, 61.0f);
         addChild(seed_input_button_);
 
         auto* keyboard = EventListenerKeyboard::create();
@@ -384,8 +304,7 @@ private:
         if (seed_box_ != nullptr)
         {
             seed_box_->clear();
-            const Rect rect(40.0f, 56.0f, 380.0f, 32.0f);
-            theme::DrawPanel(seed_box_, rect, 6.0f,
+            theme::DrawPanel(seed_box_, kSeedField, 6.0f,
                              theme::ToColor4F(Color3B(26, 29, 40), 0.96f),
                              theme::ToColor4F(seed_input_active_ ? theme::kGold
                                                                  : Color3B(70, 76, 94),
@@ -394,7 +313,7 @@ private:
         if (seed_input_active_)
         {
             const std::string content =
-                seed_input_text_.empty() ? std::string("请输入 1～10 位数字")
+                seed_input_text_.empty() ? std::string("1～10 位数字")
                                          : seed_input_text_ + "|";
             seed_label_->setString("输入种子：" + content);
             theme::SetLabelColor(seed_label_, theme::kText);
@@ -404,6 +323,7 @@ private:
             seed_label_->setString("本局种子：" + std::to_string(run_seed_));
             theme::SetLabelColor(seed_label_, theme::kGold);
         }
+        theme::FitLabelToBox(seed_label_, kSeedField.size.width - 32, 36);
         if (seed_input_button_ != nullptr)
         {
             seed_input_button_->SetText(seed_input_active_ ? "确认种子" : "输入种子");
@@ -540,6 +460,7 @@ private:
         pending_ancient_ = -1;
         selected_starters_.clear();
         selected_picks_.clear();
+        starter_page_ = 0;
 
         const float width = 680.0f;
         const float height = 500.0f;
@@ -566,9 +487,6 @@ private:
             modal->addChild(effect);
         }
 
-        auto* tip = theme::MakeLabel("点击选择后继续下一步", 13.0f, theme::kTextDim);
-        tip->setPosition(rect.getMidX(), rect.origin.y + 28.0f);
-        modal->addChild(tip);
     }
 
     void BeginAncientChoice(int index)
@@ -580,6 +498,7 @@ private:
         pending_ancient_ = index;
         selected_starters_.clear();
         selected_picks_.clear();
+        starter_page_ = 0;
         const auto& candidate =
             ancient_offer_->preview().candidates[static_cast<std::size_t>(index)];
         if (candidate.starterCount > 0)
@@ -616,21 +535,23 @@ private:
             ancient_offer_->preview().candidates[static_cast<std::size_t>(pending_ancient_)];
         const int required = static_cast<int>(candidate.starterCount);
         const auto& deck = selected_character_.starting_deck;
+        const bool revision = candidate.id == cts::content::ancient::B05;
 
         std::string title = "选择初始牌";
         std::string hint = "已选 " + std::to_string(selected_starters_.size()) + " / " +
                            std::to_string(required) + " 张";
-        if (candidate.id == cts::content::ancient::B05)
+        if (revision)
         {
             if (selected_starters_.empty())
             {
                 title = "修订稿：选择要删除的牌";
-                hint = "先选择一张要删除的初始牌。";
+                hint = "点击一张初始牌作为删除目标。";
             }
             else if (selected_starters_.size() == 1)
             {
                 title = "修订稿：选择要变化的牌";
-                hint = "再选择一张要变化的牌，不能与删除的牌相同。";
+                hint = "已选删除：" + deck[selected_starters_[0]].name +
+                       "；再选择一张不同的牌作为变化目标。";
             }
             else
             {
@@ -639,33 +560,118 @@ private:
                        "；变化：" + deck[selected_starters_[1]].name;
             }
         }
+        else
+        {
+            hint += "；点击卡牌选择或取消。";
+        }
 
-        const float width = 800.0f;
-        const float height = 640.0f;
+        constexpr int kPageSize = 5;
+        const int pages = std::max(
+            1, (static_cast<int>(deck.size()) + kPageSize - 1) / kPageSize);
+        starter_page_ = std::max(0, std::min(starter_page_, pages - 1));
+        const int start = starter_page_ * kPageSize;
+        const int shown = std::min(kPageSize, static_cast<int>(deck.size()) - start);
+
+        const float width = 1040.0f;
+        const float height = 660.0f;
         auto* modal = CreateModal(title, width, height, hint);
         const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
                         kDesignHeight * 0.5f - height * 0.5f, width, height);
 
-        for (int i = 0; i < static_cast<int>(deck.size()); ++i)
+        const float card_scale = 1.2f;
+        const float card_width = kCardWidth * card_scale;
+        const float card_height = kCardHeight * card_scale;
+        const float spacing = 190.0f;
+        const float card_y = rect.origin.y + 370.0f;
+        for (int k = 0; k < shown; ++k)
         {
-            if (candidate.id == cts::content::ancient::B05 &&
-                selected_starters_.size() == 1 && selected_starters_[0] == static_cast<std::size_t>(i))
-            {
-                continue;
-            }
+            const int i = start + k;
             const bool selected =
                 std::find(selected_starters_.begin(), selected_starters_.end(),
                           static_cast<std::size_t>(i)) != selected_starters_.end();
-            const int row = i / 2;
-            const int column = i % 2;
-            auto* button = FlatButton::Create(
-                deck[static_cast<std::size_t>(i)].name +
-                    (deck[static_cast<std::size_t>(i)].upgraded ? "+" : ""),
-                Size(330, 48), [this, i]() { OnStarterClicked(i); });
-            button->SetAccent(selected);
-            button->setPosition(rect.getMidX() + (column == 0 ? -180.0f : 180.0f),
-                                rect.getMaxY() - 116.0f - row * 58.0f);
-            modal->addChild(button);
+            const float x = rect.getMidX() +
+                (static_cast<float>(k) - (shown - 1) * 0.5f) * spacing;
+            if (selected)
+            {
+                auto* highlight = DrawNode::create();
+                theme::DrawPanel(highlight,
+                                 Rect(x - card_width * 0.5f - 7.0f,
+                                      card_y - card_height * 0.5f - 7.0f,
+                                      card_width + 14.0f, card_height + 14.0f),
+                                 10.0f, theme::ToColor4F(theme::kGold, 0.22f),
+                                 theme::ToColor4F(theme::kGold, 0.95f));
+                modal->addChild(highlight, 4);
+            }
+
+            auto* card_view =
+                CardView::Create(ToCardViewData(deck[static_cast<std::size_t>(i)]));
+            card_view->setScale(card_scale);
+            card_view->setPosition(x, card_y);
+            modal->addChild(card_view, 5);
+
+            if (selected)
+            {
+                std::string tag = "已选";
+                if (revision)
+                {
+                    if (selected_starters_[0] == static_cast<std::size_t>(i))
+                    {
+                        tag = "删除";
+                    }
+                    else if (selected_starters_.size() > 1 &&
+                             selected_starters_[1] == static_cast<std::size_t>(i))
+                    {
+                        tag = "变化";
+                    }
+                }
+                auto* tag_label = theme::MakeLabel(tag, 14.0f, theme::kGold);
+                tag_label->setPosition(x, card_y + card_height * 0.5f + 16.0f);
+                modal->addChild(tag_label, 6);
+            }
+
+            auto* listener = EventListenerTouchOneByOne::create();
+            listener->setSwallowTouches(true);
+            listener->onTouchBegan = [modal, card_view](Touch* touch, Event*) {
+                return modal->isVisible() &&
+                    Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+                        .containsPoint(card_view->convertToNodeSpace(touch->getLocation()));
+            };
+            listener->onTouchEnded = [this, modal, card_view, i](Touch* touch, Event*) {
+                if (modal->isVisible() &&
+                    Rect(-kCardWidth * 0.5f, -kCardHeight * 0.5f, kCardWidth, kCardHeight)
+                        .containsPoint(card_view->convertToNodeSpace(touch->getLocation())))
+                {
+                    OnStarterClicked(i);
+                }
+            };
+            card_view->getEventDispatcher()->addEventListenerWithSceneGraphPriority(
+                listener, card_view);
+        }
+
+        const float page_y = rect.origin.y + 175.0f;
+        if (pages > 1)
+        {
+            auto* prev = FlatButton::Create("上一页", Size(150, 44), [this]() {
+                --starter_page_;
+                ShowStarterSelection();
+            });
+            prev->SetEnabled(starter_page_ > 0);
+            prev->setPosition(rect.getMidX() - 180.0f, page_y);
+            modal->addChild(prev);
+
+            auto* next = FlatButton::Create("下一页", Size(150, 44), [this]() {
+                ++starter_page_;
+                ShowStarterSelection();
+            });
+            next->SetEnabled(starter_page_ + 1 < pages);
+            next->setPosition(rect.getMidX() + 180.0f, page_y);
+            modal->addChild(next);
+
+            auto* page_label = theme::MakeLabel(
+                std::to_string(starter_page_ + 1) + " / " + std::to_string(pages), 15.0f,
+                theme::kTextDim);
+            page_label->setPosition(rect.getMidX(), page_y);
+            modal->addChild(page_label);
         }
 
         auto* confirm = FlatButton::Create("确认", Size(200, 50), [this]() { ContinueAfterStarters(); });
@@ -693,14 +699,27 @@ private:
             if (selected_starters_.empty())
             {
                 selected_starters_.push_back(static_cast<std::size_t>(index));
-                ShowStarterSelection();
             }
-            else if (selected_starters_.size() == 1 &&
-                     selected_starters_[0] != static_cast<std::size_t>(index))
+            else if (selected_starters_.size() == 1)
             {
-                selected_starters_.push_back(static_cast<std::size_t>(index));
-                ShowStarterSelection();
+                if (selected_starters_[0] == static_cast<std::size_t>(index))
+                {
+                    selected_starters_.clear();
+                }
+                else
+                {
+                    selected_starters_.push_back(static_cast<std::size_t>(index));
+                }
             }
+            else if (selected_starters_[1] == static_cast<std::size_t>(index))
+            {
+                selected_starters_.pop_back();
+            }
+            else if (selected_starters_[0] == static_cast<std::size_t>(index))
+            {
+                selected_starters_.clear();
+            }
+            ShowStarterSelection();
             return;
         }
 
@@ -936,6 +955,7 @@ private:
     int pending_ancient_ = -1;
     std::vector<std::size_t> selected_starters_;
     std::vector<std::optional<std::size_t>> selected_picks_;
+    int starter_page_ = 0;
     unsigned run_seed_ = 0;
 };
 

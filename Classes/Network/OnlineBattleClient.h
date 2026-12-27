@@ -29,6 +29,10 @@ class OnlineBattleClient : public cts::battle::IBattleClient
 public:
     std::optional<cts::battle::EnemyDefinitionId> EnemyDefinitionAt(
         cts::battle::BattleId battle, std::size_t slot) const;
+    std::vector<cts::battle::CardView> PileCards(cts::battle::CardZone zone) const;
+
+protected:
+    std::optional<protocol::PrivatePileView> privatePiles_;
 
 private:
     virtual const protocol::BattleSetup* CurrentSetup() const = 0;
@@ -77,12 +81,20 @@ public:
     std::vector<cts::battle::BattleUpdate> pollUpdates() override;
 
     void Poll();
+    void SetCredential(const std::string& credential);
     bool StartJoin();
+    bool LeaveRoom(protocol::LeaveRoomReason reason);
     bool SendReady(bool ready);
     bool SendAdventureAction(std::uint64_t request, const std::vector<std::uint8_t>& payload);
     bool Resend(protocol::CommandId id);
     bool Valid() const;
     bool JoinAccepted() const;
+    bool JoinResumed() const;
+    const std::string& IssuedCredential() const;
+    protocol::RunId JoinRunId() const;
+    bool LeaveAcked() const;
+    bool RoomPaused() const;
+    bool TakeRoomPaused(protocol::RoomPausedNotice& notice);
     bool Connected() const;
     protocol::PlayerId Self() const;
     std::optional<protocol::BattleId> ActiveBattle() const;

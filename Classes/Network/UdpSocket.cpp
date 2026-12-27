@@ -23,6 +23,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
 #endif
 
 namespace cts::network
@@ -238,7 +239,30 @@ void EnumerateIPv4Interfaces(std::vector<std::string>& local, std::vector<std::s
         {
             continue;
         }
+#if defined(__ANDROID__)
+        // 优先列出无线局域网和热点，过滤蜂窝、VPN 隧道及无广播能力的接口。
+        const std::string name = entry->ifa_name;
+        if ((entry->ifa_flags & IFF_BROADCAST) == 0 || (entry->ifa_flags & IFF_RUNNING) == 0 ||
+            name.rfind("rmnet", 0) == 0 || name.rfind("ccmni", 0) == 0 ||
+            name.rfind("p2p", 0) == 0 || hostAddress == 0)
+        {
+            continue;
+        }
+        const auto address = FormatIPv4(hostAddress);
+        if (name.rfind("wlan", 0) == 0 || name.rfind("ap", 0) == 0)
+        {
+            if (std::find(local.begin(), local.end(), address) == local.end())
+            {
+                local.insert(local.begin(), address);
+            }
+        }
+        else
+        {
+            AddUnique(local, address);
+        }
+#else
         AddUnique(local, FormatIPv4(hostAddress));
+#endif
         if (entry->ifa_netmask != nullptr && entry->ifa_netmask->sa_family == AF_INET)
         {
             const sockaddr_in* maskAddress =
@@ -321,8 +345,14 @@ UdpSocket UdpSocket::Bind(const std::string& bindAddress, std::uint16_t port,
     if (enableBroadcast)
     {
         int broadcast = 1;
-        setsockopt(socket, SOL_SOCKET, SO_BROADCAST,
-                   reinterpret_cast<const char*>(&broadcast), sizeof(broadcast));
+        if (setsockopt(socket, SOL_SOCKET, SO_BROADCAST,
+                       reinterpret_cast<const char*>(&broadcast), sizeof(broadcast)) != 0)
+        {
+            const int code = LastSocketError();
+            CloseNative(socket);
+            if (error) *error = ErrorMessage("SO_BROADCAST failed", code);
+            return UdpSocket();
+        }
     }
     sockaddr_in local;
     std::memset(&local, 0, sizeof(local));

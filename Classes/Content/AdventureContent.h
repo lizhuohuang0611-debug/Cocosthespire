@@ -103,7 +103,8 @@ class AdventureContent {
   bool RewardsComplete() const;
   bool Matches(const EventRun& events) const;
   battle::BattleStartResult StartLineup(battle::BattleId id, std::uint64_t seed,
-      const EnemyLineup& lineup, std::optional<StageBoss> boss, std::optional<battle::BattleSetup>* started);
+      const EnemyLineup& lineup, std::optional<StageBoss> boss, battle::EnemyScalingProfile scaling,
+      std::optional<battle::BattleSetup>* started);
   battle::GameState& game_;
   battle::BattleSystem& core_;
   std::optional<battle::BattleId> active_;

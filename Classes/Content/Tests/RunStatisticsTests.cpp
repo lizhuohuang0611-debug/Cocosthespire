@@ -83,7 +83,7 @@ void CheckLiveEventsAndRollback() {
   const AdventureSeat hunter{kHunter, kSilentCharacter,
       AncientResult{ancient::C01, {{kPoison, true}, {kBlock, true}}, 70, 70}};
   auto map = Route(1, {RoomType::Boss});
-  map.boss = StageBoss::Medusa;  // Starts with 10 block and no Artifact to prevent poison.
+  map.boss = StageBoss::Medusa;  // Starts with 22 block in co-op and no Artifact to prevent poison.
   AdventureRun run({warrior, hunter}, map, 4, {}, {}, AdventureMode::Campaign, std::nullopt, true);
   const auto initial = run.Statistics();
   Check(initial.id.size() == 32 && initial.startedAt != 0 && initial.seed == 4 && !initial.partial &&
@@ -125,7 +125,7 @@ void CheckLiveEventsAndRollback() {
         "plays must count each actual replay and separate forms and seats");
   const auto& warriorTotal = live.seats[0].totals;
   const auto& hunterTotal = live.seats[1].totals;
-  Check(warriorTotal.damage == 38 && warriorTotal.enemyBlock == 10 && warriorTotal.healing == 8 &&
+  Check(warriorTotal.damage == 26 && warriorTotal.enemyBlock == 22 && warriorTotal.healing == 8 &&
         warriorTotal.taken >= 3 && hunterTotal.damage == 0 && hunterTotal.enemyBlock == 0,
         "damage, enemy block, self damage, or actual healing is wrong");
   Check(std::count_if(hit.events.begin(), hit.events.end(), [](const auto& e) {
@@ -185,7 +185,7 @@ void CheckAttackAssists() {
   };
   for (const auto debuff : {blind, shackles}) {
     auto map = Route(1, {RoomType::Boss});
-    map.boss = StageBoss::Medusa;  // 10 opening block; two 5-damage attack segments per seat.
+    map.boss = StageBoss::Medusa;  // 22 opening block in co-op; two 5-damage segments per seat.
     const bool usePotion = debuff == shackles;
     const int bonusPerHit = usePotion ? 2 : 5;
     AdventureSeat ally{kHunter, kIroncladCharacter,
@@ -217,7 +217,7 @@ void CheckAttackAssists() {
     expectAssists(turn, 2, preventedPerHit, 0);  // Do not give the debuffer credit for protecting themselves.
     const auto live = run.Statistics();
     Check(live.active && live.seats[0].totals.allyBonus == 0 && live.seats[0].totals.allyPrevented == 0 &&
-          live.seats[0].totals.enemyBlock == 10 && live.seats[0].totals.damage == 2 * bonusPerHit &&
+          live.seats[0].totals.enemyBlock == 10 + 2 * bonusPerHit && live.seats[0].totals.damage == 0 &&
           live.seats[0].totals.taken == 2 * (5 - preventedPerHit) &&
           live.seats[1].totals.allyBonus == 2 * bonusPerHit && live.seats[1].totals.allyPrevented == 2 * preventedPerHit &&
           live.active->seats[1].allyBonus == 2 * bonusPerHit &&
@@ -313,12 +313,133 @@ void CheckSettlementAndDeck() {
   Check(restored.Statistics().seats[0].deck.size() == 12, "Statistics must return an independent copy");
 }
 
+struct CapturedAttempt {
+  int begins = 0, frames = 0, completed = 0, abandoned = 0, aborted = 0;
+  bool lastPending = false;
+  std::optional<BattleOutcome> lastOutcome;
+};
+
+class ProbeCapture final : public ReplayCapture {
+ public:
+  explicit ProbeCapture(CapturedAttempt& result) : result_(result) {}
+  void Begin(const std::string&, const FightStatistics&, const BattleSetup&) noexcept override {
+    ++result_.begins;
+  }
+  void Observe(const BattleFrame& frame, const CommandEnvelope*) noexcept override {
+    ++result_.frames;
+    result_.lastPending = frame.snapshot.pendingChoice.has_value();
+    result_.lastOutcome = frame.snapshot.outcome;
+  }
+  std::uint64_t Complete(BattleOutcome) noexcept override { ++result_.completed; return 77; }
+  std::uint64_t CompleteAbandoned() noexcept override { ++result_.abandoned; return 88; }
+  void Abort() noexcept override { ++result_.aborted; }
+
+ private:
+  CapturedAttempt& result_;
+};
+
+void CheckAbandonment() {
+  const auto grit = CardId(CardPool::Ironclad, 120);
+  const auto hero = Warrior({{kStrike, true}, {kBloodletting, false}, {grit, true}, {grit, true}}, 75);
+  const auto map = Route(1, {RoomType::Monster, RoomType::Monster});
+  CapturedAttempt capture;
+  AdventureRun run({hero}, map, 4);
+  run.SetReplayCapture(std::make_unique<ProbeCapture>(capture));
+  Check(run.CanAbandon() && run.Enter(0) && run.StartBattle(kFirst, kBattleSeed).update.frame,
+        "solo campaign should be eligible even after starting a battle");
+  const auto entrance = run.Checkpoint();
+  Check(entrance && entrance->statistics, "active campaign missing entrance checkpoint");
+  Submit(run, Play(run, kWarrior, 1, {kStrike, true}, {Enemy(run.Snapshot())}));
+  Submit(run, Play(run, kWarrior, 2, {kBloodletting, false}));
+  const auto waiting = run.Submit(kWarrior, Play(run, kWarrior, 3, {grit, true}));
+  Check(waiting.frame && waiting.frame->snapshot.pendingChoice && !waiting.results.empty() &&
+        waiting.results.front().state == CommandState::WaitingForInput, "fixture did not reach a real card choice");
+  const auto& choice = *waiting.frame->snapshot.pendingChoice;
+  const CommandEnvelope reply{waiting.frame->snapshot.stamp, kWarrior, CommandId{4}, 4,
+      ChooseCardsCommand{choice.request, {std::get<CardInstanceId>(choice.options.front())}}};
+  const auto live = run.Statistics();
+  const auto before = run.Resources().Players().front();
+  Check(live.active && live.active->seats[0].plays >= 2 && live.active->seats[0].taken > 0 &&
+        run.Snapshot().players[0].combatant.hp < before.hp, "fixture did not create live statistics and HP loss");
+  Check(run.Abandon() && !run.CanAbandon() && !run.Abandon() && !run.Won() && !run.Checkpoint() &&
+        !run.CurrentRoomNeedsResume() && !run.Snapshot().pendingChoice && !run.Snapshot().outcome,
+        "abandonment must be irreversible, close the choice, and not invent an outcome");
+  const auto archived = run.Statistics();
+  const auto& after = run.Resources().Players().front();
+  Check(IsTerminalRun(archived) && archived.abandoned && !archived.outcome && !archived.active &&
+        archived.fights.size() == 1 && archived.fights[0].abandoned && !archived.fights[0].outcome &&
+        archived.fights[0].replayAttempt == 88 && archived.fights[0].rounds == live.active->rounds &&
+        archived.fights[0].seats[0].taken == live.active->seats[0].taken &&
+        archived.seats[0].totals.plays == live.seats[0].totals.plays &&
+        Plays(archived.seats[0], {kStrike, true}) == 1 && after.hp == before.hp && after.gold == before.gold &&
+        archived.seats[0].deck.size() == before.deck.size(), "abandonment must commit real contributions only");
+  Check(capture.begins == 1 && capture.frames == 4 && capture.lastPending && !capture.lastOutcome &&
+        capture.abandoned == 1 && capture.completed == 0 && capture.aborted == 0,
+        "only the real gameplay frames may reach the abandoned recording");
+  Check(!run.Submit(kWarrior, reply).frame && !run.Enter(0) && !run.Enter(1) &&
+        run.StartBattle(kNext, kBattleSeed).error && !run.Finish() && !run.DebugAddGold(1) &&
+        !run.UsePotionOutsideBattle(kWarrior, 0), "an abandoned campaign must not accept later actions");
+
+  auto tampered = *entrance;
+  const auto checkpoint = EncodeAdventure(tampered);
+  const auto originalStats = EncodeRunStatistics(*tampered.statistics);
+  const auto abandonedStats = EncodeRunStatistics(archived);
+  const auto offset = checkpoint.rfind(originalStats);
+  Check(!originalStats.empty() && !abandonedStats.empty() && offset != std::string::npos && offset >= 4,
+        "fixture lacks embedded statistics");
+  auto injected = checkpoint.substr(0, offset - 4);
+  for (int i = 0; i < 4; ++i) injected.push_back(static_cast<char>((abandonedStats.size() >> (i * 8)) & 0xff));
+  injected += abandonedStats;
+  tampered.statistics = archived;
+  Check(EncodeAdventure(tampered).empty() && !DecodeAdventure(injected),
+        "abandoned history is not a valid adventure checkpoint");
+  bool rejected = false;
+  try { AdventureRun resumed(std::move(tampered)); }
+  catch (const std::invalid_argument&) { rejected = true; }
+  Check(rejected, "direct checkpoint construction must reject abandoned history");
+
+  AdventureRun tutorial({hero}, map, 4, {}, {}, AdventureMode::Tutorial);
+  AdventureRun practice({hero}, map, 4, {}, {}, AdventureMode::BattleTest);
+  const AdventureSeat ally{kHunter, kSilentCharacter};
+  AdventureRun duo({hero, ally}, map, 4);
+  Check(!tutorial.CanAbandon() && !tutorial.Abandon() && !practice.CanAbandon() && !practice.Abandon() &&
+        !duo.CanAbandon() && !duo.Abandon(), "tutorial, battle test and online seats cannot abandon");
+
+  AdventureRun onMap({hero}, map, 4);
+  Check(onMap.Abandon() && onMap.Statistics().fights.empty() && !onMap.Statistics().outcome,
+        "map abandonment must not create a fight");
+}
+
+void CheckAbandonmentAfterVictory() {
+  const auto hero = Warrior(std::vector<DeckEntry>(10, {kStrike, true}));
+  const auto map = Route(1, {RoomType::Monster});
+  for (const bool settled : {false, true}) {
+    CapturedAttempt capture;
+    AdventureRun run({hero}, map, 7);
+    run.SetReplayCapture(std::make_unique<ProbeCapture>(capture));
+    Check(run.Enter(0) && run.StartBattle(kFirst, kBattleSeed).update.frame &&
+          PlaySoloToEnd(run, true).outcome == BattleOutcome::Victory, "fixture needs a real fight victory");
+    if (settled) Check(run.Finish() && run.PendingCardRewardGroup(kWarrior), "reward should remain unclaimed");
+    const auto before = run.Resources().Players().front();
+    Check(run.CanAbandon() && run.Abandon(), "non-final victory still allows abandonment");
+    const auto history = run.Statistics();
+    const auto& after = run.Resources().Players().front();
+    Check(history.abandoned && history.fights.size() == 1 && !history.fights[0].abandoned &&
+          history.fights[0].outcome == BattleOutcome::Victory && history.fights[0].replayAttempt == 77 &&
+          after.gold == before.gold && after.hp == before.hp && after.deck.size() == before.deck.size() &&
+          !run.PendingCardRewardGroup(kWarrior) && !run.ResolvePotion(kWarrior, true) &&
+          capture.completed == 1 && capture.abandoned == 0,
+          "abandoning after a real victory preserves committed state but must not grant remaining rewards");
+  }
+}
+
 void CheckOutcomesAndAssistance() {
   const AdventureSeat hero{kWarrior, kIroncladCharacter};
   const auto bossMap = Route(1, {RoomType::Boss});
   AdventureRun loss({hero}, bossMap, 4);
   Check(loss.Enter(0) && loss.StartBattle(kFirst, kBattleSeed).update.frame &&
-        PlaySoloToEnd(loss, false).outcome == BattleOutcome::Defeat && !loss.Statistics().outcome && loss.Finish(),
+        PlaySoloToEnd(loss, false).outcome == BattleOutcome::Defeat && !loss.Statistics().outcome &&
+        !loss.CanAbandon() && !loss.Abandon() && loss.Finish() && !loss.CanAbandon(),
         "expected a real committed defeat");
   const auto defeated = loss.Statistics();
   Check(defeated.outcome == BattleOutcome::Defeat && !defeated.assisted && !defeated.active &&
@@ -332,7 +453,8 @@ void CheckOutcomesAndAssistance() {
   Check(dragon.Enter(0) && dragon.StartBattle(kFirst, kBattleSeed).update.frame, "failed to start dragon battle");
   Check(PlaySoloToEnd(dragon, true, perfectStrike).outcome == BattleOutcome::Victory,
         "expected to defeat both real dragon phases");
-  Check(!dragon.Statistics().outcome && dragon.Finish() && dragon.Won(), "expected committed dragon victory");
+  Check(!dragon.Statistics().outcome && !dragon.CanAbandon() && !dragon.Abandon() &&
+        dragon.Finish() && dragon.Won() && !dragon.CanAbandon(), "expected committed dragon victory");
   const auto won = dragon.Statistics();
   Check(won.outcome == BattleOutcome::Victory && !won.assisted && !won.active &&
         won.fights.size() == 1 && won.fights[0].room == RoomType::Dragon,
@@ -362,6 +484,8 @@ int main() {
     CheckLiveEventsAndRollback();
     CheckAttackAssists();
     CheckSettlementAndDeck();
+    CheckAbandonment();
+    CheckAbandonmentAfterVictory();
     CheckOutcomesAndAssistance();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

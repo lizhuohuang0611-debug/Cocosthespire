@@ -20,6 +20,28 @@ std::optional<cts::battle::EnemyDefinitionId> OnlineBattleClient::EnemyDefinitio
     return ToBattle(setup->encounter[slot]);
 }
 
+std::vector<cts::battle::CardView> OnlineBattleClient::PileCards(cts::battle::CardZone zone) const
+{
+    if (!privatePiles_) return {};
+    const std::vector<protocol::PileCardFace>* pile = nullptr;
+    switch (zone)
+    {
+    case cts::battle::CardZone::Draw: pile = &privatePiles_->draw; break;
+    case cts::battle::CardZone::Discard: pile = &privatePiles_->discard; break;
+    case cts::battle::CardZone::Exhaust: pile = &privatePiles_->exhaust; break;
+    default: return {};
+    }
+    std::vector<cts::battle::CardView> result;
+    result.reserve(pile->size());
+    for (const auto& face : *pile)
+    {
+        const protocol::CardView card{{}, face.definition, face.upgraded, face.energyCost,
+            face.infection, face.inky, face.addedKeywords, face.replay};
+        result.push_back(ToBattle(card));
+    }
+    return result;
+}
+
 HostBattleClient::HostBattleClient(HostSession& session)
     : session_(session)
 {
@@ -79,6 +101,7 @@ bool HostBattleClient::StartBattleLocal(const cts::battle::BattleSetup& setup,
 void HostBattleClient::Close()
 {
     session_.Close();
+    privatePiles_.reset();
 }
 
 std::optional<protocol::BattleResolution> HostBattleClient::FinalResolution() const
@@ -114,8 +137,11 @@ void HostBattleClient::Drain()
             if (freshBattle || snapshot.stamp.version >= latest_->stamp.version)
             {
                 latest_ = snapshot;
+                privatePiles_ = update.frame->snapshot.privatePiles;
+                if (privatePiles_ && privatePiles_->owner != protocol::kHostPlayer) privatePiles_.reset();
             }
         }
+        if (update.stopped) privatePiles_.reset();
         updates_.push_back(ToBattle(update));
     }
 }
@@ -176,6 +202,14 @@ void GuestBattleClient::Poll()
     }
 }
 
+void GuestBattleClient::SetCredential(const std::string& credential)
+{
+    if (session_)
+    {
+        session_->SetCredential(credential);
+    }
+}
+
 bool GuestBattleClient::StartJoin()
 {
     if (!session_)
@@ -184,6 +218,11 @@ bool GuestBattleClient::StartJoin()
     }
     session_->Start();
     return true;
+}
+
+bool GuestBattleClient::LeaveRoom(protocol::LeaveRoomReason reason)
+{
+    return session_ && session_->SendLeaveRoom(reason);
 }
 
 bool GuestBattleClient::SendReady(bool ready)
@@ -210,6 +249,37 @@ bool GuestBattleClient::Valid() const
 bool GuestBattleClient::JoinAccepted() const
 {
     return session_ && session_->JoinAccepted();
+}
+
+bool GuestBattleClient::JoinResumed() const
+{
+    return session_ && session_->JoinResumed();
+}
+
+const std::string& GuestBattleClient::IssuedCredential() const
+{
+    static const std::string empty;
+    return session_ ? session_->IssuedCredential() : empty;
+}
+
+protocol::RunId GuestBattleClient::JoinRunId() const
+{
+    return session_ ? session_->JoinRunId() : protocol::RunId{};
+}
+
+bool GuestBattleClient::LeaveAcked() const
+{
+    return session_ && session_->LeaveAcked();
+}
+
+bool GuestBattleClient::RoomPaused() const
+{
+    return session_ && session_->RoomPaused();
+}
+
+bool GuestBattleClient::TakeRoomPaused(protocol::RoomPausedNotice& notice)
+{
+    return session_ && session_->TakeRoomPaused(notice);
 }
 
 bool GuestBattleClient::Connected() const
@@ -273,6 +343,11 @@ void GuestBattleClient::Drain()
         updates_.push_back(ToBattle(update));
     }
     const std::optional<protocol::BattleSnapshot> snapshot = session_->LatestSnapshot();
+    if (!snapshot)
+    {
+        privatePiles_.reset();
+        latest_.reset();
+    }
     if (snapshot.has_value())
     {
         cts::battle::BattleSnapshot converted = ToBattle(*snapshot);
@@ -281,6 +356,7 @@ void GuestBattleClient::Drain()
         if (freshBattle || converted.stamp.version >= latest_->stamp.version)
         {
             latest_ = converted;
+            privatePiles_ = snapshot->privatePiles;
         }
     }
 }

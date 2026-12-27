@@ -15,10 +15,12 @@
 #include "cocos2d.h"
 
 #if defined(_WIN32)
+#include <Windows.h>
 #include <ShlObj.h>
 #endif
 
 #include "Common/GameSession.h"
+#include "Common/ReplayLocal.h"
 #include "Content/AdventureSave.h"
 
 namespace {
@@ -73,6 +75,19 @@ const std::filesystem::path& ActiveSavePath()
         return directory.empty() ? std::filesystem::path{} : directory / "cts_save.dat";
     }();
     return path;
+}
+
+bool ReplaceFileAtomically(const std::filesystem::path& from,
+                           const std::filesystem::path& to)
+{
+#if defined(_WIN32)
+    return MoveFileExW(from.c_str(), to.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    std::error_code error;
+    std::filesystem::rename(from, to, error);
+    return !error;
+#endif
 }
 
 class BinWriter
@@ -212,12 +227,80 @@ bool DeleteSaveFile()
     return !error;
 }
 
+bool GameSession::AbandonGame()
+{
+    if (!run_ || IsTutorial() || !run_->CanAbandon()) return false;
+    const auto path = ActiveSavePath();
+    if (path.empty()) return false;
+
+    std::pair<int, int> hp_at_exit{hp(), max_hp()};
+    if (active_battle_ && battle_client_)
+    {
+        if (const auto snapshot = battle_client_->latestSnapshot();
+            snapshot && snapshot->stamp.battle == active_battle_ && !snapshot->players.empty())
+        {
+            const auto& player = snapshot->players.front().combatant;
+            hp_at_exit = {player.hp, player.maxHp};
+        }
+    }
+
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(path, error);
+    const bool absent = status.type() == std::filesystem::file_type::not_found &&
+                        (!error || error == std::errc::no_such_file_or_directory);
+    if (!absent && (error || !std::filesystem::is_regular_file(status))) return false;
+
+    // Hide the old continue file before committing, but retain it if the authority rejects the request.
+    std::filesystem::path retired_dir, retired_file;
+    if (!absent)
+    {
+        std::random_device random;
+        retired_dir = path;
+        retired_dir += ".abandoned-" + std::to_string(random()) + "-" + std::to_string(random());
+        retired_file = retired_dir / path.filename();
+        if (!std::filesystem::create_directory(retired_dir, error)) return false;
+        std::filesystem::rename(path, retired_file, error);
+        if (error)
+        {
+            std::filesystem::remove(retired_dir, error);
+            return false;
+        }
+    }
+
+    bool abandoned = false;
+    try
+    {
+        abandoned = run_->Abandon();
+    }
+    catch (const std::exception&)
+    {
+    }
+    if (!retired_file.empty())
+    {
+        if (abandoned) std::filesystem::remove(retired_file, error);
+        else std::filesystem::rename(retired_file, path, error);
+        if (!error) std::filesystem::remove(retired_dir, error);
+    }
+    if (!abandoned) return false;
+
+    abandoned_hp_ = hp_at_exit;
+    active_battle_.reset();
+    finished_battle_.reset();
+    card_reward_rarity_.reset();
+    resume_room_ = false;
+    event_victory_unsaved_ = false;
+    room_transaction_open_ = false;
+    ClearRoomEntry();
+    ArchiveTerminalStatistics();
+    return true;
+}
+
 bool GameSession::SaveSnapshot(const std::string& path,
                                const cts::content::AdventureCheckpoint& checkpoint,
                                bool resume_room, std::uint64_t next_battle_id, int cards_played,
                                int damage_dealt, const std::string& random_state) const
 {
-    if (path.empty() || run_ == nullptr || random_ == nullptr)
+    if (IsTutorial() || path.empty() || run_ == nullptr || random_ == nullptr)
     {
         return false;
     }
@@ -254,9 +337,15 @@ bool GameSession::SaveSnapshot(const std::string& path,
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
         if (!out) return false;
         out.write(writer.data.data(), static_cast<std::streamsize>(writer.data.size()));
+        out.flush();
+        if (!out)
+        {
+            out.close();
+            std::filesystem::remove(temp, error);
+            return false;
+        }
         out.close();
-        if (out) std::filesystem::rename(temp, destination, error);
-        if (!out || error)
+        if (!out || !ReplaceFileAtomically(temp, destination))
         {
             std::filesystem::remove(temp, error);
             return false;
@@ -271,7 +360,7 @@ bool GameSession::SaveSnapshot(const std::string& path,
 
 bool GameSession::WriteLiveCheckpoint(const std::string& path, bool resume_room) const
 {
-    if (run_ == nullptr || active_battle_ || random_ == nullptr)
+    if (IsTutorial() || run_ == nullptr || active_battle_ || random_ == nullptr)
     {
         return false;
     }
@@ -291,6 +380,21 @@ bool GameSession::SaveGame(const std::string& path) const
            WriteLiveCheckpoint(path, false);
 }
 
+bool GameSession::CanLeaveCompletedRoom() const
+{
+    return room_transaction_open_ && !event_victory_unsaved_ && !IsTutorial() &&
+           run_ && !active_battle_ && CanSaveCompletedRoom() && run_->Checkpoint().has_value();
+}
+
+bool GameSession::LeaveCompletedRoomWithoutSaving()
+{
+    if (!CanLeaveCompletedRoom()) return false;
+    room_transaction_open_ = false;
+    ClearRoomEntry();
+    ClearResumeRoom();
+    return true;
+}
+
 bool GameSession::SaveCompletedRoom(const std::string& path)
 {
     if (!room_transaction_open_ || event_victory_unsaved_ || !CanSaveCompletedRoom() ||
@@ -300,16 +404,30 @@ bool GameSession::SaveCompletedRoom(const std::string& path)
     }
     room_transaction_open_ = false;
     ClearRoomEntry();
+    ClearResumeRoom();
+    return true;
+}
+
+bool GameSession::CanContinueWonEvent() const
+{
+    using Phase = cts::content::EventPhase;
+    const auto* event = current_event();
+    return event_victory_unsaved_ && event && event->victoryRound > 0 &&
+           (event->phase == Phase::Reward || event->phase == Phase::Rematch);
+}
+
+bool GameSession::ContinueWonEventWithoutSaving()
+{
+    if (!CanContinueWonEvent() || IsTutorial() || !room_transaction_open_ ||
+        active_battle_ || !run_ || !run_->Checkpoint()) return false;
+    ClearRoomEntry();
+    event_victory_unsaved_ = false;
     return true;
 }
 
 bool GameSession::SaveWonEvent(const std::string& path)
 {
-    using Phase = cts::content::EventPhase;
-    const auto* event = current_event();
-    if (!event_victory_unsaved_ || event == nullptr || event->victoryRound == 0 ||
-        (event->phase != Phase::Reward && event->phase != Phase::Rematch) ||
-        !WriteLiveCheckpoint(path, false))
+    if (!CanContinueWonEvent() || !WriteLiveCheckpoint(path, false))
     {
         return false;
     }
@@ -321,7 +439,7 @@ bool GameSession::SaveWonEvent(const std::string& path)
 
 bool GameSession::SaveRoomEntry(const std::string& path)
 {
-    if (event_victory_unsaved_)
+    if (IsTutorial() || event_victory_unsaved_)
     {
         return false;
     }
@@ -332,12 +450,11 @@ bool GameSession::SaveRoomEntry(const std::string& path)
         return path == rollback_save_path_ &&
                std::filesystem::is_regular_file(std::filesystem::u8path(path), error);
     }
-    if (run_ == nullptr || random_ == nullptr || !room_entry_ || room_entry_->node != current_node_ ||
-        (room_transaction_open_ && room_entry_write_attempted_))
+    if (run_ == nullptr || random_ == nullptr || !room_entry_ || room_entry_->node != current_node_)
     {
         return false;
     }
-    if (room_transaction_open_) room_entry_write_attempted_ = true;
+    // 失败后仍可重试固定的入口快照。首次写入成功后由 rollback_save_path_ 保护旧档。
     const bool saved = SaveSnapshot(path, room_entry_->checkpoint, true, room_entry_->next_battle_id,
                                     room_entry_->cards_played, room_entry_->damage_dealt,
                                     room_entry_->random_state);
@@ -347,6 +464,10 @@ bool GameSession::SaveRoomEntry(const std::string& path)
 
 bool GameSession::LoadGame(const std::string& path)
 {
+    if (IsTutorial())
+    {
+        return false;
+    }
     std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
     if (!in)
     {
@@ -387,6 +508,10 @@ bool GameSession::LoadGame(const std::string& path)
     {
         auto loaded_run =
             std::make_unique<cts::content::AdventureRun>(*checkpoint);
+        if (!checkpoint->statistics || !checkpoint->statistics->assisted)
+        {
+            loaded_run->SetReplayCapture(OpenLocalReplayRecorder());
+        }
         auto loaded_client = std::make_unique<cts::content::AdventureBattleClient>(
             *loaded_run, battle::PlayerId{1});
         auto loaded_random = std::make_unique<UiRandom>(0);

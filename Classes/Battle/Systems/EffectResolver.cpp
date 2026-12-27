@@ -150,7 +150,7 @@ namespace cts::battle
         } else if (primitive->targets != TargetBinding::Actor) {
           return ActionFault{ActionFaultCode::InvalidEffect};
         }
-        actions.push_back(std::make_unique<RemoveStatusAction>(target, remove->status, remove->count));
+        actions.push_back(std::make_unique<RemoveStatusAction>(target, remove->status, remove->count, actor));
       } else if (const auto* adjust = std::get_if<AdjustNormalDrawSpec>(&primitive->effect)) {
         if (primitive->targets != TargetBinding::Actor) {
           return ActionFault{ActionFaultCode::InvalidEffect};

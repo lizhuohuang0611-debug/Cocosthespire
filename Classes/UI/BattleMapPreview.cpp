@@ -1,3 +1,4 @@
+#include "UI/ArtCatalog.h"
 #include "UI/BattleMapPreview.h"
 
 #include <algorithm>
@@ -26,21 +27,21 @@ constexpr float kMaxFloorGap = 112.0f;
 struct RoomStyle
 {
     RoomType type;
-    const char* glyph;
+    int icon;
     const char* label;
     Color3B color;
 };
 
 // Same glyphs and fills as the adventure map.
 const RoomStyle kRoomStyles[] = {
-    {RoomType::Monster, "战", "普通战斗", {126, 82, 82}},
-    {RoomType::Elite, "精", "精英战斗", {150, 104, 58}},
-    {RoomType::Campfire, "火", "篝火", {74, 118, 88}},
-    {RoomType::Chest, "宝", "宝箱", {138, 116, 52}},
-    {RoomType::Boss, "首", "首领", {126, 54, 70}},
-    {RoomType::Shop, "商", "商店", {64, 112, 138}},
-    {RoomType::Event, "事", "事件", {104, 78, 140}},
-    {RoomType::Dragon, "龙", "巨龙", {150, 52, 64}},
+    {RoomType::Monster, 0, "普通战斗", {126, 82, 82}},
+    {RoomType::Elite, 1, "精英战斗", {150, 104, 58}},
+    {RoomType::Campfire, 2, "篝火", {74, 118, 88}},
+    {RoomType::Chest, 3, "宝箱", {138, 116, 52}},
+    {RoomType::Boss, 4, "首领", {126, 54, 70}},
+    {RoomType::Shop, 5, "商店", {64, 112, 138}},
+    {RoomType::Event, 6, "事件", {104, 78, 140}},
+    {RoomType::Dragon, 7, "巨龙", {150, 52, 64}},
 };
 
 const RoomStyle& StyleFor(RoomType type)
@@ -52,7 +53,7 @@ const RoomStyle& StyleFor(RoomType type)
             return style;
         }
     }
-    static const RoomStyle kUnknown{RoomType::Monster, "?", "未知房间", {90, 96, 112}};
+    static const RoomStyle kUnknown{RoomType::Monster, 0, "未知房间", {90, 96, 112}};
     return kUnknown;
 }
 
@@ -94,7 +95,7 @@ void DrawLegend(Node* root, DrawNode* panel, DrawNode* ink)
     {
         const Vec2 icon(253.0f, y);
         DrawRoom(ink, icon, 9.5f, style.color, false, false);
-        AddLabel(root, style.glyph, 12.0f, icon);
+        if (auto* image = art::Icon(root, style.icon, 22, 3)) image->setPosition(icon);
         AddLabel(root, style.label, 14.0f, Vec2(273.0f, y), theme::kText, 0.0f);
         y -= 27.0f;
     }
@@ -191,7 +192,7 @@ Node* CreateBattleMapPreview(const cts::protocol::BattleMapView& map)
         }
         const auto& style = StyleFor(node.type);
         DrawRoom(ink, start, kNodeRadius, style.color, node.visited, i == map.current);
-        AddLabel(root, style.glyph, 15.0f, start);
+        if (auto* image = art::Icon(root, style.icon, 29, 3)) image->setPosition(start);
     }
     return root;
 }

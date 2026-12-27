@@ -32,11 +32,14 @@ public:
     }
 
     void SetBasePosition(const cocos2d::Vec2& position, float rotation, bool animated);
+    /// 从当前所在位置飞入手牌；delay 用于多张牌依次出现。
+    void PlayDrawAnimation(const cocos2d::Vec2& target, float rotation, float delay);
     cocos2d::Vec2 base_position() const
     {
         return base_position_;
     }
 
+    void UseHandHover() { hand_hover_ = true; inspecting_ = false; Redraw(); }
     void SetHovered(bool hovered);
     void SetDragging(bool dragging);
     void SetTargeting(bool targeting);
@@ -51,7 +54,8 @@ public:
     }
 
     void ShakeReject();
-    void PlayToDiscard(const cocos2d::Vec2& target, const std::function<void()>& done);
+    void PlayToDiscard(const cocos2d::Vec2& target, const std::function<void()>& done,
+                       float delay = 0.0f);
 
 private:
     bool Init(const CardViewData& data);
@@ -61,8 +65,12 @@ private:
 
     CardViewData data_;
     std::optional<int> attack_preview_;
-    cocos2d::DrawNode* body_ = nullptr;
-    cocos2d::DrawNode* cost_badge_ = nullptr;
+    void RefreshDetails();
+    cocos2d::Sprite* illustration_ = nullptr;
+    cocos2d::Sprite* frame_ = nullptr;
+    cocos2d::Sprite* nameplate_ = nullptr;
+    bool hand_hover_ = false;
+    bool inspecting_ = false;
     cocos2d::DrawNode* infection_badge_ = nullptr;
     cocos2d::Label* name_label_ = nullptr;
     cocos2d::Label* cost_label_ = nullptr;

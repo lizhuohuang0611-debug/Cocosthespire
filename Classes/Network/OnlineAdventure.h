@@ -42,7 +42,8 @@ enum class OnlineAdventurePhase : std::uint8_t
     Defeat,
     CharacterSelect,
     AncientSelect,
-    RouteDraw
+    RouteDraw,
+    RewardPotion
 };
 
 enum class OnlineAdventureActionType : std::uint8_t
@@ -66,7 +67,10 @@ enum class OnlineAdventureActionType : std::uint8_t
     SelectAncientStarter,
     SelectAncientCard,
     ConfirmEventTargets,
-    ConfirmBossRelicTargets
+    ConfirmBossRelicTargets,
+    ChoosePotionReward,
+    UseAdventurePotion,
+    DiscardAdventurePotion
 };
 
 struct OnlineAdventureAction
@@ -80,6 +84,9 @@ struct OnlineAdventureAction
     int arg2 = -1;
     std::uint64_t requestId = 0;
     std::vector<std::size_t> targets{};
+    // Seat/room-bound inventory token. Use/discard: arg = slot, arg2 = expected ID.
+    // Reward: arg = -2 skip, -1 take, or the slot to replace; arg2 = -1.
+    std::uint64_t potionToken = 0;
 };
 
 struct OnlineCardRef
@@ -162,6 +169,10 @@ struct OnlinePlayerAdventureView
     std::vector<std::uint64_t> relics;
     std::vector<std::uint32_t> potions;
     int potionCapacity = 0;
+    bool canGainPotion = false;
+    std::uint64_t potionToken = 0;
+    std::uint32_t potionReward = 0; // 0 = no offer for this seat.
+    std::optional<cts::content::PotionRewardSource> potionRewardSource;
     std::vector<OnlineCardRef> cards;
     std::vector<OnlineCardRef> deckCards;
     std::vector<OnlineRelicChoiceView> relicChoices;
@@ -224,6 +235,22 @@ std::vector<std::uint8_t> EncodeOnlineAdventureView(const OnlineAdventureView& v
 bool DecodeOnlineAdventureView(const std::vector<std::uint8_t>& bytes,
                                OnlineAdventureView& view);
 
+// 房主多人存档所需的冒险进度快照；checkpoint 为 Content/AdventureSave 的字节输出。
+struct OnlineAdventureSavePoint
+{
+    bool atRoomEntry = false;
+    bool completed = false;
+    std::uint8_t savePhase = 0;
+    std::uint8_t roomType = 0;
+    std::uint64_t battleSeed = 0;
+    std::uint64_t nextBattleId = 1;
+    std::uint32_t randomDraws = 0;
+    std::vector<int> visited;
+    int current = -1;
+    int stage = 1;
+    std::vector<std::uint8_t> checkpoint;
+};
+
 class OnlineAdventureFlow
 {
 public:
@@ -235,6 +262,13 @@ public:
     protocol::BattleId RestartBattle();
     bool OnBattleFinished(std::optional<cts::content::BattleSettlement> settlement);
     bool OnBattleStartFailed();
+
+    // 保存并退出时抓取进度；选牌等不可安全中断的阶段返回 false。
+    bool CaptureSavePoint(OnlineAdventureSavePoint& out) const;
+    // 当前房间入口快照，用于访客离席后回滚到房间入口。
+    bool TakeRoomEntrySnapshot(OnlineAdventureSavePoint& out) const;
+    // 在读档重建的 flow 上恢复；atRoomEntry 的战斗会请求新的 BattleId。
+    void RestoreSavePoint(const OnlineAdventureSavePoint& point);
 
     void ObserveBattleFrame(std::optional<cts::battle::BattleViewStamp> stamp);
     OnlineAdventureView View() const;
@@ -278,9 +312,15 @@ private:
     void AfterEventSettled();
     void LoadEventGroup(std::size_t fromGroup);
     void AfterCardsComplete();
-    void AfterRelicComplete();
+    void ContinueAfterBattleRewards();
+    void BeginPotionRewards(cts::content::PotionRewardSource source);
+    void FinishPotionRewards(cts::content::PotionRewardSource source);
+    bool ApplyPotionReward(int seat, int selection);
+    bool ApplyInventoryPotion(int seat, const OnlineAdventureAction& action);
+    bool CanManagePotions(int seat) const;
+    void RotatePotionToken(int seat);
     void AdvanceToNextStage();
-    void BeginRewardCards(std::optional<cts::battle::BattleId> battle);
+    void BeginRewardCards();
     void BeginBossRelics();
     void OpenNextBattleCardGroup(int seat);
     bool ApplyMapVote(int seat, int node);
@@ -297,10 +337,12 @@ private:
     bool ApplyEventCard(int seat, std::optional<std::size_t> selected);
     bool ApplyShopBuyRelic(int seat, int slot, int copyTarget);
     bool ApplyShopBuyCard(int seat, int slot);
-    bool ApplyShopBuyPotion(int seat, int slot, std::optional<std::size_t> replace);
+    bool ApplyShopBuyPotion(int seat, int slot);
     bool ApplyShopRemoveCard(int seat, int deckIndex);
     bool ApplyLeaveRoom(int seat);
     void RequestBattle();
+    int NextRandomBit();
+    void RememberRoomEntry(cts::content::RoomType type);
 
     cts::content::AdventureRun& run_;
     std::uint64_t seed_ = 0;
@@ -310,6 +352,8 @@ private:
     OnlineAdventurePhase phase_ = OnlineAdventurePhase::Map;
     std::string message_;
     std::mt19937_64 routeRandom_;
+    std::uint32_t randomDraws_ = 0;
+    std::optional<OnlineAdventureSavePoint> roomEntry_;
     std::set<int> visited_;
     int current_ = -1;
     int stage_ = 1;
@@ -323,6 +367,10 @@ private:
     int rewardCardGroup_[2] = {0, 0};
     bool rewardPending_[2] = {false, false};
     bool rewardDone_[2] = {false, false};
+    std::uint64_t nextPotionToken_ = 1;
+    std::uint64_t potionTokens_[2] = {0, 0};
+    std::optional<cts::content::PotionId> potionRewards_[2];
+    cts::content::PotionRewardSource potionRewardSource_ = cts::content::PotionRewardSource::Battle;
     std::vector<OnlineRelicChoiceView> relicChoices_[2];
     bool relicDone_[2] = {false, false};
     std::vector<OnlineRelicChoiceView> bossChoices_[2];

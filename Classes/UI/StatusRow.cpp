@@ -1,3 +1,4 @@
+#include "UI/Art.h"
 #include "UI/StatusRow.h"
 
 #include <algorithm>
@@ -276,7 +277,7 @@ void StatusRow::Rebuild()
         else if (status.type != StatusType::kMinion && status.type != StatusType::kHearing &&
                  status.type != StatusType::kEnemyAbility) text += " " + std::to_string(status.amount);
         auto* label = theme::MakeLabel(text, 13.0f);
-        const float width = std::max(52.0f, label->getContentSize().width + 14.0f);
+        const float width = std::max(52.0f, label->getContentSize().width + 34.0f);
         if (max_width_ > 0.0f && cursor_x > 0.0f && cursor_x + width > max_width_)
         {
             cursor_x = 0.0f;
@@ -309,12 +310,14 @@ void StatusRow::Rebuild()
             theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.3f)), 1.0f);
         container_->addChild(badge);
 
-        label->setPosition(center_x, row_y);
+        if (auto* image = art::Badge(badge, static_cast<int>(status.type), 22))
+            image->setPosition(13 - width * 0.5f, 0);
+        label->setPosition(center_x + 10, row_y);
         container_->addChild(label, 2);
     }
     if (page_count_ > 1)
     {
-        auto* pager = theme::MakeLabel("滚轮翻页 " + std::to_string(page_ + 1) + "/" +
+        auto* pager = theme::MakeLabel(std::to_string(page_ + 1) + "/" +
                                       std::to_string(page_count_), 12.0f);
         pager->setAnchorPoint(Vec2(0.0f, 0.5f));
         pager->setPosition(0.0f, -48.0f);
@@ -327,28 +330,40 @@ void StatusRow::Rebuild()
     }
 }
 
+int StatusRow::HitBadge(const Vec2& world_point) const
+{
+    for (const Node* node = this; node != nullptr; node = node->getParent())
+        if (!node->isVisible()) return -1;
+    const Vec2 local = convertToNodeSpace(world_point);
+    for (std::size_t i = 0; i < badge_rects_.size(); ++i)
+        if (badge_rects_[i].containsPoint(local)) return static_cast<int>(i);
+    return -1;
+}
+
+std::optional<Rect> StatusRow::BadgeBounds(StatusType type) const
+{
+    for (std::size_t i = 0; i < visible_statuses_.size(); ++i)
+    {
+        if (visible_statuses_[i].type != type) continue;
+        const auto& bounds = badge_rects_[i];
+        const auto min = convertToWorldSpace(bounds.origin);
+        const auto max = convertToWorldSpace(Vec2(bounds.getMaxX(), bounds.getMaxY()));
+        return Rect(min.x, min.y, max.x - min.x, max.y - min.y);
+    }
+    return std::nullopt;
+}
+
+void StatusRow::Inspect(const Vec2& point)
+{
+    const int hit = HitBadge(point);
+    UpdateHover(point);
+    // Rebuilding a badge under a stationary pointer is not a user inspection.
+    if (hit >= 0 && tooltip_ && on_inspect_) on_inspect_(visible_statuses_[hit].type);
+}
+
 void StatusRow::UpdateHover(const Vec2& world_point)
 {
-    // 未召唤的矿石和已退场随从的父节点隐藏，不能再命中状态徽章。
-    for (const Node* node = this; node != nullptr; node = node->getParent())
-    {
-        if (!node->isVisible())
-        {
-            hovered_ = -1;
-            HideTooltip();
-            return;
-        }
-    }
-    const Vec2 local = convertToNodeSpace(world_point);
-    int hit = -1;
-    for (std::size_t i = 0; i < badge_rects_.size(); ++i)
-    {
-        if (badge_rects_[i].containsPoint(local))
-        {
-            hit = static_cast<int>(i);
-            break;
-        }
-    }
+    const int hit = HitBadge(world_point);
     if (hit == hovered_)
     {
         return;
@@ -384,7 +399,7 @@ void StatusRow::ShowTooltip(int index)
         status.type != StatusType::kMinion && status.type != StatusType::kHearing)
         text += "（" + std::to_string(status.amount) + (status.type == StatusType::kAttackDexterity ? "）" : " 层）");
     text.push_back('\n');
-    if (status.suppressed) text += std::string("打盹期间不生效，层数照常衰减。") + '\n';
+    if (status.suppressed) text += std::string("沉睡期间不生效，层数照常衰减。") + '\n';
     text += StatusDescription(status);
 
     tooltip_ = Node::create();
@@ -441,7 +456,7 @@ void StatusRow::onEnter()
         }
         last_mouse_ = mouse->getLocationInView();
         has_mouse_ = true;
-        UpdateHover(last_mouse_);
+        Inspect(last_mouse_);
     };
     mouse_listener_->onMouseScroll = [this](Event* event) {
         auto* mouse = dynamic_cast<EventMouse*>(event);
@@ -459,6 +474,11 @@ void StatusRow::onEnter()
         }
     };
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(mouse_listener_, this);
+    touch_listener_ = EventListenerTouchOneByOne::create();
+    touch_listener_->setSwallowTouches(true);
+    touch_listener_->onTouchBegan = [this](Touch* touch, Event*) { return HitBadge(touch->getLocation()) >= 0; };
+    touch_listener_->onTouchEnded = [this](Touch* touch, Event*) { Inspect(touch->getLocation()); };
+    getEventDispatcher()->addEventListenerWithSceneGraphPriority(touch_listener_, this);
 }
 
 void StatusRow::onExit()
@@ -467,6 +487,11 @@ void StatusRow::onExit()
     {
         getEventDispatcher()->removeEventListener(mouse_listener_);
         mouse_listener_ = nullptr;
+    }
+    if (touch_listener_ != nullptr)
+    {
+        getEventDispatcher()->removeEventListener(touch_listener_);
+        touch_listener_ = nullptr;
     }
     has_mouse_ = false;
     hovered_ = -1;

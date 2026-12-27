@@ -50,6 +50,7 @@ class EnemyDefeat {
 
   // 生命周期在扣血后、登记击杀前查询；Boss 转阶段仍由核心单独判断。
   static bool IsTrueKill(const BattleState& state, const EnemyState& enemy);
+  static bool WillGhoulFeign(const BattleState& state, const EnemyState& enemy);
   static bool IsFeigning(const EnemyState& enemy);
   static int UndyingRemaining(const EnemyState& enemy);
   // 胜利锁定时终止尚未到期的假死；不追补击杀归属。

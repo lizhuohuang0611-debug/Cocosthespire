@@ -75,7 +75,7 @@ PlayCardResult CheckTargets(const BattleState& state, EntityId actor,
     }
     case TargetDomain::LivingEnemies: {
       const auto* enemy = state.findEnemy(targets.front());
-      return enemy && enemy->isAlive() ? PlayCardResult::Resolved
+      return enemy && enemy->canReceiveHostileTarget() ? PlayCardResult::Resolved
                                        : PlayCardResult::InvalidTarget;
     }
     default:

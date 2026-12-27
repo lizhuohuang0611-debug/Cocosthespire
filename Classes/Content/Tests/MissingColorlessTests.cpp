@@ -220,7 +220,7 @@ void DiscoveryTcp() {
   net::HostSession host(std::move(listener), room, "Host", std::make_unique<net::BattleCoreAdapter>(registry));
   net::HostBattleClient local(host);
   net::GuestBattleClient guest("127.0.0.1", host.Port(), room, "Guest");
-  Check(protocol::kProtocolVersion == 24 && guest.Valid() && guest.StartJoin(), "TCP v24 join failed");
+  Check(guest.Valid() && guest.StartJoin(), "TCP guest join failed");
   std::vector<BattleUpdate> hostUpdates, guestUpdates;
   const auto pump = [&](const auto& done) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
@@ -246,9 +246,16 @@ void DiscoveryTcp() {
   };
   const auto sameSnapshot = [&] {
     const auto a = local.latestSnapshot(), b = guest.latestSnapshot();
-    Check(a && b && protocol::EncodeMessage(protocol::SnapshotResponseMessage{net::ToProtocol(*a)}) ==
-                    protocol::EncodeMessage(protocol::SnapshotResponseMessage{net::ToProtocol(*b)}),
-          "TCP clients received different public snapshots");
+    Check(a && b, "TCP clients did not both receive a snapshot");
+    const bool guestChoice = b->pendingChoice && b->pendingChoice->owner == kB;
+    auto expectedPublic = net::ToProtocol(guestChoice ? *b : *a);
+    if (expectedPublic.pendingChoice) {
+      expectedPublic.pendingChoice->options.clear();
+      expectedPublic.pendingChoice->cardOptions.clear();
+    }
+    Check(protocol::EncodeMessage(protocol::SnapshotResponseMessage{std::move(expectedPublic)}) ==
+          protocol::EncodeMessage(protocol::SnapshotResponseMessage{net::ToProtocol(guestChoice ? *a : *b)}),
+          "TCP public snapshots differ or reveal the other seat's private card choice");
     return *b;
   };
   const auto command = [&](IBattleClient& client, BattleCommand message, CommandState expected) {
@@ -545,10 +552,11 @@ void Entropy() {
         registry.colorlessPool(Kind::Transform, kIroncladCharacter, false, Special(2)).empty(),
         "Entropy must not cross categories, offer Bell, or involve special tokens");
   Fight game;
-  game.Start({{C(60), true}, {I(2), true}, {Special(4)}, {Special(8)}, {Special(2)}});
+  // Burn survives the previous hand's cleanup; Ethereal Molten Metal does not.
+  game.Start({{C(60), true}, {I(2), true}, {Special(5)}, {Special(8)}, {Special(2)}});
   game.Play(C(60));
   const auto upgraded = game.Find(I(2));
-  const auto status = game.Find(Special(4));
+  const auto status = game.Find(Special(5));
   game.Send(kA, EndTurnCommand{}, kWaiting);
   const auto prompt = game.Choice();
   Check(prompt.rule.domain == TargetDomain::OwnHand && prompt.cardOptions.size() == 2 &&
@@ -559,7 +567,7 @@ void Entropy() {
   const auto after = std::find_if(hand.begin(), hand.end(), [&](const auto& card) { return card.id == upgraded.id; });
   Check(after != hand.end() && after->definition != upgraded.definition && !after->upgraded &&
         FindCardInfo(after->definition)->pool == CardPool::Ironclad &&
-        FindCardInfo(after->definition)->IsCharacterReward(false) && game.Find(Special(4)).id == status.id &&
+        FindCardInfo(after->definition)->IsCharacterReward(false) && game.Find(Special(5)).id == status.id &&
         !game.Events<CardDrawnEvent>(), "Entropy must transform only the selected original instance");
   Check(game.Events<CardChangedEvent>() == 1 && !game.Events<PrivateCardChangeEvent>(),
         "an ordinary visible Entropy result uses the existing public notice");

@@ -29,10 +29,13 @@ private:
     bool Init(std::unique_ptr<Model> model, OnClose on_close);
     void Render();
     void RequestRender();
+    void OpenFightReplay();
 
     std::unique_ptr<Model> model_;
     OnClose on_close_;
+    cocos2d::Node* chrome_ = nullptr;
     cocos2d::Node* body_ = nullptr;
+    bool replay_open_ = false;
     bool closed_ = false;
 };
 

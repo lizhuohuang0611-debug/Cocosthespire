@@ -15,8 +15,10 @@ using Move = DragonMove;
 
 constexpr EnemyPolicyId kPolicy{901};
 constexpr int kPhaseHp = 333;  // 单人和双人的两条生命均使用固定值。
-const EnemyDefinition kSolo{EnemyDefinitionId{901}, kPhaseHp, kPolicy, kPhaseHp, BossMechanic::Dragon};
-const EnemyDefinition kDuo{EnemyDefinitionId{902}, kPhaseHp, kPolicy, kPhaseHp, BossMechanic::Dragon};
+const EnemyDefinition kSolo{EnemyDefinitionId{901}, kPhaseHp, kPolicy, kPhaseHp,
+                            BossMechanic::Dragon, 0, 3, {{kDormantStatus, 1}}};
+const EnemyDefinition kDuo{EnemyDefinitionId{902}, kPhaseHp, kPolicy, kPhaseHp,
+                           BossMechanic::Dragon, 0, 3, {{kDormantStatus, 1}}};
 constexpr auto kCoin = CardId(CardPool::Special, 3);
 constexpr auto kMolten = CardId(CardPool::Special, 4);
 constexpr auto kBurn = CardId(CardPool::Special, 5);
@@ -35,7 +37,14 @@ Move SelectMove(const EnemyDecisionView& view, const CombatantView& self) {
   const auto previous = view.previous ? static_cast<Move>(view.previous->moveId) : Move::G1;
   if (view.reason != DecisionReason::RoundPlanning && view.previous) return previous;
 
-  if (view.phase == 2) return previous == Move::W2 ? Move::W3 : Move::W2;
+  if (view.phase == 2) {
+    switch (static_cast<Move>(view.lastExecutedMove)) {
+      case Move::W2: return Move::W3;
+      case Move::W3: return Move::W4;
+      case Move::W4: return Move::W5;
+      default: return Move::W2;
+    }
+  }
   // G1 只可能出现在前四轮。仅在轮初检查是否掉血，完全格挡不打断重复。
   if (previous == Move::G1 && view.round <= 4 && self.hp == self.maxHp) return Move::G1;
   if (previous == Move::G2) return Move::G3;
@@ -67,8 +76,9 @@ class DragonPolicy final : public IEnemyPolicy {
       case Move::G4: return {id, EnemyTargetPolicy::Fixed, {}, {Guard(20), Strength(4)}};
       case Move::W1:
         return AffectAll(id, view, {MeltCoins(), Apply(kWeakStatus, 99), Apply(kVulnerableStatus, 99)});
-      case Move::W2: return AffectAll(id, view, {Strike(15), Strike(15), GiveCard(kBurn, 2, CardZone::Hand)});
-      case Move::W3: return {id, EnemyTargetPolicy::Fixed, {}, {Guard(30), Strength(3)}};
+      case Move::W2: return AffectAll(id, view, {Strike(15), GiveCard(kBurn, 1, CardZone::Hand)});
+      case Move::W3: case Move::W5: return {id, EnemyTargetPolicy::Fixed, {}, {Guard(30), Strength(3)}};
+      case Move::W4: return AffectAll(id, view, {Strike(8), Strike(8), GiveCard(kBurn, 2, CardZone::Hand)});
     }
     return {};
   }

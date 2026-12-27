@@ -17,6 +17,11 @@
 
 namespace cts::battle {
 
+struct BattleState;
+
+// 估算按当前战况触发一次毒伤链时，目标当前生命条会失去的生命。
+int PreviewPoisonDamage(const BattleState& state, EntityId target);
+
 // 轮末实际结算时读取覆甲，先获非卡牌格挡，再衰减一层。
 void QueuePlating(ActionContext& context, EntityId target);
 
@@ -107,7 +112,8 @@ class PoisonTickAction final : public GameAction {
     返 回 值：无。
     说    明：构造时不修改真实状态。
    ***************************************************************************/
-  explicit PoisonTickAction(EntityId target);
+  enum class Trigger { Natural, Extra };
+  explicit PoisonTickAction(EntityId target, Trigger trigger = Trigger::Natural);
 
   /***************************************************************************
     函数名称：advance
@@ -121,6 +127,7 @@ class PoisonTickAction final : public GameAction {
 
  private:
   EntityId target_;
+  Trigger trigger_;
   // 空值为初次触发，0 表示最后一段；不按触媒数一次分配整批行为。
   std::optional<std::int64_t> remaining_;
 };

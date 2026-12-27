@@ -52,7 +52,7 @@ StepResult GroupEffectAction::advance(ActionContext& context, const ResumeInput&
     case TargetBinding::AllLivingEnemies:
     case TargetBinding::OtherLivingEnemies:
     case TargetBinding::RandomLivingEnemy:
-      for (const auto& e : state.enemies) if (e.isAlive() &&
+      for (const auto& e : state.enemies) if (e.canReceiveHostileTarget() &&
           (spec_.targets != TargetBinding::OtherLivingEnemies ||
            std::find(targets_.begin(), targets_.end(), e.entity) == targets_.end())) {
         chosen.push_back(e.entity);

@@ -34,8 +34,8 @@ struct StatusContribution {
   std::int64_t stacks = 0;
 };
 
-// The visible records only contain nonzero stacks. Different Strength sources
-// can offset to zero without removing either modifier. Keep all attribution
+// The visible records only contain nonzero stacks. Signed modifiers from different
+// sources can offset to zero without removing the contributions. Keep attribution
 // beside the records so it follows copies, resets and staged swaps.
 class StatusEffects {
  public:
@@ -51,6 +51,8 @@ class StatusEffects {
     records_.clear();
     strength_.clear();
     temporaryStrength_.clear();
+    dexterity_.clear();
+    temporaryDexterity_.clear();
     weakLayers_.clear();
   }
 
@@ -58,6 +60,8 @@ class StatusEffects {
     records_.swap(other.records_);
     strength_.swap(other.strength_);
     temporaryStrength_.swap(other.temporaryStrength_);
+    dexterity_.swap(other.dexterity_);
+    temporaryDexterity_.swap(other.temporaryDexterity_);
     weakLayers_.swap(other.weakLayers_);
   }
 
@@ -66,6 +70,8 @@ class StatusEffects {
   std::vector<StatusEffect> records_;
   std::vector<StatusContribution> strength_;
   std::vector<StatusContribution> temporaryStrength_;
+  std::vector<StatusContribution> dexterity_;
+  std::vector<StatusContribution> temporaryDexterity_;
   std::vector<StatusContribution> weakLayers_;  // Oldest unexpired duration first.
 };
 

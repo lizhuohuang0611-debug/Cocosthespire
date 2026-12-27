@@ -46,6 +46,9 @@ struct DiscoveredRoom
     std::uint8_t maxPlayers = protocol::kDiscoveryMaxPlayers;
     protocol::DiscoveryRoomPhase roomPhase = protocol::DiscoveryRoomPhase::Lobby;
     bool joinable = false;
+    // 房主从多人存档恢复、正在等待原访客凭证重连时为 true。
+    bool resumable = false;
+    protocol::RunId runId{};
 
     /***************************************************************************
       函数名称：StableKey
@@ -77,6 +80,12 @@ struct RoomDiscoveryConfig
     std::size_t maxRooms = 128;
     std::size_t maxRepliesPerSource = 10;
     std::size_t maxRepliesGlobal = 100;
+    // 移动端允许在 UDP 端口不可用时通过 TCP 直连。
+#if defined(__ANDROID__)
+    bool allowDirectOnly = true;
+#else
+    bool allowDirectOnly = false;
+#endif
 };
 
 /***************************************************************************

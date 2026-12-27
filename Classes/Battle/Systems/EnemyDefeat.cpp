@@ -90,13 +90,14 @@ StepResult Revive(BattleState& state, EnemyState& enemy) {
   if (enemy.isAlive() || enemy.defeat.retired) return Fault();
   const bool linked = enemy.monster == Monster::LifeLink;
   if (linked) {
-    if (enemy.maxHp < 15) return Fault();
-    enemy.hp = 15;
+    const int reviveHp = ScaleEnemyValue(15, state.enemyScalingMultiplier);
+    if (enemy.maxHp < reviveHp) return Fault();
+    enemy.hp = reviveHp;
   } else {
-    constexpr int kUndyingHpGain = 4;
+    const int growth = ScaleEnemyValue(4, state.enemyScalingMultiplier);
     if (state.stamp.round == kLastRound || enemy.maxHp <= 0 ||
-        enemy.maxHp > std::numeric_limits<int>::max() - kUndyingHpGain) return Fault();
-    enemy.maxHp += kUndyingHpGain;
+        enemy.maxHp > std::numeric_limits<int>::max() - growth) return Fault();
+    enemy.maxHp += growth;
     enemy.hp = enemy.maxHp;
     enemy.defeat.firstRound = state.stamp.round + 1;
   }
@@ -160,9 +161,12 @@ bool EnemyDefeat::Initialize(BattleState& state) {
   return true;
 }
 
+bool EnemyDefeat::WillGhoulFeign(const BattleState& state, const EnemyState& enemy) {
+  return UndyingRemaining(enemy) > 0 && HasOtherStanding(state, enemy);
+}
+
 bool EnemyDefeat::IsTrueKill(const BattleState& state, const EnemyState& enemy) {
-  if (enemy.monster == Monster::LifeLink) return false;
-  return UndyingRemaining(enemy) == 0 || !HasOtherStanding(state, enemy);
+  return enemy.monster != Monster::LifeLink && !WillGhoulFeign(state, enemy);
 }
 
 bool EnemyDefeat::IsFeigning(const EnemyState& enemy) {
@@ -219,7 +223,7 @@ EnemyDefeat::ZeroResult EnemyDefeat::OnZero(BattleState& state, const DamageRequ
     }
     case Monster::FeignDeath: {
       const bool hasOtherStanding = HasOtherStanding(state, *enemy);
-      if (UndyingRemaining(*enemy) > 0 && hasOtherStanding) {
+      if (WillGhoulFeign(state, *enemy)) {
         if (state.stamp.round == kLastRound) return Zero::Fault;
         --traits.undyingRemaining;
         traits.wakeRound = state.stamp.round + 1;

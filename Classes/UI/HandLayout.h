@@ -23,6 +23,8 @@ public:
     static HandLayout* Create();
 
     void SetCards(const std::vector<CardViewData>& cards);
+    /// 只移除当前手牌中已不在 cards 里的牌并播放弃牌动画；不添加新牌。
+    void DiscardToHand(const std::vector<CardViewData>& cards);
     void SetPlayHandler(const PlayHandler& handler)
     {
         play_handler_ = handler;
@@ -53,7 +55,8 @@ public:
 
 private:
     bool Init();
-    void Layout(bool animated);
+    void Reconcile(const std::vector<CardViewData>& cards, bool add_missing);
+    void Layout(bool animated, const std::vector<CardView*>& appearing = {});
     int HitTestCard(const cocos2d::Vec2& point) const;
     bool IsPointOverCard(const CardView* card, const cocos2d::Vec2& point) const;
     void UpdateHover(const cocos2d::Vec2& point);

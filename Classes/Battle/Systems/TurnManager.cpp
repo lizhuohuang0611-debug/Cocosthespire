@@ -451,7 +451,7 @@ class NormalDrawAction final : public GameAction {
       return Fault();
     }
     // 石化只作用于本次常规补牌，不扣除遗物或卡牌的额外抽牌。
-    const auto petrify = StatusSystem::Stacks(state, player->entity, kPetrifyStatus);
+    const auto petrify = StatusSystem::EffectiveStacks(state, player->entity, kPetrifyStatus);
     if (!petrify) return Fault();
     const auto count = *player->normalDrawPending > *petrify
         ? static_cast<std::uint32_t>(*player->normalDrawPending - *petrify) : 0u;
@@ -831,8 +831,11 @@ class PerformEnemyAttackAction final : public GameAction {
     if (plan->policy) {
       context.scheduleFollowUp(std::make_unique<ExecuteEnemyPlanAction>(enemy_, config_));
     } else {
-      context.scheduleFollowUp(std::make_unique<StatusDamageAction>(
-        enemy_, target->entity, plan->attack));
+      for (auto player = target; player != state.players.end(); ++player) {
+        if (!player->isAlive()) continue;
+        context.scheduleFollowUp(std::make_unique<StatusDamageAction>(enemy_, player->entity, plan->attack));
+        if (!state.enemyHitsAllPlayers) break;
+      }
     }
     context.scheduleFollowUp(std::make_unique<FinishEnemyMove>());
     context.scheduleFollowUp(

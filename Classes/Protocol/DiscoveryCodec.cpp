@@ -115,6 +115,10 @@ bool ValidReplyFields(const DiscoveryReply& reply)
     {
         return false;
     }
+    if (reply.resumable && reply.runId == 0)
+    {
+        return false;
+    }
     return true;
 }
 
@@ -164,6 +168,8 @@ bool EncodeDiscoveryReply(const DiscoveryReply& reply, std::vector<std::uint8_t>
     writer.Raw(reinterpret_cast<const std::uint8_t*>(reply.roomName.data()), reply.roomName.size());
     writer.U16(static_cast<std::uint16_t>(reply.hostName.size()));
     writer.Raw(reinterpret_cast<const std::uint8_t*>(reply.hostName.data()), reply.hostName.size());
+    writer.Bool(reply.resumable);
+    writer.U64(reply.runId);
     if (writer.Data().size() > kDiscoveryMaxPacketBytes)
     {
         return false;
@@ -293,9 +299,24 @@ DiscoveryDecodeStatus DecodeDiscoveryPacket(const std::uint8_t* data, std::size_
     }
     const std::size_t hostNameOffset = size - reader.Remaining();
     reply.hostName.assign(reinterpret_cast<const char*>(data + hostNameOffset), hostNameLength);
-    if (!reader.Skip(hostNameLength) || reader.Remaining() != 0)
+    if (!reader.Skip(hostNameLength) || reader.Remaining() < 9)
+    {
+        return reader.Remaining() < 9 ? DiscoveryDecodeStatus::TooShort
+                                      : DiscoveryDecodeStatus::InvalidLength;
+    }
+    reply.resumable = reader.Bool();
+    reply.runId = reader.U64();
+    if (!reader.Ok())
+    {
+        return DiscoveryDecodeStatus::InvalidField;
+    }
+    if (reader.Remaining() != 0)
     {
         return DiscoveryDecodeStatus::InvalidLength;
+    }
+    if (reply.resumable && reply.runId == 0)
+    {
+        return DiscoveryDecodeStatus::InvalidField;
     }
     if (!IsValidDiscoveryName(reply.roomName) || !IsValidDiscoveryName(reply.hostName))
     {

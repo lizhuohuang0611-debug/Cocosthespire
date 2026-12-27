@@ -444,18 +444,23 @@ void StartSpecified(EventRun& run, EncounterGroup key, BattleId cancelled, Battl
   Check(expected && fight && !fight->normal && !fight->monsters.empty() &&
         fight->monsters == expected->lineup, "指定战斗未按目标怪物组顺序开战");
   std::string names;
+  std::string previewNames;
   for (const auto code : fight->monsters) {
     const auto* monster = FindMonster(code);
     Check(monster != nullptr, "指定阵容出现未知怪物");
-    if (!names.empty()) names += "＋";
+    if (!names.empty()) {
+      names += "＋";
+      previewNames += "和";
+    }
     names += monster->name;
+    previewNames += monster->name;
   }
   Check(names == expected->name, "指定战斗的实际出场顺序与阵容名称不符");
   const auto* event = run.Current();
   if (event->id != Id::T23) {
     const auto preview = FindEvent(event->id)->options[0];
-    const auto label = std::string(expected->tag) + " " + names;
-    Check(preview.find(label) != std::string_view::npos, "指定战斗的实际出场顺序与预览不符");
+    Check(preview.find(previewNames) != std::string_view::npos &&
+          preview.find(expected->tag) == std::string_view::npos, "预览须按实际出场顺序显示对手，但不显示阵容编号");
   }
   Check(run.RetryBattle(cancelled) && !run.BeginBattle(cancelled), "取消后复用战斗编号");
   const auto retry = run.BeginBattle(active);

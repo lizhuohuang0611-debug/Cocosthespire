@@ -50,6 +50,8 @@ namespace cts::battle
   std::mt19937_64 enemyDecisionRandom{};
   // 联机合作规则开关；由 BattleSetup 传入，仅影响敌人攻击型目标选择。
   bool enemyHitsAllPlayers = false;
+  // Fixed at admission; deaths and revivals never change the multiplier.
+  int enemyScalingMultiplier = kEnemyScalingDenominator;
   std::vector<CardDefinitionId> monsterPlayedThisRound;  // 模仿：全队出牌顺序。
   std::map<PlayerId, unsigned> monsterHearingPlaysThisRound;
   std::optional<std::uint64_t> monsterPrivateSeed;

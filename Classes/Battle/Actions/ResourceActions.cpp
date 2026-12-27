@@ -103,6 +103,8 @@ StepResult RemoveStatusAction::advance(ActionContext& context,
                                        const ResumeInput&) {
   auto& state = context.state();
   if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
+  if (const auto* enemy = state.findEnemy(target_);
+      enemy && enemy->dragonTransitionGuard && source_ && *source_ != target_) return StepCompleted{};
   if (StatusSystem::Remove(state, target_, type_, count_) == StatusResult::Fault) {
     return Fault();
   }

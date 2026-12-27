@@ -355,11 +355,21 @@ void CheckOnline(bool up) {
   };
   const auto readFrame = [&]() {
     pump([&] { return findFrame(hostUpdates) && findFrame(guestUpdates); });
-    const auto encode = [](const auto& frame) {
-      return protocol::EncodeMessage(protocol::BattleFrameMessage{network::ToProtocol(frame)});
+    const auto& localFrame = *findFrame(hostUpdates);
+    const auto& remoteFrame = *findFrame(guestUpdates);
+    auto publicFrame = network::ToProtocol(localFrame);
+    const auto hideCards = [](auto& choice) {
+      choice.options.clear();
+      choice.cardOptions.clear();
     };
-    Check(encode(*findFrame(hostUpdates)) == encode(*findFrame(guestUpdates)), "房主与访客帧不一致");
-    return *findFrame(guestUpdates);
+    if (publicFrame.snapshot.pendingChoice) hideCards(*publicFrame.snapshot.pendingChoice);
+    for (auto& event : publicFrame.events) {
+      if (auto* choice = std::get_if<protocol::ChoiceRequestedEvent>(&event.data)) hideCards(choice->choice);
+    }
+    Check(protocol::EncodeMessage(protocol::BattleFrameMessage{std::move(publicFrame)}) ==
+          protocol::EncodeMessage(protocol::BattleFrameMessage{network::ToProtocol(remoteFrame)}),
+          "公开同步帧不一致或向访客暴露了房主的选牌候选");
+    return localFrame;
   };
   pump([&] { return host.GuestJoined() && b.JoinAccepted(); });
   Check(a.SetLocalReady(true) && b.SendReady(true), "双方联机准备失败");
@@ -421,8 +431,13 @@ void CheckOnline(bool up) {
     const auto* drawn = std::get_if<CardDrawnEvent>(&event.data);
     return drawn && drawn->player == kPlayer;
   });
+  const auto immediate = std::find_if(frame.events.begin(), frame.events.end(), [&](const auto& event) {
+    const auto* hit = std::get_if<DamageAppliedEvent>(&event.data);
+    return hit && hit->kind == DamageKind::Attack && hit->target == wait.players[1].combatant.id && hit->hpLost == 7;
+  });
   Check(original != frame.events.end() && positive == frame.events.end() && firstDraw != frame.events.end() &&
-        original < firstDraw, "首轮命中耗旧盾，第二轮照常补牌，不兑现延迟实损");
+        original < firstDraw && immediate < firstDraw && wait.players[1].combatant.hp == 93,
+        "本人首轮命中耗旧盾并延迟实损，另一席当场实际失血");
   for (const auto& card : wait.pendingChoice->cardOptions)
     Check(card.definition == R(1) && Has(wait.players[0].hand, card.id), "只列出本人手牌里的真实攻击实例");
   const auto option = std::find_if(wait.pendingChoice->cardOptions.begin(), wait.pendingChoice->cardOptions.end(),
@@ -433,8 +448,8 @@ void CheckOnline(bool up) {
   submit(a, ChooseCardsCommand{wait.pendingChoice->request, {selected}}, CommandState::Resolved);
   Check(!frame.snapshot.pendingChoice && frame.snapshot.phase == BattlePhase::PlayerAction &&
         frame.snapshot.players[0].hand.size() == wait.players[0].hand.size() + 1 &&
-        frame.snapshot.players[1].hand.size() == 5,
-        "合法选牌应恢复原回合链；第一轮无人实损，双方第二轮都触发心眼");
+        frame.snapshot.players[1].hand.size() == 4,
+        "合法选牌恢复回合链；第二轮只有未受实损的延迟席获得心眼额外抽牌");
   for (std::size_t i = 0; i < wait.players[0].hand.size(); ++i) {
     const auto& before = wait.players[0].hand[i];
     const auto& after = frame.snapshot.players[0].hand[i];
@@ -470,8 +485,9 @@ void CheckOnline(bool up) {
         settled < discard && discard < nextHit, "实损须出现在本席清手和下一次敌攻之前");
   const auto nextChoice = *frame.snapshot.pendingChoice;
   submit(a, ChooseCardsCommand{nextChoice.request, {nextChoice.cardOptions.front().id}}, CommandState::Resolved);
-  Check(frame.snapshot.players[0].hand.size() == 4 && frame.snapshot.players[1].hand.size() == 5,
-        "只有第二轮实际失血的席位在第三轮失去心眼额外抽牌");
+  Check(frame.snapshot.players[0].hand.size() == 4 && frame.snapshot.players[1].hand.size() == 4 &&
+        frame.snapshot.players[0].combatant.hp == 48 && frame.snapshot.players[1].combatant.hp == 86,
+        "两席按各自的实际失血暂停心眼，合法续接不重复结算已命中的席位");
 }
 }  // namespace
 

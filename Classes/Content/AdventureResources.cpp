@@ -78,7 +78,7 @@ bool GainRelic(EventPlayer& p, SeatAssets& assets, RelicDefinitionId id,
     for (int i = 0; i < 5; ++i) {
       const auto potion = RollPotion(p.character, std::nullopt, random);
       if (!potion) return false;
-      assets.drops.push_back(*potion);
+      assets.QueuePotionDrop(*potion, PotionRewardSource::Relic);
     }
   } else if (id == RareRelic(19)) {
     if (!p.canGainGold || !InRange(p.gold, 300)) return false;
@@ -319,6 +319,23 @@ void AdventureResources::EnterMap(int stage) {
   }
 }
 
+void SeatAssets::QueuePotionDrop(PotionId id, PotionRewardSource source) {
+  dropSources.resize(drops.size());  // A loaded solo queue has no source tags.
+  drops.push_back(id);
+  dropSources.push_back(source);
+}
+
+std::optional<PotionRewardSource> AdventureResources::NextPotionSource(PlayerId player) const {
+  const auto* assets = Assets(player);
+  if (!assets || !assets->potions.canGainPotion) return std::nullopt;
+  if (assets->startingPotion) return PotionRewardSource::Starting;
+  if (!assets->mapPotions.empty()) return PotionRewardSource::Map;
+  for (const auto& request : assets->pending) {
+    if (PotionRarity(request)) return PotionRewardSource::Event;
+  }
+  return std::nullopt;
+}
+
 std::optional<Rarity> AdventureResources::NextPotion(PlayerId player) const {
   const auto* assets = Assets(player);
   if (!assets || !assets->potions.canGainPotion) return std::nullopt;
@@ -355,6 +372,7 @@ bool AdventureResources::ResolvePotion(PlayerId player, bool take, std::optional
   }
   if (assets.showingDrop) {
     assets.drops.erase(assets.drops.begin());
+    if (!assets.dropSources.empty()) assets.dropSources.erase(assets.dropSources.begin());
     assets.showingDrop = false;
   } else if (assets.startingPotion) assets.startingPotion.reset();
   else if (!assets.mapPotions.empty()) assets.mapPotions.erase(assets.mapPotions.begin());

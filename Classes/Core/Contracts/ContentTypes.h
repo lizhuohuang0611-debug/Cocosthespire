@@ -97,6 +97,8 @@ struct PayHpSpec {
  ***************************************************************************/
 struct GainBlockSpec {
   std::int32_t amount = 0;
+  // Enemy plans can read an already scaled Metallicize stack as the block amount.
+  bool fromMetallicize = false;
 };
 
 /***************************************************************************

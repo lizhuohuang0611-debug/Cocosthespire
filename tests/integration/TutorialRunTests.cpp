@@ -1,0 +1,588 @@
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "Common/AdventureSave.h"
+#include "Common/RunHistory.h"
+#include "Common/TutorialRunContext.h"
+#include "Common/TutorialScenario.h"
+#include "Content/Characters.h"
+#include "Core/Contracts/StatusIds.h"
+
+#include <Windows.h>
+
+namespace {
+namespace fs = std::filesystem;
+using cocosthespire::GameSession;
+using cocosthespire::NodeType;
+using cocosthespire::TutorialRunContext;
+using cocosthespire::TutorialStep;
+using cocosthespire::kTutorialNode;
+using cocosthespire::kTutorialSeed;
+using cocosthespire::kTutorialRelicNode;
+using cocosthespire::kTutorialPotionNode;
+using cocosthespire::kTutorialFinalNode;
+using cocosthespire::kTutorialRelicEvent;
+using cocosthespire::kTutorialPotionEvent;
+using cocosthespire::kTutorialEventOption;
+using cocosthespire::kTutorialRelic;
+using cocosthespire::kTutorialPotion;
+using namespace cts::battle;
+using namespace cts::content;
+
+constexpr PlayerId kPlayer{1};
+constexpr unsigned kSaveSeed = 42;
+
+// Observed with GameSession::StartNewRun(ironclad, 236), EnterNode(0), and BeginBattle.
+// These are regression expectations, not inputs to the map, core, or reward generator.
+constexpr auto kStrike = CardId(CardPool::Ironclad, 1);
+constexpr auto kDefend = CardId(CardPool::Ironclad, 2);
+constexpr auto kBash = CardId(CardPool::Ironclad, 3);
+constexpr std::array kStarter{kStrike, kStrike, kStrike, kStrike, kStrike,
+                              kDefend, kDefend, kDefend, kDefend, kBash};
+constexpr std::array kHand{kDefend, kStrike, kBash, kStrike, kStrike};
+constexpr std::array kOffers{CardId(CardPool::Ironclad, 112), CardId(CardPool::Ironclad, 109),
+                             CardId(CardPool::Ironclad, 106)};
+
+void Check(bool ok, const char* message)
+{
+    if (!ok) throw std::runtime_error(message);
+}
+
+void Fixture(bool ok, const char* message)
+{
+    if (!ok)
+        throw std::runtime_error("Tutorial fixture seed " + std::to_string(kTutorialSeed) + "/node " +
+            std::to_string(kTutorialNode) + " changed; re-probe the real run before updating expectations: " + message);
+}
+
+class PrivateSaveDirectory
+{
+public:
+    explicit PrivateSaveDirectory(const fs::path& base)
+        : path(base / (L"tutorial-save-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                       std::to_wstring(GetTickCount64())))
+    {
+        Check(path.is_absolute() && fs::create_directory(path), "could not create private save directory");
+        if (SetEnvironmentVariableW(L"CTS_SAVE_DIR", path.c_str()) == 0)
+        {
+            std::error_code ignored;
+            fs::remove(path, ignored);
+            throw std::runtime_error("could not set private CTS_SAVE_DIR");
+        }
+    }
+
+    ~PrivateSaveDirectory()
+    {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+
+    const fs::path path;
+};
+
+std::string ReadBytes(const fs::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    Check(static_cast<bool>(file), "could not read private save/history fixture");
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+BattleSnapshot Snapshot(TutorialRunContext& tutorial)
+{
+    const auto snapshot = tutorial.session->battle_client()->latestSnapshot();
+    Check(snapshot.has_value(), "no authoritative battle snapshot");
+    return *snapshot;
+}
+
+BattleUpdate Submit(TutorialRunContext& tutorial, BattleCommand command,
+                    CommandState state = CommandState::Resolved, CommandError error = CommandError::None)
+{
+    auto& client = *tutorial.session->battle_client();
+    const auto id = client.submit(Snapshot(tutorial).stamp, std::move(command));
+    auto updates = client.pollUpdates();
+    Check(updates.size() == 1 && !updates.front().stopped, "solo command did not return one live update");
+    const auto& results = updates.front().results;
+    Check(results.size() == 1 && results.front().key.id == id && results.front().key.player == kPlayer &&
+              results.front().state == state && results.front().error == error,
+          "unexpected authoritative command receipt");
+    tutorial.controller.Observe(updates.front());
+    return std::move(updates.front());
+}
+
+template<class Event, class Predicate>
+bool HasEvent(const BattleUpdate& update, Predicate matches)
+{
+    return update.frame && std::any_of(update.frame->events.begin(), update.frame->events.end(),
+        [&](const BattleEvent& event) {
+            const auto* data = std::get_if<Event>(&event.data);
+            return data && matches(*data);
+        });
+}
+
+CardInstanceId FindCard(const BattleSnapshot& snapshot, CardDefinitionId definition)
+{
+    const auto& hand = snapshot.players.at(0).hand;
+    const auto it = std::find_if(hand.begin(), hand.end(),
+        [&](const auto& card) { return card.definition == definition; });
+    Fixture(it != hand.end(), "required starter card is missing");
+    return it->id;
+}
+
+void CheckSaveDisabled(GameSession& session, const std::string& path)
+{
+    Check(!session.SaveGame(path) && !session.SaveRoomEntry(path) && !session.SaveCompletedRoom(path) &&
+              !session.SaveWonEvent(path) && !session.LoadGame(path),
+          "tutorial accepted an ordinary save/load operation");
+}
+
+TutorialRunContext OpenTutorial(const std::string& savePath)
+{
+    TutorialRunContext tutorial;
+    tutorial.session = GameSession::CreateTutorial(kTutorialSeed);
+    Check(tutorial.session && tutorial.session.get() != &GameSession::Get() &&
+              tutorial.session->IsTutorial() && tutorial.session->HasRun(), "tutorial is not an isolated session");
+    auto& session = *tutorial.session;
+    auto& controller = tutorial.controller;
+    Check(controller.Step() == TutorialStep::Map && !controller.IntentInspected() &&
+              controller.BlockAbsorbed() == 0 && controller.HpLost() == 0,
+          "fresh/retried controller retained previous progress");
+    Fixture(session.seed() == kTutorialSeed && session.character().definition_id ==
+              static_cast<unsigned>(kIroncladCharacter) && session.current_node() == -1,
+            "tutorial did not start on the Ironclad's real map");
+    Fixture(session.deck().size() == kStarter.size() &&
+              std::equal(kStarter.begin(), kStarter.end(), session.deck().begin(),
+                  [](auto expected, const auto& card) {
+                      return static_cast<unsigned>(expected) == card.definition_id && !card.upgraded;
+                  }), "initial deck is not five Strikes, four Defends and one Bash");
+    Check(session.held_potions().empty() && !session.run()->RevealPotion(kPlayer, PotionRewardSource::Starting),
+          "a potion was preloaded or queued at tutorial startup");
+    CheckSaveDisabled(session, savePath);
+
+    Check(controller.TargetNode() == kTutorialNode, "wrong opening map target");
+    const auto* node = session.map().Find(controller.TargetNode());
+    Fixture(session.map().AvailableNodes(-1) == std::vector<int>{0, 11, 16} &&
+              node && node->floor == 1 && node->column == 3 && node->type == NodeType::kBattle &&
+              !node->next.empty(), "opening map or designated ordinary room differs");
+    Check(!session.EnterNode(-1) && !session.EnterNode(11), "accepted an invalid or alternate map node");
+    controller.EnterRoom(session);
+    Check(controller.Step() == TutorialStep::Map, "invalid map entry advanced the tutorial");
+    const auto room = session.EnterNode(controller.TargetNode());
+    Check(room && room->type == RoomType::Monster && session.current_node() == kTutorialNode,
+          "the session did not enter the designated battle room");
+    controller.EnterRoom(session);
+    controller.Acknowledge();
+    Check(controller.Step() == TutorialStep::Hand, "hand step advanced before the first real frame");
+    CheckSaveDisabled(session, savePath);
+    Check(session.BeginBattle(), "the real tutorial battle could not start");
+    const auto updates = session.battle_client()->pollUpdates();
+    Check(updates.size() == 1 && updates.front().frame && !updates.front().stopped,
+          "the battle did not publish its opening frame");
+    controller.Observe(updates.front());
+    Check(controller.Step() == TutorialStep::Hand && controller.HandReady(),
+          "the first hand must be ready but still require acknowledgement");
+
+    const auto first = Snapshot(tutorial);
+    Fixture(first.stamp.round == 1 && first.phase == BattlePhase::PlayerAction &&
+              first.players.size() == 1 && first.players.front().player == kPlayer &&
+              first.enemies.size() == 1 &&
+              session.current_enemy_lineup() == std::vector<EnemyDefinitionId>{EnemyDefinitionId{1101}},
+            "first battle no longer opens against the lone Mine Hound (1101)");
+    const auto& player = first.players.front();
+    const auto& enemy = first.enemies.front();
+    Fixture(player.energy == 3 && player.piles.draw == 5 && player.piles.discard == 0 &&
+              player.hand.size() == kHand.size() &&
+              std::equal(kHand.begin(), kHand.end(), player.hand.begin(), [](auto expected, const auto& card) {
+                  return card.definition == expected && !card.upgraded && card.energyCost == (expected == kBash ? 2 : 1);
+              }), "first hand, its exact costs, energy or piles differ");
+    Check(player.combatant.hp == player.combatant.maxHp && player.combatant.hp == session.hp(),
+          "fresh/retried battle did not restore the starter's full HP");
+    Check(player.potions.empty() && session.held_potions().empty(), "battle loaded a starting potion");
+    Fixture(enemy.combatant.block == 0 && enemy.intent && enemy.intent->moveId == 1011 &&
+              enemy.intent->targets == std::vector<EntityId>{player.combatant.id} &&
+              enemy.intent->previews.size() == 1 && enemy.intent->previews.front().kind == IntentKind::Attack &&
+              enemy.intent->previews.front().amount == 6 && enemy.intent->previews.front().repetitions == 1,
+            "first enemy intent is not the visible six-damage Bite");
+    return tutorial;
+}
+
+void PlayAndCheckLesson(TutorialRunContext& tutorial, bool inspectFirst)
+{
+    auto& controller = tutorial.controller;
+    controller.Acknowledge();
+    Check(controller.Step() == TutorialStep::Attack, "first hand acknowledgement did not unlock attack");
+    const auto first = Snapshot(tutorial);
+    const auto& player = first.players.front();
+    const auto& enemy = first.enemies.front().combatant;
+    const auto bash = FindCard(first, kBash);
+    Submit(tutorial, CancelEndTurnCommand{}, CommandState::Rejected, CommandError::NotReady);
+    Submit(tutorial, PlayCardCommand{bash, {player.combatant.id}}, CommandState::Rejected, CommandError::InvalidTarget);
+    controller.InspectStatus();
+    Check(controller.Step() == TutorialStep::Attack && !controller.StatusReady() &&
+              Snapshot(tutorial).enemies.front().combatant.hp == enemy.hp,
+          "cancellation or invalid target advanced attack or status without real damage");
+
+    const auto attack = Submit(tutorial, PlayCardCommand{bash, {enemy.id}});
+    Check(controller.Step() == TutorialStep::Status && controller.StatusReady() &&
+              Snapshot(tutorial).enemies.front().combatant.hp < enemy.hp &&
+              HasEvent<DamageAppliedEvent>(attack, [&](const auto& damage) {
+                  return damage.source == player.combatant.id && damage.target == enemy.id && damage.hpLost > 0;
+              }) && HasEvent<StatusChangedEvent>(attack, [&](const auto& status) {
+                  return status.target == enemy.id && status.status == kVulnerableStatus && status.stacks > 0;
+              }), "accepted Bash did not actually injure the enemy and expose Vulnerable");
+    controller.Acknowledge();
+    Check(controller.Step() == TutorialStep::Status, "generic confirmation bypassed status inspection");
+    controller.InspectStatus();
+    Check(controller.Step() == TutorialStep::Guard, "real Vulnerable inspection did not unlock guard");
+    if (inspectFirst)
+    {
+        controller.InspectIntent();
+        Check(controller.IntentInspected() && controller.Step() == TutorialStep::Guard,
+              "viewing the real enemy intent alone bypassed the guard requirement");
+    }
+    Submit(tutorial, PlayCardCommand{FindCard(first, kDefend), {}});
+    const auto guarded = Snapshot(tutorial).players.front();
+    if (!inspectFirst)
+    {
+        Check(!controller.IntentInspected() && controller.Step() == TutorialStep::Guard,
+              "playing Defend alone bypassed the enemy intent requirement");
+        controller.InspectIntent();
+    }
+    Check(controller.Step() == TutorialStep::EndTurn && guarded.combatant.block == 5 && guarded.energy == 0,
+          "legal Defend plus real intent inspection did not unlock ending the turn");
+    Submit(tutorial, PlayCardCommand{FindCard(first, kStrike), {enemy.id}},
+           CommandState::Rejected, CommandError::InsufficientEnergy);
+    Check(controller.Step() == TutorialStep::EndTurn && Snapshot(tutorial).players.front().energy == guarded.energy,
+          "an unaffordable attack progressed the lesson or changed energy");
+
+    const auto turn = Submit(tutorial, EndTurnCommand{});
+    const auto next = Snapshot(tutorial);
+    Check(HasEvent<PhaseChangedEvent>(turn, [](const auto& phase) {
+              return phase.round == 1 && phase.phase == BattlePhase::EnemyAction;
+          }) && HasEvent<DamageAppliedEvent>(turn, [&](const auto& damage) {
+              return damage.source == enemy.id && damage.target == player.combatant.id &&
+                     damage.blockAbsorbed == 5 && damage.hpLost == 1;
+          }) && next.players.front().combatant.hp == player.combatant.hp - 1 &&
+              controller.BlockAbsorbed() == 5 && controller.HpLost() == 1,
+          "real enemy action did not account for both blocked damage and HP lost");
+    Check(next.stamp.round == 2 && next.phase == BattlePhase::PlayerAction &&
+              next.players.front().energy == player.energy && next.players.front().hand.size() == kHand.size() &&
+              HasEvent<CardDrawnEvent>(turn, [&](const auto& draw) { return draw.player == kPlayer; }) &&
+              controller.Step() == TutorialStep::NewRound && controller.NewRoundReady(),
+          "the next player round did not really draw a hand and restore energy");
+    controller.Acknowledge();
+    Check(controller.Step() == TutorialStep::Victory, "second hand acknowledgement did not unlock the victory lesson");
+}
+
+BattleUpdate WinFight(TutorialRunContext& tutorial)
+{
+    auto& session = *tutorial.session;
+    Check(!session.FinishBattle() && !session.PendingCardRewardGroup(), "nonterminal battle awarded a card");
+    BattleUpdate last;
+    for (int i = 0; i < 80; ++i)
+    {
+        const auto snapshot = Snapshot(tutorial);
+        if (snapshot.outcome) break;
+        const auto& player = snapshot.players.front();
+        const auto& enemy = snapshot.enemies.front().combatant;
+        // Starter attacks work regardless of the first card reward selected.
+        auto best = player.hand.end();
+        auto defend = player.hand.end();
+        for (auto card = player.hand.begin(); card != player.hand.end(); ++card)
+        {
+            if (card->energyCost > player.energy) continue;
+            if (card->definition == kBash || (card->definition == kStrike && best == player.hand.end())) best = card;
+            if (card->definition == kDefend) defend = card;
+        }
+        if (best != player.hand.end()) last = Submit(tutorial, PlayCardCommand{best->id, {enemy.id}});
+        else if (defend != player.hand.end()) last = Submit(tutorial, PlayCardCommand{defend->id, {}});
+        else last = Submit(tutorial, EndTurnCommand{});
+    }
+    Fixture(Snapshot(tutorial).outcome == BattleOutcome::Victory &&
+                HasEvent<BattleEndedEvent>(last, [](auto end) { return end.outcome == BattleOutcome::Victory; }),
+            "starter cards no longer produce an authoritative victory on this route");
+    return last;
+}
+
+void FinishFightAndReward(TutorialRunContext& tutorial, bool claim, const std::string& savePath)
+{
+    auto& session = *tutorial.session;
+    auto& controller = tutorial.controller;
+    const bool final = controller.IsFinalBattle();
+    WinFight(tutorial);
+    Check(controller.Step() == TutorialStep::Reward && session.FinishBattle(),
+          "real victory did not unlock and settle the reward room");
+    if (!final)
+        Fixture(!session.run()->RevealPotion(kPlayer), "this seed should not roll a potion after the first battle");
+    const auto group = session.PendingCardRewardGroup();
+    Fixture(group == 0, "expected the first battle's normal card reward group");
+    const auto offer = session.OpenCardRewards(*group);
+    Fixture(offer && offer->choices.size() == kOffers.size(), "normal three-card reward unavailable");
+    if (!final)
+        Fixture(std::equal(kOffers.begin(), kOffers.end(), offer->choices.begin(),
+                    [](auto expected, const auto& card) { return card.definition == expected && !card.upgraded; }),
+                "the first battle's real card choices changed");
+    Check(!session.ChooseCard(kOffers.size(), *group), "out-of-range reward was accepted");
+    controller.LeaveReward();
+    Check(controller.Step() == TutorialStep::Reward, "leaving before resolving cards completed the tutorial");
+    const auto before = session.deck().size();
+    const auto selected = claim ? std::optional<std::size_t>{0} : std::nullopt;
+    Check(session.ChooseCard(selected, *group), "could not resolve the actual card reward");
+    const auto after = session.deck().size();
+    Check(after == before + (claim ? 1 : 0) &&
+              (!claim || session.deck().back().definition_id == static_cast<unsigned>(offer->choices.front().definition)) &&
+              !session.PendingCardRewardGroup() && !session.ChooseCard(selected, *group),
+          "claim/skip had the wrong deck effect or could be applied twice");
+    controller.CardRewardResolved(before, after);
+    Check(controller.Step() == TutorialStep::Reward && controller.RewardResolved() &&
+              controller.DeckSizeBeforeReward() == before && controller.DeckSizeAfterReward() == after,
+          "controller did not retain the actual deck change in the reward step");
+    if (final && session.run()->RevealPotion(kPlayer, PotionRewardSource::Battle))
+        Check(session.run()->ResolvePotion(kPlayer, false), "could not skip final battle's ordinary potion reward");
+    controller.LeaveReward();
+    Check(controller.Step() == (final ? TutorialStep::Complete : TutorialStep::EventMap),
+          "leaving resolved rewards ended the route at the wrong step");
+    CheckSaveDisabled(session, savePath);
+}
+
+void EnterEvent(TutorialRunContext& tutorial, int node, EventId eventId, TutorialStep expected)
+{
+    auto& session = *tutorial.session;
+    auto& controller = tutorial.controller;
+    Check(controller.TargetNode() == node, "wrong tutorial event target");
+    const auto* mapNode = session.map().Find(node);
+    Fixture(mapNode && mapNode->type == NodeType::kEvent, "prescribed event missing from the tutorial map");
+    const auto room = session.EnterNode(node);
+    Fixture(room && room->type == RoomType::Event && !room->encounter && session.current_event() &&
+                session.current_event()->id == eventId && session.HasOpenRoomTransaction(),
+            "fixed node did not reveal its legal event");
+    controller.EnterRoom(session);
+    Check(controller.Step() == expected && !controller.LeaveEvent(session) && !session.SettleEvent(),
+          "entering or leaving the event granted its reward without a real choice");
+    Check(!session.Vote(1) && session.Vote(kTutorialEventOption) && session.SettleEvent(),
+          "wrong branch accepted or intended event branch did not settle through the real run");
+    const auto* receipt = session.run()->Rooms().Receipt(node);
+    Check(receipt && receipt->id == eventId && receipt->option == kTutorialEventOption &&
+              receipt->changes.size() == 1 && !session.SettleEvent(), "event receipt missing or applied twice");
+}
+
+void EnterFinalFight(TutorialRunContext& tutorial)
+{
+    auto& session = *tutorial.session;
+    auto& controller = tutorial.controller;
+    const auto* run = session.run();
+    const auto firstBattle = session.finished_battle();
+    const auto oldSnapshot = Snapshot(tutorial);
+    const auto initialRelics = run->Resources().Assets(kPlayer)->relics.size();
+    Check(session.held_potions().empty() && !run->Resources().Assets(kPlayer)->relics.count(kTutorialRelic),
+          "event loot existed before the events were settled");
+    EnterEvent(tutorial, kTutorialRelicNode, kTutorialRelicEvent, TutorialStep::Event);
+    const auto* relicReceipt = run->Rooms().Receipt(kTutorialRelicNode);
+    const auto* assets = run->Resources().Assets(kPlayer);
+    Check(relicReceipt->changes.front().eventRelic == kTutorialRelic && assets->relics.count(kTutorialRelic) == 1 &&
+              assets->relics.size() == initialRelics + 1 && session.held_potions().empty() &&
+              !session.EnterNode(kTutorialPotionNode), "relic was not really gained, or event exit was bypassed");
+    Check(controller.LeaveEvent(session) && controller.Step() == TutorialStep::PotionMap &&
+              !session.HasOpenRoomTransaction(), "settled relic event did not reopen the map without saving");
+
+    EnterEvent(tutorial, kTutorialPotionNode, kTutorialPotionEvent, TutorialStep::PotionEvent);
+    const auto* potionReceipt = run->Rooms().Receipt(kTutorialPotionNode);
+    Check(potionReceipt->changes.front().request == EventRequest::Potion && session.HasEventPotionReward() &&
+              session.held_potions().empty() && !controller.LeaveEvent(session),
+          "a queued event reward was treated as a potion already received");
+    Fixture(session.run()->RevealPotion(kPlayer, PotionRewardSource::Event) == kTutorialPotion,
+            "the event reward no longer rolls Mutagenic Oil");
+    Check(!controller.LeaveEvent(session) && !session.EnterNode(kTutorialFinalNode) &&
+              session.run()->ResolvePotion(kPlayer, true) && !session.HasEventPotionReward() &&
+              session.held_potions() == std::vector<PotionId>{kTutorialPotion},
+          "untaken potion advanced the route, or the real potion did not enter the inventory");
+    Check(controller.LeaveEvent(session) && controller.Step() == TutorialStep::FinalMap &&
+              controller.TargetNode() == kTutorialFinalNode && !session.HasOpenRoomTransaction(),
+          "claimed potion did not unlock the connected final battle");
+
+    const auto room = session.EnterNode(kTutorialFinalNode);
+    Fixture(room && room->type == RoomType::Monster && room->encounter && room->encounter->group == 2,
+            "final node did not draw the expected W02 encounter");
+    controller.EnterRoom(session);
+    Check(controller.Step() == TutorialStep::PotionUse && controller.IsFinalBattle() &&
+              !controller.RewardResolved(), "final battle did not start with fresh lesson progress");
+    BattleUpdate stale;
+    stale.frame = BattleFrame{oldSnapshot, {}};
+    controller.Observe(stale);
+    Check(session.BeginBattle(), "final battle did not start");
+    const auto updates = session.battle_client()->pollUpdates();
+    Check(updates.size() == 1 && updates.front().frame, "final battle did not publish its opening frame");
+    controller.Observe(updates.front());
+    const auto snapshot = Snapshot(tutorial);
+    const auto& setup = *session.run()->StartedSetup();
+    Fixture(firstBattle && snapshot.stamp.battle != firstBattle &&
+                session.current_enemy_lineup() == std::vector<EnemyDefinitionId>{EnemyDefinitionId{1102}} &&
+                snapshot.players.front().potions == std::vector<PotionDefinitionId>{static_cast<PotionDefinitionId>(kTutorialPotion)},
+            "second battle did not use a fresh battle ID, real W02 encounter and earned potion");
+    Check(std::find(setup.players.front().relics.begin(), setup.players.front().relics.end(), kTutorialRelic) !=
+              setup.players.front().relics.end(), "event relic did not reach the final battle setup");
+}
+
+void UseTutorialPotion(TutorialRunContext& tutorial)
+{
+    auto& controller = tutorial.controller;
+    const auto first = Snapshot(tutorial);
+    const auto& player = first.players.front();
+    const auto potion = static_cast<PotionDefinitionId>(kTutorialPotion);
+    controller.SkipHint();
+    Submit(tutorial, UsePotionCommand{potion, {first.enemies.front().combatant.id}, 0},
+           CommandState::Rejected, CommandError::InvalidTarget);
+    Submit(tutorial, UsePotionCommand{potion, {}, 1}, CommandState::Rejected, CommandError::InvalidChoice);
+    Check(controller.Step() == TutorialStep::PotionUse && Snapshot(tutorial).players.front().potions == player.potions,
+          "skipping or rejected potion use advanced the lesson or removed the potion");
+    const auto update = Submit(tutorial, UsePotionCommand{potion, {}, 0});
+    const auto gained = [&](StatusTypeId type) {
+        return HasEvent<StatusChangedEvent>(update, [&](const auto& status) {
+            return status.target == player.combatant.id && status.status == type && status.stacks == 1;
+        });
+    };
+    const auto after = Snapshot(tutorial).players.front();
+    Check(controller.Step() == TutorialStep::FinalVictory && after.potions.empty() &&
+              after.energy == player.energy && gained(kStrengthStatus) && gained(kDexterityStatus),
+          "accepted potion did not leave inventory, preserve energy and apply both real statuses");
+    Submit(tutorial, UsePotionCommand{potion, {}, 0}, CommandState::Rejected, CommandError::InvalidChoice);
+}
+
+void LoseBattle(TutorialRunContext& tutorial, const std::string& savePath)
+{
+    // Exercise skipping without manufacturing battle effects, then spend all turn-one energy
+    // on attacks so a real rejected Defend cannot satisfy the inspected-intent guard step.
+    auto& controller = tutorial.controller;
+    controller.SkipHint();
+    Check(controller.Step() == TutorialStep::Attack, "could not skip the hand hint");
+    const auto first = Snapshot(tutorial);
+    const auto enemy = first.enemies.front().combatant.id;
+    for (const auto& card : first.players.front().hand)
+        if (card.definition == kStrike) Submit(tutorial, PlayCardCommand{card.id, {enemy}});
+    controller.InspectStatus();
+    Check(controller.Step() == TutorialStep::Status && !controller.StatusReady(),
+          "a plain Strike let status inspection pass without Vulnerable");
+    controller.SkipHint();
+    controller.InspectIntent();
+    Submit(tutorial, PlayCardCommand{FindCard(first, kDefend), {}},
+           CommandState::Rejected, CommandError::InsufficientEnergy);
+    Check(controller.Step() == TutorialStep::Guard && Snapshot(tutorial).players.front().combatant.block == 0,
+          "an unaffordable Defend satisfied the guard lesson");
+    controller.SkipHint();
+    Check(controller.Step() == TutorialStep::EndTurn, "could not skip a guard hint with no playable Defend");
+    for (int round = 0; round < 30 && !Snapshot(tutorial).outcome; ++round)
+        Submit(tutorial, EndTurnCommand{});
+    Check(Snapshot(tutorial).outcome == BattleOutcome::Defeat &&
+              tutorial.controller.Step() == TutorialStep::Failed && tutorial.session->FinishBattle() &&
+              tutorial.session->IsDead() && !tutorial.session->PendingCardRewardGroup(),
+          "actual defeat did not fail the tutorial without reward");
+    const auto tutorialReport = tutorial.session->run()->Statistics();
+    Check(tutorialReport.assisted && !cocosthespire::StoreRunHistory(tutorialReport),
+          "a tutorial result could be archived in ordinary run history");
+    CheckSaveDisabled(*tutorial.session, savePath);
+}
+
+void CheckIsolation(const fs::path& directory)
+{
+    const auto path = cocosthespire::SaveFilePath();
+    const auto save = fs::u8path(path);
+    Check(save.parent_path() == directory, "test refused to use a path outside private CTS_SAVE_DIR");
+    const auto history = directory / "cts_run_history.dat";
+    auto& ordinary = GameSession::Get();
+    Check(!ordinary.HasRun() && fs::is_empty(directory), "expected no ordinary save/history at first launch");
+    {
+        auto tutorial = OpenTutorial(path);
+        // Leaving mid-battle discards the owned session, as at tutorial exit in the app.
+    }
+    Check(!ordinary.HasRun() && fs::is_empty(directory), "tutorial exit created an ordinary session or files");
+
+    ordinary.StartNewRun(GameSession::BuildCharacterData(static_cast<unsigned>(kIroncladCharacter)), kSaveSeed);
+    Check(ordinary.HasRun() && !ordinary.IsTutorial() && ordinary.SaveGame(path),
+          "could not create a valid private ordinary save");
+    auto ordinaryFixture = GenerateStageMap(1, kTutorialSeed);
+    Fixture(ordinaryFixture && ordinaryFixture->nodes.at(kTutorialRelicNode).type == RoomType::Monster &&
+                ordinaryFixture->nodes.at(kTutorialPotionNode).type == RoomType::Monster,
+            "seed 236's original map no longer matches the tutorial overrides");
+    Check(!ordinary.run()->EnterTutorialEvent(0, kTutorialRelicEvent) && !ordinary.CompleteTutorialEvent(),
+          "ordinary campaign accepted a tutorial-only event operation");
+    auto result = ordinary.run()->Statistics();
+    result.outcome = BattleOutcome::Victory;
+    Check(cocosthespire::StoreRunHistory(result), "could not create a valid private ordinary history");
+    const auto beforeSave = ReadBytes(save);
+    const auto beforeHistory = ReadBytes(history);
+    const auto CheckUnchanged = [&] {
+        Check(ReadBytes(save) == beforeSave && ReadBytes(history) == beforeHistory,
+              "tutorial changed the bytes of the private ordinary save/history");
+        Check(ordinary.HasRun() && !ordinary.IsTutorial() && ordinary.seed() == kSaveSeed &&
+                  ordinary.run()->Statistics().id == result.id && ordinary.current_node() == -1 &&
+                  !ordinary.HasActiveBattle(), "tutorial mutated the live ordinary singleton");
+    };
+
+    { auto tutorial = OpenTutorial(path); }
+    CheckUnchanged();
+    {
+        auto tutorial = OpenTutorial(path);
+        LoseBattle(tutorial, path);
+    }
+    CheckUnchanged();
+    {
+        auto retry = OpenTutorial(path);
+        PlayAndCheckLesson(retry, true);
+        FinishFightAndReward(retry, false, path);
+        EnterFinalFight(retry);
+        WinFight(retry);
+        Check(retry.controller.Step() == TutorialStep::Failed && retry.session->FinishBattle() &&
+                  retry.session->held_potions() == std::vector<PotionId>{kTutorialPotion},
+              "an actual final victory without using the potion counted as tutorial success");
+    }
+    CheckUnchanged();
+    // A fresh retry reproduces the opening and offer, whether the real reward is claimed or skipped.
+    for (bool claim : {true, false})
+    {
+        {
+            auto retry = OpenTutorial(path);
+            PlayAndCheckLesson(retry, /*inspectFirst=*/claim);
+            FinishFightAndReward(retry, claim, path);
+            EnterFinalFight(retry);
+            UseTutorialPotion(retry);
+            FinishFightAndReward(retry, !claim, path);
+            const auto statistics = retry.session->run()->Statistics();
+            Check(retry.session->held_potions().empty() && statistics.assisted && statistics.fights.size() == 2 &&
+                      std::all_of(statistics.fights.begin(), statistics.fights.end(),
+                                  [](const auto& fight) { return fight.replayAttempt == 0; }) &&
+                      !cocosthespire::StoreRunHistory(statistics),
+                  "tutorial potion survived use or the tutorial wrote a replay/history entry");
+        }
+        CheckUnchanged();
+    }
+    Check(ordinary.LoadGame(path) && ordinary.seed() == kSaveSeed &&
+              cocosthespire::LoadRunHistory().size() == 1,
+          "ordinary Continue/history no longer works after tutorial attempts");
+}
+} // namespace
+
+int wmain(int argc, wchar_t** argv)
+{
+    try
+    {
+        Check(argc == 2, "provide an absolute private test build directory");
+        const PrivateSaveDirectory directory{argv[1]};
+        CheckIsolation(directory.path);
+        std::cout << "[PASS] tutorial route, authoritative status/event/relic/potion, two battles, rewards and isolation\n";
+        return 0;
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "[FAIL] " << error.what() << '\n';
+        return 1;
+    }
+}

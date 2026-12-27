@@ -12,6 +12,7 @@ namespace cocosthespire {
 namespace theme {
 
 extern const char* const kFontName;
+extern const char* const kCardFont;
 
 extern const cocos2d::Color3B kText;
 extern const cocos2d::Color3B kTextDim;
@@ -23,11 +24,16 @@ extern const cocos2d::Color3B kDisabled;
 extern const cocos2d::Color3B kAttackColor;
 extern const cocos2d::Color3B kSkillColor;
 extern const cocos2d::Color3B kPowerColor;
+extern const cocos2d::Color3B kSurface;
+extern const cocos2d::Color3B kOutline;
 
 extern const cocos2d::Color4F kPanelFill;
 extern const cocos2d::Color4F kPanelBorder;
 extern const cocos2d::Color4F kPanelFillLight;
 
+void FitLabelToBox(cocos2d::Label* label, float width, float height);
+cocos2d::Label* MakeCardLabel(const std::string& text, float size,
+                              const cocos2d::Color3B& color = kText);
 cocos2d::Label* MakeLabel(const std::string& text, float size,
                           const cocos2d::Color3B& color = kText);
 cocos2d::Label* MakeWrappedLabel(const std::string& text, float size, float width,
@@ -45,13 +51,12 @@ void DrawPanel(cocos2d::DrawNode* node, const cocos2d::Rect& rect, float radius,
                const cocos2d::Color4F& fill, const cocos2d::Color4F& border);
 
 cocos2d::Color3B CardColor(CardType type);
+cocos2d::Color3B CardRarityColor(CardRarity rarity);
 
-/// 深色渐变背景 + 缓慢上浮的菱形装饰（不依赖图片资源）。
 void AddBackground(cocos2d::Node* parent);
 
 }  // namespace theme
 
-/// 无贴图按钮：圆角矩形 + 文字，支持悬停/按下/禁用三态。
 class FlatButton : public cocos2d::Node
 {
 public:
@@ -70,6 +75,7 @@ public:
     }
     void SetAccent(bool accent);
     void SetFontSize(float size);
+    void SetGothicMenuStyle(const std::string& caption = "");
     void SetOnDisabledClick(const std::function<void()>& callback)
     {
         on_disabled_click_ = callback;
@@ -84,7 +90,7 @@ private:
     void Redraw();
     bool HitTest(const cocos2d::Vec2& world_point) const;
 
-    cocos2d::DrawNode* background_ = nullptr;
+    cocos2d::Sprite* background_ = nullptr;
     cocos2d::Label* label_ = nullptr;
     cocos2d::Rect local_rect_;
     std::function<void()> on_click_;
@@ -95,6 +101,9 @@ private:
     bool hovered_ = false;
     bool pressed_ = false;
     bool accent_ = false;
+    bool gothic_menu_ = false;
+    cocos2d::Sprite* highlight_ = nullptr;
+    cocos2d::Label* caption_ = nullptr;
     float font_size_ = 22.0f;
 };
 

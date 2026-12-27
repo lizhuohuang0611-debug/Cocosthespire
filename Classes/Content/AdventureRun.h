@@ -2,10 +2,12 @@
 #define COCOSTHESPIRE_CLASSES_CONTENT_ADVENTURERUN_H_
 
 #if defined(CTS_CONTENT_HAS_P5B)
+#include <memory>
 #include <tuple>
 
 #include "Content/AdventureContent.h"
 #include "Content/AdventureResources.h"
+#include "Content/ReplayCapture.h"
 #include "Content/RunStatistics.h"
 
 namespace cts::content {
@@ -30,7 +32,7 @@ struct AdventureCheckpoint {
   std::optional<RunStatistics> statistics = std::nullopt;
 };
 
-enum class AdventureMode { Campaign, BattleTest };
+enum class AdventureMode { Campaign, BattleTest, Tutorial };
 
 // 房主整局入口。房间外持有资源，战斗内只接受核心的命令回执及真实终局。
 class AdventureRun {
@@ -41,10 +43,16 @@ class AdventureRun {
                std::optional<EncounterGroup> testEncounter = std::nullopt,
                bool enemyHitsAllPlayers = false);
   explicit AdventureRun(AdventureCheckpoint checkpoint);
+  ~AdventureRun();
+  // The next eligible battle will use this recorder. Replacing it aborts any current recording.
+  void SetReplayCapture(std::unique_ptr<ReplayCapture> capture) noexcept;
   // 战斗中返回入场检查点；战后选牌尚未完成时不允许以旧战斗回滚永久收益。
   std::optional<AdventureCheckpoint> Checkpoint() const;
   // Includes the current permanent decks and projects an uncommitted attempt once.
   RunStatistics Statistics() const;
+  // Ends a solo campaign without settling the current battle or granting pending rewards.
+  bool CanAbandon() const;
+  bool Abandon();
   bool Won() const { return won_; }
   /// 当前房间是否停在“尚未完成”的战斗房间，需要读档后重新进入。
   bool CurrentRoomNeedsResume() const;
@@ -54,6 +62,8 @@ class AdventureRun {
   const AdventureResources& Resources() const { return resources_; }
   const EventRun& Rooms() const { return rooms_; }
   std::optional<RoomResult> Enter(MapNodeId node);
+  // Only tutorial runs may reserve an eligible event at the requested node.
+  std::optional<RoomResult> EnterTutorialEvent(MapNodeId node, EventId event);
   bool AdvanceStage(StageMap map);
   bool Vote(battle::PlayerId player, std::size_t option);
   bool SettleEvent(const EventTargets& targets = {}, const EventRelicTargets& tradeIns = {});
@@ -80,7 +90,10 @@ class AdventureRun {
                  std::optional<std::size_t> replace = std::nullopt);
   bool UsePotionOutsideBattle(battle::PlayerId player, std::size_t slot);
   bool DiscardPotion(battle::PlayerId player, std::size_t slot);
-  std::optional<PotionId> RevealPotion(battle::PlayerId player);
+  // A phase may request a precise reward source; the legacy solo path keeps
+  // the original request-first/FIFO ordering when source is not specified.
+  std::optional<PotionId> RevealPotion(battle::PlayerId player,
+      std::optional<PotionRewardSource> source = std::nullopt);
   std::optional<BossRelicOffer> OpenBossRelics(battle::PlayerId player);
   // 印章选一张，星盘选三张，空鸟笼选两张；下标均按选择前永久牌组计算。
   bool ChooseBossRelic(battle::PlayerId player, StageBoss boss, battle::RelicDefinitionId id,
@@ -139,6 +152,7 @@ class AdventureRun {
             battle::BattleId battle, RoomType room, bool enemyHitsAllPlayers = false);
   };
   bool CanLeave() const;
+  std::optional<RoomResult> EnterRoom(MapNodeId node, std::optional<EventId> fixedEvent);
   bool CurrentShop(battle::PlayerId player, int stage, MapNodeId node) const;
   bool PrepareShop(AdventureResources& resources, int stage, MapNodeId node) const;
   bool IssueBossOffer(const EventPlayer& player, SeatAssets& assets, StageBoss boss) const;
@@ -147,7 +161,10 @@ class AdventureRun {
   void PayCombatLoot(EventPlayer& player, RoomType type);
   void ConsumeBenefits(EventPlayer& player, bool dragon, bool victory);
   void CompleteBattle();
+  // 战斗胜利后、选牌尚未完成时，卡牌/遗物/药水应按任意顺序领取。
+  bool InVictoryRewardPhase() const;
   void RecordBattleUpdate(const battle::BattleUpdate& update);
+  void AbortReplay() noexcept;
   void MarkAssisted();
   RunStatistics StableStatistics() const;
   std::uint64_t seed_;
@@ -166,6 +183,8 @@ class AdventureRun {
   std::optional<AdventureCheckpoint> entrance_;
   std::optional<battle::BattleSetup> startedSetup_;
   RunStatistics statistics_;
+  std::unique_ptr<ReplayCapture> replayCapture_;
+  bool replayActive_ = false;
 };
 
 }  // namespace cts::content

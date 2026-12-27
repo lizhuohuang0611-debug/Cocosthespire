@@ -193,6 +193,7 @@ bool RecordCardPlay(BattleState& state, CardClass type) {
 
 void BeginRound(BattleState& state) {
   for (auto& enemy : state.enemies) {
+    enemy.dragonTransitionGuard = false;
     enemy.crownHpLostThisRound = 0;
     if (enemy.mechanic == BossMechanic::Mirror &&
         (enemy.lastExecutedMove == 0 || enemy.lastExecutedMove == 404)) enemy.lastPlayedClass = CardClass::Other;
@@ -202,14 +203,16 @@ void BeginRound(BattleState& state) {
 std::optional<int> SettleDragonGreed(BattleState& state) {
   if (std::none_of(state.enemies.begin(), state.enemies.end(), IsGreed)) return 0;
   std::int64_t strength = 0;
-  int block = 0;
+  std::int64_t baseBlock = 0;
   for (const auto& player : state.players) {
     if (!player.isAlive()) continue;
     if (player.energy < 0) return std::nullopt;
     strength += 2 * static_cast<std::int64_t>(player.energy);
-    block += 2 * static_cast<int>(player.piles.hand.size());
+    baseBlock += 2 * static_cast<std::int64_t>(player.piles.hand.size());
   }
-  if (strength > std::numeric_limits<int>::max()) return std::nullopt;
+  if (strength > std::numeric_limits<int>::max() || baseBlock > std::numeric_limits<int>::max())
+    return std::nullopt;
+  const auto block = ScaleEnemyValue(static_cast<int>(baseBlock), state.enemyScalingMultiplier);
   for (auto& enemy : state.enemies) {
     if (strength && IsGreed(enemy) && !AddSelfStatus(state, enemy, kStrengthStatus, static_cast<int>(strength)))
       return std::nullopt;

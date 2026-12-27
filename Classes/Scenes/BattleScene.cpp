@@ -14,6 +14,7 @@
 #include "Common/OnlineGame.h"
 #include "Common/RelicInfo.h"
 #include "Common/SceneRouter.h"
+#include "Common/TutorialRunContext.h"
 #include "Content/Characters.h"
 #include "Content/Potions/PotionCatalog.h"
 #include "Integration/AdventureBattleView.h"
@@ -22,28 +23,52 @@
 #include "Network/AdventureRunHost.h"
 #include "Network/ProtocolConversions.h"
 #include "Scenes/Scenes.h"
+#include "UI/BattleArt.h"
 #include "UI/BattleMapPreview.h"
 #include "UI/CardView.h"
 #include "UI/HandLayout.h"
+#include "UI/PotionBar.h"
 #include "UI/RelicBar.h"
 #include "UI/RunRecap.h"
 #include "UI/Theme.h"
 #include "UI/Toast.h"
+#include "UI/TutorialOverlay.h"
 
 USING_NS_CC;
 
 namespace cocosthespire {
 namespace {
 
-constexpr float kEnemyCenterY = 428.0f;
-constexpr float kEnemySpacing = 235.0f;
-constexpr float kEnemyFieldCenterX = 845.0f;
-constexpr float kPlayerX = 238.0f;
-constexpr float kOnlineSelfX = 346.0f;
-constexpr float kAllyX = 110.0f;
-constexpr float kPlayerY = 402.0f;
+using battle_art::kPlayerX;
+using battle_art::kOnlineSelfX;
+constexpr float kPartyBarWidth = 176.f;
+// Reserve 32 px at the left for the shield when block is active.
+constexpr float kAllyBarX = 38.f;
+using battle_art::kPlayerY;
 constexpr int kChoicePageSize = 6;
-constexpr float kQueuedPlaySeconds = 12.0f;
+constexpr std::size_t kMaxQueuedPlays = 10;
+
+Label* AddPartyBanner(Node* hero, const std::string& name, bool local)
+{
+    // Keep names and turn state above the pose, leaving the lower row for HP and effects.
+    if (auto* plate = art::Plaque(hero, 210, 46)) plate->setPosition(0, 116);
+    auto* title = theme::MakeLabel((local ? "你 · " : "队友 · ") + name, 17,
+                                  local ? theme::kGold : theme::kText);
+    theme::FitLabelToBox(title, 110, 26);
+    title->setPosition(-37, 116);
+    hero->addChild(title, 1);
+    auto* state = theme::MakeLabel("", 15);
+    state->setPosition(59, 116);
+    hero->addChild(state, 1);
+    return state;
+}
+
+void UpdatePartyState(Label* label, bool alive, bool ready, bool player_turn)
+{
+    label->setString(!alive ? "已倒下" : !player_turn ? "等待中" : ready ? "已结束" : "行动中");
+    theme::SetLabelColor(label, !alive ? Color3B(245, 150, 137) :
+                         (ready || !player_turn) ? theme::kTextDim : Color3B(192, 224, 174));
+}
 
 bool OwnsChoice(const BattleViewState& state)
 {
@@ -57,7 +82,16 @@ bool WaitsForAllyChoice(const BattleViewState& state)
 
 bool IsTargetableEnemy(const EnemyView& enemy)
 {
-    return enemy.alive && !enemy.feigning && !enemy.escaped;
+    return enemy.alive && !enemy.feigning && !enemy.escaped && !enemy.transition_guard;
+}
+
+std::string EnemyDisplayName(const EnemyView& enemy)
+{
+    std::string label = enemy.name;
+    if (enemy.feigning) label += " · 假死";
+    else if (enemy.phase > 1) label += " · 阶段 " + std::to_string(enemy.phase);
+    if (enemy.transition_guard) label += " · 换阶段保护";
+    return label;
 }
 
 std::optional<int> HandIndex(const BattleViewState& state, int instance_id)
@@ -83,20 +117,14 @@ const char* PileName(PileKind kind)
     return "牌堆";
 }
 
-Color3B EnemyColor(bool boss, size_t index)
-{
-    if (boss)
-    {
-        return Color3B(140, 62, 74);
-    }
-    return index % 2 == 0 ? Color3B(72, 96, 108) : Color3B(96, 84, 110);
-}
+
 
 }  // namespace
 
-BattleScene* BattleScene::Create()
+BattleScene* BattleScene::Create(std::shared_ptr<TutorialRunContext> tutorial)
 {
     auto* scene = new (std::nothrow) BattleScene();
+    if (scene != nullptr) scene->tutorial_ = std::move(tutorial);
     if (scene != nullptr && scene->init())
     {
         scene->autorelease();
@@ -146,7 +174,7 @@ bool BattleScene::init()
     {
         return false;
     }
-    theme::AddBackground(this);
+    art::Background(this, "arena", 198);
 
     if (online_)
     {
@@ -180,7 +208,8 @@ bool BattleScene::init()
     }
     else
     {
-        local_session_ = boss_test_session_ ? boss_test_session_.get() : &GameSession::Get();
+        local_session_ = tutorial_ ? tutorial_->session.get()
+            : boss_test_session_ ? boss_test_session_.get() : &GameSession::Get();
         auto& session = *local_session_;
         // 正式单机流程：B 的 AdventureRun 已由地图进入当前房间，这里只启动/包装
         // 同一场战斗客户端，不另建第二份永久状态或假战斗。
@@ -190,15 +219,17 @@ bool BattleScene::init()
         }
         if (!session.HasActiveBattle() || session.battle_client() == nullptr)
         {
-            if (boss_test_session_) return false;
+            if (boss_test_session_ || tutorial_) return false;
             auto* error = theme::MakeLabel("战斗启动失败，正在返回地图", 30.0f, theme::kHp);
             error->setPosition(kDesignWidth * 0.5f, kDesignHeight * 0.5f);
             addChild(error);
             scheduleOnce([](float) { SceneRouter::GoToMap(); }, 1.5f, "battle_start_failed");
             return true;
         }
+        std::function<void(const battle::BattleUpdate&)> observer;
+        if (tutorial_) observer = [this](const auto& update) { tutorial_->controller.Observe(update); };
         auto view = std::make_unique<AdventureBattleView>(*session.battle_client(),
-                                                          session.current_enemy_lineup());
+                                                          session.current_enemy_lineup(), std::move(observer));
         facade_ = std::make_unique<BattleFacadeAdapter>(std::move(view));
     }
 
@@ -234,11 +265,39 @@ bool BattleScene::init()
     BuildEnemies();
     BuildHand();
     BuildBottomBar();
-    BuildPotionButton();
     BuildPauseOverlay();
+    if (tutorial_)
+    {
+        tutorial_overlay_ = TutorialOverlay::Create(tutorial_);
+        if (tutorial_overlay_)
+        {
+            // Keep the enemy's intent badge clear of the tutorial controls.
+            tutorial_overlay_->setPositionX(-170.0f);
+            addChild(tutorial_overlay_, 1000);
+        }
+        tutorial_focus_ = DrawNode::create();
+        addChild(tutorial_focus_, 999);
+        // Do not display the next step ahead of the previous command's animations.
+        schedule([this](float) {
+            if (tutorial_->exiting) return;
+            if (tutorial_->controller.Step() == TutorialStep::Failed && !facade_->GetState().battle_over &&
+                !battle_finished_)
+            {
+                battle_finished_ = true;
+                SceneRouter::GoToTutorialEnd(tutorial_, false);
+                return;
+            }
+            RefreshTutorial();
+        }, 0.10f, "tutorial_overlay");
+    }
 
     auto* keyboard = EventListenerKeyboard::create();
     keyboard->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
+        if (abandon_confirmation_)
+        {
+            if (code == EventKeyboard::KeyCode::KEY_ESCAPE) CloseAbandonConfirmation();
+            return;
+        }
         if (inspection_panel_ != nullptr)
         {
             if (code == EventKeyboard::KeyCode::KEY_ESCAPE) CloseInspection();
@@ -268,7 +327,8 @@ bool BattleScene::init()
             // 小键盘 1：调试胜利。GLFW 把数字小键盘映射到普通数字键，因此两者都生效。
             if (online_)
             {
-                if (online_host_ && !battle_finished_ && !resolving_ && !paused_ && !queued_play_ &&
+                if (online_host_ && !battle_finished_ && !resolving_ && !paused_ &&
+                    queued_plays_.empty() && !queued_end_turn_ && !facade_->CombatActionPending() &&
                     !facade_->GetState().pending_choice.active &&
                     OnlineGame::Get().lobby().DebugWinAdventureBattle())
                 {
@@ -276,7 +336,7 @@ bool BattleScene::init()
                     ResolveEvents();
                 }
             }
-            else if (!boss_test_session_ && !battle_finished_ && !resolving_ &&
+            else if (!tutorial_ && !boss_test_session_ && !battle_finished_ && !resolving_ &&
                      GameSession::Get().DebugWinBattle())
             {
                 facade_->Poll();
@@ -286,7 +346,7 @@ bool BattleScene::init()
         else if (code == EventKeyboard::KeyCode::KEY_3)
         {
             // 小键盘 3：调试金币。
-            if (!online_ && !boss_test_session_ && GameSession::Get().DebugAddGold(999))
+            if (!online_ && !tutorial_ && !boss_test_session_ && GameSession::Get().DebugAddGold(999))
             {
                 Toast::Show(this, "金币 +999");
             }
@@ -316,10 +376,11 @@ void BattleScene::onEnter()
 void BattleScene::onExit()
 {
     unschedule("online_battle_poll");
+    unschedule("tutorial_overlay");
     unschedule("battle_event");
     unschedule("battle_end");
-    unschedule("queued_play_expiry");
-    queued_play_.reset();
+    queued_plays_.clear();
+    play_in_flight_.reset();
     Layer::onExit();
 }
 
@@ -409,25 +470,46 @@ void BattleScene::BuildTopBar()
 
     const auto* test_group = std::get_if<cts::content::EncounterGroup>(&boss_test_config_.encounter);
     const auto* test_info = test_group ? cts::content::FindMonsterEncounter(*test_group) : nullptr;
-    const std::string title_text = boss_test_session_ ?
-        (test_info ? std::string(test_info->tag) + " 测试 · " : "Boss 测试 · ") +
-            (boss_test_config_.practice ? "练习" : "原始") +
-            " · 种子 " + std::to_string(boss_test_config_.seed) :
-        online_ ? OnlineBattleTitle() :
-        "第 " + std::to_string(local_session_->floor_number()) + " 层 · " +
-            ToDisplayName(local_session_->current_node_type());
+    std::string title_text;
+    if (boss_test_session_)
+    {
+        title_text = (test_info ? std::string(test_info->tag) + " 测试 · " : "Boss 测试 · ") +
+            (boss_test_config_.custom ? "自定义" :
+                boss_test_config_.practice ? "练习" : "原始") +
+            " · 种子 " + std::to_string(boss_test_config_.seed);
+    }
+    else if (online_)
+    {
+        title_text = OnlineBattleTitle();
+    }
+    else
+    {
+        title_text = local_session_->IsFinalMap()
+            ? "最终地图 · 第 " + std::to_string(local_session_->floor_number()) + " 层 · "
+            : "第 " + std::to_string(local_session_->act() + 1) + " 阶段 · 第 " +
+                  std::to_string(local_session_->floor_number()) + " 层 · ";
+        title_text += ToDisplayName(local_session_->current_node_type());
+    }
     auto* title = theme::MakeLabel(title_text, 20.0f);
     title->setAnchorPoint(Vec2(0, 0.5f));
+    theme::FitLabelToBox(title, boss_test_session_ ? 530 : 410, 34);
     title->setPosition(36.0f, 690.0f);
     addChild(title, 21);
+
+    gold_label_ = theme::MakeLabel("", 18.0f, theme::kGold);
+    gold_label_->setAnchorPoint(Vec2(0, 0.5f));
+    gold_label_->setPosition(492.0f, 690.0f);
+    if (!boss_test_session_)
+        if (auto* coin = art::Icon(this, 13, 29, 21)) coin->setPosition(470, 690);
+    addChild(gold_label_, 21);
 
     turn_label_ = theme::MakeLabel("第 1 回合", 18.0f, theme::kGold);
     turn_label_->setPosition(boss_test_session_ ? kDesignWidth * 0.5f : 600.0f, 690.0f);
     addChild(turn_label_, 21);
 
-    if (!boss_test_session_)
+    if (!boss_test_session_ && !tutorial_)
     {
-        auto* recap = FlatButton::Create("复盘 F8", Size(112, 42), [this]() { ShowRunRecap(); });
+        auto* recap = FlatButton::Create("复盘", Size(112, 42), [this]() { ShowRunRecap(); });
         recap->setPosition(727.0f, 690.0f);
         addChild(recap, 21);
     }
@@ -447,9 +529,9 @@ void BattleScene::BuildTopBar()
     log_button->setPosition(1085.0f, 690.0f);
     addChild(log_button, 21);
 
-    auto* pause_button = FlatButton::Create("暂停", Size(100, 42), [this]() { TogglePause(); });
-    pause_button->setPosition(1200.0f, 690.0f);
-    addChild(pause_button, 21);
+    auto* menu_button = FlatButton::Create("菜单", Size(100, 42), [this]() { TogglePause(); });
+    menu_button->setPosition(1200.0f, 690.0f);
+    addChild(menu_button, 21);
 
     // 遗物单独占顶部栏下方一行，避免被右侧按钮挤掉。
     auto* relic_row = DrawNode::create();
@@ -478,15 +560,13 @@ void BattleScene::BuildPlayerArea()
     std::string player_name = "你";
     if (online_)
     {
-        player_name = online_host_ ? "你（房主）" : "你（访客）";
+        player_name = OnlineCharacterName(online_host_ ? 0 : 1);
         color = OnlineCharacterColor(online_host_ ? 0 : 1);
     }
     else
     {
         const auto& session = *local_session_;
-        color = session.character().id == CharacterId::kSilent ? Color3B(62, 104, 96)
-                : session.character().id == CharacterId::kRonin ? Color3B(88, 78, 132)
-                                                                : Color3B(122, 62, 62);
+        color = battle_art::HeroColor(session.character().id);
         player_name = session.character().name;
     }
 
@@ -494,29 +574,35 @@ void BattleScene::BuildPlayerArea()
     // far enough apart that the ally's bar cannot cover the local badge.
     const float self_x = online_ ? kOnlineSelfX : kPlayerX;
     player_body_ = Node::create();
+    player_body_->setCascadeOpacityEnabled(true);
     player_body_->setPosition(self_x, kPlayerY);
     addChild(player_body_, 10);
 
     auto* body = DrawNode::create();
-    body->drawSolidCircle(Vec2(0, -70), 52.0f, 0, 32, Color4F(0, 0, 0, 0.22f));
-    body->drawSolidCircle(Vec2::ZERO, 62.0f, 0, 40, theme::ToColor4F(color));
-    body->drawCircle(Vec2::ZERO, 62.0f, 0, 40, false,
-                     theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.35f)));
-    body->drawSolidCircle(Vec2(-20, 16), 5.0f, 0, 12, Color4F(0.95f, 0.95f, 0.98f, 0.9f));
-    body->drawSolidCircle(Vec2(20, 16), 5.0f, 0, 12, Color4F(0.95f, 0.95f, 0.98f, 0.9f));
+    battle_art::DrawHero(body, color, false);
     player_body_->addChild(body);
 
-    auto* name = theme::MakeLabel(player_name, 18.0f);
-    name->setPosition(0, 92.0f);
-    player_body_->addChild(name);
+    if (online_)
+    {
+        player_state_label_ = AddPartyBanner(player_body_, player_name, true);
+    }
+    else
+    {
+        auto* name = theme::MakeLabel(player_name, 18.0f);
+        name->setPosition(0, 92.0f);
+        player_body_->addChild(name);
+    }
 
-    player_hp_ = HealthBar::Create(220.0f, true);
-    player_hp_->setPosition(self_x - 110.0f, 300.0f);
+    const float width = online_ ? kPartyBarWidth : 220.f;
+    const float bar_x = self_x - width * 0.5f;
+    player_hp_ = HealthBar::Create(width, true);
+    player_hp_->SetPoisonPreview(facade_->GetState().player.poison_preview);
+    player_hp_->setPosition(bar_x, online_ ? 296.0f : 300.0f);
     addChild(player_hp_, 10);
 
     player_status_ = StatusRow::Create();
-    player_status_->SetMaxWidth(online_ ? 220.0f : 430.0f);
-    player_status_->setPosition(self_x - 110.0f, 266.0f);
+    player_status_->SetMaxWidth(online_ ? width : 430.0f);
+    player_status_->setPosition(bar_x, 266.0f);
     addChild(player_status_, 10);
 
     energy_ = EnergyOrb::Create();
@@ -536,34 +622,24 @@ void BattleScene::BuildAllyArea()
     std::string character_name = OnlineCharacterName(ally_seat);
 
     ally_body_ = Node::create();
-    ally_body_->setPosition(kAllyX, kPlayerY);
+    ally_body_->setCascadeOpacityEnabled(true);
+    ally_body_->setPosition(kAllyBarX + kPartyBarWidth * 0.5f, kPlayerY);
     addChild(ally_body_, 10);
 
     auto* body = DrawNode::create();
-    body->drawSolidCircle(Vec2(0, -58), 44.0f, 0, 32, Color4F(0, 0, 0, 0.22f));
-    body->drawSolidCircle(Vec2::ZERO, 52.0f, 0, 40, theme::ToColor4F(color));
-    body->drawCircle(Vec2::ZERO, 52.0f, 0, 40, false,
-                     theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.35f)));
-    body->drawSolidCircle(Vec2(-17, 13), 4.5f, 0, 12, Color4F(0.95f, 0.95f, 0.98f, 0.9f));
-    body->drawSolidCircle(Vec2(17, 13), 4.5f, 0, 12, Color4F(0.95f, 0.95f, 0.98f, 0.9f));
+    battle_art::DrawHero(body, color, true);
     ally_body_->addChild(body);
 
-    auto* name = theme::MakeLabel("队友 · " + character_name, 17.0f);
-    name->setPosition(0, 70.0f);
-    ally_body_->addChild(name);
-
-    ally_hp_ = HealthBar::Create(160.0f, true);
-    ally_hp_->setPosition(30.0f, 300.0f);
+    ally_state_label_ = AddPartyBanner(ally_body_, character_name, false);
+    ally_hp_ = HealthBar::Create(kPartyBarWidth, true);
+    ally_hp_->SetPoisonPreview(facade_->GetState().ally.poison_preview);
+    ally_hp_->setPosition(kAllyBarX, 296.0f);
     addChild(ally_hp_, 10);
 
     ally_status_ = StatusRow::Create();
-    ally_status_->SetMaxWidth(160.0f);
-    ally_status_->setPosition(30.0f, 266.0f);
+    ally_status_->SetMaxWidth(kPartyBarWidth);
+    ally_status_->setPosition(kAllyBarX, 266.0f);
     addChild(ally_status_, 10);
-
-    ally_state_label_ = theme::MakeLabel("行动中", 14.0f, theme::kTextDim);
-    ally_state_label_->setPosition(kAllyX, 332.0f);
-    addChild(ally_state_label_, 10);
 
     ally_body_->setVisible(false);
     ally_hp_->setVisible(false);
@@ -586,14 +662,9 @@ void BattleScene::BuildEnemies()
         widget.alive = enemy.alive;
         widget.feigning = enemy.feigning;
         widget.targetable = IsTargetableEnemy(enemy);
-        widget.radius = enemy.is_boss ? 78.0f : 56.0f;
-
-        // 本体居中，预留的矿石槽和两只小天使放在两侧；退场与唤出不挪动其他目标。
-        const bool flanked = count == 3 && state.enemies.front().is_boss;
-        const int display_index = flanked && i < 2 ? 1 - i : i;
-        const float spacing = count > 1 ? std::min(kEnemySpacing, 590.0f / (count - 1)) : kEnemySpacing;
-        const float center_x = kEnemyFieldCenterX + (display_index - (count - 1) * 0.5f) * spacing;
-        widget.center = Vec2(center_x, kEnemyCenterY);
+        widget.radius = battle_art::EnemyRadius(enemy.is_boss);
+        // Reserve stable side slots for summoned enemies.
+        widget.center = battle_art::EnemyCenter(i, count, state.enemies.front().is_boss);
 
         auto* root = Node::create();
         root->setCascadeOpacityEnabled(true);
@@ -603,19 +674,12 @@ void BattleScene::BuildEnemies()
         widget.root = root;
 
         auto* body = DrawNode::create();
-        body->drawSolidCircle(Vec2(0, -widget.radius), widget.radius * 0.8f, 0, 32,
-                              Color4F(0, 0, 0, 0.22f));
-        const Color3B color = EnemyColor(enemy.is_boss, static_cast<size_t>(i));
-        body->drawSolidCircle(Vec2::ZERO, widget.radius, 0, 40, theme::ToColor4F(color));
-        body->drawCircle(Vec2::ZERO, widget.radius, 0, 40, false,
-                         theme::ToColor4F(theme::LerpColor(color, Color3B(255, 255, 255), 0.3f)));
-        body->drawSolidCircle(Vec2(-widget.radius * 0.3f, widget.radius * 0.22f), 6.0f, 0, 14,
-                              Color4F(0.96f, 0.94f, 0.9f, 0.92f));
-        body->drawSolidCircle(Vec2(widget.radius * 0.3f, widget.radius * 0.22f), 6.0f, 0, 14,
-                              Color4F(0.96f, 0.94f, 0.9f, 0.92f));
+        battle_art::DrawEnemy(body, enemy.is_boss, static_cast<std::size_t>(i), enemy.name);
         root->addChild(body);
+        battle_art::Act(root, 0, -12);
 
-        auto* name = theme::MakeLabel(enemy.name, 17.0f);
+        auto* name = theme::MakeLabel(EnemyDisplayName(enemy), 17.0f,
+                                      enemy.transition_guard ? theme::kGold : theme::kText);
         name->setPosition(0, widget.radius + 18.0f);
         root->addChild(name);
         widget.name = name;
@@ -628,12 +692,21 @@ void BattleScene::BuildEnemies()
 
         const float bar_width = enemy.is_boss ? 210.0f : 160.0f;
         auto* hp = HealthBar::Create(bar_width, true);
+        hp->SetPoisonPreview(enemy.poison_preview);
         hp->setPosition(-bar_width * 0.5f, -widget.radius - 30.0f);
         root->addChild(hp);
         widget.hp = hp;
 
         auto* statuses = StatusRow::Create();
         statuses->SetMaxWidth(enemy.is_boss ? 250.0f : 196.0f);
+        if (tutorial_)
+        {
+            statuses->SetOnInspect([this](StatusType status) {
+                if (status == StatusType::kVulnerable && !resolving_ && !paused_ &&
+                    !inspection_panel_ && !potion_panel_ && !choice_overlay_)
+                    tutorial_->controller.InspectStatus();
+            });
+        }
         statuses->setPosition(-bar_width * 0.5f, -widget.radius - 56.0f);
         root->addChild(statuses);
         widget.statuses = statuses;
@@ -672,32 +745,27 @@ void BattleScene::BuildBottomBar()
         icon->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, icon);
     };
 
-    auto* draw_icon = DrawNode::create();
-    draw_icon->drawSolidRect(Vec2(30, 26), Vec2(78, 78), theme::ToColor4F(Color3B(46, 52, 68)));
-    draw_icon->drawRect(Vec2(30, 26), Vec2(78, 78), theme::ToColor4F(Color3B(90, 98, 122)));
+    auto* draw_icon = Node::create();
     addChild(draw_icon, 15);
+    if (auto* stack = art::Icon(draw_icon, 8, 62)) stack->setPosition(54, 53);
     add_pile_listener(draw_icon, Rect(18, 2, 84, 78), PileKind::kDraw);
 
     draw_label_ = theme::MakeLabel("抽牌堆 0", 13.0f, theme::kTextDim);
     draw_label_->setPosition(54.0f, 12.0f);
     addChild(draw_label_, 16);
 
-    auto* discard_icon = DrawNode::create();
-    discard_icon->drawSolidRect(Vec2(1202, 26), Vec2(1250, 78),
-                                theme::ToColor4F(Color3B(46, 52, 68)));
-    discard_icon->drawRect(Vec2(1202, 26), Vec2(1250, 78), theme::ToColor4F(Color3B(90, 98, 122)));
+    auto* discard_icon = Node::create();
     addChild(discard_icon, 15);
+    if (auto* stack = art::Icon(discard_icon, 9, 62)) stack->setPosition(1226, 53);
     add_pile_listener(discard_icon, Rect(1188, 2, 84, 78), PileKind::kDiscard);
 
     discard_label_ = theme::MakeLabel("弃牌堆 0", 13.0f, theme::kTextDim);
     discard_label_->setPosition(1226.0f, 12.0f);
     addChild(discard_label_, 16);
 
-    auto* exhaust_icon = DrawNode::create();
-    exhaust_icon->drawSolidRect(Vec2(1118, 26), Vec2(1166, 78),
-                                theme::ToColor4F(Color3B(46, 52, 68)));
-    exhaust_icon->drawRect(Vec2(1118, 26), Vec2(1166, 78), theme::ToColor4F(Color3B(90, 98, 122)));
+    auto* exhaust_icon = Node::create();
     addChild(exhaust_icon, 15);
+    if (auto* stack = art::Icon(exhaust_icon, 10, 62)) stack->setPosition(1142, 53);
     add_pile_listener(exhaust_icon, Rect(1104, 2, 84, 78), PileKind::kExhaust);
 
     exhaust_label_ = theme::MakeLabel("消耗堆 0", 13.0f, theme::kTextDim);
@@ -709,10 +777,6 @@ void BattleScene::BuildBottomBar()
     end_turn_button_->setPosition(1150.0f, 128.0f);
     addChild(end_turn_button_, 30);
 
-    auto* hint = theme::MakeLabel("空格结束回合 · Tab 查看日志", 12.0f, theme::kTextDim);
-    hint->setPosition(1150.0f, 86.0f);
-    addChild(hint, 30);
-
     if (online_)
     {
         play_notice_ = theme::MakeLabel("", 15.0f, theme::kGold);
@@ -720,6 +784,15 @@ void BattleScene::BuildBottomBar()
         play_notice_->setVisible(false);
         addChild(play_notice_, 30);
     }
+
+    potion_bar_ = PotionBar::Create();
+    potion_bar_->setPosition(20.0f, 592.0f);
+    potion_bar_->SetUseHandler([this](std::size_t slot) {
+        if (potion_panel_ || inspection_panel_ || !facade_) return;
+        const auto& held = facade_->GetState().potion_ids;
+        if (slot < held.size()) OnPotionClicked(slot, held[slot]);
+    });
+    addChild(potion_bar_, 31);
 
     log_view_ = BattleLogView::Create();
     log_view_->setPosition(kDesignWidth, 168.0f);
@@ -737,9 +810,12 @@ void BattleScene::BuildPauseOverlay()
     veil->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.6f));
     pause_overlay_->addChild(veil);
 
-    const bool can_save = !online_ && !boss_test_session_;
+    const bool can_save = !online_ && !boss_test_session_ && !tutorial_;
+    const bool can_save_online = online_;
     const bool can_reset = online_ && online_host_;
-    const float panel_height = (can_save || can_reset) ? 340.0f : 260.0f;
+    const bool four_options = can_save_online && can_reset;
+    const bool three_options = can_save || can_save_online || can_reset || tutorial_;
+    const float panel_height = four_options ? 420.0f : three_options ? 340.0f : 260.0f;
     const Rect panel_rect(kDesignWidth * 0.5f - 220.0f,
                           kDesignHeight * 0.5f - panel_height * 0.5f, 440.0f, panel_height);
     auto* panel = DrawNode::create();
@@ -747,12 +823,17 @@ void BattleScene::BuildPauseOverlay()
                      theme::ToColor4F(theme::kGold, 0.5f));
     pause_overlay_->addChild(panel);
 
-    auto* title = theme::MakeLabel("已暂停", 28.0f);
+    auto* title = theme::MakeLabel("菜单", 28.0f);
     title->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 52.0f);
     pause_overlay_->addChild(title);
 
-    const float resume_y = (can_save || can_reset) ? panel_rect.getMidY() + 46.0f
-                                                   : panel_rect.getMidY() - 6.0f;
+    pause_status_label_ = theme::MakeLabel("", 14.0f, theme::kTextDim);
+    pause_status_label_->setPosition(panel_rect.getMidX(), panel_rect.getMaxY() - 86.0f);
+    pause_overlay_->addChild(pause_status_label_);
+
+    const float resume_y = four_options ? panel_rect.getMidY() + 92.0f
+                                         : three_options ? panel_rect.getMidY() + 46.0f
+                                         : panel_rect.getMidY() - 6.0f;
     auto* resume = FlatButton::Create("继续战斗", Size(260, 54), [this]() { TogglePause(); });
     resume->SetAccent(true);
     resume->setPosition(panel_rect.getMidX(), resume_y);
@@ -763,9 +844,18 @@ void BattleScene::BuildPauseOverlay()
     swallow->onTouchBegan = [this](Touch*, Event*) { return paused_; };
     getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
 
-    if (can_save)
+    if (can_save || can_save_online)
     {
-        auto* save_quit = FlatButton::Create("保存并退出", Size(260, 54), [this]() {
+        auto* save_quit = FlatButton::Create(can_save_online ? "保存并退出联机" : "保存并返回主菜单",
+                                             Size(260, 54), [this, can_save_online]() {
+            if (can_save_online)
+            {
+                if (!SaveOnlineAndQuit())
+                {
+                    Toast::Show(this, OnlineGame::Get().lobby().LastError());
+                }
+                return;
+            }
             if (local_session_ == nullptr || !local_session_->SaveRoomEntry(SaveFilePath()))
             {
                 Toast::Show(this, "保存失败，无法退出");
@@ -773,7 +863,9 @@ void BattleScene::BuildPauseOverlay()
             }
             SceneRouter::GoToMainMenu();
         });
-        save_quit->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 18.0f);
+        save_quit->setPosition(panel_rect.getMidX(),
+                               four_options ? panel_rect.getMidY() + 22.0f
+                                            : panel_rect.getMidY() - 18.0f);
         pause_overlay_->addChild(save_quit);
     }
 
@@ -791,12 +883,29 @@ void BattleScene::BuildPauseOverlay()
             battle_finished_ = true;
             SceneRouter::GoToOnlineBattle();
         });
-        reset->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 18.0f);
+        reset->setPosition(panel_rect.getMidX(),
+                           four_options ? panel_rect.getMidY() - 48.0f
+                                        : panel_rect.getMidY() - 18.0f);
         pause_overlay_->addChild(reset);
     }
 
+    if (tutorial_)
+    {
+        auto* retry = FlatButton::Create("重试教程", Size(260, 54), [this]() {
+            if (SceneRouter::StartTutorial())
+            {
+                tutorial_->exiting = true;
+                unschedule("battle_end");
+            }
+            else Toast::Show(this, "无法重新开始教程");
+        });
+        retry->setPosition(panel_rect.getMidX(), panel_rect.getMidY() - 18.0f);
+        pause_overlay_->addChild(retry);
+    }
+
     auto* abandon = FlatButton::Create(
-        boss_test_session_ ? "退出测试" : (online_ ? "退出联机" : "放弃本局游戏"),
+        tutorial_ ? "退出教程" : boss_test_session_ ? "退出测试" :
+            (online_ ? "退出联机到主菜单" : "放弃本局游戏"),
         Size(260, 54), [this]() {
         if (boss_test_session_)
         {
@@ -808,15 +917,16 @@ void BattleScene::BuildPauseOverlay()
             LeaveOnlineToMainMenu();
             return;
         }
-        if (!DeleteSaveFile())
+        if (tutorial_)
         {
-            Toast::Show(this, "删除存档失败");
+            unschedule("battle_end");
+            SceneRouter::ExitTutorial(tutorial_);
             return;
         }
-        GameSession::Get().ClearRoomEntry();
-        SceneRouter::GoToMainMenu();
+        ShowAbandonConfirmation();
     });
-    const float abandon_y = can_save ? panel_rect.getMidY() - 82.0f
+    const float abandon_y = four_options ? panel_rect.getMidY() - 116.0f
+                                      : three_options ? panel_rect.getMidY() - 82.0f
                                      : panel_rect.origin.y + 52.0f;
     abandon->setPosition(panel_rect.getMidX(), abandon_y);
     pause_overlay_->addChild(abandon);
@@ -827,11 +937,86 @@ void BattleScene::BuildPauseOverlay()
         Size(130.0f, 38.0f));
 }
 
+void BattleScene::ShowAbandonConfirmation()
+{
+    if (abandon_confirmation_ || !paused_ || battle_finished_ || !local_session_) return;
+    auto* overlay = Node::create();
+    abandon_confirmation_ = overlay;
+    pause_overlay_->setVisible(false);
+    addChild(overlay, 8500);
+
+    auto* panel = DrawNode::create();
+    panel->drawSolidRect(Vec2::ZERO, Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.65f));
+    theme::DrawPanel(panel, Rect(360, 230, 560, 260), 12.0f, theme::kPanelFill, theme::kPanelBorder);
+    overlay->addChild(panel);
+    auto* swallow = EventListenerTouchOneByOne::create();
+    swallow->setSwallowTouches(true);
+    swallow->onTouchBegan = [this, overlay](Touch*, Event*) { return abandon_confirmation_ == overlay; };
+    getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, panel);
+
+    auto* title = theme::MakeLabel("放弃本局游戏？", 25.0f, theme::kGold);
+    title->setPosition(640, 440);
+    overlay->addChild(title);
+    auto* hint = theme::MakeLabel("本局将无法继续。已发生的战斗会保留在复盘中。", 16.0f);
+    hint->setPosition(640, 382);
+    overlay->addChild(hint);
+    auto* back = FlatButton::Create("返回", Size(166, 48), [this]() { CloseAbandonConfirmation(); });
+    back->setPosition(538, 298);
+    overlay->addChild(back);
+    auto* abandon = FlatButton::Create("确认放弃", Size(166, 48), [this]() {
+        if (battle_finished_) return;
+        if (!local_session_->AbandonGame())
+        {
+            Toast::Show(this, "无法放弃本局，请检查当前战斗或存档状态");
+            return;
+        }
+        battle_finished_ = true;
+        unschedule("battle_event");
+        unschedule("battle_end");
+        SceneRouter::GoToAbandonedResult();
+    });
+    abandon->SetAccent(true);
+    abandon->setPosition(742, 298);
+    overlay->addChild(abandon);
+}
+
+void BattleScene::CloseAbandonConfirmation()
+{
+    if (!abandon_confirmation_) return;
+    auto* overlay = std::exchange(abandon_confirmation_, nullptr);
+    overlay->setVisible(false);
+    overlay->runAction(Sequence::create(DelayTime::create(0), RemoveSelf::create(), nullptr));
+    pause_overlay_->setVisible(true);
+}
+
 void BattleScene::RefreshBars()
 {
     const auto& state = facade_->GetState();
+    if (gold_label_ != nullptr)
+    {
+        if (boss_test_session_)
+        {
+            gold_label_->setString("");
+        }
+        else if (online_)
+        {
+            const auto view = OnlineGame::Get().lobby().AdventureView();
+            const std::size_t seat = online_host_ ? 0 : 1;
+            gold_label_->setString(seat < view.players.size()
+                ? std::to_string(view.players[seat].gold) : std::string());
+        }
+        else if (local_session_ != nullptr)
+        {
+            gold_label_->setString(std::to_string(local_session_->gold()));
+        }
+    }
+    if (gold_label_) theme::FitLabelToBox(gold_label_, 54, 26);
+    const bool player_turn = !state.battle_over && state.phase == TurnPhase::kPlayerTurn;
+    if (player_state_label_)
+        UpdatePartyState(player_state_label_, state.player.alive, state.self_ready, player_turn);
     player_hp_->SetValue(state.player.hp, state.player.max_hp, true);
     player_hp_->SetBlock(state.player.block);
+    player_hp_->SetPoisonPreview(state.player.poison_preview);
     player_status_->SetStatuses(state.player.statuses);
     energy_->SetValue(state.player.energy, state.player.max_energy, false);
 
@@ -846,11 +1031,12 @@ void BattleScene::RefreshBars()
             const bool appeared = enemy.alive && !widget.alive;
             widget.hp->SetValue(enemy.hp, enemy.max_hp, !appeared);
             widget.hp->SetBlock(enemy.block);
+            widget.hp->SetPoisonPreview(enemy.poison_preview);
             widget.intent->setVisible(enemy.has_intent);
             if (enemy.has_intent) widget.intent->SetIntent(enemy.intent);
             widget.statuses->SetStatuses(enemy.statuses);
-            widget.name->setString(enemy.feigning ? enemy.name + " · 假死" : enemy.phase > 1 ?
-                enemy.name + " · 阶段 " + std::to_string(enemy.phase) : enemy.name);
+            widget.name->setString(EnemyDisplayName(enemy));
+            widget.name->setColor(enemy.transition_guard ? theme::kGold : theme::kText);
             if (appeared)
             {
                 widget.root->stopAllActions();
@@ -898,29 +1084,27 @@ void BattleScene::RefreshBars()
         {
             ally_hp_->SetValue(ally.hp, ally.max_hp, true);
             ally_hp_->SetBlock(ally.block);
+            ally_hp_->SetPoisonPreview(ally.poison_preview);
             ally_status_->SetStatuses(ally.statuses);
-            if (!ally.alive)
-            {
-                ally_state_label_->setString("已倒下");
-                ally_state_label_->setColor(theme::kHp);
-                ally_body_->setOpacity(120);
-            }
-            else
-            {
-                ally_state_label_->setString(ally.ready ? "已结束回合" : "行动中");
-                ally_state_label_->setColor(ally.ready ? theme::kGold : theme::kTextDim);
-                ally_body_->setOpacity(255);
-            }
+            UpdatePartyState(ally_state_label_, ally.alive, ally.ready, player_turn);
+            ally_body_->setOpacity(ally.alive ? 255 : 178);
         }
+    }
+
+    if (potion_bar_ != nullptr)
+    {
+        std::vector<cts::content::PotionId> held;
+        for (const int id : state.potion_ids)
+            held.push_back(static_cast<cts::content::PotionId>(id));
+        potion_bar_->setVisible(state.potion_capacity > 0);
+        potion_bar_->SetPotions(held, static_cast<std::size_t>(std::max(0, state.potion_capacity)));
     }
 }
 
 bool BattleScene::CanAimCards(const BattleViewState& state) const
 {
-    // The facade reports EnemyTurn whenever the authority is waiting for a choice.
-    // For the nonowner, allow local gestures only, not command submission.
     return state.player.alive && !state.self_ready && !state.battle_over && !OwnsChoice(state) &&
-           (state.phase == TurnPhase::kPlayerTurn || (online_ && WaitsForAllyChoice(state)));
+           state.phase == TurnPhase::kPlayerTurn && (!state.pending_choice.active || online_);
 }
 
 void BattleScene::RefreshHand()
@@ -943,12 +1127,23 @@ void BattleScene::RefreshAll()
     RefreshBars();
     RefreshHand();
     CloseInspectionIfInterrupted();
+    if (inspection_pile_ && inspection_pile_version_ != state.battle_version)
+    {
+        inspection_pile_version_ = state.battle_version;
+        inspection_cards_ = facade_->GetPileCards(*inspection_pile_);
+        RefreshPilePage();
+    }
     RefreshCombatInput();
     turn_label_->setString("第 " + std::to_string(state.turn_number) + " 回合");
+    theme::FitLabelToBox(turn_label_, 90, 28);
     if (end_turn_button_ != nullptr)
     {
         const char* end_text = "敌方行动中";
-        if (WaitsForAllyChoice(state))
+        if (queued_end_turn_ || end_turn_in_flight_)
+        {
+            end_text = "已排队结束回合";
+        }
+        else if (WaitsForAllyChoice(state) && !CanAimCards(state))
         {
             end_text = "等待队友选择";
         }
@@ -967,8 +1162,58 @@ void BattleScene::RefreshAll()
         end_turn_button_->SetText(end_text);
     }
     RefreshChoicePanel();
-    RefreshPotionButton();
+    RefreshPotionPanel();
     RefreshPlayNotice();
+}
+
+void BattleScene::RefreshTutorial()
+{
+    if (!tutorial_overlay_ || !tutorial_focus_) return;
+    tutorial_focus_->clear();
+    if (resolving_ || paused_ || inspection_panel_ || potion_panel_ || choice_overlay_) return;
+    tutorial_overlay_->Refresh(&facade_->GetState());
+    if (!tutorial_overlay_->HelpVisible()) return;
+    const auto outline = [this](const Rect& rect) {
+        theme::StrokeRoundRect(tutorial_focus_, rect, 10.0f, theme::ToColor4F(theme::kGold, 0.85f), 2.0f);
+    };
+    switch (tutorial_->controller.Step())
+    {
+        case TutorialStep::Hand:
+        case TutorialStep::NewRound:
+            outline(Rect(68, 110, 72, 76));
+            outline(Rect(22, 18, 64, 66));
+            outline(Rect(1194, 18, 64, 66));
+            break;
+        case TutorialStep::Attack:
+        case TutorialStep::Guard:
+            for (const auto& enemy : enemies_)
+            {
+                if (!enemy.targetable) continue;
+                if (tutorial_->controller.Step() == TutorialStep::Attack)
+                    tutorial_focus_->drawCircle(enemy.center, enemy.radius + 7.0f, 0, 45, false,
+                                                theme::ToColor4F(theme::kGold));
+                else if (enemy.intent && enemy.intent->isVisible())
+                    outline(Rect(enemy.center.x - 42.0f, enemy.center.y + enemy.radius + 29.0f, 84.0f, 63.0f));
+            }
+            break;
+        case TutorialStep::Status:
+            for (const auto& enemy : enemies_)
+            {
+                if (!enemy.targetable || !enemy.statuses) continue;
+                if (const auto badge = enemy.statuses->BadgeBounds(StatusType::kVulnerable))
+                    outline(Rect(badge->getMinX() - 4, badge->getMinY() - 4,
+                                 badge->size.width + 8, badge->size.height + 8));
+            }
+            break;
+        case TutorialStep::PotionUse:
+            outline(Rect(20, 567, potion_bar_->getContentSize().width, 50));
+            break;
+        case TutorialStep::EndTurn:
+            outline(Rect(1060, 89, 179, 78));
+            break;
+        default:
+            break;
+    }
 }
 
 void BattleScene::RefreshCombatInput()
@@ -976,10 +1221,12 @@ void BattleScene::RefreshCombatInput()
     const auto& state = facade_->GetState();
     const bool can_aim = CanAimCards(state) && !paused_ && !battle_finished_ &&
                          !inspection_panel_ && !potion_panel_;
-    hand_->SetInteractionEnabled(can_aim && (online_ || !resolving_));
+    hand_->SetInteractionEnabled(can_aim && (online_ || !resolving_) &&
+                                 !queued_end_turn_ && !end_turn_in_flight_);
     if (end_turn_button_ != nullptr)
     {
-        end_turn_button_->SetEnabled(can_aim && !resolving_ && !state.pending_choice.active && !queued_play_);
+        end_turn_button_->SetEnabled(can_aim && (online_ || !resolving_) &&
+                                     !queued_end_turn_ && !end_turn_in_flight_);
     }
 }
 
@@ -987,9 +1234,14 @@ void BattleScene::RefreshPlayNotice()
 {
     if (!play_notice_) return;
     const auto& state = facade_->GetState();
-    play_notice_->setVisible(!battle_finished_ && !paused_ && (WaitsForAllyChoice(state) || queued_play_));
-    play_notice_->setString(queued_play_ ? "已暂存 1 张牌 · 未发送" :
-                           CanAimCards(state) ? "队友选择中 · 可查看或瞄准" : "队友选择中 · 可查看");
+    std::string notice;
+    if (WaitsForAllyChoice(state)) notice = "队友选择中";
+    if (play_in_flight_) notice += (notice.empty() ? "" : " · ") + std::string("等待出牌确认");
+    if (!queued_plays_.empty())
+        notice += (notice.empty() ? "" : " · ") + std::string("已暂存 ") +
+                  std::to_string(queued_plays_.size()) + " 张牌";
+    play_notice_->setVisible(!battle_finished_ && !paused_ && !notice.empty());
+    play_notice_->setString(notice);
 }
 
 namespace {
@@ -1227,8 +1479,9 @@ void BattleScene::CloseInspection()
         pile_prev_ = nullptr;
         pile_next_ = nullptr;
         inspection_cards_.clear();
+        inspection_pile_.reset();
         RefreshCombatInput();
-        RefreshPotionButton();
+        RefreshPotionPanel();
     }
 }
 
@@ -1242,25 +1495,10 @@ void BattleScene::CloseInspectionIfInterrupted()
     if (OwnsChoice(state) || state.battle_over || unavailable) CloseInspection();
 }
 
-void BattleScene::BuildPotionButton()
+void BattleScene::RefreshPotionPanel()
 {
-    potion_button_ = FlatButton::Create("药水", Size(130, 42), [this]() { ShowPotions(); });
-    potion_button_->setPosition(90.0f, 592.0f);
-    addChild(potion_button_, 30);
-    RefreshPotionButton();
-}
-
-void BattleScene::RefreshPotionButton()
-{
-    if (potion_button_ == nullptr || facade_ == nullptr)
-    {
-        return;
-    }
+    if (!facade_) return;
     const auto& state = facade_->GetState();
-    potion_button_->SetText("药水 " + std::to_string(state.potion_ids.size()) + "/" +
-                            std::to_string(state.potion_capacity));
-    potion_button_->SetEnabled(!inspection_panel_ && !paused_ && (online_ || !resolving_) &&
-                               !battle_finished_ && !state.battle_over && !OwnsChoice(state));
     if (OwnsChoice(state) || state.battle_over)
     {
         ClosePotionPanel();
@@ -1315,7 +1553,8 @@ Node* BattleScene::BeginPotionPanel(float width, float height, const std::string
 
 bool BattleScene::CanUseBattlePotion() const
 {
-    if (facade_ == nullptr || inspection_panel_ || paused_ || resolving_ || battle_finished_ || queued_play_)
+    if (facade_ == nullptr || inspection_panel_ || paused_ || resolving_ || battle_finished_ || !queued_plays_.empty() ||
+        queued_end_turn_ || end_turn_in_flight_ || facade_->CombatActionPending())
     {
         return false;
     }
@@ -1360,13 +1599,15 @@ void BattleScene::ShowPotions()
         {
             detail += info->CanUseOutsideBattle() ? "（仅战斗外可用）" : "（不能主动使用）";
         }
-        auto* name_label = theme::MakeLabel(std::to_string(slot + 1) + " · " + name, 18.0f, theme::kGold);
+        if (auto* image = art::Flask(panel, name, 51))
+            image->setPosition(rect.origin.x + 45, y);
+        auto* name_label = theme::MakeLabel(name, 19.0f, theme::kGold);
         name_label->setAnchorPoint(Vec2(0, 0.5f));
-        name_label->setPosition(rect.origin.x + 34.0f, y + 12.0f);
+        name_label->setPosition(rect.origin.x + 84.0f, y + 12.0f);
         panel->addChild(name_label);
-        auto* detail_label = theme::MakeWrappedLabel(detail, 13.0f, width - 190.0f, theme::kTextDim);
+        auto* detail_label = theme::MakeWrappedLabel(detail, 15.0f, width - 238.0f, theme::kTextDim);
         detail_label->setAnchorPoint(Vec2(0, 0.5f));
-        detail_label->setPosition(rect.origin.x + 34.0f, y - 16.0f);
+        detail_label->setPosition(rect.origin.x + 84.0f, y - 16.0f);
         panel->addChild(detail_label);
         if (active)
         {
@@ -1424,7 +1665,7 @@ void BattleScene::ShowPotionTargets(std::size_t slot, int potion_id,
     {
         for (const auto& enemy : state.enemies)
         {
-            if (enemy.alive && !enemy.feigning && !enemy.escaped)
+            if (IsTargetableEnemy(enemy))
             {
                 targets.emplace_back(enemy.id, enemy.name);
             }
@@ -1454,8 +1695,8 @@ void BattleScene::ShowPotionTargets(std::size_t slot, int potion_id,
     float y = (kDesignHeight + height) * 0.5f - 90.0f;
     for (const auto& [id, name] : targets)
     {
-        auto* button = FlatButton::Create(name, Size(360, 48), [this, slot, potion_id, id]() {
-            UsePotionAtSlot(slot, potion_id, id);
+        auto* button = FlatButton::Create(name, Size(360, 48), [this, slot, potion_id, target = id]() {
+            UsePotionAtSlot(slot, potion_id, target);
         });
         button->setPosition(kDesignWidth * 0.5f, y);
         panel->addChild(button);
@@ -1478,11 +1719,11 @@ void BattleScene::UsePotionAtSlot(std::size_t slot, int potion_id, std::optional
     if (!result.ok())
     {
         Toast::Show(this, result.message);
-        RefreshPotionButton();
+        RefreshPotionPanel();
         return;
     }
     ResolveEvents();
-    RefreshPotionButton();
+    RefreshPotionPanel();
 }
 
 bool BattleScene::CanInspectBattle() const
@@ -1537,7 +1778,7 @@ void BattleScene::ShowBattleMap()
 
 void BattleScene::ShowRunRecap()
 {
-    if (boss_test_session_ || choice_overlay_ || !CanInspectBattle()) return;
+    if (tutorial_ || boss_test_session_ || choice_overlay_ || !CanInspectBattle()) return;
 
     std::optional<cts::content::RunStatistics> statistics;
     if (online_)
@@ -1567,7 +1808,7 @@ void BattleScene::ShowRunRecap()
     {
         inspection_panel_ = recap_panel_;
         RefreshCombatInput();
-        RefreshPotionButton();
+        RefreshPotionPanel();
     }
 }
 
@@ -1627,11 +1868,8 @@ void BattleScene::ShowPermanentDeck()
 void BattleScene::ShowPile(PileKind kind)
 {
     if (!CanInspectBattle()) return;
-    if (online_)
-    {
-        Toast::Show(this, "联机战斗暂不支持查看牌堆内容");
-        return;
-    }
+    inspection_pile_ = kind;
+    inspection_pile_version_ = facade_->GetState().battle_version;
     ShowCardInspection(std::string(PileName(kind)) + " · 顺序已隐藏", facade_->GetPileCards(kind));
 }
 
@@ -1669,7 +1907,7 @@ void BattleScene::BeginInspection(const std::string& title, float height)
     close->setPosition(rect.getMidX(), rect.origin.y + 44.0f);
     inspection_panel_->addChild(close);
     RefreshCombatInput();
-    RefreshPotionButton();
+    RefreshPotionPanel();
 }
 
 void BattleScene::ShowCardInspection(const std::string& title, std::vector<CardViewData> cards)
@@ -1769,69 +2007,116 @@ void BattleScene::RefreshPilePage()
 std::optional<int> BattleScene::ValidateQueuedPlay(const BattleViewState& state,
                                                    const QueuedPlay& play) const
 {
-    if (!CanAimCards(state) || state.battle_id == 0 || play.battle_id != state.battle_id ||
-        play.round != state.turn_number)
-    {
-        return std::nullopt;
-    }
+    if (play.battle_id != state.battle_id || play.round != state.turn_number) return std::nullopt;
     const auto index = HandIndex(state, play.instance_id);
     if (!index) return std::nullopt;
     const auto& card = state.hand[*index];
-    if (card.name != play.card_name || card.upgraded != play.upgraded || card.target != play.targeting ||
-        card.unplayable || !card.blocked_reason.empty() || card.cost > state.player.energy ||
-        (!state.pending_choice.active && !card.playable))
-    {
-        return std::nullopt;
-    }
-    if (card.target == TargetType::kSingleEnemy || card.target == TargetType::kAllEnemies)
-    {
-        const auto target = std::find_if(state.enemies.begin(), state.enemies.end(), [&](const auto& enemy) {
-            return IsTargetableEnemy(enemy) &&
-                   (card.target == TargetType::kAllEnemies || enemy.id == play.target_id);
-        });
-        if (target == state.enemies.end()) return std::nullopt;
-    }
-    // The projection also uses kNone for some implicitly ally-targeted cards.
-    // Conservatively require the same (only) teammate to still be available.
-    if (card.target == TargetType::kNone && (!state.ally.present || !state.ally.alive))
-        return std::nullopt;
+    if (card.definition_id != play.definition_id || card.upgraded != play.upgraded ||
+        card.target != play.targeting || !card.playable) return std::nullopt;
+    if (card.target == TargetType::kSingleEnemy &&
+        std::none_of(state.enemies.begin(), state.enemies.end(), [&](const auto& enemy) {
+            return IsTargetableEnemy(enemy) && enemy.id == play.target_id;
+        })) return std::nullopt;
     return index;
 }
 
-void BattleScene::CancelQueuedPlay(bool notify)
+void BattleScene::CancelQueuedPlay()
 {
-    if (!queued_play_) return;
-    queued_play_.reset();
-    unschedule("queued_play_expiry");
+    queued_plays_.clear();
+    play_in_flight_.reset();
+    queued_end_turn_ = false;
+    end_turn_in_flight_ = false;
+    wait_for_choice_after_.reset();
+    (void)facade_->ConsumeCombatActionFailure();
     RefreshCombatInput();
     RefreshPlayNotice();
-    if (notify) Toast::Show(this, "暂存出牌已取消，请重新出牌");
+}
+
+void BattleScene::FinishQueuedAction(const std::optional<PlayResult>& failure)
+{
+    const bool retry = failure && failure->error == PlayCardError::kWaitingForChoice;
+    if (retry)
+    {
+        // The other seat may have opened a choice after our last frame.
+        wait_for_choice_after_ = failure->wait_for_choice_after;
+        if (play_in_flight_) queued_plays_.push_front(*play_in_flight_);
+        if (end_turn_in_flight_) queued_end_turn_ = true;
+    }
+    else if (failure)
+    {
+        if (play_in_flight_) hand_->RejectCard(play_in_flight_->instance_id);
+        Toast::Show(this, failure->message);
+    }
+    play_in_flight_.reset();
+    end_turn_in_flight_ = false;
 }
 
 void BattleScene::TrySubmitQueuedPlay(const BattleViewState& state)
 {
-    if (!queued_play_) return;
-    const auto index = ValidateQueuedPlay(state, *queued_play_);
-    if (!index)
+    if (paused_ || facade_->CombatActionPending()) return;
+    const auto failure = facade_->ConsumeCombatActionFailure();
+    const bool finished_action = play_in_flight_ || end_turn_in_flight_;
+    if (finished_action) FinishQueuedAction(failure);
+    const bool valid_turn = state.player.alive && !state.self_ready && !state.battle_over &&
+                            state.phase == TurnPhase::kPlayerTurn;
+    if (!valid_turn || (queued_end_turn_ &&
+        (end_turn_battle_ != state.battle_id || end_turn_round_ != state.turn_number)))
+        queued_end_turn_ = false;
+    if (!valid_turn)
     {
-        CancelQueuedPlay(!state.battle_over);
+        queued_plays_.clear();
+        wait_for_choice_after_.reset();
+    }
+    if (wait_for_choice_after_ && state.battle_version > *wait_for_choice_after_) wait_for_choice_after_.reset();
+    // Keep the tail across any number of real choices. Animations never gate the online queue.
+    if (!valid_turn || wait_for_choice_after_ || state.pending_choice.active ||
+        (inspection_panel_ && !recap_panel_) || potion_panel_)
+    {
+        if (finished_action) RefreshAll();
         return;
     }
-    // Never ask the core to advance two action chains at once. Only the next
-    // authoritative snapshot with no pending choice can release the local intent.
-    // The recap is read-only; do not delay an already queued play until it expires.
-    if (state.pending_choice.active || (inspection_panel_ && !recap_panel_) || potion_panel_) return;
-    const int instance_id = queued_play_->instance_id;
-    const int target_id = queued_play_->target_id;
-    CancelQueuedPlay(); // Single attempt, even if the host rejects a later race.
-    SubmitPlay(*index, instance_id, target_id);
+    if (!finished_action && queued_plays_.empty() && !queued_end_turn_) return;
+    while (!queued_plays_.empty())
+    {
+        auto play = queued_plays_.front();
+        queued_plays_.pop_front();
+        const auto index = ValidateQueuedPlay(state, play);
+        if (!index)
+        {
+            hand_->RejectCard(play.instance_id);
+            Toast::Show(this, "暂存的卡牌或目标已失效");
+            continue;
+        }
+        play_in_flight_ = play;
+        const auto result = facade_->PlayCard(*index, play.target_id);
+        if (!result.ok()) FinishQueuedAction(result);
+        else if (!facade_->CombatActionPending()) FinishQueuedAction(std::nullopt);
+        ResolveEvents();
+        return;
+    }
+    if (queued_end_turn_)
+    {
+        queued_end_turn_ = false;
+        end_turn_in_flight_ = true;
+        const auto result = facade_->EndTurn();
+        if (!result.ok()) FinishQueuedAction(result);
+        else if (!facade_->CombatActionPending()) FinishQueuedAction(std::nullopt);
+        ResolveEvents();
+        return;
+    }
+    if (finished_action) RefreshAll();
+    else
+    {
+        RefreshCombatInput();
+        RefreshPlayNotice();
+    }
 }
 
 void BattleScene::OnPlayRequested(const CardViewData& released, int target_id, bool dragged)
 {
     const auto& state = facade_->GetState();
     if ((!online_ && resolving_) || paused_ || battle_finished_ || inspection_panel_ || potion_panel_ ||
-        !CanAimCards(state) || state.battle_id != hand_battle_id_ || state.turn_number != hand_round_)
+        queued_end_turn_ || end_turn_in_flight_ || !CanAimCards(state) || state.battle_id != hand_battle_id_ || state.turn_number != hand_round_)
     {
         return;
     }
@@ -1839,34 +2124,9 @@ void BattleScene::OnPlayRequested(const CardViewData& released, int target_id, b
     const auto index = HandIndex(state, instance_id);
     if (!index) return;
     const auto& card = state.hand[*index];
-    if (card.name != released.name || card.upgraded != released.upgraded || card.target != released.target)
+    if (card.definition_id != released.definition_id || card.upgraded != released.upgraded || card.target != released.target)
     {
         Toast::Show(this, "卡牌已变化，请重新出牌");
-        return;
-    }
-    if (queued_play_)
-    {
-        Toast::Show(this, "已有一张牌暂存，请等待结算");
-        return;
-    }
-    if (WaitsForAllyChoice(state))
-    {
-        if (!dragged || (card.target == TargetType::kSingleEnemy && target_id < 0))
-        {
-            Toast::Show(this, "队友选择中，拖拽到有效位置可暂存一张牌");
-            return;
-        }
-        QueuedPlay candidate{state.battle_id, state.turn_number, instance_id, card.name,
-                             card.upgraded, card.target, target_id};
-        if (!ValidateQueuedPlay(state, candidate))
-        {
-            Toast::Show(this, "当前卡牌或目标无法暂存，请等待队友确认");
-            return;
-        }
-        queued_play_ = std::move(candidate);
-        scheduleOnce([this](float) { CancelQueuedPlay(true); }, kQueuedPlaySeconds, "queued_play_expiry");
-        RefreshCombatInput();
-        RefreshPlayNotice();
         return;
     }
     if (target_id == -2)
@@ -1881,7 +2141,8 @@ void BattleScene::OnPlayRequested(const CardViewData& released, int target_id, b
                 only_enemy = enemy.id;
             }
         }
-        if (alive == 1 && (!online_ || !dragged))
+        const bool teach_target = tutorial_ && tutorial_->controller.Step() == TutorialStep::Attack;
+        if (!teach_target && alive == 1 && (!online_ || !dragged))
         {
             target_id = only_enemy;
         }
@@ -1899,11 +2160,36 @@ void BattleScene::OnPlayRequested(const CardViewData& released, int target_id, b
         Toast::Show(this, "目标已不可选，请重新瞄准");
         return;
     }
+    if (online_)
+    {
+        if ((play_in_flight_ && play_in_flight_->instance_id == instance_id) ||
+            std::any_of(queued_plays_.begin(), queued_plays_.end(), [instance_id](const auto& play) {
+                return play.instance_id == instance_id;
+            })) return;
+        if (card.unplayable)
+        {
+            Toast::Show(this, card.blocked_reason.empty() ? "此牌不可打出" : card.blocked_reason);
+            return;
+        }
+        if (queued_plays_.size() + (play_in_flight_ ? 1u : 0u) >= kMaxQueuedPlays)
+        {
+            Toast::Show(this, "暂存出牌已满，请等待结算");
+            return;
+        }
+        queued_plays_.push_back({state.battle_id, state.turn_number, instance_id, card.definition_id,
+                                 card.upgraded, card.target, target_id});
+        RefreshPlayNotice();
+        TrySubmitQueuedPlay(state);
+        return;
+    }
     SubmitPlay(*index, instance_id, target_id);
 }
 
 void BattleScene::SubmitPlay(int hand_index, int instance_id, int target_id)
 {
+    const auto& cards = facade_->GetState().hand;
+    const bool attack = hand_index >= 0 && static_cast<std::size_t>(hand_index) < cards.size() &&
+                        cards[hand_index].type == CardType::kAttack;
     const PlayResult result = facade_->PlayCard(hand_index, target_id);
     if (!result.ok())
     {
@@ -1918,6 +2204,7 @@ void BattleScene::SubmitPlay(int hand_index, int instance_id, int target_id)
     }
     if (!online_)
     {
+        battle_art::Act(player_body_, attack ? 1 : 2, attack ? 66 : 8);
         local_session_->AddCardPlayed();
         hand_->RemoveCardAnimated(instance_id, Vec2(1226.0f, 52.0f));
     }
@@ -1929,9 +2216,15 @@ void BattleScene::SubmitPlay(int hand_index, int instance_id, int target_id)
 void BattleScene::OnEndTurn()
 {
     const auto& state = facade_->GetState();
-    if (resolving_ || paused_ || battle_finished_ || inspection_panel_ || potion_panel_ || queued_play_ ||
-        !CanAimCards(state) || state.pending_choice.active)
+    if ((!online_ && resolving_) || paused_ || battle_finished_ || inspection_panel_ || potion_panel_ ||
+        queued_end_turn_ || end_turn_in_flight_ || !CanAimCards(state)) return;
+    if (online_)
     {
+        queued_end_turn_ = true;
+        end_turn_battle_ = state.battle_id;
+        end_turn_round_ = state.turn_number;
+        RefreshAll();
+        TrySubmitQueuedPlay(facade_->GetState());
         return;
     }
     const PlayResult result = facade_->EndTurn();
@@ -1945,6 +2238,17 @@ void BattleScene::OnEndTurn()
 
 void BattleScene::ResolveEvents(bool refresh_if_idle)
 {
+    // A formal run result must outlive its presentation and the result scene.
+    if (!online_ && !tutorial_ && !boss_test_session_ && !local_terminal_settled_ &&
+        facade_->IsOver() && local_session_)
+    {
+        const auto room = local_session_->current_node_type();
+        if (!facade_->GetState().victory || (local_session_->IsFinalMap() &&
+            (room == NodeType::kDragon || room == NodeType::kBoss)))
+        {
+            local_terminal_settled_ = local_session_->FinishBattle();
+        }
+    }
     auto events = facade_->ConsumeEvents();
     if (resolving_)
     {
@@ -1997,6 +2301,10 @@ float BattleScene::ApplyEvent(const BattleEvent& event)
     switch (event.type)
     {
         case BattleEventType::kDamage: {
+            for (const auto& enemy : enemies_)
+                if (enemy.id == event.source_id && enemy.alive)
+                    battle_art::Act(enemy.root, 1, -48);
+            if (online_ && event.source_id == 0) battle_art::Act(player_body_, 1, 56);
             ShowFloating(PositionOf(event.target_id) + Vec2(0, 48),
                          "-" + std::to_string(event.value), theme::kHp);
             ShakeAt(PositionOf(event.target_id));
@@ -2008,6 +2316,8 @@ float BattleScene::ApplyEvent(const BattleEvent& event)
             break;
         }
         case BattleEventType::kBlockGained:
+            if (event.target_id == 0) battle_art::Act(player_body_, 2, 9);
+            if (event.target_id == -1) battle_art::Act(ally_body_, 2, 9);
             ShowFloating(PositionOf(event.target_id) + Vec2(0, 44),
                          "+" + std::to_string(event.value) + " 盾", theme::kBlock);
             delay = 0.24f;
@@ -2031,11 +2341,22 @@ float BattleScene::ApplyEvent(const BattleEvent& event)
             delay = 0.36f;
             break;
         case BattleEventType::kTurnStart:
+            battle_art::Act(player_body_, 0, 14);
             ShowBanner("你的回合", theme::kGold);
+            // 联机手牌已按最新权威快照更新，不回放旧的交互状态。
+            if (!online_) RefreshHand();
             delay = 0.4f;
             break;
         case BattleEventType::kTurnEnd:
+            battle_art::Act(player_body_, 2, -14);
             ShowBanner("敌方回合", Color3B(200, 120, 110));
+            // 单机按回合事件播弃牌；联机的动画不能取消下一轮的拖拽。
+            if (!online_)
+            {
+                hand_->ClearHover();
+                hand_->SetPlayerTurn(false);
+                hand_->DiscardToHand(facade_->GetState().hand);
+            }
             delay = 0.4f;
             break;
         case BattleEventType::kShuffle:
@@ -2184,42 +2505,17 @@ void BattleScene::ShowBanner(const std::string& text, const Color3B& color)
 
 void BattleScene::ShakeAt(const Vec2& position)
 {
-    Node* target = nullptr;
-    Vec2 origin;
-    for (auto& widget : enemies_)
+    for (const auto& widget : enemies_)
     {
         if (widget.center.distance(position) < 1.0f)
         {
-            target = widget.root;
-            origin = widget.root->getPosition();
-            break;
+            battle_art::Recoil(widget.root);
+            return;
         }
     }
-    if (target == nullptr && ally_body_ != nullptr &&
-        ally_body_->getPosition().distance(position) < 1.0f)
-    {
-        target = ally_body_;
-        origin = ally_body_->getPosition();
-    }
-    if (target == nullptr && player_body_ != nullptr &&
-        player_body_->getPosition().distance(position) < 1.0f)
-    {
-        target = player_body_;
-        origin = player_body_->getPosition();
-    }
-    if (target == nullptr && ally_body_ != nullptr &&
-        ally_body_->getPosition().distance(position) < 1.0f)
-    {
-        target = ally_body_;
-        origin = ally_body_->getPosition();
-    }
-    if (target == nullptr)
-    {
-        return;
-    }
-    target->runAction(Sequence::create(
-        MoveTo::create(0.04f, origin + Vec2(-7, 0)), MoveTo::create(0.04f, origin + Vec2(7, 0)),
-        MoveTo::create(0.04f, origin + Vec2(-4, 0)), MoveTo::create(0.05f, origin), nullptr));
+    for (auto* hero : {player_body_, ally_body_})
+        if (hero && hero->getPosition().distance(position) < 1.0f)
+            battle_art::Recoil(hero);
 }
 
 Vec2 BattleScene::PositionOf(int entity_id) const
@@ -2254,9 +2550,54 @@ int BattleScene::HitTestEnemy(const Vec2& point) const
     return -1;
 }
 
+void BattleScene::RefreshPauseStatus()
+{
+    if (pause_status_label_ == nullptr)
+    {
+        return;
+    }
+    if (boss_test_session_)
+    {
+        pause_status_label_->setString("测试战斗");
+        return;
+    }
+    if (online_)
+    {
+        const auto view = OnlineGame::Get().lobby().AdventureView();
+        const std::size_t seat = online_host_ ? 0 : 1;
+        if (seat >= view.players.size())
+        {
+            pause_status_label_->setString("");
+            return;
+        }
+        const auto& p = view.players[seat];
+        pause_status_label_->setString(
+            "HP " + std::to_string(p.hp) + "/" + std::to_string(p.maxHp) +
+            " · 金币 " + std::to_string(p.gold) + " · " +
+            (view.finalMap ? std::string("最终地图")
+                           : "第 " + std::to_string(view.stage) + " 阶段") +
+            " · 第 " + std::to_string(view.floor) + " 层 · 牌组 " +
+            std::to_string(p.deckSize) + " 张");
+        return;
+    }
+    if (local_session_ != nullptr)
+    {
+        pause_status_label_->setString(
+            "HP " + std::to_string(local_session_->hp()) + "/" +
+            std::to_string(local_session_->max_hp()) + " · 金币 " +
+            std::to_string(local_session_->gold()) + " · " +
+            (local_session_->IsFinalMap()
+                 ? std::string("最终地图")
+                 : "第 " + std::to_string(local_session_->act() + 1) + " 阶段") +
+            " · 第 " + std::to_string(local_session_->floor_number()) + " 层 · 牌组 " +
+            std::to_string(local_session_->deck().size()) + " 张");
+    }
+}
+
 void BattleScene::TogglePause()
 {
-    if (inspection_panel_ || battle_finished_ || (resolving_ && !boss_test_session_ && !online_))
+    if (inspection_panel_ || (battle_finished_ && !tutorial_) ||
+        (resolving_ && !tutorial_ && !boss_test_session_ && !online_))
     {
         return;
     }
@@ -2268,7 +2609,10 @@ void BattleScene::TogglePause()
     }
     paused_ = !paused_;
     pause_overlay_->setVisible(paused_);
-    if (paused_) CancelQueuedPlay();
+    if (paused_)
+    {
+        RefreshPauseStatus();
+    }
     RefreshAll();
     if (!paused_ && resolving_)
     {
@@ -2300,20 +2644,29 @@ void BattleScene::CheckBattleEnd()
     }
     if (online_)
     {
-        auto& lobby = OnlineGame::Get().lobby();
-        if (online_host_)
-        {
-            lobby.FinishAdventureBattle();
-        }
         ShowBanner(victory ? "胜利" : "失败", victory ? theme::kGold : Color3B(200, 90, 86));
         scheduleOnce([this](float) { LeaveOnlineToMap(); }, 1.8f, "battle_end");
         return;
     }
     auto& session = *local_session_;
     const NodeType room_type = session.current_node_type();
+    if (tutorial_)
+    {
+        const bool settled = session.FinishBattle();
+        ShowBanner(settled && victory ? "练习胜利" : "练习结束",
+                   settled && victory ? theme::kGold : theme::kHp);
+        scheduleOnce([this, settled, victory](float) {
+            if (settled && victory && tutorial_->controller.Step() == TutorialStep::Reward)
+                SceneRouter::GoToReward(tutorial_);
+            else
+                SceneRouter::GoToTutorialEnd(tutorial_, false);
+        }, 1.0f, "battle_end");
+        return;
+    }
 
     // 把真实终局交回 AdventureRun：奖励、金币、回血和下一场地图都由 B 记录。
-    if (!session.FinishBattle())
+    const bool settled = local_terminal_settled_ ? *local_terminal_settled_ : session.FinishBattle();
+    if (!settled)
     {
         ShowBanner("战斗结算失败 · 未覆盖存档", Color3B(200, 90, 86));
         scheduleOnce([](float) { SceneRouter::GoToMainMenu(); }, 2.0f, "battle_end");
@@ -2371,8 +2724,9 @@ void BattleScene::OnlineTick()
     facade_->Poll();
     const auto& current_state = facade_->GetState();
     // 正常终局也会停止 HostSession；先处理最终快照，再由 CheckBattleEnd 结算。
-    if (online_host_ && lobby.Host() != nullptr && !lobby.Host()->BattleRunning() &&
-        !battle_finished_ && !current_state.battle_over)
+    if (!battle_finished_ && !current_state.battle_over &&
+        ((online_host_ && lobby.Host() && !lobby.Host()->BattleRunning()) ||
+         (!online_host_ && lobby.GuestClient() && !lobby.GuestClient()->ActiveBattle())))
     {
         LeaveOnlineToMap();
         return;
@@ -2420,7 +2774,7 @@ void BattleScene::OnlineTick()
     }
     ResolveEvents(false);
     if (!resolving_) CheckBattleEnd();
-    if (!battle_finished_ && queued_play_) TrySubmitQueuedPlay(facade_->GetState());
+    if (!battle_finished_) TrySubmitQueuedPlay(facade_->GetState());
 }
 
 void BattleScene::LeaveBossTest(BossTestResult result)
@@ -2468,6 +2822,22 @@ void BattleScene::LeaveOnlineToMainMenu()
     SceneRouter::GoToMainMenu();
 }
 
+bool BattleScene::SaveOnlineAndQuit()
+{
+    if (!online_)
+    {
+        return false;
+    }
+    auto& lobby = OnlineGame::Get().lobby();
+    const bool saved = online_host_ ? lobby.SaveHostAndQuit() : lobby.SaveGuestAndQuit();
+    if (!saved)
+    {
+        return false;
+    }
+    LeaveOnlineToMainMenu();
+    return true;
+}
+
 void BattleScene::LeaveOnlineToMap()
 {
     unschedule("online_battle_poll");
@@ -2498,12 +2868,17 @@ void BattleScene::LeaveOnlineToMap()
     SceneRouter::GoToOnlineMap();
 }
 
-Scene* CreateBattleScene()
+Scene* CreateBattleScene(std::shared_ptr<TutorialRunContext> tutorial)
 {
     auto* scene = Scene::create();
-    if (auto* layer = BattleScene::Create())
+    const bool is_tutorial = tutorial != nullptr;
+    if (auto* layer = BattleScene::Create(std::move(tutorial)))
     {
         scene->addChild(layer);
+    }
+    else if (is_tutorial)
+    {
+        return nullptr;
     }
     return scene;
 }

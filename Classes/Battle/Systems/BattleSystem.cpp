@@ -18,6 +18,7 @@
 
 #include "Battle/Actions/ActionContext.h"
 #include "Battle/Actions/ActionExecutor.h"
+#include "Battle/Actions/StatusActions.h"
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/BossMechanics.h"
 #include "Battle/Systems/EnemyReactions.h"
@@ -26,6 +27,7 @@
 #include "Battle/Systems/CardMutationSystem.h"
 #include "Battle/Systems/CardCostSystem.h"
 #include "Battle/Systems/DrawSystem.h"
+#include "Battle/Systems/StatusSystem.h"
 #include "Model/BattleState.h"
 
 namespace cts::battle {
@@ -341,10 +343,25 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
   result.outcome = state.outcome;
   result.lastEvent = state.events.lastPublished();
   const auto index = IndexCards(state);
+  const auto appendStatusPreviews = [&](CombatantView& unit) {
+    if (std::any_of(unit.statuses.begin(), unit.statuses.end(), [](const auto& status) {
+          return IsSleepStatus(status.type) && status.stacks > 0;
+        })) {
+      for (const auto type : {kStrengthStatus, kTemporaryStrengthStatus, kDexterityStatus, kTemporaryDexterityStatus}) {
+        const auto recorded = StatusSystem::Stacks(state, unit.id, type).value_or(0);
+        const auto active = StatusSystem::EffectiveStacks(state, unit.id, type).value_or(0);
+        if (active > std::max(0, recorded))
+          unit.statuses.push_back({SleepStatPreviewStatus(type), active, std::nullopt});
+      }
+    }
+    if (const int damage = PreviewPoisonDamage(state, unit.id); damage > 0)
+      unit.statuses.push_back({kPoisonDamagePreviewViewStatus, damage, std::nullopt});
+  };
   for (const auto& player : state.players) {
     PlayerView view{};
     view.player = player.player;
     view.combatant = Combatant(player);
+    appendStatusPreviews(view.combatant);
     AppendPlayerAbilities(state, player, view.combatant);
     view.energy = player.energy;
     view.ready = player.ready;
@@ -360,6 +377,9 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
   }
   for (const auto& enemy : state.enemies) {
     auto combatant = Combatant(enemy);
+    appendStatusPreviews(combatant);
+    if (enemy.isAlive() && enemy.dragonTransitionGuard)
+      combatant.statuses.push_back({kDragonTransitionGuardViewStatus, 1, std::nullopt});
     if (EnemyDefeat::IsFeigning(enemy)) combatant.statuses.push_back({kFeigningViewStatus, 1, std::nullopt});
     if (enemy.monsterEscaped) combatant.statuses.push_back({kEscapedViewStatus, 1, std::nullopt});
     if (enemy.isAlive() && (enemy.monster == MonsterMechanic::Mirror ||
@@ -374,7 +394,9 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
             static_cast<std::uint32_t>(enemy.monster)}, 1, std::nullopt});
       }
       if (enemy.mechanic == BossMechanic::Dragon && enemy.phase == 1) {
-        combatant.statuses.push_back({kDragonGreedViewStatus, 1, std::nullopt});
+        const auto multiplier = state.enemyScalingMultiplier;
+        combatant.statuses.push_back({kDragonGreedViewStatus,
+            multiplier == kEnemyScalingDenominator ? 1 : multiplier, std::nullopt});
       } else if (enemy.mechanic != BossMechanic::None) {
         combatant.statuses.push_back({StatusTypeId{kBossAbilityStatusBase +
             static_cast<std::uint32_t>(enemy.mechanic)}, 1, std::nullopt});
@@ -733,7 +755,11 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
   }
   BattleState initial;
   initial.stamp.battle = setup.battle;
-  initial.enemyHitsAllPlayers = setup.enemyHitsAllPlayers;
+  initial.enemyHitsAllPlayers = setup.players.size() > 1;
+  if (setup.enemyScaling) {
+    initial.enemyScalingMultiplier = EnemyScalingMultiplier(*setup.enemyScaling, setup.players.size());
+    if (!initial.enemyScalingMultiplier) return {SetupError::InvalidEncounter, {}};
+  }
   std::vector<SeatContentBinding> seats;
   std::vector<EnemyContentBinding> enemies;
   std::optional<TurnConfig> config;
@@ -779,12 +805,14 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
     }
     for (const auto id : setup.encounter) {
       const auto* definition = content_.findEnemy(id);
-      if (!definition || definition->id != id || definition->maxHp <= 0) {
+      if (!definition || definition->id != id || definition->maxHp <= 0 ||
+          (definition->soloMaxHp && *definition->soloMaxHp <= 0)) {
         return {SetupError::InvalidContent, {}};
       }
       EnemyState enemy;
       enemy.entity = EntityId{entity_id++};
-      enemy.maxHp = EnemyReactions::OpeningHp(*definition, setup.seed, initial.enemies.size(), setup.players.size());
+      enemy.maxHp = EnemyReactions::OpeningHp(*definition, setup.seed, initial.enemies.size(),
+                                             setup.players.size(), initial.enemyScalingMultiplier);
       enemy.hp = BossMechanics::IsOre(definition->mechanic) ? 0 : enemy.maxHp;
       initial.enemies.push_back(enemy);
       enemies.push_back({enemy.entity, id});

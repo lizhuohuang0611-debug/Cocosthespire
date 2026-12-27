@@ -117,7 +117,8 @@ void EnemyStatusHooks() {
     std::map<StatusTypeId, int> actual;
     for (const auto& status : enemy.combatant.statuses) actual[status.type] = status.stacks;
     Check(actual == std::map<StatusTypeId, int>{{kStrengthStatus, 3}, {kPoisonStatus, 4},
-          {kVulnerableStatus, 1}, {kWeakStatus, 1}}, "每名敌人应分别获得战旗 2 力量与贤者之石 1 力量");
+          {kVulnerableStatus, 1}, {kWeakStatus, 1}, {kPoisonDamagePreviewViewStatus, 4}},
+          "每名敌人应分别获得战旗 2 力量与贤者之石 1 力量，且正确预览漏斗的 4 点毒伤");
   }
   const auto denied = [&](PrimitiveEffect effect, HookPoint hook) {
     auto result = RuntimeEffectSystem::Resolve({PrimitiveEffectSpec{TargetBinding::AllLivingEnemies, effect}},

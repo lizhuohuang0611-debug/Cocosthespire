@@ -87,20 +87,20 @@ bool SameSnapshot(const battle::BattleSnapshot& a, const battle::BattleSnapshot&
              });
 }
 
-// The unchanged join payload must still reject a v23 peer before seating it.
-void CheckV23JoinRejected(network::HostSession& host) {
-  static_assert(protocol::kProtocolVersion == 24);
+// Reject the preceding wire version (even with a valid join payload) before seating it.
+void CheckPreviousVersionJoinRejected(network::HostSession& host) {
+  constexpr auto previousVersion = protocol::kProtocolVersion - 1;
   std::string error;
   auto oldGuest = network::TcpSocket::Connect("127.0.0.1", host.Port(), 1000, &error);
-  Require(oldGuest.IsValid(), "Cannot connect v23 test guest");
-  auto bytes = protocol::EncodeMessage(protocol::JoinRoomRequest{kRoom, true, "V23Guest"});
-  bytes[4] = 23;
-  bytes[5] = 0;
+  Require(oldGuest.IsValid(), "Cannot connect previous-version test guest");
+  auto bytes = protocol::EncodeMessage(protocol::JoinRoomRequest{kRoom, true, "PreviousVersionGuest"});
+  bytes[4] = static_cast<std::uint8_t>(previousVersion);
+  bytes[5] = static_cast<std::uint8_t>(previousVersion >> 8);
   std::size_t written = 0;
   while (written < bytes.size()) {
-    Require(oldGuest.WaitWritable(1000), "Cannot send v11 join frame");
+    Require(oldGuest.WaitWritable(1000), "Cannot send previous-version join frame");
     const int sent = oldGuest.Send(bytes.data() + written, bytes.size() - written, nullptr);
-    Require(sent > 0, "Cannot write v11 join bytes");
+    Require(sent > 0, "Cannot write previous-version join bytes");
     written += static_cast<std::size_t>(sent);
   }
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -110,7 +110,7 @@ void CheckV23JoinRejected(network::HostSession& host) {
   }
   Require(host.LastError() == "unsupported protocol version" && !host.GuestJoined() &&
               host.CurrentRoom().players.size() == 1,
-          "v11 guest was not rejected before joining");
+          "previous-version guest was not rejected before joining");
 }
 
 class OnlineRunPair {
@@ -124,15 +124,24 @@ class OnlineRunPair {
     host_ = std::make_unique<network::HostSession>(std::move(listener), kRoom, "Host",
         std::make_unique<network::AdventureRunBattleCore>(run_));
     hostClient_ = std::make_unique<network::HostBattleClient>(*host_);
-    if (checkOldVersion) CheckV23JoinRejected(*host_);
+    if (checkOldVersion) CheckPreviousVersionJoinRejected(*host_);
     ConnectGuest("Guest");
   }
 
   void ConnectGuest(const std::string& name) {
     guest_ = std::make_unique<network::GuestBattleClient>(
         "127.0.0.1", host_->Port(), kRoom, name);
+    const bool reconnecting = !guestCredential_.empty();
+    guest_->SetCredential(guestCredential_);
     Require(guest_->Valid() && guest_->StartJoin(), "Guest connection/join failed");
-    Pump([&] { return host_->GuestJoined() && guest_->JoinAccepted(); });
+    Pump([&] { return guest_->JoinAccepted() || !guest_->Connected(); });
+    Require(host_->GuestJoined() && guest_->JoinAccepted(), "Guest join rejected");
+    Require(guest_->JoinResumed() == reconnecting, "Unexpected guest seat recovery");
+    if (!reconnecting)
+    {
+      guestCredential_ = guest_->IssuedCredential();
+      Require(!guestCredential_.empty(), "Missing guest reconnect credential");
+    }
     Require(guest_->SendReady(true), "Guest ready failed");
     Require(hostClient_->SetLocalReady(true), "Host ready failed");
     Pump([&] {
@@ -238,6 +247,7 @@ class OnlineRunPair {
   std::unique_ptr<network::HostSession> host_;
   std::unique_ptr<network::HostBattleClient> hostClient_;
   std::unique_ptr<network::GuestBattleClient> guest_;
+  std::string guestCredential_;
   std::vector<battle::BattleUpdate> hostUpdates_;
   std::vector<battle::BattleUpdate> guestUpdates_;
 };
@@ -258,14 +268,51 @@ void CheckAuthorityRestoreAndStaleCommands() {
               !setup->encounter.empty(),
           "AdventureRun did not assemble authoritative setup");
   const auto guestSetup = pair.guest_->Session()->CurrentSetup();
+  auto expectedGuestSetup = network::ToProtocol(*setup);
+  expectedGuestSetup.seed = 0;
+  expectedGuestSetup.players[0].permanentDeck.clear();
   Require(guestSetup.has_value() &&
               protocol::EncodeMessage(protocol::StartBattleMessage{*guestSetup}) ==
-              protocol::EncodeMessage(protocol::StartBattleMessage{network::ToProtocol(*setup)}),
-          "Guest did not receive authoritative AdventureRun setup");
+              protocol::EncodeMessage(protocol::StartBattleMessage{expectedGuestSetup}),
+          "Guest did not receive the seat-scoped AdventureRun setup");
+  const auto checkGuestPiles = [&](protocol::BattleId battleId) {
+    const auto wire = pair.guest_->Session()->LatestSnapshot();
+    Require(wire && wire->stamp.battle == battleId && wire->privatePiles &&
+                wire->privatePiles->owner == network::ToProtocol(kGuest),
+            "Guest did not receive its private piles for the active battle");
+    const auto compare = [&](battle::CardZone zone, const auto& faces) {
+      const auto expected = run.PileCards(kGuest, zone);
+      Require(std::equal(faces.begin(), faces.end(), expected.begin(), expected.end(),
+                         [](const auto& face, const auto& card) {
+                           return face.definition == network::ToProtocol(card.definition) &&
+                                  face.upgraded == card.upgraded;
+                         }), "Guest pile does not match its sorted authoritative card faces");
+    };
+    compare(battle::CardZone::Draw, wire->privatePiles->draw);
+    compare(battle::CardZone::Discard, wire->privatePiles->discard);
+    compare(battle::CardZone::Exhaust, wire->privatePiles->exhaust);
+  };
+  checkGuestPiles(protocol::BattleId{100});
   auto snap = pair.Snapshot();
   Require(snap.players.size() == 2 && FindPlayer(snap, kHost).hand.size() == 5 &&
               FindPlayer(snap, kGuest).hand.size() == 5 && snap.stamp.battle == battle::BattleId{100},
           "AdventureRun snapshot not synchronized");
+  const auto guestHand = FindPlayer(snap, kGuest).hand;
+  const auto defend = content::CardId(content::CardPool::Ironclad, 2);
+  const auto strike = content::CardId(content::CardPool::Ironclad, 1);
+  const auto played = std::find_if(guestHand.begin(), guestHand.end(), [&](const auto& card) {
+    return card.definition == defend || card.definition == strike;
+  });
+  Require(played != guestHand.end(), "Fixture lacks a playable starter card");
+  std::vector<battle::EntityId> targets;
+  if (played->definition == strike) targets.push_back(snap.enemies.at(0).combatant.id);
+  Require(pair.Submit(kGuest, snap.stamp, battle::PlayCardCommand{played->id, targets}),
+          "Guest could not discard a real played card");
+  Require(!run.PileCards(kGuest, battle::CardZone::Discard).empty() &&
+              run.PileCards(kHost, battle::CardZone::Discard).empty(),
+          "Fixture did not produce distinct seat piles");
+  checkGuestPiles(protocol::BattleId{100});
+  snap = pair.Snapshot();
   const auto oldStamp = snap.stamp;
   Require(pair.Submit(kHost, snap.stamp, battle::EndTurnCommand{}), "Host end turn failed");
   snap = pair.Snapshot();
@@ -289,6 +336,7 @@ void CheckAuthorityRestoreAndStaleCommands() {
   Require(sawStopped, "Disconnect did not report real RoomAborted stop");
   pair.ConnectGuest("GuestAgain");
   pair.Pump([&] { return pair.Synced(battle::BattleId{101}); });
+  checkGuestPiles(protocol::BattleId{101});
   const auto fresh = pair.Snapshot();
   Require(fresh.stamp.battle == battle::BattleId{101} && fresh.stamp.version == 1 &&
               fresh.stamp.round == 1 && !fresh.outcome &&
@@ -296,9 +344,15 @@ void CheckAuthorityRestoreAndStaleCommands() {
           "Fresh battle did not restore room entry state");
   const auto freshSetup = pair.guest_->Session()->CurrentSetup();
   Require(freshSetup.has_value() && freshSetup->battle == protocol::BattleId{101} &&
-              freshSetup->players.size() == 2 &&
-              freshSetup->players[0].permanentDeck.size() == entryDeck.size(),
-          "Guest received wrong restored setup");
+              freshSetup->seed == 0 && freshSetup->players.size() == 2 &&
+              freshSetup->players[0].permanentDeck.empty() &&
+              std::equal(freshSetup->players[1].permanentDeck.begin(), freshSetup->players[1].permanentDeck.end(),
+                         expectedGuestSetup.players[1].permanentDeck.begin(),
+                         expectedGuestSetup.players[1].permanentDeck.end(),
+                         [](const auto& a, const auto& b) {
+                           return a.definition == b.definition && a.upgraded == b.upgraded;
+                         }),
+          "Guest did not receive the restored setup scoped to its seat");
   Require(beforeDisconnect.outcome == std::nullopt, "Precondition mismatch");
 
   // 旧场次命令必须失败，且不推进新场次版本。
@@ -427,7 +481,7 @@ void CheckPotionsOverTcp() {
               run.Resources().Assets(kGuest)->potions.held() == std::vector{PotionId::BlockPotion} &&
               run.Resources().Assets(kHost)->potions.held() == std::vector{PotionId::BloodPotion},
           "Finishing the reopened battle did not commit only the user's spent potion");
-  std::cout << "[PASS] AdventureRun host: v11 rejected, potion authority, restore and settlement\n";
+  std::cout << "[PASS] AdventureRun host: previous-version rejected, potion authority, restore and settlement\n";
 }
 
 void CheckTerminalFinishAndRewards() {
@@ -510,9 +564,11 @@ void CheckThiefAfterReconnect() {
           "W08 wallet was not seeded on the host");
   privateSetup.players.at(0).gold = 0;
   privateSetup.players.at(1).gold = 0;
+  privateSetup.seed = 0;
+  privateSetup.players.at(0).permanentDeck.clear();
   Require(protocol::EncodeMessage(protocol::StartBattleMessage{*guestSetup}) ==
               protocol::EncodeMessage(protocol::StartBattleMessage{network::ToProtocol(privateSetup)}),
-          "W08 exposed wallet balances in the v5 setup");
+          "W08 exposed wallet balances, seed, or the host deck in the guest setup");
   letThiefEscape();
   pair.guest_.reset();
   pair.Pump([&] { return !pair.host_->BattleRunning() &&
@@ -526,8 +582,11 @@ void CheckThiefAfterReconnect() {
   letThiefEscape();
   pair.FinishBattle();
   const auto settled = pair.hostApi_.Finish();
+  // Both bite-and-steal moves target both living seats. The host can pay twice,
+  // but the guest only has four coins to lose before the fixed 15-gold reward.
   Require(settled && settled->outcome == battle::BattleOutcome::Victory && !pair.hostApi_.Finish() &&
-              run.Resources().Players().at(0).gold == hostGold && run.Resources().Players().at(1).gold == 15,
+              run.Resources().Players().at(0).gold == hostGold - 2 * 15 + 15 &&
+              run.Resources().Players().at(1).gold == 15,
           "Authoritative retry did not apply each seat's actual loss exactly once, before normal loot");
   std::cout << "[PASS] AdventureRun host: W08 escape, disconnect restore and one-time settlement\n";
 }

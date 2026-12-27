@@ -1,7 +1,7 @@
 #include <array>
 #include <string>
 
-#include "App/ProjectVersion.h"
+#include "UI/Art.h"
 #include "Audio/MusicManager.h"
 #include "Common/AdventureSave.h"
 #include "Common/Constants.h"
@@ -55,44 +55,133 @@ public:
         {
             return false;
         }
-        theme::AddBackground(this);
+        constexpr float center = kDesignWidth * 0.5f;
+        constexpr float menu_x = 292.0f;
+        constexpr float shortcut_step = 126.0f;
+        const Size shortcut_size(114, 46);
+        auto* camera = Node::create();
+        camera->setPosition(center, kDesignHeight * 0.5f);
+        addChild(camera, -100);
+        if (auto* cover = art::Tile(camera, "overture", 0, 1, 1, kDesignWidth, kDesignHeight))
+        {
+            cover->setColor(Color3B(224, 218, 212));
+            camera->runAction(RepeatForever::create(Sequence::create(
+                EaseSineInOut::create(ScaleTo::create(19, 1.055f)),
+                EaseSineInOut::create(ScaleTo::create(19, 1.0f)), nullptr)));
+        }
+        auto* vignette = DrawNode::create();
+        vignette->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight),
+                                Color4F(0.018f, 0.014f, 0.014f, 0.25f));
+        addChild(vignette, -98);
+        if (auto* mist = art::Tile(this, "mist", 0, 1, 1, 860, 178, -95))
+        {
+            mist->setPosition(836, 127);
+            mist->setOpacity(0);
+            mist->runAction(RepeatForever::create(Sequence::create(
+                EaseSineInOut::create(MoveBy::create(12, Vec2(66, 9))),
+                EaseSineInOut::create(MoveBy::create(12, Vec2(-66, -9))), nullptr)));
+            mist->runAction(RepeatForever::create(Sequence::create(
+                DelayTime::create(1.5f), FadeTo::create(5, 82), DelayTime::create(4),
+                FadeTo::create(6, 16), DelayTime::create(3), nullptr)));
+        }
+        if (auto* haze = art::Tile(this, "mist", 0, 1, 1, 790, 154, -94))
+        {
+            haze->setPosition(610, 206);
+            haze->setOpacity(42);
+            haze->runAction(RepeatForever::create(Sequence::create(
+                EaseSineInOut::create(MoveBy::create(17, Vec2(-94, 24))),
+                EaseSineInOut::create(MoveBy::create(17, Vec2(94, -24))), nullptr)));
+        }
+
         MusicManager::Get().PlayMainMenu();
         menu_ = Node::create();
         addChild(menu_);
 
-        auto* title = theme::MakeLabel("COCOS THE SPIRE", 62.0f, theme::kGold);
-        title->enableShadow(Color4B(0, 0, 0, 160), Size(3, -3));
-        title->setPosition(kDesignWidth * 0.5f, 580.0f);
-        menu_->addChild(title);
+        auto* wordmark = Node::create();
+        wordmark->setPosition(center, 586);
+        menu_->addChild(wordmark);
+        const auto lettering = [wordmark](const Color3B& ink, float offset) {
+            constexpr auto name = "Cocos the Spire";
+            auto* text = Label::createWithTTF(name, "Art/UnifrakturCook-Bold.ttf", 174);
+            if (!text) text = theme::MakeLabel(name, 156);
+            theme::SetLabelColor(text, ink);
+            text->enableOutline(Color4B(13, 7, 9, 255), 3);
+            theme::FitLabelToBox(text, 1056, 222);
+            text->setPosition(0, offset);
+            wordmark->addChild(text);
+            return text;
+        };
+        auto* relief = lettering(Color3B(146, 59, 39), -6);
+        relief->enableShadow(Color4B::BLACK, Size(3, -6));
+        auto* title = lettering(Color3B(255, 250, 239), 0);
+        title->runAction(RepeatForever::create(Sequence::create(
+            EaseSineInOut::create(TintTo::create(4.6f, 255, 225, 193)),
+            EaseSineInOut::create(TintTo::create(4.6f, 255, 255, 255)), nullptr)));
+        wordmark->setScale(0.95f);
+        wordmark->runAction(EaseSineOut::create(ScaleTo::create(1.6f, 1)));
+        wordmark->runAction(RepeatForever::create(Sequence::create(
+            EaseSineInOut::create(MoveBy::create(5.6f, Vec2(0, 5))),
+            EaseSineInOut::create(MoveBy::create(5.6f, Vec2(0, -5))), nullptr)));
 
-        auto* subtitle = theme::MakeLabel("尖塔回响 · 卡组构筑冒险", 22.0f, theme::kTextDim);
-        subtitle->setPosition(kDesignWidth * 0.5f, 534.0f);
-        menu_->addChild(subtitle);
-
-        auto* divider = DrawNode::create();
-        divider->drawSegment(Vec2(500, 506), Vec2(780, 506), 1.0f,
-                             theme::ToColor4F(theme::kGold, 0.35f));
-        menu_->addChild(divider);
-
-        CreateMusicToggleButton(menu_, Vec2(kDesignWidth - 132.0f, 660.0f));
-        auto* tutorial = FlatButton::Create("新手教程", Size(150, 44),
-                                            [this]() { ShowTutorial(); });
-        tutorial->setPosition(kDesignWidth - 304.0f, 660.0f);
+        auto music_button = CreateMusicToggleButton(menu_, Vec2(menu_x + 1.5f * shortcut_step, 48), shortcut_size);
+        if (music_button) music_button->SetGothicMenuStyle();
+        if (auto* embers = art::Tile(this, "menu-embers", 0, 4, 2, 340, 278, -90))
+        {
+            embers->setPosition(1000, 237);
+            embers->setOpacity(0);
+            embers->runAction(Sequence::create(DelayTime::create(0.8f),
+                FadeTo::create(2.1f, 138), nullptr));
+            auto* texture = embers->getTexture();
+            const auto size = texture->getContentSize();
+            Vector<SpriteFrame*> frames;
+            for (int i = 0; i < 8; ++i)
+            {
+                const float w = size.width / 4.0f;
+                const float h = size.height / 2.0f;
+                frames.pushBack(SpriteFrame::createWithTexture(texture,
+                    Rect(w * (i % 4) + 4, h * (i / 4) + 4, w - 8, h - 8)));
+            }
+            embers->runAction(RepeatForever::create(Animate::create(
+                Animation::createWithSpriteFrames(frames, 0.19f))));
+            if (auto* sparks = art::Tile(this, "menu-embers", 0, 4, 2, 210, 192, -91))
+            {
+                sparks->setPosition(735, 126);
+                sparks->setOpacity(0);
+                sparks->runAction(RepeatForever::create(Animate::create(
+                    Animation::createWithSpriteFrames(frames, 0.23f))));
+                sparks->runAction(RepeatForever::create(Sequence::create(
+                    Place::create(Vec2(735, 126)), Spawn::create(
+                        MoveBy::create(8, Vec2(28, 58)),
+                        Sequence::create(FadeTo::create(3, 115), FadeOut::create(5), nullptr),
+                        nullptr), nullptr)));
+            }
+        }
+        auto* tutorial = FlatButton::Create("新手教程", shortcut_size,
+                                            [this]() { ShowTutorialIntro(); });
+        tutorial->setPosition(menu_x + 0.5f * shortcut_step, 48);
+        tutorial->SetGothicMenuStyle();
         menu_->addChild(tutorial);
-        auto* history = FlatButton::Create("冒险历史", Size(150, 44), [this]() {
+        auto* history = FlatButton::Create("冒险历史", shortcut_size, [this]() {
             if (history_ == nullptr)
             {
                 history_ = RunRecap::OpenHistory(this, [this]() { history_ = nullptr; });
             }
         });
-        history->setPosition(kDesignWidth - 476.0f, 660.0f);
+        history->setPosition(menu_x - 0.5f * shortcut_step, 48);
+        history->SetGothicMenuStyle();
         menu_->addChild(history);
+        auto* library = FlatButton::Create("卡牌图鉴", shortcut_size,
+                                           []() { SceneRouter::GoToCardLibrary(); });
+        library->SetAccent(true);
+        library->setPosition(menu_x - 1.5f * shortcut_step, 48);
+        library->SetGothicMenuStyle();
+        menu_->addChild(library);
 
         const bool has_save = HasSaveFile();
-        float button_y = 438.0f;
+        float button_y = has_save ? 421.0f : 384.0f;
         if (has_save)
         {
-            auto* cont = FlatButton::Create("继续游戏", Size(320, 62), [this]() {
+            auto* cont = FlatButton::Create("继续游戏", Size(492, 62), [this]() {
                 if (GameSession::Get().LoadGame(SaveFilePath()))
                 {
                     SceneRouter::GoToMap();
@@ -103,53 +192,52 @@ public:
                 }
             });
             cont->SetAccent(true);
-            cont->setPosition(kDesignWidth * 0.5f, button_y);
+            cont->setPosition(menu_x, button_y);
+            cont->SetGothicMenuStyle("Continue");
             menu_->addChild(cont);
-            button_y -= 76.0f;
+            button_y -= 74.0f;
         }
 
-        auto* start = FlatButton::Create("开始冒险", Size(320, 62),
+        auto* start = FlatButton::Create("开始冒险", Size(492, 62),
                                          []() { SceneRouter::GoToCharacterSelect(); });
         if (!has_save)
         {
             start->SetAccent(true);
         }
-        start->setPosition(kDesignWidth * 0.5f, button_y);
+        start->setPosition(menu_x, button_y);
+        start->SetGothicMenuStyle("Adventure");
         menu_->addChild(start);
-        button_y -= 76.0f;
+        button_y -= 74.0f;
 
-        auto* online = FlatButton::Create("联机合作", Size(320, 62),
+        auto* online = FlatButton::Create("联机合作", Size(492, 62),
                                           []() { SceneRouter::GoToOnline(); });
-        online->setPosition(kDesignWidth * 0.5f, button_y);
+        online->setPosition(menu_x, button_y);
+        online->SetGothicMenuStyle("Co-op");
         menu_->addChild(online);
-        button_y -= 76.0f;
+        button_y -= 74.0f;
 
-        auto* monster_test = FlatButton::Create("全怪物测试", Size(320, 62),
+        auto* monster_test = FlatButton::Create("全怪物测试", Size(492, 62),
                                                 []() { SceneRouter::GoToBossTest(); });
-        monster_test->setPosition(kDesignWidth * 0.5f, button_y);
+        monster_test->setPosition(menu_x, button_y);
+        monster_test->SetGothicMenuStyle("Trials");
         menu_->addChild(monster_test);
-        button_y -= 76.0f;
+        button_y -= 74.0f;
 
         auto* quit =
-            FlatButton::Create("退出游戏", Size(320, 62), []() { Director::getInstance()->end(); });
-        quit->setPosition(kDesignWidth * 0.5f, button_y);
+            FlatButton::Create("退出游戏", Size(492, 62), []() { Director::getInstance()->end(); });
+        quit->setPosition(menu_x, button_y);
+        quit->SetGothicMenuStyle("Exit");
         menu_->addChild(quit);
-
-        auto* hint = theme::MakeLabel("鼠标拖拽手牌出牌 · 空格结束回合 · Tab 查看战斗历史 · F11 全屏",
-                                      15.0f, theme::kTextDim);
-        hint->setPosition(kDesignWidth * 0.5f, 88.0f);
-        menu_->addChild(hint);
-
-        auto* footer = theme::MakeLabel(
-            std::string("程序设计范式 2026 · 选题三 · 卡组构筑冒险 · ") + kProjectVersionLabel,
-            14.0f, theme::kTextDim);
-        footer->setPosition(kDesignWidth * 0.5f, 36.0f);
-        menu_->addChild(footer);
 
         auto* keyboard = EventListenerKeyboard::create();
         keyboard->onKeyReleased = [this](EventKeyboard::KeyCode key, Event*) {
-            if (key == EventKeyboard::KeyCode::KEY_ESCAPE && tutorial_ != nullptr &&
-                tutorial_->isVisible())
+            if (key != EventKeyboard::KeyCode::KEY_ESCAPE) return;
+            if (tutorial_intro_ && tutorial_intro_->isVisible())
+            {
+                tutorial_intro_->setVisible(false);
+                menu_->setVisible(true);
+            }
+            else if (tutorial_ && tutorial_->isVisible())
             {
                 HideTutorial();
             }
@@ -159,6 +247,46 @@ public:
     }
 
 private:
+    void ShowTutorialIntro()
+    {
+        if (!tutorial_intro_)
+        {
+            tutorial_intro_ = Node::create();
+            addChild(tutorial_intro_);
+            auto* panel = DrawNode::create();
+            theme::DrawPanel(panel, Rect(250, 170, 780, 386), 12.0f, theme::kPanelFill, theme::kPanelBorder);
+            tutorial_intro_->addChild(panel);
+            auto* heading = theme::MakeLabel("新手教程 · 实战练习", 34.0f, theme::kGold);
+            heading->setPosition(640, 490);
+            tutorial_intro_->addChild(heading);
+            auto* text = theme::MakeWrappedLabel(
+                "扮演铁甲战士，亲手走地图、打赢一场战斗并处理奖励。"
+                "\n\n使用固定种子，每次都可从相同开局重试。练习不占用正式存档。",
+                20.0f, 602.0f, theme::kText);
+            text->setPosition(640, 429);
+            tutorial_intro_->addChild(text);
+            const auto add = [this](const char* label, float x, const std::function<void()>& action, bool accent) {
+                auto* button = FlatButton::Create(label, Size(195, 51), action);
+                button->SetAccent(accent);
+                button->setPosition(x, 248);
+                tutorial_intro_->addChild(button);
+            };
+            add("开始实战教程", 424, [this]() {
+                if (!SceneRouter::StartTutorial()) Toast::Show(this, "无法启动教程，请稍后重试");
+            }, true);
+            add("查看操作说明", 640, [this]() {
+                tutorial_intro_->setVisible(false);
+                ShowTutorial();
+            }, false);
+            add("返回", 856, [this]() {
+                tutorial_intro_->setVisible(false);
+                menu_->setVisible(true);
+            }, false);
+        }
+        menu_->setVisible(false);
+        tutorial_intro_->setVisible(true);
+    }
+
     void ShowTutorial()
     {
         if (tutorial_ == nullptr)
@@ -245,6 +373,7 @@ private:
 
     Node* menu_ = nullptr;
     RunRecap* history_ = nullptr;
+    Node* tutorial_intro_ = nullptr;
     Node* tutorial_ = nullptr;
     Node* tutorial_demo_ = nullptr;
     FlatButton* previous_page_ = nullptr;
