@@ -56,6 +56,9 @@ public:
             return false;
         }
         constexpr float center = kDesignWidth * 0.5f;
+        constexpr float menu_x = 292.0f;
+        constexpr float shortcut_step = 126.0f;
+        const Size shortcut_size(114, 46);
         auto* camera = Node::create();
         camera->setPosition(center, kDesignHeight * 0.5f);
         addChild(camera, -100);
@@ -63,8 +66,8 @@ public:
         {
             cover->setColor(Color3B(224, 218, 212));
             camera->runAction(RepeatForever::create(Sequence::create(
-                EaseSineInOut::create(ScaleTo::create(22, 1.045f)),
-                EaseSineInOut::create(ScaleTo::create(22, 1.0f)), nullptr)));
+                EaseSineInOut::create(ScaleTo::create(19, 1.055f)),
+                EaseSineInOut::create(ScaleTo::create(19, 1.0f)), nullptr)));
         }
         auto* vignette = DrawNode::create();
         vignette->drawSolidRect(Vec2(0, 0), Vec2(kDesignWidth, kDesignHeight),
@@ -78,12 +81,12 @@ public:
                 EaseSineInOut::create(MoveBy::create(12, Vec2(66, 9))),
                 EaseSineInOut::create(MoveBy::create(12, Vec2(-66, -9))), nullptr)));
             mist->runAction(RepeatForever::create(Sequence::create(
-                DelayTime::create(1.5f), FadeTo::create(5, 66), DelayTime::create(4),
-                FadeTo::create(6, 0), DelayTime::create(7), nullptr)));
+                DelayTime::create(1.5f), FadeTo::create(5, 82), DelayTime::create(4),
+                FadeTo::create(6, 16), DelayTime::create(3), nullptr)));
         }
         if (auto* haze = art::Tile(this, "mist", 0, 1, 1, 790, 154, -94))
         {
-            haze->setPosition(259, 206);
+            haze->setPosition(610, 206);
             haze->setOpacity(42);
             haze->runAction(RepeatForever::create(Sequence::create(
                 EaseSineInOut::create(MoveBy::create(17, Vec2(-94, 24))),
@@ -120,14 +123,14 @@ public:
             EaseSineInOut::create(MoveBy::create(5.6f, Vec2(0, 5))),
             EaseSineInOut::create(MoveBy::create(5.6f, Vec2(0, -5))), nullptr)));
 
-        auto music_button = CreateMusicToggleButton(menu_, Vec2(center + 273, 42), Size(166, 44));
+        auto music_button = CreateMusicToggleButton(menu_, Vec2(menu_x + 1.5f * shortcut_step, 48), shortcut_size);
         if (music_button) music_button->SetGothicMenuStyle();
         if (auto* embers = art::Tile(this, "menu-embers", 0, 4, 2, 340, 278, -90))
         {
             embers->setPosition(1000, 237);
             embers->setOpacity(0);
             embers->runAction(Sequence::create(DelayTime::create(0.8f),
-                FadeTo::create(2.1f, 110), nullptr));
+                FadeTo::create(2.1f, 138), nullptr));
             auto* texture = embers->getTexture();
             const auto size = texture->getContentSize();
             Vector<SpriteFrame*> frames;
@@ -140,25 +143,37 @@ public:
             }
             embers->runAction(RepeatForever::create(Animate::create(
                 Animation::createWithSpriteFrames(frames, 0.19f))));
+            if (auto* sparks = art::Tile(this, "menu-embers", 0, 4, 2, 210, 192, -91))
+            {
+                sparks->setPosition(735, 126);
+                sparks->setOpacity(0);
+                sparks->runAction(RepeatForever::create(Animate::create(
+                    Animation::createWithSpriteFrames(frames, 0.23f))));
+                sparks->runAction(RepeatForever::create(Sequence::create(
+                    Place::create(Vec2(735, 126)), Spawn::create(
+                        MoveBy::create(8, Vec2(28, 58)),
+                        Sequence::create(FadeTo::create(3, 115), FadeOut::create(5), nullptr),
+                        nullptr), nullptr)));
+            }
         }
-        auto* tutorial = FlatButton::Create("新手教程", Size(166, 44),
+        auto* tutorial = FlatButton::Create("新手教程", shortcut_size,
                                             [this]() { ShowTutorialIntro(); });
-        tutorial->setPosition(center + 91, 42);
+        tutorial->setPosition(menu_x + 0.5f * shortcut_step, 48);
         tutorial->SetGothicMenuStyle();
         menu_->addChild(tutorial);
-        auto* history = FlatButton::Create("冒险历史", Size(166, 44), [this]() {
+        auto* history = FlatButton::Create("冒险历史", shortcut_size, [this]() {
             if (history_ == nullptr)
             {
                 history_ = RunRecap::OpenHistory(this, [this]() { history_ = nullptr; });
             }
         });
-        history->setPosition(center - 91, 42);
+        history->setPosition(menu_x - 0.5f * shortcut_step, 48);
         history->SetGothicMenuStyle();
         menu_->addChild(history);
-        auto* library = FlatButton::Create("卡牌图鉴", Size(166, 44),
+        auto* library = FlatButton::Create("卡牌图鉴", shortcut_size,
                                            []() { SceneRouter::GoToCardLibrary(); });
         library->SetAccent(true);
-        library->setPosition(center - 273, 42);
+        library->setPosition(menu_x - 1.5f * shortcut_step, 48);
         library->SetGothicMenuStyle();
         menu_->addChild(library);
 
@@ -177,7 +192,7 @@ public:
                 }
             });
             cont->SetAccent(true);
-            cont->setPosition(center, button_y);
+            cont->setPosition(menu_x, button_y);
             cont->SetGothicMenuStyle("Continue");
             menu_->addChild(cont);
             button_y -= 74.0f;
@@ -189,28 +204,28 @@ public:
         {
             start->SetAccent(true);
         }
-        start->setPosition(center, button_y);
+        start->setPosition(menu_x, button_y);
         start->SetGothicMenuStyle("Adventure");
         menu_->addChild(start);
         button_y -= 74.0f;
 
         auto* online = FlatButton::Create("联机合作", Size(492, 62),
                                           []() { SceneRouter::GoToOnline(); });
-        online->setPosition(center, button_y);
+        online->setPosition(menu_x, button_y);
         online->SetGothicMenuStyle("Co-op");
         menu_->addChild(online);
         button_y -= 74.0f;
 
         auto* monster_test = FlatButton::Create("全怪物测试", Size(492, 62),
                                                 []() { SceneRouter::GoToBossTest(); });
-        monster_test->setPosition(center, button_y);
+        monster_test->setPosition(menu_x, button_y);
         monster_test->SetGothicMenuStyle("Trials");
         menu_->addChild(monster_test);
         button_y -= 74.0f;
 
         auto* quit =
             FlatButton::Create("退出游戏", Size(492, 62), []() { Director::getInstance()->end(); });
-        quit->setPosition(center, button_y);
+        quit->setPosition(menu_x, button_y);
         quit->SetGothicMenuStyle("Exit");
         menu_->addChild(quit);
 
