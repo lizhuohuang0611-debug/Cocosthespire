@@ -10,7 +10,7 @@ CocosTheSpire 是本组开发的一款基于 C++17 和 Cocos2d-x 4.0 的卡组�
 
 ## 运行示例
 
-以下截图采自 Windows v0.3.9（[bbc68a3](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/bbc68a3c5699b3c6fab50370b4d03bd91ff7a3e6)）。双人合作画面来自同一台电脑上运行的两个游戏客户端。
+以下截图为游戏版本1.0.0实际运行截图。双人合作画面来自两台电脑通过同一局域网在房主电脑上运行的结果记录。
 
 | 主菜单 | 角色选择 |
 |:---:|:---:|
@@ -25,7 +25,7 @@ CocosTheSpire 是本组开发的一款基于 C++17 和 Cocos2d-x 4.0 的卡组�
 | ![联机大厅 · 双方准备](docs/screenshots/11-online-lobby.png) | ![双人合作战斗](docs/screenshots/12-coop-battle.png) |
 
 <details>
-<summary>查看更多截图 · 教程、卡牌、战斗细节与回放</summary>
+<summary>点击此处查看更多截图 · 教程、卡牌、战斗细节与回放</summary>
 
 | 新手教程 | 卡牌图鉴与升级对比 |
 |:---:|:---:|
