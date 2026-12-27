@@ -14,6 +14,7 @@
 #include "Common/Constants.h"
 #include "Common/ReplayLocal.h"
 #include "Common/RunHistory.h"
+#include "UI/Toast.h"
 #include "Content/CardCatalog.h"
 #include "Content/Characters.h"
 #include "UI/ReplayPlayer.h"
@@ -199,6 +200,7 @@ RunRecap* RunRecap::Open(Node* parent, RunStatistics statistics, OnClose on_clos
 
 RunRecap* RunRecap::OpenHistory(Node* parent, OnClose on_close)
 {
+    (void)RetryPendingRunHistory();
     auto model = std::make_unique<Model>();
     model->history = LoadRunHistory();
     auto& history = model->history;
@@ -324,6 +326,16 @@ void RunRecap::Render()
     body_->removeAllChildren();
     const auto* run = m.Selected();
     LabelAt(body_, run ? "冒险复盘" : "冒险历史", kCenter, 642.0f, 32.0f, theme::kGold);
+    if ((!run || run->outcome) && HasPendingRunHistory())
+    {
+        ButtonAt(body_, "历史未写入 · 重试", 398.0f, 641.0f, 184.0f, [this]() {
+            const bool saved = RetryPendingRunHistory();
+            if (!model_->current && !model_->history_selection)
+                model_->history = LoadRunHistory();
+            Toast::Show(this, saved ? "冒险历史已保存" : "暂时无法写入冒险历史，请稍后重试");
+            RequestRender();
+        }, true, true);
+    }
 
     const auto paginate = [this](std::size_t& page, std::size_t count) {
         const std::size_t pages = count == 0 ? 1 : (count + kRows - 1) / kRows;

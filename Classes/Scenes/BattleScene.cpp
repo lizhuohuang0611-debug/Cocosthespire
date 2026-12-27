@@ -2164,6 +2164,17 @@ void BattleScene::OnEndTurn()
 
 void BattleScene::ResolveEvents(bool refresh_if_idle)
 {
+    // A formal run result must outlive its presentation and the result scene.
+    if (!online_ && !tutorial_ && !boss_test_session_ && !local_terminal_settled_ &&
+        facade_->IsOver() && local_session_)
+    {
+        const auto room = local_session_->current_node_type();
+        if (!facade_->GetState().victory || (local_session_->IsFinalMap() &&
+            (room == NodeType::kDragon || room == NodeType::kBoss)))
+        {
+            local_terminal_settled_ = local_session_->FinishBattle();
+        }
+    }
     auto events = facade_->ConsumeEvents();
     if (resolving_)
     {
@@ -2559,11 +2570,6 @@ void BattleScene::CheckBattleEnd()
     }
     if (online_)
     {
-        auto& lobby = OnlineGame::Get().lobby();
-        if (online_host_)
-        {
-            lobby.FinishAdventureBattle();
-        }
         ShowBanner(victory ? "胜利" : "失败", victory ? theme::kGold : Color3B(200, 90, 86));
         scheduleOnce([this](float) { LeaveOnlineToMap(); }, 1.8f, "battle_end");
         return;
@@ -2585,7 +2591,8 @@ void BattleScene::CheckBattleEnd()
     }
 
     // 把真实终局交回 AdventureRun：奖励、金币、回血和下一场地图都由 B 记录。
-    if (!session.FinishBattle())
+    const bool settled = local_terminal_settled_ ? *local_terminal_settled_ : session.FinishBattle();
+    if (!settled)
     {
         ShowBanner("战斗结算失败 · 未覆盖存档", Color3B(200, 90, 86));
         scheduleOnce([](float) { SceneRouter::GoToMainMenu(); }, 2.0f, "battle_end");

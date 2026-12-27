@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -83,6 +84,7 @@ public:
     std::size_t PresentedCardNoticeCount() const;
     void MarkCardNoticePresented(std::size_t index);
     bool SubmitAdventureAction(OnlineAdventureAction action);
+    // Compatibility for callers that used to settle after their battle animation.
     bool FinishAdventureBattle();
     bool RestartAdventureBattle();
     bool DebugWinAdventureBattle();
@@ -126,6 +128,8 @@ public:
     bool GuestRoomPaused() const;
 
     // ---------- 公共 ----------
+    // Receives one settled run per ID. Only the host copy can carry local replay keys.
+    void SetTerminalHistorySink(std::function<void(const cts::content::RunStatistics&)> sink);
     void Poll();
     void CloseAll();
     const std::string& LastError() const;
@@ -142,8 +146,10 @@ private:
     void PersistGuestSave();
     void ResetGuestSession(bool notifyHost, bool forgetSave);
     void ProcessHostAdventure();
+    bool TrySettleHostBattle();
     void RefreshHostBattleStatistics();
     void BroadcastHostAdventureState();
+    void PublishTerminalHistory(const OnlineAdventureView& view);
     bool StartPendingHostBattle();
     bool ApplySetupAction(int seat, const OnlineAdventureAction& action);
     void TouchSetup();
@@ -161,7 +167,7 @@ private:
     std::unique_ptr<HostSession> host_;
     std::unique_ptr<RoomDiscoveryHost> discoveryHost_;
     std::uint64_t runSeed_ = 0;
-    std::uint64_t nextBattleId_ = 1;
+    std::optional<protocol::BattleId> lastSettledHostBattle_;
     std::unique_ptr<OnlineAdventureFlow> flow_;
     bool adventureStarted_ = false;
     std::uint64_t lastBroadcastRevision_ = 0;
@@ -175,7 +181,6 @@ private:
     bool routeDrawPending_ = false;
     std::chrono::steady_clock::time_point routeDrawDeadline_;
     std::uint64_t lastGuestFlowRequest_ = 0;
-    bool hostCompletionHandled_ = false;
     std::string saveDirectory_;
 
     std::string guestDisplayName_;
@@ -201,6 +206,8 @@ private:
 
     std::size_t presentedHostCardNotices_ = 0;
     std::size_t presentedGuestCardNotices_ = 0;
+    std::function<void(const cts::content::RunStatistics&)> terminalHistorySink_;
+    std::set<std::string> publishedTerminalRuns_;
     std::string lastError_;
 };
 

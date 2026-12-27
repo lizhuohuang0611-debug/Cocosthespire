@@ -4,7 +4,6 @@
 #include <utility>
 
 #include "Common/GameSession.h"
-#include "Common/RunHistory.h"
 #include "Common/SceneRouter.h"
 #include "Scenes/Scenes.h"
 #include "UI/RunRecap.h"
@@ -97,7 +96,6 @@ public:
             auto statistics = run->Statistics();
             if (statistics.outcome)
             {
-                if (!statistics.assisted) (void)StoreRunHistory(statistics);
                 auto* recap = FlatButton::Create("查看冒险复盘", Size(190, 42), [this]() {
                     if (const auto* current = GameSession::Get().run())
                     {

@@ -811,7 +811,7 @@ class Recorder final : public content::ReplayCapture {
              const battle::BattleSetup& setup) noexcept override {
     Abort();
     try {
-      if (wire::kProtocolVersion != kPayloadCodec || root_.empty() || !ValidRunId(runId) ||
+      if (wire::kBattleFramePayloadVersion != kPayloadCodec || root_.empty() || !ValidRunId(runId) ||
           setup.battle != fight.id || setup.players.empty() || setup.players.size() > 2 ||
           setup.encounter.empty() || setup.encounter.size() > kMaxEnemies) return;
       ReplayRecord record;
@@ -943,7 +943,7 @@ ReplayLoad Parse(const Bytes& bytes, const std::string& runId, wire::BattleId ba
   const auto format = header.U16();
   const auto codec = header.U16();
   if ((format != kFileFormat && format != kLegacyFormat) || codec != kPayloadCodec ||
-      wire::kProtocolVersion != kPayloadCodec) {
+      wire::kBattleFramePayloadVersion != kPayloadCodec) {
     return {ReplayStatus::Unsupported, {}};
   }
   const auto length = header.U32();

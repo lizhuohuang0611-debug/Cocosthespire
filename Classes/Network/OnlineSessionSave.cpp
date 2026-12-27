@@ -239,12 +239,15 @@ void SetError(std::string* error, const std::string& message)
     }
 }
 
+// This field identifies the saved payload layout, which is unchanged by the v26 lobby handshake.
+constexpr std::uint32_t kOnlineSavePayloadVersion = 25;
+
 std::vector<std::uint8_t> WrapFile(const char magic[8], const std::vector<std::uint8_t>& payload)
 {
     SaveWriter writer;
     writer.Raw(reinterpret_cast<const std::uint8_t*>(magic), 8);
     writer.U32(kOnlineSaveFormatVersion);
-    writer.U32(protocol::kProtocolVersion);
+    writer.U32(kOnlineSavePayloadVersion);
     writer.U32(static_cast<std::uint32_t>(payload.size()));
     writer.U32(Crc32(payload.data(), payload.size()));
     writer.Raw(payload.data(), payload.size());
@@ -274,10 +277,9 @@ bool UnwrapFile(const std::vector<std::uint8_t>& bytes, const char magic[8],
         SetError(error, "存档格式版本不受支持");
         return false;
     }
-    // 多人会话与网络协议绑定，协议升级后旧档不能安全恢复。
-    if (protocolVersion != protocol::kProtocolVersion)
+    if (protocolVersion != kOnlineSavePayloadVersion)
     {
-        SetError(error, "存档协议版本不匹配");
+        SetError(error, "存档负载版本不匹配");
         return false;
     }
     if (length != reader.Remaining())

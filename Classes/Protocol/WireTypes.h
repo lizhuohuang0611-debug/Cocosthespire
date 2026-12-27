@@ -641,7 +641,7 @@ struct JoinRoomResponse
     JoinRejectReason reason = JoinRejectReason::None;
     RoomState state;
     PlayerId player{};
-    // 以下字段自协议 v25 起使用：同一次冒险的稳定标识、新加入时房主签发的凭证、是否凭证重连。
+    // 以下字段自协议 v26 起使用：同一次冒险的稳定标识、新加入时房主签发的凭证、是否凭证重连。
     RunId runId{};
     std::string issuedCredential;
     bool resumed = false;

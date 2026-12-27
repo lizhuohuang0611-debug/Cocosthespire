@@ -971,7 +971,7 @@ class OnlinePair {
   }
 
   battle::BattleSnapshot Start(const std::vector<battle::EnemyDefinitionId>& encounter) {
-    Require(protocol::kProtocolVersion == 25, "Review integration coverage for new wire version");
+    Require(protocol::kProtocolVersion == 26, "Review integration coverage for new wire version");
     Pump([&] { return host_->GuestJoined() && guest_->JoinAccepted(); });
     Require(guest_->SendReady(true) && host_client_->SetLocalReady(true), "Lobby ready failed");
     Pump([&] {
@@ -1701,7 +1701,7 @@ void CheckOnlineDragon() {
               pair.CountHostEvents<battle::EnemyDiedEvent>() == 1 &&
               pair.CountHostEvents<battle::BattleEndedEvent>() == 1,
           "Second dragon life must finish exactly once");
-  std::cout << "[PASS] TCP v25: duo dragon purification, guard, stagger, replay and victory\n";
+  std::cout << "[PASS] TCP: duo dragon purification, guard, stagger, replay and victory\n";
 }
 
 void CheckOnlineTeammateAid() {

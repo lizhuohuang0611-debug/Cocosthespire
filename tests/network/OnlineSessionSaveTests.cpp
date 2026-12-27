@@ -65,6 +65,8 @@ void CheckRoundTrip() {
   std::vector<std::uint8_t> bytes;
   std::string error;
   Require(cts::network::EncodeHostSaveFile(host, bytes, &error), "host save encode failed");
+  Require(bytes.size() > 16 && bytes[12] == 25 && bytes[13] == 0 && bytes[14] == 0 && bytes[15] == 0,
+          "lobby handshake changes must not change the existing host save payload version");
   OnlineHostSave decoded;
   Require(cts::network::DecodeHostSaveFile(bytes, decoded, &error), "host save decode failed");
   Require(decoded.room == host.room && decoded.runId == host.runId && decoded.seed == host.seed &&
