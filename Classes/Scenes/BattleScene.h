@@ -136,6 +136,8 @@ private:
     cocos2d::Vec2 PositionOf(int entity_id) const;
     int HitTestEnemy(const cocos2d::Vec2& point) const;
     void TogglePause();
+    void ShowAbandonConfirmation();
+    void CloseAbandonConfirmation();
     void RefreshPauseStatus();
 
     std::shared_ptr<TutorialRunContext> tutorial_;
@@ -175,6 +177,7 @@ private:
     RelicBar* relic_bar_ = nullptr;
     BattleLogView* log_view_ = nullptr;
     cocos2d::Node* pause_overlay_ = nullptr;
+    cocos2d::Node* abandon_confirmation_ = nullptr;
     cocos2d::Node* choice_overlay_ = nullptr;
     int choice_request_ = -1;
     int choice_page_ = 0;

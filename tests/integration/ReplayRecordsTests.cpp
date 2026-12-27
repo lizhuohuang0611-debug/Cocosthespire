@@ -107,7 +107,7 @@ struct BattleFixture {
   std::size_t hostReply = 0, guestWait = 0, guestReply = 0, guestPlay = 0, ready = 0, cancel = 0, guestPotion = 0;
   std::size_t ownPotionExplicit = 0, ownPotionImplicit = 0;
 
-  explicit BattleFixture(bool duo = true) {
+  explicit BattleFixture(bool duo = true, bool abandonAtHostChoice = false) {
     setup.battle = kBattle;
     setup.seed = 0x10db26feac921743ull;
     setup.players.push_back({kHost, kHero, 50, 50, {{kSurvivor, true}, {kStrike, false}, {kDefend, false}}, {},
@@ -150,6 +150,15 @@ struct BattleFixture {
       Check(choice && choice->owner == player && !choice->cardOptions.empty(), "expected private card candidates");
       return submit(player, battle::ChooseCardsCommand{choice->request, {card(player, kDefend)}});
     };
+    if (abandonAtHostChoice) {
+      submit(kHost, battle::PlayCardCommand{card(kHost, kSurvivor), {}});
+      Check(beats.back().frame.snapshot.pendingChoice.has_value(), "expected host to be waiting for input");
+      const auto stopped = core.abort(kBattle, battle::BattleStopReason::RoomAborted);
+      // The stop notification may carry a copy with the choice cleared, but it
+      // is not an observed gameplay frame and must not be fed to the recorder.
+      Check(stopped.stopped == battle::BattleStopReason::RoomAborted, "fixture did not stop");
+      return;
+    }
     hostReply = select(kHost);
     if (duo) {
       guestReply = select(kGuest);
@@ -211,7 +220,7 @@ void RoundTrip(const fs::path& root, const BattleFixture& source) {
   auto load = records::LoadReplay(root, kRun, kBattle, attempt);
   Check(load.status == records::ReplayStatus::Ready && load.record, "could not load recorded battle");
   const auto& replay = *load.record;
-  Check(!replay.legacy && replay.gameVersion == "test-game" && replay.contentVersion == "9" &&
+  Check(!replay.legacy && !replay.abandoned && replay.gameVersion == "test-game" && replay.contentVersion == "9" &&
         replay.stage == 2 && replay.floor == 7 &&
         replay.viewer == wire::kHostPlayer && replay.seats.size() == 2 && replay.enemies.size() == 1,
         "replay metadata mismatch");
@@ -341,7 +350,7 @@ std::size_t FirstStep(const Bytes& bytes) {
   for (unsigned i = 0; i < seats; ++i) { pos += 8 + 4; skipString(); }
   const auto enemies = bytes.at(pos++);
   for (unsigned i = 0; i < enemies; ++i) { pos += 8 + 4; skipString(); }
-  return pos + 4;
+  return pos + (bytes.at(8) == 3 ? 1 : 0) + 4;
 }
 
 struct StepLayout {
@@ -368,7 +377,8 @@ void LegacyFile(const fs::path& root, const BattleFixture& fixture) {
   const auto path = PublishedFile(root);
   const auto v2 = ReadBytes(path);
   const auto current = records::LoadReplay(root, kRun, kBattle, attempt);
-  Check(current.record && !current.record->legacy && v2[8] == 2 && v2[9] == 0, "expected local replay v2");
+  Check(current.record && !current.record->legacy && !current.record->abandoned &&
+        v2.at(8) == 2 && v2.at(9) == 0, "expected local replay v2");
 
   // V1 used the same metadata and network payloads, with no markers in the step prefix.
   auto start = FirstStep(v2);
@@ -387,7 +397,7 @@ void LegacyFile(const fs::path& root, const BattleFixture& fixture) {
   WriteBytes(path, v1);
 
   const auto load = records::LoadReplay(root, kRun, kBattle, attempt);
-  Check(load.status == records::ReplayStatus::Ready && load.record && load.record->legacy &&
+  Check(load.status == records::ReplayStatus::Ready && load.record && load.record->legacy && !load.record->abandoned &&
         load.record->steps.size() == current.record->steps.size(), "v1 replay did not load as legacy");
   for (std::size_t i = 0; i < load.record->steps.size(); ++i) {
     const auto& old = load.record->steps[i];
@@ -396,6 +406,114 @@ void LegacyFile(const fs::path& root, const BattleFixture& fixture) {
           old.frame.snapshot.stamp.version == step.frame.snapshot.stamp.version &&
           old.frame.events.size() == step.frame.events.size(), "legacy replay altered a step or guessed a marker");
   }
+}
+
+void Abandoned(const fs::path& root, const BattleFixture& finished) {
+  const BattleFixture stopped(true, true);
+  const auto abandonedRoot = root / "abandoned";
+  auto recorder = records::MakeReplayRecorder(abandonedRoot);
+  recorder->Begin(kRun, stopped.fight, stopped.setup);
+  Check(recorder->CompleteAbandoned() == 0, "abandonment queued a recording without any observed frame");
+  recorder->Begin(kRun, stopped.fight, stopped.setup);
+  recorder->Observe(finished.beats.front().frame, nullptr);
+  recorder->Observe(finished.beats[2].frame, nullptr);
+  Check(recorder->CompleteAbandoned() == 0, "abandonment salvaged a stream with a frame gap");
+  stopped.Feed(*recorder);
+  recorder->Abort();
+  Check(recorder->CompleteAbandoned() == 0, "discarded recording could still be sealed");
+  finished.Feed(*recorder);
+  Check(recorder->CompleteAbandoned() == 0, "real victory was accepted as abandoned");
+  stopped.Feed(*recorder);
+  const auto attempt = recorder->CompleteAbandoned();
+  Check(attempt != 0 && recorder->CompleteAbandoned() == 0, "abandonment did not seal exactly once");
+  records::FlushReplayWrites();
+  const auto load = records::LoadReplay(abandonedRoot, kRun, kBattle, attempt);
+  Check(load.status == records::ReplayStatus::Ready && load.record && load.record->abandoned &&
+        !load.record->legacy && load.record->steps.size() == stopped.beats.size(),
+        "abandoned replay did not preserve exactly the observed frames");
+  const auto& last = load.record->steps.back();
+  const auto& observed = stopped.beats.back().frame.snapshot;
+  Check(!last.frame.snapshot.outcome && last.frame.snapshot.phase == net::ToProtocol(observed.phase) &&
+        last.frame.snapshot.stamp.version == observed.stamp.version && last.frame.snapshot.lastEvent == observed.lastEvent &&
+        last.frame.snapshot.pendingChoice && last.frame.snapshot.pendingChoice->owner == wire::kHostPlayer &&
+        last.frame.snapshot.pendingChoice->request == net::ToProtocol(observed.pendingChoice->request) &&
+        !last.frame.snapshot.pendingChoice->cardOptions.empty() && last.markedAction &&
+        last.markedAction->definition == net::ToProtocol(kSurvivor), "abandonment rewrote the last real choice frame");
+
+  const auto normalRoot = root / "finished";
+  const auto normalAttempt = Capture(normalRoot, finished);
+  Check(normalAttempt != 0, "comparison battle failed to queue");
+  records::FlushReplayWrites();
+  const auto normalPath = PublishedFile(normalRoot);
+  const auto current = ReadBytes(normalPath);
+  const auto path = PublishedFile(abandonedRoot);
+  const auto good = ReadBytes(path);
+  const auto first = FirstStep(good);
+  const auto reasonAt = first - 5;
+  Check(good.at(8) == 3 && good.at(9) == 0 && good.at(reasonAt) == 1 &&
+        current.at(8) == 2 && good.at(10) == current.at(10) && good.at(11) == current.at(11),
+        "abandonment must use local format v3 without changing the payload codec");
+  auto normalEnd = FirstStep(current);
+  for (std::size_t i = 0; i < stopped.beats.size(); ++i) {
+    normalEnd = V2Step(current, normalEnd, finished.setup.players.size()).next;
+  }
+  Check(std::equal(good.begin() + first, good.end() - 4, current.begin() + FirstStep(current),
+                   current.begin() + normalEnd), "v3 changed action or payload bytes of the same observed steps");
+
+  const auto reject = [&](const fs::path& replayRoot, const fs::path& file, std::uint64_t key, Bytes bytes) {
+    Write32(bytes, 12, static_cast<std::uint32_t>(bytes.size() - 20));
+    Rechecksum(bytes);
+    WriteBytes(file, bytes);
+    const auto invalid = records::LoadReplay(replayRoot, kRun, kBattle, key);
+    Check(invalid.status == records::ReplayStatus::Invalid && !invalid.record, "invalid termination was accepted");
+  };
+  auto wrong = good;
+  wrong[reasonAt] = 0;
+  reject(abandonedRoot, path, attempt, wrong);
+  wrong = good;
+  wrong[reasonAt] = 0xff;
+  reject(abandonedRoot, path, attempt, wrong);
+  wrong = good;
+  Write32(wrong, first - 4, 0);
+  wrong.erase(wrong.begin() + first, wrong.end() - 4);
+  reject(abandonedRoot, path, attempt, wrong);
+  wrong = good;
+  wrong[8] = 2;
+  wrong.erase(wrong.begin() + reasonAt);
+  reject(abandonedRoot, path, attempt, wrong); // An unterminated prefix is not a valid v2 replay.
+  wrong = current;
+  wrong[8] = 3;
+  wrong.insert(wrong.begin() + FirstStep(current) - 4, 1);
+  reject(normalRoot, normalPath, normalAttempt, wrong); // A real victory cannot be relabeled as abandonment.
+
+  auto frame = last.frame;
+  const auto seats = stopped.setup.players.size();
+  const auto layout = V2Step(good, V2Step(good, first, seats).next, seats);
+  frame.events.push_back({frame.snapshot.stamp.battle, frame.snapshot.stamp.version, ++frame.snapshot.lastEvent,
+                          wire::PhaseChangedEvent{wire::BattlePhase::Defeat, frame.snapshot.stamp.round}});
+  const auto invalidPayload = wire::EncodePayload(wire::BattleFrameMessage{std::move(frame)}, nullptr);
+  wrong = good;
+  wrong.erase(wrong.begin() + layout.lengthAt + 4, wrong.begin() + layout.next);
+  wrong.insert(wrong.begin() + layout.lengthAt + 4, invalidPayload.begin(), invalidPayload.end());
+  Write32(wrong, layout.lengthAt, static_cast<std::uint32_t>(invalidPayload.size()));
+  reject(abandonedRoot, path, attempt, wrong); // A terminal phase event alone also contradicts abandonment.
+
+  records::ReplayLimits limits;
+  limits.battleBytes = good.size() - 1; // The v3 reason byte must count against the cap.
+  auto limited = records::MakeReplayRecorder(root / "limited", {}, limits);
+  stopped.Feed(*limited);
+  Check(limited->CompleteAbandoned() == 0, "termination reason bypassed the battle size limit");
+
+  const auto openingRoot = root / "opening-only";
+  auto opening = records::MakeReplayRecorder(openingRoot);
+  opening->Begin(kRun, stopped.fight, stopped.setup);
+  opening->Observe(stopped.beats.front().frame, nullptr);
+  const auto openingAttempt = opening->CompleteAbandoned();
+  records::FlushReplayWrites();
+  const auto openingLoad = records::LoadReplay(openingRoot, kRun, kBattle, openingAttempt);
+  Check(openingAttempt != 0 && openingLoad.status == records::ReplayStatus::Ready && openingLoad.record &&
+        openingLoad.record->abandoned && openingLoad.record->steps.size() == 1,
+        "a recording with just the real opening frame could not be sealed");
 }
 
 void BadFiles(const fs::path& root, const BattleFixture& fixture) {
@@ -689,6 +807,7 @@ int main(int argc, char** argv) {
     const BattleFixture fixture;
     RoundTrip(temp.path / "roundtrip", fixture);
     LegacyFile(temp.path / "legacy", fixture);
+    Abandoned(temp.path / "termination", fixture);
     BadFiles(temp.path / "malformed", fixture);
     UnknownActions(temp.path / "unknown", fixture);
     IncompleteAndLimits(temp.path, fixture);

@@ -31,12 +31,12 @@ namespace fs = std::filesystem;
 using cts::battle::BattleOutcome;
 using cts::content::DecodeRunStatistics;
 using cts::content::EncodeRunStatistics;
+using cts::content::IsTerminalRun;
 using cts::content::kMaxStatisticsBytes;
 using cts::content::RunStatistics;
 
 constexpr std::string_view kHistoryMagic = "CTSHIST1";
 constexpr std::uint32_t kMaxEntries = 100;
-std::mutex historyMutex;
 std::mutex pendingMutex;
 
 struct Record
@@ -45,7 +45,23 @@ struct Record
     std::string bytes;
 };
 using History = std::vector<Record>;
-History pendingHistory; // FIFO, bounded by kMaxEntries; protected by pendingMutex.
+
+struct HistoryFile
+{
+    const char* name;
+    bool abandoned;
+    std::mutex mutex{};
+    History pending{}; // FIFO, bounded by kMaxEntries; protected by pendingMutex.
+};
+
+// Older versions reject any unknown record in the entire original file.
+HistoryFile completedHistory{"cts_run_history.dat", false};
+HistoryFile abandonedHistory{"cts_abandoned_history.dat", true};
+
+HistoryFile& FileFor(const RunStatistics& statistics)
+{
+    return statistics.abandoned ? abandonedHistory : completedHistory;
+}
 
 // Hold a stable sidecar, not the data file whose inode is replaced on each write.
 // Never unlink the sidecar: another process may already have opened it.
@@ -109,17 +125,18 @@ private:
 #endif
 };
 
-fs::path HistoryPath()
+fs::path HistoryPath(const HistoryFile& file)
 {
     const auto save = cocosthespire::SaveFilePath();
     if (save.empty()) return {};
-    return fs::u8path(save).replace_filename("cts_run_history.dat");
+    return fs::u8path(save).replace_filename(file.name);
 }
 
 bool IsEligible(const RunStatistics& statistics)
 {
-    return !statistics.id.empty() && !statistics.assisted && !statistics.active &&
-           (statistics.outcome == BattleOutcome::Victory || statistics.outcome == BattleOutcome::Defeat);
+    return !statistics.id.empty() && !statistics.assisted && !statistics.active && IsTerminalRun(statistics) &&
+           (statistics.abandoned ? !statistics.outcome :
+            statistics.outcome == BattleOutcome::Victory || statistics.outcome == BattleOutcome::Defeat);
 }
 
 std::optional<std::uint32_t> ReadU32(std::istream& in)
@@ -145,7 +162,7 @@ void WriteU32(std::ostream& out, std::uint32_t number)
 }
 
 // An absent file is a valid empty history. Any other read failure prevents replacement.
-std::optional<History> ReadHistory(const fs::path& path)
+std::optional<History> ReadHistory(const fs::path& path, const HistoryFile& file)
 {
     std::error_code error;
     const auto status = fs::symlink_status(path, error);
@@ -172,7 +189,8 @@ std::optional<History> ReadHistory(const fs::path& path)
         std::string bytes(*size, '\0');
         if (!in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) return std::nullopt;
         auto statistics = DecodeRunStatistics(bytes);
-        if (!statistics || !IsEligible(*statistics) || !ids.insert(statistics->id).second)
+        if (!statistics || !IsEligible(*statistics) || statistics->abandoned != file.abandoned ||
+            !ids.insert(statistics->id).second)
         {
             return std::nullopt;
         }
@@ -221,14 +239,27 @@ bool WriteHistory(const fs::path& path, const History& history)
 #endif
 }
 
-// The public projection must match exactly before importing any local references.
-// The first result and the first nonzero reference for each fight always win.
+std::string WithoutReplayReferences(const RunStatistics& statistics)
+{
+    using Encoding = cts::content::RunStatisticsEncoding;
+    if (!statistics.abandoned) return EncodeRunStatistics(statistics, Encoding::OnlineProjection);
+
+    // Abandoned records have no online representation. Compare their local payloads
+    // without replay references instead; an empty encoding never proves a match.
+    auto copy = statistics;
+    for (auto& fight : copy.fights) fight.replayAttempt = 0;
+    return EncodeRunStatistics(copy);
+}
+
+// Stats must match exactly before importing any local references. The first result
+// and the first nonzero reference for each fight always win within a history file.
 bool MergeReplayReferences(Record& existing, const Record& incoming, bool& changed)
 {
     if (existing.bytes == incoming.bytes) return true;
-    using Encoding = cts::content::RunStatisticsEncoding;
-    if (EncodeRunStatistics(existing.statistics, Encoding::OnlineProjection) !=
-        EncodeRunStatistics(incoming.statistics, Encoding::OnlineProjection)) return true;
+    if (existing.statistics.abandoned != incoming.statistics.abandoned ||
+        existing.statistics.fights.size() != incoming.statistics.fights.size()) return true;
+    const auto signature = WithoutReplayReferences(existing.statistics);
+    if (signature.empty() || signature != WithoutReplayReferences(incoming.statistics)) return true;
 
     std::optional<RunStatistics> merged;
     for (std::size_t i = 0; i < existing.statistics.fights.size(); ++i)
@@ -255,11 +286,11 @@ std::optional<Record> PrepareRecord(const RunStatistics& statistics)
 }
 
 // Both direct writes and pending retries use the same read/merge/replace transaction.
-bool StoreRecords(const Record* first, const Record* last)
+bool StoreRecords(HistoryFile& file, const Record* first, const Record* last)
 {
-    const auto path = HistoryPath();
+    const auto path = HistoryPath(file);
     if (path.empty()) return false;
-    const std::unique_lock<std::mutex> lock(historyMutex, std::try_to_lock);
+    const std::unique_lock<std::mutex> lock(file.mutex, std::try_to_lock);
     if (!lock) return false;
     std::error_code error;
     if (const auto parent = path.parent_path(); !parent.empty())
@@ -270,7 +301,7 @@ bool StoreRecords(const Record* first, const Record* last)
     const HistoryWriteLock writeLock(path);
     if (!writeLock) return false;
 
-    auto history = ReadHistory(path);
+    auto history = ReadHistory(path, file);
     if (!history) return false;
     bool changed = false;
     for (auto incoming = first; incoming != last; ++incoming)
@@ -293,13 +324,45 @@ bool StoreRecords(const Record* first, const Record* last)
     return !changed || WriteHistory(path, *history);
 }
 
-// Called with pendingMutex held. On any failure leave the entire batch intact.
-bool FlushPendingHistory()
+// Called with pendingMutex held. A failure keeps only that file's batch pending.
+bool FlushPendingHistory(HistoryFile& file) noexcept
 {
-    if (pendingHistory.empty()) return true;
-    if (!StoreRecords(pendingHistory.data(), pendingHistory.data() + pendingHistory.size())) return false;
-    pendingHistory.clear();
-    return true;
+    auto& pending = file.pending;
+    if (pending.empty()) return true;
+    try
+    {
+        if (!StoreRecords(file, pending.data(), pending.data() + pending.size())) return false;
+        pending.clear();
+        return true;
+    }
+    catch (...)
+    {
+        return false;
+    }
+}
+
+bool FlushPendingHistory() noexcept
+{
+    const bool completed = FlushPendingHistory(completedHistory);
+    const bool abandoned = FlushPendingHistory(abandonedHistory);
+    return completed && abandoned;
+}
+
+History LoadHistoryFile(HistoryFile& file)
+{
+    try
+    {
+        const auto path = HistoryPath(file);
+        if (path.empty()) return {};
+        const std::lock_guard<std::mutex> lock(file.mutex);
+        // Replacements are atomic, so readers never need to own the writer's sidecar.
+        auto history = ReadHistory(path, file);
+        if (history) return std::move(*history);
+    }
+    catch (const std::exception&)
+    {
+    }
+    return {};
 }
 
 } // namespace
@@ -310,14 +373,35 @@ std::vector<RunStatistics> LoadRunHistory()
 {
     try
     {
-        const auto path = HistoryPath();
-        if (path.empty()) return {};
-        const std::lock_guard<std::mutex> lock(historyMutex);
-        auto history = ReadHistory(path);
-        if (!history) return {};
+        auto completed = LoadHistoryFile(completedHistory);
+        auto abandoned = LoadHistoryFile(abandonedHistory);
+        std::unordered_set<std::string> completedIds;
+        if (!abandoned.empty())
+        {
+            for (const auto& record : completed) completedIds.insert(record.statistics.id);
+        }
+
         std::vector<RunStatistics> results;
-        results.reserve(history->size());
-        for (auto& record : *history) results.push_back(std::move(record.statistics));
+        results.reserve((std::min)(static_cast<std::size_t>(kMaxEntries), completed.size() + abandoned.size()));
+        auto outcome = completed.begin();
+        auto quit = abandoned.begin();
+        while (results.size() < kMaxEntries)
+        {
+            // Keep the real outcome if the same run id appears in both files.
+            while (quit != abandoned.end() && completedIds.count(quit->statistics.id)) ++quit;
+            if (outcome == completed.end() && quit == abandoned.end()) break;
+            // Preserve recording order within each file. Legacy records only store
+            // start time, so use it to compare the next result from each file.
+            if (quit == abandoned.end() || (outcome != completed.end() &&
+                outcome->statistics.startedAt >= quit->statistics.startedAt))
+            {
+                results.push_back(std::move((outcome++)->statistics));
+            }
+            else
+            {
+                results.push_back(std::move((quit++)->statistics));
+            }
+        }
         return results;
     }
     catch (const std::exception&)
@@ -331,7 +415,7 @@ bool StoreRunHistory(const RunStatistics& statistics)
     try
     {
         const auto record = PrepareRecord(statistics);
-        return record && StoreRecords(&*record, &*record + 1);
+        return record && StoreRecords(FileFor(statistics), &*record, &*record + 1);
     }
     catch (const std::exception&)
     {
@@ -347,21 +431,26 @@ bool ArchiveTerminalRun(const RunStatistics& statistics) noexcept
         if (!record) return true;
 
         const std::lock_guard<std::mutex> lock(pendingMutex);
-        const auto existing = std::find_if(pendingHistory.begin(), pendingHistory.end(), [&](const Record& entry) {
+        auto& file = FileFor(statistics);
+        auto& pending = file.pending;
+        const auto existing = std::find_if(pending.begin(), pending.end(), [&](const Record& entry) {
             return entry.statistics.id == statistics.id;
         });
-        if (existing != pendingHistory.end())
+        if (existing != pending.end())
         {
             bool changed = false;
             if (!MergeReplayReferences(*existing, *record, changed)) return false;
         }
         else
         {
-            pendingHistory.push_back(std::move(*record));
-            if (pendingHistory.size() > kMaxEntries) pendingHistory.erase(pendingHistory.begin());
+            pending.push_back(std::move(*record));
+            if (pending.size() > kMaxEntries) pending.erase(pending.begin());
         }
         // Queue before I/O so read, lock, and replacement failures all leave the result retryable.
-        return FlushPendingHistory();
+        // Retry both files, but only the destination's status determines this request's result.
+        const bool saved = FlushPendingHistory(file);
+        (void)FlushPendingHistory(file.abandoned ? completedHistory : abandonedHistory);
+        return saved;
     }
     catch (...)
     {
@@ -387,7 +476,7 @@ bool HasPendingRunHistory() noexcept
     try
     {
         const std::lock_guard<std::mutex> lock(pendingMutex);
-        return !pendingHistory.empty();
+        return !completedHistory.pending.empty() || !abandonedHistory.pending.empty();
     }
     catch (...)
     {

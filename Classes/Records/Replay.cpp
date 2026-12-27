@@ -45,13 +45,13 @@ namespace wire = cts::protocol;
 using Bytes = std::vector<std::uint8_t>;
 
 // File layout (little endian): magic[8], format(u16), payload codec(u16),
-// body bytes(u32), identity and metadata, frame count(u32), steps,
-// CRC-32(u32, covers everything before it). Each step holds action text,
-// a v2-only action marker, hand counts, and a length-delimited BattleFrame.
-// Only BattleFrame payloads follow the network codec. The file format is
-// deliberately independent of the network version.
+// body bytes(u32), identity and metadata, termination reason(u8, v3 only),
+// frame count(u32), steps, CRC-32(u32, covers everything before it). Each step
+// holds action text, an action marker (v2/v3), hand counts, and a length-delimited
+// BattleFrame. Only BattleFrame payloads follow the network codec.
 constexpr std::uint8_t kMagic[] = {'C', 'T', 'S', 'R', 'E', 'P', 'L', 'Y'};
-constexpr std::uint16_t kLegacyFormat = 1, kFileFormat = 2;
+constexpr std::uint16_t kLegacyFormat = 1, kFileFormat = 2, kAbandonedFormat = 3;
+constexpr std::uint8_t kAbandonedReason = 1;
 constexpr std::uint16_t kPayloadCodec = 25;
 constexpr std::uint16_t kFrameType = static_cast<std::uint16_t>(wire::MessageType::BattleFrame);
 constexpr std::size_t kHeaderBytes = 16, kCrcBytes = 4;
@@ -263,7 +263,7 @@ bool HasSeat(const ReplayRecord& record, wire::PlayerId player) {
   });
 }
 
-// Local v2 marker tags, followed by player(u64) for either marked kind.
+// Local v2/v3 marker tags, followed by player(u64) for either marked kind.
 // Card: instance(u64), definition(u32), upgraded(bool).
 // Potion: definition(u32), hasSlot(bool), slot(u32) only if present.
 enum class ActionTag : std::uint8_t { None, Card, Potion };
@@ -426,6 +426,9 @@ struct Progress {
   wire::EventSequence sequence = 0;
   std::uint32_t round = 0;
   std::optional<wire::BattleOutcome> outcome;
+  bool terminalPhaseEvent = false;
+
+  bool CanAbandon() const { return version != 0 && !outcome && !terminalPhaseEvent; }
 };
 
 bool Advance(const ReplayRecord& record, const wire::BattleFrame& frame,
@@ -462,19 +465,22 @@ bool Advance(const ReplayRecord& record, const wire::BattleFrame& frame,
   }
   std::optional<wire::BattleOutcome> end;
   auto sequence = progress.sequence;
+  auto terminalPhaseEvent = progress.terminalPhaseEvent;
   for (const auto& event : frame.events) {
     if (event.battle != record.battle || event.version != stamp.version || event.sequence != ++sequence ||
         !ValidEvent(record, event.data, stamp.round)) return false;
     if (const auto* ended = std::get_if<wire::BattleEndedEvent>(&event.data)) {
       if (end) return false;
       end = ended->outcome;
+    } else if (const auto* phase = std::get_if<wire::PhaseChangedEvent>(&event.data)) {
+      terminalPhaseEvent |= phase->phase == wire::BattlePhase::Victory || phase->phase == wire::BattlePhase::Defeat;
     }
   }
   std::optional<wire::BattleOutcome> phaseOutcome;
   if (snapshot.phase == wire::BattlePhase::Victory) phaseOutcome = wire::BattleOutcome::Victory;
   if (snapshot.phase == wire::BattlePhase::Defeat) phaseOutcome = wire::BattleOutcome::Defeat;
   if (end != snapshot.outcome || end != phaseOutcome || (end && snapshot.pendingChoice)) return false;
-  progress = {stamp.version, sequence, stamp.round, end};
+  progress = {stamp.version, sequence, stamp.round, end, terminalPhaseEvent};
   return true;
 }
 
@@ -851,23 +857,11 @@ class Recorder final : public content::ReplayCapture {
   }
 
   std::uint64_t Complete(battle::BattleOutcome outcome) noexcept override {
-    std::uint64_t receipt = 0;
-    try {
-      if (record_ && progress_.outcome && *progress_.outcome == net::ToProtocol(outcome)) {
-        wire::BinaryWriter header;
-        header.Raw(kMagic, sizeof kMagic);
-        header.U16(kFileFormat);
-        header.U16(kPayloadCodec);
-        header.U32(static_cast<std::uint32_t>(metadata_.size() + 4 + stepBytes_.size()));
-        header.Raw(metadata_.data(), metadata_.size());
-        header.U32(static_cast<std::uint32_t>(progress_.version));
-        Job job{ReplayPath(root_, record_->runId, record_->battle, record_->attempt), header.Take(),
-                std::move(stepBytes_), limits_.diskBytes, limits_.diskBattles};
-        if (BackgroundWriter().Enqueue(std::move(job), limits_)) receipt = record_->attempt;
-      }
-    } catch (...) { /* Capturing cannot change battle authority. */ }
-    Abort();
-    return receipt;
+    return Seal(outcome);
+  }
+
+  std::uint64_t CompleteAbandoned() noexcept override {
+    return Seal(std::nullopt);
   }
 
   void Abort() noexcept override {
@@ -880,7 +874,33 @@ class Recorder final : public content::ReplayCapture {
   }
 
  private:
-  std::size_t FixedSize() const { return kHeaderBytes + metadata_.size() + 4 + kCrcBytes; }
+  std::size_t FixedSize(bool abandoned = false) const {
+    return kHeaderBytes + metadata_.size() + (abandoned ? 1 : 0) + 4 + kCrcBytes;
+  }
+
+  std::uint64_t Seal(std::optional<battle::BattleOutcome> outcome) noexcept {
+    std::uint64_t receipt = 0;
+    try {
+      const bool abandoned = !outcome;
+      const auto size = FixedSize(abandoned) + stepBytes_.size();
+      if (record_ && size <= limits_.battleBytes &&
+          (outcome ? progress_.outcome == net::ToProtocol(*outcome) : progress_.CanAbandon())) {
+        wire::BinaryWriter header;
+        header.Raw(kMagic, sizeof kMagic);
+        header.U16(abandoned ? kAbandonedFormat : kFileFormat);
+        header.U16(kPayloadCodec);
+        header.U32(static_cast<std::uint32_t>(size - kHeaderBytes - kCrcBytes));
+        header.Raw(metadata_.data(), metadata_.size());
+        if (abandoned) header.U8(kAbandonedReason);
+        header.U32(static_cast<std::uint32_t>(progress_.version));
+        Job job{ReplayPath(root_, record_->runId, record_->battle, record_->attempt), header.Take(),
+                std::move(stepBytes_), limits_.diskBytes, limits_.diskBattles};
+        if (BackgroundWriter().Enqueue(std::move(job), limits_)) receipt = record_->attempt;
+      }
+    } catch (...) { /* Capturing cannot change battle authority. */ }
+    Abort();
+    return receipt;
+  }
 
   bool Append(const battle::BattleFrame& source, const battle::CommandEnvelope* accepted) {
     if (progress_.version >= limits_.frames || source.events.size() > limits_.eventsPerFrame ||
@@ -942,8 +962,8 @@ ReplayLoad Parse(const Bytes& bytes, const std::string& runId, wire::BattleId ba
   wire::BinaryReader header(bytes.data() + sizeof kMagic, kHeaderBytes - sizeof kMagic);
   const auto format = header.U16();
   const auto codec = header.U16();
-  if ((format != kFileFormat && format != kLegacyFormat) || codec != kPayloadCodec ||
-      wire::kBattleFramePayloadVersion != kPayloadCodec) {
+  if ((format != kLegacyFormat && format != kFileFormat && format != kAbandonedFormat) ||
+      codec != kPayloadCodec || wire::kBattleFramePayloadVersion != kPayloadCodec) {
     return {ReplayStatus::Unsupported, {}};
   }
   const auto length = header.U32();
@@ -958,6 +978,10 @@ ReplayLoad Parse(const Bytes& bytes, const std::string& runId, wire::BattleId ba
     return {ReplayStatus::Invalid, {}};
   }
   record.legacy = format == kLegacyFormat;
+  if (format == kAbandonedFormat) {
+    if (reader.U8() != kAbandonedReason) return {ReplayStatus::Invalid, {}};
+    record.abandoned = true;
+  }
   const auto frameCount = reader.U32();
   const auto minStepBytes = record.legacy ? 13u : 14u;
   if (frameCount == 0 || frameCount > kFrames || frameCount > reader.Remaining() / minStepBytes) {
@@ -987,7 +1011,8 @@ ReplayLoad Parse(const Bytes& bytes, const std::string& runId, wire::BattleId ba
     }
     record.steps.push_back(std::move(step));
   }
-  if (reader.Remaining() != 0 || !progress.outcome) return {ReplayStatus::Invalid, {}};
+  const bool complete = record.abandoned ? progress.CanAbandon() : progress.outcome.has_value();
+  if (reader.Remaining() != 0 || !complete) return {ReplayStatus::Invalid, {}};
   return {ReplayStatus::Ready, std::move(record)};
 }
 

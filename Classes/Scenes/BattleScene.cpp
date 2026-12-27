@@ -270,6 +270,11 @@ bool BattleScene::init()
 
     auto* keyboard = EventListenerKeyboard::create();
     keyboard->onKeyPressed = [this](EventKeyboard::KeyCode code, Event*) {
+        if (abandon_confirmation_)
+        {
+            if (code == EventKeyboard::KeyCode::KEY_ESCAPE) CloseAbandonConfirmation();
+            return;
+        }
         if (inspection_panel_ != nullptr)
         {
             if (code == EventKeyboard::KeyCode::KEY_ESCAPE) CloseInspection();
@@ -858,7 +863,7 @@ void BattleScene::BuildPauseOverlay()
 
     auto* abandon = FlatButton::Create(
         tutorial_ ? "退出教程" : boss_test_session_ ? "退出测试" :
-            (online_ ? "退出联机到主菜单" : "放弃并返回主菜单"),
+            (online_ ? "退出联机到主菜单" : "放弃本局游戏"),
         Size(260, 54), [this]() {
         if (boss_test_session_)
         {
@@ -876,13 +881,7 @@ void BattleScene::BuildPauseOverlay()
             SceneRouter::ExitTutorial(tutorial_);
             return;
         }
-        if (!DeleteSaveFile())
-        {
-            Toast::Show(this, "删除存档失败");
-            return;
-        }
-        GameSession::Get().ClearRoomEntry();
-        SceneRouter::GoToMainMenu();
+        ShowAbandonConfirmation();
     });
     const float abandon_y = three_options ? panel_rect.getMidY() - 82.0f
                                      : panel_rect.origin.y + 52.0f;
@@ -893,6 +892,58 @@ void BattleScene::BuildPauseOverlay()
         pause_overlay_,
         Vec2(panel_rect.getMaxX() - 75.0f, panel_rect.getMaxY() - 28.0f),
         Size(130.0f, 38.0f));
+}
+
+void BattleScene::ShowAbandonConfirmation()
+{
+    if (abandon_confirmation_ || !paused_ || battle_finished_ || !local_session_) return;
+    auto* overlay = Node::create();
+    abandon_confirmation_ = overlay;
+    pause_overlay_->setVisible(false);
+    addChild(overlay, 8500);
+
+    auto* panel = DrawNode::create();
+    panel->drawSolidRect(Vec2::ZERO, Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.65f));
+    theme::DrawPanel(panel, Rect(360, 230, 560, 260), 12.0f, theme::kPanelFill, theme::kPanelBorder);
+    overlay->addChild(panel);
+    auto* swallow = EventListenerTouchOneByOne::create();
+    swallow->setSwallowTouches(true);
+    swallow->onTouchBegan = [this, overlay](Touch*, Event*) { return abandon_confirmation_ == overlay; };
+    getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, panel);
+
+    auto* title = theme::MakeLabel("放弃本局游戏？", 25.0f, theme::kGold);
+    title->setPosition(640, 440);
+    overlay->addChild(title);
+    auto* hint = theme::MakeLabel("本局将无法继续。已发生的战斗会保留在复盘中。", 16.0f);
+    hint->setPosition(640, 382);
+    overlay->addChild(hint);
+    auto* back = FlatButton::Create("返回", Size(166, 48), [this]() { CloseAbandonConfirmation(); });
+    back->setPosition(538, 298);
+    overlay->addChild(back);
+    auto* abandon = FlatButton::Create("确认放弃", Size(166, 48), [this]() {
+        if (battle_finished_) return;
+        if (!local_session_->AbandonGame())
+        {
+            Toast::Show(this, "无法放弃本局，请检查当前战斗或存档状态");
+            return;
+        }
+        battle_finished_ = true;
+        unschedule("battle_event");
+        unschedule("battle_end");
+        SceneRouter::GoToAbandonedResult();
+    });
+    abandon->SetAccent(true);
+    abandon->setPosition(742, 298);
+    overlay->addChild(abandon);
+}
+
+void BattleScene::CloseAbandonConfirmation()
+{
+    if (!abandon_confirmation_) return;
+    auto* overlay = std::exchange(abandon_confirmation_, nullptr);
+    overlay->setVisible(false);
+    overlay->runAction(Sequence::create(DelayTime::create(0), RemoveSelf::create(), nullptr));
+    pause_overlay_->setVisible(true);
 }
 
 void BattleScene::RefreshBars()

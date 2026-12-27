@@ -45,7 +45,8 @@ struct FightStatistics {
   std::optional<battle::BattleOutcome> outcome;
   std::uint64_t unattributed = 0;
   std::vector<Contribution> seats; // 与 RunStatistics::seats 顺序对应。
-  std::uint64_t replayAttempt = 0;  // 本地完整录像的尝试键；0 表示无录像引用。
+  std::uint64_t replayAttempt = 0;  // 本地录像的尝试键；0 表示无录像引用。
+  bool abandoned = false;          // 战斗未出现胜负，本局已主动放弃。
 };
 
 struct RunStatistics {
@@ -60,7 +61,16 @@ struct RunStatistics {
   std::vector<SeatStatistics> seats;
   std::vector<FightStatistics> fights;
   std::optional<FightStatistics> active; // 只读实时投影，不能写进稳定检查点。
+  bool abandoned = false;            // 主动放弃，不是胜利或战败。
 };
+
+inline bool IsTerminalRun(const RunStatistics& run) noexcept {
+  return run.outcome.has_value() || run.abandoned;
+}
+
+inline bool IsArchivedFight(const FightStatistics& fight) noexcept {
+  return fight.outcome.has_value() || fight.abandoned;
+}
 
 inline constexpr std::size_t kMaxStatisticsFights = 128;
 inline constexpr std::size_t kMaxStatisticsCards = 1024;
@@ -68,7 +78,7 @@ inline constexpr std::size_t kMaxStatisticsDeck = 4096;
 inline constexpr std::size_t kMaxStatisticsBytes = 256 * 1024;
 
 enum class RunStatisticsEncoding { Local, OnlineProjection };
-// OnlineProjection uses CTSREC2 and never transmits local replay references.
+// OnlineProjection emits CTSREC2, omits replay references, and rejects abandoned records.
 std::string EncodeRunStatistics(const RunStatistics& value,
     RunStatisticsEncoding encoding = RunStatisticsEncoding::Local);
 std::optional<RunStatistics> DecodeRunStatistics(const std::string& bytes,

@@ -18,6 +18,9 @@ class ReplayCapture {
                        const battle::CommandEnvelope* accepted) noexcept = 0;
   // Returns an attempt key only when a complete recording was queued for storage.
   virtual std::uint64_t Complete(battle::BattleOutcome outcome) noexcept = 0;
+  // Seals the observed gameplay frames without a battle outcome, if supported.
+  // Do not pass an administrative stop frame to Observe.
+  virtual std::uint64_t CompleteAbandoned() noexcept { return 0; }
   virtual void Abort() noexcept = 0;
 };
 

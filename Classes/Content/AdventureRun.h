@@ -50,6 +50,9 @@ class AdventureRun {
   std::optional<AdventureCheckpoint> Checkpoint() const;
   // Includes the current permanent decks and projects an uncommitted attempt once.
   RunStatistics Statistics() const;
+  // Ends a solo campaign without settling the current battle or granting pending rewards.
+  bool CanAbandon() const;
+  bool Abandon();
   bool Won() const { return won_; }
   /// 当前房间是否停在“尚未完成”的战斗房间，需要读档后重新进入。
   bool CurrentRoomNeedsResume() const;

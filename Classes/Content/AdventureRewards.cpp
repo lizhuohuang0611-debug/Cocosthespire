@@ -136,6 +136,7 @@ bool AdventureRun::RequiresBossChoice() const {
 }
 
 std::optional<BossRelicOffer> AdventureRun::OpenBossRelics(PlayerId player) {
+  if (statistics_.abandoned) return std::nullopt;
   const auto& rooms = rooms_.Rooms();
   const auto* p = resources_.Find(player);
   const bool reward_phase = InVictoryRewardPhase();
@@ -151,6 +152,7 @@ std::optional<BossRelicOffer> AdventureRun::OpenBossRelics(PlayerId player) {
 
 bool AdventureRun::ChooseBossRelic(PlayerId player, StageBoss boss, RelicDefinitionId id,
                                     const std::vector<std::size_t>& targets) {
+  if (statistics_.abandoned) return false;
   auto* current = resources_.Find(player);
   const bool reward_phase = InVictoryRewardPhase();
   if ((session_ && !reward_phase) || (!battleCleared_ && !reward_phase) || !current ||
@@ -257,7 +259,7 @@ bool AdventureRun::PrepareShop(AdventureResources& resources, int stage, MapNode
 bool AdventureRun::CurrentShop(PlayerId player, int stage, MapNodeId node) const {
   const auto& rooms = rooms_.Rooms();
   const auto* assets = resources_.Assets(player);
-  return !session_ && resources_.Ready() && assets && rooms.Map().stage == stage &&
+  return !statistics_.abandoned && !session_ && resources_.Ready() && assets && rooms.Map().stage == stage &&
          rooms.Current() == node && rooms.Visited(node)->type == RoomType::Shop && assets->shops.count({stage, node});
 }
 
@@ -314,7 +316,7 @@ bool AdventureRun::BuyPotion(PlayerId player, int stage, MapNodeId node, std::si
 
 bool AdventureRun::UsePotionOutsideBattle(PlayerId player, std::size_t slot) {
   auto* p = resources_.Find(player);
-  if (session_ || won_ || !p) return false;
+  if (statistics_.abandoned || session_ || won_ || !p) return false;
   auto& assets = resources_.assets_.at(player);
   const auto& bag = assets.potions.held();
   if (slot >= bag.size()) return false;
@@ -330,7 +332,8 @@ bool AdventureRun::UsePotionOutsideBattle(PlayerId player, std::size_t slot) {
 std::optional<PotionId> AdventureRun::RevealPotion(PlayerId player,
                                                   std::optional<PotionRewardSource> source) {
   const auto* p = resources_.Find(player);
-  if ((session_ && !InVictoryRewardPhase()) || won_ || !p || p->hp <= 0 || !p->canGainPotion) return std::nullopt;
+  if (statistics_.abandoned || (session_ && !InVictoryRewardPhase()) || won_ || !p ||
+      p->hp <= 0 || !p->canGainPotion) return std::nullopt;
   auto& assets = resources_.assets_.at(player);
   const auto requestSource = resources_.NextPotionSource(player);
   if (assets.potions.pending()) {

@@ -51,6 +51,7 @@ struct ReplayRecord {
   std::vector<ReplayEnemy> enemies;
   std::vector<ReplayStep> steps;
   bool legacy = false;
+  bool abandoned = false; // Local termination reason, not a battle outcome.
 };
 
 enum class ReplayStatus { Ready, Missing, Unsupported, Invalid, IoError };
@@ -79,8 +80,8 @@ struct ReplayLimits {
 };
 
 // Root is a dedicated replay directory, not a run ID or a path from a record.
-// A nonzero Complete result is a queue receipt; only LoadReplay(…).Ready means
-// the queued battle was successfully published.
+// A nonzero Complete or CompleteAbandoned result is a queue receipt; only
+// LoadReplay(…).Ready means the queued recording was successfully published.
 std::unique_ptr<content::ReplayCapture> MakeReplayRecorder(
     std::filesystem::path root, ReplayVersions versions = {}, ReplayLimits limits = {});
 ReplayLoad LoadReplay(const std::filesystem::path& root, const std::string& runId,

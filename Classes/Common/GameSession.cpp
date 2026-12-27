@@ -355,6 +355,7 @@ void GameSession::StartNewRun(const CharacterData& character, unsigned seed,
     next_battle_id_ = 1;
     active_battle_.reset();
     finished_battle_.reset();
+    abandoned_hp_.reset();
     cards_played_ = 0;
     damage_dealt_ = 0;
     RefreshCaches();
@@ -374,6 +375,7 @@ void GameSession::Reset()
     next_battle_id_ = 1;
     active_battle_.reset();
     finished_battle_.reset();
+    abandoned_hp_.reset();
     cards_played_ = 0;
     damage_dealt_ = 0;
     ClearRoomEntry();

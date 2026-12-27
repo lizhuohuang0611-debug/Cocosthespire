@@ -745,6 +745,7 @@ void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step, const Repl
          RoomName(record.room), 300.0f, 690.0f, 270.0f, 18.0f);
     std::string current = "回合 " + std::to_string(snapshot.stamp.round) + " · " + PhaseName(snapshot.phase);
     if (snapshot.outcome) current += std::string(" · 结果：") + OutcomeName(*snapshot.outcome);
+    else if (record.abandoned && controller_.at_end()) current += " · 主动放弃";
     Text(body_, current, 590.0f, 690.0f, 266.0f, 18.0f, theme::kGold);
     const bool show_events = side_panel_ == SidePanel::Events;
     Button(body_, show_events ? "隐藏事件 (Tab)" : "事件 (Tab) · " + std::to_string(step.frame.events.size()),

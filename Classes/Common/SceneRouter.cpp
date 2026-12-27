@@ -105,7 +105,11 @@ void SceneRouter::GoToReward(std::shared_ptr<TutorialRunContext> tutorial)
 }
 void SceneRouter::GoToResult(bool victory)
 {
-    Replace(CreateResultScene(victory), 0.5f);
+    Replace(CreateResultScene(victory ? AdventureResult::Victory : AdventureResult::Defeat), 0.5f);
+}
+void SceneRouter::GoToAbandonedResult()
+{
+    Replace(CreateResultScene(AdventureResult::Abandoned), 0.5f);
 }
 void SceneRouter::GoToOnline()
 {
