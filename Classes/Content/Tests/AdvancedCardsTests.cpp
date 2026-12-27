@@ -516,18 +516,37 @@ void CheckStatusCards(bool up) {
     Check(block ? burn.Hero().block == (up ? 16 : 13) : burn.Damage() == (up ? 16 : 12),
           "均衡或箭雨的即时效果错误");
     burn.Next();
-    Check(burn.Hero().hp == (block ? 100 : 96) && burn.Hand(kMetal).id == metal && burn.Hand(kBurn).id == fire &&
+    Check(burn.Hero().hp == (block ? 100 : 96) && burn.In(CardZone::Exhaust, metal) &&
+          !burn.In(CardZone::Hand, metal) && !burn.In(CardZone::Discard, metal) && burn.Hand(kBurn).id == fire &&
           Stacks(burn.Hero(), kVulnerableStatus) == 1 && burn.Events<DamageAppliedEvent>() == 2,
-          "保留不跳过逐张可格挡伤害，熔化金属的易伤须覆盖敌方行动");
+          "保留不跳过逐张可格挡伤害；熔化金属仍施加易伤并消耗，灼伤仍留手");
     burn.Next();
-    Check(burn.Hero().hp == (block ? 96 : 92) && burn.In(CardZone::Discard, metal) &&
-          burn.In(CardZone::Discard, fire) && Stacks(burn.Hero(), kVulnerableStatus) == 1,
-          "状态牌不自动消耗；只有本轮新施加的易伤层数不参与衰减");
+    Check(burn.Hero().hp == (block ? 98 : 94) && burn.In(CardZone::Exhaust, metal) &&
+          burn.In(CardZone::Discard, fire) && Stacks(burn.Hero(), kVulnerableStatus) == 0 &&
+          burn.Events<DamageAppliedEvent>() == 1,
+          "下一轮仅灼伤再造成 2 点伤害并进入弃牌堆，旧易伤正常衰减");
   }
   Fight melt({{kMetal}, {kMetal}}, Deck(6, {C(24)}), 10, 1, 8);
+  const auto firstMetal = melt.Player().hand[0].id;
+  const auto secondMetal = melt.Player().hand[1].id;
   melt.Next();
-  Check(melt.Hero().hp == 84 && Stacks(melt.Hero(), kVulnerableStatus) == 2,
-        "两张熔化金属各造成 2 点伤害并各加一层易伤，当轮敌方 8 点攻击增至 12");
+  Check(melt.Hero().hp == 84 && Stacks(melt.Hero(), kVulnerableStatus) == 2 &&
+        melt.In(CardZone::Exhaust, firstMetal) && melt.In(CardZone::Exhaust, secondMetal),
+        "两张熔化金属各造成 2 点伤害、各加一层易伤并消耗，当轮敌方 8 点攻击增至 12");
+  int metalHits = 0, exhausts = 0;
+  for (const auto& event : melt.frame.events) {
+    if (const auto* hit = std::get_if<DamageAppliedEvent>(&event.data);
+        hit && hit->target == melt.Hero().id && hit->kind == DamageKind::NonAttack) {
+      Check(hit->hpLost == 2 && !exhausts, "熔化金属应先逐张扣血，再清理手牌");
+      ++metalHits;
+    }
+    if (const auto* move = std::get_if<CardMovedEvent>(&event.data);
+        move && move->to == CardZone::Exhaust && (move->card.id == firstMetal || move->card.id == secondMetal)) {
+      Check(move->from == CardZone::Hand && metalHits == 2, "末伤害应发生在虚无消耗前");
+      ++exhausts;
+    }
+  }
+  Check(metalHits == 2 && exhausts == 2, "缺少熔化金属的伤害或消耗事件");
   melt.Next();
   Check(melt.Hero().hp == 72 && Stacks(melt.Hero(), kVulnerableStatus) == 1,
         "没有留手的熔化金属就不再结算末伤或新增易伤");

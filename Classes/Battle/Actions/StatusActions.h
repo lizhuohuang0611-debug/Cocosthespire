@@ -112,7 +112,8 @@ class PoisonTickAction final : public GameAction {
     返 回 值：无。
     说    明：构造时不修改真实状态。
    ***************************************************************************/
-  explicit PoisonTickAction(EntityId target);
+  enum class Trigger { Natural, Extra };
+  explicit PoisonTickAction(EntityId target, Trigger trigger = Trigger::Natural);
 
   /***************************************************************************
     函数名称：advance
@@ -126,6 +127,7 @@ class PoisonTickAction final : public GameAction {
 
  private:
   EntityId target_;
+  Trigger trigger_;
   // 空值为初次触发，0 表示最后一段；不按触媒数一次分配整批行为。
   std::optional<std::int64_t> remaining_;
 };

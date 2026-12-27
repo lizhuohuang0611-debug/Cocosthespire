@@ -16,10 +16,15 @@ const CombatantView* Find(const EffectReadView& view, EntityId id) {
   return it == view.combatants.end() ? nullptr : &*it;
 }
 
-int Stacks(const CombatantView* target, StatusTypeId type) {
+int Stacks(const CombatantView* target, StatusTypeId type, bool includeSuppressed = false) {
   if (target && target->hp > 0) {
     for (const auto& status : target->statuses) {
-      if (status.type == type) return status.stacks;
+      if (status.type != type) continue;
+      if (!includeSuppressed && SuppressedBySleep(type, status.stacks) &&
+          std::any_of(target->statuses.begin(), target->statuses.end(), [](const auto& entry) {
+            return IsSleepStatus(entry.type) && entry.stacks > 0;
+          })) return 0;
+      return status.stacks;
     }
   }
   return 0;
@@ -100,9 +105,11 @@ class CardRule final : public IContentRule {
       case Rule::BlockDamage:
         if (actor) return {Hit(actor->block)};
         break;
-      case Rule::DoubleVulnerable:
-        if (vulnerable) return {Give(kVulnerableStatus, vulnerable)};
+      case Rule::DoubleVulnerable: {
+        const int recorded = Stacks(enemy, kVulnerableStatus, true);
+        if (recorded) return {Give(kVulnerableStatus, recorded)};
         break;
+      }
       case Rule::VulnerableDamage:
         return {Hit(Scaled(args, vulnerable))};
       case Rule::ExtraHitIfVulnerable:
@@ -189,7 +196,7 @@ class CardRule final : public IContentRule {
         return {Hit(Amount(1 + history.normalDrawn + history.extraDrawn))};
       }
       case Rule::PoisonIfPoisoned:
-        if (Stacks(enemy, kPoisonStatus) > 0) return {Give(kPoisonStatus, args[0])};
+        if (Stacks(enemy, kPoisonStatus, true) > 0) return {Give(kPoisonStatus, args[0])};
         break;
       case Rule::HitsPerSkill:
         // 零段返回空列表；不能用一段 0 基础伤害代替，否则力量仍会加伤。

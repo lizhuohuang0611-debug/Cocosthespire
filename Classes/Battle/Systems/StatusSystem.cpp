@@ -251,13 +251,25 @@ std::optional<std::int32_t> StatusSystem::Stacks(
 std::optional<std::int32_t> StatusSystem::EffectiveStacks(
     const BattleState& state, EntityId target, StatusTypeId type) {
   const auto stacks = Stacks(state, target, type);
-  if (!stacks || !SuppressedByGiantSleep(type, *stacks)) return stacks;
-  const auto* enemy = state.findEnemy(target);
-  if (enemy && enemy->mechanic == BossMechanic::Giant &&
-      std::any_of(enemy->statuses.begin(), enemy->statuses.end(), [](const auto& entry) {
-        return entry.type == kSleepingStatus;
-      })) return 0;
-  return stacks;
+  if (!stacks || (!SignedStat(type) && !SuppressedBySleep(type, *stacks))) return stacks;
+  const auto found = Find(state, target);
+  if (!found.alive || !std::any_of(found.records->begin(), found.records->end(), [](const auto& entry) {
+        return IsSleepStatus(entry.type) && entry.stacks > 0;
+      })) return stacks;
+  if (!SignedStat(type)) return 0;
+
+  // 正向增益留效；例如 +4 力量与 -2 力量同时存在时，沉睡期间有效值为 +4。
+  const auto& statuses = *found.records;
+  const auto& ledger = type == kStrengthStatus ? statuses.strength_ :
+      type == kTemporaryStrengthStatus ? statuses.temporaryStrength_ :
+      type == kDexterityStatus ? statuses.dexterity_ : statuses.temporaryDexterity_;
+  std::int32_t positive = 0;
+  for (const auto& part : ledger) {
+    if (part.stacks <= 0) continue;
+    if (part.stacks > std::numeric_limits<std::int32_t>::max() - positive) return std::nullopt;
+    positive += static_cast<std::int32_t>(part.stacks);
+  }
+  return positive;
 }
 
 /***************************************************************************
@@ -537,7 +549,7 @@ std::optional<std::int32_t> ComputeAttackAmount(
   if (!defender) {
     const auto* enemy = state.findEnemy(target);
     if (enemy && enemy->mechanic == BossMechanic::Minotaur) {
-      const auto staggered = StatusSystem::Stacks(state, target, kStaggeredStatus);
+      const auto staggered = StatusSystem::EffectiveStacks(state, target, kStaggeredStatus);
       if (!staggered) return std::nullopt;
       if (*staggered > 0) {
         if (!multiply(3)) return std::nullopt;

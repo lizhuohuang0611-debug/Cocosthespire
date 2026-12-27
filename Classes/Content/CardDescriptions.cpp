@@ -147,7 +147,7 @@ constexpr StatusText kStatuses[] = {
     {kRageStatus, "怒气", "以整招为单位累计，最多3层；失控冲撞会清空。", false},
     {kStaggeredStatus, "僵直", "下一招空过。米诺陶洛斯僵直时受到的攻击伤害增加50%，与易伤乘算；沉睡巨人惊醒时不增加承伤。", false},
     {kSleepingStatus, "打盹", "打盹期间减益照常施加、衰减，但效果暂停，醒来后剩余层数恢复生效。实际失血会提前惊醒，只消耗格挡不会。", false},
-    {kDormantStatus, "沉睡", "沉睡时不攻击；执行苏醒僵直时移除沉睡和金属化。", false},
+    {kDormantStatus, "沉睡", "沉睡期间减益照常施加、衰减，但效果暂停；醒来后剩余层数恢复生效。", false},
     {kMetallicizeStatus, "金属化", "沉睡行动结束时获得等同层数的格挡，苏醒时移除。", false},
     {kShatterStatus, "破碎", "每层使所受攻击伤害增加50%，本场持续。", false},
     {kFeigningViewStatus, "假死", "当前不能作为目标，满足条件后可以复活。", false},

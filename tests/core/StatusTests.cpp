@@ -187,6 +187,33 @@ bool runStatusTests() {
   {
     using namespace battle;
     auto state = MakeBattle();
+    auto& enemy = state.enemies[0];
+    StatusSystem::Apply(state, kEnemy, kEnemy, kDormantStatus, 1);
+    StatusSystem::Apply(state, kActor, kEnemy, kPoisonStatus, 5);
+    StatusSystem::Apply(state, kActor, kEnemy, kVulnerableStatus, 2);
+    StatusSystem::Apply(state, kActor, kEnemy, kShatterStatus, 1);
+    StatusSystem::Apply(state, kEnemy, kEnemy, kTemporaryStrengthStatus, 3);
+    StatusSystem::Apply(state, kActor, kEnemy, kTemporaryStrengthStatus, -3);
+    state.players[0].extraPoisonTicks = 1;
+    passed = check(StatusSystem::AttackAmount(state, kActor, kEnemy, 8) == 8 &&
+                       StatusSystem::Stacks(state, kEnemy, kTemporaryStrengthStatus) == 0 &&
+                       StatusSystem::AttackAmount(state, kEnemy, kActor, 8) == 11 &&
+                       PreviewPoisonDamage(state, kEnemy) == 0 &&
+                       Run(state, std::make_unique<PoisonTickAction>(kEnemy, PoisonTickAction::Trigger::Extra)) ==
+                           ExecutorState::Idle && enemy.hp == 40 &&
+                       StatusSystem::Stacks(state, kEnemy, kPoisonStatus) == 5 &&
+                       Run(state, std::make_unique<PoisonTickAction>(kEnemy)) == ExecutorState::Idle &&
+                       enemy.hp == 40 && StatusSystem::Stacks(state, kEnemy, kPoisonStatus) == 4,
+                   "Dormancy keeps debuffs but prevents attack modifiers and extra poison; natural poison still decays") && passed;
+    StatusSystem::Remove(state, kEnemy, kDormantStatus, std::nullopt);
+    passed = check(StatusSystem::AttackAmount(state, kActor, kEnemy, 8) == 18 &&
+                       StatusSystem::AttackAmount(state, kEnemy, kActor, 8) == 8 &&
+                       PreviewPoisonDamage(state, kEnemy) == 7,
+                   "Removing dormancy immediately restores the remaining debuff effects") && passed;
+  }
+  {
+    using namespace battle;
+    auto state = MakeBattle();
     auto& dragon = state.enemies[0];
     dragon.mechanic = BossMechanic::Dragon;
     StatusSystem::Apply(state, kEnemy, kEnemy, kStrengthStatus, 9);

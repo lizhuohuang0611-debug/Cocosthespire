@@ -296,16 +296,17 @@ Forms BuildForms(bool up) {
 
   // 巨龙的状态牌没有升级形态，伤害由回合结束的手牌检查逐张结算。
   if (!up) {
-    const auto status = [&](std::uint16_t number, int damage, int vulnerable = 0) {
+    const auto status = [&](std::uint16_t number, int damage, int vulnerable = 0, bool ethereal = false) {
       auto form = Self(0, {});
       form.unplayable = true;
+      form.ethereal = ethereal;
       form.endTurnDamage = damage;
       form.endTurnVulnerable = vulnerable;
       auto description = "回合结束时，若本牌仍在手牌中，你受到" + to_string(damage) + "点可被格挡的伤害";
       if (vulnerable) description += "，并获得" + to_string(vulnerable) + "层易伤";
       add(CardId(CardPool::Special, number), std::move(form), description + "。");
     };
-    status(4, 2, 1);
+    status(4, 2, 1, true);
     status(5, 2);
   }
   return forms;

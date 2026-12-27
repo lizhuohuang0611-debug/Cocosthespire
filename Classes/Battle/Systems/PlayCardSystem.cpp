@@ -261,7 +261,7 @@ PlayCardResult PlayCardSystem::TryPlay(
     if (!targets.empty()) return PlayCardResult::InvalidTarget;
     bound = FanBinding(state);
   } else if (rule.domain == TargetDomain::LivingEnemies && rule.minCount == 1 && rule.maxCount == 1 &&
-             StatusSystem::Stacks(state, player->entity, kRandomAimStatus).value_or(0) > 0) {
+             StatusSystem::EffectiveStacks(state, player->entity, kRandomAimStatus).value_or(0) > 0) {
     // 兼容仍显式选敌的命令，但不允许客户端借此指定目标或绕过目标校验。
     if (!targets.empty() && CheckTargets(state, player->entity, rule, targets) != PlayCardResult::Resolved) {
       return PlayCardResult::InvalidTarget;
