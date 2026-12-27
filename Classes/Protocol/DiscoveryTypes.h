@@ -22,7 +22,7 @@ inline constexpr std::array<std::uint8_t, 4> kDiscoveryMagic = {'C', 'T', 'S', '
 inline constexpr std::uint16_t kDiscoveryDefaultUdpPort = 37020;
 inline constexpr std::size_t kDiscoveryMaxPacketBytes = 512;
 inline constexpr std::size_t kDiscoveryMaxNameBytes = 64;
-inline constexpr std::uint8_t kDiscoveryMaxPlayers = 2;
+inline constexpr std::uint8_t kDiscoveryMaxPlayers = 4;
 inline constexpr std::size_t kDiscoveryQueryBytes = 15;
 inline constexpr std::size_t kDiscoveryReplyFixedBytes = 37;
 

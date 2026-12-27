@@ -200,7 +200,7 @@ struct HostSetupSeat
 
 struct HostSetupState
 {
-    HostSetupSeat seats[2];
+    HostSetupSeat seats[4];
     OnlineCardNoticeHistory cardNotices;
     std::uint64_t lastGuestRequest = 0;
 };
@@ -377,7 +377,7 @@ void OnlineLobby::PollHost()
     {
         discoveryHost_->Poll();
     }
-    if (host_->PendingRestoredBattle().has_value() && host_->GuestJoined())
+    if (host_->PendingRestoredBattle().has_value() && host_->AllGuestsJoined())
     {
         const protocol::RoomState state = host_->CurrentRoom();
         bool hostReady = false;
@@ -411,7 +411,7 @@ void OnlineLobby::ProcessHostAdventure()
     {
         return;
     }
-    const bool joined = host_->GuestJoined();
+    const bool joined = host_->AllGuestsJoined();
     const bool guestSavedQuit = host_->TakeGuestSavedQuit();
     const bool guestLeft = host_->TakeGuestLeft();
     if (guestLeft || guestSavedQuit)
@@ -422,8 +422,8 @@ void OnlineLobby::ProcessHostAdventure()
         TrySettleHostBattle();
         if (setupPhase_ && guestLeft && setup_)
         {
-            setup_->seats[1] = HostSetupSeat{};
-            setup_->seats[1].random.engine.seed(runSeed_ ^ 0x9E3779B97F4A7C15ULL);
+            for (std::size_t i = 1; i < 4; ++i)
+                setup_->seats[i].random.engine.seed(runSeed_ ^ (0x9E3779B97F4A7C15ULL + i));
             setup_->lastGuestRequest = 0;
             TouchSetup();
         }
@@ -533,7 +533,7 @@ void OnlineLobby::TouchSetup()
 
 bool OnlineLobby::ApplySetupAction(int seat, const OnlineAdventureAction& action)
 {
-    if (!setup_ || seat < 0 || seat > 1 || (seat == 1 && !host_->GuestJoined()))
+    if (!setup_ || seat < 0 || seat > 3 || (seat > 0 && !host_->AllGuestsJoined()))
     {
         return false;
     }
@@ -587,6 +587,7 @@ bool OnlineLobby::ApplySetupAction(int seat, const OnlineAdventureAction& action
     }
 
     if (!setup_->seats[0].characterConfirmed || !setup_->seats[1].characterConfirmed ||
+        !setup_->seats[2].characterConfirmed || !setup_->seats[3].characterConfirmed ||
         !target.offer || target.ancientResult)
     {
         return false;
@@ -693,7 +694,7 @@ bool OnlineLobby::TryFinishSetup()
     {
         return false;
     }
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         if (!setup_->seats[i].characterConfirmed || !setup_->seats[i].ancientResult)
         {
@@ -709,7 +710,7 @@ bool OnlineLobby::TryFinishSetup()
     try
     {
         std::vector<cts::content::AdventureSeat> seats;
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < 4; ++i)
         {
             cts::content::AdventureSeat seat;
             seat.player = static_cast<cts::battle::PlayerId>(i + 1);
@@ -759,14 +760,15 @@ OnlineAdventureView OnlineLobby::BuildSetupView()
     view.revision = setupRevision_;
     const bool bothChars = setup_ &&
                            setup_->seats[0].characterConfirmed &&
-                           setup_->seats[1].characterConfirmed;
+                           setup_->seats[1].characterConfirmed && setup_->seats[2].characterConfirmed &&
+                           setup_->seats[3].characterConfirmed;
     view.phase = bothChars ? OnlineAdventurePhase::AncientSelect : OnlineAdventurePhase::CharacterSelect;
     view.stage = 1;
     if (!setup_)
     {
         return view;
     }
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         const HostSetupSeat& seat = setup_->seats[i];
         OnlinePlayerAdventureView pv;
@@ -847,7 +849,7 @@ bool OnlineLobby::StartPendingHostBattle()
 {
     // A queued vote may have been applied just as the guest disconnected.
     // Keep the chosen fight pending until it can actually start with both seats.
-    if (!host_ || !host_->GuestJoined() || !hostAdventure_ || !flow_ || setupPhase_)
+    if (!host_ || !host_->AllGuestsJoined() || !hostAdventure_ || !flow_ || setupPhase_)
     {
         return false;
     }
@@ -879,7 +881,7 @@ void OnlineLobby::BroadcastHostAdventureState()
         return;
     }
     const OnlineAdventureView view = setupPhase_ ? BuildSetupView() : flow_->View();
-    hasBroadcastRevision_ = !host_->GuestJoined() ||
+    hasBroadcastRevision_ = !host_->AllGuestsJoined() ||
         host_->SendAdventureState(view.revision, EncodeOnlineAdventureView(view));
     if (hasBroadcastRevision_)
     {
@@ -1258,7 +1260,7 @@ bool OnlineLobby::BothReady() const
         return false;
     }
     const protocol::RoomState state = host_->CurrentRoom();
-    return state.phase == protocol::RoomPhase::Lobby && state.players.size() == 2 &&
+    return state.phase == protocol::RoomPhase::Lobby && state.players.size() == 4 &&
            state.players[0].ready && state.players[1].ready;
 }
 
@@ -1288,7 +1290,8 @@ bool OnlineLobby::StartAdventure()
     setupPhase_ = true;
     setup_ = std::make_unique<HostSetupState>();
     setup_->seats[0].random.engine.seed(runSeed_ ^ 0xC0FFEE123456789ULL);
-    setup_->seats[1].random.engine.seed(runSeed_ ^ 0x9E3779B97F4A7C15ULL);
+    for (std::size_t i = 1; i < 4; ++i)
+        setup_->seats[i].random.engine.seed(runSeed_ ^ (0x9E3779B97F4A7C15ULL + i));
     setupRevision_ = 0;
     TouchSetup();
     hasBroadcastRevision_ = false;

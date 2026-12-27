@@ -583,7 +583,7 @@ private:
             action.type == ActionType::ShopBuyCard)
         {
             const auto view = lobby.AdventureView();
-            const std::size_t seat = lobby.Hosting() ? 0 : 1;
+            const std::size_t seat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
             const bool shop = action.type == ActionType::ShopBuyCard;
             const auto phase = shop ? Phase::Shop : action.type == ActionType::ChooseCard
                 ? Phase::RewardCards : Phase::EventCards;
@@ -706,7 +706,7 @@ private:
         if (disconnected_ || ContentInputBlocked()) return;
         auto& lobby = OnlineGame::Get().lobby();
         const auto view = lobby.AdventureView();
-        const std::size_t seat = lobby.Hosting() ? 0 : 1;
+        const std::size_t seat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
         if (seat >= view.players.size() || view.players[seat].potionToken != token || !token) return;
         auto action = cts::network::OnlineAdventureAction{type, arg, expected};
         action.potionToken = token;
@@ -773,7 +773,7 @@ private:
         }
         auto& lobby = OnlineGame::Get().lobby();
         const auto view = lobby.AdventureView();
-        const std::size_t seat = lobby.Hosting() ? 0 : 1;
+        const std::size_t seat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
         const bool characterAction = type == ActionType::ChooseCharacter || type == ActionType::ConfirmCharacter;
         const auto phase = characterAction ? Phase::CharacterSelect : Phase::AncientSelect;
         if (view.revision != shownRevision_ || view.phase != phase || seat >= view.players.size())
@@ -1303,7 +1303,7 @@ private:
         }
         if (deckSwitch_ != nullptr)
         {
-            const int localSeat = OnlineGame::Get().lobby().Hosting() ? 0 : 1;
+            const int localSeat = OnlineGame::Get().lobby().Hosting() ? 0 : (OnlineGame::Get().lobby().GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(OnlineGame::Get().lobby().GuestClient()->Self()) - 1) : 1);
             deckSwitch_->SetText(deckOwner_ == localSeat ? "查看队友牌组" : "查看我的牌组");
         }
         const int perPage = 8;
@@ -1360,7 +1360,7 @@ private:
     {
         auto& lobby = OnlineGame::Get().lobby();
         const auto view = lobby.AdventureView();
-        const std::size_t seat = lobby.Hosting() ? 0 : 1;
+        const std::size_t seat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
         if (seat >= view.players.size() || (view.phase != Phase::Map && view.phase != Phase::Shop)) return;
         const auto& me = view.players[seat];
         if (!me.potionToken) return;
@@ -1461,14 +1461,14 @@ private:
         const Rect rect(160.0f, 10.0f, 960.0f, 700.0f);
         infoPanel_ = MakeModalRoot(rect);
         const cts::network::OnlineAdventureView view = OnlineGame::Get().lobby().AdventureView();
-        const int localSeat = OnlineGame::Get().lobby().Hosting() ? 0 : 1;
+        const int localSeat = OnlineGame::Get().lobby().Hosting() ? 0 : (OnlineGame::Get().lobby().GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(OnlineGame::Get().lobby().GuestClient()->Self()) - 1) : 1);
 
         auto* title = theme::MakeLabel("遗物与药水", 22.0f);
         title->setPosition(rect.getMidX(), rect.getMaxY() - 32.0f);
         infoPanel_->addChild(title);
 
         const char* seatNames[2] = {"房主", "访客"};
-        for (int p = 0; p < 2 && p < static_cast<int>(view.players.size()); ++p)
+        for (int p = 0; p < 4 && p < static_cast<int>(view.players.size()); ++p)
         {
             const auto& player = view.players[static_cast<std::size_t>(p)];
             const float colX = rect.origin.x + 36.0f + static_cast<float>(p) * 470.0f;
@@ -1584,7 +1584,7 @@ private:
 
         const char* seatNames[2] = {"房主", "访客"};
         std::string players;
-        for (std::size_t i = 0; i < view.players.size() && i < 2; ++i)
+        for (std::size_t i = 0; i < view.players.size() && i < 4; ++i)
         {
             const auto& p = view.players[i];
             if (i > 0)
@@ -1672,7 +1672,7 @@ private:
         shownPhase_ = view.phase;
 
         auto& lobby = OnlineGame::Get().lobby();
-        const int localSeat = lobby.Hosting() ? 0 : 1;
+        const int localSeat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
 
         if (!lobby.Hosting() && !lobby.GuestAdventureStarted())
         {
@@ -2249,7 +2249,7 @@ private:
         else if (highlightNode == view.drawChosen && animStep >= 99)
         {
             std::string who = "队伍";
-            for (std::size_t p = 0; p < view.players.size() && p < 2; ++p)
+            for (std::size_t p = 0; p < view.players.size() && p < 4; ++p)
             {
                 if (view.players[p].vote == view.drawChosen)
                 {
@@ -2341,7 +2341,7 @@ private:
             root->addChild(body);
             art::Room(root, RoomArt(node.type), 37, node.visited);
 
-            for (std::size_t p = 0; p < view.players.size() && p < 2; ++p)
+            for (std::size_t p = 0; p < view.players.size() && p < 4; ++p)
             {
                 if (view.players[p].vote == node.id)
                 {
@@ -2887,7 +2887,7 @@ private:
             option->setPosition(Vec2(250.0f, y));
             content_->addChild(option, 60);
             std::string votes;
-            for (std::size_t p = 0; p < view.players.size() && p < 2; ++p)
+            for (std::size_t p = 0; p < view.players.size() && p < 4; ++p)
             {
                 if (view.players[p].vote == i)
                 {
@@ -3106,7 +3106,7 @@ private:
     {
         auto& lobby = OnlineGame::Get().lobby();
         const auto view = lobby.AdventureView();
-        const std::size_t localSeat = lobby.Hosting() ? 0 : 1;
+        const std::size_t localSeat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
         if (view.phase != Phase::Shop || view.stage != stage || view.current != node ||
             localSeat >= view.players.size())
         {
@@ -3129,7 +3129,7 @@ private:
     {
         auto& lobby = OnlineGame::Get().lobby();
         const auto view = lobby.AdventureView();
-        const std::size_t localSeat = lobby.Hosting() ? 0 : 1;
+        const std::size_t localSeat = lobby.Hosting() ? 0 : (lobby.GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(lobby.GuestClient()->Self()) - 1) : 1);
         if (localSeat < view.players.size() && ShopMirrorStillCurrent(view, view.players[localSeat]))
         {
             const auto& targets = view.players[localSeat].shopRelicCopyTargets;

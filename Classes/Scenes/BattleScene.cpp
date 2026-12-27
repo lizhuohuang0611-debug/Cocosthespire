@@ -424,7 +424,7 @@ std::vector<std::string> BattleScene::OnlineRelicNames()
     std::vector<std::string> names;
     const cts::network::OnlineAdventureView view =
         OnlineGame::Get().lobby().AdventureView();
-    const std::size_t seat = online_host_ ? 0 : 1;
+    const std::size_t seat = online_host_ ? 0 : (OnlineGame::Get().lobby().GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(OnlineGame::Get().lobby().GuestClient()->Self()) - 1) : 1);
     if (seat >= view.players.size())
     {
         return names;
@@ -537,7 +537,7 @@ void BattleScene::BuildPlayerArea()
     if (online_)
     {
         player_name = online_host_ ? "你（房主）" : "你（访客）";
-        color = OnlineCharacterColor(online_host_ ? 0 : 1);
+        color = OnlineCharacterColor(online_host_ ? 0 : (OnlineGame::Get().lobby().GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(OnlineGame::Get().lobby().GuestClient()->Self()) - 1) : 1));
     }
     else
     {
@@ -975,7 +975,7 @@ void BattleScene::RefreshBars()
         else if (online_)
         {
             const auto view = OnlineGame::Get().lobby().AdventureView();
-            const std::size_t seat = online_host_ ? 0 : 1;
+            const std::size_t seat = online_host_ ? 0 : (OnlineGame::Get().lobby().GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(OnlineGame::Get().lobby().GuestClient()->Self()) - 1) : 1);
             gold_label_->setString(seat < view.players.size()
                 ? std::to_string(view.players[seat].gold) : std::string());
         }
@@ -2558,7 +2558,7 @@ void BattleScene::RefreshPauseStatus()
     if (online_)
     {
         const auto view = OnlineGame::Get().lobby().AdventureView();
-        const std::size_t seat = online_host_ ? 0 : 1;
+        const std::size_t seat = online_host_ ? 0 : (OnlineGame::Get().lobby().GuestClient() ? static_cast<int>(static_cast<std::uint64_t>(OnlineGame::Get().lobby().GuestClient()->Self()) - 1) : 1);
         if (seat >= view.players.size())
         {
             pause_status_label_->setString("");

@@ -12,6 +12,7 @@
 #define COCOSTHESPIRE_CLASSES_NETWORK_HOST_SESSION_H_
 
 #include <cstdint>
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -86,6 +87,7 @@ public:
     protocol::RoomState CurrentRoom() const;
     bool GuestConnected() const;
     bool GuestJoined() const;
+    bool AllGuestsJoined() const;
     bool BattleRunning() const;
     std::optional<protocol::BattleId> ActiveBattle() const;
     // The effective StartBattle setup, retained for presentation of the terminal frame.
@@ -96,7 +98,9 @@ public:
 
 private:
     void HandleGuestMessage(const protocol::Message& message);
+    void HandleExtraGuestMessage(std::size_t index, const protocol::Message& message);
     void HandleGuestDisconnected();
+    void HandleExtraGuestDisconnected(std::size_t index);
     void AbortBattleForDeparture(bool keepReservedSeat);
     void SendToGuest(const protocol::Message& message);
     void BroadcastRoomState();
@@ -114,6 +118,8 @@ private:
     bool guestLeft_ = false;
     std::optional<FramedConnection> guest_;
     bool guestJoined_ = false;
+    std::array<std::optional<FramedConnection>, 2> extraGuests_;
+    std::array<bool, 2> extraGuestJoined_{};
     bool battleRunning_ = false;
     std::optional<protocol::BattleId> activeBattle_;
     std::optional<protocol::BattleSetup> currentSetup_;

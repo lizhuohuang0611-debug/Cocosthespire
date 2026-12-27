@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "Protocol/WireTypes.h"
 
@@ -42,7 +43,8 @@ class RoomStateMachine
 public:
     RoomStateMachine(protocol::RoomId room, const std::string& hostName,
                      protocol::PlayerId hostPlayer = protocol::kHostPlayer,
-                     protocol::PlayerId guestPlayer = protocol::kGuestPlayer);
+                     protocol::PlayerId guestPlayer = protocol::kGuestPlayer,
+                     std::size_t maxPlayers = 2);
 
     // 访客加入：只允许在 Lobby。空凭证为新加入；非空凭证用于重连已保留的席位。
     JoinOutcome JoinGuest(const std::string& displayName, const std::string& credential = {},
@@ -62,6 +64,19 @@ public:
     const std::string& GuestCredential() const;
     const std::string& GuestDisplayName() const;
     bool CanStart() const;
+    std::size_t MaxPlayers() const;
+    std::size_t PlayerCount() const;
+    bool HasPlayer(protocol::PlayerId player) const;
+    bool PlayerConnected(protocol::PlayerId player) const;
+    const std::string& PlayerCredential(protocol::PlayerId player) const;
+    const std::string& PlayerDisplayName(protocol::PlayerId player) const;
+    void ReservePlayer(protocol::PlayerId player);
+    void RestorePlayer(protocol::PlayerId player, const std::string& displayName,
+                       const std::string& credential);
+    JoinOutcome JoinPlayer(protocol::PlayerId player, const std::string& displayName,
+                           const std::string& credential, const std::string& issuedCredential);
+    void SetPlayerConnected(protocol::PlayerId player, bool connected);
+    void LeavePlayer(protocol::PlayerId player);
 
     // Lobby -> Starting；要求双方在场且均已准备。
     RoomError BeginStart();
@@ -83,6 +98,16 @@ private:
     protocol::RoomId room_;
     protocol::PlayerId hostPlayer_;
     protocol::PlayerId guestPlayer_;
+    struct Seat
+    {
+        std::string name;
+        bool present = false;
+        bool connected = false;
+        bool ready = false;
+        std::string credential;
+    };
+    std::vector<Seat> seats_;
+    std::size_t maxPlayers_;
     protocol::RoomPhase phase_;
     std::string hostName_;
     std::string guestName_;

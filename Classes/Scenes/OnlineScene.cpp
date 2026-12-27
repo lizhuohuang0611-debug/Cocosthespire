@@ -448,7 +448,7 @@ private:
         {
             const auto state = lobby_.HostRoomState();
             std::string guest_text = "等待访客加入";
-            if (state.players.size() >= 2)
+            if (state.players.size() >= 4)
             {
                 guest_text = "访客已加入";
             }

@@ -536,7 +536,7 @@ bool HasEventDeckPrompt(const cts::content::EventRoom& room,
                         const std::vector<cts::content::EventPlayer>& players)
 {
     return std::any_of(players.begin(), players.end(), [&](const auto& player) {
-        return EventDeckPromptFor(room, player, players.size() == 2).option >= 0;
+        return EventDeckPromptFor(room, player, players.size() > 1).option >= 0;
     });
 }
 
@@ -849,7 +849,7 @@ void OnlineAdventureFlow::ResetRoomState()
     mapVotes_[0] = -1;
     mapVotes_[1] = -1;
     drawChosen_ = -1;
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         cardOffers_[i].clear();
         rewardPending_[i] = false;
@@ -1386,7 +1386,7 @@ void OnlineAdventureFlow::EnterRoom(RoomType type)
 
 void OnlineAdventureFlow::RefreshRelicChoices()
 {
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         relicChoices_[i].clear();
         const auto offer = run_.OpenRelics(SeatPlayer(i));
@@ -1409,7 +1409,7 @@ void OnlineAdventureFlow::RefreshRelicChoices()
 
 void OnlineAdventureFlow::RefreshShopView()
 {
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         shopCards_[i].clear();
         shopPotions_[i].clear();
@@ -1445,7 +1445,7 @@ void OnlineAdventureFlow::BeginRewardCards()
     mapVotes_[0] = -1;
     mapVotes_[1] = -1;
     drawChosen_ = -1;
-    for (int i = 0; i < 2; ++i) OpenNextBattleCardGroup(i);
+    for (int i = 0; i < 4; ++i) OpenNextBattleCardGroup(i);
     if (rewardPending_[0] || rewardPending_[1])
     {
         Touch();
@@ -1681,7 +1681,7 @@ void OnlineAdventureFlow::BeginBossRelics()
     phase_ = OnlineAdventurePhase::RewardBossRelic;
     bossDone_[0] = false;
     bossDone_[1] = false;
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         bossChoices_[i].clear();
         const auto offer = run_.OpenBossRelics(SeatPlayer(i));
@@ -1828,7 +1828,7 @@ bool OnlineAdventureFlow::ApplyEventVote(int seat, int option, int target)
         });
         if (!info || info->decision != cts::content::EventDecision::Individual || option != 1 ||
             eventTargetSelections_[seat] || voter == players.end() ||
-            EventDeckPromptFor(*current, *voter, players.size() == 2).option != 0) return false;
+            EventDeckPromptFor(*current, *voter, players.size() > 1).option != 0) return false;
     }
     if (target != (IsArenaRematch(*current) ? kArenaRematchGroup : -1))
     {
@@ -1957,7 +1957,7 @@ bool OnlineAdventureFlow::ApplyEventTrade(int seat, int option, int target)
     // Both selections are now explicit. Pass only the relinquished IDs to the
     // core, which commits the two players' trades and rewards together or not at all.
     EventRelicTargets tradeIns;
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         const auto player = SeatPlayer(i);
         const int selection = *eventTradeSelections_[i];
@@ -1990,11 +1990,11 @@ bool OnlineAdventureFlow::ApplyConfirmEventTargets(int seat, int option,
     const auto id = SeatPlayer(seat);
     const auto player = std::find_if(players.begin(), players.end(), [id](const auto& p) { return p.player == id; });
     if (!room || player == players.end() || option < 0 || eventTargetSelections_[seat]) return false;
-    const auto prompt = EventDeckPromptFor(*room, *player, players.size() == 2);
+    const auto prompt = EventDeckPromptFor(*room, *player, players.size() > 1);
     if (prompt.option != option || targets.size() < static_cast<std::size_t>(prompt.rule.minCount) ||
         targets.size() > static_cast<std::size_t>(prompt.rule.maxCount) || !StrictlyIncreasing(targets)) return false;
     const auto legal = cts::content::LegalEventDeckTargets(room->id, static_cast<std::size_t>(option),
-                                                           room->victoryRound, *player, players.size() == 2);
+                                                           room->victoryRound, *player, players.size() > 1);
     if (!std::includes(legal.begin(), legal.end(), targets.begin(), targets.end())) return false;
 
     eventTargetSelections_[seat] = targets;
@@ -2003,7 +2003,7 @@ bool OnlineAdventureFlow::ApplyConfirmEventTargets(int seat, int option,
     {
         const int other = SeatIndex(participant.player);
         if (other >= 0 && !eventTargetSelections_[other] &&
-            EventDeckPromptFor(*room, participant, players.size() == 2).option >= 0)
+            EventDeckPromptFor(*room, participant, players.size() > 1).option >= 0)
         {
             Touch();
             return true;
@@ -2037,15 +2037,15 @@ bool OnlineAdventureFlow::TrySettleEvent()
         return run_.SettleEvent();
     }
     const auto& players = run_.Resources().Players();
-    std::vector<DeckEntry> before[2];
-    for (int i = 0; i < 2; ++i)
+    std::vector<DeckEntry> before[4];
+    for (int i = 0; i < 4; ++i)
         if (static_cast<std::size_t>(i) < players.size()) before[i] = players[i].deck;
     const auto settle = [&](const EventTargets& targets) {
         if (!run_.SettleEvent(targets, {})) return false;
         const auto* receipt = run_.Rooms().Receipt(static_cast<MapNodeId>(current_));
         const auto& committed = run_.Resources().Players();
-        if (!receipt || receipt->changes.size() != 2 || committed.size() != 2) return true;
-        for (int i = 0; i < 2; ++i)
+        if (!receipt || receipt->changes.size() != 4 || committed.size() != 4) return true;
+        for (int i = 0; i < 4; ++i)
         {
             const int seat = SeatIndex(committed[i].player);
             if (seat < 0) continue;
@@ -2072,7 +2072,7 @@ bool OnlineAdventureFlow::TrySettleEvent()
     EventTargets targets;
     for (const auto& player : players)
     {
-        const auto prompt = EventDeckPromptFor(*room, player, players.size() == 2);
+        const auto prompt = EventDeckPromptFor(*room, player, players.size() > 1);
         if (prompt.option < 0) continue;
         const int seat = SeatIndex(player.player);
         if (seat < 0 || !eventTargetSelections_[seat]) return false;
@@ -2109,7 +2109,7 @@ void OnlineAdventureFlow::LoadEventGroup(std::size_t fromGroup)
     for (std::size_t group = fromGroup; group < 8; ++group)
     {
         bool any = false;
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < 4; ++i)
         {
             const auto* offer = run_.Resources().EventOffer(*eventId_, SeatPlayer(i), group);
             if (offer && !offer->empty())
@@ -2124,7 +2124,7 @@ void OnlineAdventureFlow::LoadEventGroup(std::size_t fromGroup)
         }
         eventGroup_ = group;
         phase_ = OnlineAdventurePhase::EventCards;
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < 4; ++i)
         {
             eventCards_[i].clear();
             eventHasOffer_[i] = false;
@@ -2416,7 +2416,7 @@ OnlineAdventureView OnlineAdventureFlow::View() const
     view.eventTrade = phase_ == OnlineAdventurePhase::Event && eventRoom && eventRoom->id == EventId::T27;
     // Keep the wire view in host/guest order even if resources are stored in
     // a different order. All flow arrays and votes are keyed by protocol seat.
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         const auto id = SeatPlayer(i);
         const auto it = std::find_if(players.begin(), players.end(),
@@ -2458,14 +2458,14 @@ OnlineAdventureView OnlineAdventureFlow::View() const
             }
             if (phase_ == OnlineAdventurePhase::Event)
             {
-                const auto prompt = EventDeckPromptFor(*eventRoom, player, players.size() == 2);
+                const auto prompt = EventDeckPromptFor(*eventRoom, player, players.size() > 1);
                 if (prompt.option >= 0)
                 {
                     pv.eventTargetOption = prompt.option;
                     pv.eventTargetMin = static_cast<std::size_t>(prompt.rule.minCount);
                     pv.eventTargetMax = static_cast<std::size_t>(prompt.rule.maxCount);
                     pv.eventTargetSlots = cts::content::LegalEventDeckTargets(eventRoom->id,
-                        static_cast<std::size_t>(prompt.option), eventRoom->victoryRound, player, players.size() == 2);
+                        static_cast<std::size_t>(prompt.option), eventRoom->victoryRound, player, players.size() > 1);
                     pv.done = eventTargetSelections_[i].has_value();
                 }
             }

@@ -1,63 +1,57 @@
 #include "Network/RoomStateMachine.h"
 
+#include <algorithm>
+
 #include "Network/ReconnectCredential.h"
 
 namespace cts::network
 {
 
+namespace
+{
+std::size_t SeatIndex(protocol::PlayerId player)
+{
+    const auto value = static_cast<std::uint64_t>(player);
+    return value >= 2 ? static_cast<std::size_t>(value - 2) : std::size_t(-1);
+}
+}
+
 RoomStateMachine::RoomStateMachine(protocol::RoomId room, const std::string& hostName,
-                                   protocol::PlayerId hostPlayer, protocol::PlayerId guestPlayer)
-    : room_(room),
-      hostPlayer_(hostPlayer),
-      guestPlayer_(guestPlayer),
-      phase_(protocol::RoomPhase::Lobby),
-      hostName_(hostName),
-      guestName_(),
-      hostReady_(false),
-      guestPresent_(false),
-      guestConnected_(false),
-      guestReady_(false),
-      guestCredential_(),
-      battle_(std::nullopt),
-      revision_(1)
+                                   protocol::PlayerId hostPlayer, protocol::PlayerId guestPlayer,
+                                   std::size_t maxPlayers)
+    : room_(room), hostPlayer_(hostPlayer), guestPlayer_(guestPlayer),
+      phase_(protocol::RoomPhase::Lobby), hostName_(hostName), hostReady_(false),
+      battle_(std::nullopt), revision_(1), maxPlayers_(std::max<std::size_t>(2, maxPlayers)),
+      seats_(maxPlayers_ - 1)
 {
 }
 
-JoinOutcome RoomStateMachine::JoinGuest(const std::string& displayName,
-                                        const std::string& credential,
-                                        const std::string& issuedCredential)
+JoinOutcome RoomStateMachine::JoinPlayer(protocol::PlayerId player, const std::string& displayName,
+                                         const std::string& credential,
+                                         const std::string& issuedCredential)
 {
     JoinOutcome outcome;
-    if (phase_ != protocol::RoomPhase::Lobby)
+    const std::size_t index = SeatIndex(player);
+    if (phase_ != protocol::RoomPhase::Lobby || index >= seats_.size())
     {
         outcome.reason = protocol::JoinRejectReason::RoomInProgress;
         return outcome;
     }
-    if (guestPresent_)
+    Seat& seat = seats_[index];
+    if (seat.present)
     {
-        if (!credential.empty() && guestConnected_ &&
-            CredentialsEqual(credential, guestCredential_))
+        if (!credential.empty() && !seat.connected && CredentialsEqual(credential, seat.credential))
         {
-            outcome.reason = protocol::JoinRejectReason::SeatOccupied;
-            return outcome;
-        }
-        if (!guestConnected_ && !credential.empty() &&
-            CredentialsEqual(credential, guestCredential_))
-        {
-            guestConnected_ = true;
-            guestReady_ = false;
+            seat.connected = true;
+            seat.ready = false;
             ++revision_;
             outcome.accepted = true;
             outcome.resumed = true;
             return outcome;
         }
-        if (guestConnected_)
-        {
-            outcome.reason = protocol::JoinRejectReason::RoomFull;
-            return outcome;
-        }
-        outcome.reason = credential.empty() ? protocol::JoinRejectReason::SeatOccupied
-                                            : protocol::JoinRejectReason::InvalidCredential;
+        outcome.reason = seat.connected ? protocol::JoinRejectReason::RoomFull
+                                        : (credential.empty() ? protocol::JoinRejectReason::SeatOccupied
+                                                               : protocol::JoinRejectReason::InvalidCredential);
         return outcome;
     }
     if (!credential.empty())
@@ -70,236 +64,189 @@ JoinOutcome RoomStateMachine::JoinGuest(const std::string& displayName,
         outcome.reason = protocol::JoinRejectReason::InvalidName;
         return outcome;
     }
-    guestName_ = displayName;
-    guestPresent_ = true;
-    guestConnected_ = true;
-    guestReady_ = false;
-    guestCredential_ = issuedCredential;
+    seat.name = displayName;
+    seat.present = true;
+    seat.connected = true;
+    seat.ready = false;
+    seat.credential = issuedCredential;
     ++revision_;
     outcome.accepted = true;
     return outcome;
 }
 
-void RoomStateMachine::ReserveGuest()
+JoinOutcome RoomStateMachine::JoinGuest(const std::string& displayName,
+                                        const std::string& credential,
+                                        const std::string& issuedCredential)
 {
-    if (!guestPresent_ || !guestConnected_)
-    {
-        return;
-    }
-    guestConnected_ = false;
-    guestReady_ = false;
+    return JoinPlayer(guestPlayer_, displayName, credential, issuedCredential);
+}
+
+void RoomStateMachine::SetPlayerConnected(protocol::PlayerId player, bool connected)
+{
+    const std::size_t index = SeatIndex(player);
+    if (index >= seats_.size() || !seats_[index].present || seats_[index].connected == connected) return;
+    seats_[index].connected = connected;
+    if (!connected) seats_[index].ready = false;
     ++revision_;
 }
 
-void RoomStateMachine::RestoreGuest(const std::string& displayName,
-                                    const std::string& credential)
+void RoomStateMachine::SetGuestConnected(bool connected) { SetPlayerConnected(guestPlayer_, connected); }
+void RoomStateMachine::ReservePlayer(protocol::PlayerId player) { SetPlayerConnected(player, false); }
+void RoomStateMachine::ReserveGuest() { ReservePlayer(guestPlayer_); }
+
+void RoomStateMachine::RestorePlayer(protocol::PlayerId player, const std::string& displayName,
+                                     const std::string& credential)
 {
-    if (displayName.empty() || !IsValidReconnectCredential(credential))
-    {
-        return;
-    }
-    if (guestPresent_)
-    {
-        return;
-    }
-    guestName_ = displayName;
-    guestPresent_ = true;
-    guestConnected_ = false;
-    guestReady_ = false;
-    guestCredential_ = credential;
+    const std::size_t index = SeatIndex(player);
+    if (index >= seats_.size() || displayName.empty() || !IsValidReconnectCredential(credential) || seats_[index].present) return;
+    seats_[index].name = displayName;
+    seats_[index].present = true;
+    seats_[index].connected = false;
+    seats_[index].ready = false;
+    seats_[index].credential = credential;
     ++revision_;
 }
 
-void RoomStateMachine::SetGuestConnected(bool connected)
+void RoomStateMachine::RestoreGuest(const std::string& displayName, const std::string& credential)
 {
-    if (!guestPresent_ || guestConnected_ == connected)
-    {
-        return;
-    }
-    guestConnected_ = connected;
+    RestorePlayer(guestPlayer_, displayName, credential);
+}
+
+void RoomStateMachine::LeavePlayer(protocol::PlayerId player)
+{
+    const std::size_t index = SeatIndex(player);
+    if (index >= seats_.size() || !seats_[index].present) return;
+    seats_[index] = Seat{};
     ++revision_;
 }
 
-void RoomStateMachine::LeaveGuest()
-{
-    if (!guestPresent_)
-    {
-        return;
-    }
-    guestPresent_ = false;
-    guestConnected_ = false;
-    guestReady_ = false;
-    guestName_.clear();
-    guestCredential_.clear();
-    ++revision_;
-}
+void RoomStateMachine::LeaveGuest() { LeavePlayer(guestPlayer_); }
 
 int RoomStateMachine::FindPlayer(protocol::PlayerId player) const
 {
-    if (player == hostPlayer_)
-    {
-        return 1;
-    }
-    if (player == guestPlayer_ && guestPresent_)
-    {
-        return 2;
-    }
-    return 0;
+    if (player == hostPlayer_) return 1;
+    const std::size_t index = SeatIndex(player);
+    return index < seats_.size() && seats_[index].present ? static_cast<int>(index + 2) : 0;
 }
 
 RoomError RoomStateMachine::SetReady(protocol::PlayerId player, bool ready)
 {
-    if (phase_ != protocol::RoomPhase::Lobby)
+    if (phase_ != protocol::RoomPhase::Lobby) return RoomError::WrongPhase;
+    if (player == hostPlayer_)
     {
-        return RoomError::WrongPhase;
+        if (ready && hostReady_) return RoomError::AlreadyReady;
+        if (!ready && !hostReady_) return RoomError::NotReady;
+        hostReady_ = ready;
+        ++revision_;
+        return RoomError::None;
     }
-    const int seat = FindPlayer(player);
-    if (seat == 0)
-    {
-        return RoomError::NotInRoom;
-    }
-    bool& current = (seat == 1) ? hostReady_ : guestReady_;
-    if (ready && current)
-    {
-        return RoomError::AlreadyReady;
-    }
-    if (!ready && !current)
-    {
-        return RoomError::NotReady;
-    }
-    current = ready;
+    const std::size_t index = SeatIndex(player);
+    if (index >= seats_.size() || !seats_[index].present) return RoomError::NotInRoom;
+    if (ready && seats_[index].ready) return RoomError::AlreadyReady;
+    if (!ready && !seats_[index].ready) return RoomError::NotReady;
+    seats_[index].ready = ready;
     ++revision_;
     return RoomError::None;
 }
 
-bool RoomStateMachine::HasGuest() const
+bool RoomStateMachine::HasGuest() const { return HasPlayer(guestPlayer_); }
+bool RoomStateMachine::GuestConnected() const { return PlayerConnected(guestPlayer_); }
+const std::string& RoomStateMachine::GuestCredential() const { return PlayerCredential(guestPlayer_); }
+const std::string& RoomStateMachine::GuestDisplayName() const { return PlayerDisplayName(guestPlayer_); }
+bool RoomStateMachine::HasPlayer(protocol::PlayerId player) const
 {
-    return guestPresent_;
+    if (player == hostPlayer_) return true;
+    const std::size_t index = SeatIndex(player);
+    return index < seats_.size() && seats_[index].present;
 }
-
-bool RoomStateMachine::GuestConnected() const
+bool RoomStateMachine::PlayerConnected(protocol::PlayerId player) const
 {
-    return guestPresent_ && guestConnected_;
+    if (player == hostPlayer_) return true;
+    const std::size_t index = SeatIndex(player);
+    return index < seats_.size() && seats_[index].present && seats_[index].connected;
 }
-
-const std::string& RoomStateMachine::GuestCredential() const
+const std::string& RoomStateMachine::PlayerCredential(protocol::PlayerId player) const
 {
-    return guestCredential_;
+    static const std::string empty;
+    if (player == hostPlayer_) return empty;
+    const std::size_t index = SeatIndex(player);
+    return index < seats_.size() ? seats_[index].credential : empty;
 }
-
-const std::string& RoomStateMachine::GuestDisplayName() const
+const std::string& RoomStateMachine::PlayerDisplayName(protocol::PlayerId player) const
 {
-    return guestName_;
+    if (player == hostPlayer_) return hostName_;
+    static const std::string empty;
+    const std::size_t index = SeatIndex(player);
+    return index < seats_.size() ? seats_[index].name : empty;
+}
+std::size_t RoomStateMachine::MaxPlayers() const { return maxPlayers_; }
+std::size_t RoomStateMachine::PlayerCount() const
+{
+    return 1 + static_cast<std::size_t>(std::count_if(seats_.begin(), seats_.end(), [](const Seat& seat) { return seat.present; }));
 }
 
 bool RoomStateMachine::CanStart() const
 {
-    return phase_ == protocol::RoomPhase::Lobby && guestPresent_ && guestConnected_ &&
-           hostReady_ && guestReady_;
+    if (phase_ != protocol::RoomPhase::Lobby || !hostReady_ || PlayerCount() != maxPlayers_) return false;
+    return std::all_of(seats_.begin(), seats_.end(), [](const Seat& seat) { return seat.present && seat.connected && seat.ready; });
 }
-
 RoomError RoomStateMachine::BeginStart()
 {
-    if (phase_ != protocol::RoomPhase::Lobby)
-    {
-        return RoomError::WrongPhase;
-    }
-    if (!guestPresent_ || !guestConnected_)
-    {
-        return RoomError::GuestMissing;
-    }
-    if (!hostReady_ || !guestReady_)
-    {
-        return RoomError::NotReady;
-    }
+    if (phase_ != protocol::RoomPhase::Lobby) return RoomError::WrongPhase;
+    if (PlayerCount() != maxPlayers_) return RoomError::GuestMissing;
+    if (!CanStart()) return RoomError::NotReady;
     phase_ = protocol::RoomPhase::Starting;
     ++revision_;
     return RoomError::None;
 }
-
 RoomError RoomStateMachine::MarkBattleStarted(protocol::BattleId battle)
 {
-    if (phase_ != protocol::RoomPhase::Starting)
-    {
-        return RoomError::WrongPhase;
-    }
+    if (phase_ != protocol::RoomPhase::Starting) return RoomError::WrongPhase;
     phase_ = protocol::RoomPhase::InBattle;
     battle_ = battle;
     ++revision_;
     return RoomError::None;
 }
-
 RoomError RoomStateMachine::AbortBattle(bool keepGuest)
 {
-    if (phase_ != protocol::RoomPhase::InBattle && phase_ != protocol::RoomPhase::Starting)
-    {
-        return RoomError::WrongPhase;
-    }
+    if (phase_ != protocol::RoomPhase::InBattle && phase_ != protocol::RoomPhase::Starting) return RoomError::WrongPhase;
     phase_ = protocol::RoomPhase::Lobby;
     battle_.reset();
     hostReady_ = false;
-    guestReady_ = false;
-    if (!keepGuest)
+    for (auto& seat : seats_)
     {
-        guestPresent_ = false;
-        guestConnected_ = false;
-        guestName_.clear();
-        guestCredential_.clear();
+        seat.ready = false;
+        if (!keepGuest) seat = Seat{};
     }
     ++revision_;
     return RoomError::None;
 }
-
 RoomError RoomStateMachine::FinishBattle()
 {
-    if (phase_ != protocol::RoomPhase::InBattle)
-    {
-        return RoomError::WrongPhase;
-    }
+    if (phase_ != protocol::RoomPhase::InBattle) return RoomError::WrongPhase;
     phase_ = protocol::RoomPhase::Lobby;
     battle_.reset();
     hostReady_ = false;
-    guestReady_ = false;
+    for (auto& seat : seats_) seat.ready = false;
     ++revision_;
     return RoomError::None;
 }
-
-protocol::RoomPhase RoomStateMachine::Phase() const
-{
-    return phase_;
-}
-
-protocol::RoomId RoomStateMachine::Room() const
-{
-    return room_;
-}
-
-std::uint64_t RoomStateMachine::Revision() const
-{
-    return revision_;
-}
-
+protocol::RoomPhase RoomStateMachine::Phase() const { return phase_; }
+protocol::RoomId RoomStateMachine::Room() const { return room_; }
+std::uint64_t RoomStateMachine::Revision() const { return revision_; }
 protocol::RoomState RoomStateMachine::Snapshot() const
 {
     protocol::RoomState state;
     state.room = room_;
     state.phase = phase_;
     state.battle = battle_;
-    protocol::RoomPlayer host;
-    host.player = hostPlayer_;
-    host.displayName = hostName_;
-    host.ready = hostReady_;
-    host.isHost = true;
-    state.players.push_back(host);
-    if (guestPresent_)
+    state.players.push_back({hostPlayer_, hostName_, hostReady_, true, true});
+    for (std::size_t i = 0; i < seats_.size(); ++i)
     {
-        protocol::RoomPlayer guest;
-        guest.player = guestPlayer_;
-        guest.displayName = guestName_;
-        guest.ready = guestReady_;
-        guest.isHost = false;
-        guest.connected = guestConnected_;
-        state.players.push_back(guest);
+        const auto& seat = seats_[i];
+        if (!seat.present) continue;
+        state.players.push_back({protocol::PlayerId{static_cast<std::uint64_t>(i + 2)}, seat.name,
+                                 seat.ready, false, seat.connected});
     }
     return state;
 }
