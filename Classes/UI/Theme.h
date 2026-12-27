@@ -30,6 +30,7 @@ extern const cocos2d::Color4F kPanelFill;
 extern const cocos2d::Color4F kPanelBorder;
 extern const cocos2d::Color4F kPanelFillLight;
 
+void FitLabelToBox(cocos2d::Label* label, float width, float height);
 cocos2d::Label* MakeLabel(const std::string& text, float size,
                           const cocos2d::Color3B& color = kText);
 cocos2d::Label* MakeWrappedLabel(const std::string& text, float size, float width,
@@ -71,6 +72,7 @@ public:
     }
     void SetAccent(bool accent);
     void SetFontSize(float size);
+    void SetGothicMenuStyle();
     void SetOnDisabledClick(const std::function<void()>& callback)
     {
         on_disabled_click_ = callback;
@@ -96,6 +98,8 @@ private:
     bool hovered_ = false;
     bool pressed_ = false;
     bool accent_ = false;
+    bool gothic_menu_ = false;
+    cocos2d::DrawNode* gothic_frame_ = nullptr;
     float font_size_ = 22.0f;
 };
 

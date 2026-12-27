@@ -21,6 +21,9 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
 #endif
 
 namespace cts::network
@@ -79,6 +82,20 @@ void SetNoDelay(NativeSocket socket)
     int enabled = 1;
     setsockopt(socket, IPPROTO_TCP, TCP_NODELAY,
                reinterpret_cast<const char*>(&enabled), sizeof(enabled));
+#if defined(TCP_KEEPIDLE) && defined(TCP_KEEPINTVL) && defined(TCP_KEEPCNT)
+    // Wi-Fi 断开时，Windows 房主也需要及时释放原访客的传输连接。
+    const int idle = 5;
+    const int interval = 2;
+    const int probes = 3;
+    setsockopt(socket, SOL_SOCKET, SO_KEEPALIVE,
+               reinterpret_cast<const char*>(&enabled), sizeof(enabled));
+    setsockopt(socket, IPPROTO_TCP, TCP_KEEPIDLE,
+               reinterpret_cast<const char*>(&idle), sizeof(idle));
+    setsockopt(socket, IPPROTO_TCP, TCP_KEEPINTVL,
+               reinterpret_cast<const char*>(&interval), sizeof(interval));
+    setsockopt(socket, IPPROTO_TCP, TCP_KEEPCNT,
+               reinterpret_cast<const char*>(&probes), sizeof(probes));
+#endif
 }
 #else
 using NativeSocket = int;
@@ -118,6 +135,16 @@ void SetNoDelay(NativeSocket socket)
 {
     int enabled = 1;
     setsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled));
+#if defined(__ANDROID__)
+    // Wi-Fi 离线时可能收不到 FIN，空闲连接由内核探测，断开后沿用现有回档流程。
+    const int idle = 5;
+    const int interval = 2;
+    const int probes = 3;
+    setsockopt(socket, SOL_SOCKET, SO_KEEPALIVE, &enabled, sizeof(enabled));
+    setsockopt(socket, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+    setsockopt(socket, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+    setsockopt(socket, IPPROTO_TCP, TCP_KEEPCNT, &probes, sizeof(probes));
+#endif
 }
 #endif
 
@@ -274,30 +301,31 @@ TcpSocket TcpSocket::Connect(const std::string& host, std::uint16_t port,
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     TcpSocket connected;
+    int connectError = 0;
+    bool timedOut = false;
     for (addrinfo* entry = results; entry != nullptr && !connected.IsValid(); entry = entry->ai_next)
     {
         NativeSocket socket = ::socket(entry->ai_family, entry->ai_socktype, entry->ai_protocol);
         if (socket == kInvalidNative)
         {
+            connectError = LastSocketError();
             continue;
         }
         if (!SetNonBlocking(socket))
         {
+            connectError = LastSocketError();
             CloseNative(socket);
             continue;
         }
         int result = ::connect(socket, entry->ai_addr, static_cast<int>(entry->ai_addrlen));
-        bool inProgress = false;
-        if (result != 0)
-        {
-            inProgress = WouldBlockError();
-            if (!inProgress)
-            {
+        // 非阻塞连接完成后仍需检查 SO_ERROR，写就绪也可能代表拒绝连接。
+        connectError = result == 0 ? 0 : LastSocketError();
 #ifdef _WIN32
-                inProgress = LastSocketError() == WSAEINPROGRESS || LastSocketError() == WSAEWOULDBLOCK;
+        const bool inProgress = connectError == WSAEINPROGRESS || connectError == WSAEWOULDBLOCK;
+#else
+        const bool inProgress = connectError == EINPROGRESS || connectError == EWOULDBLOCK ||
+                                connectError == EAGAIN;
 #endif
-            }
-        }
         if (result != 0 && !inProgress)
         {
             CloseNative(socket);
@@ -307,20 +335,24 @@ TcpSocket TcpSocket::Connect(const std::string& host, std::uint16_t port,
         {
             const auto now = std::chrono::steady_clock::now();
             const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
-            if (remaining <= 0)
+            if (remaining <= 0 || !WaitNativeWritable(socket, static_cast<int>(remaining)))
             {
-                CloseNative(socket);
-                continue;
-            }
-            if (!WaitNativeWritable(socket, static_cast<int>(remaining)))
-            {
+                timedOut = true;
                 CloseNative(socket);
                 continue;
             }
             int soError = 0;
+#ifdef _WIN32
             int length = static_cast<int>(sizeof(soError));
-            getsockopt(socket, SOL_SOCKET, SO_ERROR,
-                       reinterpret_cast<char*>(&soError), &length);
+#else
+            socklen_t length = sizeof(soError);
+#endif
+            if (getsockopt(socket, SOL_SOCKET, SO_ERROR,
+                           reinterpret_cast<char*>(&soError), &length) != 0)
+            {
+                soError = LastSocketError();
+            }
+            connectError = soError;
             if (soError != 0)
             {
                 CloseNative(socket);
@@ -335,7 +367,12 @@ TcpSocket TcpSocket::Connect(const std::string& host, std::uint16_t port,
     freeaddrinfo(results);
     if (!connected.IsValid() && error != nullptr)
     {
-        *error = "connect failed: " + host + ":" + service;
+        *error = timedOut ? "连接超时，请检查局域网和房主地址" :
+                           ErrorMessage("连接失败", connectError);
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_WARN, "CTS_NET", "connect %s:%u failed errno=%d timeout=%d",
+                            host.c_str(), port, connectError, timedOut);
+#endif
     }
     return connected;
 }
@@ -414,8 +451,14 @@ int TcpSocket::Send(const std::uint8_t* data, std::size_t size, bool* wouldBlock
         return IsValid() ? 0 : -1;
     }
     const int request = static_cast<int>(std::min<std::size_t>(size, 1u << 20));
+    // 对端已经关闭时，避免 POSIX 的 SIGPIPE 终止游戏进程。
+#ifdef MSG_NOSIGNAL
+    constexpr int flags = MSG_NOSIGNAL;
+#else
+    constexpr int flags = 0;
+#endif
     const int sent = ::send(static_cast<NativeSocket>(handle_),
-                            reinterpret_cast<const char*>(data), request, 0);
+                            reinterpret_cast<const char*>(data), request, flags);
     if (sent < 0)
     {
         if (wouldBlock != nullptr && WouldBlockError())

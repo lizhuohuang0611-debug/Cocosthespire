@@ -29,7 +29,7 @@ bool EnergyOrb::Init()
     }
     orb_ = DrawNode::create();
     addChild(orb_);
-    label_ = theme::MakeLabel("3/3", 20.0f, theme::kGold);
+    label_ = theme::MakeLabel("3/3", 22.0f, theme::kText);
     label_->enableOutline(Color4B::BLACK, 2);
     addChild(label_, 2);
     Redraw();
@@ -60,7 +60,7 @@ void EnergyOrb::Redraw()
     battle_art::DrawEnergyOrb(orb_);
 
     label_->setString(std::to_string(energy_) + "/" + std::to_string(max_energy_));
-    theme::SetLabelColor(label_, energy_ > 0 ? theme::kGold : Color3B(200, 96, 90));
+    theme::SetLabelColor(label_, energy_ > 0 ? Color3B(253, 238, 204) : Color3B(245, 164, 141));
 }
 
 }  // namespace cocosthespire

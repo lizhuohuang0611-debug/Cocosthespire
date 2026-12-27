@@ -17,7 +17,7 @@ public:
     void PlayBattle(bool boss, int stage);
     void Stop();
 
-    // 背景音乐开关：默认关闭；关闭时各场景只记住当前应播放的曲目，不真正播放。
+    // 背景音乐开关：默认开启；关闭时各场景只记住当前应播放的曲目，不真正播放。
     void SetEnabled(bool enabled);
     bool IsEnabled() const
     {
@@ -32,7 +32,7 @@ private:
 
     void PlayTrack(const std::string& path);
 
-    bool enabled_ = false;
+    bool enabled_ = true;
     std::string desired_path_;
 
     int current_id_ = -1;

@@ -481,7 +481,82 @@ private:
     bool ContentInputBlocked() const
     {
         return leaving_ || recap_ != nullptr || HasCardReceipt() ||
-               deckPanel_ != nullptr || infoPanel_ != nullptr || potionPanel_ != nullptr;
+               deckPanel_ != nullptr || infoPanel_ != nullptr || potionPanel_ != nullptr ||
+               menu_overlay_ != nullptr;
+    }
+
+    void CloseMenuOverlay()
+    {
+        if (menu_overlay_ == nullptr)
+        {
+            return;
+        }
+        menu_overlay_->setVisible(false);
+        menu_overlay_->runAction(RemoveSelf::create());
+        menu_overlay_ = nullptr;
+    }
+
+    void LeaveOnlineWithoutSaving()
+    {
+        CloseMenuOverlay();
+        leaving_ = true;
+        unschedule("online_map_poll");
+        OnlineGame::Get().Reset();
+        SceneRouter::GoToMainMenu();
+    }
+
+    void SaveAndQuitOnline()
+    {
+        auto& lobby = OnlineGame::Get().lobby();
+        const bool saved = lobby.Hosting() ? lobby.SaveHostAndQuit() : lobby.SaveGuestAndQuit();
+        if (!saved)
+        {
+            Toast::Show(this, lobby.LastError());
+            return;
+        }
+        LeaveOnlineWithoutSaving();
+    }
+
+    void ShowMenuOverlay()
+    {
+        if (menu_overlay_ != nullptr || leaving_ || ContentInputBlocked())
+        {
+            return;
+        }
+        menu_overlay_ = Node::create();
+        menu_overlay_->setLocalZOrder(1000);
+        addChild(menu_overlay_);
+
+        auto* veil = DrawNode::create();
+        veil->drawSolidRect(Vec2::ZERO, Vec2(kDesignWidth, kDesignHeight),
+                            Color4F(0.0f, 0.0f, 0.0f, 0.68f));
+        menu_overlay_->addChild(veil);
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [this](Touch*, Event*) { return menu_overlay_ != nullptr; };
+        getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, veil);
+
+        const Rect panel(kDesignWidth * 0.5f - 220.0f, kDesignHeight * 0.5f - 180.0f,
+                         440.0f, 360.0f);
+        auto* background = DrawNode::create();
+        theme::DrawPanel(background, panel, 12.0f, theme::kPanelFill,
+                         theme::ToColor4F(theme::kGold, 0.6f));
+        menu_overlay_->addChild(background);
+        auto* title = theme::MakeLabel("联机菜单", 28.0f, theme::kGold);
+        title->setPosition(panel.getMidX(), panel.getMaxY() - 44.0f);
+        menu_overlay_->addChild(title);
+
+        const auto add = [this, &panel](const std::string& text, float y,
+                                        const std::function<void()>& action, bool accent) {
+            auto* button = FlatButton::Create(text, Size(260.0f, 54.0f), action);
+            button->SetAccent(accent);
+            button->setPosition(panel.getMidX(), y);
+            menu_overlay_->addChild(button);
+        };
+        add("继续游戏", panel.getMidY() + 88.0f, [this]() { CloseMenuOverlay(); }, true);
+        add("保存并退出", panel.getMidY() + 18.0f, [this]() { SaveAndQuitOnline(); }, false);
+        add("放弃并返回主菜单", panel.getMidY() - 70.0f,
+            [this]() { LeaveOnlineWithoutSaving(); }, false);
     }
 
     void EnterBattle()
@@ -953,7 +1028,11 @@ private:
         pickerScrollbar_->setPosition(area.origin.x + area.size.width + 6.0f, area.origin.y);
         content_->addChild(pickerScrollbar_, 65);
         auto* scroll_hint = theme::MakeLabel(
+#if defined(__ANDROID__)
+            "上下滑动查看 · 共 " + std::to_string(slots.size()) + " 张", 13.0f,
+#else
             "滚轮或拖动上下滚动 · 共 " + std::to_string(slots.size()) + " 张", 13.0f,
+#endif
             theme::kTextDim);
         scroll_hint->setPosition(area.origin.x + area.size.width * 0.5f,
                                  area.origin.y - 32.0f);
@@ -1465,7 +1544,19 @@ private:
         }
 
         auto* close = FlatButton::Create("关闭", Size(150, 46), [this]() { CloseInfoPanel(); });
-        close->setPosition(rect.getMidX(), rect.origin.y + 42.0f);
+        const bool can_manage = !disconnected_ && (view.phase == Phase::Map || view.phase == Phase::Shop) &&
+            static_cast<std::size_t>(localSeat) < view.players.size() && view.players[localSeat].potionToken;
+        if (can_manage)
+        {
+            auto* manage = FlatButton::Create("管理药水", Size(168, 46), [this]() {
+                CloseInfoPanel();
+                OpenPotionInventory();
+            });
+            manage->SetAccent(true);
+            manage->setPosition(rect.getMidX() - 94, rect.origin.y + 42);
+            infoPanel_->addChild(manage);
+        }
+        close->setPosition(rect.getMidX() + (can_manage ? 94 : 0), rect.origin.y + 42);
         infoPanel_->addChild(close);
     }
 
@@ -1483,13 +1574,12 @@ private:
     void BuildHeader(const cts::network::OnlineAdventureView& view, int localSeat,
                      const std::string& title)
     {
-        AddLabel(title, 24.0f, Vec2(24.0f, 694.0f), theme::kGold)->setAnchorPoint(
-            Vec2(0.0f, 0.5f));
+        auto* heading = AddLabel(title, 22, Vec2(24, 690), theme::kGold);
+        heading->setAnchorPoint(Vec2(0, 0.5f));
+        theme::FitLabelToBox(heading, 610, 32);
 
-        AddButton("退出到主菜单", Size(150, 44), Vec2(1175.0f, 690.0f), []() {
-            OnlineGame::Get().lobby().CloseAll();
-            OnlineGame::Get().Reset();
-            SceneRouter::GoToMainMenu();
+        AddButton("菜单", Size(150, 44), Vec2(1175.0f, 690.0f), [this]() {
+            ShowMenuOverlay();
         });
         AddButton("查看牌组", Size(130, 44), Vec2(1020.0f, 690.0f), [this, localSeat]() {
             OpenDeckPanel(localSeat);
@@ -1501,50 +1591,32 @@ private:
         AddButton("复盘", Size(130, 44), Vec2(720.0f, 690.0f), [this]() {
             ShowCurrentRecap();
         }, !disconnected_ && (terminal ? HasSettledRecap(view) : view.statistics.has_value()));
-        if ((view.phase == Phase::Map || view.phase == Phase::Shop) && localSeat >= 0 &&
-            static_cast<std::size_t>(localSeat) < view.players.size() && view.players[localSeat].potionToken)
-        {
-            AddButton("管理药水", Size(126, 37), Vec2(600.0f, 690.0f), [this]() {
-                OpenPotionInventory();
-            }, !disconnected_, false, 16.0f);
-        }
-
-        const char* seatNames[2] = {"房主", "访客"};
-        std::string players;
         for (std::size_t i = 0; i < view.players.size() && i < 2; ++i)
         {
             const auto& p = view.players[i];
-            if (i > 0)
-            {
-                players += "   |   ";
-            }
-            players += seatNames[i];
-            if (static_cast<int>(i) == localSeat)
-            {
-                players += "(你)";
-            }
-            if (p.character != 0)
-            {
-                if (const auto* info = cts::content::FindCharacterInfo(
-                        static_cast<cts::battle::CharacterDefinitionId>(p.character)))
-                {
-                    players += " " + std::string(info->name);
-                }
-            }
-            players += " HP " + std::to_string(p.hp) + "/" + std::to_string(p.maxHp) +
-                       " 金币 " + std::to_string(p.gold) +
-                       " 牌组 " + std::to_string(p.deckSize);
-            if (view.phase == cts::network::OnlineAdventurePhase::Map)
-            {
-                players += p.vote >= 0 ? " 已投票" : " 未投票";
-            }
-            else if (p.done)
-            {
-                players += " 已完成";
-            }
+            const float x = 24 + i * 628.f;
+            const bool self = static_cast<int>(i) == localSeat;
+            std::string name = i == 0 ? "房主" : "访客";
+            if (self) name += "（你）";
+            if (const auto* info = p.character ? cts::content::FindCharacterInfo(
+                    static_cast<cts::battle::CharacterDefinitionId>(p.character)) : nullptr)
+                name += " " + std::string(info->name);
+            auto* role = AddLabel(name, 16, Vec2(x, 650), self ? theme::kGold : theme::kText);
+            role->setAnchorPoint(Vec2(0, 0.5f));
+            theme::FitLabelToBox(role, 145, 22);
+            if (!p.character) continue;
+            if (auto* heart = art::Icon(content_, 12, 21, 60)) heart->setPosition(x + 166, 650);
+            if (auto* coin = art::Icon(content_, 13, 21, 60)) coin->setPosition(x + 299, 650);
+            auto* hp = AddLabel(std::to_string(p.hp) + "/" + std::to_string(p.maxHp), 16,
+                                Vec2(x + 228, 650));
+            theme::FitLabelToBox(hp, 98, 22);
+            auto* gold = AddLabel(std::to_string(p.gold), 16, Vec2(x + 350, 650), theme::kGold);
+            theme::FitLabelToBox(gold, 72, 22);
+            AddLabel("牌组 " + std::to_string(p.deckSize), 15, Vec2(x + 448, 650));
+            const std::string status = view.phase == Phase::Map ? (p.vote >= 0 ? "已投票" : "未投票")
+                                                               : (p.done ? "已完成" : "");
+            AddLabel(status, 15, Vec2(x + 550, 650), theme::kTextDim);
         }
-        AddLabel(players, 15.0f, Vec2(24.0f, 650.0f), theme::kTextDim)->setAnchorPoint(
-            Vec2(0.0f, 0.5f));
 
         if (view.phase == cts::network::OnlineAdventurePhase::CharacterSelect ||
             view.phase == cts::network::OnlineAdventurePhase::AncientSelect ||
@@ -1570,22 +1642,9 @@ private:
         {
             line += " 等" + std::to_string(me.relics.size()) + "件";
         }
-        line += "   药水（" + std::to_string(me.potions.size()) + "/" +
-                std::to_string(me.potionCapacity > 0 ? me.potionCapacity : 3) + "）：";
-        if (me.potions.empty())
-        {
-            line += "无";
-        }
-        for (std::size_t i = 0; i < me.potions.size(); ++i)
-        {
-            if (i > 0)
-            {
-                line += "、";
-            }
-            line += PotionLabel(me.potions[i]);
-        }
-        AddLabel(line, 13.0f, Vec2(24.0f, 626.0f), theme::kTextDim)->setAnchorPoint(
-            Vec2(0.0f, 0.5f));
+        auto* relics = AddLabel(line, 14, Vec2(24, 625), theme::kTextDim);
+        relics->setAnchorPoint(Vec2(0, 0.5f));
+        theme::FitLabelToBox(relics, 1200, 20);
     }
 
     void Rebuild(const cts::network::OnlineAdventureView& view)
@@ -1772,8 +1831,11 @@ private:
     void BuildDisconnected()
     {
         BeginPanel("连接已断开", 660.0f, 280.0f);
-        AddLabel("与房主的连接已断开", 22.0f, Vec2(640.0f, 430.0f), theme::kHp);
-        AddLabel("当前战斗与地图进度保留在房主处，重新连接即可恢复。", 15.0f,
+        const auto& error = OnlineGame::Get().lobby().LastError();
+        auto* status = AddLabel(error.empty() ? "与房主的连接已断开" : error,
+                                22.0f, Vec2(640.0f, 430.0f), theme::kHp);
+        theme::FitLabelToBox(status, 590, 34);
+        AddLabel("若地址变化，请返回大厅搜索原房间并重新加入。", 15.0f,
                  Vec2(640.0f, 380.0f), theme::kTextDim);
         AddButton("重新连接", Size(220, 54), Vec2(540.0f, 300.0f), [this]() {
             auto& lobby = OnlineGame::Get().lobby();
@@ -2135,9 +2197,10 @@ private:
     Vec2 NodePosition(const cts::network::OnlineAdventureView& view,
                       const cts::network::OnlineMapNodeView& node) const
     {
-        const float x = 640.0f + static_cast<float>(node.column - 2) * 150.0f;
+        // Network snapshots retain StageMap columns 1..5. Only the solo view converts to 0..4.
+        const float x = kDesignWidth * 0.5f + (node.column - 3) * 150.0f;
         const float y = view.finalMap
-                            ? 330.0f + static_cast<float>(node.floor - 1) * 180.0f
+                            ? 265.0f + static_cast<float>(node.floor - 1) * 160.0f
                             : 125.0f + static_cast<float>(node.floor - 1) * 44.0f;
         return Vec2(x, y);
     }
@@ -2145,7 +2208,6 @@ private:
     void BuildMap(const cts::network::OnlineAdventureView& view, int animStep)
     {
         const bool routeDraw = view.phase == cts::network::OnlineAdventurePhase::RouteDraw;
-        float topY = view.finalMap ? 520.0f : 565.0f;
         std::vector<int> votedNodes;
         for (const auto& player : view.players)
         {
@@ -2171,7 +2233,7 @@ private:
         std::string hint;
         if (!routeDraw)
         {
-            hint = "选择路线：双方选择相同路线会直接进入；不同则随机选一条（金色=房主 青色=访客）";
+            hint = "金色为房主，青色为访客。路线不同时随机抽取。";
         }
         else if (highlightNode == view.drawChosen && animStep >= 99)
         {
@@ -2189,7 +2251,7 @@ private:
         {
             hint = "双方路线不同，正在随机抽取…";
         }
-        AddLabel(hint, 16.0f, Vec2(640.0f, topY + 32.0f),
+        AddLabel(hint, 16.0f, Vec2(kDesignWidth * 0.5f, 40.0f),
                  routeDraw ? theme::kGold : theme::kTextDim);
 
         std::map<int, Vec2> positions;
@@ -2286,7 +2348,7 @@ private:
             if (isHighlight)
             {
                 auto* tag = theme::MakeLabel("抽取中", 12.0f, Color3B(255, 235, 150));
-                tag->setPosition(Vec2(0.0f, -32.0f));
+                tag->setPosition(Vec2(66.0f, 0.0f));
                 root->addChild(tag, 6);
             }
             if (available)
@@ -2978,7 +3040,7 @@ private:
         }
         if (me.potions.size() >= static_cast<std::size_t>(me.potionCapacity) && me.potionCapacity > 0)
         {
-            AddLabel("药水栏已满，可从上方管理药水", 15.0f, Vec2(970.0f, potionY), theme::kTextDim);
+            AddLabel("药水栏已满，请在「遗物/药水」中管理", 15.0f, Vec2(970.0f, potionY), theme::kTextDim);
         }
     }
 
@@ -3145,6 +3207,7 @@ private:
     }
 
     Node* content_ = nullptr;
+    Node* menu_overlay_ = nullptr;
     Node* pickerScrollContent_ = nullptr;
     DrawNode* pickerScrollbar_ = nullptr;
     float* pickerScroll_ = nullptr;

@@ -212,11 +212,11 @@ void TutorialOverlay::Refresh(const BattleViewState* battle)
             break;
         case TutorialStep::FinalMap:
             title = "T11 · 带药水进入战斗";
-            hint = "点击标出的普通战斗节点。在下一场战斗打开左上角药水栏。";
+            hint = "点击标出的普通战斗节点。在下一场战斗点击左上角的药水。";
             break;
         case TutorialStep::PotionUse:
             title = "T11 · 实际使用药水";
-            hint = "打开左上角药水栏，点「使用」喝下药水，观察力量、敏捷和库存变化。";
+            hint = "点击左上角的药瓶喝下药水，观察力量、敏捷和库存变化。";
             break;
         case TutorialStep::FinalVictory:
             title = "T12 · 完成最后一场战斗";

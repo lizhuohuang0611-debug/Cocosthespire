@@ -28,22 +28,22 @@ bool IsVisibleInTree(const Node* node)
 
 const char* const kFontName = "Art/WenKai.ttf";
 
-const Color3B kText(232, 234, 242);
-const Color3B kTextDim(140, 147, 168);
-const Color3B kGold(242, 193, 78);
-const Color3B kHp(217, 83, 79);
-const Color3B kBlock(78, 155, 242);
-const Color3B kPoison(111, 207, 87);
-const Color3B kDisabled(110, 115, 130);
-const Color3B kAttackColor(214, 120, 110);
-const Color3B kSkillColor(110, 180, 220);
-const Color3B kPowerColor(170, 140, 220);
-const Color3B kSurface(24, 28, 40);
-const Color3B kOutline(79, 88, 116);
+const Color3B kText(226, 221, 207);
+const Color3B kTextDim(202, 193, 178);
+const Color3B kGold(237, 201, 140);
+const Color3B kHp(182, 76, 68);
+const Color3B kBlock(126, 145, 157);
+const Color3B kPoison(112, 137, 91);
+const Color3B kDisabled(161, 155, 144);
+const Color3B kAttackColor(148, 77, 67);
+const Color3B kSkillColor(83, 110, 119);
+const Color3B kPowerColor(112, 86, 110);
+const Color3B kSurface(24, 22, 24);
+const Color3B kOutline(86, 78, 70);
 
-const Color4F kPanelFill(0.117f, 0.133f, 0.188f, 1.0f);
-const Color4F kPanelBorder(0.227f, 0.259f, 0.337f, 1.0f);
-const Color4F kPanelFillLight(0.164f, 0.188f, 0.259f, 1.0f);
+const Color4F kPanelFill(0.105f, 0.095f, 0.095f, 0.98f);
+const Color4F kPanelBorder(0.30f, 0.25f, 0.20f, 0.86f);
+const Color4F kPanelFillLight(0.145f, 0.128f, 0.122f, 0.98f);
 
 void SetLabelColor(Label* label, const Color3B& color)
 {
@@ -51,6 +51,13 @@ void SetLabelColor(Label* label, const Color3B& color)
     {
         label->setTextColor(Color4B(color.r, color.g, color.b, 255));
     }
+}
+
+void FitLabelToBox(Label* label, float width, float height)
+{
+    const auto size = label->getContentSize();
+    label->setScale(std::min({1.f, width / std::max(1.f, size.width),
+                              height / std::max(1.f, size.height)}));
 }
 
 Label* MakeLabel(const std::string& text, float size, const Color3B& color)
@@ -151,15 +158,15 @@ Color3B CardColor(CardType type)
     switch (type)
     {
         case CardType::kAttack:
-            return Color3B(120, 52, 52);
+            return Color3B(106, 51, 45);
         case CardType::kSkill:
-            return Color3B(40, 84, 108);
+            return Color3B(46, 67, 73);
         case CardType::kPower:
-            return Color3B(84, 62, 124);
+            return Color3B(75, 53, 76);
         case CardType::kStatus:
-            return Color3B(70, 74, 86);
+            return Color3B(65, 62, 58);
         case CardType::kCurse:
-            return Color3B(58, 44, 60);
+            return Color3B(58, 43, 48);
     }
     return Color3B(60, 64, 76);
 }
@@ -169,24 +176,24 @@ Color3B CardRarityColor(CardRarity rarity)
     switch (rarity)
     {
         case CardRarity::kBasic:
-            return Color3B(144, 151, 168);
+            return Color3B(128, 120, 104);
         case CardRarity::kCommon:
-            return Color3B(178, 185, 201);
+            return Color3B(157, 146, 124);
         case CardRarity::kUncommon:
-            return Color3B(92, 164, 220);
+            return Color3B(103, 125, 132);
         case CardRarity::kRare:
             return kGold;
         case CardRarity::kAncient:
-            return Color3B(235, 150, 70);
+            return Color3B(157, 103, 61);
         case CardRarity::kSpecial:
-            return Color3B(170, 120, 220);
+            return Color3B(122, 91, 119);
     }
     return kOutline;
 }
 
 void AddBackground(Node* parent)
 {
-    art::Background(parent, "arena", 82);
+    art::Background(parent, "arena", 127);
 }
 
 }  // namespace theme
@@ -230,6 +237,7 @@ void FlatButton::SetText(const std::string& text)
     if (label_ != nullptr)
     {
         label_->setString(text);
+        Redraw();
     }
 }
 
@@ -250,12 +258,38 @@ void FlatButton::SetAccent(bool accent)
     Redraw();
 }
 
+void FlatButton::SetGothicMenuStyle()
+{
+    if (gothic_menu_) return;
+    gothic_menu_ = true;
+    // WenKai keeps the Chinese menu text legible; the frame and ink treatment echo the blackletter title.
+    label_->enableOutline(Color4B(12, 6, 9, 240), 2);
+    label_->enableShadow(Color4B(0, 0, 0, 210), Size(2, -2), 1);
+    label_->runAction(RepeatForever::create(Sequence::create(FadeTo::create(3.2f, 228), FadeTo::create(3.2f, 255), nullptr)));
+    gothic_frame_ = DrawNode::create();
+    const float w = getContentSize().width * 0.5f;
+    const float h = getContentSize().height * 0.5f;
+    const Color4F ink(0.72f, 0.38f, 0.25f, 0.85f);
+    gothic_frame_->drawSegment(Vec2(-w + 14, -h + 7), Vec2(w - 14, -h + 7), 0.8f, ink);
+    gothic_frame_->drawSegment(Vec2(-w + 14, h - 7), Vec2(w - 14, h - 7), 0.8f, ink);
+    gothic_frame_->drawSegment(Vec2(-w + 14, -h + 7), Vec2(-w + 6, 0), 0.8f, ink);
+    gothic_frame_->drawSegment(Vec2(-w + 6, 0), Vec2(-w + 14, h - 7), 0.8f, ink);
+    gothic_frame_->drawSegment(Vec2(w - 14, -h + 7), Vec2(w - 6, 0), 0.8f, ink);
+    gothic_frame_->drawSegment(Vec2(w - 6, 0), Vec2(w - 14, h - 7), 0.8f, ink);
+    addChild(gothic_frame_, 1);
+    gothic_frame_->setOpacity(130);
+    gothic_frame_->runAction(RepeatForever::create(Sequence::create(FadeTo::create(3.0f, 210), FadeTo::create(3.0f, 130), nullptr)));
+    gothic_frame_->runAction(RepeatForever::create(Sequence::create(EaseSineInOut::create(ScaleTo::create(3.0f, 1.015f)), EaseSineInOut::create(ScaleTo::create(3.0f, 1.0f)), nullptr)));
+    Redraw();
+}
+
 void FlatButton::SetFontSize(float size)
 {
     font_size_ = size;
     if (label_ != nullptr)
     {
         label_->setTTFConfig(TTFConfig(theme::kFontName, size));
+        Redraw();
     }
 }
 
@@ -265,11 +299,23 @@ void FlatButton::Redraw()
     {
         return;
     }
-    background_->setColor(!enabled_ ? Color3B(105, 112, 130) :
-                          pressed_ ? Color3B(165, 154, 140) :
-                          hovered_ || accent_ ? Color3B::WHITE : Color3B(193, 200, 218));
+    if (gothic_menu_)
+    {
+        background_->setColor(!enabled_ ? Color3B(52, 46, 47) : pressed_ ? Color3B(94, 55, 54) : hovered_ ? Color3B(126, 76, 68) : Color3B(66, 48, 50));
+        const auto box = getContentSize();
+        theme::FitLabelToBox(label_, box.width * 0.82f, box.height * 0.72f);
+        theme::SetLabelColor(label_, !enabled_ ? theme::kDisabled : hovered_ || accent_ ? Color3B(255, 220, 176) : Color3B(232, 221, 207));
+        label_->setPosition(0, pressed_ ? -2.0f : 0.0f);
+        gothic_frame_->setColor(hovered_ || accent_ ? Color3B(255, 220, 180) : Color3B(190, 150, 140));
+        return;
+    }
+    background_->setColor(!enabled_ ? Color3B(82, 78, 73) :
+                          pressed_ ? Color3B(150, 127, 92) :
+                          hovered_ || accent_ ? Color3B(212, 194, 160) : Color3B(160, 150, 135));
+    const auto box = getContentSize();
+    theme::FitLabelToBox(label_, box.width * 0.88f, box.height * 0.78f);
     theme::SetLabelColor(label_, !enabled_ ? theme::kDisabled :
-                         hovered_ || accent_ ? theme::kGold : theme::kText);
+        hovered_ || accent_ ? Color3B(255, 224, 167) : Color3B(252, 246, 229));
     label_->setPosition(0, pressed_ ? -2.0f : 0.0f);
 }
 

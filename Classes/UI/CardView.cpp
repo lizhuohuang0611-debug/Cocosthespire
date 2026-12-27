@@ -130,7 +130,7 @@ bool CardView::Init(const CardViewData& data)
     name_label_->setPosition(10, 72);
     addChild(name_label_, 2);
 
-    cost_label_ = theme::MakeLabel(data.CostLabel(), 18.0f, Color3B(24, 26, 34));
+    cost_label_ = theme::MakeLabel(data.CostLabel(), 20.0f, theme::kText);
     cost_label_->setPosition(-55, 81);
     cost_label_->enableOutline(Color4B::BLACK, 2);
     addChild(cost_label_, 4);
@@ -192,8 +192,8 @@ void CardView::BuildDescriptionText()
         description_text_ = nullptr;
     }
 
-    const Color3B base_color = data_.playable ? Color3B(222, 226, 238)
-                                               : Color3B(160, 164, 178);
+    const Color3B base_color = data_.playable ? Color3B(246, 237, 216)
+                                               : Color3B(205, 197, 183);
     std::vector<NumberReplacement> replacements;
     CollectNumberReplacement(data_.description, data_.base_damage, attack_preview_.value_or(data_.damage), "点伤害",
                              replacements);
@@ -283,6 +283,8 @@ void CardView::Redraw()
             illustration_ = art::Icon(this, 8, kCardWidth, -1);
         else if (slot >= 325)
             illustration_ = art::Tile(this, "cooperative", slot - 325, 3, 2, 146, 204, -1);
+        else if (slot >= 300)
+            illustration_ = art::Tile(this, "cards12", slot - 300, 4, 3, 146, 204, -1);
         else
             illustration_ = art::Tile(this, "cards" + std::to_string(slot / 25), slot % 25,
                                       5, 5, 146, 204, -1);
@@ -339,15 +341,19 @@ void CardView::Redraw()
 void CardView::RefreshDetails()
 {
     const bool details = hovered_ || inspecting_ || targeting_;
-    if (nameplate_) nameplate_->setPosition(details ? 8 : 0, details ? 81 : -77);
-    name_label_->setPosition(details ? 10 : 0, details ? 81 : -77);
+    if (nameplate_)
+    {
+        nameplate_->setPosition(details ? 16 : 0, details ? 81 : -77);
+        nameplate_->setScaleX((details ? 110.f : 146.f) / nameplate_->getContentSize().width);
+    }
+    name_label_->setPosition(details ? 16 : 0, details ? 81 : -77);
     if (illustration_)
     {
         const int value = details ? 39 : (data_.playable || !hand_hover_ ? 255 : 156);
         illustration_->setColor(Color3B(value, value, value));
     }
     if (frame_)
-        frame_->setColor(details ? Color3B::WHITE : theme::CardRarityColor(data_.rarity));
+        frame_->setColor(details ? Color3B(205, 196, 180) : Color3B(174, 164, 148));
     type_label_->setVisible(details);
     description_text_->setVisible(details);
     infection_badge_->setVisible(details && data_.infection > 0);

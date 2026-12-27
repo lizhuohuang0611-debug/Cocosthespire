@@ -469,7 +469,10 @@ bool RemoveSaveFiles(const std::string& path)
 
 std::string MultiplayerSaveDirectory()
 {
-#if defined(_WIN32)
+#if defined(__ANDROID__)
+    // 未取得应用私有目录时，沿用空路径的存档错误处理。
+    return {};
+#elif defined(_WIN32)
     for (const wchar_t* name : {L"CTS_MULTI_SAVE_DIR", L"CTS_SAVE_DIR"})
     {
         const DWORD size = GetEnvironmentVariableW(name, nullptr, 0);

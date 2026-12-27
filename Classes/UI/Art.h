@@ -16,7 +16,8 @@ inline cocos2d::Sprite* Tile(cocos2d::Node* parent, const std::string& sheet, in
     const auto size = sprite->getContentSize();
     const float cellWidth = size.width / columns;
     const float cellHeight = size.height / rows;
-    const float inset = columns == 1 ? 0.0f : 4.0f;
+    // Painted card seams can drift up to six source pixels from a uniform grid.
+    const float inset = columns == 1 ? 0.0f : sheet.compare(0, 5, "cards") == 0 ? 8.0f : 4.0f;
     const cocos2d::Rect cell(cellWidth * (index % columns) + inset,
                              cellHeight * (index / columns) + inset,
                              cellWidth - inset * 2, cellHeight - inset * 2);
@@ -66,7 +67,7 @@ inline void Room(cocos2d::Node* parent, NodeType type, float size, bool cleared)
 
 inline cocos2d::Sprite* Plaque(cocos2d::Node* parent, float width, float height)
 {
-    return Tile(parent, "plaque", 0, 1, 1, width, height * 2.15f);
+    return Tile(parent, "plaque", 0, 1, 1, width, height * 1.08f);
 }
 
 inline void Background(cocos2d::Node* parent, const std::string& sheet, int brightness)

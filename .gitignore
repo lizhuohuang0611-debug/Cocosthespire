@@ -16,3 +16,12 @@ cmake_install.cmake
 *.exe
 *.dll
 *.lib
+
+# Android 本机工具链路径与构建产物
+/proj.android/local.properties
+/proj.android/.gradle/
+/proj.android/.idea/
+/proj.android/build/
+/proj.android/app/build/
+/proj.android/app/.externalNativeBuild/
+/proj.android/app/.cxx/

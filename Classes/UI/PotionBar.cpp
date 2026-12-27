@@ -55,22 +55,21 @@ bool PotionBar::Init()
     {
         return false;
     }
-    setAnchorPoint(Vec2(0.0f, 0.5f));
+    setAnchorPoint(Vec2::ZERO);
     setContentSize(Size(kSlotGap * capacity_, 56.0f));
     return true;
 }
 
 void PotionBar::SetPotions(const std::vector<cts::content::PotionId>& potions,
-                           std::size_t capacity, bool in_battle)
+                           std::size_t capacity)
 {
     const std::size_t next_capacity = std::max<std::size_t>(1, capacity);
-    if (!centers_.empty() && potions_ == potions && capacity_ == next_capacity && in_battle_ == in_battle)
+    if (!centers_.empty() && potions_ == potions && capacity_ == next_capacity)
     {
         return;
     }
     potions_ = potions;
     capacity_ = next_capacity;
-    in_battle_ = in_battle;
     Rebuild();
 }
 
@@ -95,10 +94,10 @@ void PotionBar::Rebuild()
         const auto* info = filled ? cts::content::FindPotionInfo(potions_[i]) : nullptr;
         const Color3B color = PotionColor(info);
         theme::FillRoundRect(slot, rect, 10.0f,
-                             theme::ToColor4F(filled ? Color3B(25, 29, 41) : Color3B(17, 20, 29),
+                             theme::ToColor4F(filled ? theme::kSurface : Color3B(17, 15, 14),
                                               0.96f));
         theme::StrokeRoundRect(slot, rect, 10.0f,
-                               theme::ToColor4F(filled ? color : Color3B(70, 78, 98),
+                               theme::ToColor4F(filled ? color : theme::kOutline,
                                                 filled ? 0.95f : 0.7f),
                                filled ? 2.0f : 1.0f);
         addChild(slot);
@@ -176,7 +175,8 @@ void PotionBar::ShowTooltip(int index)
     float x = centers_[static_cast<std::size_t>(index)].x - 12.0f;
     const float origin = convertToWorldSpace(Vec2::ZERO).x;
     x = std::clamp(x, 12.0f - origin, kDesignWidth - width - 12.0f - origin);
-    tooltip_->setPosition(x, in_battle_ ? height + 32 : -28);
+    const float world_y = convertToWorldSpace(Vec2::ZERO).y;
+    tooltip_->setPosition(x, world_y < height + 40 ? height + 30 : -30);
     addChild(tooltip_, 5000);
 }
 

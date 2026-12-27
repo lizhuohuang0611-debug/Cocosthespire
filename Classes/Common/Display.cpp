@@ -4,6 +4,18 @@
 #include "cocos2d.h"
 
 namespace cocosthespire {
+#if CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID
+// 安卓窗口由 Activity 管理，游戏始终以全屏模式显示。
+bool IsFullscreen()
+{
+    return true;
+}
+
+bool ToggleFullscreen()
+{
+    return IsFullscreen();
+}
+#else
 namespace {
 
 cocos2d::GLViewImpl* GetDesktopView()
@@ -38,4 +50,5 @@ bool ToggleFullscreen()
     return view->isFullscreen();
 }
 
+#endif
 } // namespace cocosthespire

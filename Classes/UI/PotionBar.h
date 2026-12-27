@@ -14,8 +14,7 @@ class PotionBar : public cocos2d::Node
 public:
     static PotionBar* Create();
 
-    void SetPotions(const std::vector<cts::content::PotionId>& potions, std::size_t capacity,
-                    bool in_battle);
+    void SetPotions(const std::vector<cts::content::PotionId>& potions, std::size_t capacity);
     void SetUseHandler(const std::function<void(std::size_t)>& handler)
     {
         use_handler_ = handler;
@@ -34,7 +33,6 @@ private:
 
     std::vector<cts::content::PotionId> potions_;
     std::size_t capacity_ = 3;
-    bool in_battle_ = false;
     std::vector<cocos2d::Vec2> centers_;
     cocos2d::Node* tooltip_ = nullptr;
     int hovered_ = -1;

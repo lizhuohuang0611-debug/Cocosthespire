@@ -86,8 +86,7 @@ private:
     void CloseInspection();
     void CloseInspectionIfInterrupted();
 
-    void BuildPotionButton();
-    void RefreshPotionButton();
+    void RefreshPotionPanel();
     void ShowPotions();
     void ShowPotionTargets(std::size_t slot, int potion_id, const battle::PotionDefinition& definition);
     void OnPotionClicked(std::size_t slot, int potion_id);
@@ -119,6 +118,7 @@ private:
     void OnlineTick();
     void LeaveOnlineToMainMenu();
     void LeaveOnlineToMap();
+    bool SaveOnlineAndQuit();
     void LeaveBossTest(BossTestResult result);
     void ResolveEvents(bool refresh_if_idle = true);
     void PlayNextEvent(float dt);
@@ -166,11 +166,11 @@ private:
     cocos2d::Label* turn_label_ = nullptr;
     cocos2d::Label* gold_label_ = nullptr;
     cocos2d::Label* pause_status_label_ = nullptr;
+    cocos2d::Label* player_state_label_ = nullptr;
     cocos2d::Label* ally_state_label_ = nullptr;
     cocos2d::Label* play_notice_ = nullptr;
     FlatButton* end_turn_button_ = nullptr;
     PotionBar* potion_bar_ = nullptr;
-    FlatButton* potion_button_ = nullptr;
     cocos2d::Node* potion_panel_ = nullptr;
     std::vector<int> displayed_potions_;
     bool potion_actions_enabled_ = false;

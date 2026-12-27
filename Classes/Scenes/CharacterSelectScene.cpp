@@ -30,6 +30,7 @@ namespace {
 
 constexpr float kPanelWidth = 354.0f;
 constexpr float kPanelHeight = 476.0f;
+const Rect kSeedField(56, 36, 334, 50);
 
 unsigned MakeRunSeed()
 {
@@ -80,13 +81,15 @@ private:
 
         const int hero = static_cast<int>(data.id);
         background_ = art::Tile(this, "cast", hero, 3, 1, kPanelWidth, kPanelHeight, -1);
-        const char* titles[] = {"残阳骑士", "翠羽药师", "夜雨刀客"};
+        const char* titles[] = {"铁誓骑士", "灰疫药师", "影刃刺客"};
         auto* name = theme::MakeLabel(titles[hero], 35, theme::kGold);
+        name->enableOutline(Color4B::BLACK, 2);
         name->enableShadow(Color4B::BLACK, Size(1, -2));
         name->setPosition(0, -146);
         addChild(name);
         auto* stats = theme::MakeLabel(data.name + "   生命 " + std::to_string(data.max_hp) +
                                       "   " + data.starting_relic, 19);
+        stats->enableOutline(Color4B::BLACK, 2);
         stats->setPosition(0, -195);
         if (stats->getContentSize().width > 320)
             stats->setScale(320 / stats->getContentSize().width);
@@ -112,7 +115,7 @@ private:
     void Redraw()
     {
         if (background_)
-            background_->setColor(selected_ ? Color3B::WHITE : Color3B(172, 180, 196));
+            background_->setColor(selected_ ? Color3B::WHITE : Color3B(180, 172, 158));
         stopAllActions();
         runAction(EaseSineOut::create(ScaleTo::create(0.18f, selected_ ? 1.04f : 1.0f)));
     }
@@ -176,16 +179,16 @@ public:
         start_button_->SetAccent(true);
         start_button_->SetEnabled(false);
         start_button_->SetOnDisabledClick([this]() { Toast::Show(this, "请先选择一名角色"); });
-        start_button_->setPosition(kDesignWidth * 0.5f, 78.0f);
+        start_button_->setPosition(1052.0f, 61.0f);
         addChild(start_button_);
 
         // 本局种子：默认随机，可重掷或手动输入；开始冒险与先古抽取都使用这里显示的种子。
         run_seed_ = MakeRunSeed();
         seed_box_ = DrawNode::create();
         addChild(seed_box_, 20);
-        seed_label_ = theme::MakeLabel("", 15.0f, theme::kGold);
+        seed_label_ = theme::MakeLabel("", 18.0f, theme::kGold);
         seed_label_->setAnchorPoint(Vec2(0, 0.5f));
-        seed_label_->setPosition(54.0f, 72.0f);
+        seed_label_->setPosition(kSeedField.getMinX() + 16, kSeedField.getMidY());
         addChild(seed_label_, 21);
 
         auto* seed_touch = EventListenerTouchOneByOne::create();
@@ -195,7 +198,7 @@ public:
             {
                 return false;
             }
-            return Rect(40.0f, 56.0f, 380.0f, 32.0f).containsPoint(touch->getLocation());
+            return kSeedField.containsPoint(convertTouchToNodeSpace(touch));
         };
         seed_touch->onTouchEnded = [this](Touch*, Event*) {
             if (ancient_modal_ != nullptr)
@@ -218,7 +221,7 @@ public:
             run_seed_ = MakeRunSeed();
             RefreshSeedLabel();
         });
-        reroll->setPosition(240.0f, 36.0f);
+        reroll->setPosition(632.0f, 61.0f);
         addChild(reroll);
 
         seed_input_button_ = FlatButton::Create("输入种子", Size(130, 40), [this]() {
@@ -235,7 +238,7 @@ public:
             seed_input_text_.clear();
             RefreshSeedLabel();
         });
-        seed_input_button_->setPosition(370.0f, 36.0f);
+        seed_input_button_->setPosition(480.0f, 61.0f);
         addChild(seed_input_button_);
 
         auto* keyboard = EventListenerKeyboard::create();
@@ -309,8 +312,7 @@ private:
         if (seed_box_ != nullptr)
         {
             seed_box_->clear();
-            const Rect rect(40.0f, 56.0f, 380.0f, 32.0f);
-            theme::DrawPanel(seed_box_, rect, 6.0f,
+            theme::DrawPanel(seed_box_, kSeedField, 6.0f,
                              theme::ToColor4F(Color3B(26, 29, 40), 0.96f),
                              theme::ToColor4F(seed_input_active_ ? theme::kGold
                                                                  : Color3B(70, 76, 94),
@@ -319,7 +321,7 @@ private:
         if (seed_input_active_)
         {
             const std::string content =
-                seed_input_text_.empty() ? std::string("请输入 1～10 位数字")
+                seed_input_text_.empty() ? std::string("1～10 位数字")
                                          : seed_input_text_ + "|";
             seed_label_->setString("输入种子：" + content);
             theme::SetLabelColor(seed_label_, theme::kText);
@@ -329,6 +331,7 @@ private:
             seed_label_->setString("本局种子：" + std::to_string(run_seed_));
             theme::SetLabelColor(seed_label_, theme::kGold);
         }
+        theme::FitLabelToBox(seed_label_, kSeedField.size.width - 32, 36);
         if (seed_input_button_ != nullptr)
         {
             seed_input_button_->SetText(seed_input_active_ ? "确认种子" : "输入种子");
