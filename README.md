@@ -1,24 +1,21 @@
-# CocosTheSpire · 网络通信与联机协作
+# 网络通信与双人联机
 
-**李欣桐** · `feature/d-network` · [分支提交记录](https://github.com/lizhuohuang0611-debug/Cocosthespire/commits/feature/d-network/)
+本模块负责局域网内的房间发现、连接管理、指令传输和战斗状态同步。房主运行战斗核心并保存冒险进度，访客提交操作，两端根据房主返回的结果更新画面。
 
-负责通信协议、局域网房间发现、双人大厅、指令传输与状态同步，并参与主菜单和战斗界面设计。该分支保留了联机大厅与房主冒险管理的开发阶段。
+## 房间发现与连接
 
-## 两名玩家如何进入同一场战斗
+访客通过 UDP 广播查找局域网内的房间，也可以输入房主地址、TCP 端口和房间号直接加入。连接建立后，房主将连接绑定到玩家席位，并向双方同步加入、准备和取消准备等状态。
 
-1. [RoomDiscovery.cpp](Classes/Network/RoomDiscovery.cpp)　通过 UDP 搜索局域网房间。访客也可按房主地址、TCP 端口和房间号手动加入。
-2. [OnlineLobby.cpp](Classes/Network/OnlineLobby.cpp)　管理建房、加入、准备和连接状态，为联机大厅提供操作入口。
-3. [Codec.cpp](Classes/Protocol/Codec.cpp)　在 TCP 字节流与游戏消息之间转换，校验帧头、版本和负载长度。
-4. [AdventureRunHost.cpp](Classes/Network/AdventureRunHost.cpp)　由房主维护冒险进度，组织战斗入场和奖励写回。恢复房间战斗时使用新的战斗编号，隔离旧指令。
+## 指令传输与状态同步
 
-## 验证与阅读
+1. 访客出牌时，客户端将卡牌、目标和命令编号编码为消息，通过 TCP 发给房主。接收端根据帧头记录的长度还原完整消息。
+2. 房主根据连接确认玩家身份，将命令交给战斗核心校验和结算。重复发送的同一命令会返回已有回执，避免重复扣费或造成伤害。
+3. 房主将操作结果返回发起者，并向双方分发战斗快照和事件。客户端根据版本更新画面，按事件编号去重。发现状态缺口时，可请求完整快照。
 
-先看[协议测试](tests/protocol/ProtocolCodecTests.cpp)和[大厅回环测试](tests/integration/OnlineLobbyTests.cpp)，再看[冒险联机测试](tests/integration/AdventureRunOnlineTests.cpp)。后续的[整局联机](https://github.com/lizhuohuang0611-debug/Cocosthespire/blob/main/Classes/Network/OnlineAdventure.cpp)与[重连存档](https://github.com/lizhuohuang0611-debug/Cocosthespire/blob/main/Classes/Network/OnlineSessionSave.cpp)见主线。
+## 断线恢复与冒险进度
 
-## 代表提交
+房主保留进入房间前的检查点。访客断线后，双方重新进入战斗时使用新的战斗编号，旧指令无法作用于重开的战斗。正常结束战斗后，房主记录结算结果，并分别处理两名玩家的选牌奖励。
 
-- [`2b8670a`](https://github.com/lizhuohuang0611-debug/Cocosthespire/commit/2b8670a72d78fe22a80f08222cf1593356d38697) feat(network): add UDP LAN room discovery and TCP join integration
-- [`8436085`](https://github.com/lizhuohuang0611-debug/Cocosthespire/commit/84360854c325377a035fbe103e22108c93260c97) feat(network): host adventure authority, protocol v5 tests and online lobby
-- [`5d4b1f9`](https://github.com/lizhuohuang0611-debug/Cocosthespire/commit/5d4b1f906bea74af8f44913891cbaf956ea3f47f) feat(ui): D 的 UI 设计补充
+## 界面设计
 
-[项目首页与运行说明](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/main) · [团队集成分支](https://github.com/lizhuohuang0611-debug/Cocosthespire/tree/develop)
+联机大厅展示房间列表、双方准备状态和连接反馈。界面工作还包括主菜单视觉设计、战斗布局和药水栏位置调整。
