@@ -30,6 +30,7 @@ extern const cocos2d::Color4F kPanelFill;
 extern const cocos2d::Color4F kPanelBorder;
 extern const cocos2d::Color4F kPanelFillLight;
 
+void FitLabelToBox(cocos2d::Label* label, float width, float height);
 cocos2d::Label* MakeLabel(const std::string& text, float size,
                           const cocos2d::Color3B& color = kText);
 cocos2d::Label* MakeWrappedLabel(const std::string& text, float size, float width,

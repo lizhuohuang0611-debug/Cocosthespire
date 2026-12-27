@@ -100,7 +100,8 @@ bool HealthBar::Init(float width, bool show_text)
     bar_ = DrawNode::create();
     addChild(bar_);
 
-    text_ = theme::MakeLabel("", 13.0f);
+    text_ = theme::MakeLabel("", 14.0f, Color3B(255, 247, 232));
+    text_->enableOutline(Color4B(16, 10, 9, 240), 1);
     text_->setPosition(width * 0.5f, kBarHeight * 0.5f);
     addChild(text_, 2);
 
@@ -178,8 +179,8 @@ void HealthBar::Redraw()
     bar_->clear();
 
     const Rect outer(0, 0, width_, kBarHeight);
-    theme::FillRoundRect(bar_, outer, 6.0f, theme::ToColor4F(Color3B(28, 31, 42)));
-    theme::StrokeRoundRect(bar_, outer, 6.0f, theme::ToColor4F(Color3B(64, 70, 90)), 1.0f);
+    theme::FillRoundRect(bar_, outer, 6.0f, theme::ToColor4F(Color3B(31, 23, 23)));
+    theme::StrokeRoundRect(bar_, outer, 6.0f, theme::ToColor4F(Color3B(122, 99, 74)), 1.0f);
 
     constexpr float inset = 1.5f;
     const float inner_width = width_ - 2.0f * inset;
@@ -195,7 +196,7 @@ void HealthBar::Redraw()
         {
             // The easing tail is not part of the current HP or its forecast.
             if (ratio > live)
-                DrawFill(bar_, shape_at(ratio), theme::LerpColor(theme::kHp, Color3B(28, 31, 42), 0.55f), 0.0f);
+                DrawFill(bar_, shape_at(ratio), theme::LerpColor(theme::kHp, Color3B(31, 23, 23), 0.55f), 0.0f);
             const auto outline = shape_at(live);
             const float split = inset + inner_width * safe;
             // Both segments share the same rounded silhouette. Only the color changes at the split.
@@ -212,6 +213,7 @@ void HealthBar::Redraw()
     if (show_text_)
     {
         text_->setString(std::to_string(hp_) + "/" + std::to_string(max_hp_));
+        theme::FitLabelToBox(text_, width_ - 8, kBarHeight + 1);
     }
 
     block_badge_->clear();
@@ -220,6 +222,7 @@ void HealthBar::Redraw()
     if (block_ > 0)
     {
         block_text_->setString(std::to_string(block_));
+        theme::FitLabelToBox(block_text_, 28, 20);
     }
 }
 
