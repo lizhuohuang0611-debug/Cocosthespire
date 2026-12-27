@@ -42,6 +42,7 @@ namespace cocosthespire {
 namespace {
 
 constexpr float kNodeRadius = 21.0f;
+constexpr float kMapViewportBottom = 108.0f;
 constexpr float kEventOptionWidth = 540.0f;
 constexpr float kEventOptionLabelWidth = 516.0f;
 
@@ -115,12 +116,12 @@ public:
         BuildHeader();
         // 地图内容高于屏幕，放进裁剪容器里上下滚动（类似原版地图）。
         auto* stencil = DrawNode::create();
-        stencil->drawSolidRect(Vec2(0, 70), Vec2(kDesignWidth, MapViewportTop()), Color4F(1, 1, 1, 1));
+        stencil->drawSolidRect(Vec2(0, kMapViewportBottom), Vec2(kDesignWidth, MapViewportTop()), Color4F(1, 1, 1, 1));
         auto* clip = ClippingNode::create(stencil);
         clip->setAlphaThreshold(0.05f);
         addChild(clip, 5);
         map_content_ = Node::create();
-        map_content_->setPosition(0, 70.0f);
+        map_content_->setPosition(0, kMapViewportBottom);
         clip->addChild(map_content_);
 
         auto* drag = EventListenerTouchOneByOne::create();
@@ -207,14 +208,6 @@ public:
         };
         getEventDispatcher()->addEventListenerWithSceneGraphPriority(keys, this);
 
-        if (tutorial_)
-        {
-            auto* legend = theme::MakeLabel(
-                "沿连线前进：战 普通战斗　精 精英　火 火堆　宝 宝箱　商 商店　事 事件　首 首领",
-                16.0f, theme::kTextDim);
-            legend->setPosition(kDesignWidth * 0.5f, 527.0f);
-            addChild(legend, 21);
-        }
         auto* scroll_hint = theme::MakeLabel("拖动地图或滚轮上下滚动", 13.0f, theme::kTextDim);
         scroll_hint->setPosition(kDesignWidth * 0.5f, 38.0f);
         addChild(scroll_hint, 21);
@@ -245,6 +238,7 @@ public:
         addChild(room_exit_button_, 105);
 
         BuildMap();
+        BuildLegend();
         RefreshHeader();
         if (tutorial_)
         {
@@ -304,6 +298,21 @@ private:
 
     float MapViewportTop() const { return tutorial_ ? 512.0f : 624.0f; }
 
+    struct LegendItem
+    {
+        NodeType type = NodeType::kBattle;
+        Node* node = nullptr;
+        DrawNode* hover = nullptr;
+        Rect rect;
+    };
+
+    struct MapNodeVisual
+    {
+        NodeType type = NodeType::kBattle;
+        Node* root = nullptr;
+        Node* highlight = nullptr;
+    };
+
     bool CanEnterTutorialNode(const MapNode& node) const
     {
         if (!tutorial_ || tutorial_leaving_ || node.id != tutorial_->controller.TargetNode()) return false;
@@ -318,6 +327,7 @@ private:
 
     void ShowTutorialFailure(const char* message)
     {
+        ClearNodeTypeHighlight();
         tutorial_menu_open_ = false;
         CloseModal();
         tutorial_->controller.Fail();
@@ -341,12 +351,14 @@ private:
             pending_room_resume_ >= 0 || isScheduled("resume_room")) return;
         if (const auto* run = Session().run())
         {
+            ClearNodeTypeHighlight();
             recap_ = RunRecap::Open(this, run->Statistics(), [this]() { recap_ = nullptr; });
         }
     }
 
     void PresentCard(const CardData& card, const char* title, const CardData* previous = nullptr)
     {
+        ClearNodeTypeHighlight();
         card_receipt_open_ = ShowCardReceipt(this, card, title, [this]() {
             card_receipt_open_ = false;
         }, previous) != nullptr;
@@ -362,6 +374,7 @@ private:
         }
 
         // Leave the current picker/receipt untouched so cancelling keeps its exact selection.
+        ClearNodeTypeHighlight();
         room_exit_dialog_ = Node::create();
         auto* veil = DrawNode::create();
         veil->drawSolidRect(Vec2::ZERO, Vec2(kDesignWidth, kDesignHeight), Color4F(0, 0, 0, 0.7f));
@@ -405,6 +418,7 @@ private:
 
     Node* BeginModal(const std::string& title, float height, float width = 620.0f)
     {
+        ClearNodeTypeHighlight();
         CloseModal();
         room_exit_button_->setVisible(false);
         modal_options_.clear();
@@ -2662,12 +2676,142 @@ private:
         scroll_ = std::max(min_scroll_, std::min(0.0f, value));
         if (map_content_ != nullptr)
         {
-            map_content_->setPositionY(70.0f + scroll_);
+            map_content_->setPositionY(kMapViewportBottom + scroll_);
         }
+    }
+
+    void ApplyNodeTypeHighlight(int type)
+    {
+        legend_hover_type_ = type;
+        for (auto& visual : map_node_visuals_)
+        {
+            if (visual.highlight != nullptr)
+            {
+                visual.highlight->setVisible(type >= 0 &&
+                                             static_cast<int>(visual.type) == type);
+            }
+        }
+        for (auto& item : legend_items_)
+        {
+            if (item.hover != nullptr)
+            {
+                item.hover->setVisible(type >= 0 && static_cast<int>(item.type) == type);
+            }
+        }
+    }
+
+    void ClearNodeTypeHighlight()
+    {
+        ApplyNodeTypeHighlight(-1);
+    }
+
+    void UpdateLegendHover(const Vec2& point)
+    {
+        int hovered = -1;
+        if (modal_ == nullptr && deck_panel_ == nullptr && recap_ == nullptr &&
+            !card_receipt_open_ && map_preview_ == nullptr && room_exit_dialog_ == nullptr)
+        {
+            for (const auto& item : legend_items_)
+            {
+                if (item.rect.containsPoint(point))
+                {
+                    hovered = static_cast<int>(item.type);
+                    break;
+                }
+            }
+        }
+        if (hovered != legend_hover_type_)
+        {
+            ApplyNodeTypeHighlight(hovered);
+        }
+    }
+
+    void BuildLegend()
+    {
+        legend_items_.clear();
+        legend_hover_type_ = -1;
+        auto* legend = Node::create();
+        legend->setLocalZOrder(30);
+        addChild(legend);
+
+        constexpr float bar_x = 40.0f;
+        constexpr float bar_y = 62.0f;
+        constexpr float bar_width = 1200.0f;
+        constexpr float bar_height = 42.0f;
+        auto* bar = DrawNode::create();
+        theme::DrawPanel(bar, Rect(bar_x, bar_y, bar_width, bar_height), 10.0f,
+                         theme::ToColor4F(Color3B(16, 18, 26), 0.92f),
+                         theme::ToColor4F(theme::kGold, 0.35f));
+        legend->addChild(bar);
+
+        const NodeType types[] = {
+            NodeType::kBattle, NodeType::kElite, NodeType::kRest, NodeType::kTreasure,
+            NodeType::kBoss, NodeType::kShop, NodeType::kEvent, NodeType::kDragon};
+        const char* names[] = {"普通战斗", "精英", "火堆", "宝箱",
+                               "首领", "商店", "事件", "巨龙"};
+        constexpr int count = 8;
+        const float item_width = bar_width / count;
+        for (int i = 0; i < count; ++i)
+        {
+            const NodeType type = types[i];
+            const float center_x = bar_x + item_width * (static_cast<float>(i) + 0.5f);
+            const float center_y = bar_y + bar_height * 0.5f;
+            auto* item = Node::create();
+            item->setPosition(center_x, center_y);
+            legend->addChild(item, 1);
+
+            auto* hover = DrawNode::create();
+            theme::DrawPanel(hover,
+                             Rect(-item_width * 0.5f + 3.0f, -bar_height * 0.5f + 3.0f,
+                                  item_width - 6.0f, bar_height - 6.0f),
+                             8.0f, theme::ToColor4F(theme::kGold, 0.16f),
+                             theme::ToColor4F(theme::kGold, 0.75f));
+            hover->setVisible(false);
+            item->addChild(hover, 0);
+
+            auto* label = theme::MakeLabel(names[i], 14.0f, theme::kText);
+            constexpr float icon_size = 26.0f;
+            constexpr float gap = 6.0f;
+            const float label_width = label->getContentSize().width;
+            const float total_width = icon_size + gap + label_width;
+            const float left = -total_width * 0.5f;
+            auto* icon_holder = Node::create();
+            icon_holder->setPosition(left + icon_size * 0.5f, 0.0f);
+            item->addChild(icon_holder, 1);
+            art::Room(icon_holder, type, icon_size, false);
+            label->setAnchorPoint(Vec2(0.0f, 0.5f));
+            label->setPosition(left + icon_size + gap, 0.0f);
+            item->addChild(label, 1);
+
+            legend_items_.push_back(
+                {type, item, hover,
+                 Rect(bar_x + item_width * static_cast<float>(i), bar_y, item_width,
+                      bar_height)});
+        }
+
+        auto* swallow = EventListenerTouchOneByOne::create();
+        swallow->setSwallowTouches(true);
+        swallow->onTouchBegan = [=](Touch* touch, Event*) {
+            const Vec2 point = touch->getLocation();
+            return point.x >= bar_x && point.x <= bar_x + bar_width &&
+                   point.y >= bar_y && point.y <= bar_y + bar_height;
+        };
+        bar->getEventDispatcher()->addEventListenerWithSceneGraphPriority(swallow, bar);
+
+        auto* mouse = EventListenerMouse::create();
+        mouse->onMouseMove = [this](Event* event) {
+            auto* mouse_event = dynamic_cast<EventMouse*>(event);
+            if (mouse_event != nullptr)
+            {
+                UpdateLegendHover(mouse_event->getLocationInView());
+            }
+        };
+        legend->getEventDispatcher()->addEventListenerWithSceneGraphPriority(mouse, legend);
     }
 
     void BuildMap()
     {
+        map_node_visuals_.clear();
         map_content_->removeAllChildren();
         auto& session = Session();
         const auto& nodes = session.map().nodes();
@@ -2700,12 +2844,24 @@ private:
             auto* button = CreateNodeButton(node, positions[node.id], is_available,
                                             node.id == session.current_node());
             map_content_->addChild(button, is_available ? 5 : 2);
+            auto* highlight = DrawNode::create();
+            highlight->drawSolidCircle(Vec2::ZERO, kNodeRadius + 14.0f, 0, 32,
+                                       theme::ToColor4F(theme::kGold, 0.16f));
+            highlight->drawCircle(Vec2::ZERO, kNodeRadius + 14.0f, 0, 32, false,
+                                  theme::ToColor4F(theme::kGold, 0.95f));
+            highlight->setVisible(false);
+            button->addChild(highlight, -2);
+            MapNodeVisual visual;
+            visual.type = node.type;
+            visual.root = button;
+            visual.highlight = highlight;
+            map_node_visuals_.push_back(visual);
             max_y = std::max(max_y, positions[node.id].y);
         }
 
         // 内容总高与可滚动范围；进入地图时滚到当前位置（没有则停在底部）。
         content_height_ = max_y + 90.0f;
-        min_scroll_ = std::min(0.0f, MapViewportTop() - 70.0f - content_height_);
+        min_scroll_ = std::min(0.0f, MapViewportTop() - kMapViewportBottom - content_height_);
         const int target_node = tutorial_ ? tutorial_->controller.TargetNode() : -1;
         const int focus_node = target_node >= 0 ? target_node : session.current_node();
         if (focus_node >= 0)
@@ -2721,6 +2877,7 @@ private:
             scroll_ = 0.0f;
         }
         SetScroll(scroll_);
+        ApplyNodeTypeHighlight(legend_hover_type_);
     }
 
     Node* CreateNodeButton(const MapNode& node, const Vec2& position, bool available, bool current)
@@ -2767,7 +2924,7 @@ private:
             listener->setSwallowTouches(true);
             listener->onTouchBegan = [this, root](Touch* touch, Event*) {
                 const Vec2 point = touch->getLocation();
-                if (point.y < 70.0f || point.y > MapViewportTop())
+                if (point.y < kMapViewportBottom || point.y > MapViewportTop())
                 {
                     return false;
                 }
@@ -2775,7 +2932,7 @@ private:
             };
             listener->onTouchEnded = [this, root, node](Touch* touch, Event*) {
                 const Vec2 point = touch->getLocation();
-                if (point.y < 70.0f || point.y > MapViewportTop())
+                if (point.y < kMapViewportBottom || point.y > MapViewportTop())
                 {
                     return;
                 }
@@ -2906,6 +3063,7 @@ private:
     void ShowMapPreview()
     {
         CloseMapPreview();
+        ClearNodeTypeHighlight();
         map_preview_ = Node::create();
         map_preview_->setLocalZOrder(190);
         addChild(map_preview_);
@@ -2953,6 +3111,7 @@ private:
 
     void ToggleDeck()
     {
+        ClearNodeTypeHighlight();
         if (deck_panel_ != nullptr)
         {
             DeferRemove(deck_panel_);
@@ -3117,6 +3276,9 @@ private:
     Node* modal_ = nullptr;
     Node* top_bar_ = nullptr;
     Node* map_preview_ = nullptr;
+    std::vector<LegendItem> legend_items_;
+    std::vector<MapNodeVisual> map_node_visuals_;
+    int legend_hover_type_ = -1;
     Node* card_picker_content_ = nullptr;
     Node* card_picker_preview_ = nullptr;
     DrawNode* card_picker_scrollbar_ = nullptr;
