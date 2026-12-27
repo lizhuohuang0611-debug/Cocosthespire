@@ -68,7 +68,12 @@ CocosTheSpire 是本组开发的一款基于 C++17 和 Cocos2d-x 4.0 的卡组�
 
 ## 版本与运行
 
-当前源码版本为 **v1.0.0**，包含 Windows 和 Android 两个部分。Release也已发布在本仓库中。
+当前源码版本为 **v1.0.0**。在 [GitHub Releases](https://github.com/lizhuohuang0611-debug/Cocosthespire/releases) 中选择对应版本，下载适合设备的安装包。
+
+- **Windows**：下载 `CocosTheSpire-v1.0.0-Win32.zip`，完整解压后运行 `CocosTheSpire-v1.0.0.exe`。
+- **Android**：使用 Android 7.0（API 24）及以上的 ARM64 设备，下载 `CocosTheSpire-v1.0.0-Android-arm64-v8a.apk`。在手机上打开 APK，按系统提示允许当前来源安装应用。安装后点击「尖塔回响」进入游戏。
+
+安卓调试包与正式包使用不同的签名。若手机上已安装同包名的调试版，系统可能拒绝覆盖安装。卸载前请先备份存档。
 
 ## 操作说明
 
@@ -87,7 +92,7 @@ Android 通过触控选择卡牌与目标，点击场景按钮确认操作。主
 
 ## 双人联机
 
-1. 两台设备使用相同版本，接入允许设备互访的同一局域网。
+1. Windows 和 Android 可以跨平台联机。两台设备使用相同版本，接入允许设备互访的同一局域网。
 2. 房主在「联机合作」中创建房间，访客刷新列表并加入。
 3. 双方准备后，由房主点击「开始冒险」。战斗中，双方都结束行动后才进入敌方回合。
 
@@ -136,14 +141,22 @@ cmake --build build/win32-vs2026 --config Release --target CocosTheSpireRelease
 
 使用 JDK 8、Gradle 5.1.1、Android Gradle Plugin 3.1.0、SDK 28、Build Tools 27.0.3、NDK r22b、CMake 3.22.1 和 Ninja。目标设备为 Android 7.0（API 24）及以上的 ARM64 设备。
 
-获取上述仓库及引擎子模块，准备包含 Android 依赖的 Cocos2d-x 4.0。在 `proj.android/local.properties` 配置本机路径，例如：
+在仓库根目录初始化 Cocos2d-x 4.0 子模块并下载预编译依赖。脚本会校验依赖压缩包，解压后检查 `third_party/cocos2d-x/external/curl/prebuilt/android/arm64-v8a/libcurl.a` 是否存在。
+
+```powershell
+git submodule update --init -- third_party/cocos2d-x
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/init-cocos-deps.ps1
+```
+
+在 `proj.android/local.properties` 配置本机路径，例如：
 
 ```properties
 sdk.dir=D:/Android/sdk
 cts.ndk.dir=D:/Android/sdk/ndk/22.1.7171670
 cts.cmake.dir=D:/Android/sdk/cmake/3.22.1
-cocos.dir=D:/cocos2d-x-4.0
 ```
+
+默认使用仓库内的引擎子模块。如果使用独立的引擎副本，请将 `cocos.dir` 指向该副本的根目录，确保其中包含 Android 依赖。
 
 将 `JAVA_HOME` 指向 JDK 8，把 Android SDK 的 platform-tools 加入 PATH。连接开启 USB 调试的 ARM64 设备，在仓库根目录执行：
 
@@ -154,6 +167,23 @@ adb devices
 adb install -r ./app/build/outputs/apk/debug/app-debug.apk
 cd ..
 ```
+
+**正式包构建与签名**
+
+在仓库根目录执行以下命令。Gradle 生成未签名的 APK，先对齐再签名。将示例中的密钥库路径和别名换成项目的实际配置，按提示输入口令。
+
+```powershell
+cd proj.android
+.\gradlew.bat :app:assembleRelease --no-daemon
+$tools = 'D:/Android/sdk/build-tools/28.0.3'
+$apk = 'CocosTheSpire-v1.0.0-Android-arm64-v8a.apk'
+& "$tools/zipalign.exe" -p 4 ./app/build/outputs/apk/release/app-release-unsigned.apk ./app-aligned.apk
+& "$tools/apksigner.bat" sign --ks D:/keys/cocosthespire.p12 --ks-key-alias cocosthespire-release --out $apk ./app-aligned.apk
+& "$tools/apksigner.bat" verify --verbose --print-certs $apk
+cd ..
+```
+
+签名工具示例使用 Build Tools 28.0.3，可与 Gradle 使用的 27.0.3 并存。将密钥库和口令保存在仓库外，后续更新沿用同一签名密钥。
 
 更多配置见 [Android 构建与设备测试记录](docs/development/android-multiplayer-integration.md)。
 
