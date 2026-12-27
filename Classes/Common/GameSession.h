@@ -218,10 +218,14 @@ public:
     /// 固定的房间入口检查点；已写入的商店/事件不会再覆盖它。
     bool SaveRoomEntry(const std::string& path);
     bool HasOpenRoomTransaction() const { return room_transaction_open_; }
-    /// 在“返回地图”确认后写入完成状态。失败时仍保留房间及原存档。
+    /// 仅在结算完整、玩家确认承担未保存风险时允许离开。
+    bool CanLeaveCompletedRoom() const;
+    bool LeaveCompletedRoomWithoutSaving();
+    /// 返回地图时写入完成状态，失败保留房间及原存档。
     bool SaveCompletedRoom(const std::string& path);
     /// 赢得事件战以后、进一步事件奖励以前，替换旧的房间入口快照。
     bool HasUnsavedEventVictory() const { return event_victory_unsaved_; }
+    bool ContinueWonEventWithoutSaving();
     bool SaveWonEvent(const std::string& path);
     std::optional<std::size_t> NextEventCardGroup() const;
     bool HasEventPotionReward() const;
@@ -233,7 +237,6 @@ public:
     {
         room_entry_.reset();
         rollback_save_path_.clear();
-        room_entry_write_attempted_ = false;
     }
     /// 读档后是否需要自动重新进入保存时的房间。
     bool ShouldResumeRoom() const
@@ -255,6 +258,7 @@ private:
     bool BeginBattleWithSeed(std::uint64_t battle_seed);
     void RefreshCaches();
     void ArchiveTerminalStatistics() const noexcept;
+    bool CanContinueWonEvent() const;
     bool CanSaveCompletedRoom() const;
     bool WriteLiveCheckpoint(const std::string& path, bool resume_room) const;
     bool SaveSnapshot(const std::string& path,
@@ -291,7 +295,6 @@ private:
     int damage_dealt_ = 0;
     std::optional<RoomEntrySnapshot> room_entry_;
     std::string rollback_save_path_;
-    bool room_entry_write_attempted_ = false;
     bool room_transaction_open_ = false;
     bool event_victory_unsaved_ = false;
     bool resume_room_ = false;

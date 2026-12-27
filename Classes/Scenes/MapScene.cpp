@@ -441,7 +441,7 @@ private:
         const Rect rect(kDesignWidth * 0.5f - width * 0.5f, kDesignHeight * 0.5f - height * 0.5f,
                         width, height);
         auto* panel = DrawNode::create();
-        theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+        theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(theme::kSurface, 0.98f),
                          theme::ToColor4F(theme::kGold, 0.6f));
         modal_->addChild(panel);
         auto* label = theme::MakeLabel(title, 22.0f);
@@ -477,13 +477,9 @@ private:
         const float height = description.empty() ? 54.0f : 62.0f;
         const Rect rect(kDesignWidth * 0.5f - width * 0.5f, center_y - height * 0.5f, width,
                         height);
-        auto* background = DrawNode::create();
-        theme::DrawPanel(background, rect, 8.0f,
-                         accent ? theme::ToColor4F(theme::kGold) : theme::kPanelFillLight,
-                         theme::ToColor4F(accent ? Color3B(255, 226, 150) : theme::kGold, 0.8f));
-        modal_->addChild(background);
-        auto* label =
-            theme::MakeLabel(text, 20.0f, accent ? Color3B(20, 22, 30) : theme::kText);
+        if (auto* background = art::Plaque(modal_, width, height))
+            background->setPosition(rect.getMidX(), center_y);
+        auto* label = theme::MakeLabel(text, 20.0f, accent ? theme::kGold : theme::kText);
         if (label->getContentSize().width > width - 24.0f)
         {
             label->setScale((width - 24.0f) / label->getContentSize().width);
@@ -602,9 +598,27 @@ private:
         const bool transactional = session.HasOpenRoomTransaction();
         if (transactional && !session.SaveCompletedRoom(SaveFilePath()))
         {
-            Toast::Show(this, "保存失败，未覆盖原存档；请重试返回地图");
+            if (!session.CanLeaveCompletedRoom())
+            {
+                if (!ResumeEvent() && !ResumeShopPotion())
+                    Toast::Show(this, "请先完成房间结算");
+                return;
+            }
+            BeginModal("进度保存失败", 340.0f);
+            const std::string warning = "下次保存成功前退出游戏，将丢失未保存的进度。";
+            AddEventOption(405, MeasureEventOptionHeight(warning), warning, {}, false);
+            AddModalOption(330, "重试保存", [this]() { FinishNode(); }, true);
+            AddModalOption(260, "暂不保存，返回地图", [this]() {
+                if (Session().LeaveCompletedRoomWithoutSaving()) ReturnToMap(true);
+            }, false);
             return;
         }
+        ReturnToMap(transactional);
+    }
+
+    void ReturnToMap(bool transactional)
+    {
+        auto& session = Session();
         CloseModal();
         MusicManager::Get().PlayMap();
         RefreshHeader();
@@ -1623,9 +1637,13 @@ private:
         if (session.HasUnsavedEventVictory() && !session.SaveWonEvent(SaveFilePath()))
         {
             BeginModal("战斗已获胜 · 存档失败", 300.0f);
-            const std::string message = "上一份存档未覆盖。请先重试保存，再继续事件。";
+            const std::string message = "下次保存成功前退出游戏，将丢失未保存的进度。";
             AddEventOption(378.0f, MeasureEventOptionHeight(message), message, {}, false);
-            AddModalOption(294.0f, "重试保存", [this]() { ResumeEvent(); }, true);
+            AddModalOption(319.0f, "重试保存", [this]() { ResumeEvent(); }, true);
+            AddModalOption(254.0f, "暂不保存，继续事件", [this]() {
+                if (Session().ContinueWonEventWithoutSaving()) ResumeEvent();
+                else Toast::Show(this, "请先完成战斗奖励结算");
+            }, false);
             return true;
         }
         switch (event->phase)
@@ -2904,7 +2922,7 @@ private:
 
         const Rect rect(kDesignWidth * 0.5f - 470.0f, 20.0f, 940.0f, 620.0f);
         auto* panel = DrawNode::create();
-        theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+        theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(theme::kSurface, 0.98f),
                          theme::ToColor4F(theme::kGold, 0.6f));
         map_preview_->addChild(panel);
         auto* title = theme::MakeLabel("地图 · 仅查看", 24.0f);
@@ -2961,7 +2979,7 @@ private:
         const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
                         kDesignHeight * 0.5f - height * 0.5f, width, height);
         auto* panel = DrawNode::create();
-        theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(Color3B(24, 27, 37), 0.98f),
+        theme::DrawPanel(panel, rect, 12.0f, theme::ToColor4F(theme::kSurface, 0.98f),
                          theme::ToColor4F(theme::kGold, 0.6f));
         deck_panel_->addChild(panel);
 

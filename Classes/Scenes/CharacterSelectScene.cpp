@@ -80,13 +80,15 @@ private:
 
         const int hero = static_cast<int>(data.id);
         background_ = art::Tile(this, "cast", hero, 3, 1, kPanelWidth, kPanelHeight, -1);
-        const char* titles[] = {"残阳骑士", "翠羽药师", "夜雨刀客"};
+        const char* titles[] = {"铁誓骑士", "灰疫药师", "影刃刺客"};
         auto* name = theme::MakeLabel(titles[hero], 35, theme::kGold);
+        name->enableOutline(Color4B::BLACK, 2);
         name->enableShadow(Color4B::BLACK, Size(1, -2));
         name->setPosition(0, -146);
         addChild(name);
         auto* stats = theme::MakeLabel(data.name + "   生命 " + std::to_string(data.max_hp) +
                                       "   " + data.starting_relic, 19);
+        stats->enableOutline(Color4B::BLACK, 2);
         stats->setPosition(0, -195);
         if (stats->getContentSize().width > 320)
             stats->setScale(320 / stats->getContentSize().width);
@@ -112,7 +114,7 @@ private:
     void Redraw()
     {
         if (background_)
-            background_->setColor(selected_ ? Color3B::WHITE : Color3B(172, 180, 196));
+            background_->setColor(selected_ ? Color3B::WHITE : Color3B(180, 172, 158));
         stopAllActions();
         runAction(EaseSineOut::create(ScaleTo::create(0.18f, selected_ ? 1.04f : 1.0f)));
     }
