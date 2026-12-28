@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：PotionSystem.cpp
-  功    能：实现校验药水使用，处理生成、复活及结算收尾。
+  功    能：校验药水使用，处理生成、复活及结算收尾。
   调用关系：TurnManager使用可信药水定义调用；本文件构造根行为并交给执行器。
   说    明：药水不移动卡牌、不支付能量；效果仍由现有行为系统真实结算。
  ***************************************************************************/
@@ -25,27 +25,27 @@ namespace {
 
 /***************************************************************************
   类型名称：PotionRootAction
-  功    能：把药水效果作为一条根行为链登记，不执行卡牌收尾。
-  说    明：效果对象在构造时已完成全部校验；本行为只负责移交后续步骤。
+  功    能：保存药水效果序列。
+  说    明：构造时接管全部效果，执行时按顺序移交。
  ***************************************************************************/
 class PotionRootAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：PotionRootAction
-    功    能：初始化 PotionRootAction 对象，接收效果。
+    功    能：保存药水效果序列。
     输入参数：effects：按声明顺序排列的效果，按值移交所有权。
     返 回 值：无。
-    说    明：由 PotionRootAction 提供，使用当前实例的状态。
+    说    明：构造时接管全部效果，执行时按顺序移交。
    ***************************************************************************/
   explicit PotionRootAction(std::vector<std::unique_ptr<GameAction>> effects)
       : effects_(std::move(effects)) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进药水根的当前步骤。
+    功    能：展开药水的根行为。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.scheduleFollowUp。
+    返 回 值：效果移交后返回完成。
+    说    明：按声明顺序移交效果，交由执行器逐项处理。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     for (auto& effect : effects_) context.scheduleFollowUp(std::move(effect));
@@ -102,25 +102,25 @@ PlayCardResult CheckTargets(const BattleState& state, EntityId actor,
 
 /***************************************************************************
   类型名称：PotionRandom
-  功    能：组织药水随机的均匀索引。
-  说    明：继承 DecisionRandom，实现 uniformIndex。
+  功    能：为药水抽取提供随机数接口。
+  说    明：使用席位的独立随机流，避免影响洗牌和其他效果。
  ***************************************************************************/
 class PotionRandom final : public DecisionRandom {
  public:
   /***************************************************************************
     函数名称：PotionRandom
-    功    能：初始化 PotionRandom 对象，接收引擎。
+    功    能：借用席位的药水随机引擎。
     输入参数：engine：生成随机数的引擎。
     返 回 值：无。
-    说    明：由 PotionRandom 提供，使用当前实例的状态。
+    说    明：随机抽取直接推进该席位的独立随机流。
    ***************************************************************************/
   explicit PotionRandom(std::mt19937_64& engine) : engine_(engine) {}
   /***************************************************************************
     函数名称：uniformIndex
     功    能：在指定范围内均匀抽取索引。
     输入参数：count：本次处理的数量。
-    返 回 值：大于等于零且小于 count 的索引。
-    说    明：覆写基类的 uniformIndex 接口。
+    返 回 值：候选下标，数量为零时返回零。
+    说    明：有候选时使用玩家的药水随机流。
    ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     return count ? std::uniform_int_distribution<std::uint32_t>{0, count - 1}(
@@ -132,20 +132,19 @@ class PotionRandom final : public DecisionRandom {
   std::mt19937_64& engine_;
 };
 
-// 神圣树皮只放大数值，不复制目标、一次性钩子或复制整个行为链。
 /***************************************************************************
   函数名称：Amplify
-  功    能：放大。
+  功    能：放大药水的效果数值。
   输入参数：potion：药水。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 twice。
+  返 回 值：所需数值均可安全翻倍时为 true，超出范围时为 false。
+  说    明：神圣树皮只放大数值，翻倍前检查上下界，避免溢出。
  ***************************************************************************/
 bool Amplify(PotionDefinition& potion) {
   const auto twice = [](auto& n) {
     /***************************************************************************
       类型名称：Number
-      功    能：为编号定义类型别名。
-      说    明：对应 std::decay_t<decltype(n)>，用于战斗规则中的编号。
+      功    能：推导待放大数值的实际类型。
+      说    明：使用对应类型的上下限检查翻倍运算。
      ***************************************************************************/
     using Number = std::decay_t<decltype(n)>;
     if (n > std::numeric_limits<Number>::max() / 2 ||
@@ -165,8 +164,8 @@ bool Amplify(PotionDefinition& potion) {
         [&](auto& rule) -> bool {
           /***************************************************************************
             类型名称：T
-            功    能：为T定义类型别名。
-            说    明：对应 std::decay_t<decltype(rule)>，用于战斗规则中的T。
+            功    能：提取当前效果的具体类型。
+            说    明：按效果类型选择可放大的参数。
            ***************************************************************************/
           using T = std::decay_t<decltype(rule)>;
           if constexpr (std::is_same_v<T, DirectDamageSpec> ||
@@ -299,10 +298,10 @@ PlayCardResult PotionSystem::TryUse(ActionExecutor& executor,
 
 /***************************************************************************
   函数名称：PotionSystem::Generate
-  功    能：生成。
+  功    能：为玩家生成一瓶药水。
   输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入；wine：是否葡萄酒。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 player.isAlive、state.content->potionWine、state.content->rollPotion。
+  返 回 值：生成成功或无资格获取时为 true，内容校验失败时为 false。
+  说    明：按葡萄酒规则或药水随机流选取定义，核对角色持有权限后加入库存。
  ***************************************************************************/
 bool PotionSystem::Generate(BattleState& state, PlayerState& player,
                             bool wine) {
@@ -322,10 +321,10 @@ bool PotionSystem::Generate(BattleState& state, PlayerState& player,
 
 /***************************************************************************
   函数名称：PotionSystem::TryRevive
-  功    能：尝试复活。
+  功    能：尝试复活生命归零的玩家。
   输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 state.content->findPotion、state.events.Record。
+  返 回 值：实际复活时为 true。
+  说    明：优先消费首瓶可复活药水，缺失时尝试未使用的蜥蜴尾，成功后发布复活事件。
  ***************************************************************************/
 bool PotionSystem::TryRevive(BattleState& state, PlayerState& player) {
   if (player.hp != 0 || player.maxHp <= 0) return false;

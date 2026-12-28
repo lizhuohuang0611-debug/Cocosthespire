@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：ChoiceSystem.cpp
-  功    能：实现建立选择请求，检查答复并移动所选卡牌。
+  功    能：建立选择请求，检查答复并移动所选卡牌。
   调用关系：ActionTypes、EventRelicRuntime、BattleEventTests 引用本文件的实现，
             主要使用 BattleLifecycle、CardPileSystem、BattleState 中的声明。
   说    明：拒绝不改变状态；本模块不负责调度或发布事件。
@@ -66,10 +66,10 @@ bool ValidRule(const TargetRule& rule) {
 
 /***************************************************************************
   函数名称：ChoiceSourceCard
-  功    能：取得选择来源牌。
+  功    能：查找选择来源中的指定实例。
   输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号；source：牌区。
   返 回 值：卡牌实例指针，未找到时返回 nullptr。
-  说    明：处理过程中调用 zone->begin、zone->end。
+  说    明：按实例编号及所有者校验，返回值借用战斗实例表。
  ***************************************************************************/
 const CardInstance* ChoiceSourceCard(const BattleState& state, PlayerId owner,
                                      CardInstanceId id, CardZone source) {

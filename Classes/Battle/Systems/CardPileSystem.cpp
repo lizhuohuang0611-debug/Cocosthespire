@@ -65,10 +65,10 @@ std::size_t CountMembership(const BattleState &state, CardInstanceId card) {
 
 /***************************************************************************
   函数名称：CardPileSystem::IsDeckBound
-  功    能：判断是否牌组绑定。
+  功    能：判断实例是否受牌组绑定限制。
   输入参数：state：战斗状态；card：卡牌实例。
   返 回 值：条件成立时为 true，否则为 false。
-  说    明：处理过程中调用 state.content->findCard。
+  说    明：查找可信定义并核对绑定标记，缺失定义时返回 false。
  ***************************************************************************/
 bool CardPileSystem::IsDeckBound(const BattleState &state,
                                  const CardInstance &card) {

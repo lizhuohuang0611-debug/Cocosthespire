@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：StatusSystem.cpp
-  功    能：实现维护状态层数、持续时间及攻击修正。
+  功    能：维护状态层数、持续时间及攻击修正。
   调用关系：StatusSystem的行为调用者读取或修改真实实体状态。
   说    明：不自行创建伤害行为；整数运算使用int64_t中间值。
  ***************************************************************************/
@@ -39,9 +39,8 @@ template <typename State>
 auto Find(State& state, EntityId target) {
   /***************************************************************************
     类型名称：Records
-    功    能：为记录定义类型别名。
-    说    明：对应 std::remove_reference_t<decltype((state.players.front().statuses))>，
-              用于战斗规则中的记录。
+    功    能：简写状态记录容器类型。
+    说    明：用于查找和维护实体的状态条目。
    ***************************************************************************/
   using Records =
       std::remove_reference_t<decltype((state.players.front().statuses))>;
@@ -102,10 +101,10 @@ bool SignedStat(StatusTypeId type) {
 
 /***************************************************************************
   函数名称：IsDebuff
-  功    能：判断是否负面状态。
+  功    能：判断状态变化是否属于减益。
   输入参数：type：状态类型编号；stacks：本次涉及的状态层数。
   返 回 值：条件成立时为 true，否则为 false。
-  说    明：处理过程中调用 SignedStat、Timed。
+  说    明：有符号属性检查负值，中毒和限时减益检查正层数。
  ***************************************************************************/
 bool IsDebuff(StatusTypeId type, std::int32_t stacks) {
   return (SignedStat(type) && stacks < 0) ||
@@ -116,10 +115,10 @@ bool IsDebuff(StatusTypeId type, std::int32_t stacks) {
 // 巨龙净化与人工制品分开处理。怪物固有机制施加的特殊负面状态可以不消耗人工制品。
 /***************************************************************************
   函数名称：DragonDebuff
-  功    能：巨龙负面状态。
+  功    能：判断巨龙需要清除的减益。
   输入参数：type：状态类型编号；stacks：本次涉及的状态层数。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 IsDebuff。
+  返 回 值：属于巨龙净化范围时为 true。
+  说    明：在普通减益之外检查随机瞄准、碎裂和僵直。
  ***************************************************************************/
 bool DragonDebuff(StatusTypeId type, std::int32_t stacks) {
   return IsDebuff(type, stacks) ||
@@ -153,10 +152,10 @@ bool Valid(const StatusEffects& records) {
 // 新记录追加到末尾。部分移除时按创建顺序消耗同号记录，完全清除时移除该类型的全部记录。
 /***************************************************************************
   函数名称：AddStrength
-  功    能：添加力量。
-  输入参数：ledger：台账；source：操作来源；stacks：本次涉及的状态层数；splitSigns：是否标志参数。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：遇到不满足条件的输入时提前返回 false。
+  功    能：登记属性来源的贡献。
+  输入参数：ledger：按来源记录的属性贡献；source：操作来源；stacks：本次涉及的状态层数；splitSigns：是否按正负值拆分同一来源的记录。
+  返 回 值：成功登记贡献时为 true，累加溢出时为 false。
+  说    明：按来源合并记录，要求区分正负时分别累计。
  ***************************************************************************/
 bool AddStrength(std::vector<StatusContribution>& ledger,
                  std::optional<EntityId> source, std::int32_t stacks,
@@ -183,10 +182,10 @@ bool AddStrength(std::vector<StatusContribution>& ledger,
 
 /***************************************************************************
   函数名称：RemoveContributions
-  功    能：移除贡献。
-  输入参数：ledger：台账；removed：64 位有符号整数参数；from_negative：是否来源negative。
+  功    能：扣减指定符号的属性贡献。
+  输入参数：ledger：按来源记录的属性贡献；removed：待扣减的绝对层数；from_negative：是否从负贡献扣减。
   返 回 值：无。
-  说    明：用于战斗规则中的维护状态层数、持续时间及攻击修正。
+  说    明：按记录顺序扣减，跳过相反符号的来源。
  ***************************************************************************/
 void RemoveContributions(std::vector<StatusContribution>& ledger,
                          std::int64_t removed, bool from_negative) {
@@ -215,10 +214,10 @@ void RemoveContributions(std::vector<StatusContribution>& ledger,
 
 /***************************************************************************
   函数名称：StatusSystem::IsSupported
-  功    能：判断基础状态ID是否已注册。
+  功    能：检查状态编号是否可参与实际结算。
   输入参数：type：状态类型编号。
   返 回 值：支持则true。
-  说    明：由 StatusSystem 提供，使用当前实例的状态。
+  说    明：按明确支持的状态类型匹配，展示专用标签不参与计算。
  ***************************************************************************/
 bool StatusSystem::IsSupported(StatusTypeId type) {
   return type == kPoisonStatus || type == kStrengthStatus ||
@@ -295,10 +294,10 @@ std::optional<std::int32_t> StatusSystem::Stacks(const BattleState& state,
 
 /***************************************************************************
   函数名称：StatusSystem::EffectiveStacks
-  功    能：取得生效层数。
+  功    能：读取实际生效的状态层数。
   输入参数：state：战斗状态；target：实体编号；type：状态类型编号。
   返 回 值：32 位有符号整数，未取得结果时为空。
-  说    明：处理过程中调用 Stacks、SignedStat、SuppressedBySleep。
+  说    明：按沉睡规则排除被抑制的减益，有符号属性按来源重新计算。
  ***************************************************************************/
 std::optional<std::int32_t> StatusSystem::EffectiveStacks(
     const BattleState& state, EntityId target, StatusTypeId type) {
@@ -487,10 +486,10 @@ StatusResult StatusSystem::Remove(BattleState& state, EntityId target,
 
 /***************************************************************************
   函数名称：StatusSystem::CleanseDragon
-  功    能：取得净化巨龙。
+  功    能：清除巨龙的减益。
   输入参数：state：战斗状态，通过引用传入；target：实体编号。
   返 回 值：状态结果。
-  说    明：处理过程中调用 Find、Valid、DragonDebuff。
+  说    明：先验证实体及状态记录，再移除符合净化规则的来源。
  ***************************************************************************/
 StatusResult StatusSystem::CleanseDragon(BattleState& state, EntityId target) {
   auto found = Find(state, target);
@@ -545,8 +544,8 @@ namespace {
 
 /***************************************************************************
   类型名称：AttackExclusions
-  功    能：保存攻击排除项相关的力量、临时、虚弱。
-  说    明：包含 strength、temporary、weak 字段。
+  功    能：记录计算队友贡献时排除的修正。
+  说    明：分别保存力量、临时力量和虚弱的排除条件。
  ***************************************************************************/
 struct AttackExclusions {
   std::int64_t strength = 0;
@@ -556,11 +555,11 @@ struct AttackExclusions {
 
 /***************************************************************************
   函数名称：ComputeAttackAmount
-  功    能：计算攻击数值。
+  功    能：计算攻击在格挡前的伤害。
   输入参数：state：战斗状态；actor：发起效果的实体编号；target：实体编号；base：修正前的基础值；
             focus_multiplier：专注的修正倍率；exclude：攻击排除项参数，默认为 {}。
   返 回 值：32 位有符号整数，未取得结果时为空。
-  说    明：处理过程中调用 StatusSystem::EffectiveStacks、StatusSystem::Stacks、multiply。
+  说    明：合并力量、专注及各类倍率后统一取整，避免逐项舍入。
  ***************************************************************************/
 std::optional<std::int32_t> ComputeAttackAmount(const BattleState& state,
                                                 EntityId actor, EntityId target,
@@ -695,11 +694,11 @@ std::optional<std::int32_t> ComputeAttackAmount(const BattleState& state,
 
 /***************************************************************************
   函数名称：StatusSystem::AttackAmount
-  功    能：取得攻击数值。
+  功    能：计算实际攻击数值。
   输入参数：state：战斗状态；actor：发起效果的实体编号；target：实体编号；base：修正前的基础值；
             focus_multiplier：专注的修正倍率。
   返 回 值：32 位有符号整数，通过 optional 表示结果是否存在。
-  说    明：处理过程中调用 ComputeAttackAmount。
+  说    明：保留全部来源的修正，按当前攻防双方状态计算。
  ***************************************************************************/
 std::optional<std::int32_t> StatusSystem::AttackAmount(const BattleState& state,
                                                        EntityId actor,
@@ -711,11 +710,11 @@ std::optional<std::int32_t> StatusSystem::AttackAmount(const BattleState& state,
 
 /***************************************************************************
   函数名称：StatusSystem::TeammateAttackAid
-  功    能：取得队友攻击支援。
+  功    能：计算队友状态带来的攻击差值。
   输入参数：state：战斗状态；actor：发起效果的实体编号；target：实体编号；base：修正前的基础值；
             focus_multiplier：专注的修正倍率。
-  返 回 值：攻击支援，未取得结果时为空。
-  说    明：处理过程中调用 Find、on_team、strength_from_teammate。
+  返 回 值：有效协助记录，无贡献或不符合双人条件时为空。
+  说    明：比较实际伤害与排除队友贡献后的伤害，按方向记录增伤或减免。
  ***************************************************************************/
 std::optional<AttackAid> StatusSystem::TeammateAttackAid(
     const BattleState& state, EntityId actor, EntityId target,

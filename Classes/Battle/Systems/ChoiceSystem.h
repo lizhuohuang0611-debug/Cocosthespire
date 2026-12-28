@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：ChoiceSystem.h
-  功    能：声明用于建立选择请求，检查答复并移动所选卡牌的接口和数据类型。
+  功    能：建立选择请求，检查答复并移动所选卡牌。
   调用关系：ActionExecutor持有ChoiceSession；选择行为调用规则层。
   说    明：调度由执行器负责；本规则层不读取网络或UI，不改变阶段。
  ***************************************************************************/
@@ -19,13 +19,12 @@ namespace cts::battle {
 struct BattleState;
 struct CardInstance;
 
-// 确认实例唯一、只属于本人指定牌区。只在本次访问中使用返回值。
 /***************************************************************************
   函数名称：ChoiceSourceCard
-  功    能：取得选择来源牌。
+  功    能：校验指定牌区中的唯一实例。
   输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号；source：牌区。
-  返 回 值：卡牌实例指针。
-  说    明：用于战斗规则中的建立选择请求，检查答复并移动所选卡牌。
+  返 回 值：借用的实例指针，归属、位置或唯一性校验失败时返回 nullptr。
+  说    明：返回值仅在本次访问中使用，实例表变化后须重新查找。
  ***************************************************************************/
 const CardInstance* ChoiceSourceCard(const BattleState& state, PlayerId owner,
                                      CardInstanceId id, CardZone source);
@@ -41,7 +40,7 @@ using ChoiceOption = std::variant<EntityId, CardInstanceId>;
 /***************************************************************************
   类型名称：PendingChoice
   功    能：保存当前唯一尚未消费的选择请求。
-  说    明：包含 battle、request、owner、rule、options 等字段。
+  说    明：请求编号与场次共同标识会话，答复必须来自指定席位并满足候选规则。
  ***************************************************************************/
 struct PendingChoice {
   BattleId battle{};
@@ -232,10 +231,10 @@ ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
 
 /***************************************************************************
   函数名称：ValidAutomaticCardSelection
-  功    能：验证并执行可信自动选牌规格。
+  功    能：校验自动选牌的来源、模式和去向。
   输入参数：spec：待解释的效果规格。
-  返 回 值：规格是否合法/执行结果。
-  说    明：用于战斗规则中的建立选择请求，检查答复并移动所选卡牌。
+  返 回 值：规格合法时为 true。
+  说    明：只允许随机单选移入手牌，来源与去向不能相同。
  ***************************************************************************/
 bool ValidAutomaticCardSelection(const AutomaticCardSelectionSpec& spec);
 /***************************************************************************
@@ -243,7 +242,7 @@ bool ValidAutomaticCardSelection(const AutomaticCardSelectionSpec& spec);
   功    能：在当前真实牌区筛选并随机选一张或全部，原子提交移牌。
   输入参数：state：战斗状态，通过引用传入；owner：玩家身份；spec：待解释的效果规格。
   返 回 值：成功、关闭或故障。
-  说    明：用于战斗规则中的建立选择请求，检查答复并移动所选卡牌。
+  说    明：使用当前牌区和定义筛选条件，随机流随选择结果一起提交。
  ***************************************************************************/
 ChoiceMoveResult ApplyAutomaticCardSelection(
     BattleState& state, PlayerId owner, const AutomaticCardSelectionSpec& spec);

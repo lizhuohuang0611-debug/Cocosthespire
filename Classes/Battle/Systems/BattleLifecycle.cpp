@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：BattleLifecycle.cpp
-  功    能：实现依据存活情况判定终局并处理伤害后的战斗阶段。
+  功    能：依据存活情况判定终局并处理伤害后的战斗阶段。
   调用关系：DamageAction调用AfterDamage；PlayCardSystem调用IsClosed。
   说    明：胜利保留在VictorySettlement，直到后续正式复活与结算模块完成。
  ***************************************************************************/
@@ -65,7 +65,7 @@ bool BattleLifecycle::IsClosed(const BattleState& state) {
   功    能：根据实际伤害判断新死亡及终局。
   输入参数：state：战斗状态，通过引用传入；request：本次请求；result：结算结果。
   返 回 值：继续或取消当前行为链。
-  说    明：处理过程中调用 AfterSingleDamage。
+  说    明：先处理主目标，继续结算时再处理分摊伤害，避免重复处理同一目标。
  ***************************************************************************/
 StepResult BattleLifecycle::AfterDamage(BattleState& state,
                                         const DamageRequest& request,

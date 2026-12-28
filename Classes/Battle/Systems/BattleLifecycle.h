@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：BattleLifecycle.h
-  功    能：声明用于依据存活情况判定终局并处理伤害后的战斗阶段的接口和数据类型。
+  功    能：依据存活情况判定终局并处理伤害后的战斗阶段。
   调用关系：DamageAction在伤害实际生效后调用。
-  说    明：具体实现位于 BattleLifecycle.cpp，调用方通过本文件使用战斗规则接口。
+  说    明：普通死亡与特殊退场分别处理，终局判定依据当前存活情况。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_BATTLE_LIFECYCLE_H_
 #define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_BATTLE_LIFECYCLE_H_
@@ -42,7 +42,7 @@ class BattleLifecycle {
     功    能：根据实际伤害判断新死亡及终局。
     输入参数：state：战斗状态，通过引用传入；request：本次请求；result：上一步的处理结果。
     返 回 值：继续或取消当前行为链。
-    说    明：查询 BattleLifecycle 当前保存的数据。
+    说    明：先处理主目标，继续结算时再处理分摊伤害，避免重复处理同一目标。
    ***************************************************************************/
   static StepResult AfterDamage(BattleState& state,
                                 const DamageRequest& request,

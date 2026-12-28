@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：PotionEffectsRuntime.cpp
-  功    能：实现管理药水在抽牌、回合结束和到期时的效果。
+  功    能：管理药水在抽牌、回合结束和到期时的效果。
   调用关系：PotionSystem、TurnManager 引用本文件的实现，
             主要使用 ActionContext、DrawCardsAction、StatusActions 中的声明。
   说    明：对应 PotionEffectsRuntime.h 的接口，
@@ -32,10 +32,10 @@ constexpr int kMaxPotionReplays = 32;
 // nullopt 表示牌区或可信卡面损坏，false 表示正常但不符合零费选择。
 /***************************************************************************
   函数名称：CanSetCostZero
-  功    能：判断能否集合费用归零。
+  功    能：判断手牌是否可以设为零费。
   输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号；registry：供查找定义和规则的内容注册表。
-  返 回 值：标志，未取得结果时为空。
-  说    明：处理过程中调用 ChoiceSourceCard、registry.findCard。
+  返 回 值：可修改时为 true，不适用时为 false，实例或定义无效时为空。
+  说    明：排除 X 费用、禁止打出及非法费用的形态。
  ***************************************************************************/
 std::optional<bool> CanSetCostZero(const BattleState& state, PlayerId owner,
                                    CardInstanceId id,
@@ -52,18 +52,18 @@ std::optional<bool> CanSetCostZero(const BattleState& state, PlayerId owner,
 
 /***************************************************************************
   类型名称：SetHandCostZero
-  功    能：封装集合手牌费用归零所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存持有者、规则、候选。
+  功    能：处理药水的手牌减费选择。
+  说    明：首次推进建立请求，恢复后修改合法实例。
  ***************************************************************************/
 class SetHandCostZero final : public GameAction {
  public:
   /***************************************************************************
     函数名称：SetHandCostZero
-    功    能：初始化 SetHandCostZero 对象，接收持有者、最大数量、候选。
+    功    能：保存减费选择的上限和候选。
     输入参数：owner：玩家身份；max_count：最大数量；candidates：候选；
               registry：供查找定义和规则的内容注册表。
     返 回 值：无。
-    说    明：由 SetHandCostZero 提供，使用当前实例的状态。
+    说    明：候选在提交前还需核对当前牌面。
    ***************************************************************************/
   SetHandCostZero(PlayerId owner, std::uint8_t max_count,
                   std::vector<CardInstanceId> candidates,
@@ -75,10 +75,10 @@ class SetHandCostZero final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进集合手牌费用归零的当前步骤。
+    功    能：处理手牌费用归零的选牌流程。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；input：首次执行标记、选择结果或跳过标记。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、InvalidContinuation。
+    返 回 值：完成、等待选择、取消当前链或内部故障。
+    说    明：首次执行时建立选择，恢复时检查候选及实际牌面。
    ***************************************************************************/
   StepResult advance(ActionContext& context,
                      const ResumeInput& input) override {
@@ -122,10 +122,10 @@ class SetHandCostZero final : public GameAction {
  private:
   /***************************************************************************
     函数名称：InvalidContinuation
-    功    能：取得无效续执行。
+    功    能：构造恢复输入错误。
     输入参数：无。
     返 回 值：内部故障及其原因。
-    说    明：由 SetHandCostZero 提供，调用时无需实例。
+    说    明：选择答复不符合原请求时报告该故障。
    ***************************************************************************/
   static ActionFault InvalidContinuation() {
     return {ActionFaultCode::InvalidContinuation};
@@ -140,27 +140,27 @@ class SetHandCostZero final : public GameAction {
 
 /***************************************************************************
   类型名称：GrantPotionEffect
-  功    能：封装赋予药水效果所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存持有者、效果、数值。
+  功    能：登记药水的持续效果。
+  说    明：将效果写入对应席位的战斗记录。
  ***************************************************************************/
 class GrantPotionEffect final : public GameAction {
  public:
   /***************************************************************************
     函数名称：GrantPotionEffect
-    功    能：初始化 GrantPotionEffect 对象，接收持有者、效果、数值。
+    功    能：保存药水效果及其数值。
     输入参数：owner：玩家身份；effect：当前效果；amount：本次数值变化量。
     返 回 值：无。
-    说    明：由 GrantPotionEffect 提供，使用当前实例的状态。
+    说    明：实际写入在执行时进行。
    ***************************************************************************/
   GrantPotionEffect(PlayerId owner, PotionRuntimeEffect effect, int amount)
       : owner_(owner), effect_(effect), amount_(amount) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进赋予药水效果的当前步骤。
+    功    能：登记药水提供的战斗效果。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+    返 回 值：完成、取消或故障。
+    说    明：按药水类型更新对应席位的后续抽牌、保留或重放记录。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -235,27 +235,27 @@ class GrantPotionEffect final : public GameAction {
 
 /***************************************************************************
   类型名称：PotionTurnAction
-  功    能：封装药水回合所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存持有者、位于结束。
+  功    能：处理轮初或轮末的药水效果。
+  说    明：按时机处理追加抽牌或仪式状态。
  ***************************************************************************/
 class PotionTurnAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：PotionTurnAction
-    功    能：初始化 PotionTurnAction 对象，接收持有者、位于结束。
+    功    能：保存药水持有者和结算时机。
     输入参数：owner：玩家身份；at_end：是否位于结束。
     返 回 值：无。
-    说    明：由 PotionTurnAction 提供，使用当前实例的状态。
+    说    明：轮末标记区分回合结束与常规抽牌之后。
    ***************************************************************************/
   PotionTurnAction(PlayerId owner, bool at_end)
       : owner_(owner), at_end_(at_end) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进药水回合的当前步骤。
+    功    能：推进药水的轮次效果。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+    返 回 值：完成、取消或故障。
+    说    明：常规抽牌后消费首项追加抽牌计数，回合结束时处理仪式力量。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -290,12 +290,12 @@ class PotionTurnAction final : public GameAction {
 
 /***************************************************************************
   函数名称：Prepare
-  功    能：准备战斗状态。
+  功    能：校验药水运行时效果并准备行为。
   输入参数：state：战斗状态；owner：玩家身份；definition：内容库中的定义；
             targets：按选择顺序提供的目标集合；registry：供查找定义和规则的内容注册表；
             action：待执行的行为。
   返 回 值：出牌是否结算、等待选择、被拒绝或发生故障。
-  说    明：处理过程中调用 state.findPlayer、player->isAlive、CanSetCostZero。
+  说    明：先清空输出行为，按药水类型和数值决定是否需要额外步骤。
  ***************************************************************************/
 PlayCardResult Prepare(const BattleState& state, PlayerId owner,
                        const PotionDefinition& definition,
@@ -388,10 +388,10 @@ PlayCardResult Prepare(const BattleState& state, PlayerId owner,
 
 /***************************************************************************
   函数名称：AfterNormalDraw
-  功    能：取得之后常规抽牌。
+  功    能：构造常规抽牌后的药水行为。
   输入参数：owner：玩家身份。
   返 回 值：由调用方独占的战斗行为对象。
-  说    明：用于战斗规则中的管理药水在抽牌、回合结束和到期时的效果。
+  说    明：执行时读取并推进追加抽牌计数。
  ***************************************************************************/
 std::unique_ptr<GameAction> AfterNormalDraw(PlayerId owner) {
   return std::make_unique<PotionTurnAction>(owner, false);
@@ -399,10 +399,10 @@ std::unique_ptr<GameAction> AfterNormalDraw(PlayerId owner) {
 
 /***************************************************************************
   函数名称：AtTurnEnd
-  功    能：取得位于回合结束。
+  功    能：构造回合结束时的药水行为。
   输入参数：owner：玩家身份。
   返 回 值：由调用方独占的战斗行为对象。
-  说    明：用于战斗规则中的管理药水在抽牌、回合结束和到期时的效果。
+  说    明：按当前仪式层数安排力量增益。
  ***************************************************************************/
 std::unique_ptr<GameAction> AtTurnEnd(PlayerId owner) {
   return std::make_unique<PotionTurnAction>(owner, true);
@@ -410,10 +410,10 @@ std::unique_ptr<GameAction> AtTurnEnd(PlayerId owner) {
 
 /***************************************************************************
   函数名称：ExpireTurn
-  功    能：到期回合。
+  功    能：清理本轮药水效果。
   输入参数：player：玩家状态，通过引用传入。
   返 回 值：无。
-  说    明：用于战斗规则中的管理药水在抽牌、回合结束和到期时的效果。
+  说    明：重置待重放次数，剩余保留轮数为正时减一。
  ***************************************************************************/
 void ExpireTurn(PlayerState& player) {
   player.potionNextCardReplays = 0;

@@ -1,6 +1,6 @@
 ﻿/***************************************************************************
   文件名称：LocalBattleClient.cpp
-  功    能：实现为单机席位封装战斗命令并缓存待消费的更新。
+  功    能：为单机席位封装战斗命令并缓存待消费的更新。
   调用关系：C依赖公共IBattleClient；本文件直接调用房主BattleSystem。
   说    明：不复制规则，不调用任何内部Action，不使用引擎线程。
  ***************************************************************************/
@@ -17,7 +17,7 @@ namespace cts::battle {
   功    能：绑定可信单机席位。
   输入参数：content：提供可信定义和规则的内容库；player：玩家身份。
   返 回 值：无。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  说    明：绑定席位并创建本地战斗核心，借用内容库。
  ***************************************************************************/
 LocalBattleClient::LocalBattleClient(const ContentRegistry& content,
                                      PlayerId player)
@@ -27,8 +27,8 @@ LocalBattleClient::LocalBattleClient(const ContentRegistry& content,
   函数名称：LocalBattleClient::start
   功    能：启动本地战斗并初始化客户端队列。
   输入参数：setup：本场战斗的入场配置。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  返 回 值：开场错误或包含初始更新的结果。
+  说    明：只接受匹配的单人配置，开场成功后清空旧队列并接收初始更新。
  ***************************************************************************/
 BattleStartResult LocalBattleClient::start(const BattleSetup& setup) {
   if (setup.players.size() != 1 || setup.players.front().player != player_) {
@@ -97,8 +97,8 @@ std::vector<BattleUpdate> LocalBattleClient::pollUpdates() {
   函数名称：LocalBattleClient::abort
   功    能：将中止结果交给展示队列。
   输入参数：battle：战斗场次；reason：触发处理的原因。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  返 回 值：核心返回的本次中止更新。
+  说    明：仅在存在停止标记、发布帧或回执时缓存更新。
  ***************************************************************************/
 BattleUpdate LocalBattleClient::abort(BattleId battle,
                                       BattleStopReason reason) {
@@ -114,7 +114,7 @@ BattleUpdate LocalBattleClient::abort(BattleId battle,
   功    能：更新本地序号、快照与停止状态。
   输入参数：update：本次处理产生的战斗更新。
   返 回 值：无。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  说    明：只采纳当前场次和本席位的回执，序号单调推进，停止后禁止继续提交。
  ***************************************************************************/
 void LocalBattleClient::AcceptUpdate(BattleUpdate update) {
   for (const auto& result : update.results) {
