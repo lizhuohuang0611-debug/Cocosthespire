@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：Replay.cpp
+  功    能：实现记录、存储和读取战斗回放。
+  调用关系：录制器接收战斗更新，后台写入队列负责落盘，读取入口校验记录。
+  说    明：专用目录按容量和条目数限制写入，退出时可等待队列清空。
+ ***************************************************************************/
 #include "Records/Replay.h"
 
 #include <algorithm>
@@ -42,6 +48,11 @@ namespace {
 namespace fs = std::filesystem;
 namespace net = cts::network;
 namespace wire = cts::protocol;
+/***************************************************************************
+  类型名称：Bytes
+  功    能：为字节定义类型别名。
+  说    明：对应 std::vector<std::uint8_t>，用于战报与回放中的字节。
+ ***************************************************************************/
 using Bytes = std::vector<std::uint8_t>;
 
 // 文件按小端序保存：8 字节标识、格式和负载编码（各 u16）、正文长度（u32）、身份与元数据、结束原因（仅 v3，u8）、帧数（u32）、各步数据及覆盖前文的 CRC-32（u32）。每步记录操作文本、操作标记（v2/v3）、手牌数和带长度的 BattleFrame。只有战斗帧负载采用网络编码。
@@ -62,6 +73,13 @@ constexpr std::string_view kExtension = ".ctsreplay";
 constexpr std::string_view kTemporaryExtension = ".tmp";
 constexpr auto kViewer = wire::kHostPlayer;
 
+/***************************************************************************
+  函数名称：Hex
+  功    能：取得十六进制。
+  输入参数：value：待处理的值。
+  返 回 值：十六进制对应的文本。
+  说    明：用于战报与回放中的记录、存储和读取战斗回放。
+ ***************************************************************************/
 std::string Hex(std::uint64_t value) {
   constexpr char digits[] = "0123456789abcdef";
   std::string result(16, '0');
@@ -70,6 +88,13 @@ std::string Hex(std::uint64_t value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ValidRunId
+  功    能：检查冒险编号是否合法。
+  输入参数：value：待处理的值。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：用于战报与回放中的记录、存储和读取战斗回放。
+ ***************************************************************************/
 bool ValidRunId(std::string_view value) {
   // 局号使用小写十六进制。其他键限制为安全的小写 ASCII，避免大小写冲突，禁止当作路径解析。
   return !value.empty() && value.size() <= 64 &&
@@ -79,12 +104,26 @@ bool ValidRunId(std::string_view value) {
          });
 }
 
+/***************************************************************************
+  函数名称：ReplayPath
+  功    能：取得回放路径。
+  输入参数：root：本轮执行的根行为；runId：本局冒险编号；battle：战斗场次；attempt：本场战斗的尝试编号。
+  返 回 值：fs路径。
+  说    明：处理过程中调用 Hex。
+ ***************************************************************************/
 fs::path ReplayPath(const fs::path& root, const std::string& runId,
                     wire::BattleId battle, std::uint64_t attempt) {
   return root / ("r-" + runId + "-b" + Hex(static_cast<std::uint64_t>(battle)) +
                  "-a" + Hex(attempt) + std::string(kExtension));
 }
 
+/***************************************************************************
+  函数名称：NewAttempt
+  功    能：取得新建尝试。
+  输入参数：无。
+  返 回 值：新建尝试。
+  说    明：处理过程中调用 next.fetch_add。
+ ***************************************************************************/
 std::uint64_t NewAttempt() {
   static std::atomic<std::uint64_t> next{[] {
     std::random_device random;
@@ -98,6 +137,13 @@ std::uint64_t NewAttempt() {
   return result;
 }
 
+/***************************************************************************
+  函数名称：MakeCrcTable
+  功    能：构造校验值表。
+  输入参数：无。
+  返 回 值：自动。
+  说    明：用于战报与回放中的记录、存储和读取战斗回放。
+ ***************************************************************************/
 constexpr auto MakeCrcTable() {
   std::array<std::uint32_t, 256> table{};
   for (std::uint32_t i = 0; i < table.size(); ++i) {
@@ -109,6 +155,13 @@ constexpr auto MakeCrcTable() {
   return table;
 }
 
+/***************************************************************************
+  函数名称：UpdateCrc
+  功    能：更新校验值。
+  输入参数：crc：校验值；bytes：待处理的字节序列；size：输入数据的字节数。
+  返 回 值：更新校验值。
+  说    明：处理过程中调用 MakeCrcTable。
+ ***************************************************************************/
 std::uint32_t UpdateCrc(std::uint32_t crc, const std::uint8_t* bytes,
                         std::size_t size) {
   static constexpr auto table = MakeCrcTable();
@@ -117,6 +170,13 @@ std::uint32_t UpdateCrc(std::uint32_t crc, const std::uint8_t* bytes,
   return crc;
 }
 
+/***************************************************************************
+  函数名称：ValidText
+  功    能：检查文本是否合法。
+  输入参数：text：待处理的文本；required：是否标志参数，默认为 true。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool ValidText(std::string_view text, bool required = true) {
   if ((required && text.empty()) || text.size() > wire::kMaxStringBytes)
     return false;
@@ -155,6 +215,13 @@ bool ValidText(std::string_view text, bool required = true) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：ValidMetadata
+  功    能：检查元数据是否合法。
+  输入参数：record：待处理的记录。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 ValidRunId、ValidText。
+ ***************************************************************************/
 bool ValidMetadata(const ReplayRecord& record) {
   if (!ValidRunId(record.runId) || record.battle == wire::BattleId{} ||
       record.attempt == 0 || record.stage < 0 || record.stage > 4 ||
@@ -186,6 +253,13 @@ bool ValidMetadata(const ReplayRecord& record) {
   return host;
 }
 
+/***************************************************************************
+  函数名称：WriteMetadata
+  功    能：写入元数据。
+  输入参数：writer：用于追加编码结果的写入器；record：待处理的记录。
+  返 回 值：无。
+  说    明：处理过程中调用 writer.String、writer.U64、writer.U32。
+ ***************************************************************************/
 void WriteMetadata(wire::BinaryWriter& writer, const ReplayRecord& record) {
   writer.String(record.runId);
   writer.U64(static_cast<std::uint64_t>(record.battle));
@@ -210,6 +284,13 @@ void WriteMetadata(wire::BinaryWriter& writer, const ReplayRecord& record) {
   }
 }
 
+/***************************************************************************
+  函数名称：ReadMetadata
+  功    能：读取元数据。
+  输入参数：reader：从当前游标读取字节的读取器；out：接收回放记录的输出位置，通过引用传入。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 reader.String、reader.U64、reader.U32。
+ ***************************************************************************/
 bool ReadMetadata(wire::BinaryReader& reader, ReplayRecord& out) {
   out.runId = reader.String();
   out.battle = static_cast<wire::BattleId>(reader.U64());
@@ -242,6 +323,13 @@ bool ReadMetadata(wire::BinaryReader& reader, ReplayRecord& out) {
 }
 
 // 回放使用独立的权威帧视图。原位替换私有事件，保留每帧和事件的位置、版本及序号。
+/***************************************************************************
+  函数名称：LimitToViewer
+  功    能：上限转为观看者。
+  输入参数：frame：当前状态帧。
+  返 回 值：无。
+  说    明：用于战报与回放中的记录、存储和读取战斗回放。
+ ***************************************************************************/
 void LimitToViewer(wire::BattleFrame& frame) {
   auto& snapshot = frame.snapshot;
   snapshot.privatePiles.reset();
@@ -256,6 +344,11 @@ void LimitToViewer(wire::BattleFrame& frame) {
   for (auto& event : frame.events) {
     const bool redact = std::visit(
         [](auto& data) {
+          /***************************************************************************
+            类型名称：T
+            功    能：为T定义类型别名。
+            说    明：对应 std::decay_t<decltype(data)>，用于战报与回放中的T。
+           ***************************************************************************/
           using T = std::decay_t<decltype(data)>;
           if constexpr (std::is_same_v<T, wire::CardPlayedEvent>) {
             // 出牌时可公开牌面，后续帧须隐藏实例编号，以免暴露手牌身份。
@@ -286,6 +379,13 @@ void LimitToViewer(wire::BattleFrame& frame) {
   }
 }
 
+/***************************************************************************
+  函数名称：HasSeat
+  功    能：检查是否存在席位。
+  输入参数：record：待处理的记录；player：玩家身份。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：用于战报与回放中的记录、存储和读取战斗回放。
+ ***************************************************************************/
 bool HasSeat(const ReplayRecord& record, wire::PlayerId player) {
   return std::any_of(
       record.seats.begin(), record.seats.end(),
@@ -293,8 +393,20 @@ bool HasSeat(const ReplayRecord& record, wire::PlayerId player) {
 }
 
 // 本地 v2/v3 操作标记后接玩家编号（u64）。卡牌记录实例（u64）、定义（u32）和升级标记；药水记录定义（u32）、位置存在标记和可选位置（u32）。
+/***************************************************************************
+  类型名称：ActionTag
+  功    能：区分行为标记的取值。
+  说    明：取值包括 None、Card、Potion。
+ ***************************************************************************/
 enum class ActionTag : std::uint8_t { None, Card, Potion };
 
+/***************************************************************************
+  函数名称：WriteMarkedAction
+  功    能：写入已标记行为。
+  输入参数：writer：用于追加编码结果的写入器；action：待执行的行为。
+  返 回 值：无。
+  说    明：处理过程中调用 writer.U8、writer.U64、writer.U32。
+ ***************************************************************************/
 void WriteMarkedAction(wire::BinaryWriter& writer,
                        const std::optional<ReplayAction>& action) {
   if (!action) {
@@ -316,6 +428,13 @@ void WriteMarkedAction(wire::BinaryWriter& writer,
   }
 }
 
+/***************************************************************************
+  函数名称：ReadMarkedAction
+  功    能：读取已标记行为。
+  输入参数：reader：从当前游标读取字节的读取器；out：接收可选回放行为的输出位置，通过引用传入。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 reader.U8、reader.Ok、reader.U64。
+ ***************************************************************************/
 bool ReadMarkedAction(wire::BinaryReader& reader,
                       std::optional<ReplayAction>& out) {
   const auto tag = static_cast<ActionTag>(reader.U8());
@@ -337,6 +456,13 @@ bool ReadMarkedAction(wire::BinaryReader& reader,
   return reader.Ok();
 }
 
+/***************************************************************************
+  函数名称：ViewerPotions
+  功    能：取得观看者药水。
+  输入参数：snapshot：已发布的战斗状态快照。
+  返 回 值：传输药水定义编号列表的引用。
+  说    明：用于战报与回放中的记录、存储和读取战斗回放。
+ ***************************************************************************/
 const std::vector<wire::PotionDefinitionId>& ViewerPotions(
     const wire::BattleSnapshot& snapshot) {
   for (const auto& player : snapshot.players) {
@@ -347,6 +473,13 @@ const std::vector<wire::PotionDefinitionId>& ViewerPotions(
   return empty;
 }
 
+/***************************************************************************
+  函数名称：ConfirmPotionSlot
+  功    能：取得确认药水槽位。
+  输入参数：before：变化前的数据；potion：药水；slot：目标槽位的索引。
+  返 回 值：32 位无符号整数，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<std::uint32_t> ConfirmPotionSlot(
     const std::vector<wire::PotionDefinitionId>& before,
     wire::PotionDefinitionId potion, std::optional<std::uint32_t> slot) {
@@ -360,6 +493,13 @@ std::optional<std::uint32_t> ConfirmPotionSlot(
   return static_cast<std::uint32_t>(found - before.begin());
 }
 
+/***************************************************************************
+  函数名称：ValidMarkedAction
+  功    能：检查已标记行为是否合法。
+  输入参数：record：待处理的记录；step：当前步骤；previous：上一。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 HasSeat、ConfirmPotionSlot、ViewerPotions。
+ ***************************************************************************/
 bool ValidMarkedAction(const ReplayRecord& record, const ReplayStep& step,
                        const ReplayStep& previous) {
   const auto& action = *step.markedAction;
@@ -385,22 +525,50 @@ bool ValidMarkedAction(const ReplayRecord& record, const ReplayStep& step,
              .has_value();
 }
 
+/***************************************************************************
+  函数名称：HasEntity
+  功    能：检查是否存在实体。
+  输入参数：record：待处理的记录；id：实体编号。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：用于战报与回放中的记录、存储和读取战斗回放。
+ ***************************************************************************/
 bool HasEntity(const ReplayRecord& record, wire::EntityId id) {
   const auto number = static_cast<std::uint64_t>(id);
   return number > 0 && number <= record.seats.size() + record.enemies.size();
 }
 
+/***************************************************************************
+  函数名称：HasEnemy
+  功    能：检查是否存在敌人。
+  输入参数：record：待处理的记录；id：实体编号。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 HasEntity。
+ ***************************************************************************/
 bool HasEnemy(const ReplayRecord& record, wire::EntityId id) {
   return HasEntity(record, id) &&
          static_cast<std::uint64_t>(id) > record.seats.size();
 }
 
+/***************************************************************************
+  函数名称：ValidCard
+  功    能：检查牌是否合法。
+  输入参数：card：卡牌控件；identified：是否标志参数，默认为 true。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：用于战报与回放中的记录、存储和读取战斗回放。
+ ***************************************************************************/
 bool ValidCard(const wire::CardView& card, bool identified = true) {
   return (card.id != wire::CardInstanceId{}) == identified &&
          card.definition != wire::CardDefinitionId{} && card.infection >= 0 &&
          (card.addedKeywords & ~0xfu) == 0 && card.replay <= 32;
 }
 
+/***************************************************************************
+  函数名称：ValidChoice
+  功    能：检查选择是否合法。
+  输入参数：record：待处理的记录；choice：本次选择。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 HasEntity。
+ ***************************************************************************/
 bool ValidChoice(const ReplayRecord& record, const wire::ChoiceView& choice) {
   if (choice.owner != kViewer || choice.request == wire::ChoiceRequestId{} ||
       choice.rule.domain > wire::TargetDomain::GeneratedCards ||
@@ -418,6 +586,13 @@ bool ValidChoice(const ReplayRecord& record, const wire::ChoiceView& choice) {
                      [](const auto& card) { return ValidCard(card); });
 }
 
+/***************************************************************************
+  函数名称：ValidIntent
+  功    能：检查意图是否合法。
+  输入参数：record：待处理的记录；intent：敌方行动意图。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：用于战报与回放中的记录、存储和读取战斗回放。
+ ***************************************************************************/
 bool ValidIntent(const ReplayRecord& record,
                  const std::optional<wire::EnemyIntent>& intent) {
   return !intent ||
@@ -432,10 +607,22 @@ bool ValidIntent(const ReplayRecord& record,
                       }));
 }
 
+/***************************************************************************
+  函数名称：ValidEvent
+  功    能：检查事件是否合法。
+  输入参数：record：待处理的记录；event：当前事件；round：当前轮次。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：用于战报与回放中的记录、存储和读取战斗回放。
+ ***************************************************************************/
 bool ValidEvent(const ReplayRecord& record, const wire::BattleEventData& event,
                 std::uint32_t round) {
   return std::visit(
       [&](const auto& data) {
+        /***************************************************************************
+          类型名称：T
+          功    能：为T定义类型别名。
+          说    明：对应 std::decay_t<decltype(data)>，用于战报与回放中的T。
+         ***************************************************************************/
         using T = std::decay_t<decltype(data)>;
         if constexpr (std::is_same_v<T, wire::CardPlayedEvent>) {
           return HasSeat(record, data.player) &&
@@ -484,6 +671,11 @@ bool ValidEvent(const ReplayRecord& record, const wire::BattleEventData& event,
       event);
 }
 
+/***************************************************************************
+  类型名称：Progress
+  功    能：保存进度相关的版本、序号、轮次。
+  说    明：通过 CanAbandon 提供相关操作。
+ ***************************************************************************/
 struct Progress {
   wire::BattleVersion version = 0;
   wire::EventSequence sequence = 0;
@@ -491,11 +683,27 @@ struct Progress {
   std::optional<wire::BattleOutcome> outcome;
   bool terminalPhaseEvent = false;
 
+  /***************************************************************************
+    函数名称：CanAbandon
+    功    能：判断能否放弃。
+    输入参数：无。
+    返 回 值：条件成立时为 true，否则为 false。
+    说    明：以 version != 0 && !outcome && !terminalPhaseEvent 为依据，
+              返回值随当前状态变化。
+   ***************************************************************************/
   bool CanAbandon() const {
     return version != 0 && !outcome && !terminalPhaseEvent;
   }
 };
 
+/***************************************************************************
+  函数名称：Advance
+  功    能：推进。
+  输入参数：record：待处理的记录；frame：当前状态帧；counts：计数；progress：进度；
+            maxBatch：最大批次；maxEvents：最大事件。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ValidChoice、ValidIntent、ValidEvent。
+ ***************************************************************************/
 bool Advance(const ReplayRecord& record, const wire::BattleFrame& frame,
              const std::vector<std::uint32_t>& counts, Progress& progress,
              std::size_t maxBatch, std::size_t maxEvents) {
@@ -566,6 +774,13 @@ bool Advance(const ReplayRecord& record, const wire::BattleFrame& frame,
   return true;
 }
 
+/***************************************************************************
+  函数名称：EntityName
+  功    能：取得实体名称。
+  输入参数：record：待处理的记录；target：实体编号。
+  返 回 值：实体名称对应的文本。
+  说    明：处理过程中调用 HasEntity。
+ ***************************************************************************/
 std::string EntityName(const ReplayRecord& record, wire::EntityId target) {
   if (!HasEntity(record, target)) return {};
   const auto index = static_cast<std::size_t>(target) - 1;
@@ -575,12 +790,26 @@ std::string EntityName(const ReplayRecord& record, wire::EntityId target) {
   return (seat.player == kViewer ? "席1 " : "席2 ") + seat.name;
 }
 
+/***************************************************************************
+  函数名称：CardName
+  功    能：取得牌名称。
+  输入参数：view：待补充的公开视图。
+  返 回 值：牌名称对应的文本。
+  说    明：处理过程中调用 content::FindCardInfo、net::ToBattle。
+ ***************************************************************************/
 std::string CardName(const wire::CardView& view) {
   const auto* card = content::FindCardInfo(net::ToBattle(view.definition));
   return card ? std::string(card->name) + (view.upgraded ? "+" : "")
               : std::string{};
 }
 
+/***************************************************************************
+  函数名称：AppendNames
+  功    能：追加名称。
+  输入参数：action：待执行的行为；names：名称。
+  返 回 值：无。
+  说    明：用于战报与回放中的记录、存储和读取战斗回放。
+ ***************************************************************************/
 void AppendNames(std::string& action, const std::vector<std::string>& names) {
   bool first = true;
   for (const auto& name : names) {
@@ -595,11 +824,24 @@ void AppendNames(std::string& action, const std::vector<std::string>& names) {
   }
 }
 
+/***************************************************************************
+  类型名称：ActionDescription
+  功    能：保存行为描述相关的文本、marker。
+  说    明：包含 text、marker 字段。
+ ***************************************************************************/
 struct ActionDescription {
   std::string text;
   std::optional<ReplayAction> marker;
 };
 
+/***************************************************************************
+  函数名称：Describe
+  功    能：生成回放步骤的操作描述。
+  输入参数：record：待处理的记录；frame：当前状态帧；lastOwnChoice：上一次自己的选择；
+            lastOwnPotions：上一次自己的药水；accepted：本帧关联的已受理命令，可为空。
+  返 回 值：行为描述。
+  说    明：处理过程中调用 net::ToProtocol。
+ ***************************************************************************/
 ActionDescription Describe(
     const ReplayRecord& record, const wire::BattleFrame& frame,
     const std::optional<wire::ChoiceView>& lastOwnChoice,
@@ -618,6 +860,11 @@ ActionDescription Describe(
     action = seat == kViewer ? "席1：" : "席2：";
     std::visit(
         [&](const auto& command) {
+          /***************************************************************************
+            类型名称：T
+            功    能：为T定义类型别名。
+            说    明：对应 std::decay_t<decltype(command)>，用于战报与回放中的T。
+           ***************************************************************************/
           using T = std::decay_t<decltype(command)>;
           if constexpr (std::is_same_v<T, battle::PlayCardCommand>) {
             action += "出牌";
@@ -699,6 +946,13 @@ ActionDescription Describe(
 }
 
 // 只有消费线程或主动加载回放的调用方访问文件系统。根目录由应用指定，路径不取自文件内容。拒绝重解析点和符号链接。
+/***************************************************************************
+  函数名称：PlainPath
+  功    能：普通路径。
+  输入参数：path：目标文件路径。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 GetFileAttributesW、fs::is_symlink、fs::symlink_status。
+ ***************************************************************************/
 bool PlainPath(const fs::path& path) {
 #ifdef _WIN32
   const auto attributes = GetFileAttributesW(path.c_str());
@@ -709,8 +963,20 @@ bool PlainPath(const fs::path& path) {
 #endif
 }
 
+/***************************************************************************
+  类型名称：QuotaLock
+  功    能：组织配额锁的运算符。
+  说    明：通过 operator= 提供相关操作。
+ ***************************************************************************/
 class QuotaLock {
  public:
+  /***************************************************************************
+    函数名称：QuotaLock
+    功    能：初始化 QuotaLock 对象，接收路径。
+    输入参数：path：目标文件路径。
+    返 回 值：无。
+    说    明：处理过程中调用 CreateFileW、GetFileInformationByHandle、CloseHandle。
+   ***************************************************************************/
   explicit QuotaLock(const fs::path& path) {
 #ifdef _WIN32
     handle_ = CreateFileW(
@@ -735,6 +1001,13 @@ class QuotaLock {
     }
 #endif
   }
+  /***************************************************************************
+    函数名称：~QuotaLock
+    功    能：结束 QuotaLock 对象的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CloseHandle、close。
+   ***************************************************************************/
   ~QuotaLock() {
 #ifdef _WIN32
     if (*this) CloseHandle(handle_);
@@ -742,6 +1015,13 @@ class QuotaLock {
     if (*this) close(fd_);
 #endif
   }
+  /***************************************************************************
+    函数名称：operator bool
+    功    能：检查是否已取得文件锁。
+    输入参数：无。
+    返 回 值：持有有效锁时为 true，否则为 false。
+    说    明：Windows 检查句柄，其他平台检查文件描述符。
+   ***************************************************************************/
   explicit operator bool() const {
 #ifdef _WIN32
     return handle_ != INVALID_HANDLE_VALUE;
@@ -749,7 +1029,21 @@ class QuotaLock {
     return fd_ >= 0;
 #endif
   }
+  /***************************************************************************
+    函数名称：QuotaLock
+    功    能：禁止复制构造 QuotaLock 对象。
+    输入参数：未命名参数：用于声明被禁止的复制操作的同类对象。
+    返 回 值：无。
+    说    明：通过 delete 禁止调用此特殊成员函数。
+   ***************************************************************************/
   QuotaLock(const QuotaLock&) = delete;
+  /***************************************************************************
+    函数名称：operator=
+    功    能：禁止复制赋值 QuotaLock 对象。
+    输入参数：未命名参数：用于声明被禁止的复制操作的同类对象。
+    返 回 值：无，调用在编译期被禁止。
+    说    明：通过 delete 禁止调用此特殊成员函数。
+   ***************************************************************************/
   QuotaLock& operator=(const QuotaLock&) = delete;
 
  private:
@@ -760,20 +1054,46 @@ class QuotaLock {
 #endif
 };
 
+/***************************************************************************
+  类型名称：Job
+  功    能：保存任务相关的路径、帧头、磁盘字节。
+  说    明：通过 Size、Memory 提供相关操作。
+ ***************************************************************************/
 struct Job {
   fs::path path;
   Bytes header, stepBytes;
   std::uint64_t diskBytes;
   std::size_t diskBattles;
 
+  /***************************************************************************
+    函数名称：Size
+    功    能：计算回放数据大小。
+    输入参数：无。
+    返 回 值：尺寸。
+    说    明：以 header.size() + stepBytes.size() + kCrcBytes 为依据。
+   ***************************************************************************/
   std::size_t Size() const {
     return header.size() + stepBytes.size() + kCrcBytes;
   }
+  /***************************************************************************
+    函数名称：Memory
+    功    能：计算回放占用的内存。
+    输入参数：无。
+    返 回 值：内存。
+    说    明：以 header.capacity() + stepBytes.capacity() + kCrcBytes 为依据。
+   ***************************************************************************/
   std::size_t Memory() const {
     return header.capacity() + stepBytes.capacity() + kCrcBytes;
   }
 };
 
+/***************************************************************************
+  函数名称：HasDiskSpace
+  功    能：检查是否存在磁盘空间。
+  输入参数：job：待处理的写入任务；root：本轮执行的根行为。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 job.Size、fs::directory_iterator、entry.path。
+ ***************************************************************************/
 bool HasDiskSpace(const Job& job, const fs::path& root) {
   if (job.Size() > job.diskBytes || job.diskBattles == 0) return false;
   auto remaining = job.diskBytes - job.Size();
@@ -795,6 +1115,13 @@ bool HasDiskSpace(const Job& job, const fs::path& root) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：Publish
+  功    能：发布任务。
+  输入参数：job：待处理的写入任务。
+  返 回 值：无。
+  说    明：处理过程中调用 job.path.parent_path、fs::create_directories、PlainPath。
+ ***************************************************************************/
 void Publish(const Job& job) {
   const auto root = job.path.parent_path();
   fs::create_directories(root);
@@ -850,9 +1177,28 @@ void Publish(const Job& job) {
 #endif
 }
 
+/***************************************************************************
+  类型名称：Writer
+  功    能：保存写入器相关的mutex、准备状态、jobs。
+  说    明：通过 lock、Enqueue、lock 提供相关操作。
+ ***************************************************************************/
 class Writer {
  public:
+  /***************************************************************************
+    函数名称：Writer
+    功    能：初始化 Writer 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：由 Writer 提供，使用当前实例的状态。
+   ***************************************************************************/
   Writer() : thread_([this] { Run(); }) {}
+  /***************************************************************************
+    函数名称：~Writer
+    功    能：结束 Writer 对象的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ready_.notify_one、thread_.join。
+   ***************************************************************************/
   ~Writer() {
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -862,6 +1208,13 @@ class Writer {
     thread_.join();
   }
 
+  /***************************************************************************
+    函数名称：Enqueue
+    功    能：排入队列。
+    输入参数：job：待处理的写入任务；limits：数据大小及数量限制。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 job.Memory、ready_.notify_one。
+   ***************************************************************************/
   bool Enqueue(Job job, const ReplayLimits& limits) {
     const auto size = job.Memory();
     {
@@ -877,12 +1230,26 @@ class Writer {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：Flush
+    功    能：等待当前回放写入队列清空。
+    输入参数：无。
+    返 回 值：无。
+    说    明：通过条件变量等待未完成任务计数归零。
+   ***************************************************************************/
   void Flush() {
     std::unique_lock<std::mutex> lock(mutex_);
     drained_.wait(lock, [this] { return count_ == 0; });
   }
 
  private:
+  /***************************************************************************
+    函数名称：Run
+    功    能：在后台处理待写入的回放任务。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ready_.wait、jobs_.pop_front、job.Memory。
+   ***************************************************************************/
   void Run() {
     for (;;) {
       std::size_t size = 0;
@@ -918,13 +1285,32 @@ class Writer {
   std::thread thread_;
 };
 
+/***************************************************************************
+  函数名称：BackgroundWriter
+  功    能：取得后台写入器。
+  输入参数：无。
+  返 回 值：写入器的引用。
+  说    明：以 writer 为依据。
+ ***************************************************************************/
 Writer& BackgroundWriter() {
   static Writer writer;
   return writer;
 }
 
+/***************************************************************************
+  类型名称：Recorder
+  功    能：保存录制器相关的根、版本、限制。
+  说    明：继承 content::ReplayCapture，实现 Begin、Observe、Complete。
+ ***************************************************************************/
 class Recorder final : public content::ReplayCapture {
  public:
+  /***************************************************************************
+    函数名称：Recorder
+    功    能：初始化 Recorder 对象，接收根、版本、限制。
+    输入参数：root：本轮执行的根行为；versions：游戏和内容版本；limits：数据大小及数量限制。
+    返 回 值：无。
+    说    明：由 Recorder 提供，使用当前实例的状态。
+   ***************************************************************************/
   Recorder(fs::path root, ReplayVersions versions, ReplayLimits limits)
       : root_(root.empty() ? fs::path{}
                            : fs::absolute(root).lexically_normal()),
@@ -940,6 +1326,13 @@ class Recorder final : public content::ReplayCapture {
         std::min<std::size_t>(limits_.queuedBytes, 256u * 1024u * 1024u);
   }
 
+  /***************************************************************************
+    函数名称：Begin
+    功    能：为一次战斗开始录制。
+    输入参数：runId：本局冒险编号；fight：关联的战斗记录；setup：本场战斗的入场配置。
+    返 回 值：无。
+    说    明：记录本局身份、战斗统计和入场配置。
+   ***************************************************************************/
   void Begin(const std::string& runId, const content::FightStatistics& fight,
              const battle::BattleSetup& setup) noexcept override {
     Abort();
@@ -986,6 +1379,13 @@ class Recorder final : public content::ReplayCapture {
     }
   }
 
+  /***************************************************************************
+    函数名称：Observe
+    功    能：记录权威帧及对应的已受理命令。
+    输入参数：frame：当前状态帧；accepted：本帧关联的已受理命令，可为空。
+    返 回 值：无。
+    说    明：观察过程不改变核心状态，管理性停止帧不传入本接口。
+   ***************************************************************************/
   void Observe(const battle::BattleFrame& frame,
                const battle::CommandEnvelope* accepted) noexcept override {
     if (!record_) return;
@@ -996,14 +1396,35 @@ class Recorder final : public content::ReplayCapture {
     }
   }
 
+  /***************************************************************************
+    函数名称：Complete
+    功    能：完成已结束战斗的录制。
+    输入参数：outcome：战斗胜负。
+    返 回 值：成功入队后的尝试编号，零表示未取得编号。
+    说    明：入队与文件发布分别确认。
+   ***************************************************************************/
   std::uint64_t Complete(battle::BattleOutcome outcome) noexcept override {
     return Seal(outcome);
   }
 
+  /***************************************************************************
+    函数名称：CompleteAbandoned
+    功    能：封存已放弃战斗的已有帧。
+    输入参数：无。
+    返 回 值：尝试编号，默认实现返回零。
+    说    明：只封存已观察的游戏帧，放弃记录不附加战斗结果。
+   ***************************************************************************/
   std::uint64_t CompleteAbandoned() noexcept override {
     return Seal(std::nullopt);
   }
 
+  /***************************************************************************
+    函数名称：Abort
+    功    能：中止当前录制。
+    输入参数：无。
+    返 回 值：无。
+    说    明：不将未完成的录制作为正常战斗结果提交。
+   ***************************************************************************/
   void Abort() noexcept override {
     record_.reset();
     Bytes{}.swap(stepBytes_);
@@ -1014,11 +1435,25 @@ class Recorder final : public content::ReplayCapture {
   }
 
  private:
+  /***************************************************************************
+    函数名称：FixedSize
+    功    能：取得固定尺寸。
+    输入参数：abandoned：是否已放弃，默认为 false。
+    返 回 值：固定尺寸。
+    说    明：由 Recorder 提供，使用当前实例的状态。
+   ***************************************************************************/
   std::size_t FixedSize(bool abandoned = false) const {
     return kHeaderBytes + metadata_.size() + (abandoned ? 1 : 0) + 4 +
            kCrcBytes;
   }
 
+  /***************************************************************************
+    函数名称：Seal
+    功    能：封存回放并提交后台写入。
+    输入参数：outcome：战斗胜负。
+    返 回 值：本次入队的尝试编号，失败时返回零。
+    说    明：处理过程中调用 FixedSize、net::ToProtocol、progress_.CanAbandon。
+   ***************************************************************************/
   std::uint64_t Seal(std::optional<battle::BattleOutcome> outcome) noexcept {
     std::uint64_t receipt = 0;
     try {
@@ -1048,6 +1483,13 @@ class Recorder final : public content::ReplayCapture {
     return receipt;
   }
 
+  /***************************************************************************
+    函数名称：Append
+    功    能：追加。
+    输入参数：source：战斗帧；accepted：本帧关联的已受理命令，可为空。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 HasSeat、net::ToProtocol、Describe。
+   ***************************************************************************/
   bool Append(const battle::BattleFrame& source,
               const battle::CommandEnvelope* accepted) {
     if (progress_.version >= limits_.frames ||
@@ -1114,6 +1556,13 @@ class Recorder final : public content::ReplayCapture {
   std::vector<wire::PotionDefinitionId> lastOwnPotions_;
 };
 
+/***************************************************************************
+  函数名称：Parse
+  功    能：解析字节。
+  输入参数：bytes：待处理的字节序列；runId：本局冒险编号；battle：战斗场次；attempt：本场战斗的尝试编号。
+  返 回 值：回放读取结果。
+  说    明：处理过程中调用 header.U16、header.U32、checksum.U32。
+ ***************************************************************************/
 ReplayLoad Parse(const Bytes& bytes, const std::string& runId,
                  wire::BattleId battle, std::uint64_t attempt) {
   if (bytes.size() < kHeaderBytes + kCrcBytes ||
@@ -1196,12 +1645,26 @@ ReplayLoad Parse(const Bytes& bytes, const std::string& runId,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：MakeReplayRecorder
+  功    能：创建战斗回放录制器。
+  输入参数：root：本轮执行的根行为；versions：游戏和内容版本；limits：数据大小及数量限制。
+  返 回 值：由调用方独占的 ReplayCapture 实现。
+  说    明：专用目录和限制配置用于后续录制及写入。
+ ***************************************************************************/
 std::unique_ptr<content::ReplayCapture> MakeReplayRecorder(
     fs::path root, ReplayVersions versions, ReplayLimits limits) {
   return std::make_unique<Recorder>(std::move(root), std::move(versions),
                                     limits);
 }
 
+/***************************************************************************
+  函数名称：LoadReplay
+  功    能：按冒险、战斗和尝试编号读取回放。
+  输入参数：root：本轮执行的根行为；runId：本局冒险编号；battle：战斗场次；attempt：本场战斗的尝试编号。
+  返 回 值：读取状态及可用的回放记录。
+  说    明：只有 Ready 状态表示记录已成功发布。
+ ***************************************************************************/
 ReplayLoad LoadReplay(const fs::path& root, const std::string& runId,
                       battle::BattleId battle, std::uint64_t attempt) {
   if (root.empty() || !ValidRunId(runId) || battle == battle::BattleId{} ||
@@ -1237,6 +1700,13 @@ ReplayLoad LoadReplay(const fs::path& root, const std::string& runId,
   }
 }
 
+/***************************************************************************
+  函数名称：FlushReplayWrites
+  功    能：等待后台回放写入完成。
+  输入参数：无。
+  返 回 值：无。
+  说    明：只用于退出或测试，战斗中调用会阻塞当前流程。
+ ***************************************************************************/
 void FlushReplayWrites() { BackgroundWriter().Flush(); }
 
 }  // namespace cts::records

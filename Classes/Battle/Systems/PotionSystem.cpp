@@ -1,7 +1,7 @@
 /***************************************************************************
   文件名称：PotionSystem.cpp
-  功    能：实现战斗内用药入口、目标校验与选择恢复。
-  调用关系：TurnManager 使用可信药水定义调用；本文件构造根行为并交给执行器。
+  功    能：实现校验药水使用，处理生成、复活及结算收尾。
+  调用关系：TurnManager使用可信药水定义调用；本文件构造根行为并交给执行器。
   说    明：药水不移动卡牌、不支付能量；效果仍由现有行为系统真实结算。
  ***************************************************************************/
 #include "Battle/Systems/PotionSystem.h"
@@ -30,9 +30,23 @@ namespace {
  ***************************************************************************/
 class PotionRootAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：PotionRootAction
+    功    能：初始化 PotionRootAction 对象，接收效果。
+    输入参数：effects：按声明顺序排列的效果，按值移交所有权。
+    返 回 值：无。
+    说    明：由 PotionRootAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit PotionRootAction(std::vector<std::unique_ptr<GameAction>> effects)
       : effects_(std::move(effects)) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进药水根的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.scheduleFollowUp。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     for (auto& effect : effects_) context.scheduleFollowUp(std::move(effect));
     return StepCompleted{};
@@ -86,9 +100,28 @@ PlayCardResult CheckTargets(const BattleState& state, EntityId actor,
   }
 }
 
+/***************************************************************************
+  类型名称：PotionRandom
+  功    能：组织药水随机的均匀索引。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 class PotionRandom final : public DecisionRandom {
  public:
+  /***************************************************************************
+    函数名称：PotionRandom
+    功    能：初始化 PotionRandom 对象，接收引擎。
+    输入参数：engine：生成随机数的引擎。
+    返 回 值：无。
+    说    明：由 PotionRandom 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit PotionRandom(std::mt19937_64& engine) : engine_(engine) {}
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：覆写基类的 uniformIndex 接口。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     return count ? std::uniform_int_distribution<std::uint32_t>{0, count - 1}(
                        engine_)
@@ -100,8 +133,20 @@ class PotionRandom final : public DecisionRandom {
 };
 
 // 神圣树皮只放大数值，不复制目标、一次性钩子或复制整个行为链。
+/***************************************************************************
+  函数名称：Amplify
+  功    能：放大。
+  输入参数：potion：药水。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 twice。
+ ***************************************************************************/
 bool Amplify(PotionDefinition& potion) {
   const auto twice = [](auto& n) {
+    /***************************************************************************
+      类型名称：Number
+      功    能：为编号定义类型别名。
+      说    明：对应 std::decay_t<decltype(n)>，用于战斗规则中的编号。
+     ***************************************************************************/
     using Number = std::decay_t<decltype(n)>;
     if (n > std::numeric_limits<Number>::max() / 2 ||
         n < std::numeric_limits<Number>::min() / 2)
@@ -118,6 +163,11 @@ bool Amplify(PotionDefinition& potion) {
     const auto& binding = std::get<PrimitiveEffectSpec>(effect).targets;
     const auto ok = std::visit(
         [&](auto& rule) -> bool {
+          /***************************************************************************
+            类型名称：T
+            功    能：为T定义类型别名。
+            说    明：对应 std::decay_t<decltype(rule)>，用于战斗规则中的T。
+           ***************************************************************************/
           using T = std::decay_t<decltype(rule)>;
           if constexpr (std::is_same_v<T, DirectDamageSpec> ||
                         std::is_same_v<T, GainBlockSpec> ||
@@ -147,9 +197,11 @@ bool Amplify(PotionDefinition& potion) {
 /***************************************************************************
   函数名称：PotionSystem::TryUse
   功    能：在所有前置条件通过后执行一瓶药水的效果链。
-  输入参数：executor/player/definition/targets/registry。
+  输入参数：executor：绑定当前战斗的行为执行器；player_id：玩家编号；definition：内容库中的定义；
+            targets：按选择顺序提供的目标集合；registry：供查找定义和规则的内容注册表；
+            slot：目标槽位的索引。
   返 回 值：具体结果；可能等待选牌或进入终局锁定。
-  说    明：用药窗口与出牌一致：己方行动阶段、存活且尚未 Ready。
+  说    明：用药窗口与出牌一致：己方行动阶段、存活且尚未Ready。
  ***************************************************************************/
 PlayCardResult PotionSystem::TryUse(ActionExecutor& executor,
                                     PlayerId player_id,
@@ -245,6 +297,13 @@ PlayCardResult PotionSystem::TryUse(ActionExecutor& executor,
   return Finish(executor);
 }
 
+/***************************************************************************
+  函数名称：PotionSystem::Generate
+  功    能：生成。
+  输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入；wine：是否葡萄酒。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 player.isAlive、state.content->potionWine、state.content->rollPotion。
+ ***************************************************************************/
 bool PotionSystem::Generate(BattleState& state, PlayerState& player,
                             bool wine) {
   if (!player.isAlive() || !player.canGainPotion ||
@@ -261,6 +320,13 @@ bool PotionSystem::Generate(BattleState& state, PlayerState& player,
   return true;
 }
 
+/***************************************************************************
+  函数名称：PotionSystem::TryRevive
+  功    能：尝试复活。
+  输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 state.content->findPotion、state.events.Record。
+ ***************************************************************************/
 bool PotionSystem::TryRevive(BattleState& state, PlayerState& player) {
   if (player.hp != 0 || player.maxHp <= 0) return false;
   int percent = 0;
@@ -290,7 +356,7 @@ bool PotionSystem::TryRevive(BattleState& state, PlayerState& player) {
   功    能：推进药水行为链并在完成后清除续接记录。
   输入参数：executor：原执行器。
   返 回 值：等待选择、普通完成、失败或终局锁定。
-  说    明：等待时保留 potion_，由选择回应继续原链。
+  说    明：等待时保留potion_，由选择回应继续原链。
  ***************************************************************************/
 PlayCardResult PotionSystem::Finish(ActionExecutor& executor) {
   const auto execution = executor.runUntilBlocked();

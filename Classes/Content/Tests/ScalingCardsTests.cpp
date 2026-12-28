@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：ScalingCardsTests.cpp
+  功    能：验证缩放卡牌相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 CardFight、CardCostSystem、BattleState 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include "Content/Tests/CardFight.h"
 
 #include <array>
@@ -13,13 +20,32 @@ constexpr PlayerId kAlly{2};
 constexpr auto kRampage = I(209), kMidnight = I(404), kCorruption = I(502);
 constexpr auto kEcho = S(203), kAccuracy = S(230), kPhantom = S(234);
 
+/***************************************************************************
+  函数名称：InHand
+  功    能：取得中的手牌。
+  输入参数：seat：当前席位；id：卡牌定义编号。
+  返 回 值：供界面读取的卡牌视图。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 CardView InHand(const PlayerView& seat, CardDefinitionId id) {
   for (const auto& card : seat.hand)
     if (card.definition == id) return card;
   throw std::runtime_error("手牌中未找到预期定义");
 }
 
+/***************************************************************************
+  函数名称：CheckCatalog
+  功    能：验证目录的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 FindCardInfo、Check、info->CanPlayForm。
+ ***************************************************************************/
 void CheckCatalog(bool up) {
+  /***************************************************************************
+    类型名称：Expected
+    功    能：保存预期相关的编号、费用、类别。
+    说    明：包含 id、cost、kind、domain、text 字段。
+   ***************************************************************************/
   struct Expected {
     CardDefinitionId id;
     int cost;
@@ -70,6 +96,13 @@ void CheckCatalog(bool up) {
         "正式卡面必须包含限制及附带机制");
 }
 
+/***************************************************************************
+  函数名称：CheckRampage
+  功    能：验证狂暴的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、game.Enemy、game.Submit。
+ ***************************************************************************/
 void CheckRampage(bool up) {
   Fight game({{kRampage, up}, {kRampage, up}});
   const auto first = game.Player().hand[0].id;
@@ -96,12 +129,24 @@ void CheckRampage(bool up) {
 }
 
 // 双席均走正式命令和快照，不直接写历史计数。初始两副牌均抽满，无洗牌顺序依赖。
+/***************************************************************************
+  类型名称：TeamFight
+  功    能：保存队伍战斗相关的注册表、战斗、状态帧。
+  说    明：通过 Seat、Card、Submit 提供相关操作。
+ ***************************************************************************/
 struct TeamFight {
   Registry registry;
   BattleSystem battle{registry};
   BattleFrame frame;
   std::array<ClientSequence, 2> sequences{};
 
+  /***************************************************************************
+    函数名称：TeamFight
+    功    能：初始化 TeamFight 对象，接收牌组、队友、能量。
+    输入参数：deck：玩家永久牌组；ally：队友；energy：能量，默认为 11；draw：抽牌，默认为 10。
+    返 回 值：无。
+    说    明：处理过程中调用 battle.start、Check。
+   ***************************************************************************/
   TeamFight(const Deck& deck, const Deck& ally, int energy = 11,
             std::size_t draw = 10) {
     registry.hero.baseEnergy = energy;
@@ -115,12 +160,34 @@ struct TeamFight {
           "双席战斗装配失败");
     frame = std::move(*start.update.frame);
   }
+  /***************************************************************************
+    函数名称：Seat
+    功    能：获取席位信息。
+    输入参数：seat：当前席位，默认为 0。
+    返 回 值：玩家视图的引用。
+    说    明：以 frame.snapshot.players.at(seat) 为依据。
+   ***************************************************************************/
   const PlayerView& Seat(std::size_t seat = 0) const {
     return frame.snapshot.players.at(seat);
   }
+  /***************************************************************************
+    函数名称：Card
+    功    能：获取牌信息。
+    输入参数：id：卡牌定义编号；seat：当前席位，默认为 0。
+    返 回 值：供界面读取的卡牌视图。
+    说    明：处理过程中调用 InHand、Seat。
+   ***************************************************************************/
   CardView Card(CardDefinitionId id, std::size_t seat = 0) const {
     return InHand(Seat(seat), id);
   }
+  /***************************************************************************
+    函数名称：Submit
+    功    能：向被测接口提交操作。
+    输入参数：seat：当前席位；command：待提交的战斗操作；error：错误信息的输出位置，
+              默认为 CommandError::None。
+    返 回 值：无。
+    说    明：处理过程中调用 Seat、battle.submit、Check。
+   ***************************************************************************/
   void Submit(std::size_t seat, BattleCommand command,
               CommandError error = CommandError::None) {
     const auto actor = Seat(seat).player;
@@ -140,12 +207,27 @@ struct TeamFight {
       frame = std::move(*result.frame);
     }
   }
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：seat：当前席位；id：卡牌定义编号；attack：是否当前攻击，默认为 false；
+              error：错误信息的输出位置，默认为 CommandError::None。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit、Card。
+   ***************************************************************************/
   void Play(std::size_t seat, CardDefinitionId id, bool attack = false,
             CommandError error = CommandError::None) {
     std::vector<EntityId> targets;
     if (attack) targets.push_back(frame.snapshot.enemies.at(0).combatant.id);
     Submit(seat, PlayCardCommand{Card(id, seat).id, std::move(targets)}, error);
   }
+  /***************************************************************************
+    函数名称：Next
+    功    能：推进测试中的下一步。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit、Check。
+   ***************************************************************************/
   void Next() {
     const auto round = frame.snapshot.stamp.round;
     Submit(0, EndTurnCommand{});
@@ -154,6 +236,13 @@ struct TeamFight {
   }
 };
 
+/***************************************************************************
+  函数名称：CheckMidnight
+  功    能：验证午夜的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 I、Check、game.Card。
+ ***************************************************************************/
 void CheckMidnight(bool up) {
   TeamFight game({{kMidnight, up}, {I(2)}, {kBlade}}, {{I(2)}, {kBlade}});
   Check(game.Card(kMidnight).energyCost == 12, "零消耗时午夜应报12费");
@@ -203,6 +292,13 @@ void CheckMidnight(bool up) {
   Check(floor.Seat().energy == 11, "零费午夜不得扣费");
 }
 
+/***************************************************************************
+  函数名称：CheckCorruption
+  功    能：验证腐化的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、I、S。
+ ***************************************************************************/
 void CheckCorruption(bool up) {
   const auto unplayable = CardId(CardPool::Ronin, 222);
   const int cost = up ? 2 : 3;
@@ -247,6 +343,13 @@ void CheckCorruption(bool up) {
         "队友也不应被强制消耗");
 }
 
+/***************************************************************************
+  函数名称：CheckEcho
+  功    能：验证回响的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 I、game.Play、game.Submit。
+ ***************************************************************************/
 void CheckEcho(bool up) {
   Fight game({{kEcho, up},
               {I(202), true},
@@ -317,6 +420,13 @@ void CheckEcho(bool up) {
         "无击杀时仅扫一次");
 }
 
+/***************************************************************************
+  函数名称：CheckBlades
+  功    能：验证刀刃的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 I、S、Deck。
+ ***************************************************************************/
 void CheckBlades(bool up) {
   const int bonus = up ? 6 : 4, first = up ? 12 : 9;
   Fight game({{kBlade},
@@ -381,6 +491,13 @@ void CheckBlades(bool up) {
         "队友出刀不能消耗本人的首次加成");
 }
 
+/***************************************************************************
+  函数名称：CheckShivInteractions
+  功    能：验证小刀交互的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 S、trap.Card、trap.Play。
+ ***************************************************************************/
 void CheckShivInteractions(bool up) {
   const int bonus = up ? 6 : 4, first = up ? 12 : 9;
   Fight trap({{kBlade},
@@ -422,6 +539,13 @@ void CheckShivInteractions(bool up) {
         "刀扇次刀同样群攻，但不再享受首刀加成");
 }
 
+/***************************************************************************
+  函数名称：CheckInstanceModifiers
+  功    能：验证实例修正的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 I、S、Check。
+ ***************************************************************************/
 void CheckInstanceModifiers() {
   BattleState state;
   state.phase = BattlePhase::PlayerAction;
@@ -438,6 +562,11 @@ void CheckInstanceModifiers() {
       CardSelectionRecord{CardZone::Hand, std::nullopt, {affected}};
   player.lastDrawn = {affected, affected};
   Registry registry;
+  /***************************************************************************
+    类型名称：Cost
+    功    能：为费用定义类型别名。
+    说    明：对应 CardCostSystem，用于测试中的费用。
+   ***************************************************************************/
   using Cost = CardCostSystem;
   const ModifyCardsSpec sly{CardSet::LastSelection, CardChange::Sly,
                             ChangeDuration::Turn};
@@ -475,6 +604,13 @@ void CheckInstanceModifiers() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行缩放卡牌相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     for (bool upgraded : {false, true}) {

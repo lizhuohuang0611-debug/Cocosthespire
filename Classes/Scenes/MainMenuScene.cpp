@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：MainMenuScene.cpp
+  功    能：实现组织主菜单入口和场景导航。
+  调用关系：由游戏场景模块编译，主要使用 Art、MusicManager、AdventureSave 中的声明。
+  说    明：本文件属于游戏场景模块，负责组织主菜单入口和场景导航。
+ ***************************************************************************/
 #include <array>
 #include <string>
 
@@ -18,6 +24,11 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
+/***************************************************************************
+  类型名称：TutorialPage
+  功    能：组织教程页面的出牌。
+  说    明：通过 (*play) 提供相关操作。
+ ***************************************************************************/
 struct TutorialPage {
   const char* title;
   const char* description;
@@ -40,8 +51,20 @@ constexpr std::array<TutorialPage, 4> kTutorialPages{{
      tutorial::PlayReward},
 }};
 
+/***************************************************************************
+  类型名称：MainMenuLayer
+  功    能：组织组织主菜单入口和场景导航所需的界面和事件处理。
+  说    明：继承 Cocos2d-x 的 Layer，通过场景树管理子节点。
+ ***************************************************************************/
 class MainMenuLayer : public Layer {
  public:
+  /***************************************************************************
+    函数名称：Create
+    功    能：创建主菜单图层。
+    输入参数：无。
+    返 回 值：创建的主菜单图层节点指针，失败时返回 nullptr。
+    说    明：由场景树管理节点的生命周期。
+   ***************************************************************************/
   static MainMenuLayer* Create() {
     auto* layer = new (std::nothrow) MainMenuLayer();
     if (layer != nullptr && layer->init()) {
@@ -52,6 +75,13 @@ class MainMenuLayer : public Layer {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：init
+    功    能：初始化主菜单图层的界面节点和交互状态。
+    输入参数：无。
+    返 回 值：初始化成功时为 true，否则为 false。
+    说    明：处理过程中调用 Layer::init、Node::create、camera->setPosition。
+   ***************************************************************************/
   bool init() override {
     if (!Layer::init()) {
       return false;
@@ -241,6 +271,13 @@ class MainMenuLayer : public Layer {
   }
 
  private:
+  /***************************************************************************
+    函数名称：ShowTutorialIntro
+    功    能：显示教程开场。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Node::create、addChild、DrawNode::create。
+   ***************************************************************************/
   void ShowTutorialIntro() {
     if (!tutorial_intro_) {
       tutorial_intro_ = Node::create();
@@ -293,6 +330,13 @@ class MainMenuLayer : public Layer {
     tutorial_intro_->setVisible(true);
   }
 
+  /***************************************************************************
+    函数名称：ShowTutorial
+    功    能：显示教程。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Node::create、addChild、DrawNode::create。
+   ***************************************************************************/
   void ShowTutorial() {
     if (tutorial_ == nullptr) {
       tutorial_ = Node::create();
@@ -334,6 +378,13 @@ class MainMenuLayer : public Layer {
     ShowTutorialPage(0);
   }
 
+  /***************************************************************************
+    函数名称：ShowTutorialPage
+    功    能：显示教程页面。
+    输入参数：page：当前页号。
+    返 回 值：无。
+    说    明：处理过程中调用 ClearTutorialDemo、previous_page_->SetEnabled、next_page_->SetEnabled。
+   ***************************************************************************/
   void ShowTutorialPage(int page) {
     const int count = static_cast<int>(kTutorialPages.size());
     if (page < 0 || page >= count) {
@@ -364,6 +415,13 @@ class MainMenuLayer : public Layer {
     lesson.play(tutorial_demo_, status);
   }
 
+  /***************************************************************************
+    函数名称：ClearTutorialDemo
+    功    能：清空教程演示。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 tutorial_demo_->removeFromParentAndCleanup。
+   ***************************************************************************/
   void ClearTutorialDemo() {
     if (tutorial_demo_ != nullptr) {
       // 清理子树同时停止旧页动作；按钮本身保留，不在点击回调里销毁。
@@ -372,6 +430,13 @@ class MainMenuLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：HideTutorial
+    功    能：隐藏教程。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ClearTutorialDemo、tutorial_->setVisible、menu_->setVisible。
+   ***************************************************************************/
   void HideTutorial() {
     ClearTutorialDemo();
     tutorial_->setVisible(false);
@@ -390,6 +455,13 @@ class MainMenuLayer : public Layer {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CreateMainMenuScene
+  功    能：创建主菜单场景。
+  输入参数：无。
+  返 回 值：创建的主菜单场景节点指针。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateMainMenuScene() {
   auto* scene = Scene::create();
   if (auto* layer = MainMenuLayer::Create()) {

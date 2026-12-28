@@ -1,7 +1,8 @@
 /***************************************************************************
   文件名称：CardPileSystem.cpp
-  功    能：实现单张牌转移并检查身份和唯一归属。
-  调用关系：CardPileSystem::Move 由未来出牌、抽牌等行为调用。
+  功    能：检查并执行实例在牌区之间的移动。
+  调用关系：PlayCardAction、CardCostSystem、CardTriggers 引用本文件的实现，
+            主要使用 BattleState、CardPiles 中的声明。
   说    明：所有检查在写入前完成；先追加目标再删除来源，防止分配失败丢牌。
  ***************************************************************************/
 
@@ -18,12 +19,12 @@ namespace cts::battle {
 namespace {
 
 /***************************************************************************
-      函数名称：Zone
-      功    能：将牌区枚举映射为实际 vector。
-      输入参数：piles：玩家牌区；zone：指定牌区。
-      返 回 值：容器地址；非法枚举返回 nullptr。
-      说    明：返回的是原容器，而不是复制品，仅用于当前移牌调用。
-     ***************************************************************************/
+  函数名称：Zone
+  功    能：将牌区枚举映射为实际vector。
+  输入参数：piles：玩家牌区；zone：指定牌区。
+  返 回 值：容器地址；非法枚举返回nullptr。
+  说    明：返回的是原容器，而不是复制品，仅用于当前移牌调用。
+ ***************************************************************************/
 std::vector<CardInstanceId> *Zone(CardPiles &piles, CardZone zone) {
   switch (zone) {
     case CardZone::Draw:
@@ -41,12 +42,12 @@ std::vector<CardInstanceId> *Zone(CardPiles &piles, CardZone zone) {
 }
 
 /***************************************************************************
-      函数名称：CountMembership
-      功    能：统计一张牌在所有玩家五个牌区出现的次数。
-      输入参数：state：只读战斗；card：实例 ID。
-      返 回 值：出现次数。
-      说    明：检查跨玩家重复及同区重复；小规模原型使用线性遍历。
-     ***************************************************************************/
+  函数名称：CountMembership
+  功    能：统计一张牌在所有玩家五个牌区出现的次数。
+  输入参数：state：只读战斗；card：实例ID。
+  返 回 值：出现次数。
+  说    明：检查跨玩家重复及同区重复；小规模原型使用线性遍历。
+ ***************************************************************************/
 std::size_t CountMembership(const BattleState &state, CardInstanceId card) {
   std::size_t count = 0;
   for (const auto &player : state.players) {
@@ -62,6 +63,13 @@ std::size_t CountMembership(const BattleState &state, CardInstanceId card) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CardPileSystem::IsDeckBound
+  功    能：判断是否牌组绑定。
+  输入参数：state：战斗状态；card：卡牌实例。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 state.content->findCard。
+ ***************************************************************************/
 bool CardPileSystem::IsDeckBound(const BattleState &state,
                                  const CardInstance &card) {
   const auto *definition =
@@ -73,12 +81,13 @@ bool CardPileSystem::IsDeckBound(const BattleState &state,
 }
 
 /***************************************************************************
-    函数名称：CardPileSystem::Move
-    功    能：检查实例归属及牌区，再执行移动。
-    输入参数：state：原始状态；owner/card：玩家及卡牌 ID；from/to：牌区。
-    返 回 值：Moved 或明确的错误值。
-    说    明：先检查所有条件；移动时不销毁或复制 CardInstance。
-   ***************************************************************************/
+  函数名称：CardPileSystem::Move
+  功    能：检查实例归属及牌区，再执行移动。
+  输入参数：state：原始状态；owner：玩家身份；card：卡牌实例编号；from：起始位置；to：目标位置；
+            draw_event：是否记录抽牌事件。
+  返 回 值：Moved或明确的错误值。
+  说    明：先检查所有条件；移动时不销毁或复制CardInstance。
+ ***************************************************************************/
 CardMoveResult CardPileSystem::Move(BattleState &state, PlayerId owner,
                                     CardInstanceId card, CardZone from,
                                     CardZone to, bool draw_event) {

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：AdventureResources.cpp
+  功    能：实现管理席位资源、药水、遗物及事件收益。
+  调用关系：AdventureRun、RelicPoolTests、ResourceTests 引用本文件的实现，
+            主要使用 BattleContent、RelicCatalog 中的声明。
+  说    明：对应 AdventureResources.h 的接口，文件内辅助逻辑服务于管理席位资源、药水、遗物及事件收益。
+ ***************************************************************************/
 #include "Content/AdventureResources.h"
 
 #include <algorithm>
@@ -13,6 +20,13 @@ using namespace cts::battle;
 constexpr std::size_t kDeckLimit = 4096;
 constexpr RelicDefinitionId kLunchbox{4006};
 
+/***************************************************************************
+  函数名称：ValidDeck
+  功    能：检查牌组是否合法。
+  输入参数：deck：玩家永久牌组。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：用于游戏内容中的管理席位资源、药水、遗物及事件收益。
+ ***************************************************************************/
 bool ValidDeck(const std::vector<DeckEntry>& deck) {
   return deck.size() <= kDeckLimit &&
          std::all_of(deck.begin(), deck.end(), [](const auto& entry) {
@@ -21,14 +35,34 @@ bool ValidDeck(const std::vector<DeckEntry>& deck) {
          });
 }
 
+/***************************************************************************
+  函数名称：InRange
+  功    能：中的范围。
+  输入参数：value：待处理的值；delta：变化量；minimum：数值参数，默认为 0。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：用于游戏内容中的管理席位资源、药水、遗物及事件收益。
+ ***************************************************************************/
 bool InRange(int value, int delta, int minimum = 0) {
   const auto total = static_cast<std::int64_t>(value) + delta;
   return total >= minimum && total <= std::numeric_limits<int>::max();
 }
 
 // 货架和拾取使用各自的席位/房间随机流，不受其他玩家行动或选牌次数影响。
+/***************************************************************************
+  类型名称：RewardRandom
+  功    能：保存奖励随机相关的流。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 class RewardRandom final : public DecisionRandom {
  public:
+  /***************************************************************************
+    函数名称：RewardRandom
+    功    能：初始化 RewardRandom 对象，接收种子、玩家、章节。
+    输入参数：seed：用于复现随机序列的种子；player：玩家身份；stage：当前章节；node：当前章节的房间编号；
+              pickup：是否标志参数，默认为 false。
+    返 回 值：无。
+    说    明：由 RewardRandom 提供，使用当前实例的状态。
+   ***************************************************************************/
   RewardRandom(std::uint64_t seed, PlayerId player, int stage, MapNodeId node,
                bool pickup = false)
       : stream_(
@@ -36,6 +70,13 @@ class RewardRandom final : public DecisionRandom {
             stage,
             (pickup ? 0x50494300u : 0x524C4300u) +
                 static_cast<std::uint32_t>(node)) {}
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：处理过程中调用 stream_.Below。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     return static_cast<std::uint32_t>(stream_.Below(static_cast<int>(count)));
   }
@@ -44,6 +85,14 @@ class RewardRandom final : public DecisionRandom {
   map_detail::Random stream_;
 };
 
+/***************************************************************************
+  函数名称：GainRelic
+  功    能：获得遗物。
+  输入参数：p：玩家冒险数据参数；assets：席位持有的资源；id：遗物定义编号；
+            copyTarget：复制操作选择的目标牌下标；random：用于候选抽取的随机源。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ShopRelic、FindRelicInfo、HasRelicEffect。
+ ***************************************************************************/
 bool GainRelic(EventPlayer& p, SeatAssets& assets, RelicDefinitionId id,
                std::optional<std::size_t> copyTarget, DecisionRandom& random) {
   if ((id == ShopRelic(4)) != copyTarget.has_value()) return false;
@@ -108,6 +157,13 @@ bool GainRelic(EventPlayer& p, SeatAssets& assets, RelicDefinitionId id,
 }
 
 // 顺序固定为开局、地图补给、事件。T04 的两瓶普通药水分别消耗一次领取权。
+/***************************************************************************
+  函数名称：PotionRarity
+  功    能：取得药水稀有度。
+  输入参数：reward：奖励。
+  返 回 值：稀有度，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<Rarity> PotionRarity(const PendingBenefit& reward) {
   if (reward.request != EventRequest::Potion) return std::nullopt;
   switch (reward.event) {
@@ -124,12 +180,27 @@ std::optional<Rarity> PotionRarity(const PendingBenefit& reward) {
   }
 }
 
+/***************************************************************************
+  函数名称：IsCampfire
+  功    能：判断是否火堆。
+  输入参数：rooms：房间进度。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 rooms.Rooms。
+ ***************************************************************************/
 bool IsCampfire(const EventRun& rooms) {
   const auto node = rooms.Rooms().Current();
   return node && rooms.Rooms().Map().nodes[*node].type == RoomType::Campfire;
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：AdventureResources::GainRegularRelic
+  功    能：获得常规遗物。
+  输入参数：player：玩家冒险数据，通过引用传入；assets：席位持有的资源；id：遗物定义编号；
+            random：用于候选抽取的随机源。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 FindRelicInfo、assets.pool.Seen、GainRelic。
+ ***************************************************************************/
 bool AdventureResources::GainRegularRelic(EventPlayer& player,
                                           SeatAssets& assets,
                                           RelicDefinitionId id,
@@ -140,12 +211,26 @@ bool AdventureResources::GainRegularRelic(EventPlayer& player,
          GainRelic(player, assets, id, std::nullopt, random);
 }
 
+/***************************************************************************
+  函数名称：SeatAssets::AddRelic
+  功    能：添加遗物。
+  输入参数：id：遗物定义编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool SeatAssets::AddRelic(RelicDefinitionId id) {
   if (!relics.insert(id).second) return false;
   acquisitionOrder.push_back(id);
   return true;
 }
 
+/***************************************************************************
+  函数名称：SeatAssets::TradeIn
+  功    能：交易中的。
+  输入参数：id：遗物定义编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 CanTradeInRelic。
+ ***************************************************************************/
 bool SeatAssets::TradeIn(RelicDefinitionId id) {
   if (!CanTradeInRelic(id) || !relics.erase(id)) return false;
   acquisitionOrder.erase(
@@ -155,6 +240,13 @@ bool SeatAssets::TradeIn(RelicDefinitionId id) {
 }
 
 // 只处理已经确认的新副本，不能在生成候选、重开货架或旧牌升级时执行。
+/***************************************************************************
+  函数名称：AdventureResources::OnCardAdded
+  功    能：处理牌新增时的回调。
+  输入参数：player：玩家冒险数据，通过引用传入；assets：席位持有的资源；entry：当前记录。
+  返 回 值：无。
+  说    明：处理过程中调用 FindCardInfo、UncommonRelic、CardId。
+ ***************************************************************************/
 void AdventureResources::OnCardAdded(EventPlayer& player, SeatAssets& assets,
                                      DeckEntry& entry) {
   const auto& owned = assets.relics;
@@ -181,6 +273,13 @@ void AdventureResources::OnCardAdded(EventPlayer& player, SeatAssets& assets,
   }
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::AdventureResources
+  功    能：初始化 AdventureResources 对象，接收席位、种子。
+  输入参数：seats：各席位的角色和初始资源；seed：用于复现随机序列的种子。
+  返 回 值：无。
+  说    明：异常分支抛出 std::invalid_argument。
+ ***************************************************************************/
 AdventureResources::AdventureResources(const std::vector<AdventureSeat>& seats,
                                        std::uint64_t seed)
     : seed_(seed) {
@@ -239,6 +338,13 @@ AdventureResources::AdventureResources(const std::vector<AdventureSeat>& seats,
   RefreshEventRelics(1, 1);
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::RefreshEventRelics
+  功    能：刷新事件遗物。
+  输入参数：stage：当前章节；floor：地图楼层。
+  返 回 值：无。
+  说    明：处理过程中调用 assets.pool.Candidates、has、CanTradeInRelic。
+ ***************************************************************************/
 void AdventureResources::RefreshEventRelics(int stage, int floor) {
   for (auto& p : players_) {
     const auto& assets = assets_.at(p.player);
@@ -261,6 +367,13 @@ void AdventureResources::RefreshEventRelics(int stage, int floor) {
   }
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::OpenRelics
+  功    能：计算遗物奖励候选中的打开遗物。
+  输入参数：rooms：房间进度；player：玩家身份；source：操作来源。
+  返 回 值：遗物候选及价格指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 rooms.Rooms、Find、assets.pool.Draw。
+ ***************************************************************************/
 const RelicOffer* AdventureResources::OpenRelics(const EventRun& rooms,
                                                  PlayerId player,
                                                  RelicRoom source) {
@@ -299,6 +412,14 @@ const RelicOffer* AdventureResources::OpenRelics(const EventRun& rooms,
   return &stored;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::ChooseRelic
+  功    能：选择遗物。
+  输入参数：player：玩家身份；room：房间标识；slot：目标槽位的索引；
+            copyTarget：复制操作选择的目标牌下标。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Find、item.Price、ShopRelic。
+ ***************************************************************************/
 bool AdventureResources::ChooseRelic(PlayerId player, RoomKey room,
                                      std::optional<std::size_t> slot,
                                      std::optional<std::size_t> copyTarget) {
@@ -347,17 +468,38 @@ bool AdventureResources::ChooseRelic(PlayerId player, RoomKey room,
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::Assets
+  功    能：查询指定席位的局外资源。
+  输入参数：player：玩家身份。
+  返 回 值：指向席位资源的只读指针，未找到时返回 nullptr。
+  说    明：资源存放在按玩家编号索引的容器中。
+ ***************************************************************************/
 const SeatAssets* AdventureResources::Assets(PlayerId player) const {
   const auto it = assets_.find(player);
   return it == assets_.end() ? nullptr : &it->second;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::Find
+  功    能：获取玩家冒险数据。
+  输入参数：player：玩家身份。
+  返 回 值：玩家冒险数据指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 EventPlayer* AdventureResources::Find(PlayerId player) {
   for (auto& p : players_)
     if (p.player == player) return &p;
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::Ready
+  功    能：计算标志中的准备状态。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool AdventureResources::Ready() const {
   if (camp_ || !offers_.empty()) return false;
   return std::all_of(players_.begin(), players_.end(), [&](const auto& player) {
@@ -365,6 +507,13 @@ bool AdventureResources::Ready() const {
   });
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::EnterMap
+  功    能：进入地图。
+  输入参数：stage：当前章节。
+  返 回 值：无。
+  说    明：处理过程中调用 AncientMapPotion。
+ ***************************************************************************/
 void AdventureResources::EnterMap(int stage) {
   // 只由整局构造和成功换图调用；同房重开不补给。
   for (const auto& p : players_) {
@@ -375,12 +524,26 @@ void AdventureResources::EnterMap(int stage) {
   }
 }
 
+/***************************************************************************
+  函数名称：SeatAssets::QueuePotionDrop
+  功    能：队列药水掉落。
+  输入参数：id：药水编号；source：操作来源。
+  返 回 值：无。
+  说    明：处理过程中调用 dropSources.resize。
+ ***************************************************************************/
 void SeatAssets::QueuePotionDrop(PotionId id, PotionRewardSource source) {
   dropSources.resize(drops.size());  // 旧单机队列读档后没有来源标记。
   drops.push_back(id);
   dropSources.push_back(source);
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::NextPotionSource
+  功    能：取得下一项药水来源。
+  输入参数：player：玩家身份。
+  返 回 值：药水奖励来源，未取得结果时为空。
+  说    明：处理过程中调用 Assets、PotionRarity。
+ ***************************************************************************/
 std::optional<PotionRewardSource> AdventureResources::NextPotionSource(
     PlayerId player) const {
   const auto* assets = Assets(player);
@@ -393,6 +556,13 @@ std::optional<PotionRewardSource> AdventureResources::NextPotionSource(
   return std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::NextPotion
+  功    能：取得下一项药水。
+  输入参数：player：玩家身份。
+  返 回 值：稀有度，未取得结果时为空。
+  说    明：处理过程中调用 Assets、PotionRarity。
+ ***************************************************************************/
 std::optional<Rarity> AdventureResources::NextPotion(PlayerId player) const {
   const auto* assets = Assets(player);
   if (!assets || !assets->potions.canGainPotion) return std::nullopt;
@@ -404,6 +574,13 @@ std::optional<Rarity> AdventureResources::NextPotion(PlayerId player) const {
   return std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::OfferPotion
+  功    能：候选奖励药水。
+  输入参数：player：玩家身份；id：药水编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Find、FindPotionInfo、NextPotion。
+ ***************************************************************************/
 bool AdventureResources::OfferPotion(PlayerId player, PotionId id) {
   const auto* p = Find(player);
   const auto* potion = FindPotionInfo(id);
@@ -414,6 +591,13 @@ bool AdventureResources::OfferPotion(PlayerId player, PotionId id) {
   return assets_.at(player).potions.Offer(id);
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::ResolvePotion
+  功    能：结算药水。
+  输入参数：player：玩家身份；take：是否领取奖励；replacement：用于替换的条目。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Find、assets.potions.pending、NextPotion。
+ ***************************************************************************/
 bool AdventureResources::ResolvePotion(PlayerId player, bool take,
                                        std::optional<std::size_t> replacement) {
   const auto* p = Find(player);
@@ -451,6 +635,13 @@ bool AdventureResources::ResolvePotion(PlayerId player, bool take,
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::SettleEvent
+  功    能：结算事件。
+  输入参数：rooms：房间进度；targets：按选择顺序提供的目标集合；tradeIns：本次交易交出的遗物。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 rooms.Current、Ready、trial.Rooms。
+ ***************************************************************************/
 bool AdventureResources::SettleEvent(EventRun& rooms,
                                      const EventTargets& targets,
                                      const EventRelicTargets& tradeIns) {
@@ -488,6 +679,13 @@ bool AdventureResources::SettleEvent(EventRun& rooms,
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::Apply
+  功    能：应用。
+  输入参数：result：上一步的处理结果。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 InRange、assets.potions.ReviveOutsideBattle、GeneralBossRelicId。
+ ***************************************************************************/
 bool AdventureResources::Apply(const EventResult& result) {
   if (result.changes.size() != players_.size() ||
       !settled_.insert(result.id).second)
@@ -558,6 +756,13 @@ bool AdventureResources::Apply(const EventResult& result) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::EventOffer
+  功    能：取得事件候选奖励。
+  输入参数：event：当前事件；player：玩家身份；group：当前处理的组号。
+  返 回 值：牌组条目列表指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 const std::vector<DeckEntry>* AdventureResources::EventOffer(
     EventId event, PlayerId player, std::size_t group) const {
   if (offering_ != event) return nullptr;
@@ -565,6 +770,13 @@ const std::vector<DeckEntry>* AdventureResources::EventOffer(
   return it == offers_.end() ? nullptr : &it->second;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::ChooseEventCard
+  功    能：选择事件牌。
+  输入参数：event：当前事件；player：玩家身份；group：当前处理的组号；selected：已选中的条目。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 EventOffer、Find、cards->size。
+ ***************************************************************************/
 bool AdventureResources::ChooseEventCard(EventId event, PlayerId player,
                                          std::size_t group,
                                          std::optional<std::size_t> selected) {
@@ -584,6 +796,13 @@ bool AdventureResources::ChooseEventCard(EventId event, PlayerId player,
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::ArriveCampfire
+  功    能：到达火堆。
+  输入参数：rooms：房间进度。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Ready、IsCampfire、rooms.Seats。
+ ***************************************************************************/
 bool AdventureResources::ArriveCampfire(const EventRun& rooms) {
   if (!Ready() || !IsCampfire(rooms) || rooms.Seats().size() != players_.size())
     return false;
@@ -607,6 +826,13 @@ bool AdventureResources::ArriveCampfire(const EventRun& rooms) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureResources::UseCampfire
+  功    能：使用火堆。
+  输入参数：rooms：房间进度；player：玩家身份；action：选择的火堆操作；target：目标条目的下标。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Find、IsCampfire、rooms.Rooms。
+ ***************************************************************************/
 bool AdventureResources::UseCampfire(const EventRun& rooms, PlayerId player,
                                      CampAction action,
                                      std::optional<std::size_t> target) {

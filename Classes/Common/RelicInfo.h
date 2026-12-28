@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：RelicInfo.h
+  功    能：提供遗物的显示名称和说明。
+  调用关系：BattleScene、CharacterSelectScene、MapScene 引用本文件的声明，
+            主要使用 BattleApi、EventCatalog、AncientRelics 中的声明。
+  说    明：使用 BattleApi、EventCatalog 定义的类型表达应用公共层数据。
+ ***************************************************************************/
 #pragma once
 
 // 遗物展示文本：优先读取 B 的正式遗物目录，旧占位名称保留为兜底。
@@ -15,6 +22,13 @@
 
 namespace cocosthespire {
 
+/***************************************************************************
+  函数名称：RelicName
+  功    能：取得遗物名称。
+  输入参数：id：遗物定义编号。
+  返 回 值：遗物名称对应的文本。
+  说    明：处理过程中调用 cts::content::LookupRelic。
+ ***************************************************************************/
 inline std::string RelicName(battle::RelicDefinitionId id) {
   if (const auto* record = cts::content::LookupRelic(id)) {
     return std::string(record->name);
@@ -22,6 +36,13 @@ inline std::string RelicName(battle::RelicDefinitionId id) {
   return "遗物";
 }
 
+/***************************************************************************
+  函数名称：RelicDescription
+  功    能：取得遗物描述。
+  输入参数：name：标识对象的名称。
+  返 回 值：遗物描述对应的文本。
+  说    明：处理过程中调用 cts::content::AllRelics、cts::content::FindRelicInfo、cts::content::AncientPools。
+ ***************************************************************************/
 inline std::string RelicDescription(const std::string& name) {
   // 先按正式遗物目录查找，确保新增遗物不需要在界面层重复维护文本。
   const cts::content::RelicRecord* record = nullptr;

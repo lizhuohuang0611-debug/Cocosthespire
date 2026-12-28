@@ -1,7 +1,7 @@
 ﻿/***************************************************************************
   文件名称：BattleEventTests.cpp
-  功    能：以真实动作和规则验证事件生效点、顺序、去重及故障隔离。
-  调用关系：TestMain 调用 runBattleEventTests。
+  功    能：验证战斗事件相关的行为和边界条件。
+  调用关系：TestMain调用runBattleEventTests。
   说    明：不以最终快照差分替代动作事件。
  ***************************************************************************/
 #include <algorithm>
@@ -35,8 +35,8 @@ constexpr CardInstanceId kThird{13};
 /***************************************************************************
   函数名称：MakeState
   功    能：构造一张在手、一张在抽牌堆、两张在弃牌堆的真实战斗。
-  输入参数：registry：测试内容；enable：是否开启事件。
-  返 回 值：BattleState。
+  输入参数：registry：测试内容；enable：是否开启事件，默认为 true。
+  返 回 值：战斗状态。
   说    明：玩家与敌人实际使用正式状态模型。
  ***************************************************************************/
 BattleState MakeState(const Registry& registry, bool enable = true) {
@@ -66,16 +66,23 @@ BattleState MakeState(const Registry& registry, bool enable = true) {
 }
 
 /***************************************************************************
-  函数名称：At / Count
-  功    能：检查指定位置事件类型或统计某类事件数。
-  输入参数：events、index（At）。
-  返 回 值：匹配指针或计数。
-  说    明：越界安全，测试失败不触发未定义行为。
+  函数名称：At
+  功    能：获取位于信息。
+  输入参数：events：本次发布的事件列表；index：目标索引。
+  返 回 值：T指针。
+  说    明：供战斗事件相关用例使用。
  ***************************************************************************/
 template <typename T>
 const T* At(const std::vector<BattleEvent>& events, std::size_t index) {
   return index < events.size() ? std::get_if<T>(&events[index].data) : nullptr;
 }
+/***************************************************************************
+  函数名称：Count
+  功    能：获取数量信息。
+  输入参数：events：本次发布的事件列表。
+  返 回 值：数量。
+  说    明：供战斗事件相关用例使用。
+ ***************************************************************************/
 template <typename T>
 std::size_t Count(const std::vector<BattleEvent>& events) {
   return static_cast<std::size_t>(std::count_if(
@@ -86,9 +93,9 @@ std::size_t Count(const std::vector<BattleEvent>& events) {
 
 /***************************************************************************
   函数名称：runBattleEventTests
-  功    能：运行所有真实事件生产点及缓冲边界检查。
+  功    能：执行战斗事件测试用例。
   输入参数：无。
-  返 回 值：所有检查通过则 true。
+  返 回 值：全部检查通过时为 true，否则为 false。
   说    明：事件在实际行为后检查，而不是手工制造测试通过数据。
  ***************************************************************************/
 bool runBattleEventTests() {

@@ -1,4 +1,10 @@
-﻿#include "Model/BattleState.h"
+﻿/***************************************************************************
+  文件名称：ModelTests.cpp
+  功    能：检查战斗数据模型及实体查询。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 Ids、BattleTypes、EnemyState 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
+#include "Model/BattleState.h"
 
 #include "Common/Ids.h"
 #include "Core/Contracts/BattleTypes.h"
@@ -9,6 +15,13 @@
 namespace cts::test {
 
 // 无需启动 Cocos2d-x 或执行行为，即可验证基础数据模型。
+/***************************************************************************
+  函数名称：runModelTests
+  功    能：执行模型测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 check、state.findPlayer、state.findEnemy。
+ ***************************************************************************/
 bool runModelTests() {
   using battle::BattleId;
   using battle::BattlePhase;

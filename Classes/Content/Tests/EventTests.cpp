@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：EventTests.cpp
+  功    能：验证事件相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 EventRun、Monsters、RelicCatalog 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <cstdint>
 #include <iostream>
 #include <set>
@@ -13,16 +20,40 @@
 namespace {
 using namespace cts::battle;
 using namespace cts::content;
+/***************************************************************************
+  类型名称：Id
+  功    能：为编号定义类型别名。
+  说    明：对应 EventId，用于测试中的编号。
+ ***************************************************************************/
 using Id = EventId;
+/***************************************************************************
+  类型名称：Party
+  功    能：为队伍定义类型别名。
+  说    明：对应 std::vector<EventPlayer>，用于测试中的队伍。
+ ***************************************************************************/
 using Party = std::vector<EventPlayer>;
 constexpr PlayerId a{1}, b{2};
 constexpr BattleId first{11}, second{12};
 constexpr MapNodeId question = 5, exitNode = 6;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Player
+  功    能：计算玩家冒险数据中的玩家。
+  输入参数：id：玩家身份。
+  返 回 值：玩家冒险数据。
+  说    明：处理过程中调用 StarterDeck。
+ ***************************************************************************/
 EventPlayer Player(PlayerId id) {
   EventPlayer p;
   p.player = id;
@@ -35,6 +66,13 @@ EventPlayer Player(PlayerId id) {
   return p;
 }
 
+/***************************************************************************
+  函数名称：Except
+  功    能：获取除外信息。
+  输入参数：target：效果作用的目标。
+  返 回 值：集合编号。
+  说    明：处理过程中调用 EventCatalog。
+ ***************************************************************************/
 std::set<Id> Except(Id target) {
   std::set<Id> seen;
   for (const auto& event : EventCatalog())
@@ -43,6 +81,14 @@ std::set<Id> Except(Id target) {
 }
 
 // 第六层才出现问号，前面不抽遭遇，便于对照进入前后的快照。
+/***************************************************************************
+  函数名称：Before
+  功    能：获取之前信息。
+  输入参数：stage：当前章节；seed：用于复现随机序列的种子；party：队伍；seen：已见过的条目；
+            playableOnly：是否可执行仅，默认为 false。
+  返 回 值：事件与房间进度。
+  说    明：处理过程中调用 Check、run.Enter。
+ ***************************************************************************/
 EventRun Before(int stage, std::uint64_t seed, const Party& party,
                 const std::set<Id>& seen, bool playableOnly = false) {
   StageMap map;
@@ -57,6 +103,14 @@ EventRun Before(int stage, std::uint64_t seed, const Party& party,
   return run;
 }
 
+/***************************************************************************
+  函数名称：Open
+  功    能：打开测试对象。
+  输入参数：target：效果作用的目标；party：队伍；stage：当前章节；seen：已见过的条目；
+            playableOnly：是否可执行仅，默认为 false。
+  返 回 值：事件与房间进度。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 EventRun Open(Id target, const Party& party, int stage,
               const std::set<Id>& seen, bool playableOnly = false) {
   for (int seed = 0; seed < 32; ++seed) {
@@ -76,15 +130,36 @@ EventRun Open(Id target, const Party& party, int stage,
   throw std::runtime_error("未揭示目标正文");
 }
 
+/***************************************************************************
+  函数名称：Open
+  功    能：打开测试对象。
+  输入参数：target：效果作用的目标；party：队伍；stage：当前章节，默认为 1。
+  返 回 值：事件与房间进度。
+  说    明：处理过程中调用 Open、Except。
+ ***************************************************************************/
 EventRun Open(Id target, const Party& party, int stage = 1) {
   return Open(target, party, stage, Except(target));
 }
 
+/***************************************************************************
+  函数名称：Choose
+  功    能：向被测流程提交选择结果。
+  输入参数：run：所属的事件与房间进度；party：队伍；option：选项下标。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、run.Choose。
+ ***************************************************************************/
 void Choose(EventRun& run, const Party& party, std::size_t option) {
   for (const auto& p : party)
     Check(run.Choose(p.player, option, party), "有效选项确认失败");
 }
 
+/***************************************************************************
+  函数名称：Claim
+  功    能：获取领取信息。
+  输入参数：run：所属的事件与房间进度；party：队伍；targets：按选择顺序提供的目标集合，默认为 {}。
+  返 回 值：事件结果。
+  说    明：处理过程中调用 run.Settle、Check、run.Current。
+ ***************************************************************************/
 EventResult Claim(EventRun& run, const Party& party,
                   const EventTargets& targets = {}) {
   auto result = run.Settle(party, targets);
@@ -98,6 +173,13 @@ EventResult Claim(EventRun& run, const Party& party,
   return *result;
 }
 
+/***************************************************************************
+  函数名称：CheckVotesAndTravel
+  功    能：验证投票与移动的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、Except、Open。
+ ***************************************************************************/
 void CheckVotesAndTravel() {
   const Party duo{Player(a), Player(b)};
   auto seen = Except(Id::T01);
@@ -158,6 +240,13 @@ void CheckVotesAndTravel() {
         "最终图改变问号概率或未解锁巨龙");
 }
 
+/***************************************************************************
+  函数名称：CheckPaymentAndSalvage
+  功    能：验证支付与回收的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、Open、Check。
+ ***************************************************************************/
 void CheckPaymentAndSalvage() {
   const Party solo{Player(a)};
   auto poor = solo;
@@ -224,6 +313,13 @@ void CheckPaymentAndSalvage() {
   Check(opened > 1, "渗水夹层未覆盖多个种子");
 }
 
+/***************************************************************************
+  函数名称：CheckPermanentRewards
+  功    能：验证永久奖励的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、CardId、Open。
+ ***************************************************************************/
 void CheckPermanentRewards() {
   Party solo{Player(a)};
   auto& p = solo.front();
@@ -320,6 +416,13 @@ void CheckPermanentRewards() {
         "离开不应发奖");
 }
 
+/***************************************************************************
+  函数名称：CheckIndividualChoices
+  功    能：验证个人选择的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、Open、Check。
+ ***************************************************************************/
 void CheckIndividualChoices() {
   Party duo{Player(a), Player(b)};
   duo[0].hasCommonRelic = true;
@@ -372,6 +475,13 @@ void CheckIndividualChoices() {
           "血契不应在低于新上限时额外扣血");
 }
 
+/***************************************************************************
+  函数名称：CheckTogetherAndCards
+  功    能：验证一起与卡牌的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、Open、Check。
+ ***************************************************************************/
 void CheckTogetherAndCards() {
   Party duo{Player(a), Player(b)};
   duo[0].hp = duo[1].hp = 16;
@@ -426,6 +536,13 @@ void CheckTogetherAndCards() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckDeckOffersAndLimits
+  功    能：验证牌组候选奖励与限制的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、Open、Check。
+ ***************************************************************************/
 void CheckDeckOffersAndLimits() {
   Party solo{Player(a)};
   auto& p = solo.front();
@@ -497,6 +614,13 @@ void CheckDeckOffersAndLimits() {
         "所有分支都无法领取时不能消耗正文或困在该节点");
 }
 
+/***************************************************************************
+  函数名称：CheckPursuit
+  功    能：验证追击的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、Open、Choose。
+ ***************************************************************************/
 void CheckPursuit() {
   Party solo{Player(a)};
   auto run = Open(Id::T22, solo);
@@ -541,6 +665,13 @@ void CheckPursuit() {
         "追捕未读取战利品牌组或第三回合截止错误");
 }
 
+/***************************************************************************
+  函数名称：StartSpecified
+  功    能：开始指定。
+  输入参数：run：所属的事件与房间进度；key：查找条目使用的键；cancelled：战斗场次参数；active：活跃。
+  返 回 值：无。
+  说    明：处理过程中调用 FindMonsterEncounter、run.BeginBattle、Check。
+ ***************************************************************************/
 void StartSpecified(EventRun& run, EncounterGroup key, BattleId cancelled,
                     BattleId active) {
   const auto* expected = FindMonsterEncounter(key);
@@ -581,6 +712,13 @@ void StartSpecified(EventRun& run, EncounterGroup key, BattleId cancelled,
         "指定战斗重试更换阵容、接受旧回报或消耗普通池");
 }
 
+/***************************************************************************
+  函数名称：CheckArena
+  功    能：验证竞技场的行为。
+  输入参数：stage：当前章节；rematchGroup：重赛分组。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、Open、Except。
+ ***************************************************************************/
 void CheckArena(int stage, int rematchGroup) {
   const Party duo{Player(a), Player(b)};
   auto run = Open(Id::T23, duo, stage, Except(Id::T23), true);
@@ -618,6 +756,13 @@ void CheckArena(int stage, int rematchGroup) {
         "加赛失败仍可收钱");
 }
 
+/***************************************************************************
+  函数名称：CheckSpecified
+  功    能：验证指定的行为。
+  输入参数：id：待定位的编号；stage：当前章节；relic：遗物。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、Open、Except。
+ ***************************************************************************/
 void CheckSpecified(Id id, int stage, RelicDefinitionId relic) {
   const Party duo{Player(a), Player(b)};
   auto playable = Open(id, duo, stage, Except(id), true);
@@ -654,6 +799,13 @@ void CheckSpecified(Id id, int stage, RelicDefinitionId relic) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行事件相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckVotesAndTravel();

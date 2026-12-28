@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：Codec.cpp
+  功    能：编解码联机消息并从 TCP 字节流中提取完整帧。
+  调用关系：FramedConnection 调用 EncodeMessage 和 FrameDecoder，
+            消息字段由 BinaryReader 和 BinaryWriter 读写。
+  说    明：先验证魔数、版本、消息类型和载荷长度，完整帧到达后再解码消息。
+ ***************************************************************************/
 #include "Protocol/Codec.h"
 
 #include <type_traits>
@@ -12,6 +19,13 @@ namespace {
 
 constexpr std::uint8_t kMagic[4] = {'C', 'T', 'S', 'P'};
 
+/***************************************************************************
+  函数名称：WriteId
+  功    能：按标识类型宽度编码强类型编号。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的标记。
+  返 回 值：无。
+  说    明：编译期根据 Tag 的大小选择 64 位或 32 位写入。
+ ***************************************************************************/
 template <typename Tag>
 void WriteId(BinaryWriter& writer, Tag value) {
   if constexpr (sizeof(Tag) == 8) {
@@ -21,6 +35,13 @@ void WriteId(BinaryWriter& writer, Tag value) {
   }
 }
 
+/***************************************************************************
+  函数名称：ReadId
+  功    能：读取强类型编号。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：按 Tag 转换的编号。
+  说    明：根据 Tag 的大小选择 64 位或 32 位读取，读错时通过 reader 检查失败状态。
+ ***************************************************************************/
 template <typename Tag>
 Tag ReadId(BinaryReader& reader) {
   if constexpr (sizeof(Tag) == 8) {
@@ -30,11 +51,25 @@ Tag ReadId(BinaryReader& reader) {
   }
 }
 
+/***************************************************************************
+  函数名称：WriteEnum
+  功    能：将枚举值写入一个字节。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的枚举。
+  返 回 值：无。
+  说    明：按协议约定将枚举转换为无符号 8 位整数。
+ ***************************************************************************/
 template <typename Enum>
 void WriteEnum(BinaryWriter& writer, Enum value) {
   writer.U8(static_cast<std::uint8_t>(value));
 }
 
+/***************************************************************************
+  函数名称：ReadEnum
+  功    能：读取并校验单字节枚举。
+  输入参数：reader：从当前游标读取字节的读取器；maxValue：允许的最大枚举值。
+  返 回 值：合法枚举值，读取失败或超过上界时返回默认值。
+  说    明：越界时设置读取器失败标记，调用方须检查 Ok。
+ ***************************************************************************/
 template <typename Enum>
 Enum ReadEnum(BinaryReader& reader, Enum maxValue) {
   const std::uint8_t raw = reader.U8();
@@ -48,6 +83,13 @@ Enum ReadEnum(BinaryReader& reader, Enum maxValue) {
   return static_cast<Enum>(raw);
 }
 
+/***************************************************************************
+  函数名称：WriteVector
+  功    能：编码带长度前缀的元素列表。
+  输入参数：writer：用于追加编码结果的写入器；items：按顺序写入的元素列表；writeItem：为单个元素编码的回调。
+  返 回 值：无。
+  说    明：先写入 32 位元素数，再依次调用元素写入函数。
+ ***************************************************************************/
 template <typename T, typename Fn>
 void WriteVector(BinaryWriter& writer, const std::vector<T>& items,
                  Fn writeItem) {
@@ -57,6 +99,13 @@ void WriteVector(BinaryWriter& writer, const std::vector<T>& items,
   }
 }
 
+/***************************************************************************
+  函数名称：ReadVector
+  功    能：按元素数和回调解码列表。
+  输入参数：reader：从当前游标读取字节的读取器；readItem：读取单个元素的回调。
+  返 回 值：已读取的元素序列。
+  说    明：预分配前用剩余字节数限制元素数量，调用方须检查读取状态。
+ ***************************************************************************/
 template <typename T, typename Fn>
 std::vector<T> ReadVector(BinaryReader& reader, Fn readItem) {
   std::vector<T> items;
@@ -79,6 +128,13 @@ std::vector<T> ReadVector(BinaryReader& reader, Fn readItem) {
   return items;
 }
 
+/***************************************************************************
+  函数名称：WriteOptional
+  功    能：写入可选。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的可选T；writeValue：写入数值。
+  返 回 值：无。
+  说    明：处理过程中调用 writer.Bool、writeValue。
+ ***************************************************************************/
 template <typename T, typename Fn>
 void WriteOptional(BinaryWriter& writer, const std::optional<T>& value,
                    Fn writeValue) {
@@ -88,6 +144,13 @@ void WriteOptional(BinaryWriter& writer, const std::optional<T>& value,
   }
 }
 
+/***************************************************************************
+  函数名称：ReadOptional
+  功    能：从载荷中解码函数。
+  输入参数：reader：从当前游标读取字节的读取器；readValue：读取数值。
+  返 回 值：T，未取得结果时为空。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 template <typename T, typename Fn>
 std::optional<T> ReadOptional(BinaryReader& reader, Fn readValue) {
   const bool hasValue = reader.Bool();
@@ -97,6 +160,13 @@ std::optional<T> ReadOptional(BinaryReader& reader, Fn readValue) {
   return readValue();
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码状态视图。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的状态视图。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const StatusView& value) {
   WriteId(writer, value.type);
   writer.I32(value.stacks);
@@ -104,6 +174,13 @@ void Write(BinaryWriter& writer, const StatusView& value) {
                 [&](std::uint32_t turns) { writer.U32(turns); });
 }
 
+/***************************************************************************
+  函数名称：ReadStatusView
+  功    能：从载荷中解码状态视图。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：状态视图。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 StatusView ReadStatusView(BinaryReader& reader) {
   StatusView value;
   value.type = ReadId<StatusTypeId>(reader);
@@ -113,6 +190,13 @@ StatusView ReadStatusView(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码参战实体视图。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的参战实体视图。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const CombatantView& value) {
   WriteId(writer, value.id);
   writer.I32(value.hp);
@@ -122,6 +206,13 @@ void Write(BinaryWriter& writer, const CombatantView& value) {
               [&](const StatusView& item) { Write(writer, item); });
 }
 
+/***************************************************************************
+  函数名称：ReadCombatantView
+  功    能：从载荷中解码参战实体视图。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：参战实体的公开属性。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 CombatantView ReadCombatantView(BinaryReader& reader) {
   CombatantView value;
   value.id = ReadId<EntityId>(reader);
@@ -133,6 +224,13 @@ CombatantView ReadCombatantView(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：WriteCardFace
+  功    能：写入牌牌面。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的牌牌面。
+  返 回 值：无。
+  说    明：处理过程中调用 WriteId、writer.Bool、writer.I32。
+ ***************************************************************************/
 template <typename CardFace>
 void WriteCardFace(BinaryWriter& writer, const CardFace& value) {
   WriteId(writer, value.definition);
@@ -144,6 +242,13 @@ void WriteCardFace(BinaryWriter& writer, const CardFace& value) {
   writer.U8(value.replay);
 }
 
+/***************************************************************************
+  函数名称：ReadCardFace
+  功    能：从载荷中解码牌牌面。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的牌牌面，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 template <typename CardFace>
 void ReadCardFace(BinaryReader& reader, CardFace& value) {
   constexpr std::uint8_t kAddedKeywordMask = 0x0F;
@@ -161,11 +266,25 @@ void ReadCardFace(BinaryReader& reader, CardFace& value) {
   }
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码卡牌控件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的卡牌控件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const CardView& value) {
   WriteId(writer, value.id);
   WriteCardFace(writer, value);
 }
 
+/***************************************************************************
+  函数名称：ReadCardView
+  功    能：从载荷中解码卡牌控件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：供界面读取的卡牌视图。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 CardView ReadCardView(BinaryReader& reader) {
   CardView value;
   value.id = ReadId<CardInstanceId>(reader);
@@ -173,12 +292,26 @@ CardView ReadCardView(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码目标规则。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的目标规则。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const TargetRule& value) {
   WriteEnum(writer, value.domain);
   writer.U8(value.minCount);
   writer.U8(value.maxCount);
 }
 
+/***************************************************************************
+  函数名称：ReadTargetRule
+  功    能：从载荷中解码目标规则。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：目标规则。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 TargetRule ReadTargetRule(BinaryReader& reader) {
   TargetRule value;
   value.domain = ReadEnum(reader, TargetDomain::GeneratedCards);
@@ -187,6 +320,13 @@ TargetRule ReadTargetRule(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码意图预览。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的意图预览。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const IntentPreview& value) {
   WriteEnum(writer, value.kind);
   writer.I32(value.amount);
@@ -195,6 +335,13 @@ void Write(BinaryWriter& writer, const IntentPreview& value) {
                 [&](StatusTypeId status) { WriteId(writer, status); });
 }
 
+/***************************************************************************
+  函数名称：ReadIntentPreview
+  功    能：从载荷中解码意图预览。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：意图预览。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 IntentPreview ReadIntentPreview(BinaryReader& reader) {
   IntentPreview value;
   value.kind = ReadEnum(reader, IntentKind::Special);
@@ -205,6 +352,13 @@ IntentPreview ReadIntentPreview(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码敌人意图。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的敌人意图。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const EnemyIntent& value) {
   writer.U32(value.moveId);
   WriteVector(writer, value.targets,
@@ -213,6 +367,13 @@ void Write(BinaryWriter& writer, const EnemyIntent& value) {
               [&](const IntentPreview& item) { Write(writer, item); });
 }
 
+/***************************************************************************
+  函数名称：ReadEnemyIntent
+  功    能：从载荷中解码敌人意图。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：展示给玩家的敌方行动意图。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 EnemyIntent ReadEnemyIntent(BinaryReader& reader) {
   EnemyIntent value;
   value.moveId = reader.U32();
@@ -223,12 +384,26 @@ EnemyIntent ReadEnemyIntent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码牌堆计数。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的牌堆计数。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const PileCounts& value) {
   writer.U32(value.draw);
   writer.U32(value.discard);
   writer.U32(value.exhaust);
 }
 
+/***************************************************************************
+  函数名称：ReadPileCounts
+  功    能：从载荷中解码牌堆计数。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：牌堆计数。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 PileCounts ReadPileCounts(BinaryReader& reader) {
   PileCounts value;
   value.draw = reader.U32();
@@ -237,6 +412,13 @@ PileCounts ReadPileCounts(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码玩家视图。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的玩家视图。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const PlayerView& value) {
   WriteId(writer, value.player);
   Write(writer, value.combatant);
@@ -250,6 +432,13 @@ void Write(BinaryWriter& writer, const PlayerView& value) {
   writer.U32(value.potionCapacity);
 }
 
+/***************************************************************************
+  函数名称：ReadPlayerView
+  功    能：从载荷中解码玩家视图。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：玩家视图。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 PlayerView ReadPlayerView(BinaryReader& reader) {
   PlayerView value;
   value.player = ReadId<PlayerId>(reader);
@@ -266,6 +455,13 @@ PlayerView ReadPlayerView(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码敌人视图。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的敌人视图。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const EnemyView& value) {
   Write(writer, value.combatant);
   WriteOptional(writer, value.intent,
@@ -273,6 +469,13 @@ void Write(BinaryWriter& writer, const EnemyView& value) {
   writer.U32(value.phase);
 }
 
+/***************************************************************************
+  函数名称：ReadEnemyView
+  功    能：从载荷中解码敌人视图。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：敌人视图。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 EnemyView ReadEnemyView(BinaryReader& reader) {
   EnemyView value;
   value.combatant = ReadCombatantView(reader);
@@ -283,6 +486,13 @@ EnemyView ReadEnemyView(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码选择视图。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的选择视图。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const ChoiceView& value) {
   WriteId(writer, value.request);
   WriteId(writer, value.owner);
@@ -300,6 +510,13 @@ void Write(BinaryWriter& writer, const ChoiceView& value) {
               [&](const CardView& card) { Write(writer, card); });
 }
 
+/***************************************************************************
+  函数名称：ReadChoiceView
+  功    能：从载荷中解码选择视图。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：选择视图。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 ChoiceView ReadChoiceView(BinaryReader& reader) {
   ChoiceView value;
   value.request = ReadId<ChoiceRequestId>(reader);
@@ -321,12 +538,26 @@ ChoiceView ReadChoiceView(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码战斗标记。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的战斗标记。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const BattleViewStamp& value) {
   WriteId(writer, value.battle);
   writer.U32(value.round);
   writer.U64(value.version);
 }
 
+/***************************************************************************
+  函数名称：ReadBattleViewStamp
+  功    能：从载荷中解码战斗标记。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：战斗标记。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 BattleViewStamp ReadBattleViewStamp(BinaryReader& reader) {
   BattleViewStamp value;
   value.battle = ReadId<BattleId>(reader);
@@ -335,6 +566,13 @@ BattleViewStamp ReadBattleViewStamp(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码私有牌堆视图。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的私有牌堆视图。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const PrivatePileView& value) {
   WriteId(writer, value.owner);
   const auto writePile = [&](const std::vector<PileCardFace>& pile) {
@@ -346,6 +584,13 @@ void Write(BinaryWriter& writer, const PrivatePileView& value) {
   writePile(value.exhaust);
 }
 
+/***************************************************************************
+  函数名称：ReadPrivatePileView
+  功    能：从载荷中解码私有牌堆视图。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：私有牌堆视图。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 PrivatePileView ReadPrivatePileView(BinaryReader& reader) {
   PrivatePileView value;
   value.owner = ReadId<PlayerId>(reader);
@@ -362,6 +607,13 @@ PrivatePileView ReadPrivatePileView(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码战斗快照。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的战斗快照。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const BattleSnapshot& value) {
   Write(writer, value.stamp);
   WriteEnum(writer, value.phase);
@@ -378,6 +630,13 @@ void Write(BinaryWriter& writer, const BattleSnapshot& value) {
                 [&](const PrivatePileView& piles) { Write(writer, piles); });
 }
 
+/***************************************************************************
+  函数名称：ReadBattleSnapshot
+  功    能：从载荷中解码战斗快照。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：当前发布状态的快照副本。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 BattleSnapshot ReadBattleSnapshot(BinaryReader& reader) {
   BattleSnapshot value;
   value.stamp = ReadBattleViewStamp(reader);
@@ -396,9 +655,21 @@ BattleSnapshot ReadBattleSnapshot(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码战斗命令。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的战斗命令。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const BattleCommand& value) {
   std::visit(
       [&](const auto& command) {
+        /***************************************************************************
+          类型名称：T
+          功    能：为T定义类型别名。
+          说    明：对应 std::decay_t<decltype(command)>，用于通信协议中的T。
+         ***************************************************************************/
         using T = std::decay_t<decltype(command)>;
         if constexpr (std::is_same_v<T, PlayCardCommand>) {
           writer.U8(1);
@@ -431,6 +702,13 @@ void Write(BinaryWriter& writer, const BattleCommand& value) {
       value);
 }
 
+/***************************************************************************
+  函数名称：ReadBattleCommand
+  功    能：从载荷中解码战斗命令。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：战斗命令。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 BattleCommand ReadBattleCommand(BinaryReader& reader) {
   const std::uint8_t tag = reader.U8();
   if (tag == 1) {
@@ -472,6 +750,13 @@ BattleCommand ReadBattleCommand(BinaryReader& reader) {
   return EndTurnCommand{};
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码命令及其序号。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的命令及其序号。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const CommandEnvelope& value) {
   Write(writer, value.observed);
   WriteId(writer, value.claimedPlayer);
@@ -480,6 +765,13 @@ void Write(BinaryWriter& writer, const CommandEnvelope& value) {
   Write(writer, value.command);
 }
 
+/***************************************************************************
+  函数名称：ReadCommandEnvelope
+  功    能：从载荷中解码命令及其序号。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：命令及其序号。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 CommandEnvelope ReadCommandEnvelope(BinaryReader& reader) {
   CommandEnvelope value;
   value.observed = ReadBattleViewStamp(reader);
@@ -490,12 +782,26 @@ CommandEnvelope ReadCommandEnvelope(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码命令键。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的命令键。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const CommandKey& value) {
   WriteId(writer, value.battle);
   WriteId(writer, value.player);
   WriteId(writer, value.id);
 }
 
+/***************************************************************************
+  函数名称：ReadCommandKey
+  功    能：从载荷中解码命令键。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：命令键。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 CommandKey ReadCommandKey(BinaryReader& reader) {
   CommandKey value;
   value.battle = ReadId<BattleId>(reader);
@@ -504,6 +810,13 @@ CommandKey ReadCommandKey(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码命令回执。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的命令回执。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const CommandResult& value) {
   Write(writer, value.key);
   WriteEnum(writer, value.state);
@@ -516,6 +829,13 @@ void Write(BinaryWriter& writer, const CommandResult& value) {
                 [&](ChoiceRequestId request) { WriteId(writer, request); });
 }
 
+/***************************************************************************
+  函数名称：ReadCommandResult
+  功    能：从载荷中解码命令回执。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：命令的受理状态及错误信息。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 CommandResult ReadCommandResult(BinaryReader& reader) {
   CommandResult value;
   value.key = ReadCommandKey(reader);
@@ -529,11 +849,25 @@ CommandResult ReadCommandResult(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码牌已打出的牌事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的牌已打出的牌事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const CardPlayedEvent& value) {
   WriteId(writer, value.player);
   Write(writer, value.card);
 }
 
+/***************************************************************************
+  函数名称：ReadCardPlayedEvent
+  功    能：从载荷中解码牌已打出的牌事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：牌已打出的牌事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 CardPlayedEvent ReadCardPlayedEvent(BinaryReader& reader) {
   CardPlayedEvent value;
   value.player = ReadId<PlayerId>(reader);
@@ -541,11 +875,25 @@ CardPlayedEvent ReadCardPlayedEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码牌已抽到的牌事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的牌已抽到的牌事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const CardDrawnEvent& value) {
   WriteId(writer, value.player);
   Write(writer, value.card);
 }
 
+/***************************************************************************
+  函数名称：ReadCardDrawnEvent
+  功    能：从载荷中解码牌已抽到的牌事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：牌已抽到的牌事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 CardDrawnEvent ReadCardDrawnEvent(BinaryReader& reader) {
   CardDrawnEvent value;
   value.player = ReadId<PlayerId>(reader);
@@ -553,6 +901,13 @@ CardDrawnEvent ReadCardDrawnEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码牌移动事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的牌移动事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const CardMovedEvent& value) {
   WriteId(writer, value.player);
   Write(writer, value.card);
@@ -560,6 +915,13 @@ void Write(BinaryWriter& writer, const CardMovedEvent& value) {
   WriteEnum(writer, value.to);
 }
 
+/***************************************************************************
+  函数名称：ReadCardMovedEvent
+  功    能：从载荷中解码牌移动事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：牌移动事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 CardMovedEvent ReadCardMovedEvent(BinaryReader& reader) {
   CardMovedEvent value;
   value.player = ReadId<PlayerId>(reader);
@@ -569,11 +931,25 @@ CardMovedEvent ReadCardMovedEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码牌堆重洗事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的牌堆重洗事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const PileReshuffledEvent& value) {
   WriteId(writer, value.player);
   writer.U32(value.count);
 }
 
+/***************************************************************************
+  函数名称：ReadPileReshuffledEvent
+  功    能：从载荷中解码牌堆重洗事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：牌堆重洗事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 PileReshuffledEvent ReadPileReshuffledEvent(BinaryReader& reader) {
   PileReshuffledEvent value;
   value.player = ReadId<PlayerId>(reader);
@@ -581,6 +957,13 @@ PileReshuffledEvent ReadPileReshuffledEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码伤害已应用事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的伤害已应用事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const DamageAppliedEvent& value) {
   WriteOptional(writer, value.source,
                 [&](EntityId source) { WriteId(writer, source); });
@@ -590,6 +973,13 @@ void Write(BinaryWriter& writer, const DamageAppliedEvent& value) {
   writer.I32(value.hpLost);
 }
 
+/***************************************************************************
+  函数名称：ReadDamageAppliedEvent
+  功    能：从载荷中解码伤害已应用事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：伤害已应用事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 DamageAppliedEvent ReadDamageAppliedEvent(BinaryReader& reader) {
   DamageAppliedEvent value;
   value.source = ReadOptional<EntityId>(
@@ -601,12 +991,26 @@ DamageAppliedEvent ReadDamageAppliedEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码状态变化事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的状态变化事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const StatusChangedEvent& value) {
   WriteId(writer, value.target);
   WriteId(writer, value.status);
   writer.I32(value.stacks);
 }
 
+/***************************************************************************
+  函数名称：ReadStatusChangedEvent
+  功    能：从载荷中解码状态变化事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：状态变化事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 StatusChangedEvent ReadStatusChangedEvent(BinaryReader& reader) {
   StatusChangedEvent value;
   value.target = ReadId<EntityId>(reader);
@@ -615,12 +1019,26 @@ StatusChangedEvent ReadStatusChangedEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码敌人意图变化事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的敌人意图变化事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const EnemyIntentChangedEvent& value) {
   WriteId(writer, value.enemy);
   WriteOptional(writer, value.intent,
                 [&](const EnemyIntent& intent) { Write(writer, intent); });
 }
 
+/***************************************************************************
+  函数名称：ReadEnemyIntentChangedEvent
+  功    能：从载荷中解码敌人意图变化事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：敌人意图变化事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 EnemyIntentChangedEvent ReadEnemyIntentChangedEvent(BinaryReader& reader) {
   EnemyIntentChangedEvent value;
   value.enemy = ReadId<EntityId>(reader);
@@ -629,21 +1047,49 @@ EnemyIntentChangedEvent ReadEnemyIntentChangedEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码敌人死亡事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的敌人死亡事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const EnemyDiedEvent& value) {
   WriteId(writer, value.enemy);
 }
 
+/***************************************************************************
+  函数名称：ReadEnemyDiedEvent
+  功    能：从载荷中解码敌人死亡事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：敌人死亡事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 EnemyDiedEvent ReadEnemyDiedEvent(BinaryReader& reader) {
   EnemyDiedEvent value;
   value.enemy = ReadId<EntityId>(reader);
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码准备状态变化事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的准备状态变化事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const ReadyChangedEvent& value) {
   WriteId(writer, value.player);
   writer.Bool(value.ready);
 }
 
+/***************************************************************************
+  函数名称：ReadReadyChangedEvent
+  功    能：从载荷中解码准备状态变化事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：准备状态变化事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 ReadyChangedEvent ReadReadyChangedEvent(BinaryReader& reader) {
   ReadyChangedEvent value;
   value.player = ReadId<PlayerId>(reader);
@@ -651,11 +1097,25 @@ ReadyChangedEvent ReadReadyChangedEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码阶段变化事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的阶段变化事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const PhaseChangedEvent& value) {
   WriteEnum(writer, value.phase);
   writer.U32(value.round);
 }
 
+/***************************************************************************
+  函数名称：ReadPhaseChangedEvent
+  功    能：从载荷中解码阶段变化事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：阶段变化事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 PhaseChangedEvent ReadPhaseChangedEvent(BinaryReader& reader) {
   PhaseChangedEvent value;
   value.phase = ReadEnum(reader, BattlePhase::Defeat);
@@ -663,32 +1123,74 @@ PhaseChangedEvent ReadPhaseChangedEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码选择请求事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的选择请求事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const ChoiceRequestedEvent& value) {
   Write(writer, value.choice);
 }
 
+/***************************************************************************
+  函数名称：ReadChoiceRequestedEvent
+  功    能：从载荷中解码选择请求事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：选择请求事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 ChoiceRequestedEvent ReadChoiceRequestedEvent(BinaryReader& reader) {
   ChoiceRequestedEvent value;
   value.choice = ReadChoiceView(reader);
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码玩家死亡事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的玩家死亡事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const PlayerDiedEvent& value) {
   WriteId(writer, value.player);
 }
 
+/***************************************************************************
+  函数名称：ReadPlayerDiedEvent
+  功    能：从载荷中解码玩家死亡事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：玩家死亡事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 PlayerDiedEvent ReadPlayerDiedEvent(BinaryReader& reader) {
   PlayerDiedEvent value;
   value.player = ReadId<PlayerId>(reader);
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码玩家复活事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的玩家复活事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const PlayerRevivedEvent& value) {
   WriteId(writer, value.player);
   writer.I32(value.hp);
   writer.I32(value.maxHp);
 }
 
+/***************************************************************************
+  函数名称：ReadPlayerRevivedEvent
+  功    能：从载荷中解码玩家复活事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：玩家复活事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 PlayerRevivedEvent ReadPlayerRevivedEvent(BinaryReader& reader) {
   PlayerRevivedEvent value;
   value.player = ReadId<PlayerId>(reader);
@@ -697,10 +1199,24 @@ PlayerRevivedEvent ReadPlayerRevivedEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码战斗结束事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的战斗结束事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const BattleEndedEvent& value) {
   WriteEnum(writer, value.outcome);
 }
 
+/***************************************************************************
+  函数名称：ReadBattleEndedEvent
+  功    能：从载荷中解码战斗结束事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：战斗结束事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 BattleEndedEvent ReadBattleEndedEvent(BinaryReader& reader) {
   BattleEndedEvent value;
   value.outcome = ReadEnum(reader, BattleOutcome::Defeat);
@@ -708,17 +1224,24 @@ BattleEndedEvent ReadBattleEndedEvent(BinaryReader& reader) {
 }
 
 /***************************************************************************
-  函数名称：Write / ReadEnergyGainedEvent
-  功    能：编解码玩家实际资源恢复事件。
-  输入参数：writer/reader、事件值。
-  返 回 值：无 / 解码事件。
-  说    明：实际增量必须为正。
+  函数名称：Write
+  功    能：按协议字段顺序编码能量获得事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的能量获得事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
  ***************************************************************************/
 void Write(BinaryWriter& writer, const EnergyGainedEvent& value) {
   WriteId(writer, value.player);
   writer.I32(value.amount);
 }
 
+/***************************************************************************
+  函数名称：ReadEnergyGainedEvent
+  功    能：从载荷中解码能量获得事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：能量获得事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 EnergyGainedEvent ReadEnergyGainedEvent(BinaryReader& reader) {
   EnergyGainedEvent value;
   value.player = ReadId<PlayerId>(reader);
@@ -728,17 +1251,24 @@ EnergyGainedEvent ReadEnergyGainedEvent(BinaryReader& reader) {
 }
 
 /***************************************************************************
-  函数名称：Write / ReadHpHealedEvent
-  功    能：编解码玩家实际资源恢复事件。
-  输入参数：writer/reader、事件值。
-  返 回 值：无 / 解码事件。
-  说    明：实际增量必须为正。
+  函数名称：Write
+  功    能：按协议字段顺序编码生命值治疗事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的生命值治疗事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
  ***************************************************************************/
 void Write(BinaryWriter& writer, const HpHealedEvent& value) {
   WriteId(writer, value.player);
   writer.I32(value.amount);
 }
 
+/***************************************************************************
+  函数名称：ReadHpHealedEvent
+  功    能：从载荷中解码生命值治疗事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：生命值治疗事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 HpHealedEvent ReadHpHealedEvent(BinaryReader& reader) {
   HpHealedEvent value;
   value.player = ReadId<PlayerId>(reader);
@@ -748,11 +1278,11 @@ HpHealedEvent ReadHpHealedEvent(BinaryReader& reader) {
 }
 
 /***************************************************************************
-  函数名称：Write / ReadEnemyPhaseChangedEvent
-  功    能：编解码同场第二生命转换事件。
-  输入参数：writer/reader、事件。
-  返 回 值：无 / 事件。
-  说    明：阶段固定 2，生命恢复至新的最大生命。
+  函数名称：Write
+  功    能：按协议字段顺序编码敌人阶段变化事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的敌人阶段变化事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
  ***************************************************************************/
 void Write(BinaryWriter& writer, const EnemyPhaseChangedEvent& value) {
   WriteId(writer, value.enemy);
@@ -760,6 +1290,13 @@ void Write(BinaryWriter& writer, const EnemyPhaseChangedEvent& value) {
   writer.I32(value.hp);
   writer.I32(value.maxHp);
 }
+/***************************************************************************
+  函数名称：ReadEnemyPhaseChangedEvent
+  功    能：从载荷中解码敌人阶段变化事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：敌人阶段变化事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 EnemyPhaseChangedEvent ReadEnemyPhaseChangedEvent(BinaryReader& reader) {
   EnemyPhaseChangedEvent value;
   value.enemy = ReadId<EntityId>(reader);
@@ -770,9 +1307,30 @@ EnemyPhaseChangedEvent ReadEnemyPhaseChangedEvent(BinaryReader& reader) {
     reader.Fail();
   return value;
 }
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码牌组条目。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的牌组条目。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const DeckEntry& value);
+/***************************************************************************
+  函数名称：ReadDeckEntry
+  功    能：从载荷中解码牌组条目。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：对应的永久牌组条目。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 DeckEntry ReadDeckEntry(BinaryReader& reader);
 
+/***************************************************************************
+  函数名称：IsValidCardChangedEvent
+  功    能：判断是否有效牌变化事件。
+  输入参数：value：待编码的牌变化事件。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool IsValidCardChangedEvent(const CardChangedEvent& value) {
   if (value.zone != CardZone::Hand && value.zone != CardZone::Discard &&
       value.zone != CardZone::Exhaust) {
@@ -786,6 +1344,13 @@ bool IsValidCardChangedEvent(const CardChangedEvent& value) {
           value.previous->upgraded != value.card.upgraded);
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码牌变化事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的牌变化事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const CardChangedEvent& value) {
   WriteId(writer, value.player);
   WriteEnum(writer, value.kind);
@@ -795,6 +1360,13 @@ void Write(BinaryWriter& writer, const CardChangedEvent& value) {
                 [&](const DeckEntry& entry) { Write(writer, entry); });
 }
 
+/***************************************************************************
+  函数名称：ReadCardChangedEvent
+  功    能：从载荷中解码牌变化事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：牌变化事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 CardChangedEvent ReadCardChangedEvent(BinaryReader& reader) {
   CardChangedEvent value;
   value.player = ReadId<PlayerId>(reader);
@@ -807,6 +1379,13 @@ CardChangedEvent ReadCardChangedEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码私有牌变化事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的私有牌变化事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const PrivateCardChangeEvent& value) {
   WriteVector(writer, value.outcomes, [&](const HiddenCardChange& change) {
     WriteId(writer, change.player);
@@ -815,6 +1394,13 @@ void Write(BinaryWriter& writer, const PrivateCardChangeEvent& value) {
   });
 }
 
+/***************************************************************************
+  函数名称：ReadPrivateCardChangeEvent
+  功    能：从载荷中解码私有牌变化事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：私有牌变化事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 PrivateCardChangeEvent ReadPrivateCardChangeEvent(BinaryReader& reader) {
   return {ReadVector<HiddenCardChange>(reader, [&]() {
     HiddenCardChange change;
@@ -825,12 +1411,26 @@ PrivateCardChangeEvent ReadPrivateCardChangeEvent(BinaryReader& reader) {
   })};
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码队友攻击协助事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的队友攻击协助事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const AllyAttackAssistEvent& value) {
   WriteId(writer, value.player);
   writer.I32(value.prevented);
   writer.I32(value.bonus);
 }
 
+/***************************************************************************
+  函数名称：ReadAllyAttackAssistEvent
+  功    能：从载荷中解码队友攻击协助事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：队友攻击协助事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 AllyAttackAssistEvent ReadAllyAttackAssistEvent(BinaryReader& reader) {
   AllyAttackAssistEvent value;
   value.player = ReadId<PlayerId>(reader);
@@ -842,12 +1442,24 @@ AllyAttackAssistEvent ReadAllyAttackAssistEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码战斗事件。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的战斗事件。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const BattleEvent& value) {
   WriteId(writer, value.battle);
   writer.U64(value.version);
   writer.U64(value.sequence);
   std::visit(
       [&](const auto& event) {
+        /***************************************************************************
+          类型名称：T
+          功    能：为T定义类型别名。
+          说    明：对应 std::decay_t<decltype(event)>，用于通信协议中的T。
+         ***************************************************************************/
         using T = std::decay_t<decltype(event)>;
         if constexpr (std::is_same_v<T, CardPlayedEvent>) {
           writer.U8(1);
@@ -895,6 +1507,13 @@ void Write(BinaryWriter& writer, const BattleEvent& value) {
       value.data);
 }
 
+/***************************************************************************
+  函数名称：ReadBattleEvent
+  功    能：从载荷中解码战斗事件。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：战斗事件。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 BattleEvent ReadBattleEvent(BinaryReader& reader) {
   BattleEvent value;
   value.battle = ReadId<BattleId>(reader);
@@ -969,12 +1588,26 @@ BattleEvent ReadBattleEvent(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码战斗帧。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的战斗帧。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const BattleFrame& value) {
   Write(writer, value.snapshot);
   WriteVector(writer, value.events,
               [&](const BattleEvent& event) { Write(writer, event); });
 }
 
+/***************************************************************************
+  函数名称：ReadBattleFrame
+  功    能：从载荷中解码战斗帧。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：战斗帧。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 BattleFrame ReadBattleFrame(BinaryReader& reader) {
   BattleFrame value;
   value.snapshot = ReadBattleSnapshot(reader);
@@ -983,11 +1616,25 @@ BattleFrame ReadBattleFrame(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码牌组条目。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的牌组条目。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const DeckEntry& value) {
   WriteId(writer, value.definition);
   writer.Bool(value.upgraded);
 }
 
+/***************************************************************************
+  函数名称：ReadDeckEntry
+  功    能：从载荷中解码牌组条目。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：对应的永久牌组条目。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 DeckEntry ReadDeckEntry(BinaryReader& reader) {
   DeckEntry value;
   value.definition = ReadId<CardDefinitionId>(reader);
@@ -995,6 +1642,13 @@ DeckEntry ReadDeckEntry(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码执行玩家状态。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的执行玩家状态。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const RunPlayerState& value) {
   WriteId(writer, value.player);
   WriteId(writer, value.character);
@@ -1006,6 +1660,13 @@ void Write(BinaryWriter& writer, const RunPlayerState& value) {
               [&](RelicDefinitionId relic) { WriteId(writer, relic); });
 }
 
+/***************************************************************************
+  函数名称：ReadRunPlayerState
+  功    能：从载荷中解码执行玩家状态。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：执行玩家状态。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 RunPlayerState ReadRunPlayerState(BinaryReader& reader) {
   RunPlayerState value;
   value.player = ReadId<PlayerId>(reader);
@@ -1019,6 +1680,13 @@ RunPlayerState ReadRunPlayerState(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码游戏状态。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的游戏状态。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const GameState& value) {
   WriteId(writer, value.run);
   WriteVector(writer, value.players,
@@ -1028,6 +1696,13 @@ void Write(BinaryWriter& writer, const GameState& value) {
   writer.Bool(value.defeated);
 }
 
+/***************************************************************************
+  函数名称：ReadGameState
+  功    能：从载荷中解码游戏状态。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：游戏状态。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 GameState ReadGameState(BinaryReader& reader) {
   GameState value;
   value.run = ReadId<RunId>(reader);
@@ -1039,6 +1714,13 @@ GameState ReadGameState(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码房间条目。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的房间条目。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const RoomEntry& value) {
   WriteId(writer, value.room);
   writer.U64(value.battleSeed);
@@ -1046,6 +1728,13 @@ void Write(BinaryWriter& writer, const RoomEntry& value) {
               [&](EnemyDefinitionId enemy) { WriteId(writer, enemy); });
 }
 
+/***************************************************************************
+  函数名称：ReadRoomEntry
+  功    能：从载荷中解码房间条目。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：房间条目。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 RoomEntry ReadRoomEntry(BinaryReader& reader) {
   RoomEntry value;
   value.room = ReadId<AdventureRoomId>(reader);
@@ -1055,11 +1744,25 @@ RoomEntry ReadRoomEntry(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码房间检查点。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的房间检查点。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const RoomCheckpoint& value) {
   Write(writer, value.beforeRoom);
   Write(writer, value.entry);
 }
 
+/***************************************************************************
+  函数名称：ReadRoomCheckpoint
+  功    能：从载荷中解码房间检查点。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：房间检查点。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 RoomCheckpoint ReadRoomCheckpoint(BinaryReader& reader) {
   RoomCheckpoint value;
   value.beforeRoom = ReadGameState(reader);
@@ -1067,6 +1770,13 @@ RoomCheckpoint ReadRoomCheckpoint(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码入场配置。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的入场配置。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const BattleSetup& value) {
   WriteId(writer, value.battle);
   writer.U64(value.seed);
@@ -1076,6 +1786,13 @@ void Write(BinaryWriter& writer, const BattleSetup& value) {
               [&](EnemyDefinitionId enemy) { WriteId(writer, enemy); });
 }
 
+/***************************************************************************
+  函数名称：ReadBattleSetup
+  功    能：从载荷中解码入场配置。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：入场配置。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 BattleSetup ReadBattleSetup(BinaryReader& reader) {
   BattleSetup value;
   value.battle = ReadId<BattleId>(reader);
@@ -1087,6 +1804,13 @@ BattleSetup ReadBattleSetup(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码战斗地图视图。
+  输入参数：writer：用于追加编码结果的写入器；map：当前章节地图。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const BattleMapView& map) {
   writer.U8(map.stage);
   writer.U16(map.current);
@@ -1103,6 +1827,13 @@ void Write(BinaryWriter& writer, const BattleMapView& map) {
   }
 }
 
+/***************************************************************************
+  函数名称：ReadBattleMapView
+  功    能：从载荷中解码战斗地图视图。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：战斗地图视图。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 BattleMapView ReadBattleMapView(BinaryReader& reader) {
   BattleMapView map;
   map.stage = reader.U8();
@@ -1138,6 +1869,13 @@ BattleMapView ReadBattleMapView(BinaryReader& reader) {
   return map;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码房间玩家。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的房间玩家。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const RoomPlayer& value) {
   WriteId(writer, value.player);
   writer.String(value.displayName);
@@ -1146,6 +1884,13 @@ void Write(BinaryWriter& writer, const RoomPlayer& value) {
   writer.Bool(value.connected);
 }
 
+/***************************************************************************
+  函数名称：ReadRoomPlayer
+  功    能：从载荷中解码房间玩家。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：房间玩家。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 RoomPlayer ReadRoomPlayer(BinaryReader& reader) {
   RoomPlayer value;
   value.player = ReadId<PlayerId>(reader);
@@ -1156,6 +1901,13 @@ RoomPlayer ReadRoomPlayer(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write
+  功    能：按协议字段顺序编码房间状态。
+  输入参数：writer：用于追加编码结果的写入器；value：待编码的房间状态。
+  返 回 值：无。
+  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+ ***************************************************************************/
 void Write(BinaryWriter& writer, const RoomState& value) {
   writer.U64(value.room);
   WriteEnum(writer, value.phase);
@@ -1165,6 +1917,13 @@ void Write(BinaryWriter& writer, const RoomState& value) {
                 [&](BattleId battle) { WriteId(writer, battle); });
 }
 
+/***************************************************************************
+  函数名称：ReadRoomState
+  功    能：从载荷中解码房间状态。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：房间状态。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 RoomState ReadRoomState(BinaryReader& reader) {
   RoomState value;
   value.room = reader.U64();
@@ -1176,13 +1935,32 @@ RoomState ReadRoomState(BinaryReader& reader) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：TypeOf
+  功    能：取得类型的。
+  输入参数：message：错误提示或待处理的消息。
+  返 回 值：类型的。
+  说    明：以 static_cast<std::uint16_t>(message.index()) + 1u 为依据。
+ ***************************************************************************/
 std::uint16_t TypeOf(const Message& message) {
   return static_cast<std::uint16_t>(message.index()) + 1u;
 }
 
+/***************************************************************************
+  函数名称：WritePayload
+  功    能：写入载荷。
+  输入参数：writer：用于追加编码结果的写入器；message：错误提示或待处理的消息。
+  返 回 值：无。
+  说    明：用于通信协议中的编解码联机消息并从 TCP 字节流中提取完整帧。
+ ***************************************************************************/
 void WritePayload(BinaryWriter& writer, const Message& message) {
   std::visit(
       [&](const auto& value) {
+        /***************************************************************************
+          类型名称：T
+          功    能：为T定义类型别名。
+          说    明：对应 std::decay_t<decltype(value)>，用于通信协议中的T。
+         ***************************************************************************/
         using T = std::decay_t<decltype(value)>;
         if constexpr (std::is_same_v<T, JoinRoomRequest>) {
           writer.U64(value.room);
@@ -1247,6 +2025,13 @@ void WritePayload(BinaryWriter& writer, const Message& message) {
       message);
 }
 
+/***************************************************************************
+  函数名称：ReadInto
+  功    能：从载荷中解码void。
+  输入参数：reader：从当前游标读取字节的读取器；out：接收协议消息的输出位置，通过引用传入；readFn：读取函数。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 template <typename T>
 bool ReadInto(BinaryReader& reader, Message& out,
               void (*readFn)(BinaryReader&, T&)) {
@@ -1259,6 +2044,13 @@ bool ReadInto(BinaryReader& reader, Message& out,
   return true;
 }
 
+/***************************************************************************
+  函数名称：ReadJoinRoomRequest
+  功    能：从载荷中解码加入房间请求。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的加入房间请求，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadJoinRoomRequest(BinaryReader& reader, JoinRoomRequest& value) {
   value.room = reader.U64();
   value.hasRoom = reader.Bool();
@@ -1266,6 +2058,13 @@ void ReadJoinRoomRequest(BinaryReader& reader, JoinRoomRequest& value) {
   value.credential = reader.String();
 }
 
+/***************************************************************************
+  函数名称：ReadJoinRoomResponse
+  功    能：从载荷中解码加入房间响应。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的加入房间响应，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadJoinRoomResponse(BinaryReader& reader, JoinRoomResponse& value) {
   value.accepted = reader.Bool();
   value.reason = ReadEnum(reader, JoinRejectReason::RoomCompleted);
@@ -1276,85 +2075,204 @@ void ReadJoinRoomResponse(BinaryReader& reader, JoinRoomResponse& value) {
   value.resumed = reader.Bool();
 }
 
+/***************************************************************************
+  函数名称：ReadLeaveRoomRequest
+  功    能：从载荷中解码离开房间请求。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的离开房间请求，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadLeaveRoomRequest(BinaryReader& reader, LeaveRoomRequest& value) {
   value.reason = ReadEnum(reader, LeaveRoomReason::SavedAndQuit);
 }
 
+/***************************************************************************
+  函数名称：ReadLeaveRoomAck
+  功    能：从载荷中解码离开房间确认。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的离开房间确认，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadLeaveRoomAck(BinaryReader& reader, LeaveRoomAck& value) {
   value.accepted = reader.Bool();
 }
 
+/***************************************************************************
+  函数名称：ReadRoomPausedNotice
+  功    能：从载荷中解码房间已暂停提示。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的房间已暂停提示，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadRoomPausedNotice(BinaryReader& reader, RoomPausedNotice& value) {
   value.reason = ReadEnum(reader, RoomPauseReason::HostSavedAndQuit);
   value.room = reader.U64();
   value.runId = ReadId<RunId>(reader);
 }
 
+/***************************************************************************
+  函数名称：ReadRoomStateUpdate
+  功    能：从载荷中解码房间状态更新。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的房间状态更新，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadRoomStateUpdate(BinaryReader& reader, RoomStateUpdate& value) {
   value.state = ReadRoomState(reader);
 }
 
+/***************************************************************************
+  函数名称：ReadReadyRequest
+  功    能：从载荷中解码准备状态请求。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的准备状态请求，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadReadyRequest(BinaryReader& reader, ReadyRequest& value) {
   value.ready = reader.Bool();
 }
 
+/***************************************************************************
+  函数名称：ReadStartBattleMessage
+  功    能：从载荷中解码开始战斗消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的开始战斗消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadStartBattleMessage(BinaryReader& reader, StartBattleMessage& value) {
   value.setup = ReadBattleSetup(reader);
   value.map = ReadOptional<BattleMapView>(
       reader, [&]() { return ReadBattleMapView(reader); });
 }
 
+/***************************************************************************
+  函数名称：ReadCommandEnvelopeMessage
+  功    能：从载荷中解码命令命令封装消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的命令命令封装消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadCommandEnvelopeMessage(BinaryReader& reader,
                                 CommandEnvelopeMessage& value) {
   value.envelope = ReadCommandEnvelope(reader);
 }
 
+/***************************************************************************
+  函数名称：ReadCommandResultMessage
+  功    能：从载荷中解码命令结果消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的命令结果消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadCommandResultMessage(BinaryReader& reader,
                               CommandResultMessage& value) {
   value.routedTo = ReadId<PlayerId>(reader);
   value.result = ReadCommandResult(reader);
 }
 
+/***************************************************************************
+  函数名称：ReadBattleFrameMessage
+  功    能：从载荷中解码战斗状态帧消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的战斗状态帧消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadBattleFrameMessage(BinaryReader& reader, BattleFrameMessage& value) {
   value.frame = ReadBattleFrame(reader);
 }
 
+/***************************************************************************
+  函数名称：ReadSnapshotRequestMessage
+  功    能：从载荷中解码快照请求消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的快照请求消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadSnapshotRequestMessage(BinaryReader& reader,
                                 SnapshotRequestMessage& value) {
   value.battle = ReadId<BattleId>(reader);
 }
 
+/***************************************************************************
+  函数名称：ReadSnapshotResponseMessage
+  功    能：从载荷中解码快照响应消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的快照响应消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadSnapshotResponseMessage(BinaryReader& reader,
                                  SnapshotResponseMessage& value) {
   value.snapshot = ReadBattleSnapshot(reader);
 }
 
+/***************************************************************************
+  函数名称：ReadBattleStoppedMessage
+  功    能：从载荷中解码战斗已停止消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的战斗已停止消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadBattleStoppedMessage(BinaryReader& reader,
                               BattleStoppedMessage& value) {
   value.battle = ReadId<BattleId>(reader);
   value.reason = ReadEnum(reader, BattleStopReason::InternalFault);
 }
 
+/***************************************************************************
+  函数名称：ReadPingMessage
+  功    能：从载荷中解码探测请求消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的探测请求消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadPingMessage(BinaryReader& reader, PingMessage& value) {
   value.nonce = reader.U64();
 }
 
+/***************************************************************************
+  函数名称：ReadPongMessage
+  功    能：从载荷中解码探测响应消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的探测响应消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadPongMessage(BinaryReader& reader, PongMessage& value) {
   value.nonce = reader.U64();
 }
 
+/***************************************************************************
+  函数名称：ReadProtocolErrorMessage
+  功    能：从载荷中解码协议错误消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的协议错误消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadProtocolErrorMessage(BinaryReader& reader,
                               ProtocolErrorMessage& value) {
   value.code = reader.U16();
   value.detail = reader.String();
 }
 
+/***************************************************************************
+  函数名称：ReadAdventureActionMessage
+  功    能：从载荷中解码冒险行为消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的冒险行为消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadAdventureActionMessage(BinaryReader& reader,
                                 AdventureActionMessage& value) {
   value.request = reader.U64();
   value.payload = reader.Bytes(kMaxPayloadBytes);
 }
 
+/***************************************************************************
+  函数名称：ReadAdventureStateMessage
+  功    能：从载荷中解码冒险状态消息。
+  输入参数：reader：从当前游标读取字节的读取器；value：接收解码结果的冒险状态消息，通过引用传入。
+  返 回 值：无。
+  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+ ***************************************************************************/
 void ReadAdventureStateMessage(BinaryReader& reader,
                                AdventureStateMessage& value) {
   value.revision = reader.U64();
@@ -1363,6 +2281,13 @@ void ReadAdventureStateMessage(BinaryReader& reader,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：IsValidBattleMap
+  功    能：判断是否有效战斗地图。
+  输入参数：map：当前章节地图。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool IsValidBattleMap(const BattleMapView& map) {
   const std::size_t count = map.nodes.size();
   if (map.stage == 0 || count > kMaxBattleMapNodes || map.current >= count ||
@@ -1386,6 +2311,13 @@ bool IsValidBattleMap(const BattleMapView& map) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：EncodePayload
+  功    能：校验消息内容并编码载荷。
+  输入参数：message：错误提示或待处理的消息；typeOut：用于接收消息类型的可选指针。
+  返 回 值：消息载荷，校验未通过时为空。
+  说    明：成功时通过非空 typeOut 写入消息类型，帧头由外层编码。
+ ***************************************************************************/
 std::vector<std::uint8_t> EncodePayload(const Message& message,
                                         std::uint16_t* typeOut) {
   if (const auto* start = std::get_if<StartBattleMessage>(&message);
@@ -1413,6 +2345,13 @@ std::vector<std::uint8_t> EncodePayload(const Message& message,
   return writer.Take();
 }
 
+/***************************************************************************
+  函数名称：EncodeMessage
+  功    能：编码可发送的完整消息帧。
+  输入参数：message：错误提示或待处理的消息。
+  返 回 值：帧头和载荷组成的字节序列，编码失败时为空。
+  说    明：依次写入魔数、协议版本、消息类型及载荷长度。
+ ***************************************************************************/
 std::vector<std::uint8_t> EncodeMessage(const Message& message) {
   std::uint16_t type = 0;
   const std::vector<std::uint8_t> payload = EncodePayload(message, &type);
@@ -1428,6 +2367,14 @@ std::vector<std::uint8_t> EncodeMessage(const Message& message) {
   return writer.Take();
 }
 
+/***************************************************************************
+  函数名称：DecodeMessage
+  功    能：根据消息类型分派载荷解码函数。
+  输入参数：type：消息类型编号；payload：待传输的消息内容；size：输入数据的字节数；
+            out：接收协议消息的输出位置，通过引用传入。
+  返 回 值：解码状态，成功时通过 out 提供消息。
+  说    明：按类型选择对应的读取入口，调用方根据状态决定是否使用输出。
+ ***************************************************************************/
 DecodeStatus DecodeMessage(std::uint16_t type, const std::uint8_t* payload,
                            std::size_t size, Message& out) {
   BinaryReader reader(payload, size);
@@ -1496,6 +2443,13 @@ DecodeStatus DecodeMessage(std::uint16_t type, const std::uint8_t* payload,
   return ok ? DecodeStatus::Ok : DecodeStatus::InvalidPayload;
 }
 
+/***************************************************************************
+  函数名称：FrameDecoder::Append
+  功    能：将新到达的字节追加到缓冲区。
+  输入参数：data：输入字节缓冲区的起始地址；size：输入数据的字节数。
+  返 回 值：无。
+  说    明：保留已接收的半包，下一次 Next 继续解析。
+ ***************************************************************************/
 void FrameDecoder::Append(const std::uint8_t* data, std::size_t size) {
   if (size == 0) {
     return;
@@ -1503,6 +2457,13 @@ void FrameDecoder::Append(const std::uint8_t* data, std::size_t size) {
   buffer_.insert(buffer_.end(), data, data + size);
 }
 
+/***************************************************************************
+  函数名称：FrameDecoder::Compact
+  功    能：回收已经消费的帧数据。
+  输入参数：无。
+  返 回 值：无。
+  说    明：保留尚未处理的字节并调整消费位置。
+ ***************************************************************************/
 void FrameDecoder::Compact() {
   if (head_ == 0) {
     return;
@@ -1517,16 +2478,37 @@ void FrameDecoder::Compact() {
   head_ = 0;
 }
 
+/***************************************************************************
+  函数名称：FrameDecoder::Reset
+  功    能：清除解帧状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：重置缓冲区、消费位置和错误标记。
+ ***************************************************************************/
 void FrameDecoder::Reset() {
   buffer_.clear();
   head_ = 0;
   fatalStatus_ = FrameStatus::Ok;
 }
 
+/***************************************************************************
+  函数名称：FrameDecoder::BufferedBytes
+  功    能：查询尚未消费的字节数。
+  输入参数：无。
+  返 回 值：缓冲区总长度减去消费位置。
+  说    明：包含未完成帧的字节。
+ ***************************************************************************/
 std::size_t FrameDecoder::BufferedBytes() const {
   return buffer_.size() - head_;
 }
 
+/***************************************************************************
+  函数名称：FrameDecoder::Next
+  功    能：从缓冲区读取一帧。
+  输入参数：header：接收帧头的输出指针；payload：接收完整帧载荷的输出指针。
+  返 回 值：Ok 表示取出完整帧，NeedMore 表示字节不足，其余状态表示帧错误。
+  说    明：校验帧头后再读取载荷，只有完整帧才移动消费位置。
+ ***************************************************************************/
 FrameStatus FrameDecoder::Next(FrameHeader* header,
                                std::vector<std::uint8_t>* payload) {
   if (fatalStatus_ != FrameStatus::Ok) {

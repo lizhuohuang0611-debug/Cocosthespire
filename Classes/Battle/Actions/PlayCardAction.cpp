@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：PlayCardAction.cpp
+  功    能：实现组织单次出牌的扣费、效果执行和归堆。
+  调用关系：PlayCardSystem、BattleEventTests 引用本文件的实现，
+            主要使用 ActionContext、ActionExecutor、BattleLifecycle 中的声明。
+  说    明：对应 PlayCardAction.h 的接口，文件内辅助逻辑服务于组织单次出牌的扣费、效果执行和归堆。
+ ***************************************************************************/
 #include "Battle/Actions/PlayCardAction.h"
 
 #include <algorithm>
@@ -24,8 +31,20 @@ namespace cts::battle {
 namespace {
 
 // 自动子牌可在选牌中挂起。只保存外层读视图的临时输入，不回滚实际资源、历史或随机流。
+/***************************************************************************
+  类型名称：RestoreParentPlay
+  功    能：封装恢复父级出牌所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存持有者、执行、牌。
+ ***************************************************************************/
 class RestoreParentPlay final : public ActionFinalizer {
  public:
+  /***************************************************************************
+    函数名称：RestoreParentPlay
+    功    能：初始化 RestoreParentPlay 对象，接收p。
+    输入参数：p：玩家状态参数。
+    返 回 值：无。
+    说    明：由 RestoreParentPlay 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit RestoreParentPlay(PlayerState& p)
       : owner(p.player),
         execution(p.executionNumber),
@@ -40,12 +59,26 @@ class RestoreParentPlay final : public ActionFinalizer {
         damage(p.lastDamage),
         hits(std::move(p.playDamage)) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进恢复父级出牌的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 Restore、context.state。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     if (!Restore(context.state()))
       return ActionFault{ActionFaultCode::StateInvariant};
     return StepCompleted{};
   }
 
+  /***************************************************************************
+    函数名称：cancel
+    功    能：计算取消结果中的取消。
+    输入参数：state：战斗状态，通过引用传入。
+    返 回 值：取消结果。
+    说    明：处理过程中调用 Restore、BattleLifecycle::IsClosed、state.findPlayer。
+   ***************************************************************************/
   CancelResult cancel(BattleState& state) override {
     if (!Restore(state)) return CancelResult::Fault;
     // 轮初自动出牌付血退场时，保留存活队友的回合准备；终局则始终逐层清理。
@@ -57,6 +90,13 @@ class RestoreParentPlay final : public ActionFinalizer {
   }
 
  private:
+  /***************************************************************************
+    函数名称：Restore
+    功    能：恢复。
+    输入参数：state：战斗状态，通过引用传入。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 state.findPlayer、player->isAlive。
+   ***************************************************************************/
   bool Restore(BattleState& state) {
     auto* player = state.findPlayer(owner);
     if (!player) return false;
@@ -102,8 +142,20 @@ class RestoreParentPlay final : public ActionFinalizer {
 };
 
 // 原牌只有一个收尾，位于所有执行及其子计划之后。取消时只做归宿，不再触发消耗等效果。
+/***************************************************************************
+  类型名称：FinishPlayCardAction
+  功    能：封装结束出牌牌所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存玩家、牌、去向。
+ ***************************************************************************/
 class FinishPlayCardAction final : public ActionFinalizer {
  public:
+  /***************************************************************************
+    函数名称：FinishPlayCardAction
+    功    能：初始化 FinishPlayCardAction 对象，接收玩家、牌、去向。
+    输入参数：player：玩家身份；card：卡牌实例编号；destination：移动后的目标牌区；power：是否能力。
+    返 回 值：无。
+    说    明：由 FinishPlayCardAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   FinishPlayCardAction(PlayerId player, CardInstanceId card,
                        CardZone destination, bool power)
       : player_(player),
@@ -111,17 +163,38 @@ class FinishPlayCardAction final : public ActionFinalizer {
         destination_(destination),
         power_(power) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进结束出牌牌的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 Finish、context.state。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     if (!Finish(context.state(), &context))
       return ActionFault{ActionFaultCode::StateInvariant};
     return StepCompleted{};
   }
 
+  /***************************************************************************
+    函数名称：cancel
+    功    能：在行为链取消时处理已登记的收尾。
+    输入参数：state：战斗状态，通过引用传入。
+    返 回 值：继续向外取消、恢复父计划或报告故障的处理结果。
+    说    明：处理过程中调用 Finish。
+   ***************************************************************************/
   CancelResult cancel(BattleState& state) override {
     return Finish(state, nullptr) ? CancelResult::Unwind : CancelResult::Fault;
   }
 
  private:
+  /***************************************************************************
+    函数名称：Finish
+    功    能：结束。
+    输入参数：state：战斗状态，通过引用传入；context：当前行为访问状态及登记后续效果的上下文。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 state.findPlayer、player->isAlive、resolving.pop_back。
+   ***************************************************************************/
   bool Finish(BattleState& state, ActionContext* context) {
     auto* player = state.findPlayer(player_);
     if (!player) return false;
@@ -173,10 +246,29 @@ class FinishPlayCardAction final : public ActionFinalizer {
   bool power_;
 };
 
+/***************************************************************************
+  类型名称：ReplayAction
+  功    能：封装回放所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存玩家、牌、选项。
+ ***************************************************************************/
 class ReplayAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：ReplayAction
+    功    能：初始化 ReplayAction 对象，接收玩家、牌、选项。
+    输入参数：player：玩家身份；card：卡牌实例编号；options：本次操作的可选设置。
+    返 回 值：无。
+    说    明：由 ReplayAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   ReplayAction(PlayerId player, CardInstanceId card, PlayCardOptions options)
       : player_(player), card_(card), options_(std::move(options)) {}
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进回放的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：覆写基类的 advance 接口。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override;
 
  private:
@@ -186,6 +278,15 @@ class ReplayAction final : public GameAction {
 };
 
 // 每次实际执行时才更新计数；在此之前战斗可能已经结束，不能预记整组次数。
+/***************************************************************************
+  函数名称：BeginExecution
+  功    能：开始执行。
+  输入参数：context：当前行为访问状态及登记后续效果的上下文；player：玩家状态，通过引用传入；
+            card：卡牌实例编号；paid：已支付；options：本次操作的可选设置；
+            effects：按声明顺序排列的效果，按值移交所有权。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 EventRelicRuntime::OnCardExecutionStarted、context.events、context.state。
+ ***************************************************************************/
 bool BeginExecution(ActionContext& context, PlayerState& player,
                     CardInstanceId card, int paid, PlayCardOptions options,
                     std::vector<std::unique_ptr<GameAction>> effects) {
@@ -238,6 +339,13 @@ bool BeginExecution(ActionContext& context, PlayerState& player,
   return true;
 }
 
+/***************************************************************************
+  函数名称：ReplayAction::advance
+  功    能：推进回放的当前步骤。
+  输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+  返 回 值：当前步骤的完成、等待、取消或故障结果。
+  说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+ ***************************************************************************/
 StepResult ReplayAction::advance(ActionContext& context, const ResumeInput&) {
   auto& state = context.state();
   if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
@@ -262,6 +370,15 @@ StepResult ReplayAction::advance(ActionContext& context, const ResumeInput&) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：PlayCardAction::PlayCardAction
+  功    能：初始化 PlayCardAction 对象，接收玩家、牌、费用。
+  输入参数：player：玩家身份；card：卡牌实例编号；cost：本次所需的费用；destination：移动后的目标牌区；
+            effects：按声明顺序排列的效果，按值移交所有权；after_finish：结算完成后的处理，
+            按值移交所有权；options：本次操作的可选设置。
+  返 回 值：无。
+  说    明：由 PlayCardAction 提供，使用当前实例的状态。
+ ***************************************************************************/
 PlayCardAction::PlayCardAction(PlayerId player, CardInstanceId card, int cost,
                                CardZone destination,
                                std::vector<std::unique_ptr<GameAction>> effects,
@@ -275,6 +392,13 @@ PlayCardAction::PlayCardAction(PlayerId player, CardInstanceId card, int cost,
       after_finish_(std::move(after_finish)),
       options_(std::move(options)) {}
 
+/***************************************************************************
+  函数名称：PlayCardAction::advance
+  功    能：推进出牌牌的当前步骤。
+  输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+  返 回 值：当前步骤的完成、等待、取消或故障结果。
+  说    明：处理过程中调用 context.state、state.findPlayer、options_.automaticFrom.value_or。
+ ***************************************************************************/
 StepResult PlayCardAction::advance(ActionContext& context, const ResumeInput&) {
   auto& state = context.state();
   auto* player = state.findPlayer(player_);

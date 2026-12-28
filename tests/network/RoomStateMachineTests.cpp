@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：RoomStateMachineTests.cpp
+  功    能：验证房间状态机相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 RoomStateMachine、TestSupport 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <string>
 
 #include "Network/RoomStateMachine.h"
@@ -12,6 +18,13 @@ namespace {
 
 constexpr RoomId kRoom = 77;
 
+/***************************************************************************
+  函数名称：TestInitialState
+  功    能：验证初始状态的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 room.Snapshot、Check、room.HasGuest。
+ ***************************************************************************/
 void TestInitialState() {
   RoomStateMachine room(kRoom, "Host");
   const RoomState state = room.Snapshot();
@@ -27,6 +40,13 @@ void TestInitialState() {
   Check(room.Revision() == 1, "room: initial revision is 1");
 }
 
+/***************************************************************************
+  函数名称：TestJoinRules
+  功    能：验证加入规则的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、room.JoinGuest、room.HasGuest。
+ ***************************************************************************/
 void TestJoinRules() {
   RoomStateMachine room(kRoom, "Host");
   Check(room.JoinGuest("").reason == JoinRejectReason::InvalidName,
@@ -53,6 +73,13 @@ void TestJoinRules() {
   Check(!state.players[1].ready, "room: guest starts not ready");
 }
 
+/***************************************************************************
+  函数名称：TestReadyRules
+  功    能：验证准备状态规则的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、room.SetReady、room.CanStart。
+ ***************************************************************************/
 void TestReadyRules() {
   RoomStateMachine room(kRoom, "Host");
   Check(room.SetReady(kGuestPlayer, true) == RoomError::NotInRoom,
@@ -86,6 +113,13 @@ void TestReadyRules() {
         "room: snapshot shows both ready");
 }
 
+/***************************************************************************
+  函数名称：TestStartAndBattleTransitions
+  功    能：验证开始与战斗转换的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 room.JoinGuest、room.SetReady、Check。
+ ***************************************************************************/
 void TestStartAndBattleTransitions() {
   RoomStateMachine room(kRoom, "Host");
   room.JoinGuest("Guest");
@@ -155,6 +189,13 @@ void TestStartAndBattleTransitions() {
         "room: guest name kept after finish");
 }
 
+/***************************************************************************
+  函数名称：TestLeaveGuest
+  功    能：验证离开访客的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 room.Revision、room.LeaveGuest、Check。
+ ***************************************************************************/
 void TestLeaveGuest() {
   RoomStateMachine room(kRoom, "Host");
   const std::uint64_t before = room.Revision();
@@ -176,6 +217,13 @@ void TestLeaveGuest() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RunRoomStateMachineTests
+  功    能：执行房间状态机测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 TestInitialState、TestJoinRules、TestReadyRules。
+ ***************************************************************************/
 bool RunRoomStateMachineTests() {
   TestInitialState();
   TestJoinRules();

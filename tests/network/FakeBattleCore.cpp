@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：FakeBattleCore.cpp
+  功    能：提供用于网络测试的战斗核心替身。
+  调用关系：DiscoveryTests、SessionIntegrationTests 引用本文件的实现。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include "FakeBattleCore.h"
 
 #include <algorithm>
@@ -9,11 +15,25 @@ using namespace cts::protocol;
 
 namespace {
 
+/***************************************************************************
+  函数名称：RawId
+  功    能：取得原始编号。
+  输入参数：value：待处理的值。
+  返 回 值：原始编号。
+  说    明：以 static_cast<std::uint64_t>(value) 为依据。
+ ***************************************************************************/
 template <typename Tag>
 std::uint64_t RawId(Tag value) {
   return static_cast<std::uint64_t>(value);
 }
 
+/***************************************************************************
+  函数名称：SameCommand
+  功    能：比较两个命令是否一致。
+  输入参数：left：左侧输入；right：右侧输入。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：处理过程中调用 left.index、right.index。
+ ***************************************************************************/
 bool SameCommand(const BattleCommand& left, const BattleCommand& right) {
   if (left.index() != right.index()) {
     return false;
@@ -33,6 +53,13 @@ bool SameCommand(const BattleCommand& left, const BattleCommand& right) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：SameEnvelope
+  功    能：比较两个命令封装是否一致。
+  输入参数：left：左侧输入；right：右侧输入。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：处理过程中调用 SameCommand。
+ ***************************************************************************/
 bool SameEnvelope(const CommandEnvelope& left, const CommandEnvelope& right) {
   return left.observed.battle == right.observed.battle &&
          left.observed.round == right.observed.round &&
@@ -44,20 +71,69 @@ bool SameEnvelope(const CommandEnvelope& left, const CommandEnvelope& right) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：FakeBattleCore::FakeBattleCore
+  功    能：初始化 FakeBattleCore 对象，接收敌人最大生命值。
+  输入参数：enemyMaxHp：敌人最大生命值。
+  返 回 值：无。
+  说    明：由 FakeBattleCore 提供，使用当前实例的状态。
+ ***************************************************************************/
 FakeBattleCore::FakeBattleCore(int enemyMaxHp) : enemyMaxHp_(enemyMaxHp) {}
 
+/***************************************************************************
+  函数名称：FakeBattleCore::SetEnemyMaxHp
+  功    能：设置敌人最大生命值。
+  输入参数：hp：当前生命值。
+  返 回 值：无。
+  说    明：由 FakeBattleCore 提供，使用当前实例的状态。
+ ***************************************************************************/
 void FakeBattleCore::SetEnemyMaxHp(int hp) { enemyMaxHp_ = hp; }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::StartCount
+  功    能：读取开始数量。
+  输入参数：无。
+  返 回 值：开始数量。
+  说    明：直接访问成员 startCount_。
+ ***************************************************************************/
 int FakeBattleCore::StartCount() const { return startCount_; }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::AbortCount
+  功    能：读取中止数量。
+  输入参数：无。
+  返 回 值：中止数量。
+  说    明：直接访问成员 abortCount_。
+ ***************************************************************************/
 int FakeBattleCore::AbortCount() const { return abortCount_; }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::AppliedCount
+  功    能：读取已应用数量。
+  输入参数：无。
+  返 回 值：已应用数量。
+  说    明：直接访问成员 appliedCount_。
+ ***************************************************************************/
 int FakeBattleCore::AppliedCount() const { return appliedCount_; }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::AbortedBattle
+  功    能：读取已中止战斗。
+  输入参数：无。
+  返 回 值：对应的战斗场次编号，通过 optional 表示结果是否存在。
+  说    明：直接访问成员 abortedBattle_。
+ ***************************************************************************/
 std::optional<BattleId> FakeBattleCore::AbortedBattle() const {
   return abortedBattle_;
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::FindPlayer
+  功    能：计算模拟战斗核心模拟玩家中的查找玩家。
+  输入参数：id：玩家身份。
+  返 回 值：模拟战斗核心模拟玩家指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 FakeBattleCore::FakePlayer* FakeBattleCore::FindPlayer(PlayerId id) {
   for (FakePlayer& player : players_) {
     if (player.id == id) {
@@ -67,6 +143,13 @@ FakeBattleCore::FakePlayer* FakeBattleCore::FindPlayer(PlayerId id) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::FindEnemy
+  功    能：计算模拟战斗核心模拟敌人中的查找敌人。
+  输入参数：id：实体编号。
+  返 回 值：模拟战斗核心模拟敌人指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 FakeBattleCore::FakeEnemy* FakeBattleCore::FindEnemy(EntityId id) {
   for (FakeEnemy& enemy : enemies_) {
     if (enemy.entity == id) {
@@ -76,6 +159,13 @@ FakeBattleCore::FakeEnemy* FakeBattleCore::FindEnemy(EntityId id) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::AllEnemiesDead
+  功    能：全部敌人死亡。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool FakeBattleCore::AllEnemiesDead() const {
   for (const FakeEnemy& enemy : enemies_) {
     if (enemy.hp > 0) {
@@ -85,6 +175,13 @@ bool FakeBattleCore::AllEnemiesDead() const {
   return !enemies_.empty();
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::AllLivingPlayersDead
+  功    能：全部存活玩家死亡。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool FakeBattleCore::AllLivingPlayersDead() const {
   for (const FakePlayer& player : players_) {
     if (player.hp > 0) {
@@ -94,6 +191,13 @@ bool FakeBattleCore::AllLivingPlayersDead() const {
   return true;
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::AllAlivePlayersReady
+  功    能：全部存活玩家准备状态。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool FakeBattleCore::AllAlivePlayersReady() const {
   for (const FakePlayer& player : players_) {
     if (player.hp > 0 && !player.ready) {
@@ -103,6 +207,13 @@ bool FakeBattleCore::AllAlivePlayersReady() const {
   return true;
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::BuildSnapshot
+  功    能：计算战斗快照中的构造快照。
+  输入参数：无。
+  返 回 值：当前发布状态的快照副本。
+  说    明：缺少所需数据时返回空值。
+ ***************************************************************************/
 BattleSnapshot FakeBattleCore::BuildSnapshot() const {
   BattleSnapshot snapshot;
   snapshot.stamp.battle = battle_;
@@ -158,6 +269,13 @@ BattleSnapshot FakeBattleCore::BuildSnapshot() const {
   return snapshot;
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::BuildResolution
+  功    能：计算战斗结算中的构造结算。
+  输入参数：outcomeValue：胜负数值。
+  返 回 值：战斗结算。
+  说    明：按容器中的顺序逐项处理。
+ ***************************************************************************/
 BattleResolution FakeBattleCore::BuildResolution(
     BattleOutcome outcomeValue) const {
   BattleResolution resolution;
@@ -173,6 +291,13 @@ BattleResolution FakeBattleCore::BuildResolution(
   return resolution;
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::Emit
+  功    能：获取发出信息。
+  输入参数：data：待处理的数据。
+  返 回 值：战斗帧，未取得结果时为空。
+  说    明：处理过程中调用 BuildSnapshot。
+ ***************************************************************************/
 std::optional<BattleFrame> FakeBattleCore::Emit(
     std::vector<BattleEventData> data) {
   if (data.empty()) {
@@ -193,6 +318,14 @@ std::optional<BattleFrame> FakeBattleCore::Emit(
   return frame;
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::ApplyDamageToEnemy
+  功    能：应用伤害转为敌人。
+  输入参数：source：操作来源；enemy：当前敌人，通过引用传入；damage：本次伤害；
+            events：本次发布的事件列表。
+  返 回 值：无。
+  说    明：由 FakeBattleCore 提供，使用当前实例的状态。
+ ***************************************************************************/
 void FakeBattleCore::ApplyDamageToEnemy(FakePlayer& source, FakeEnemy& enemy,
                                         std::int32_t damage,
                                         std::vector<BattleEventData>& events) {
@@ -207,6 +340,13 @@ void FakeBattleCore::ApplyDamageToEnemy(FakePlayer& source, FakeEnemy& enemy,
   }
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::Start
+  功    能：启动当前测试场景。
+  输入参数：setup：本场战斗的入场配置。
+  返 回 值：入场校验错误或开场更新。
+  说    明：处理过程中调用 RawId、Emit。
+ ***************************************************************************/
 BattleStartResult FakeBattleCore::Start(const BattleSetup& setup) {
   BattleStartResult startResult;
   if (active_) {
@@ -287,6 +427,13 @@ BattleStartResult FakeBattleCore::Start(const BattleSetup& setup) {
   return startResult;
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::Submit
+  功    能：向被测接口提交操作。
+  输入参数：authenticated：已核验的玩家身份；envelope：包含操作、序号及所见版本的命令。
+  返 回 值：本次产生的命令回执及可选状态帧。
+  说    明：处理过程中调用 PushResult、FindPlayer、RawId。
+ ***************************************************************************/
 BattleUpdate FakeBattleCore::Submit(PlayerId authenticated,
                                     const CommandEnvelope& envelope) {
   BattleUpdate update;
@@ -635,8 +782,22 @@ BattleUpdate FakeBattleCore::Submit(PlayerId authenticated,
   return Reject(CommandError::WrongPhase);
 }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::Snapshot
+  功    能：获取测试中的状态快照。
+  输入参数：无。
+  返 回 值：当前发布状态的快照副本。
+  说    明：以 BuildSnapshot() 为依据。
+ ***************************************************************************/
 BattleSnapshot FakeBattleCore::Snapshot() const { return BuildSnapshot(); }
 
+/***************************************************************************
+  函数名称：FakeBattleCore::Abort
+  功    能：中止当前测试记录。
+  输入参数：battle：战斗场次；reason：触发处理的原因。
+  返 回 值：本次产生的命令回执及可选状态帧。
+  说    明：重置相应的临时状态。
+ ***************************************************************************/
 BattleUpdate FakeBattleCore::Abort(BattleId battle, BattleStopReason reason) {
   ++abortCount_;
   abortedBattle_ = battle;

@@ -1,3 +1,9 @@
+# ***************************************************************************
+# 文件名称：snapshot-smoke.ps1
+# 功    能：记录安卓真机的界面截图与前后台切换情况。
+# 调用关系：使用指定序列号的 ADB 设备，按步骤获取应用状态。
+# 说    明：注入触摸前核对前台应用，坐标采用横屏截图像素。
+# ***************************************************************************
 # 在已安装游戏的安卓真机上复核主页、教程、选角和后台恢复。
 # 先从桌面启动游戏，按步骤核对截图。坐标采用横屏截图像素。
 param(
@@ -17,6 +23,13 @@ $activity = "$package/.AppActivity"
 New-Item -ItemType Directory -Force -Path $EvidenceDir | Out-Null
 
 # 确认目标窗口处于前台，避免在其他应用上注入触摸。
+# ***************************************************************************
+# 函数名称：Assert-GameForeground
+# 功    能：核对游戏是否在设备前台。
+# 输入参数：无。
+# 返 回 值：游戏进程编号。
+# 说    明：活动不在前台或进程不存在时抛出异常。
+# ***************************************************************************
 function Assert-GameForeground {
   $state = & $adbPath -s $Serial shell dumpsys activity activities
   if ($LASTEXITCODE -ne 0 -or !($state -match "(topResumedActivity|mResumedActivity|ResumedActivity).*${package}")) {

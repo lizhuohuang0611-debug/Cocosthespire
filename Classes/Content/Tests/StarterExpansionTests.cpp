@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：StarterExpansionTests.cpp
+  功    能：验证初始Expansion相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 ActionExecutor、ContentAssembly、DrawSystem 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <iostream>
 #include <optional>
@@ -19,7 +26,17 @@
 namespace {
 using namespace cts::battle;
 using namespace cts::content;
+/***************************************************************************
+  类型名称：Pile
+  功    能：为牌堆定义类型别名。
+  说    明：对应 std::vector<CardInstanceId>，用于测试中的牌堆。
+ ***************************************************************************/
 using Pile = std::vector<CardInstanceId>;
+/***************************************************************************
+  类型名称：Definitions
+  功    能：为定义定义类型别名。
+  说    明：对应 std::vector<CardDefinitionId>，用于测试中的定义。
+ ***************************************************************************/
 using Definitions = std::vector<CardDefinitionId>;
 constexpr auto S = CardPool::Silent, I = CardPool::Ironclad;
 constexpr auto R = CardPool::Ronin, C = CardPool::Colorless;
@@ -32,21 +49,68 @@ constexpr CardInstanceId source{1}, first{2}, second{3}, third{4};
 constexpr auto waiting = PlayCardResult::WaitingForChoice,
                resolved = PlayCardResult::Resolved;
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；why：文本参数。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool ok, const char* why) {
   if (!ok) throw std::runtime_error(why);
 }
 
 // 用正式注册表、装配器和回合入口。仅固定测试牌序和敌方血量，不替换出牌或规则。
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的状态、执行器、回合。
+  说    明：通过 Me、Partner、Piles 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   BattleState state;
   ActionExecutor executor{state};
   std::optional<TurnManager> turns;
+  /***************************************************************************
+    函数名称：Me
+    功    能：获取Me信息。
+    输入参数：无。
+    返 回 值：玩家状态的引用。
+    说    明：以 state.players.front() 为依据。
+   ***************************************************************************/
   PlayerState& Me() { return state.players.front(); }
+  /***************************************************************************
+    函数名称：Partner
+    功    能：获取队友信息。
+    输入参数：无。
+    返 回 值：玩家状态的引用。
+    说    明：以 state.players.at(1) 为依据。
+   ***************************************************************************/
   PlayerState& Partner() { return state.players.at(1); }
+  /***************************************************************************
+    函数名称：Piles
+    功    能：获取牌堆信息。
+    输入参数：无。
+    返 回 值：牌牌堆的引用。
+    说    明：以 Me().piles 为依据。
+   ***************************************************************************/
   CardPiles& Piles() { return Me().piles; }
+  /***************************************************************************
+    函数名称：Damage
+    功    能：获取伤害信息。
+    输入参数：index：目标索引，默认为 0。
+    返 回 值：伤害。
+    说    明：以 500 - state.enemies.at(index).hp 为依据。
+   ***************************************************************************/
   int Damage(std::size_t index = 0) const {
     return 500 - state.enemies.at(index).hp;
   }
+  /***************************************************************************
+    函数名称：Instance
+    功    能：查找指定席位的卡牌实例。
+    输入参数：id：卡牌实例编号。
+    返 回 值：卡牌实例的引用。
+    说    明：处理过程中调用 Require。
+   ***************************************************************************/
   const CardInstance& Instance(CardInstanceId id) const {
     const auto it =
         std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
@@ -54,6 +118,13 @@ struct Fight {
     Require(it != state.cardInstances.end(), "牌区引用了不存在的实例");
     return *it;
   }
+  /***************************************************************************
+    函数名称：ExpectCard
+    功    能：预期牌。
+    输入参数：id：卡牌实例编号；type：卡牌定义编号；up：是否使用升级形态；owner：玩家身份，默认为 self。
+    返 回 值：无。
+    说    明：处理过程中调用 Instance、Require。
+   ***************************************************************************/
   void ExpectCard(CardInstanceId id, CardDefinitionId type, bool up,
                   PlayerId owner = self) const {
     const auto& card = Instance(id);
@@ -61,6 +132,14 @@ struct Fight {
         card.definition == type && card.upgraded == up && card.owner == owner,
         "卡牌定义、升级形态或归属错误");
   }
+  /***************************************************************************
+    函数名称：Fight
+    功    能：初始化 Fight 对象，接收类型、升级、手牌。
+    输入参数：type：卡牌定义编号；up：是否使用升级形态；hand：当前手牌，默认为 {}；draw：抽牌，默认为 {}；
+              duo：是否双人，默认为 true。
+    返 回 值：无。
+    说    明：处理过程中调用 state.players.resize、DrawSystem::SeedShuffleRandom、add。
+   ***************************************************************************/
   Fight(CardDefinitionId type, bool up, Definitions hand = {},
         Definitions draw = {}, bool duo = true) {
     state.players.resize(duo ? 2 : 1);
@@ -97,6 +176,14 @@ struct Fight {
     turns.emplace(executor, std::move(*config));
     Require(turns->StartFirstRound() == TurnResult::Advanced, "开场失败");
   }
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：targets：按选择顺序提供的目标集合，默认为 {}；expected：预期结果，默认为 resolved；
+              id：卡牌实例编号，默认为 source。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Play(std::vector<EntityId> targets = {},
             PlayCardResult expected = resolved, CardInstanceId id = source) {
     if (turns->TryPlay(self, id, targets) != expected || executor.lastFault()) {
@@ -105,6 +192,13 @@ struct Fight {
           "：出牌结果不符");
     }
   }
+  /***************************************************************************
+    函数名称：Pick
+    功    能：选择。
+    输入参数：values：按选择顺序提交的选项；expected：预期结果，默认为 resolved。
+    返 回 值：无。
+    说    明：处理过程中调用 executor.pendingChoice、turns->ResumePlay、Require。
+   ***************************************************************************/
   void Pick(const std::vector<ChoiceOption>& values,
             PlayCardResult expected = resolved) {
     const auto request = executor.pendingChoice().value();
@@ -116,6 +210,13 @@ struct Fight {
   }
 };
 
+/***************************************************************************
+  函数名称：DeferredPools
+  功    能：延迟候选池。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 cards::Ironclad、cards::Colorless、CardId。
+ ***************************************************************************/
 void DeferredPools() {
   std::vector<CardInfo> entries;
   cards::Ironclad({I, entries});
@@ -139,6 +240,13 @@ void DeferredPools() {
   check(true);
 }
 
+/***************************************************************************
+  函数名称：Opening
+  功    能：开场。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、StarterDeck、battle.start。
+ ***************************************************************************/
 void Opening(bool up) {
   const Definitions innates{CardId(S, 201), CardId(S, 301), CardId(S, 501),
                             CardId(R, 218), CardId(C, 3),   CardId(C, 8)};
@@ -202,6 +310,13 @@ void Opening(bool up) {
   }
 }
 
+/***************************************************************************
+  函数名称：Finale
+  功    能：终局。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、f.Piles、f.Me。
+ ***************************************************************************/
 void Finale(bool up) {
   Fight f(CardId(S, 302), up, {CardId(C, 4)}, {attack});
   const auto hand = f.Piles().hand;
@@ -220,6 +335,13 @@ void Finale(bool up) {
           "华丽收场未按实际空堆条件群攻");
 }
 
+/***************************************************************************
+  函数名称：Knives
+  功    能：刀。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、lead.Play、Require。
+ ***************************************************************************/
 void Knives(bool up) {
   Fight lead(CardId(S, 104), up);
   lead.Play({enemy});
@@ -272,6 +394,13 @@ void Knives(bool up) {
     all.ExpectCard(all.Partner().piles.hand[index], shiv, false, ally);
 }
 
+/***************************************************************************
+  函数名称：Discards
+  功    能：弃牌。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Definitions、f.Me。
+ ***************************************************************************/
 void Discards(bool up) {
   for (auto no : {216, 316}) {
     for (auto n : {0u, 3u}) {
@@ -316,6 +445,13 @@ void Discards(bool up) {
   }
 }
 
+/***************************************************************************
+  函数名称：Copies
+  功    能：副本。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、f.Play、f.Piles。
+ ***************************************************************************/
 void Copies(bool up) {
   for (auto type : {CardId(I, 101), CardId(I, 401), CardId(R, 120)}) {
     Fight f(type, up);
@@ -335,6 +471,13 @@ void Copies(bool up) {
   }
 }
 
+/***************************************************************************
+  函数名称：Exhausts
+  功    能：消耗。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 f.Me、f.Partner、f.Play。
+ ***************************************************************************/
 void Exhausts(bool up) {
   for (auto no : {104, 120}) {
     for (auto n : {0u, 1u, 3u}) {
@@ -380,6 +523,13 @@ void Exhausts(bool up) {
   }
 }
 
+/***************************************************************************
+  函数名称：TransformAndGenerate
+  功    能：变换与生成。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、change.Play、Require。
+ ***************************************************************************/
 void TransformAndGenerate(bool up) {
   Fight change(CardId(I, 315), up, {attack, skill, shiv});
   const auto size = change.state.cardInstances.size();
@@ -440,6 +590,13 @@ void TransformAndGenerate(bool up) {
   }
 }
 
+/***************************************************************************
+  函数名称：Ronin
+  功    能：登记浪人的卡牌条目。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、StatusSystem::Apply、f.state.events.Enable。
+ ***************************************************************************/
 void Ronin(bool up) {
   for (bool rend : {false, true}) {
     Fight f(CardId(R, 207), up, {}, {attack, skill});
@@ -485,6 +642,13 @@ void Ronin(bool up) {
   }
 }
 
+/***************************************************************************
+  函数名称：Search
+  功    能：搜索。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、f.Play、f.executor.pendingChoice。
+ ***************************************************************************/
 void Search(bool up) {
   for (auto no : {14, 15}) {
     const auto yes = no == 14 ? skill : attack;
@@ -513,6 +677,13 @@ void Search(bool up) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行初始Expansion相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     DeferredPools();

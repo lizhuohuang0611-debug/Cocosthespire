@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：CharacterSelectScene.cpp
+  功    能：实现处理角色选择和冒险初始化。
+  调用关系：由游戏场景模块编译，主要使用 MusicManager、Constants、GameSession 中的声明。
+  说    明：本文件属于游戏场景模块，负责处理角色选择和冒险初始化。
+ ***************************************************************************/
 #include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
@@ -32,6 +38,13 @@ constexpr float kPanelWidth = 354.0f;
 constexpr float kPanelHeight = 476.0f;
 const Rect kSeedField(56, 36, 334, 50);
 
+/***************************************************************************
+  函数名称：MakeRunSeed
+  功    能：构造执行种子。
+  输入参数：无。
+  返 回 值：创建执行种子。
+  说    明：处理过程中调用 device。
+ ***************************************************************************/
 unsigned MakeRunSeed() {
   std::random_device device;
   const std::uint64_t now = static_cast<std::uint64_t>(
@@ -42,8 +55,20 @@ unsigned MakeRunSeed() {
   return static_cast<unsigned>(mixed);
 }
 
+/***************************************************************************
+  类型名称：CharacterPanel
+  功    能：保存角色面板相关的数据、处理选择、本地矩形。
+  说    明：继承 Node，实现 Create、SetSelected、data。
+ ***************************************************************************/
 class CharacterPanel : public Node {
  public:
+  /***************************************************************************
+    函数名称：Create
+    功    能：创建角色面板。
+    输入参数：data：待处理的数据；on_select：选中条目时调用的回调。
+    返 回 值：创建的角色面板节点指针，失败时返回 nullptr。
+    说    明：由场景树管理节点的生命周期。
+   ***************************************************************************/
   static CharacterPanel* Create(const CharacterData& data,
                                 const std::function<void()>& on_select) {
     auto* panel = new (std::nothrow) CharacterPanel();
@@ -55,14 +80,35 @@ class CharacterPanel : public Node {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：SetSelected
+    功    能：设置选中。
+    输入参数：selected：是否已选中的条目。
+    返 回 值：无。
+    说    明：处理过程中调用 Redraw。
+   ***************************************************************************/
   void SetSelected(bool selected) {
     selected_ = selected;
     Redraw();
   }
 
+  /***************************************************************************
+    函数名称：data
+    功    能：计算角色信息中的读取数据。
+    输入参数：无。
+    返 回 值：角色信息的引用。
+    说    明：直接访问成员 data_。
+   ***************************************************************************/
   const CharacterData& data() const { return data_; }
 
  private:
+  /***************************************************************************
+    函数名称：Init
+    功    能：初始化角色面板的界面节点和交互状态。
+    输入参数：data：待处理的数据；on_select：选中条目时调用的回调。
+    返 回 值：初始化成功时为 true，否则为 false。
+    说    明：处理过程中调用 Node::init、setContentSize、Size。
+   ***************************************************************************/
   bool Init(const CharacterData& data, const std::function<void()>& on_select) {
     if (!Node::init()) {
       return false;
@@ -98,6 +144,13 @@ class CharacterPanel : public Node {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：Redraw
+    功    能：重绘。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 background_->setColor、Color3B、stopAllActions。
+   ***************************************************************************/
   void Redraw() {
     if (background_)
       background_->setColor(selected_ ? Color3B::WHITE
@@ -115,8 +168,20 @@ class CharacterPanel : public Node {
   bool selected_ = false;
 };
 
+/***************************************************************************
+  类型名称：CharacterSelectLayer
+  功    能：组织处理角色选择和冒险初始化所需的界面和事件处理。
+  说    明：继承 Cocos2d-x 的 Layer，通过场景树管理子节点。
+ ***************************************************************************/
 class CharacterSelectLayer : public Layer {
  public:
+  /***************************************************************************
+    函数名称：Create
+    功    能：创建角色选择图层。
+    输入参数：无。
+    返 回 值：创建的角色选择图层节点指针，失败时返回 nullptr。
+    说    明：由场景树管理节点的生命周期。
+   ***************************************************************************/
   static CharacterSelectLayer* Create() {
     auto* layer = new (std::nothrow) CharacterSelectLayer();
     if (layer != nullptr && layer->init()) {
@@ -127,6 +192,13 @@ class CharacterSelectLayer : public Layer {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：init
+    功    能：初始化角色选择图层的界面节点和交互状态。
+    输入参数：无。
+    返 回 值：初始化成功时为 true，否则为 false。
+    说    明：处理过程中调用 Layer::init、theme::AddBackground、MusicManager::Get。
+   ***************************************************************************/
   bool init() override {
     if (!Layer::init()) {
       return false;
@@ -233,6 +305,13 @@ class CharacterSelectLayer : public Layer {
   }
 
  private:
+  /***************************************************************************
+    函数名称：Select
+    功    能：选择当前列表中的指定条目。
+    输入参数：index：目标索引。
+    返 回 值：无。
+    说    明：处理过程中调用 start_button_->SetEnabled。
+   ***************************************************************************/
   void Select(size_t index) {
     selected_ = index;
     for (size_t i = 0; i < panels_.size(); ++i) {
@@ -241,6 +320,13 @@ class CharacterSelectLayer : public Layer {
     start_button_->SetEnabled(true);
   }
 
+  /***************************************************************************
+    函数名称：StartRun
+    功    能：开始执行。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ConfirmSeedInput、cts::content::FindCharacterInfo、Toast::Show。
+   ***************************************************************************/
   void StartRun() {
     if (run_started_ || selected_ >= panels_.size()) {
       return;
@@ -277,6 +363,13 @@ class CharacterSelectLayer : public Layer {
     ShowAncientModal();
   }
 
+  /***************************************************************************
+    函数名称：RefreshSeedLabel
+    功    能：更新种子标签的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 seed_box_->clear、theme::DrawPanel、theme::ToColor4F。
+   ***************************************************************************/
   void RefreshSeedLabel() {
     if (seed_label_ == nullptr) {
       return;
@@ -305,6 +398,13 @@ class CharacterSelectLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ConfirmSeedInput
+    功    能：确认种子输入。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Toast::Show、RefreshSeedLabel。
+   ***************************************************************************/
   void ConfirmSeedInput() {
     if (seed_input_text_.empty()) {
       Toast::Show(this, "请输入 1～10 位数字种子");
@@ -327,6 +427,13 @@ class CharacterSelectLayer : public Layer {
     Toast::Show(this, "已设置种子：" + std::to_string(run_seed_));
   }
 
+  /***************************************************************************
+    函数名称：OnSeedKeyPressed
+    功    能：响应种子键按下操作。
+    输入参数：code：用于区分错误或状态的编号。
+    返 回 值：无。
+    说    明：处理过程中调用 seed_input_text_.pop_back、RefreshSeedLabel、ConfirmSeedInput。
+   ***************************************************************************/
   void OnSeedKeyPressed(EventKeyboard::KeyCode code) {
     if (!seed_input_active_ || ancient_modal_ != nullptr) {
       return;
@@ -386,6 +493,13 @@ class CharacterSelectLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：CloseAncientModal
+    功    能：关闭先古遗物弹窗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ancient_modal_->setVisible、ancient_modal_->runAction、RemoveSelf::create。
+   ***************************************************************************/
   void CloseAncientModal() {
     if (ancient_modal_ != nullptr) {
       // 旧按钮可能仍在执行触摸回调。
@@ -395,6 +509,13 @@ class CharacterSelectLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：CreateModal
+    功    能：创建角色选择图层。
+    输入参数：title：标题文本；width：宽度；height：高度；hint：提示。
+    返 回 值：创建的角色选择图层节点指针。
+    说    明：由场景树管理节点的生命周期。
+   ***************************************************************************/
   Node* CreateModal(const std::string& title, float width, float height,
                     const std::string& hint) {
     CloseAncientModal();
@@ -436,6 +557,13 @@ class CharacterSelectLayer : public Layer {
     return modal;
   }
 
+  /***************************************************************************
+    函数名称：ShowAncientModal
+    功    能：显示先古遗物弹窗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CreateModal、ancient_offer_->preview、rect.getMaxY。
+   ***************************************************************************/
   void ShowAncientModal() {
     if (!ancient_offer_.has_value()) {
       return;
@@ -470,6 +598,13 @@ class CharacterSelectLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：BeginAncientChoice
+    功    能：开始先古遗物选择。
+    输入参数：index：目标索引。
+    返 回 值：无。
+    说    明：处理过程中调用 ancient_offer_->preview、ShowStarterSelection、ContinueAfterStarters。
+   ***************************************************************************/
   void BeginAncientChoice(int index) {
     if (!ancient_offer_ || index < 0 || index >= 3) {
       return;
@@ -487,6 +622,13 @@ class CharacterSelectLayer : public Layer {
     ContinueAfterStarters();
   }
 
+  /***************************************************************************
+    函数名称：ContinueAfterStarters
+    功    能：继续之后初始牌。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ancient_offer_->preview、selected_picks_.assign、ShowPickGroup。
+   ***************************************************************************/
   void ContinueAfterStarters() {
     if (!ancient_offer_ || pending_ancient_ < 0) {
       return;
@@ -500,6 +642,13 @@ class CharacterSelectLayer : public Layer {
     ConfirmAncient();
   }
 
+  /***************************************************************************
+    函数名称：ShowStarterSelection
+    功    能：显示初始选择结果。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ancient_offer_->preview、CreateModal、rect.getMidX。
+   ***************************************************************************/
   void ShowStarterSelection() {
     if (!ancient_offer_ || pending_ancient_ < 0) {
       return;
@@ -651,6 +800,13 @@ class CharacterSelectLayer : public Layer {
     modal->addChild(back);
   }
 
+  /***************************************************************************
+    函数名称：OnStarterClicked
+    功    能：响应初始已点击操作。
+    输入参数：index：目标索引。
+    返 回 值：无。
+    说    明：处理过程中调用 ancient_offer_->preview、selected_starters_.pop_back、ShowStarterSelection。
+   ***************************************************************************/
   void OnStarterClicked(int index) {
     if (!ancient_offer_ || pending_ancient_ < 0) {
       return;
@@ -687,6 +843,13 @@ class CharacterSelectLayer : public Layer {
     ShowStarterSelection();
   }
 
+  /***************************************************************************
+    函数名称：ShowPickGroup
+    功    能：显示选择分组。
+    输入参数：group_index：奖励组下标。
+    返 回 值：无。
+    说    明：处理过程中调用 ancient_offer_->preview、ConfirmAncient、CreateModal。
+   ***************************************************************************/
   void ShowPickGroup(int group_index) {
     if (!ancient_offer_) {
       return;
@@ -756,6 +919,13 @@ class CharacterSelectLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：OnPickClicked
+    功    能：响应选择已点击操作。
+    输入参数：group_index：奖励组下标；card_index：牌索引。
+    返 回 值：无。
+    说    明：处理过程中调用 AdvancePickGroup。
+   ***************************************************************************/
   void OnPickClicked(int group_index, int card_index) {
     if (!ancient_offer_ || group_index < 0 ||
         group_index >= static_cast<int>(selected_picks_.size())) {
@@ -766,6 +936,13 @@ class CharacterSelectLayer : public Layer {
     AdvancePickGroup(group_index);
   }
 
+  /***************************************************************************
+    函数名称：SkipPickGroup
+    功    能：跳过选择分组。
+    输入参数：group_index：奖励组下标。
+    返 回 值：无。
+    说    明：处理过程中调用 AdvancePickGroup。
+   ***************************************************************************/
   void SkipPickGroup(int group_index) {
     if (!ancient_offer_ || group_index < 0 ||
         group_index >= static_cast<int>(selected_picks_.size())) {
@@ -775,6 +952,13 @@ class CharacterSelectLayer : public Layer {
     AdvancePickGroup(group_index);
   }
 
+  /***************************************************************************
+    函数名称：AdvancePickGroup
+    功    能：推进选择分组。
+    输入参数：group_index：奖励组下标。
+    返 回 值：无。
+    说    明：处理过程中调用 ancient_offer_->preview、ShowPickGroup、ConfirmAncient。
+   ***************************************************************************/
   void AdvancePickGroup(int group_index) {
     if (!ancient_offer_) {
       return;
@@ -787,6 +971,13 @@ class CharacterSelectLayer : public Layer {
     ConfirmAncient();
   }
 
+  /***************************************************************************
+    函数名称：AncientCardResults
+    功    能：取得先古遗物牌结果。
+    输入参数：choice：本次选择；chose_a：是否标志参数。
+    返 回 值：牌回执条目列表。
+    说    明：处理过程中调用 GameSession::Get。
+   ***************************************************************************/
   std::vector<CardReceiptEntry> AncientCardResults(
       const cts::content::AncientChoice& choice, bool chose_a) const {
     using namespace cts::content::ancient;
@@ -821,6 +1012,13 @@ class CharacterSelectLayer : public Layer {
     return entries;
   }
 
+  /***************************************************************************
+    函数名称：ConfirmAncient
+    功    能：确认先古遗物。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ancient_offer_->preview、cts::content::FindCharacterInfo、Toast::Show。
+   ***************************************************************************/
   void ConfirmAncient() {
     if (run_started_ || !ancient_offer_ || pending_ancient_ < 0 ||
         pending_ancient_ >= 3) {
@@ -895,6 +1093,13 @@ class CharacterSelectLayer : public Layer {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CreateCharacterSelectScene
+  功    能：创建角色选择场景。
+  输入参数：无。
+  返 回 值：创建的角色选择场景节点指针。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateCharacterSelectScene() {
   auto* scene = Scene::create();
   if (auto* layer = CharacterSelectLayer::Create()) {

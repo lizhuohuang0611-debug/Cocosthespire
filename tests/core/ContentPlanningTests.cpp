@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：ContentPlanningTests.cpp
-  功    能：验证内容装配、敌人策略、意图、随机隔离及完整回合接入。
-  调用关系：TestMain 调用 runContentPlanningTests。
-  说    明：测试注册表与策略是独立夹具，不是 B 的正式内容库。
+  功    能：验证内容规划相关的行为和边界条件。
+  调用关系：TestMain调用runContentPlanningTests。
+  说    明：测试注册表与策略是独立夹具，不是B的正式内容库。
  ***************************************************************************/
 #include <cstdint>
 #include <memory>
@@ -85,8 +85,8 @@ constexpr CardInstanceId kCardB{21};
 
 /***************************************************************************
   类型名称：TestPolicy
-  功    能：模拟 B 的可配置只读策略。
-  说    明：可以观察策略调用次数与 reason；真实策略不依赖可变计数器。
+  功    能：模拟B的可配置只读策略。
+  说    明：可以观察策略调用次数与reason；真实策略不依赖可变计数器。
  ***************************************************************************/
 class TestPolicy final : public IEnemyPolicy {
  public:
@@ -104,10 +104,10 @@ class TestPolicy final : public IEnemyPolicy {
 
   /***************************************************************************
     函数名称：plan
-    功    能：返回由测试字段决定的基础效果组合。
+    功    能：根据当前战斗信息生成敌人行动计划。
     输入参数：view：只读视图；random：房主随机适配器。
-    返 回 值：敌人计划。
-    说    明：默认攻击后增加自身格挡，并给同一目标施加中毒。
+    返 回 值：包含招式和目标的敌方计划。
+    说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
    ***************************************************************************/
   EnemyPlan plan(const EnemyDecisionView& view,
                  DecisionRandom& random) const override {
@@ -136,7 +136,7 @@ class TestPolicy final : public IEnemyPolicy {
 /***************************************************************************
   类型名称：TestRegistry
   功    能：为测试提供稳定定义与策略地址。
-  说    明：所有查找严格按 ID；未知返回 nullptr。
+  说    明：所有查找严格按ID；未知返回nullptr。
  ***************************************************************************/
 class TestRegistry final : public ContentRegistry {
  public:
@@ -150,7 +150,7 @@ class TestRegistry final : public ContentRegistry {
     功    能：建立最小内容集合。
     输入参数：无。
     返 回 值：无。
-    说    明：角色开战 +2 力量，遗物轮初 +3 格挡。
+    说    明：角色开战+2力量，遗物轮初+3格挡。
    ***************************************************************************/
   TestRegistry() {
     character.id = kCharacter;
@@ -177,37 +177,72 @@ class TestRegistry final : public ContentRegistry {
         PrimitiveEffectSpec{TargetBinding::Actor, GainBlockSpec{5}}};
   }
   /***************************************************************************
-    函数名称：findCard / findCharacter / findRelic / findEnemy / findEnemyPolicy / findRule
-    功    能：实现契约中的只读查找。
-    输入参数：对应内容 ID。
-    返 回 值：稳定地址或 nullptr。
-    说    明：不提供自定义规则，本阶段也不执行它们。
+    函数名称：findCard
+    功    能：按定义编号查找牌。
+    输入参数：id：卡牌定义编号。
+    返 回 值：指向对应牌的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findCard 接口。
    ***************************************************************************/
   const CardDefinition* findCard(CardDefinitionId id) const override {
     return id == kCard ? &card : nullptr;
   }
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findCharacter 接口。
+   ***************************************************************************/
   const CharacterDefinition* findCharacter(
       CharacterDefinitionId id) const override {
     return id == kCharacter ? &character : nullptr;
   }
+  /***************************************************************************
+    函数名称：findRelic
+    功    能：按定义编号查找遗物。
+    输入参数：id：遗物定义编号。
+    返 回 值：指向对应遗物的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findRelic 接口。
+   ***************************************************************************/
   const RelicDefinition* findRelic(RelicDefinitionId id) const override {
     return id == kRelic ? &relic : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
     return id == kEnemyDefinition ? &enemy : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findEnemyPolicy 接口。
+   ***************************************************************************/
   const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId id) const override {
     return id == kPolicy ? &policy : nullptr;
   }
+  /***************************************************************************
+    函数名称：findRule
+    功    能：按定义编号查找规则。
+    输入参数：未命名参数：内容规则编号。
+    返 回 值：指向对应规则的借用指针，未找到时返回 nullptr。
+    说    明：以 nullptr 为依据。
+   ***************************************************************************/
   const IContentRule* findRule(ContentRuleId) const override { return nullptr; }
 };
 
 /***************************************************************************
   函数名称：MakeBattle
   功    能：创建已建堆但未开始的两席位战斗。
-  输入参数：two_enemies：是否加入第二个敌人。
+  输入参数：two_enemies：是否加入第二个敌人，默认为 false。
   返 回 值：初始化阶段状态。
-  说    明：A/B 共用同一静态定义，实例、随机流、生命值独立。
+  说    明：A/B共用同一静态定义，实例、随机流、生命值独立。
  ***************************************************************************/
 BattleState MakeBattle(bool two_enemies = false) {
   BattleState state;
@@ -241,9 +276,9 @@ BattleState MakeBattle(bool two_enemies = false) {
 
 /***************************************************************************
   函数名称：Assemble
-  功    能：调用真实 P4.8 内容装配入口。
-  输入参数：state、registry。
-  返 回 值：配置或 nullopt。
+  功    能：获取装配信息。
+  输入参数：state：战斗状态；registry：供查找定义和规则的内容注册表。
+  返 回 值：配置或nullopt。
   说    明：故意逆序传入绑定，检查实际顺序由权威状态确定。
  ***************************************************************************/
 std::optional<TurnConfig> Assemble(const BattleState& state,
@@ -259,9 +294,9 @@ std::optional<TurnConfig> Assemble(const BattleState& state,
 
 /***************************************************************************
   函数名称：runContentPlanningTests
-  功    能：执行本阶段独立及回合整合检查。
+  功    能：执行内容规划测试用例。
   输入参数：无。
-  返 回 值：全部通过为 true。
+  返 回 值：全部检查通过时为 true，否则为 false。
   说    明：所有用例采用独立状态；参考工程的旧模块仍是替身。
  ***************************************************************************/
 bool runContentPlanningTests() {

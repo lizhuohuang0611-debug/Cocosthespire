@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：DrawSystem.cpp
-  功    能：实现普通抽牌判断、堆顶移动及确定性洗牌。
-  调用关系：DrawCardsAction 检查并移动堆顶牌；ReshuffleAction 调用 Reshuffle。
-  说    明：每个玩家拥有自己的随机引擎；使用 Fisher–Yates 和拒绝采样避免取模偏差。
+  功    能：实现管理洗牌随机流、抽牌和手牌溢出。
+  调用关系：DrawCardsAction检查并移动堆顶牌；ReshuffleAction调用Reshuffle。
+  说    明：每个玩家拥有自己的随机引擎；使用Fisher–Yates和拒绝采样避免取模偏差。
  ***************************************************************************/
 
 #include "Battle/Systems/DrawSystem.h"
@@ -25,10 +25,10 @@ namespace {
 
 /***************************************************************************
   函数名称：UniformIndex
-  功    能：生成 [0, count) 内均匀分布的索引。
+  功    能：生成[0,count)内均匀分布的索引。
   输入参数：engine：本人的随机引擎；count：正整数上界。
   返 回 值：随机索引。
-  说    明：mt19937_64 输出覆盖 64 位范围；拒绝不足整倍数的一段后再取模。只用于 count >= 2。
+  说    明：mt19937_64输出覆盖64位范围；拒绝不足整倍数的一段后再取模。只用于count>=2。
  ***************************************************************************/
 std::size_t UniformIndex(std::mt19937_64& engine, std::size_t count) {
   const auto bound = static_cast<std::uint64_t>(count);
@@ -46,7 +46,7 @@ std::size_t UniformIndex(std::mt19937_64& engine, std::size_t count) {
   功    能：原地随机排列一个牌堆。
   输入参数：cards：待洗牌堆；engine：该玩家独占的随机引擎。
   返 回 值：无。
-  说    明：从最后位置向前选择交换对象；0 或 1 张牌不消耗随机数。
+  说    明：从最后位置向前选择交换对象；0或1张牌不消耗随机数。
  ***************************************************************************/
 void Shuffle(std::vector<CardInstanceId>& cards, std::mt19937_64& engine) {
   for (std::size_t i = cards.size(); i > 1; --i) {
@@ -59,7 +59,7 @@ void Shuffle(std::vector<CardInstanceId>& cards, std::mt19937_64& engine) {
   函数名称：ValidPile
   功    能：检查待洗牌的每张实例及其唯一归属。
   输入参数：state：全部战斗数据；player：归属玩家；pile：参与洗牌的牌堆。
-  返 回 值：全部实例有效且各出现一次时为 true。
+  返 回 值：全部实例有效且各出现一次时为true。
   说    明：小牌组使用线性遍历，覆盖本区及跨席位重复；检查期间不修改任何数据。
  ***************************************************************************/
 bool ValidPile(const BattleState& state, const PlayerState& player,
@@ -94,6 +94,13 @@ bool ValidPile(const BattleState& state, const PlayerState& player,
   return true;
 }
 
+/***************************************************************************
+  函数名称：Refill
+  功    能：补充战斗状态。
+  输入参数：state：战斗状态，通过引用传入；owner：玩家状态，通过引用传入。
+  返 回 值：无。
+  说    明：处理过程中调用 Shuffle、state.events.Record。
+ ***************************************************************************/
 void Refill(BattleState& state, PlayerState& owner) {
   auto& draw = owner.piles.draw;
   auto& discard = owner.piles.discard;
@@ -109,6 +116,13 @@ void Refill(BattleState& state, PlayerState& owner) {
   state.events.Record(PileReshuffledEvent{owner.player, moved});
 }
 
+/***************************************************************************
+  函数名称：RefillWithShatter
+  功    能：取得补充带有碎裂。
+  输入参数：state：战斗状态，通过引用传入；owner：玩家状态，通过引用传入。
+  返 回 值：洗牌结果。
+  说    明：处理过程中调用 staged.findPlayer、Refill、EnemyCards::CardPileShuffled。
+ ***************************************************************************/
 ShuffleResult RefillWithShatter(BattleState& state, PlayerState& owner) {
   // 暂存整个反应及其随机数和事件。容量不足或状态无效时取消整次洗牌，避免部分提交。
   BattleState staged = state;
@@ -134,9 +148,9 @@ ShuffleResult RefillWithShatter(BattleState& state, PlayerState& owner) {
 /***************************************************************************
   函数名称：DrawSystem::SeedShuffleRandom
   功    能：派生每个玩家的独立洗牌流。
-  输入参数：player：原始状态；battle_seed：64 位种子；seat：固定席位。
+  输入参数：player：原始状态；battle_seed：64位种子；seat：固定席位。
   返 回 值：无。
-  说    明：seed_seq 混合种子的高低 32 位、席位及洗牌领域标签。
+  说    明：seed_seq混合种子的高低32位、席位及洗牌领域标签。
  ***************************************************************************/
 void DrawSystem::SeedShuffleRandom(PlayerState& player,
                                    std::uint64_t battle_seed,
@@ -154,7 +168,8 @@ void DrawSystem::SeedShuffleRandom(PlayerState& player,
 /***************************************************************************
   函数名称：DrawSystem::Inspect
   功    能：查看本次抽牌的下一步。
-  输入参数：state：战斗；player：玩家；remaining：剩余请求；allow_overflow：可溢出的额外抽牌。
+  输入参数：state：战斗状态；player：玩家身份；remaining：剩余请求；
+            allow_overflow：可溢出的额外抽牌。
   返 回 值：下一步决策。
   说    明：零请求和终局最先退出；未知玩家或非法超限手牌为内部故障。
  ***************************************************************************/
@@ -190,9 +205,9 @@ DrawStep DrawSystem::Inspect(const BattleState& state, PlayerId player,
 /***************************************************************************
   函数名称：DrawSystem::DrawOne
   功    能：移动当前抽牌堆末端的实例。
-  输入参数：state：战斗；player：玩家。
-  返 回 值：实际移入手牌则为 true。
-  说    明：Move 统一检查实例存在、归属及唯一性；失败不扣减请求。
+  输入参数：state：战斗状态，通过引用传入；player：玩家身份。
+  返 回 值：实际移入手牌则为true。
+  说    明：Move统一检查实例存在、归属及唯一性；失败不扣减请求。
  ***************************************************************************/
 bool DrawSystem::DrawOne(BattleState& state, PlayerId player) {
   if (Inspect(state, player, 1) != DrawStep::DrawOne) {
@@ -203,6 +218,13 @@ bool DrawSystem::DrawOne(BattleState& state, PlayerId player) {
                               CardZone::Hand) == CardMoveResult::Moved;
 }
 
+/***************************************************************************
+  函数名称：DrawSystem::DiscardOverflow
+  功    能：弃牌溢出。
+  输入参数：state：战斗状态，通过引用传入；player：玩家身份。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Inspect、state.findPlayer、CardPileSystem::Move。
+ ***************************************************************************/
 bool DrawSystem::DiscardOverflow(BattleState& state, PlayerId player) {
   if (Inspect(state, player, 1, true) != DrawStep::DiscardOverflow) {
     return false;
@@ -215,7 +237,7 @@ bool DrawSystem::DiscardOverflow(BattleState& state, PlayerId player) {
 /***************************************************************************
   函数名称：DrawSystem::Reshuffle
   功    能：洗入弃牌堆且只更新本人的随机状态。
-  输入参数：state：战斗；player：玩家。
+  输入参数：state：战斗状态，通过引用传入；player：玩家身份；moved：移动。
   返 回 值：实际洗牌、正常跳过或内部故障。
   说    明：所有来源验证通过才交换容器；空抽牌堆与非空弃牌堆是必要前置条件。
  ***************************************************************************/
@@ -231,6 +253,13 @@ ShuffleResult DrawSystem::Reshuffle(BattleState& state, PlayerId player,
   return ShuffleDiscard(state, player, moved);
 }
 
+/***************************************************************************
+  函数名称：DrawSystem::ShuffleDiscard
+  功    能：计算洗牌结果中的洗牌弃牌。
+  输入参数：state：战斗状态，通过引用传入；player：玩家身份；moved：移动。
+  返 回 值：洗牌结果。
+  说    明：处理过程中调用 BattleLifecycle::IsClosed、state.findPlayer、owner->isAlive。
+ ***************************************************************************/
 ShuffleResult DrawSystem::ShuffleDiscard(BattleState& state, PlayerId player,
                                          std::vector<CardInstanceId>* moved) {
   if (BattleLifecycle::IsClosed(state)) return ShuffleResult::Skipped;

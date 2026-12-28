@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：CardDescriptionTests.cpp
+  功    能：核对卡牌说明、选择提示和状态文本。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 CardDescriptions、StatusIds 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -12,10 +18,24 @@ namespace {
 using namespace cts::battle;
 using namespace cts::content;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const std::string& message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Expect
+  功    能：核对指定卡牌形态的说明。
+  输入参数：pool：可选条目的候选池；number：池内编号；upgraded：是否使用升级形态；expected：预期结果。
+  返 回 值：无。
+  说    明：使用卡池和局部编号定位卡牌，再比较实际说明和预期文本。
+ ***************************************************************************/
 void Expect(CardPool pool, std::uint16_t number, bool upgraded,
             const std::string& expected) {
   const auto id = CardId(pool, number);
@@ -24,6 +44,13 @@ void Expect(CardPool pool, std::uint16_t number, bool upgraded,
                               (upgraded ? "+" : "") + " 说明不符：" + text);
 }
 
+/***************************************************************************
+  函数名称：CheckCatalog
+  功    能：验证目录的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardCatalog、DescribeCard、card.CanPlayForm。
+ ***************************************************************************/
 void CheckCatalog() {
   int forms = 0, dynamic = 0, choices = 0;
   for (const auto& card : CardCatalog()) {
@@ -120,6 +147,13 @@ void CheckCatalog() {
 }
 
 // TSV 只作交接验收，运行游戏无需读取。兼容 Windows 检出的 CRLF 和导出的 LF。
+/***************************************************************************
+  函数名称：CheckDescriptionsFile
+  功    能：验证说明文件的行为。
+  输入参数：exportFile：是否export文件。
+  返 回 值：无。
+  说    明：处理过程中调用 CardCatalog、card.CanPlayForm、DescribeCard。
+ ***************************************************************************/
 void CheckDescriptionsFile(bool exportFile) {
   constexpr const char* pools[] = {"",     "战士", "猎手", "浪人",
                                    "无色", "特殊", "事件"};
@@ -157,6 +191,13 @@ void CheckDescriptionsFile(bool exportFile) {
         "卡面交接表有多余行或读取错误");
 }
 
+/***************************************************************************
+  函数名称：CheckCards
+  功    能：验证卡牌的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Expect、FindCardInfo、CardId。
+ ***************************************************************************/
 void CheckCards() {
   constexpr auto i = CardPool::Ironclad, s = CardPool::Silent,
                  r = CardPool::Ronin;
@@ -232,6 +273,13 @@ void CheckCards() {
         "可选上限或候选牌区错误");
 }
 
+/***************************************************************************
+  函数名称：CheckCardOperations
+  功    能：验证牌操作的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Check、DescribeCard。
+ ***************************************************************************/
 void CheckCardOperations() {
   constexpr auto i = CardPool::Ironclad, s = CardPool::Silent,
                  r = CardPool::Ronin;
@@ -311,6 +359,13 @@ void CheckCardOperations() {
         "无可靠出牌上下文的选择只提示真实牌区与数量");
 }
 
+/***************************************************************************
+  函数名称：CheckStatuses
+  功    能：验证状态的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、StatusName、DescribeStatus。
+ ***************************************************************************/
 void CheckStatuses() {
   for (const auto id : {kPoisonStatus, kStrengthStatus, kWeakStatus,
                         kVulnerableStatus, kDexterityStatus, kFrailStatus,
@@ -335,6 +390,13 @@ void CheckStatuses() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：检查卡牌、选择提示和状态说明。
+  输入参数：argc：命令行参数个数；argv：命令行参数列表。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：可通过 --export-tsv 导出目录，默认对照已有说明文件。
+ ***************************************************************************/
 int main(int argc, char** argv) {
   try {
     Check(argc == 1 || (argc == 2 && std::string(argv[1]) == "--export-tsv"),

@@ -1,3 +1,11 @@
+/***************************************************************************
+  文件名称：PotionEffectsRuntime.cpp
+  功    能：实现管理药水在抽牌、回合结束和到期时的效果。
+  调用关系：PotionSystem、TurnManager 引用本文件的实现，
+            主要使用 ActionContext、DrawCardsAction、StatusActions 中的声明。
+  说    明：对应 PotionEffectsRuntime.h 的接口，
+            文件内辅助逻辑服务于管理药水在抽牌、回合结束和到期时的效果。
+ ***************************************************************************/
 #include "Battle/Systems/PotionEffectsRuntime.h"
 
 #include <algorithm>
@@ -22,6 +30,13 @@ namespace {
 constexpr int kMaxPotionReplays = 32;
 
 // nullopt 表示牌区或可信卡面损坏，false 表示正常但不符合零费选择。
+/***************************************************************************
+  函数名称：CanSetCostZero
+  功    能：判断能否集合费用归零。
+  输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号；registry：供查找定义和规则的内容注册表。
+  返 回 值：标志，未取得结果时为空。
+  说    明：处理过程中调用 ChoiceSourceCard、registry.findCard。
+ ***************************************************************************/
 std::optional<bool> CanSetCostZero(const BattleState& state, PlayerId owner,
                                    CardInstanceId id,
                                    const ContentRegistry& registry) {
@@ -35,8 +50,21 @@ std::optional<bool> CanSetCostZero(const BattleState& state, PlayerId owner,
   return !form.xCost && !form.unplayable && form.energyCost >= 0;
 }
 
+/***************************************************************************
+  类型名称：SetHandCostZero
+  功    能：封装集合手牌费用归零所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存持有者、规则、候选。
+ ***************************************************************************/
 class SetHandCostZero final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：SetHandCostZero
+    功    能：初始化 SetHandCostZero 对象，接收持有者、最大数量、候选。
+    输入参数：owner：玩家身份；max_count：最大数量；candidates：候选；
+              registry：供查找定义和规则的内容注册表。
+    返 回 值：无。
+    说    明：由 SetHandCostZero 提供，使用当前实例的状态。
+   ***************************************************************************/
   SetHandCostZero(PlayerId owner, std::uint8_t max_count,
                   std::vector<CardInstanceId> candidates,
                   const ContentRegistry& registry)
@@ -45,6 +73,13 @@ class SetHandCostZero final : public GameAction {
         candidates_(std::move(candidates)),
         registry_(registry) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进集合手牌费用归零的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；input：首次执行标记、选择结果或跳过标记。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、InvalidContinuation。
+   ***************************************************************************/
   StepResult advance(ActionContext& context,
                      const ResumeInput& input) override {
     auto& state = context.state();
@@ -85,6 +120,13 @@ class SetHandCostZero final : public GameAction {
   }
 
  private:
+  /***************************************************************************
+    函数名称：InvalidContinuation
+    功    能：取得无效续执行。
+    输入参数：无。
+    返 回 值：内部故障及其原因。
+    说    明：由 SetHandCostZero 提供，调用时无需实例。
+   ***************************************************************************/
   static ActionFault InvalidContinuation() {
     return {ActionFaultCode::InvalidContinuation};
   }
@@ -96,11 +138,30 @@ class SetHandCostZero final : public GameAction {
   bool requested_ = false;
 };
 
+/***************************************************************************
+  类型名称：GrantPotionEffect
+  功    能：封装赋予药水效果所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存持有者、效果、数值。
+ ***************************************************************************/
 class GrantPotionEffect final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：GrantPotionEffect
+    功    能：初始化 GrantPotionEffect 对象，接收持有者、效果、数值。
+    输入参数：owner：玩家身份；effect：当前效果；amount：本次数值变化量。
+    返 回 值：无。
+    说    明：由 GrantPotionEffect 提供，使用当前实例的状态。
+   ***************************************************************************/
   GrantPotionEffect(PlayerId owner, PotionRuntimeEffect effect, int amount)
       : owner_(owner), effect_(effect), amount_(amount) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进赋予药水效果的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
     if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
@@ -158,6 +219,13 @@ class GrantPotionEffect final : public GameAction {
   }
 
  private:
+  /***************************************************************************
+    函数名称：Fault
+    功    能：构造内部故障导致的中断结果。
+    输入参数：无。
+    返 回 值：状态为 Interrupted 的分派结果。
+    说    明：调用方据此停止正常结算。
+   ***************************************************************************/
   static ActionFault Fault() { return {ActionFaultCode::StateInvariant}; }
 
   PlayerId owner_;
@@ -165,11 +233,30 @@ class GrantPotionEffect final : public GameAction {
   int amount_;
 };
 
+/***************************************************************************
+  类型名称：PotionTurnAction
+  功    能：封装药水回合所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存持有者、位于结束。
+ ***************************************************************************/
 class PotionTurnAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：PotionTurnAction
+    功    能：初始化 PotionTurnAction 对象，接收持有者、位于结束。
+    输入参数：owner：玩家身份；at_end：是否位于结束。
+    返 回 值：无。
+    说    明：由 PotionTurnAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   PotionTurnAction(PlayerId owner, bool at_end)
       : owner_(owner), at_end_(at_end) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进药水回合的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
     if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
@@ -201,6 +288,15 @@ class PotionTurnAction final : public GameAction {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：Prepare
+  功    能：准备战斗状态。
+  输入参数：state：战斗状态；owner：玩家身份；definition：内容库中的定义；
+            targets：按选择顺序提供的目标集合；registry：供查找定义和规则的内容注册表；
+            action：待执行的行为。
+  返 回 值：出牌是否结算、等待选择、被拒绝或发生故障。
+  说    明：处理过程中调用 state.findPlayer、player->isAlive、CanSetCostZero。
+ ***************************************************************************/
 PlayCardResult Prepare(const BattleState& state, PlayerId owner,
                        const PotionDefinition& definition,
                        const std::vector<EntityId>& targets,
@@ -290,14 +386,35 @@ PlayCardResult Prepare(const BattleState& state, PlayerId owner,
   return PlayCardResult::Resolved;
 }
 
+/***************************************************************************
+  函数名称：AfterNormalDraw
+  功    能：取得之后常规抽牌。
+  输入参数：owner：玩家身份。
+  返 回 值：由调用方独占的战斗行为对象。
+  说    明：用于战斗规则中的管理药水在抽牌、回合结束和到期时的效果。
+ ***************************************************************************/
 std::unique_ptr<GameAction> AfterNormalDraw(PlayerId owner) {
   return std::make_unique<PotionTurnAction>(owner, false);
 }
 
+/***************************************************************************
+  函数名称：AtTurnEnd
+  功    能：取得位于回合结束。
+  输入参数：owner：玩家身份。
+  返 回 值：由调用方独占的战斗行为对象。
+  说    明：用于战斗规则中的管理药水在抽牌、回合结束和到期时的效果。
+ ***************************************************************************/
 std::unique_ptr<GameAction> AtTurnEnd(PlayerId owner) {
   return std::make_unique<PotionTurnAction>(owner, true);
 }
 
+/***************************************************************************
+  函数名称：ExpireTurn
+  功    能：到期回合。
+  输入参数：player：玩家状态，通过引用传入。
+  返 回 值：无。
+  说    明：用于战斗规则中的管理药水在抽牌、回合结束和到期时的效果。
+ ***************************************************************************/
 void ExpireTurn(PlayerState& player) {
   player.potionNextCardReplays = 0;
   if (player.potionRetainRounds > 0) --player.potionRetainRounds;

@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：ContentNetworkTests.cpp
-  功    能：联合验证 B 的正式卡牌库、A 的公共核心、D 的真实 TCP 客户端。
-  调用关系：独立 CTest 目标 cts_content_network_tests；不接触内部 BattleState。
-  说    明：单牌回归和数值基线使用受控夹具。角色选牌与巨龙战直接使用正式
-            BattleContent()；只在回环地址启动房主，不创建第二份访客战斗。
+  功    能：验证内容网络相关的行为和边界条件。
+  调用关系：独立CTest目标cts_content_network_tests；不接触内部BattleState。
+  说    明：单牌回归和数值基线使用受控夹具。角色选牌与巨龙战直接使用正式BattleContent()；
+            只在回环地址启动房主，不创建第二份访客战斗。
  ***************************************************************************/
 #include <algorithm>
 #include <chrono>
@@ -78,29 +78,29 @@ constexpr int kFormEnergy = 20;
 
 /***************************************************************************
   函数名称：Require
-  功    能：遇到违反集成预期的条件时停止当前场景并报告原因。
-  输入参数：condition、message：断言与说明。
+  功    能：核对测试条件并报告失败信息。
+  输入参数：condition：本次检查是否通过；message：断言与说明。
   返 回 值：无。
-  说    明：抛出异常以保证 Release 构建同样执行测试。
- **************************************************************************/
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
 
 /***************************************************************************
   类型名称：IntegrationRegistry
-  功    能：继承真实 B 卡牌和自定义规则，提供固定数值供基线测试使用。
-  说    明：不覆盖 findCard / findRule；无测试专用卡牌、无替身 BattleSystem。
- **************************************************************************/
+  功    能：继承真实B卡牌和自定义规则，提供固定数值供基线测试使用。
+  说    明：不覆盖findCard/findRule；无测试专用卡牌、无替身BattleSystem。
+ ***************************************************************************/
 class IntegrationRegistry final : public content::CardRegistry,
                                   public battle::IEnemyPolicy {
  public:
   /***************************************************************************
     函数名称：IntegrationRegistry
     功    能：建立固定基础属性与可预测敌人生命值。
-    输入参数：enemy_hp：测试敌人的初始生命值；energy：夹具初始能量。
+    输入参数：enemy_hp：测试敌人的初始生命值；energy：夹具初始能量，默认为 3。
     返 回 值：无。
-    说    明：角色采用固定 50 HP、默认 3 能量、5 抽牌；不是 B 的正式角色配置。
+    说    明：角色采用固定50HP、默认3能量、5抽牌；不是B的正式角色配置。
    ***************************************************************************/
   explicit IntegrationRegistry(int enemy_hp, int energy = 3)
       : hero_{kHero,
@@ -112,20 +112,34 @@ class IntegrationRegistry final : public content::CardRegistry,
         enemy_{kEnemy, enemy_hp, kPolicy} {}
 
   /***************************************************************************
-    函数名称：findCharacter / findEnemy / findEnemyPolicy
-    功    能：查询本集成夹具专用开场内容。
-    输入参数：对应定义 ID。
-    返 回 值：稳定的定义或策略指针；未知 ID 返回 nullptr。
-    说    明：继承 B 的其他查询接口，测试不虚构遗物。
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findCharacter 接口。
    ***************************************************************************/
   const battle::CharacterDefinition* findCharacter(
       battle::CharacterDefinitionId id) const override {
     return id == hero_.id ? &hero_ : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const battle::EnemyDefinition* findEnemy(
       battle::EnemyDefinitionId id) const override {
     return id == enemy_.id ? &enemy_ : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findEnemyPolicy 接口。
+   ***************************************************************************/
   const battle::IEnemyPolicy* findEnemyPolicy(
       battle::EnemyPolicyId id) const override {
     return id == kPolicy ? this : nullptr;
@@ -133,10 +147,10 @@ class IntegrationRegistry final : public content::CardRegistry,
 
   /***************************************************************************
     函数名称：plan
-    功    能：让测试敌人每轮发出一次固定的攻击计划。
-    输入参数：决策视图及随机源（不使用）。
-    返 回 值：真实核心可执行的敌人计划。
-    说    明：只提供规则数据；攻击实际由 A 执行。
+    功    能：根据当前战斗信息生成敌人行动计划。
+    输入参数：未命名参数：用于规划的只读敌方决策视图；未命名参数：由核心提供的随机源。
+    返 回 值：包含招式和目标的敌方计划。
+    说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
    ***************************************************************************/
   battle::EnemyPlan plan(const battle::EnemyDecisionView&,
                          battle::DecisionRandom&) const override {
@@ -155,22 +169,22 @@ class IntegrationRegistry final : public content::CardRegistry,
 /***************************************************************************
   函数名称：MakePlayer
   功    能：将已注册的真实牌组条目组合为可信测试入场数据。
-  输入参数：player、deck：席位及永久牌组。
+  输入参数：player：玩家身份；deck：席位及永久牌组。
   返 回 值：PlayerSetup。
   说    明：每次调用生成独立记录，永久牌组不含战斗实例编号。
- **************************************************************************/
+ ***************************************************************************/
 battle::PlayerSetup MakePlayer(battle::PlayerId player,
                                std::vector<battle::DeckEntry> deck) {
   return {player, kHero, 50, 50, std::move(deck), {}};
 }
 
 /***************************************************************************
-  函数名称：FindPlayer / FindCard
-  功    能：只从公开快照查找对应玩家及其具体手牌。
-  输入参数：snapshot、player、definition。
-  返 回 值：玩家视图或卡牌视图（值副本）。
-  说    明：缺失属于测试失败，不返回可悬空的引用。
- **************************************************************************/
+  函数名称：FindPlayer
+  功    能：计算玩家视图中的查找玩家。
+  输入参数：snapshot：已发布的战斗状态快照；player：玩家身份。
+  返 回 值：玩家视图。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 battle::PlayerView FindPlayer(const battle::BattleSnapshot& snapshot,
                               battle::PlayerId player) {
   for (const auto& view : snapshot.players) {
@@ -179,6 +193,13 @@ battle::PlayerView FindPlayer(const battle::BattleSnapshot& snapshot,
   throw std::runtime_error("Missing player in public snapshot");
 }
 
+/***************************************************************************
+  函数名称：FindCard
+  功    能：计算卡牌控件中的查找牌。
+  输入参数：snapshot：已发布的战斗状态快照；player：玩家身份；definition：卡牌定义编号。
+  返 回 值：供界面读取的卡牌视图。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 battle::CardView FindCard(const battle::BattleSnapshot& snapshot,
                           battle::PlayerId player,
                           battle::CardDefinitionId definition) {
@@ -189,12 +210,12 @@ battle::CardView FindCard(const battle::BattleSnapshot& snapshot,
 }
 
 /***************************************************************************
-  函数名称：CountEvents / CountReceipt
-  功    能：统计某类实际事件或特定命令在指定状态的回执。
-  输入参数：updates、player、id、state（回执查询）。
-  返 回 值：匹配数量。
-  说    明：回执按席位与 ID 同时匹配，不将两席位相同 ID 混为一谈。
- **************************************************************************/
+  函数名称：CountEvents
+  功    能：取得数量事件。
+  输入参数：updates：待处理的更新列表。
+  返 回 值：数量事件。
+  说    明：供内容网络相关用例使用。
+ ***************************************************************************/
 template <typename Event>
 std::size_t CountEvents(const std::vector<battle::BattleUpdate>& updates) {
   std::size_t count = 0;
@@ -207,6 +228,14 @@ std::size_t CountEvents(const std::vector<battle::BattleUpdate>& updates) {
   return count;
 }
 
+/***************************************************************************
+  函数名称：CountReceipt
+  功    能：取得数量回执。
+  输入参数：updates：待处理的更新列表；player：玩家身份；id：待定位的命令编号；state：命令状态的当前状态，
+            默认为 battle::CommandState::Resolved。
+  返 回 值：数量回执。
+  说    明：供内容网络相关用例使用。
+ ***************************************************************************/
 std::size_t CountReceipt(
     const std::vector<battle::BattleUpdate>& updates, battle::PlayerId player,
     battle::CommandId id,
@@ -223,32 +252,49 @@ std::size_t CountReceipt(
 }
 
 /***************************************************************************
-  函数名称：EncodedFrame / EncodedSnapshot / EncodedReceipt
-  功    能：用生产 v7 编码核对双端帧、快照以及同席位的重发回执。
-  说    明：比较完整公开字段，不替代规则断言。
- **************************************************************************/
+  函数名称：EncodedFrame
+  功    能：编码后的状态帧。
+  输入参数：frame：当前状态帧。
+  返 回 值：字节列表。
+  说    明：处理过程中调用 protocol::EncodeMessage、network::ToProtocol。
+ ***************************************************************************/
 std::vector<std::uint8_t> EncodedFrame(const battle::BattleFrame& frame) {
   return protocol::EncodeMessage(
       protocol::BattleFrameMessage{network::ToProtocol(frame)});
 }
 
+/***************************************************************************
+  函数名称：EncodedSnapshot
+  功    能：编码后的快照。
+  输入参数：snapshot：已发布的战斗状态快照。
+  返 回 值：字节列表。
+  说    明：处理过程中调用 protocol::EncodeMessage、network::ToProtocol。
+ ***************************************************************************/
 std::vector<std::uint8_t> EncodedSnapshot(
     const battle::BattleSnapshot& snapshot) {
   return protocol::EncodeMessage(
       protocol::SnapshotResponseMessage{network::ToProtocol(snapshot)});
 }
 
+/***************************************************************************
+  函数名称：EncodedReceipt
+  功    能：编码后的回执。
+  输入参数：result：上一步的处理结果。
+  返 回 值：字节列表。
+  说    明：处理过程中调用 protocol::EncodeMessage、network::ToProtocol。
+ ***************************************************************************/
 std::vector<std::uint8_t> EncodedReceipt(const battle::CommandResult& result) {
   return protocol::EncodeMessage(protocol::CommandResultMessage{
       network::ToProtocol(result.key.player), network::ToProtocol(result)});
 }
 
 /***************************************************************************
-  函数名称：OnlyFrame / CheckFrames
-  功    能：一次有效操作只发布一帧；双端逐字节一致，事件号连续递增。
-  输入参数：host、guest：两端队列；last：上一批事件序号（原地更新）。
-  说    明：无新事件的帧也必须保持正确的 lastEvent。
- **************************************************************************/
+  函数名称：OnlyFrame
+  功    能：取得仅状态帧。
+  输入参数：updates：待处理的更新列表。
+  返 回 值：战斗帧的引用。
+  说    明：处理过程中调用 Require。
+ ***************************************************************************/
 const battle::BattleFrame& OnlyFrame(
     const std::vector<battle::BattleUpdate>& updates) {
   const battle::BattleFrame* frame = nullptr;
@@ -261,6 +307,13 @@ const battle::BattleFrame& OnlyFrame(
   return *frame;
 }
 
+/***************************************************************************
+  函数名称：PublicChoice
+  功    能：公开选择。
+  输入参数：choice：本次选择。
+  返 回 值：无。
+  说    明：供内容网络相关用例使用。
+ ***************************************************************************/
 void PublicChoice(battle::ChoiceView& choice) {
   choice.cardOptions.clear();
   choice.options.erase(
@@ -272,11 +325,25 @@ void PublicChoice(battle::ChoiceView& choice) {
       choice.options.end());
 }
 
+/***************************************************************************
+  函数名称：PublicSnapshot
+  功    能：取得公开快照。
+  输入参数：snapshot：已发布的战斗状态快照。
+  返 回 值：当前发布状态的快照副本。
+  说    明：以 snapshot 为依据。
+ ***************************************************************************/
 battle::BattleSnapshot PublicSnapshot(battle::BattleSnapshot snapshot) {
   if (snapshot.pendingChoice) PublicChoice(*snapshot.pendingChoice);
   return snapshot;
 }
 
+/***************************************************************************
+  函数名称：PublicFrame
+  功    能：取得公开状态帧。
+  输入参数：frame：当前状态帧。
+  返 回 值：战斗帧。
+  说    明：处理过程中调用 PublicSnapshot、PublicChoice。
+ ***************************************************************************/
 battle::BattleFrame PublicFrame(battle::BattleFrame frame) {
   frame.snapshot = PublicSnapshot(std::move(frame.snapshot));
   for (auto& event : frame.events) {
@@ -286,6 +353,13 @@ battle::BattleFrame PublicFrame(battle::BattleFrame frame) {
   return frame;
 }
 
+/***************************************************************************
+  函数名称：CheckFrames
+  功    能：验证帧的行为。
+  输入参数：host：房主；guest：访客；last：上一次。
+  返 回 值：无。
+  说    明：处理过程中调用 OnlyFrame、Require、EncodedFrame。
+ ***************************************************************************/
 void CheckFrames(const std::vector<battle::BattleUpdate>& host,
                  const std::vector<battle::BattleUpdate>& guest,
                  battle::EventSequence& last) {
@@ -304,11 +378,11 @@ void CheckFrames(const std::vector<battle::BattleUpdate>& host,
 
 /***************************************************************************
   函数名称：ReportStarterReadiness
-  功    能：报告 B 的真实初始牌组尚缺失哪些可执行形态。
+  功    能：报告B的真实初始牌组尚缺失哪些可执行形态。
   输入参数：无。
   返 回 值：无。
-  说    明：非正式角色不因此被当作 PASS；缺口属于内容交付项，待团队锁定范围。
- **************************************************************************/
+  说    明：非正式角色不因此被当作PASS；缺口属于内容交付项，待团队锁定范围。
+ ***************************************************************************/
 void ReportStarterReadiness() {
   for (const auto pool :
        {content::CardPool::Ironclad, content::CardPool::Silent,
@@ -332,6 +406,13 @@ void ReportStarterReadiness() {
 }
 
 // 抽牌堆检索和自动出牌须留下真实库存；只从公开开场手牌找实例，不预设洗牌顺序。
+/***************************************************************************
+  函数名称：StartWithCard
+  功    能：开始带有牌。
+  输入参数：core：执行战斗规则的核心对象；actor：发起效果的实体编号；ally：队友；form：卡牌当前形态。
+  返 回 值：当前发布状态的快照副本。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 battle::BattleSnapshot StartWithCard(battle::BattleSystem& core,
                                      const battle::PlayerSetup& actor,
                                      const battle::PlayerSetup& ally,
@@ -366,6 +447,13 @@ battle::BattleSnapshot StartWithCard(battle::BattleSystem& core,
   throw std::runtime_error("No opening hand contained the tested card");
 }
 
+/***************************************************************************
+  函数名称：CheckCachedReceipt
+  功    能：验证已缓存回执的行为。
+  输入参数：core：执行战斗规则的核心对象；command：待提交的战斗操作；expected：预期结果。
+  返 回 值：无。
+  说    明：处理过程中调用 EncodedSnapshot、core.snapshot、core.submit。
+ ***************************************************************************/
 void CheckCachedReceipt(battle::BattleSystem& core,
                         const battle::CommandEnvelope& command,
                         const battle::CommandResult& expected) {
@@ -378,6 +466,13 @@ void CheckCachedReceipt(battle::BattleSystem& core,
       "Retried command changed state or returned a stale receipt");
 }
 
+/***************************************************************************
+  函数名称：CheckRejectedPlay
+  功    能：验证被拒绝出牌的行为。
+  输入参数：core：执行战斗规则的核心对象；command：待提交的战斗操作；error：错误信息的输出位置。
+  返 回 值：无。
+  说    明：处理过程中调用 EncodedSnapshot、core.snapshot、core.submit。
+ ***************************************************************************/
 void CheckRejectedPlay(
     battle::BattleSystem& core, const battle::CommandEnvelope& command,
     battle::CommandError error = battle::CommandError::InvalidChoice) {
@@ -392,6 +487,13 @@ void CheckRejectedPlay(
   CheckCachedReceipt(core, command, update.results.front());
 }
 
+/***************************************************************************
+  函数名称：Status
+  功    能：获取状态信息。
+  输入参数：combatant：参战实体；type：状态类型编号。
+  返 回 值：状态。
+  说    明：供内容网络相关用例使用。
+ ***************************************************************************/
 int Status(const battle::CombatantView& combatant, battle::StatusTypeId type) {
   const auto it =
       std::find_if(combatant.statuses.begin(), combatant.statuses.end(),
@@ -401,11 +503,11 @@ int Status(const battle::CombatantView& combatant, battle::StatusTypeId type) {
 
 /***************************************************************************
   函数名称：CheckPublishedForms
-  功    能：用真实注册表和 BattleSystem 公共入口逐一回归 B 已发布的形态。
+  功    能：用真实注册表和BattleSystem公共入口逐一回归B已发布的形态。
   输入参数：无。
-  返 回 值：无；失败抛出包含卡牌名称的异常。
-  说    明：按形态补齐候选、库存和队友目标；核对实付、自动出牌、归宿与重发。
-            禁打形态应收到拒绝回执，能力正常离场而不进入弃牌或消耗堆。
+  返 回 值：无。
+  说    明：按形态补齐候选、库存和队友目标；核对实付、自动出牌、归宿与重发。禁打形态应收到拒绝回执，
+            能力正常离场而不进入弃牌或消耗堆。
  ***************************************************************************/
 void CheckPublishedForms() {
   IntegrationRegistry registry(500, kFormEnergy);
@@ -447,6 +549,11 @@ void CheckPublishedForms() {
                     form.xCost == (design == content::kXCost) &&
                     form.energyCost == std::max(0, *design),
                 "Design cost and registered payment mode differ");
+        /***************************************************************************
+          类型名称：ChoiceExpectation
+          功    能：保存选择预期相关的规则、定义、采样。
+          说    明：包含 rule、definitions、sample 字段。
+         ***************************************************************************/
         struct ChoiceExpectation {
           battle::TargetRule rule;
           std::optional<std::vector<battle::CardDefinitionId>> definitions;
@@ -1143,9 +1250,9 @@ void CheckPublishedForms() {
   函数名称：CheckLocalAdventure
   功    能：以真实战士初始牌组完成单机胜利、奖励写回及下一场开战。
   输入参数：无。
-  返 回 值：无；失败抛异常。
-  说    明：弱小测试敌人 6 HP 使任一基础攻击都能胜利，不依赖洗牌具体顺序。
- **************************************************************************/
+  返 回 值：无。
+  说    明：弱小测试敌人6HP使任一基础攻击都能胜利，不依赖洗牌具体顺序。
+ ***************************************************************************/
 void CheckLocalAdventure() {
   IntegrationRegistry registry(6);
   const auto deck = content::StarterDeck(content::CardPool::Ironclad);
@@ -1214,16 +1321,17 @@ void CheckLocalAdventure() {
 
 /***************************************************************************
   类型名称：OnlinePair
-  功    能：在同一线程驱动真正的房主与访客 TCP 会话，收集双端公开更新。
-  说    明：仅一份真实 Core；不直接调用内部动作或伪造任何快照。夹具与会话
-            按声明逆序析构，保证策略、冒险恢复回调和内容库生命周期有效。
- **************************************************************************/
+  功    能：在同一线程驱动真正的房主与访客TCP会话，收集双端公开更新。
+  说    明：仅一份真实Core；不直接调用内部动作或伪造任何快照。夹具与会话按声明逆序析构，
+            保证策略、冒险恢复回调和内容库生命周期有效。
+ ***************************************************************************/
 class OnlinePair {
  public:
   /***************************************************************************
     函数名称：OnlinePair
     功    能：启动回环监听并建立真实房主与冒险状态。
-    输入参数：registry、players：同一内容库及两席位的可信入场记录。
+    输入参数：registry：供查找定义和规则的内容注册表；players：同一内容库及两席位的可信入场记录。
+    返 回 值：无。
     说    明：用系统分配端口避免端口占用；内容库由调用方保持存活。
    ***************************************************************************/
   OnlinePair(const battle::ContentRegistry& registry,
@@ -1247,12 +1355,19 @@ class OnlinePair {
     功    能：完成真实房间准备、开场与双端首帧验收。
     输入参数：enemy：本次遭遇使用的敌人定义。
     返 回 值：双方已同步的首帧快照。
-    说    明：房间 Ready 与战斗 Ready 是两种状态。
+    说    明：房间Ready与战斗Ready是两种状态。
    ***************************************************************************/
   battle::BattleSnapshot Start(battle::EnemyDefinitionId enemy) {
     return Start(std::vector{enemy});
   }
 
+  /***************************************************************************
+    函数名称：Start
+    功    能：启动当前测试场景。
+    输入参数：encounter：遭遇配置。
+    返 回 值：当前发布状态的快照副本。
+    说    明：处理过程中调用 Require、Pump、guest_->SendReady。
+   ***************************************************************************/
   battle::BattleSnapshot Start(
       const std::vector<battle::EnemyDefinitionId>& encounter) {
     Require(protocol::kProtocolVersion == 26,
@@ -1300,9 +1415,11 @@ class OnlinePair {
   }
 
   /***************************************************************************
-    函数名称：Snapshot / Receipt / Submit / Send
-    功    能：核对双端公开快照；只在命令所属席位接收回执。等待与完成各发布
-              一帧，非法选择不发布。访客只可在首次收到回执前重发原信封。
+    函数名称：Snapshot
+    功    能：获取测试中的状态快照。
+    输入参数：无。
+    返 回 值：当前发布状态的快照副本。
+    说    明：处理过程中调用 host_client_->latestSnapshot、guest_->latestSnapshot、Require。
    ***************************************************************************/
   battle::BattleSnapshot Snapshot() const {
     const auto a = host_client_->latestSnapshot();
@@ -1315,6 +1432,13 @@ class OnlinePair {
     return *a;
   }
 
+  /***************************************************************************
+    函数名称：RequireOtherSeatCannotSeeCards
+    功    能：要求其他席位无法查看卡牌。
+    输入参数：owner：玩家身份；request：选择请求编号。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void RequireOtherSeatCannotSeeCards(battle::PlayerId owner,
                                       battle::ChoiceRequestId request) const {
     const auto& client =
@@ -1343,6 +1467,14 @@ class OnlinePair {
   }
 
   // 从最近的真实 TCP 快照建立两个界面，不借助出牌事件或两端共享的状态。
+  /***************************************************************************
+    函数名称：RequirePlayerAbility
+    功    能：要求玩家能力。
+    输入参数：owner：玩家身份；ability：能力；amount：本次数值变化量；remaining：尚未处理的数量，
+              默认为 std::nullopt。
+    返 回 值：无。
+    说    明：处理过程中调用 battle::PlayerAbilityId、host.GetState、guest.GetState。
+   ***************************************************************************/
   void RequirePlayerAbility(
       battle::PlayerId owner, battle::PlayerAbility ability, int amount,
       std::optional<std::uint32_t> remaining = std::nullopt) const {
@@ -1373,6 +1505,13 @@ class OnlinePair {
     check(a.ally.statuses, amount != 0 && owner == kGuest);
   }
 
+  /***************************************************************************
+    函数名称：RequireEnemyNames
+    功    能：要求敌人名称。
+    输入参数：expected：预期结果。
+    返 回 值：无。
+    说    明：处理过程中调用 Snapshot、Require、hostView.EnemyName。
+   ***************************************************************************/
   void RequireEnemyNames(const std::vector<std::string_view>& expected) const {
     const auto snap = Snapshot();
     Require(snap.enemies.size() == expected.size(),
@@ -1398,6 +1537,13 @@ class OnlinePair {
     }
   }
 
+  /***************************************************************************
+    函数名称：Receipt
+    功    能：获取回执信息。
+    输入参数：player：玩家身份；id：待定位的命令编号；copies：副本，默认为 1。
+    返 回 值：命令的受理状态及错误信息。
+    说    明：处理过程中调用 Require、EncodedReceipt。
+   ***************************************************************************/
   battle::CommandResult Receipt(battle::PlayerId player, battle::CommandId id,
                                 std::size_t copies = 1) const {
     const auto& own = player == kHost ? host_updates_ : guest_updates_;
@@ -1422,6 +1568,14 @@ class OnlinePair {
     return *receipt;
   }
 
+  /***************************************************************************
+    函数名称：Submit
+    功    能：向被测接口提交操作。
+    输入参数：player：玩家身份；command：待提交的战斗操作；state：命令状态的当前状态；
+              resend：是否重发，默认为 false；rejection：命令错误码参数。
+    返 回 值：命令的受理状态及错误信息。
+    说    明：处理过程中调用 Snapshot、port.submit、Require。
+   ***************************************************************************/
   battle::CommandResult Submit(
       battle::PlayerId player, battle::BattleCommand command,
       battle::CommandState state, bool resend = false,
@@ -1462,6 +1616,13 @@ class OnlinePair {
     return result;
   }
 
+  /***************************************************************************
+    函数名称：Send
+    功    能：发送测试消息。
+    输入参数：player：玩家身份；command：待提交的战斗操作。
+    返 回 值：当前发布状态的快照副本。
+    说    明：以 Snapshot() 为依据。
+   ***************************************************************************/
   battle::BattleSnapshot Send(battle::PlayerId player,
                               battle::BattleCommand command) {
     Submit(player, std::move(command), battle::CommandState::Resolved);
@@ -1469,6 +1630,13 @@ class OnlinePair {
   }
 
   // 房主可重发已回执的命令；恢复后重发原出牌必须命中已刷新的最终回执。
+  /***************************************************************************
+    函数名称：ReplayHost
+    功    能：回放房主。
+    输入参数：expected：预期结果。
+    返 回 值：无。
+    说    明：处理过程中调用 Snapshot、Require、host_client_->Resend。
+   ***************************************************************************/
   void ReplayHost(const battle::CommandResult& expected) {
     const auto before = Snapshot();
     host_updates_.clear();
@@ -1485,11 +1653,11 @@ class OnlinePair {
   }
 
   /***************************************************************************
-    函数名称：Play / CountHostEvents
-    功    能：从当前公开手牌确定实例 ID 并出牌；查询最近一次操作的事件。
-    输入参数：player、definition、enemy（Play）。
-    返 回 值：操作后的快照 / 对应事件数。
-    说    明：实际目标 ID 从快照读取，不能使用卡牌定义 ID 替代实例 ID。
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：player：玩家身份；definition：卡牌定义编号；enemy：是否当前敌人。
+    返 回 值：当前发布状态的快照副本。
+    说    明：处理过程中调用 Snapshot、Send、FindCard。
    ***************************************************************************/
   battle::BattleSnapshot Play(battle::PlayerId player,
                               battle::CardDefinitionId definition, bool enemy) {
@@ -1500,18 +1668,32 @@ class OnlinePair {
                 battle::PlayCardCommand{FindCard(snap, player, definition).id,
                                         std::move(targets)});
   }
+  /***************************************************************************
+    函数名称：CountHostEvents
+    功    能：取得数量房主事件。
+    输入参数：无。
+    返 回 值：数量房主事件。
+    说    明：以 CountEvents<Event>(host_updates_) 为依据。
+   ***************************************************************************/
   template <typename Event>
   std::size_t CountHostEvents() const {
     return CountEvents<Event>(host_updates_);
   }
 
+  /***************************************************************************
+    函数名称：Events
+    功    能：获取事件信息。
+    输入参数：无。
+    返 回 值：战斗事件列表的引用。
+    说    明：以 OnlyFrame(host_updates_).events 为依据。
+   ***************************************************************************/
   const std::vector<battle::BattleEvent>& Events() const {
     return OnlyFrame(host_updates_).events;
   }
 
   /***************************************************************************
     函数名称：Settle
-    功    能：通过 D 的 HostAdventure 提交真实终局与一次性奖励。
+    功    能：通过D的HostAdventure提交真实终局与一次性奖励。
     输入参数：snapshot：实际房主终局。
     返 回 值：无。
     说    明：这验证房主奖励写回；不声称访客已经具备远程选奖励消息。
@@ -1541,11 +1723,11 @@ class OnlinePair {
 
  private:
   /***************************************************************************
-    函数名称：SyncedAfter / Pump
-    功    能：等待两端推进至相同新版本，反复执行真正的非阻塞网络轮询。
-    输入参数：previous：旧版本；done：完成条件。
-    返 回 值：是否完成 / 无（超时抛异常）。
-    说    明：每次最多等待 4 秒；诊断输出网络层错误和回执错误码。
+    函数名称：CheckUnchanged
+    功    能：验证未变化的行为。
+    输入参数：before：变化前的数据。
+    返 回 值：无。
+    说    明：处理过程中调用 Require、EncodedSnapshot、Snapshot。
    ***************************************************************************/
   void CheckUnchanged(const battle::BattleSnapshot& before) const {
     for (const auto& update : host_updates_)
@@ -1556,6 +1738,13 @@ class OnlinePair {
             "Rejected/replayed command mutated state");
   }
 
+  /***************************************************************************
+    函数名称：SyncedAfter
+    功    能：已同步之后。
+    输入参数：previous：上一。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 host_client_->latestSnapshot、guest_->latestSnapshot。
+   ***************************************************************************/
   bool SyncedAfter(battle::BattleVersion previous) const {
     const auto a = host_client_->latestSnapshot();
     const auto b = guest_->latestSnapshot();
@@ -1564,6 +1753,13 @@ class OnlinePair {
            b->stamp.version == a->stamp.version;
   }
 
+  /***************************************************************************
+    函数名称：Pump
+    功    能：推进测试连接的消息收发。
+    输入参数：done：是否已经完成。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   template <typename Predicate>
   void Pump(Predicate done) {
     const auto deadline =
@@ -1604,7 +1800,19 @@ class OnlinePair {
   battle::EventSequence last_ = 0;
 };
 
+/***************************************************************************
+  函数名称：CheckOnlinePlayerAbilities
+  功    能：验证联机玩家能力的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::CardId、MakePlayer、pair.Start。
+ ***************************************************************************/
 void CheckOnlinePlayerAbilities() {
+  /***************************************************************************
+    类型名称：Ability
+    功    能：为能力定义类型别名。
+    说    明：对应 battle::PlayerAbility，用于测试中的能力。
+   ***************************************************************************/
   using Ability = battle::PlayerAbility;
   constexpr auto guard = content::CardId(content::CardPool::Ronin, 211);
   constexpr auto flow = content::CardId(content::CardPool::Ronin, 308);
@@ -1647,11 +1855,11 @@ void CheckOnlinePlayerAbilities() {
 
 /***************************************************************************
   函数名称：CheckOnlineRealCards
-  功    能：在实际 TCP 两端执行 B 的攻击、升级、格挡、中毒及动态规则并胜利。
+  功    能：在实际TCP两端执行B的攻击、升级、格挡、中毒及动态规则并胜利。
   输入参数：无。
   返 回 值：无。
-  说    明：数值来自当前 B 的卡牌实现；若后续改平衡或双人倍率，应同步更新预期。
- **************************************************************************/
+  说    明：数值来自当前B的卡牌实现；若后续改平衡或双人倍率，应同步更新预期。
+ ***************************************************************************/
 void CheckOnlineRealCards() {
   IntegrationRegistry registry(25);
   OnlinePair pair(
@@ -1722,13 +1930,21 @@ void CheckOnlineRealCards() {
 /***************************************************************************
   函数名称：CheckStarterChoice
   功    能：检查本人手牌选择、拒绝、恢复及重发。返回实际移出的卡牌实例。
+  输入参数：pair：配对；owner：玩家身份；definition：卡牌定义编号；block：格挡值；
+            destination：移动后的目标牌区。
+  返 回 值：对应的卡牌实例编号。
   说    明：房主重发已完成的原出牌；访客在收到回执前重发出牌和选牌。
- **************************************************************************/
+ ***************************************************************************/
 battle::CardInstanceId CheckStarterChoice(OnlinePair& pair,
                                           battle::PlayerId owner,
                                           battle::CardDefinitionId definition,
                                           int block,
                                           battle::CardZone destination) {
+  /***************************************************************************
+    类型名称：State
+    功    能：为状态定义类型别名。
+    说    明：对应 battle::CommandState，用于测试中的状态。
+   ***************************************************************************/
   using State = battle::CommandState;
   const auto other = owner == kHost ? kGuest : kHost;
   const auto before = pair.Snapshot();
@@ -1816,8 +2032,10 @@ battle::CardInstanceId CheckStarterChoice(OnlinePair& pair,
 /***************************************************************************
   函数名称：CheckOnlineStarters
   功    能：三名正式角色中选择猎手、浪人，使用完整初始牌组和初始遗物。
-  说    明：种子 2026 首轮能同时抽到生存者和预备。由下一轮首抽核对置顶。
- **************************************************************************/
+  输入参数：无。
+  返 回 值：无。
+  说    明：种子2026首轮能同时抽到生存者和预备。由下一轮首抽核对置顶。
+ ***************************************************************************/
 void CheckOnlineStarters() {
   const auto& registry = content::BattleContent();
   for (const auto& hero : content::Characters()) {
@@ -1881,8 +2099,10 @@ void CheckOnlineStarters() {
 /***************************************************************************
   函数名称：CheckOnlineHistory
   功    能：从真实开场抽牌、付血和消耗事件验证两席位的计数互不污染。
+  输入参数：无。
+  返 回 值：无。
   说    明：访客重发同一出牌命令只应结算一次；使用正式角色及固定测试牌组。
- **************************************************************************/
+ ***************************************************************************/
 void CheckOnlineHistory() {
   constexpr auto murder = content::CardId(content::CardPool::Silent, 303);
   constexpr auto offering = content::CardId(content::CardPool::Ironclad, 313);
@@ -1920,7 +2140,19 @@ void CheckOnlineHistory() {
 }
 
 // 用正式卡牌验证 v8 双端的动态报价、禁打、重放和自动子牌选择；不预设手牌顺序。
+/***************************************************************************
+  函数名称：CheckOnlineCardChains
+  功    能：验证联机牌行为链的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::CardId、content::NewPlayer、content::BattleContent。
+ ***************************************************************************/
 void CheckOnlineCardChains() {
+  /***************************************************************************
+    类型名称：State
+    功    能：为状态定义类型别名。
+    说    明：对应 battle::CommandState，用于测试中的状态。
+   ***************************************************************************/
   using State = battle::CommandState;
   constexpr auto power = content::CardId(content::CardPool::Ironclad, 230);
   constexpr auto twice = content::CardId(content::CardPool::Ironclad, 314);
@@ -1998,7 +2230,19 @@ void CheckOnlineCardChains() {
 }
 
 // 样本里含同定义的不同实例。双方同步同一组候选，访客不能代选，房主重发不再抽样。
+/***************************************************************************
+  函数名称：CheckOnlineDrawSample
+  功    能：验证联机抽牌采样的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 MakePlayer、pair.Start、FindCard。
+ ***************************************************************************/
 void CheckOnlineDrawSample() {
+  /***************************************************************************
+    类型名称：State
+    功    能：为状态定义类型别名。
+    说    明：对应 battle::CommandState，用于测试中的状态。
+   ***************************************************************************/
   using State = battle::CommandState;
   IntegrationRegistry registry(500);
   OnlinePair pair(
@@ -2065,9 +2309,16 @@ void CheckOnlineDrawSample() {
 /***************************************************************************
   函数名称：CheckOnlineDragon
   功    能：以正式卡牌在同场打穿双人巨龙两条生命；转阶段的访客命令重发一次。
+  输入参数：无。
+  返 回 值：无。
   说    明：访客用破击消耗人工制品并击杀；房主的小牌组保证抽到熔化金属。
  ***************************************************************************/
 void CheckOnlineDragon() {
+  /***************************************************************************
+    类型名称：Move
+    功    能：为移动定义类型别名。
+    说    明：对应 content::DragonMove，用于测试中的移动。
+   ***************************************************************************/
   using Move = content::DragonMove;
   constexpr auto armorBreak = content::CardId(content::CardPool::Ironclad, 501);
   constexpr auto coin = content::CardId(content::CardPool::Special, 3);
@@ -2277,6 +2528,13 @@ void CheckOnlineDragon() {
       << "[PASS] TCP: duo dragon purification, guard, stagger, replay and victory\n";
 }
 
+/***************************************************************************
+  函数名称：CheckOnlineTeammateAid
+  功    能：验证联机队友支援的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::CardId、content::NewPlayer、content::BattleContent。
+ ***************************************************************************/
 void CheckOnlineTeammateAid() {
   using namespace battle;
   constexpr auto blaze = content::CardId(content::CardPool::Ironclad, 402);
@@ -2321,6 +2579,13 @@ void CheckOnlineTeammateAid() {
   std::cout << "[PASS] TCP: true teammate attack aid from Blaze and Blind\n";
 }
 
+/***************************************************************************
+  函数名称：CheckOnlineDragonCoins
+  功    能：验证联机巨龙金币的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::CardId、content::NewPlayer、content::BattleContent。
+ ***************************************************************************/
 void CheckOnlineDragonCoins() {
   constexpr auto coin = content::CardId(content::CardPool::Special, 3);
   auto host = std::get<battle::PlayerSetup>(
@@ -2358,6 +2623,13 @@ void CheckOnlineDragonCoins() {
   std::cout << "[PASS] TCP v24: Coin draw Energy and paid exhaust" << std::endl;
 }
 
+/***************************************************************************
+  函数名称：CheckOnlineMonsterCards
+  功    能：验证联机怪物卡牌的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::NewPlayer、host.permanentDeck.assign、guest.permanentDeck.assign。
+ ***************************************************************************/
 void CheckOnlineMonsterCards() {
   auto host = std::get<battle::PlayerSetup>(
       content::NewPlayer(kHost, content::kIroncladCharacter));
@@ -2510,6 +2782,13 @@ void CheckOnlineMonsterCards() {
       << "[PASS] TCP v8: official E05/E06 pile growth, shared status and per-seat infection\n";
 }
 
+/***************************************************************************
+  函数名称：CheckOnlineSummonNames
+  功    能：验证联机召唤名称的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 MakePlayer、content::BattleContent、pair.Start。
+ ***************************************************************************/
 void CheckOnlineSummonNames() {
   auto host = MakePlayer(kHost, {{kStrike, true}, {kStrike, true}});
   auto guest = MakePlayer(kGuest, {{kDefend, false}});
@@ -2544,6 +2823,13 @@ void CheckOnlineSummonNames() {
       << "[PASS] TCP: enemy names follow authoritative encounter slots before and after summons\n";
 }
 
+/***************************************************************************
+  函数名称：CheckBarrelIntentWire
+  功    能：验证火药桶意图传输的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::ResolveEncounter、Require、lineup->size。
+ ***************************************************************************/
 void CheckBarrelIntentWire() {
   const auto lineup =
       content::ResolveEncounter({content::EncounterPool::Strong, 1, 4}, 2);
@@ -2618,11 +2904,11 @@ void CheckBarrelIntentWire() {
 
 /***************************************************************************
   函数名称：main
-  功    能：执行独立集成场景并返回 CTest 需要的真实退出状态。
+  功    能：执行内容网络相关的测试用例。
   输入参数：无。
-  返 回 值：所有场景通过为 0，否则 1。
-  说    明：一个场景失败不阻止另一场景；准备度报告不冒充测试通过。
- **************************************************************************/
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   bool ok = true;
   try {

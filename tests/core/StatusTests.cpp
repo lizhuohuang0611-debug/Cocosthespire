@@ -1,8 +1,9 @@
 /***************************************************************************
   文件名称：StatusTests.cpp
-  功    能：验证状态存储、叠加、伤害修正、中毒和钩子排序。
-  调用关系：由 TestMain 调用 runStatusTests，使用真实 P4 行为与规则层。
-  说    明：每组独立构造战斗；不依赖 B 的正式卡牌或遗物定义。
+  功    能：验证状态相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 ActionExecutor、DamageAction、StatusActions 中的声明。
+  说    明：每组独立构造战斗；不依赖B的正式卡牌或遗物定义。
  ***************************************************************************/
 #include <limits>
 #include <memory>
@@ -72,8 +73,8 @@ constexpr EntityId kEnemy2{202};
   函数名称：MakeBattle
   功    能：构造两个玩家及两个敌人的独立测试状态。
   输入参数：无。
-  返 回 值：轮次 1 的 PlayerAction 战斗。
-  说    明：默认 HP 40、无格挡、无状态，便于独立观察变化。
+  返 回 值：轮次1的PlayerAction战斗。
+  说    明：供状态相关用例使用。
  ***************************************************************************/
 BattleState MakeBattle() {
   BattleState state;
@@ -102,7 +103,7 @@ BattleState MakeBattle() {
   功    能：使用正式执行器运行一条根行为。
   输入参数：state：真实战斗；action：根行为所有权。
   返 回 值：执行器最终状态。
-  说    明：不调用 advance 来绕过子行为调度。
+  说    明：不调用advance来绕过子行为调度。
  ***************************************************************************/
 ExecutorState Run(BattleState& state, std::unique_ptr<GameAction> action) {
   ActionExecutor executor(state);
@@ -113,8 +114,8 @@ ExecutorState Run(BattleState& state, std::unique_ptr<GameAction> action) {
 /***************************************************************************
   函数名称：Hook
   功    能：创建一条测试钩子。
-  输入参数：owner：所属实体；priority：优先级；amount：格挡量。
-  返 回 值：CardResolved 时机的 Actor 格挡注册项。
+  输入参数：owner：所属实体；priority：优先级；amount：本次数值变化量。
+  返 回 值：CardResolved时机的Actor格挡注册项。
   说    明：使用整数边界构造可观察的顺序测试。
  ***************************************************************************/
 RegisteredHook Hook(EntityId owner, int priority, int amount) {
@@ -127,10 +128,10 @@ RegisteredHook Hook(EntityId owner, int priority, int amount) {
 
 /***************************************************************************
   函数名称：runStatusTests
-  功    能：执行基础状态及钩子行为检查。
+  功    能：执行状态测试用例。
   输入参数：无。
-  返 回 值：全部通过时 true。
-  说    明：每次 check 均先执行，失败不会跳过后续检查。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：每次check均先执行，失败不会跳过后续检查。
  ***************************************************************************/
 bool runStatusTests() {
   bool passed = true;

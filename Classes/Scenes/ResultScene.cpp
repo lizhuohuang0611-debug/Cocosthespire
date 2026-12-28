@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：ResultScene.cpp
+  功    能：实现展示本局结果及后续导航入口。
+  调用关系：由游戏场景模块编译，主要使用 Constants、GameSession、SceneRouter 中的声明。
+  说    明：本文件属于游戏场景模块，负责展示本局结果及后续导航入口。
+ ***************************************************************************/
 #include "Common/Constants.h"
 
 #include <algorithm>
@@ -14,8 +20,20 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
+/***************************************************************************
+  类型名称：ResultLayer
+  功    能：组织展示本局结果及后续导航入口所需的界面和事件处理。
+  说    明：继承 Cocos2d-x 的 Layer，通过场景树管理子节点。
+ ***************************************************************************/
 class ResultLayer : public Layer {
  public:
+  /***************************************************************************
+    函数名称：Create
+    功    能：创建结果图层。
+    输入参数：result：上一步的处理结果。
+    返 回 值：创建的结果图层节点指针，失败时返回 nullptr。
+    说    明：由场景树管理节点的生命周期。
+   ***************************************************************************/
   static ResultLayer* Create(AdventureResult result) {
     auto* layer = new (std::nothrow) ResultLayer();
     if (layer != nullptr && layer->Init(result)) {
@@ -26,6 +44,13 @@ class ResultLayer : public Layer {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：Init
+    功    能：初始化结果图层的界面节点和交互状态。
+    输入参数：result：上一步的处理结果。
+    返 回 值：初始化成功时为 true，否则为 false。
+    说    明：处理过程中调用 Layer::init、theme::AddBackground、GameSession::Get。
+   ***************************************************************************/
   bool Init(AdventureResult result) {
     if (!Layer::init()) {
       return false;
@@ -120,6 +145,13 @@ class ResultLayer : public Layer {
   }
 
  private:
+  /***************************************************************************
+    函数名称：ShowRecap
+    功    能：显示回顾。
+    输入参数：statistics：本局统计信息。
+    返 回 值：无。
+    说    明：处理过程中调用 RunRecap::Open。
+   ***************************************************************************/
   void ShowRecap(cts::content::RunStatistics statistics) {
     if (recap_ == nullptr) {
       recap_ = RunRecap::Open(this, std::move(statistics),
@@ -133,6 +165,13 @@ class ResultLayer : public Layer {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CreateResultScene
+  功    能：创建结果场景。
+  输入参数：result：上一步的处理结果。
+  返 回 值：创建的结果场景节点指针。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateResultScene(AdventureResult result) {
   auto* scene = Scene::create();
   if (auto* layer = ResultLayer::Create(result)) {

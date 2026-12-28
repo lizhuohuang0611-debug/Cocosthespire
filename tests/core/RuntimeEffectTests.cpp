@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：RuntimeEffectTests.cpp
-  功    能：检查自定义规则的延迟求值、只读视图、内容验证及接入路径。
-  调用关系：TestMain 调用 runRuntimeEffectTests。
-  说    明：独立测试内容库，不修改 B 的正式内容实现。
+  功    能：验证运行时效果相关的行为和边界条件。
+  调用关系：TestMain调用runRuntimeEffectTests。
+  说    明：独立测试内容库，不修改B的正式内容实现。
  ***************************************************************************/
 #include <stdexcept>
 #include <vector>
@@ -35,7 +35,7 @@ constexpr RelicDefinitionId kRelic{1};
 /***************************************************************************
   类型名称：TestRule
   功    能：按最新视图计算格挡或生成故意非法的测试结果。
-  说    明：测试用 mutable 仅记录观察值，不代表正式内容规则应保存战斗状态。
+  说    明：测试用mutable仅记录观察值，不代表正式内容规则应保存战斗状态。
  ***************************************************************************/
 class TestRule final : public IContentRule {
  public:
@@ -43,11 +43,10 @@ class TestRule final : public IContentRule {
   mutable EffectReadView last{};
   /***************************************************************************
     函数名称：evaluate
-    功    能：以当前格挡和输入参数产生新的基础效果。
-    输入参数：view：值视图；args：测试模式。
-    返 回 值：基础效果列表；特定模式模拟异常或非法输出。
-    说    明：模式 0 按当前格挡加值；1 返回非法尾部；2 抛异常；
-              3 产生自伤；4 返回过多效果；5 无效果；6 按目标状态攻击。
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：测试模式。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
    ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
@@ -93,16 +92,16 @@ class TestRule final : public IContentRule {
 /***************************************************************************
   类型名称：TestPolicy
   功    能：提供不攻击的稳定敌人计划。
-  说    明：只用于验证内容装配及首轮 Hook。
+  说    明：只用于验证内容装配及首轮Hook。
  ***************************************************************************/
 class TestPolicy final : public IEnemyPolicy {
  public:
   /***************************************************************************
     函数名称：plan
-    功    能：生成无效果的合法测试计划。
-    输入参数：只读决策视图与随机接口（本例不用）。
-    返 回 值：空效果的固定计划。
-    说    明：不消耗随机数。
+    功    能：根据当前战斗信息生成敌人行动计划。
+    输入参数：未命名参数：用于规划的只读敌方决策视图；未命名参数：由核心提供的随机源。
+    返 回 值：包含招式和目标的敌方计划。
+    说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
    ***************************************************************************/
   EnemyPlan plan(const EnemyDecisionView&, DecisionRandom&) const override {
     EnemyPlan result{};
@@ -134,7 +133,7 @@ class Registry final : public ContentRegistry {
     功    能：初始化测试内容。
     输入参数：无。
     返 回 值：无。
-    说    明：卡牌先获得 3 格挡，再按实时格挡求值；手牌升级费用 2。
+    说    明：卡牌先获得3格挡，再按实时格挡求值；手牌升级费用2。
    ***************************************************************************/
   Registry() {
     card.id = kCard;
@@ -158,29 +157,64 @@ class Registry final : public ContentRegistry {
     enemy.policy = kPolicy;
   }
   /***************************************************************************
-    函数名称：findCard / findCharacter / findRelic / findEnemy / findEnemyPolicy / findRule
-    功    能：按 ID 返回可信定义、策略或规则地址。
-    输入参数：对应 ID。
-    返 回 值：匹配对象或 nullptr。
-    说    明：不修改内容对象。
+    函数名称：findCard
+    功    能：按定义编号查找牌。
+    输入参数：id：卡牌定义编号。
+    返 回 值：指向对应牌的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findCard 接口。
    ***************************************************************************/
   const CardDefinition* findCard(CardDefinitionId id) const override {
     if (id == kCard) return &card;
     return id == kHandCard ? &hand : nullptr;
   }
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findCharacter 接口。
+   ***************************************************************************/
   const CharacterDefinition* findCharacter(
       CharacterDefinitionId id) const override {
     return id == kCharacter ? &character : nullptr;
   }
+  /***************************************************************************
+    函数名称：findRelic
+    功    能：按定义编号查找遗物。
+    输入参数：id：遗物定义编号。
+    返 回 值：指向对应遗物的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findRelic 接口。
+   ***************************************************************************/
   const RelicDefinition* findRelic(RelicDefinitionId id) const override {
     return id == kRelic ? &relic : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
     return id == kEnemyDef ? &enemy : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findEnemyPolicy 接口。
+   ***************************************************************************/
   const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId id) const override {
     return id == kPolicy ? &policy : nullptr;
   }
+  /***************************************************************************
+    函数名称：findRule
+    功    能：按定义编号查找规则。
+    输入参数：id：待定位的内容规则编号。
+    返 回 值：指向对应规则的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findRule 接口。
+   ***************************************************************************/
   const IContentRule* findRule(ContentRuleId id) const override {
     return id == kRule ? &rule : nullptr;
   }
@@ -191,7 +225,7 @@ class Registry final : public ContentRegistry {
   功    能：构造双人、一个敌人和合法手牌实例。
   输入参数：无。
   返 回 值：玩家行动阶段战斗。
-  说    明：队友另有一张牌；规则视图不能将其混入 ownHand。
+  说    明：队友另有一张牌；规则视图不能将其混入ownHand。
  ***************************************************************************/
 BattleState MakeBattle() {
   BattleState state;
@@ -222,7 +256,8 @@ BattleState MakeBattle() {
 /***************************************************************************
   函数名称：Execute
   功    能：直接运行已准备的单个自定义行为。
-  输入参数：state、registry、mode、hook。
+  输入参数：state：战斗状态，通过引用传入；registry：供查找定义和规则的内容注册表；mode：运行模式；
+            hook：当前触发的钩子，默认为 std::nullopt。
   返 回 值：执行器最终状态。
   说    明：用于隔离验证规则边界，不模拟完整出牌扣费。
  ***************************************************************************/
@@ -243,9 +278,9 @@ ExecutorState Execute(BattleState& state, Registry& registry, int mode,
 
 /***************************************************************************
   函数名称：runRuntimeEffectTests
-  功    能：测试静态校验、运行时读取、派生效果和装配衔接。
+  功    能：执行运行时效果测试用例。
   输入参数：无。
-  返 回 值：全部检查通过时 true。
+  返 回 值：全部检查通过时为 true，否则为 false。
   说    明：每个错误场景重新创建独立战斗与注册表。
  ***************************************************************************/
 bool runRuntimeEffectTests() {

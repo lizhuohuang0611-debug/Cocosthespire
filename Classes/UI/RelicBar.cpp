@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：RelicBar.cpp
+  功    能：实现展示遗物图标和提示内容。
+  调用关系：BattleScene、MapScene 引用本文件的实现，
+            主要使用 ArtCatalog、Constants、RelicInfo 中的声明。
+  说    明：对应 RelicBar.h 的接口，文件内辅助逻辑服务于展示遗物图标和提示内容。
+ ***************************************************************************/
 #include "UI/ArtCatalog.h"
 #include "UI/RelicBar.h"
 
@@ -18,6 +25,13 @@ constexpr float kBadgeGap = 34.0f;
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RelicBar::Create
+  功    能：创建遗物栏。
+  输入参数：无。
+  返 回 值：创建的遗物栏节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 RelicBar* RelicBar::Create() {
   auto* bar = new (std::nothrow) RelicBar();
   if (bar != nullptr && bar->Init()) {
@@ -28,6 +42,13 @@ RelicBar* RelicBar::Create() {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：RelicBar::Init
+  功    能：初始化遗物栏的界面节点和交互状态。
+  输入参数：无。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：处理过程中调用 Node::init、setAnchorPoint、Vec2。
+ ***************************************************************************/
 bool RelicBar::Init() {
   if (!Node::init()) {
     return false;
@@ -36,6 +57,13 @@ bool RelicBar::Init() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：RelicBar::SetRelics
+  功    能：设置遗物。
+  输入参数：names：名称。
+  返 回 值：无。
+  说    明：处理过程中调用 Rebuild。
+ ***************************************************************************/
 void RelicBar::SetRelics(const std::vector<std::string>& names) {
   if (relics_ == names) {
     return;
@@ -44,6 +72,13 @@ void RelicBar::SetRelics(const std::vector<std::string>& names) {
   Rebuild();
 }
 
+/***************************************************************************
+  函数名称：RelicBar::Rebuild
+  功    能：重建遗物栏。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 removeAllChildren、DrawNode::create、badge->setPosition。
+ ***************************************************************************/
 void RelicBar::Rebuild() {
   removeAllChildren();
   centers_.clear();
@@ -71,6 +106,13 @@ void RelicBar::Rebuild() {
   }
 }
 
+/***************************************************************************
+  函数名称：RelicBar::UpdateHover
+  功    能：更新悬停。
+  输入参数：world_point：世界坐标系中的位置。
+  返 回 值：无。
+  说    明：处理过程中调用 convertToNodeSpace、ShowTooltip、HideTooltip。
+ ***************************************************************************/
 void RelicBar::UpdateHover(const Vec2& world_point) {
   const Vec2 local = convertToNodeSpace(world_point);
   int hit = -1;
@@ -92,6 +134,13 @@ void RelicBar::UpdateHover(const Vec2& world_point) {
   }
 }
 
+/***************************************************************************
+  函数名称：RelicBar::ShowTooltip
+  功    能：显示悬浮提示。
+  输入参数：index：目标索引。
+  返 回 值：无。
+  说    明：处理过程中调用 HideTooltip、RelicDescription、Node::create。
+ ***************************************************************************/
 void RelicBar::ShowTooltip(int index) {
   HideTooltip();
   if (index < 0 || index >= static_cast<int>(relics_.size())) {
@@ -125,6 +174,13 @@ void RelicBar::ShowTooltip(int index) {
   addChild(tooltip_, 5000);
 }
 
+/***************************************************************************
+  函数名称：RelicBar::HideTooltip
+  功    能：隐藏悬浮提示。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 tooltip_->removeFromParent。
+ ***************************************************************************/
 void RelicBar::HideTooltip() {
   if (tooltip_ != nullptr) {
     tooltip_->removeFromParent();
@@ -132,6 +188,13 @@ void RelicBar::HideTooltip() {
   }
 }
 
+/***************************************************************************
+  函数名称：RelicBar::onEnter
+  功    能：进入场景树时处理遗物栏的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 Cocos2d-x 在节点进入场景树时调用。
+ ***************************************************************************/
 void RelicBar::onEnter() {
   Node::onEnter();
   mouse_listener_ = EventListenerMouse::create();
@@ -145,6 +208,13 @@ void RelicBar::onEnter() {
                                                                this);
 }
 
+/***************************************************************************
+  函数名称：RelicBar::onExit
+  功    能：离开场景树时处理遗物栏的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 Cocos2d-x 在节点退出场景树时调用。
+ ***************************************************************************/
 void RelicBar::onExit() {
   if (mouse_listener_ != nullptr) {
     getEventDispatcher()->removeEventListener(mouse_listener_);

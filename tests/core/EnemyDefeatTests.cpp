@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：EnemyDefeatTests.cpp
+  功    能：验证敌人战败相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 ActionExecutor、StatusActions、ContentAssembly 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -37,16 +44,37 @@ constexpr DeckEntry kLossStrength{CardId(CardPool::Ironclad, 232)};
 constexpr PlayerId kOwner{1};
 constexpr EntityId kHero{41};
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；why：文本参数。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* why) {
   if (!ok) throw std::runtime_error(why);
 }
 
 // 只准备正式内容的入场状态和牌堆。伤害、行动、复活、刷新与终局均由实战根链产生。
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的状态、执行器、回合。
+  说    明：通过 E、Hero、Stacks 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   BattleState state;
   ActionExecutor executor{state};
   std::optional<TurnManager> turns;
 
+  /***************************************************************************
+    函数名称：Fight
+    功    能：初始化 Fight 对象，接收键、牌组、双人。
+    输入参数：key：查找条目使用的键；deck：玩家永久牌组，默认为 {kHammer, kQuick}；duo：是否双人，
+              默认为 false；seed：用于复现随机序列的种子，默认为 13；privateSeed：私有种子，
+              默认为 std::nullopt；extraEnemy：额外敌人，默认为 std::nullopt。
+    返 回 值：无。
+    说    明：处理过程中调用 BattleContent、state.events.Enable、DrawSystem::SeedShuffleRandom。
+   ***************************************************************************/
   explicit Fight(EncounterGroup key,
                  std::vector<DeckEntry> deck = {kHammer, kQuick},
                  bool duo = false, std::uint64_t seed = 13,
@@ -88,16 +116,51 @@ struct Fight {
     Check(turns->StartFirstRound() == TurnResult::Advanced, "特殊遭遇开战失败");
   }
 
+  /***************************************************************************
+    函数名称：E
+    功    能：获取E信息。
+    输入参数：slot：目标槽位的索引。
+    返 回 值：敌人状态的引用。
+    说    明：以 state.enemies.at(slot) 为依据。
+   ***************************************************************************/
   EnemyState& E(std::size_t slot) { return state.enemies.at(slot); }
+  /***************************************************************************
+    函数名称：Hero
+    功    能：获取角色信息。
+    输入参数：无。
+    返 回 值：玩家状态的引用。
+    说    明：以 state.players.front() 为依据。
+   ***************************************************************************/
   PlayerState& Hero() { return state.players.front(); }
+  /***************************************************************************
+    函数名称：Stacks
+    功    能：查询指定状态的层数。
+    输入参数：target：实体编号；status：状态效果。
+    返 回 值：该状态的层数。
+    说    明：处理过程中调用 StatusSystem::Stacks。
+   ***************************************************************************/
   int Stacks(EntityId target, StatusTypeId status) {
     return StatusSystem::Stacks(state, target, status).value();
   }
+  /***************************************************************************
+    函数名称：Add
+    功    能：向战斗添加实体编号。
+    输入参数：target：实体编号；status：状态效果；count：本次处理的数量。
+    返 回 值：无。
+    说    明：处理过程中调用 Check、StatusSystem::Apply。
+   ***************************************************************************/
   void Add(EntityId target, StatusTypeId status, int count) {
     Check(StatusSystem::Apply(state, kHero, target, status, count) ==
               StatusResult::Changed,
           "准备测试状态失败");
   }
+  /***************************************************************************
+    函数名称：Move
+    功    能：移动测试对象。
+    输入参数：slot：目标槽位的索引。
+    返 回 值：移动。
+    说    明：处理过程中调用 E、Check。
+   ***************************************************************************/
   std::uint32_t Move(std::size_t slot) {
     const auto& e = E(slot);
     Check(
@@ -105,12 +168,26 @@ struct Fight {
         "预告与实际计划不一致");
     return e.intent->moveId;
   }
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：id：待定位的64 位无符号整数；slot：目标槽位的索引，默认为 std::nullopt。
+    返 回 值：出牌是否结算、等待选择、被拒绝或发生故障。
+    说    明：处理过程中调用 E、turns->TryPlay。
+   ***************************************************************************/
   PlayCardResult Play(std::uint64_t id,
                       std::optional<std::size_t> slot = std::nullopt) {
     std::vector<EntityId> targets;
     if (slot) targets.push_back(E(*slot).entity);
     return turns->TryPlay(kOwner, CardInstanceId{id}, targets);
   }
+  /***************************************************************************
+    函数名称：Next
+    功    能：推进测试中的下一步。
+    输入参数：无。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Next() {
     for (const auto& player : state.players) {
       if (!player.isAlive() || player.ready) continue;
@@ -120,11 +197,25 @@ struct Fight {
     }
     throw std::runtime_error("玩家回合未推进");
   }
+  /***************************************************************************
+    函数名称：Events
+    功    能：获取事件信息。
+    输入参数：无。
+    返 回 值：战斗事件列表。
+    说    明：以 state.events.BuildBatch(state.stamp) 为依据。
+   ***************************************************************************/
   std::vector<BattleEvent> Events() {
     return state.events.BuildBatch(state.stamp);
   }
 };
 
+/***************************************************************************
+  函数名称：GhoulRevival
+  功    能：食尸鬼复活。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 f.E、Check、f.Move。
+ ***************************************************************************/
 void GhoulRevival() {
   Fight f(kGhouls);
   auto& pick = f.E(0);
@@ -193,6 +284,13 @@ void GhoulRevival() {
         "E02 真正死亡必须只发出一次死亡事件");
 }
 
+/***************************************************************************
+  函数名称：GhoulCancellation
+  功    能：食尸鬼取消。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 later.Add、Check、later.Play。
+ ***************************************************************************/
 void GhoulCancellation() {
   Fight later(kGhouls, {kSweep, kHammer});
   later.Add(kHero, kStrengthStatus, 4);  // 13 点群攻，背筐者以 8 格挡存活。
@@ -237,6 +335,13 @@ void GhoulCancellation() {
         "E02 同一群攻使所有食尸鬼归零时不得复活或给假死者击杀归属");
 }
 
+/***************************************************************************
+  函数名称：LinkedRevenge
+  功    能：关联复仇。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 f.E、Check、f.Play。
+ ***************************************************************************/
 void LinkedRevenge() {
   Fight f(kLinked, {kSweep, kQuick});
   f.E(0).hp = f.E(1).hp = 9;
@@ -277,6 +382,13 @@ void LinkedRevenge() {
         "S12 A4 不攻击，每次执行分别为目标减敏并给存活单位加力");
 }
 
+/***************************************************************************
+  函数名称：LinkedRepeatAndVictory
+  功    能：关联重复与胜利。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 f.Add、Check、f.Play。
+ ***************************************************************************/
 void LinkedRepeatAndVictory() {
   Fight f(kLinked);
   f.Add(kHero, kStrengthStatus, 3);
@@ -326,6 +438,13 @@ void LinkedRepeatAndVictory() {
   }
 }
 
+/***************************************************************************
+  函数名称：LinkedAlternateBatches
+  功    能：关联备选批次。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 echo.E、Check、echo.Play。
+ ***************************************************************************/
 void LinkedAlternateBatches() {
   Fight echo(kLinked, {kEcho});
   echo.E(0).hp = echo.E(1).hp = 10;
@@ -357,6 +476,13 @@ void LinkedAlternateBatches() {
         "S12 链接终局不可计入回响或击杀奖励");
 }
 
+/***************************************************************************
+  函数名称：LinkedPoison
+  功    能：关联中毒。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 f.Add、f.E、f.Next。
+ ***************************************************************************/
 void LinkedPoison() {
   Fight f(kLinked);
   f.Add(f.E(0).entity, kPoisonStatus, 35);
@@ -371,6 +497,13 @@ void LinkedPoison() {
         "S12 毒死后的复活时点错误");
 }
 
+/***************************************************************************
+  函数名称：GhoulPoison
+  功    能：食尸鬼中毒。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 f.Add、f.E、f.Next。
+ ***************************************************************************/
 void GhoulPoison() {
   Fight f(kGhouls);
   f.Add(f.E(0).entity, kPoisonStatus, 13);
@@ -383,6 +516,13 @@ void GhoulPoison() {
         "E02 毒死后应空过复活阶段且不保留毒层");
 }
 
+/***************************************************************************
+  函数名称：DuoRevival
+  功    能：双人复活。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 f.Add、Check、f.E。
+ ***************************************************************************/
 void DuoRevival() {
   {
     Fight f(kGhouls, {kHammer}, true);
@@ -418,6 +558,13 @@ void DuoRevival() {
   }
 }
 
+/***************************************************************************
+  函数名称：DoctorMinions
+  功    能：医生随从。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、f.E、f.Stacks。
+ ***************************************************************************/
 void DoctorMinions() {
   for (bool duo : {false, true}) {
     Fight f(kDoctor, {kHammer, kQuick}, duo);
@@ -450,6 +597,13 @@ void DoctorMinions() {
   }
 }
 
+/***************************************************************************
+  函数名称：SwordsmanReflection
+  功    能：剑士反射。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、split.E、split.Add。
+ ***************************************************************************/
 void SwordsmanReflection() {
   constexpr DeckEntry feed{CardId(CardPool::Ironclad, 302)};
   const auto deaths = [](Fight& fight) {
@@ -664,6 +818,13 @@ void SwordsmanReflection() {
         "S07 剑士行动前毒死，倒影不得按已排定意图行动或冒领击杀");
 }
 
+/***************************************************************************
+  函数名称：TimedBarrels
+  功    能：限时火药桶。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 FindMonster、Check、barrel->FindMove。
+ ***************************************************************************/
 void TimedBarrels() {
   constexpr auto hidden = 1161u, warning = 1163u, hissing = 1162u;
   const auto* barrel = FindMonster(116);
@@ -734,6 +895,13 @@ void TimedBarrels() {
         "S04 晕眩结束后应补执行防护，再进铁镐");
 }
 
+/***************************************************************************
+  函数名称：EarlyBarrels
+  功    能：提前火药桶。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 shield.Next、shield.E、Check。
+ ***************************************************************************/
 void EarlyBarrels() {
   Fight shield(kBarrels);
   shield.Next();
@@ -805,6 +973,13 @@ void EarlyBarrels() {
         "S04 多次晕眩只空过一次，之后继续原招");
 }
 
+/***************************************************************************
+  函数名称：BarrelDamageHooks
+  功    能：火药桶伤害钩子。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、f.Play、f.Add。
+ ***************************************************************************/
 void BarrelDamageHooks() {
   Fight f(kBarrels, {kLossStrength, kQuick});
   Check(f.Play(1) == PlayCardResult::Resolved, "未能注册角色失血触发器");
@@ -835,6 +1010,13 @@ void BarrelDamageHooks() {
         "S04 非终局时出牌者阵亡，队友的失血响应仍需执行");
 }
 
+/***************************************************************************
+  函数名称：BarrelOutcomes
+  功    能：火药桶结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、direct.Play、direct.Hero。
+ ***************************************************************************/
 void BarrelOutcomes() {
   Fight direct(kBarrels, {{kHammer.definition, true}});
   Check(direct.Play(1, 0) == PlayCardResult::VictoryLocked &&
@@ -873,6 +1055,13 @@ void BarrelOutcomes() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行敌人战败相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     GhoulRevival();

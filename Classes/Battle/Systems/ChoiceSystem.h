@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：ChoiceSystem.h
-  功    能：声明中途选择的候选项、请求生命周期、回应校验与选牌移动规则。
-  调用关系：ActionExecutor 持有 ChoiceSession；选择行为调用规则层。
-  说    明：调度由执行器负责；本规则层不读取网络或 UI，不改变阶段。
+  功    能：声明用于建立选择请求，检查答复并移动所选卡牌的接口和数据类型。
+  调用关系：ActionExecutor持有ChoiceSession；选择行为调用规则层。
+  说    明：调度由执行器负责；本规则层不读取网络或UI，不改变阶段。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CHOICE_SYSTEM_H_
 #define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CHOICE_SYSTEM_H_
@@ -20,16 +20,28 @@ struct BattleState;
 struct CardInstance;
 
 // 确认实例唯一、只属于本人指定牌区。只在本次访问中使用返回值。
+/***************************************************************************
+  函数名称：ChoiceSourceCard
+  功    能：取得选择来源牌。
+  输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号；source：牌区。
+  返 回 值：卡牌实例指针。
+  说    明：用于战斗规则中的建立选择请求，检查答复并移动所选卡牌。
+ ***************************************************************************/
 const CardInstance* ChoiceSourceCard(const BattleState& state, PlayerId owner,
                                      CardInstanceId id, CardZone source);
 
 // 与公共 ChoiceView.options 一致；强类型 ID 防止把卡牌当作实体。
+/***************************************************************************
+  类型名称：ChoiceOption
+  功    能：为选择项定义类型别名。
+  说    明：通过 variant 保存一个分支，调用方按实际类型访问。
+ ***************************************************************************/
 using ChoiceOption = std::variant<EntityId, CardInstanceId>;
 
 /***************************************************************************
   类型名称：PendingChoice
   功    能：保存当前唯一尚未消费的选择请求。
-  说    明：全部是值数据；可由未来快照转换为公共 ChoiceView。
+  说    明：包含 battle、request、owner、rule、options 等字段。
  ***************************************************************************/
 struct PendingChoice {
   BattleId battle{};
@@ -47,8 +59,8 @@ struct PendingChoice {
 
 /***************************************************************************
   类型名称：ChoiceSelection
-  功    能：保存已通过 ChoiceSession 校验的一次回应。
-  说    明：仅供核心内部传递，不是网络身份认证凭据；恢复时按 ID 查找。
+  功    能：保存已通过ChoiceSession校验的一次回应。
+  说    明：仅供核心内部传递，不是网络身份认证凭据；恢复时按ID查找。
  ***************************************************************************/
 struct ChoiceSelection {
   BattleId battle{};
@@ -61,7 +73,7 @@ struct ChoiceSelection {
 /***************************************************************************
   类型名称：ChoiceOpenResult
   功    能：区分打开等待、空结果、无法满足以及错误。
-  说    明：Unavailable 表示候选不足最小值，未来行为须按内容空结果规则处理。
+  说    明：取值包括 Opened、Empty、Unavailable、Busy、Closed 等。
  ***************************************************************************/
 enum class ChoiceOpenResult {
   Opened,
@@ -95,7 +107,7 @@ enum class ChoiceReplyResult {
 /***************************************************************************
   类型名称：ChoiceReply
   功    能：返回回应结果及可选的合法选择数据。
-  说    明：只有 Accepted 携带 selection；调用方不得使用未校验的网络值。
+  说    明：只有Accepted携带selection；调用方不得使用未校验的网络值。
  ***************************************************************************/
 struct ChoiceReply {
   ChoiceReplyResult result = ChoiceReplyResult::NoPending;
@@ -104,7 +116,7 @@ struct ChoiceReply {
 
 /***************************************************************************
   类型名称：ChoiceSession
-  功    能：维护一场战斗唯一等待请求及单调增长的请求 ID。
+  功    能：维护一场战斗唯一等待请求及单调增长的请求ID。
   说    明：每场只创建一个，不可复制；房主执行线程串行调用。
  ***************************************************************************/
 class ChoiceSession {
@@ -112,20 +124,38 @@ class ChoiceSession {
   /***************************************************************************
     函数名称：ChoiceSession
     功    能：绑定战斗身份。
-    输入参数：battle：本场唯一 BattleId。
+    输入参数：battle：本场唯一BattleId。
     返 回 值：无。
-    说    明：请求编号从 1 开始；跨场靠 BattleId 区分。
+    说    明：请求编号从1开始；跨场靠BattleId区分。
    ***************************************************************************/
   explicit ChoiceSession(BattleId battle) : battle_(battle) {}
+  /***************************************************************************
+    函数名称：ChoiceSession
+    功    能：禁止复制构造 ChoiceSession 对象。
+    输入参数：未命名参数：用于声明被禁止的复制操作的同类对象。
+    返 回 值：无。
+    说    明：通过 delete 禁止调用此特殊成员函数。
+   ***************************************************************************/
   ChoiceSession(const ChoiceSession&) = delete;
+  /***************************************************************************
+    函数名称：operator=
+    功    能：禁止复制赋值 ChoiceSession 对象。
+    输入参数：未命名参数：用于声明被禁止的复制操作的同类对象。
+    返 回 值：无，调用在编译期被禁止。
+    说    明：通过 delete 禁止调用此特殊成员函数。
+   ***************************************************************************/
   ChoiceSession& operator=(const ChoiceSession&) = delete;
 
   /***************************************************************************
     函数名称：Open
     功    能：从当前真实状态生成合法候选并建立等待。
-    输入参数：state：战斗；owner：选择归属席位；rule：选择约束。
-    返 回 值：ChoiceOpenResult。
-    说    明：不自动降低 minCount；没有实际需要时不分配请求 ID。
+    输入参数：state：战斗状态；owner：选择归属席位；rule：选择约束；
+              allowed_definitions：允许出现的卡牌定义集合，默认为 std::nullopt；
+              allowed_instances：允许选择的实例集合，默认为 std::nullopt；
+              generated_options：生成选项，默认为 {}；
+              exclude_deck_bound：是否排除绑定永久牌组的牌，默认为 false。
+    返 回 值：选择请求的建立结果。
+    说    明：不自动降低minCount；没有实际需要时不分配请求ID。
    ***************************************************************************/
   ChoiceOpenResult Open(
       const BattleState& state, PlayerId owner, const TargetRule& rule,
@@ -139,8 +169,9 @@ class ChoiceSession {
   /***************************************************************************
     函数名称：Submit
     功    能：验证回应并一次性消费匹配的请求。
-    输入参数：state：真实战斗；battle/request：回应标识；owner：已认证席位；values：选择值。
-    返 回 值：ChoiceReply。
+    输入参数：state：真实战斗；battle：战斗场次；request：选择请求编号；owner：已认证席位；
+              values：按选择顺序提交的选项。
+    返 回 值：选择答复。
     说    明：同时核对原候选及实时候选；拒绝时保留等待。
    ***************************************************************************/
   ChoiceReply Submit(const BattleState& state, BattleId battle,
@@ -169,7 +200,7 @@ class ChoiceSession {
     函数名称：hasPending
     功    能：查询是否有等待请求。
     输入参数：无。
-    返 回 值：有等待则 true。
+    返 回 值：有等待则true。
     说    明：不复制候选列表。
    ***************************************************************************/
   bool hasPending() const noexcept { return pending_.has_value(); }
@@ -191,22 +222,29 @@ enum class ChoiceMoveResult { Moved, InvalidSelection, Closed, InternalFault };
 /***************************************************************************
   函数名称：MoveSelectedHandCards
   功    能：按回应声明顺序将合法选择的本人手牌弃置或消耗。
-  输入参数：state：真实战斗；selection：已接受回应；destination：Discard 或 Exhaust。
-  返 回 值：ChoiceMoveResult。
-  说    明：先验证全部 ID，再在牌区副本中通过统一 Move 规则准备，成功才提交。
+  输入参数：state：真实战斗；selection：已接受回应；destination：Discard或Exhaust。
+  返 回 值：选择移动结果。
+  说    明：先验证全部ID，再在牌区副本中通过统一Move规则准备，成功才提交。
  ***************************************************************************/
 ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
                                        const ChoiceSelection& selection,
                                        CardZone destination);
 
 /***************************************************************************
-  函数名称：ValidAutomaticCardSelection / ApplyAutomaticCardSelection
+  函数名称：ValidAutomaticCardSelection
   功    能：验证并执行可信自动选牌规格。
-  输入参数：spec；state/owner：当前房主状态与本人席位。
-  返 回 值：规格是否合法 / 执行结果。
-  说    明：随机状态与牌区仅在整批成功后提交，不使用客户端选择凭据。
+  输入参数：spec：待解释的效果规格。
+  返 回 值：规格是否合法/执行结果。
+  说    明：用于战斗规则中的建立选择请求，检查答复并移动所选卡牌。
  ***************************************************************************/
 bool ValidAutomaticCardSelection(const AutomaticCardSelectionSpec& spec);
+/***************************************************************************
+  函数名称：ApplyAutomaticCardSelection
+  功    能：在当前真实牌区筛选并随机选一张或全部，原子提交移牌。
+  输入参数：state：战斗状态，通过引用传入；owner：玩家身份；spec：待解释的效果规格。
+  返 回 值：成功、关闭或故障。
+  说    明：用于战斗规则中的建立选择请求，检查答复并移动所选卡牌。
+ ***************************************************************************/
 ChoiceMoveResult ApplyAutomaticCardSelection(
     BattleState& state, PlayerId owner, const AutomaticCardSelectionSpec& spec);
 

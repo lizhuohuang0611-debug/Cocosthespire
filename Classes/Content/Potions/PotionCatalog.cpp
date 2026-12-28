@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：PotionCatalog.cpp
+  功    能：实现提供药水目录、战斗规则及库存操作。
+  调用关系：GameSession、TutorialScenario、AdventureResources 引用本文件的实现，
+            主要使用 StatusIds 中的声明。
+  说    明：对应 PotionCatalog.h 的接口，文件内辅助逻辑服务于提供药水目录、战斗规则及库存操作。
+ ***************************************************************************/
 #include "Content/Potions/PotionCatalog.h"
 
 #include <algorithm>
@@ -9,20 +16,44 @@
 
 namespace cts::content {
 namespace {
+/***************************************************************************
+  类型名称：Id
+  功    能：为编号定义类型别名。
+  说    明：对应 PotionId，用于游戏内容中的编号。
+ ***************************************************************************/
 using Id = PotionId;
 using namespace battle;
 
 constexpr ContentRuleId kBloodPotionHealRule{6001};
 constexpr int kBloodHeal = 20, kFruitJuiceMaxHp = 5, kRevivalHeal = 25;
 
+/***************************************************************************
+  函数名称：PercentOf
+  功    能：取得百分比的。
+  输入参数：amount：本次数值变化量；percent：百分比。
+  返 回 值：百分比的。
+  说    明：用于游戏内容中的提供药水目录、战斗规则及库存操作。
+ ***************************************************************************/
 int PercentOf(int amount, int percent) {
   return static_cast<int>(
       std::min<std::int64_t>(static_cast<std::int64_t>(amount) * percent / 100,
                              std::numeric_limits<int>::max()));
 }
 
+/***************************************************************************
+  类型名称：BloodPotionHealRule
+  功    能：组织鲜血药水治疗规则的评估。
+  说    明：继承 IContentRule，实现 evaluate。
+ ***************************************************************************/
 class BloodPotionHealRule final : public IContentRule {
  public:
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -48,42 +79,105 @@ constexpr std::array<PotionInfo, 3> kLegacy{{
      0, 0, false, true},
 }};
 
+/***************************************************************************
+  函数名称：HasPotionPool
+  功    能：检查是否存在药水候选池。
+  输入参数：character：角色定义编号。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：用于游戏内容中的提供药水目录、战斗规则及库存操作。
+ ***************************************************************************/
 bool HasPotionPool(CardPool character) {
   return character == CardPool::Ironclad || character == CardPool::Silent ||
          character == CardPool::Ronin;
 }
 
+/***************************************************************************
+  函数名称：FitsCharacter
+  功    能：适配角色。
+  输入参数：character：角色定义编号；info：目录条目。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 HasPotionPool。
+ ***************************************************************************/
 bool FitsCharacter(CardPool character, const PotionInfo* info) {
   return HasPotionPool(character) && info &&
          (!info->character || info->character == character);
 }
 
+/***************************************************************************
+  函数名称：RegularFor
+  功    能：常规对应。
+  输入参数：character：角色定义编号；info：目录条目；allowSaved：是否允许已保存，默认为 false。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 FitsCharacter。
+ ***************************************************************************/
 bool RegularFor(CardPool character, const PotionInfo* info,
                 bool allowSaved = false) {
   return FitsCharacter(character, info) && info->rarity != Rarity::Special &&
          (!info->legacy || allowSaved);
 }
 
+/***************************************************************************
+  函数名称：Actor
+  功    能：取得施放者。
+  输入参数：effect：当前效果。
+  返 回 值：待执行的效果规格。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 EffectSpec Actor(PrimitiveEffect effect) {
   return PrimitiveEffectSpec{TargetBinding::Actor, std::move(effect)};
 }
 
+/***************************************************************************
+  函数名称：Enemy
+  功    能：构造药水的敌人效果配置。
+  输入参数：effect：当前效果。
+  返 回 值：待执行的效果规格。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 EffectSpec Enemy(PrimitiveEffect effect) {
   return PrimitiveEffectSpec{TargetBinding::CommandTargets, std::move(effect)};
 }
 
+/***************************************************************************
+  函数名称：AllEnemies
+  功    能：取得全部敌人。
+  输入参数：effect：当前效果。
+  返 回 值：待执行的效果规格。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 EffectSpec AllEnemies(PrimitiveEffect effect) {
   return PrimitiveEffectSpec{TargetBinding::AllLivingEnemies,
                              std::move(effect)};
 }
 
+/***************************************************************************
+  函数名称：Status
+  功    能：构造药水的状态效果配置。
+  输入参数：id：状态类型编号；stacks：本次涉及的状态层数。
+  返 回 值：待执行的效果规格。
+  说    明：处理过程中调用 Actor。
+ ***************************************************************************/
 EffectSpec Status(StatusTypeId id, int stacks) {
   return Actor(ApplyStatusSpec{id, stacks});
 }
 
 constexpr TargetRule kSingleEnemy{TargetDomain::LivingEnemies, 1, 1};
+/***************************************************************************
+  类型名称：Runtime
+  功    能：为运行时定义类型别名。
+  说    明：对应 PotionRuntimeEffect，用于游戏内容中的运行时。
+ ***************************************************************************/
 using Runtime = PotionRuntimeEffect;
 
+/***************************************************************************
+  函数名称：Active
+  功    能：构造药水的活跃效果配置。
+  输入参数：id：待定位的编号；effects：按声明顺序排列的效果；targets：按选择顺序提供的目标集合，默认为 {}；
+            aid：是否支援，默认为 false；runtime：运行时，默认为 Runtime::None；
+            amount：本次数值变化量，默认为 0。
+  返 回 值：药水定义。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 PotionDefinition Active(Id id, std::vector<EffectSpec> effects,
                         TargetRule targets = {}, bool aid = false,
                         Runtime runtime = Runtime::None, int amount = 0) {
@@ -97,12 +191,26 @@ PotionDefinition Active(Id id, std::vector<EffectSpec> effects,
           aid};
 }
 
+/***************************************************************************
+  函数名称：Aids
+  功    能：构造药水的援助效果配置。
+  输入参数：id：待定位的编号；effects：按声明顺序排列的效果。
+  返 回 值：药水定义。
+  说    明：处理过程中调用 Active。
+ ***************************************************************************/
 PotionDefinition Aids(Id id, std::vector<EffectSpec> effects) {
   return Active(id, std::move(effects), {}, true);
 }
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：PotionCatalog
+  功    能：取得药水目录。
+  输入参数：无。
+  返 回 值：药水信息列表的引用。
+  说    明：用于游戏内容中的提供药水目录、战斗规则及库存操作。
+ ***************************************************************************/
 const std::vector<PotionInfo>& PotionCatalog() {
   static const std::vector<PotionInfo> catalog{
       {Id::BloodPotion, "鲜血药水", CardPool::Ironclad, kCommon,
@@ -171,6 +279,13 @@ const std::vector<PotionInfo>& PotionCatalog() {
   return catalog;
 }
 
+/***************************************************************************
+  函数名称：FindPotionInfo
+  功    能：查找药水信息。
+  输入参数：id：药水编号。
+  返 回 值：药水信息指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 PotionCatalog。
+ ***************************************************************************/
 const PotionInfo* FindPotionInfo(PotionId id) {
   for (const auto& info : PotionCatalog())
     if (info.id == id) return &info;
@@ -179,6 +294,13 @@ const PotionInfo* FindPotionInfo(PotionId id) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FindPotionBattleDefinition
+  功    能：查找药水战斗定义。
+  输入参数：id：药水定义编号。
+  返 回 值：药水定义指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 Active、Actor、Status。
+ ***************************************************************************/
 const PotionDefinition* FindPotionBattleDefinition(PotionDefinitionId id) {
   static const std::array<PotionDefinition, 35> definitions{{
       Active(Id::BloodPotion,
@@ -250,17 +372,38 @@ const PotionDefinition* FindPotionBattleDefinition(PotionDefinitionId id) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：PotionInfo::CanUseInBattle
+  功    能：判断能否使用中的战斗。
+  输入参数：无。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 FindPotionBattleDefinition。
+ ***************************************************************************/
 bool PotionInfo::CanUseInBattle() const {
   const auto* definition =
       FindPotionBattleDefinition(static_cast<PotionDefinitionId>(id));
   return definition && definition->active;
 }
 
+/***************************************************************************
+  函数名称：FindPotionRule
+  功    能：查找药水规则。
+  输入参数：id：待定位的内容规则编号。
+  返 回 值：I内容规则指针。
+  说    明：用于游戏内容中的提供药水目录、战斗规则及库存操作。
+ ***************************************************************************/
 const IContentRule* FindPotionRule(ContentRuleId id) {
   static const BloodPotionHealRule rule;
   return id == kBloodPotionHealRule ? &rule : nullptr;
 }
 
+/***************************************************************************
+  函数名称：PotionCandidates
+  功    能：取得药水候选。
+  输入参数：character：角色定义编号；rarity：稀有度。
+  返 回 值：药水编号列表。
+  说    明：处理过程中调用 PotionCatalog、RegularFor。
+ ***************************************************************************/
 std::vector<PotionId> PotionCandidates(CardPool character, Rarity rarity) {
   std::vector<PotionId> ids;
   if (rarity != kCommon && rarity != kUncommon && rarity != kRare) return ids;
@@ -271,6 +414,13 @@ std::vector<PotionId> PotionCandidates(CardPool character, Rarity rarity) {
   return ids;
 }
 
+/***************************************************************************
+  函数名称：RollPotion
+  功    能：取得随机抽取药水。
+  输入参数：character：角色定义编号；rarity：稀有度；random：用于候选抽取的随机源。
+  返 回 值：药水编号，未取得结果时为空。
+  说    明：处理过程中调用 HasPotionPool、random.uniformIndex、PotionCandidates。
+ ***************************************************************************/
 std::optional<PotionId> RollPotion(CardPool character,
                                    std::optional<Rarity> rarity,
                                    DecisionRandom& random) {
@@ -288,11 +438,25 @@ std::optional<PotionId> RollPotion(CardPool character,
                              : std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：PotionInventory::Offer
+  功    能：候选奖励。
+  输入参数：id：药水编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 RegularFor、FindPotionInfo、OfferSaved。
+ ***************************************************************************/
 bool PotionInventory::Offer(PotionId id) {
   if (!RegularFor(character_, FindPotionInfo(id))) return false;
   return OfferSaved(id);
 }
 
+/***************************************************************************
+  函数名称：PotionInventory::OfferSaved
+  功    能：候选奖励已保存。
+  输入参数：id：药水编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 RegularFor、FindPotionInfo。
+ ***************************************************************************/
 bool PotionInventory::OfferSaved(PotionId id) {
   if (pending_ || !canGainPotion ||
       !RegularFor(character_, FindPotionInfo(id), true))
@@ -301,6 +465,13 @@ bool PotionInventory::OfferSaved(PotionId id) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：PotionInventory::Add
+  功    能：添加或替换一瓶药水。
+  输入参数：id：药水编号；replace：替换的库存槽位。
+  返 回 值：添加、替换、拒绝或无效等库存处理结果。
+  说    明：替换操作要求库存已满且下标合法。
+ ***************************************************************************/
 PotionResult PotionInventory::Add(PotionId id,
                                   std::optional<std::size_t> replace) {
   if (!canGainPotion) return PotionResult::Blocked;
@@ -314,6 +485,13 @@ PotionResult PotionInventory::Add(PotionId id,
   return PotionResult::Added;
 }
 
+/***************************************************************************
+  函数名称：PotionInventory::Take
+  功    能：领取当前待处理的药水。
+  输入参数：replace：替换的库存槽位。
+  返 回 值：库存操作结果，没有待领药水时返回 Invalid。
+  说    明：仅在实际加入或替换成功后清除待领取标记。
+ ***************************************************************************/
 PotionResult PotionInventory::Take(std::optional<std::size_t> replace) {
   if (!pending_) return PotionResult::Invalid;
   const auto result = Add(*pending_, replace);
@@ -322,12 +500,27 @@ PotionResult PotionInventory::Take(std::optional<std::size_t> replace) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：PotionInventory::Skip
+  功    能：跳过。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool PotionInventory::Skip() {
   if (!pending_) return false;
   pending_.reset();
   return true;
 }
 
+/***************************************************************************
+  函数名称：PotionInventory::UseOutsideBattle
+  功    能：使用外部战斗。
+  输入参数：slot：目标槽位的索引；hp：当前生命值；maxHp：生命上限；random：用于候选抽取的随机源；
+            bark：是否标志参数。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 FindPotionInfo、info->CanUseOutsideBattle、next.Consume。
+ ***************************************************************************/
 bool PotionInventory::UseOutsideBattle(std::size_t slot, int& hp, int& maxHp,
                                        DecisionRandom* random, bool bark) {
   if (slot >= held_.size() || hp <= 0 || hp > maxHp) return false;
@@ -365,6 +558,13 @@ bool PotionInventory::UseOutsideBattle(std::size_t slot, int& hp, int& maxHp,
   return Consume(slot);
 }
 
+/***************************************************************************
+  函数名称：PotionInventory::ReviveOutsideBattle
+  功    能：取得复活外部战斗。
+  输入参数：maxHp：生命上限；bark：是否标志参数。
+  返 回 值：复活外部战斗。
+  说    明：处理过程中调用 PercentOf。
+ ***************************************************************************/
 int PotionInventory::ReviveOutsideBattle(int maxHp, bool bark) {
   if (maxHp <= 0) return 0;
   const auto it = std::find(held_.begin(), held_.end(), Id::RevivalPotion);
@@ -373,6 +573,13 @@ int PotionInventory::ReviveOutsideBattle(int maxHp, bool bark) {
   return std::max(1, PercentOf(maxHp, bark ? kRevivalHeal * 2 : kRevivalHeal));
 }
 
+/***************************************************************************
+  函数名称：PotionInventory::ReplaceBattleContents
+  功    能：替换战斗内容。
+  输入参数：contents：内容。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 FitsCharacter、FindPotionInfo。
+ ***************************************************************************/
 bool PotionInventory::ReplaceBattleContents(
     const std::vector<PotionDefinitionId>& contents) {
   if (contents.size() > capacity_) return false;
@@ -387,18 +594,39 @@ bool PotionInventory::ReplaceBattleContents(
   return true;
 }
 
+/***************************************************************************
+  函数名称：PotionInventory::Consume
+  功    能：消耗。
+  输入参数：slot：目标槽位的索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool PotionInventory::Consume(std::size_t slot) {
   if (slot >= held_.size()) return false;
   held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(slot));
   return true;
 }
 
+/***************************************************************************
+  函数名称：PotionInventory::Generate
+  功    能：将新生成的药水加入库存。
+  输入参数：id：药水编号。
+  返 回 值：添加结果，存在待领药水或品种不适用时返回 Invalid。
+  说    明：先按角色和药水目录核对候选，再调用 Add。
+ ***************************************************************************/
 PotionResult PotionInventory::Generate(PotionId id) {
   if (pending_ || !RegularFor(character_, FindPotionInfo(id)))
     return PotionResult::Invalid;
   return Add(id);
 }
 
+/***************************************************************************
+  函数名称：PotionInventory::GenerateWine
+  功    能：生成葡萄酒。
+  输入参数：无。
+  返 回 值：药水结果。
+  说    明：处理过程中调用 Add。
+ ***************************************************************************/
 PotionResult PotionInventory::GenerateWine() {
   if (pending_ || character_ != CardPool::Ronin) return PotionResult::Invalid;
   return Add(PotionId::BottleOfWine);

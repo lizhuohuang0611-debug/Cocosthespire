@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：AdventureRewards.cpp
+  功    能：实现处理战后奖励、商店交易、药水和首领遗物。
+  调用关系：AdventureRun 在房间与战后奖励阶段调用商店、遗物池及药水接口。
+  说    明：按席位和房间核对交易，候选生成与领取分开处理。
+ ***************************************************************************/
 #include "Content/AdventureRun.h"
 
 #include <algorithm>
@@ -12,13 +18,33 @@ namespace {
 using namespace cts::battle;
 
 // 每一来源按席位、阶段、节点独立派生，开店、掉落和首领奖励互不改变抽取顺序。
+/***************************************************************************
+  类型名称：RoomRandom
+  功    能：保存房间随机相关的随机。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 class RoomRandom final : public DecisionRandom {
  public:
+  /***************************************************************************
+    函数名称：RoomRandom
+    功    能：初始化 RoomRandom 对象，接收种子、玩家、章节。
+    输入参数：seed：用于复现随机序列的种子；player：玩家身份；stage：当前章节；node：当前章节的房间编号；
+              domain：允许选择的目标范围。
+    返 回 值：无。
+    说    明：由 RoomRandom 提供，使用当前实例的状态。
+   ***************************************************************************/
   RoomRandom(std::uint64_t seed, PlayerId player, int stage, MapNodeId node,
              unsigned domain)
       : random_(
             seed ^ (static_cast<std::uint64_t>(player) * 0x9E3779B97F4A7C15ULL),
             stage, domain + static_cast<unsigned>(node)) {}
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：处理过程中调用 random_.Below。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     return static_cast<std::uint32_t>(random_.Below(static_cast<int>(count)));
   }
@@ -36,11 +62,25 @@ constexpr auto kStar = GeneralBossRelicId(13);
 constexpr auto kCage = GeneralBossRelicId(14);
 constexpr auto kBox = GeneralBossRelicId(15);
 
+/***************************************************************************
+  函数名称：BasicStrikeOrDefend
+  功    能：基础打击或防御。
+  输入参数：entry：当前记录；pool：可选条目的候选池。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 bool BasicStrikeOrDefend(const DeckEntry& entry, CardPool pool) {
   return entry.definition == CardId(pool, 1) ||
          entry.definition == CardId(pool, 2);
 }
 
+/***************************************************************************
+  函数名称：IsEditable
+  功    能：判断是否可编辑。
+  输入参数：entry：当前记录。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 FindCardInfo、CanRemoveEventCard。
+ ***************************************************************************/
 bool IsEditable(const DeckEntry& entry) {
   const auto* card = FindCardInfo(entry.definition);
   return card && card->pool != CardPool::Event &&
@@ -48,6 +88,13 @@ bool IsEditable(const DeckEntry& entry) {
          CanRemoveEventCard(entry);
 }
 
+/***************************************************************************
+  函数名称：Transform
+  功    能：变换。
+  输入参数：entry：当前记录；upgraded：是否使用升级形态；duo：是否双人；random：用于候选抽取的随机源。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 IsEditable、TransformCandidates、random.uniformIndex。
+ ***************************************************************************/
 bool Transform(DeckEntry& entry, bool upgraded, bool duo,
                DecisionRandom& random) {
   if (!IsEditable(entry)) return false;
@@ -65,6 +112,13 @@ bool Transform(DeckEntry& entry, bool upgraded, bool duo,
   return true;
 }
 
+/***************************************************************************
+  函数名称：HasBossEffect
+  功    能：检查是否存在首领效果。
+  输入参数：id：遗物定义编号。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 GeneralBossRelicId、BattleContent。
+ ***************************************************************************/
 bool HasBossEffect(RelicDefinitionId id) {
   return id == kStamp || id == kStomach || id == kCallingBell ||
          id == kAstrolabe || id == kStar || id == kCage || id == kBox ||
@@ -72,6 +126,13 @@ bool HasBossEffect(RelicDefinitionId id) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：AdventureRun::ApplyCallingBell
+  功    能：应用呼唤铃铛。
+  输入参数：p：玩家冒险数据参数；assets：席位持有的资源。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 AdventureResources::OnCardAdded、rooms_.Rooms、rooms.Map。
+ ***************************************************************************/
 bool AdventureRun::ApplyCallingBell(EventPlayer& p, SeatAssets& assets) const {
   if (!p.canAddCard || p.deck.size() >= 4096) return false;
   p.deck.push_back({kBellCurse, false});
@@ -118,6 +179,13 @@ bool AdventureRun::ApplyCallingBell(EventPlayer& p, SeatAssets& assets) const {
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::IssueBossOffer
+  功    能：为当前玩家发放首领遗物候选。
+  输入参数：p：玩家冒险数据参数；assets：席位持有的资源；boss：当前首领。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 rooms_.Rooms、assets.bosses.Issued、assets.bosses.Open。
+ ***************************************************************************/
 bool AdventureRun::IssueBossOffer(const EventPlayer& p, SeatAssets& assets,
                                   StageBoss boss) const {
   const auto& map = rooms_.Rooms().Map();
@@ -156,6 +224,13 @@ bool AdventureRun::IssueBossOffer(const EventPlayer& p, SeatAssets& assets,
   return assets.bosses.Open(boss, p.deck, random, excluded) != nullptr;
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::RequiresBossChoice
+  功    能：需要首领选择。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 rooms_.Rooms、rooms.Current、rooms.Visited。
+ ***************************************************************************/
 bool AdventureRun::RequiresBossChoice() const {
   const auto& rooms = rooms_.Rooms();
   if (!battleCleared_ || !rooms.Current() ||
@@ -170,6 +245,13 @@ bool AdventureRun::RequiresBossChoice() const {
   return false;
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::OpenBossRelics
+  功    能：打开首领战后的遗物奖励。
+  输入参数：player：玩家身份。
+  返 回 值：当前候选遗物，不能领取时为空。
+  说    明：按席位核对本场首领奖励。
+ ***************************************************************************/
 std::optional<BossRelicOffer> AdventureRun::OpenBossRelics(PlayerId player) {
   if (statistics_.abandoned) return std::nullopt;
   const auto& rooms = rooms_.Rooms();
@@ -187,6 +269,13 @@ std::optional<BossRelicOffer> AdventureRun::OpenBossRelics(PlayerId player) {
   return *assets.bosses.Issued(*rooms.Map().boss);
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::ChooseBossRelic
+  功    能：领取首领遗物并处理相关选择。
+  输入参数：player：玩家身份；boss：当前首领；id：遗物定义编号；targets：按选择顺序提供的目标集合。
+  返 回 值：领取成功时为 true，否则为 false。
+  说    明：核对当前首领房和奖励阶段，目标下标以选择前的永久牌组为准。
+ ***************************************************************************/
 bool AdventureRun::ChooseBossRelic(PlayerId player, StageBoss boss,
                                    RelicDefinitionId id,
                                    const std::vector<std::size_t>& targets) {
@@ -266,6 +355,13 @@ bool AdventureRun::ChooseBossRelic(PlayerId player, StageBoss boss,
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::PayCombatLoot
+  功    能：支付战斗战利品。
+  输入参数：p：玩家冒险数据参数；type：要处理的类别。
+  返 回 值：无。
+  说    明：处理过程中调用 rooms_.Rooms、rooms.Map、rooms.Current。
+ ***************************************************************************/
 void AdventureRun::PayCombatLoot(EventPlayer& p, RoomType type) {
   const auto& rooms = rooms_.Rooms();
   auto& assets = resources_.assets_.at(p.player);
@@ -293,6 +389,13 @@ void AdventureRun::PayCombatLoot(EventPlayer& p, RoomType type) {
   }
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::ConsumeBenefits
+  功    能：消耗收益。
+  输入参数：p：玩家冒险数据参数；dragon：是否为巨龙战；victory：是否获胜。
+  返 回 值：无。
+  说    明：前置条件不满足时直接返回 false。
+ ***************************************************************************/
 void AdventureRun::ConsumeBenefits(EventPlayer& p, bool dragon, bool victory) {
   auto& pending = resources_.assets_.at(p.player).pending;
   pending.erase(
@@ -312,6 +415,13 @@ void AdventureRun::ConsumeBenefits(EventPlayer& p, bool dragon, bool victory) {
       pending.end());
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::PrepareShop
+  功    能：为每个玩家生成独立的商店库存。
+  输入参数：resources：各席位的冒险资源；stage：当前章节；node：当前章节的房间编号。
+  返 回 值：全部玩家的商品数量符合要求时为 true，否则为 false。
+  说    明：按席位、章节和节点派生随机流，要求六张卡牌和三瓶药水。
+ ***************************************************************************/
 bool AdventureRun::PrepareShop(AdventureResources& resources, int stage,
                                MapNodeId node) const {
   for (const auto& p : resources.Players()) {
@@ -325,6 +435,13 @@ bool AdventureRun::PrepareShop(AdventureResources& resources, int stage,
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::CurrentShop
+  功    能：核对玩家正在访问的商店。
+  输入参数：player：玩家身份；stage：当前章节；node：当前章节的房间编号。
+  返 回 值：当前席位、章节和节点都匹配时为 true，否则为 false。
+  说    明：购买和删牌服务使用同一房间校验。
+ ***************************************************************************/
 bool AdventureRun::CurrentShop(PlayerId player, int stage,
                                MapNodeId node) const {
   const auto& rooms = rooms_.Rooms();
@@ -335,6 +452,13 @@ bool AdventureRun::CurrentShop(PlayerId player, int stage,
          assets->shops.count({stage, node});
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::Stock
+  功    能：查询指定席位的商店商品。
+  输入参数：player：玩家身份。
+  返 回 值：包含当前价格的商品清单，无法查询时为空。
+  说    明：按玩家、章节和节点锁定库存，成交前重新计算价格。
+ ***************************************************************************/
 std::optional<ShopStock> AdventureRun::Stock(PlayerId player) const {
   const auto stage = rooms_.Rooms().Map().stage;
   const auto node = rooms_.Rooms().Current();
@@ -350,6 +474,13 @@ std::optional<ShopStock> AdventureRun::Stock(PlayerId player) const {
   return stock;
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::BuyCard
+  功    能：购买当前商店的指定卡牌。
+  输入参数：player：玩家身份；stage：当前章节；node：当前章节的房间编号；index：目标索引。
+  返 回 值：交易成功时为 true，否则为 false。
+  说    明：核对商店身份、售出状态、牌组容量和购买条件。
+ ***************************************************************************/
 bool AdventureRun::BuyCard(PlayerId player, int stage, MapNodeId node,
                            std::size_t index) {
   if (!CurrentShop(player, stage, node)) return false;
@@ -373,6 +504,14 @@ bool AdventureRun::BuyCard(PlayerId player, int stage, MapNodeId node,
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::BuyPotion
+  功    能：购买当前商店的指定药水。
+  输入参数：player：玩家身份；stage：当前章节；node：当前章节的房间编号；index：目标索引；
+            replace：替换的库存槽位。
+  返 回 值：交易成功时为 true，否则为 false。
+  说    明：库存已满或传入替换下标时拒绝购买。
+ ***************************************************************************/
 bool AdventureRun::BuyPotion(PlayerId player, int stage, MapNodeId node,
                              std::size_t index,
                              std::optional<std::size_t> replace) {
@@ -398,6 +537,13 @@ bool AdventureRun::BuyPotion(PlayerId player, int stage, MapNodeId node,
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::UsePotionOutsideBattle
+  功    能：在战斗外使用指定槽位的药水。
+  输入参数：player：玩家身份；slot：目标槽位的索引。
+  返 回 值：使用成功时为 true，否则为 false。
+  说    明：检查当前阶段和库存，混沌药水还需允许补充药水。
+ ***************************************************************************/
 bool AdventureRun::UsePotionOutsideBattle(PlayerId player, std::size_t slot) {
   auto* p = resources_.Find(player);
   if (statistics_.abandoned || session_ || won_ || !p) return false;
@@ -416,6 +562,13 @@ bool AdventureRun::UsePotionOutsideBattle(PlayerId player, std::size_t slot) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureRun::RevealPotion
+  功    能：揭示指定玩家的待领药水。
+  输入参数：player：玩家身份；source：操作来源。
+  返 回 值：当前奖励的药水编号，没有可展示的药水时为空。
+  说    明：可指定奖励来源，未指定时按旧单机请求优先及队列顺序处理。
+ ***************************************************************************/
 std::optional<PotionId> AdventureRun::RevealPotion(
     PlayerId player, std::optional<PotionRewardSource> source) {
   const auto* p = resources_.Find(player);

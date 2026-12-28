@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：ActionExecutorTests.cpp
+  功    能：验证行为执行器相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 ActionExecutor、ActionContext、BattleState 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 // 文件职责：验证行为执行器的运行顺序、状态修改和故障停止。
 // 调用关系：TestMain.cpp 调用 runActionExecutorTests()；这里构造
 // 测试专用 GameAction 子类并交给执行器，检查实际结果是否符合预期。
@@ -31,12 +38,31 @@ using battle::StepResult;
 
 // 记录执行顺序，并按预定顺序登记后续步骤。
 // 引用只用于同步测试，测试数据的生命周期长于执行器。
+/***************************************************************************
+  类型名称：TraceAction
+  功    能：封装跟踪所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存数值、children。
+ ***************************************************************************/
 class TraceAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：TraceAction
+    功    能：初始化 TraceAction 对象，接收跟踪、数值、children。
+    输入参数：trace：跟踪；value：待处理的值；children：战斗行为对象列表参数，按值移交所有权，默认为 {}。
+    返 回 值：无。
+    说    明：由 TraceAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   TraceAction(std::vector<int>& trace, int value,
               std::vector<std::unique_ptr<GameAction>> children = {})
       : trace_(trace), value_(value), children_(std::move(children)) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进跟踪的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.scheduleFollowUp。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     // 记录当前行为已经执行，再把预先准备的后续行为交给上下文。
     trace_.push_back(value_);
@@ -54,10 +80,29 @@ class TraceAction final : public GameAction {
 
 // 验证行为通过上下文修改的确实是原始战斗状态。
 // 这不是正式能量规则，因而仅存在于测试中。
+/***************************************************************************
+  类型名称：EnergyProbeAction
+  功    能：封装能量探针所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存玩家。
+ ***************************************************************************/
 class EnergyProbeAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：EnergyProbeAction
+    功    能：初始化 EnergyProbeAction 对象，接收玩家。
+    输入参数：player：玩家身份。
+    返 回 值：无。
+    说    明：由 EnergyProbeAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit EnergyProbeAction(PlayerId player) : player_(player) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进能量探针的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.state。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto* player = context.state().findPlayer(player_);
     if (!player) {
@@ -72,10 +117,29 @@ class EnergyProbeAction final : public GameAction {
 };
 
 // 先登记一个后续步骤，再返回故障；该步骤必须被丢弃。
+/***************************************************************************
+  类型名称：FaultProbeAction
+  功    能：封装故障探针所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，通过上下文访问当前战斗。
+ ***************************************************************************/
 class FaultProbeAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：FaultProbeAction
+    功    能：初始化 FaultProbeAction 对象，接收跟踪。
+    输入参数：trace：跟踪。
+    返 回 值：无。
+    说    明：由 FaultProbeAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit FaultProbeAction(std::vector<int>& trace) : trace_(trace) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进故障探针的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.scheduleFollowUp。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     trace_.push_back(7);
     context.scheduleFollowUp(std::make_unique<TraceAction>(trace_, 8));
@@ -87,10 +151,29 @@ class FaultProbeAction final : public GameAction {
 };
 
 // 每次执行都生成新的同类行为，用来验证行为链步数上限。
+/***************************************************************************
+  类型名称：LoopProbeAction
+  功    能：封装循环探针所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，通过上下文访问当前战斗。
+ ***************************************************************************/
 class LoopProbeAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：LoopProbeAction
+    功    能：初始化 LoopProbeAction 对象，接收数量。
+    输入参数：count：本次处理的数量。
+    返 回 值：无。
+    说    明：由 LoopProbeAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit LoopProbeAction(int& count) : count_(count) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进循环探针的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.scheduleFollowUp。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     ++count_;
     context.scheduleFollowUp(std::make_unique<LoopProbeAction>(count_));
@@ -102,8 +185,20 @@ class LoopProbeAction final : public GameAction {
 };
 
 // 故意抛出异常，检查执行器能否把意外异常转化为内部故障。
+/***************************************************************************
+  类型名称：ThrowProbeAction
+  功    能：封装抛出探针所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，通过上下文访问当前战斗。
+ ***************************************************************************/
 class ThrowProbeAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进抛出探针的当前步骤。
+    输入参数：未命名的行为上下文：本步不访问战斗状态；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   StepResult advance(ActionContext&, const ResumeInput&) override {
     throw std::runtime_error("Test action failure");
   }
@@ -111,6 +206,13 @@ class ThrowProbeAction final : public GameAction {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：runActionExecutorTests
+  功    能：执行行为执行器测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 check、executor.runUntilBlocked、executor.lastFault。
+ ***************************************************************************/
 bool runActionExecutorTests() {
   bool passed = true;
   BattleState state;

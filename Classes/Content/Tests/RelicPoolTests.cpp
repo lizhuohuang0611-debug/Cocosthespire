@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：RelicPoolTests.cpp
+  功    能：验证遗物候选池相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 AdventureResources、BattleContent、BossRewards 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <array>
 #include <iostream>
@@ -14,6 +21,11 @@
 namespace {
 using namespace cts::battle;
 using namespace cts::content;
+/***************************************************************************
+  类型名称：Id
+  功    能：为编号定义类型别名。
+  说    明：对应 RelicDefinitionId，用于测试中的编号。
+ ***************************************************************************/
 using Id = RelicDefinitionId;
 constexpr auto iron = CardPool::Ironclad;
 constexpr auto silent = CardPool::Silent;
@@ -21,14 +33,40 @@ constexpr auto regular = RelicSource::Regular;
 constexpr auto shop = RelicSource::Shop;
 constexpr auto design = RelicScope::Design;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  类型名称：Script
+  功    能：保存脚本相关的脚本。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct Script final : DecisionRandom {
+  /***************************************************************************
+    函数名称：Script
+    功    能：初始化 Script 对象，接收脚本。
+    输入参数：script：脚本，默认为 {}。
+    返 回 值：无。
+    说    明：由 Script 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit Script(std::vector<unsigned> script = {})
       : script(std::move(script)) {}
   std::vector<unsigned> script, bounds;
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：处理过程中调用 Check。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     Check(count > 0, "抽取了空池");
     const auto i = bounds.size();
@@ -37,11 +75,25 @@ struct Script final : DecisionRandom {
   }
 };
 
+/***************************************************************************
+  函数名称：Contains
+  功    能：包含。
+  输入参数：items：按顺序写入的元素列表；id：待定位的编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：供遗物候选池相关用例使用。
+ ***************************************************************************/
 bool Contains(const std::vector<RegularRelicCandidate>& items, Id id) {
   return std::any_of(items.begin(), items.end(),
                      [id](const auto& item) { return item.id == id; });
 }
 
+/***************************************************************************
+  函数名称：UnifiedRegistry
+  功    能：统一注册表。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 AllRelics、Check、LookupRelic。
+ ***************************************************************************/
 void UnifiedRegistry() {
   std::set<Id> ids;
   std::set<std::string> codes;
@@ -110,6 +162,13 @@ void UnifiedRegistry() {
         "编号前缀混淆或把设计条目冒充成已完成效果");
 }
 
+/***************************************************************************
+  函数名称：Catalog
+  功    能：目录。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 RelicCatalog、Check、FindRelicInfo。
+ ***************************************************************************/
 void Catalog() {
   RelicSet ids;
   std::set<std::string_view> codes;
@@ -163,6 +222,13 @@ void Catalog() {
   }
 }
 
+/***************************************************************************
+  函数名称：Weights
+  功    能：权重。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CommonRelic、UncommonRelic、RareRelic。
+ ***************************************************************************/
 void Weights() {
   const std::vector<RegularRelicCandidate> three{
       {CommonRelic(1), Rarity::Common},
@@ -208,6 +274,13 @@ void Weights() {
         "耗尽应允许两个占位");
 }
 
+/***************************************************************************
+  函数名称：Offers
+  功    能：候选奖励。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 StarterDeck、GeneralBossRelicId、CommonRelic。
+ ***************************************************************************/
 void Offers() {
   const auto deck = StarterDeck(iron);
   const RelicSet owned{ancient::C03, GeneralBossRelicId(13), CommonRelic(1)};
@@ -261,6 +334,13 @@ void Offers() {
         "折扣应合并后只取整一次");
 }
 
+/***************************************************************************
+  函数名称：Opening
+  功    能：开场。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 AncientOffer::DrawPlayable、offer.preview、StarterDeck。
+ ***************************************************************************/
 void Opening() {
   Script random({1, 0, 0, 0});
   auto offer = AncientOffer::DrawPlayable(iron, true, random).value();
@@ -297,6 +377,13 @@ void Opening() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行遗物候选池相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     UnifiedRegistry();

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：BattleSyncTrackerTests.cpp
+  功    能：验证战斗同步跟踪器相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 BattleSyncTracker、TestSupport 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <initializer_list>
 #include <vector>
 
@@ -14,6 +21,13 @@ namespace {
 constexpr BattleId kBattle{100};
 constexpr BattleId kOtherBattle{200};
 
+/***************************************************************************
+  函数名称：MakeSnapshot
+  功    能：计算战斗快照中的构造快照。
+  输入参数：battle：战斗场次；version：当前版本号；lastEvent：上一次事件；round：当前轮次。
+  返 回 值：当前发布状态的快照副本。
+  说    明：供战斗同步跟踪器相关用例使用。
+ ***************************************************************************/
 BattleSnapshot MakeSnapshot(BattleId battle, BattleVersion version,
                             EventSequence lastEvent, std::uint32_t round) {
   BattleSnapshot snapshot;
@@ -25,6 +39,14 @@ BattleSnapshot MakeSnapshot(BattleId battle, BattleVersion version,
   return snapshot;
 }
 
+/***************************************************************************
+  函数名称：MakeFrame
+  功    能：构造状态帧。
+  输入参数：battle：战斗场次；version：当前版本号；lastEvent：上一次事件；round：当前轮次；
+            sequences：序列。
+  返 回 值：战斗帧。
+  说    明：处理过程中调用 MakeSnapshot。
+ ***************************************************************************/
 BattleFrame MakeFrame(BattleId battle, BattleVersion version,
                       EventSequence lastEvent, std::uint32_t round,
                       std::initializer_list<EventSequence> sequences) {
@@ -41,6 +63,13 @@ BattleFrame MakeFrame(BattleId battle, BattleVersion version,
   return frame;
 }
 
+/***************************************************************************
+  函数名称：SequencesOf
+  功    能：取得序列的。
+  输入参数：outcome：战斗胜负。
+  返 回 值：事件序号列表。
+  说    明：供战斗同步跟踪器相关用例使用。
+ ***************************************************************************/
 std::vector<EventSequence> SequencesOf(const SyncOutcome& outcome) {
   std::vector<EventSequence> result;
   for (const BattleEvent& event : outcome.orderedEvents) {
@@ -49,6 +78,13 @@ std::vector<EventSequence> SequencesOf(const SyncOutcome& outcome) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：TestFirstFrame
+  功    能：验证首个状态帧的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、tracker.CurrentBattle、tracker.AppliedVersion。
+ ***************************************************************************/
 void TestFirstFrame() {
   BattleSyncTracker tracker;
   Check(!tracker.CurrentBattle().has_value(),
@@ -77,6 +113,13 @@ void TestFirstFrame() {
   Check(!tracker.NeedsResync(), "sync: no resync needed after clean frame");
 }
 
+/***************************************************************************
+  函数名称：TestDuplicateAndStaleVersions
+  功    能：验证重复与过期版本的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 tracker.ApplyFrame、MakeFrame、Check。
+ ***************************************************************************/
 void TestDuplicateAndStaleVersions() {
   BattleSyncTracker tracker;
   tracker.ApplyFrame(MakeFrame(kBattle, 1, 3, 1, {1, 2, 3}));
@@ -108,6 +151,13 @@ void TestDuplicateAndStaleVersions() {
         "sync: stale version events do not advance baseline");
 }
 
+/***************************************************************************
+  函数名称：TestOrderingAndDedupe
+  功    能：验证顺序与去重的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 tracker.ApplyFrame、MakeFrame、Check。
+ ***************************************************************************/
 void TestOrderingAndDedupe() {
   BattleSyncTracker tracker;
   tracker.ApplyFrame(MakeFrame(kBattle, 1, 3, 1, {1, 2, 3}));
@@ -129,6 +179,13 @@ void TestOrderingAndDedupe() {
   Check(tracker.LastAppliedEvent() == 7, "sync: baseline 7 after dedupe frame");
 }
 
+/***************************************************************************
+  函数名称：TestGapAndSnapshotRebuild
+  功    能：验证缺口与快照重建的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 tracker.ApplyFrame、MakeFrame、Check。
+ ***************************************************************************/
 void TestGapAndSnapshotRebuild() {
   BattleSyncTracker tracker;
   tracker.ApplyFrame(MakeFrame(kBattle, 1, 3, 1, {1, 2, 3}));
@@ -187,6 +244,13 @@ void TestGapAndSnapshotRebuild() {
         "sync: only new events after baseline played");
 }
 
+/***************************************************************************
+  函数名称：TestApplySnapshotRules
+  功    能：验证应用快照规则的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 tracker.ApplyFrame、MakeFrame、Check。
+ ***************************************************************************/
 void TestApplySnapshotRules() {
   BattleSyncTracker tracker;
   tracker.ApplyFrame(MakeFrame(kBattle, 5, 15, 1, {13, 14, 15}));
@@ -223,6 +287,13 @@ void TestApplySnapshotRules() {
         "sync: newer snapshot resets baseline");
 }
 
+/***************************************************************************
+  函数名称：TestBattleBoundariesAndReset
+  功    能：验证战斗边界与重置的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 tracker.ApplyFrame、MakeFrame、Check。
+ ***************************************************************************/
 void TestBattleBoundariesAndReset() {
   BattleSyncTracker tracker;
   tracker.ApplyFrame(MakeFrame(kOtherBattle, 3, 9, 1, {8, 9}));
@@ -261,6 +332,13 @@ void TestBattleBoundariesAndReset() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RunBattleSyncTrackerTests
+  功    能：执行战斗同步跟踪器测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 TestFirstFrame、TestDuplicateAndStaleVersions、TestOrderingAndDedupe。
+ ***************************************************************************/
 bool RunBattleSyncTrackerTests() {
   TestFirstFrame();
   TestDuplicateAndStaleVersions();

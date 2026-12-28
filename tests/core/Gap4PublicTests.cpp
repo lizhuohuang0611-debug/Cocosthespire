@@ -1,8 +1,8 @@
 ﻿/***************************************************************************
   文件名称：Gap4PublicTests.cpp
-  功    能：真实公共入口、阶段事件和 D 协议转换往返测试。
-  调用关系：CTS 新增独立测试目标，链接生产 Core/Network/Protocol。
-  说    明：历史底座缺少 P5B，必须在实际最新项目中构建与执行。
+  功    能：检查双阶段敌人的公开状态、命令去重和消息编解码。
+  调用关系：CTS新增独立测试目标，链接生产Core/Network/Protocol。
+  说    明：通过构造测试输入并核对结果检查测试用例。
  ***************************************************************************/
 #include <algorithm>
 #include <iostream>
@@ -19,21 +19,35 @@ namespace p = cts::protocol;
 namespace n = cts::network;
 namespace f = cts::test::event_fixture;
 /***************************************************************************
-  函数名称：Require / Count / CheckWire / Check
-  功    能：检查真实首段归零和终局、协议事件及快照、重复命令去重。
-  输入参数：实际条件、公开帧；Check 无。
-  返 回 值：无 / 数量 / 还原帧。
-  说    明：事件与快照必须同一真实发布点，不写内部状态。
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；msg：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
  ***************************************************************************/
 void Require(bool ok, const char* msg) {
   if (!ok) throw std::runtime_error(msg);
 }
+/***************************************************************************
+  函数名称：Count
+  功    能：获取数量信息。
+  输入参数：frame：当前状态帧。
+  返 回 值：数量。
+  说    明：供缺口4公开相关用例使用。
+ ***************************************************************************/
 template <class E>
 std::size_t Count(const b::BattleFrame& frame) {
   return std::count_if(
       frame.events.begin(), frame.events.end(),
       [](const auto& x) { return std::holds_alternative<E>(x.data); });
 }
+/***************************************************************************
+  函数名称：CheckWire
+  功    能：验证传输的行为。
+  输入参数：frame：当前状态帧。
+  返 回 值：b战斗状态帧。
+  说    明：处理过程中调用 p::EncodeMessage、n::ToProtocol、decoder.Append。
+ ***************************************************************************/
 b::BattleFrame CheckWire(const b::BattleFrame& frame) {
   auto bytes =
       p::EncodeMessage(p::Message{p::BattleFrameMessage{n::ToProtocol(frame)}});
@@ -51,6 +65,13 @@ b::BattleFrame CheckWire(const b::BattleFrame& frame) {
   Require(p::EncodeMessage(decoded) == bytes, "round trip bytes");
   return n::ToBattle(std::get<p::BattleFrameMessage>(decoded).frame);
 }
+/***************************************************************************
+  函数名称：Check
+  功    能：检查双阶段敌人的公开状态、命令去重和消息编解码。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 core.start、f::Setup、Require。
+ ***************************************************************************/
 void Check() {
   f::Registry registry;
   registry.enemy.maxHp = 40;
@@ -106,10 +127,10 @@ void Check() {
 }  // namespace
 /***************************************************************************
   函数名称：main
-  功    能：执行真实公开入口用例。
+  功    能：检查双阶段敌人的公开状态、命令去重和消息编解码。
   输入参数：无。
-  返 回 值：成功 0，失败 1。
-  说    明：失败打印原因。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
  ***************************************************************************/
 int main() {
   try {

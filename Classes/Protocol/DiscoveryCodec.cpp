@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：DiscoveryCodec.cpp
+  功    能：编解码 UDP 房间查询和响应数据报。
+  调用关系：RoomDiscovery、DiscoveryTests、DiscoveryCodecTests 引用本文件的实现，
+            主要使用 BinaryReader、BinaryWriter 中的声明。
+  说    明：对应 DiscoveryCodec.h 的接口，文件内辅助逻辑服务于编解码 UDP 房间查询和响应数据报。
+ ***************************************************************************/
 #include "Protocol/DiscoveryCodec.h"
 
 #include <cstring>
@@ -9,8 +16,22 @@ namespace cts::protocol {
 
 namespace {
 
+/***************************************************************************
+  函数名称：IsContinuation
+  功    能：判断是否续执行。
+  输入参数：byte：字节。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：以 (byte & 0xC0u) == 0x80u 为依据，返回值随当前状态变化。
+ ***************************************************************************/
 bool IsContinuation(std::uint8_t byte) { return (byte & 0xC0u) == 0x80u; }
 
+/***************************************************************************
+  函数名称：ValidateUtf8
+  功    能：检查UTF8是否合法。
+  输入参数：text：待处理的文本。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 IsContinuation。
+ ***************************************************************************/
 bool ValidateUtf8(const std::string& text) {
   std::size_t index = 0;
   const std::size_t size = text.size();
@@ -71,6 +92,13 @@ bool ValidateUtf8(const std::string& text) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：ValidReplyFields
+  功    能：检查答复字段是否合法。
+  输入参数：reply：本次答复。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 IsValidDiscoveryName。
+ ***************************************************************************/
 bool ValidReplyFields(const DiscoveryReply& reply) {
   if (reply.queryId == 0) {
     return false;
@@ -98,6 +126,13 @@ bool ValidReplyFields(const DiscoveryReply& reply) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：AppendCommon
+  功    能：追加普通。
+  输入参数：writer：用于追加编码结果的写入器；type：消息类型编号；queryId：发现请求的查询编号。
+  返 回 值：无。
+  说    明：处理过程中调用 writer.Raw、writer.U16、writer.U8。
+ ***************************************************************************/
 void AppendCommon(BinaryWriter& writer, DiscoveryMessageType type,
                   std::uint64_t queryId) {
   writer.Raw(kDiscoveryMagic.data(), kDiscoveryMagic.size());
@@ -108,10 +143,24 @@ void AppendCommon(BinaryWriter& writer, DiscoveryMessageType type,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：IsValidDiscoveryName
+  功    能：判断是否有效发现名称。
+  输入参数：name：标识对象的名称。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 ValidateUtf8。
+ ***************************************************************************/
 bool IsValidDiscoveryName(const std::string& name) {
   return name.size() <= kDiscoveryMaxNameBytes && ValidateUtf8(name);
 }
 
+/***************************************************************************
+  函数名称：EncodeDiscoveryQuery
+  功    能：编码发现查询。
+  输入参数：query：房间发现请求；out：接收字节列表的输出位置，通过引用传入。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 AppendCommon、writer.Take。
+ ***************************************************************************/
 bool EncodeDiscoveryQuery(const DiscoveryQuery& query,
                           std::vector<std::uint8_t>& out) {
   out.clear();
@@ -125,6 +174,13 @@ bool EncodeDiscoveryQuery(const DiscoveryQuery& query,
          out.size() <= kDiscoveryMaxPacketBytes;
 }
 
+/***************************************************************************
+  函数名称：EncodeDiscoveryReply
+  功    能：编码发现答复。
+  输入参数：reply：本次答复；out：接收字节列表的输出位置，通过引用传入。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ValidReplyFields、AppendCommon、writer.U64。
+ ***************************************************************************/
 bool EncodeDiscoveryReply(const DiscoveryReply& reply,
                           std::vector<std::uint8_t>& out) {
   out.clear();
@@ -153,6 +209,13 @@ bool EncodeDiscoveryReply(const DiscoveryReply& reply,
   return true;
 }
 
+/***************************************************************************
+  函数名称：DecodeDiscoveryPacket
+  功    能：解码发现数据包。
+  输入参数：data：输入字节缓冲区的起始地址；size：输入数据的字节数；out：接收发现数据包的输出位置，通过引用传入。
+  返 回 值：发现解码状态。
+  说    明：处理过程中调用 reader.U16、reader.Ok、reader.U8。
+ ***************************************************************************/
 DiscoveryDecodeStatus DecodeDiscoveryPacket(const std::uint8_t* data,
                                             std::size_t size,
                                             DiscoveryPacket& out) {

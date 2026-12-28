@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：RuntimeEffectSystem.cpp
-  功    能：延迟求值内容规则、构造只读快照并校验派生基础规格。
-  调用关系：出牌和钩子入口准备行为，执行器推进内部 CustomRuleAction。
-  说    明：不引入全局上下文；规则不可直接获得 BattleState 或 ActionContext。
+  功    能：实现根据运行时状态解析效果并构造后续行为。
+  调用关系：出牌和钩子入口准备行为，执行器推进内部CustomRuleAction。
+  说    明：不引入全局上下文；规则不可直接获得BattleState或ActionContext。
  ***************************************************************************/
 #include "Battle/Systems/RuntimeEffectSystem.h"
 #include "Battle/Systems/PotionSystem.h"
@@ -36,9 +36,9 @@ constexpr std::size_t kMaxRuleArguments = 128;
 /***************************************************************************
   函数名称：SafeHookPrimitive
   功    能：验证钩子中允许的基础效果。
-  输入参数：spec：基础规格。
-  返 回 值：允许则 true。
-  说    明：延续 P4 约束，不能通过自定义规则绕开自伤或跨实体限制。
+  输入参数：spec：基础规格；point：当前处理位置。
+  返 回 值：允许则true。
+  说    明：用于战斗规则中的根据运行时状态解析效果并构造后续行为。
  ***************************************************************************/
 bool SafeHookPrimitive(const PrimitiveEffectSpec& spec, HookPoint point) {
   if (point == HookPoint::BattleStarted &&
@@ -59,7 +59,7 @@ bool SafeHookPrimitive(const PrimitiveEffectSpec& spec, HookPoint point) {
   函数名称：MakeCombatant
   功    能：从一个实际实体复制决策所需数据。
   输入参数：entity：玩家或敌人。
-  返 回 值：独立 CombatantView。
+  返 回 值：独立CombatantView。
   说    明：不将实际状态容器或指针交给内容提供者。
  ***************************************************************************/
 template <typename T>
@@ -79,8 +79,9 @@ CombatantView MakeCombatant(const T& entity) {
 /***************************************************************************
   函数名称：BuildReadView
   功    能：在规则实际执行时构造完整只读值视图。
-  输入参数：state、registry、actor、targets、hook。
-  返 回 值：有效视图或 nullopt。
+  输入参数：state：战斗状态；registry：供查找定义和规则的内容注册表；actor：发起效果的实体编号；
+            targets：按选择顺序提供的目标集合；hook：当前触发的钩子。
+  返 回 值：有效视图或nullopt。
   说    明：仅本人的手牌可见；费用取实际普通或升级定义，暂无临时费用覆盖。
  ***************************************************************************/
 std::optional<EffectReadView> BuildReadView(
@@ -212,7 +213,9 @@ class CustomRuleAction final : public GameAction {
   /***************************************************************************
     函数名称：CustomRuleAction
     功    能：保存请求、来源、目标和可信注册表。
-    输入参数：spec、actor、targets、registry、hook。
+    输入参数：spec：待解释的效果规格；actor：发起效果的实体编号；targets：按选择顺序提供的目标集合；
+              registry：供查找定义和规则的内容注册表；hook：当前触发的钩子；
+              card_attack：是否按卡牌攻击处理；card_modifier：是否应用卡牌修正。
     返 回 值：无。
     说    明：参数按值保存；注册表由开战装配方保证整场有效。
    ***************************************************************************/
@@ -232,7 +235,7 @@ class CustomRuleAction final : public GameAction {
   /***************************************************************************
     函数名称：advance
     功    能：构造最新视图，调用规则并预检本批派生效果。
-    输入参数：context：执行环境；恢复输入未使用。
+    输入参数：context：执行环境；未命名的恢复输入：本步不读取选择结果。
     返 回 值：完成、正常取消或内部故障。
     说    明：全部派生规格通过后才登记；不回滚前面已执行的兄弟行为。
    ***************************************************************************/
@@ -299,14 +302,14 @@ class CustomRuleAction final : public GameAction {
 /***************************************************************************
   类型名称：AutomaticCardSelectionAction
   功    能：在真实执行时调用房主自动选择规则。
-  说    明：不读取 UI 或网络，不打开选择会话。
+  说    明：不读取UI或网络，不打开选择会话。
  ***************************************************************************/
 class AutomaticCardSelectionAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：AutomaticCardSelectionAction
     功    能：保存可信规格和施放者。
-    输入参数：actor、spec。
+    输入参数：actor：发起效果的实体编号；spec：待解释的效果规格。
     返 回 值：无。
     说    明：不提前取候选。
    ***************************************************************************/
@@ -316,7 +319,7 @@ class AutomaticCardSelectionAction final : public GameAction {
   /***************************************************************************
     函数名称：advance
     功    能：完成一次实际自动选择及可选移牌。
-    输入参数：context、恢复输入（不使用）。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
     返 回 值：完成、取消或内部故障。
     说    明：终局不追加效果；只操作施放者自己的牌区。
    ***************************************************************************/
@@ -350,7 +353,7 @@ class CardMutationAction final : public GameAction {
   /***************************************************************************
     函数名称：CardMutationAction
     功    能：按值保存规格与目标绑定，借用整场有效的可信注册表。
-    输入参数：actor、spec、registry。
+    输入参数：actor：发起效果的实体编号；spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
     返 回 值：无。
     说    明：构造时不生成实例或消耗随机数。
    ***************************************************************************/
@@ -361,7 +364,7 @@ class CardMutationAction final : public GameAction {
   /***************************************************************************
     函数名称：advance
     功    能：按真实存活席位执行完整批次。
-    输入参数：context、恢复输入（不用）。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
     返 回 值：完成、取消或内部故障。
     说    明：任何批处理失败停止原链，不伪造抽牌或移牌事件。
    ***************************************************************************/
@@ -404,10 +407,29 @@ class CardMutationAction final : public GameAction {
   const ContentRegistry& registry_;
 };
 
+/***************************************************************************
+  类型名称：GeneratePotionAction
+  功    能：封装生成药水所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存施放者、葡萄酒。
+ ***************************************************************************/
 class GeneratePotionAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：GeneratePotionAction
+    功    能：初始化 GeneratePotionAction 对象，接收施放者、葡萄酒。
+    输入参数：actor：发起效果的实体编号；wine：是否葡萄酒。
+    返 回 值：无。
+    说    明：由 GeneratePotionAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   GeneratePotionAction(EntityId actor, bool wine)
       : actor_(actor), wine_(wine) {}
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进生成药水的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.state、PotionSystem::Generate。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
     for (auto& player : state.players)
@@ -428,8 +450,12 @@ class GeneratePotionAction final : public GameAction {
 /***************************************************************************
   函数名称：RuntimeEffectSystem::Resolve
   功    能：在不执行任何效果的情况下建立有序行为列表。
-  输入参数：effects、actor、targets、registry、hook。
-  返 回 值：待执行行为或 InvalidEffect。
+  输入参数：effects：按声明顺序排列的效果；actor：发起效果的实体编号；targets：按选择顺序提供的目标集合；
+            registry：供查找定义和规则的内容注册表；hook：当前触发的钩子；
+            allow_choice：是否允许选择；card_attack：是否按卡牌攻击处理；
+            card_modifier：是否应用卡牌修正；
+            actor_status_source：施放者状态的来源实体。
+  返 回 值：待执行行为或InvalidEffect。
   说    明：每个自定义请求独立占据一个行为位置；静态未知规则提前拒绝。
  ***************************************************************************/
 EffectResolution RuntimeEffectSystem::Resolve(

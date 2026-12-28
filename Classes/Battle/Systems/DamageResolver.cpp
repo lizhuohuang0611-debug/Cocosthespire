@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：DamageResolver.cpp
+  功    能：实现按伤害类别处理格挡、生命损失及伤害结果。
+  调用关系：DamageAction、BattleLifecycle、BossMechanics 引用本文件的实现，
+            主要使用 StatusSystem、StatusIds、EnemyReactions 中的声明。
+  说    明：对应 DamageResolver.h 的接口，文件内辅助逻辑服务于按伤害类别处理格挡、生命损失及伤害结果。
+ ***************************************************************************/
 // 文件职责：实现伤害规则，包括查找目标、吸收格挡、扣血和死亡判定。
 // 调用关系：DamageAction 调用本文件的 Resolve()，它通过引用修改
 // BattleState 中的真实实体，返回实际结算结果供后续事件系统使用。
@@ -17,6 +24,15 @@ namespace {
 // 玩家和敌人都拥有 HP、最大 HP 和格挡，因此共享同一个计算函数。
 // hp 和 block 是原对象成员的引用；给它们赋值就会修改真实战斗状态。
 // 这样无需为两个状态结构体引入共同父类，也不需要复制伤害公式。
+/***************************************************************************
+  函数名称：ApplyToTarget
+  功    能：应用转为目标。
+  输入参数：hp：当前生命值；max_hp：生命上限；block：格挡值；request：本次请求；
+            intangible：是否无实体；state：战斗状态，通过引用传入；player：玩家状态，
+            默认为 nullptr；enemy：敌人状态，默认为 nullptr。
+  返 回 值：伤害结算。
+  说    明：处理过程中调用 RoninCardRuntime::DeferEnemyAttack、EnemyReactions::LimitHpLoss、mirror.isAlive。
+ ***************************************************************************/
 DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
                                const DamageRequest& request, bool intangible,
                                BattleState& state,
@@ -79,6 +95,13 @@ DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：DamageResolver::Resolve
+  功    能：按伤害类别处理格挡、生命损失及伤害结果。
+  输入参数：state：战斗状态，通过引用传入；request：本次请求。
+  返 回 值：伤害结算。
+  说    明：处理过程中调用 StatusSystem::Stacks、ApplyToTarget。
+ ***************************************************************************/
 DamageResolution DamageResolver::Resolve(BattleState& state,
                                          const DamageRequest& request) {
   // 行为应由已校验的命令或效果产生。负数伤害不是治疗，属于错误效果。

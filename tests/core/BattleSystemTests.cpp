@@ -1,7 +1,7 @@
 /***************************************************************************
   文件名称：BattleSystemTests.cpp
-  功    能：从公共 API 验证真实开场、命令、版本、去重及选择恢复。
-  调用关系：TestMain 调用 runBattleSystemTests；不访问 BattleState。
+  功    能：验证战斗系统相关的行为和边界条件。
+  调用关系：TestMain调用runBattleSystemTests；不访问BattleState。
   说    明：内容注册表是测试输入；底层所有系统均使用正式项目实现。
  ***************************************************************************/
 #include <algorithm>
@@ -34,7 +34,7 @@ constexpr CardDefinitionId kKill{5};
 /***************************************************************************
   类型名称：TestPolicy
   功    能：提供确定性敌人攻击，便于检查轮次和实际伤害。
-  说    明：invalid 模拟可信策略运行时返回非法规格。
+  说    明：invalid模拟可信策略运行时返回非法规格。
  ***************************************************************************/
 class TestPolicy final : public IEnemyPolicy {
  public:
@@ -42,10 +42,10 @@ class TestPolicy final : public IEnemyPolicy {
   bool invalid = false;
   /***************************************************************************
     函数名称：plan
-    功    能：返回固定招式，按最低 HP 策略选目标。
-    输入参数：只读视图、决策随机接口（本策略不用）。
-    返 回 值：攻击计划。
-    说    明：不直接修改战斗状态。
+    功    能：根据当前战斗信息生成敌人行动计划。
+    输入参数：未命名参数：用于规划的只读敌方决策视图；未命名参数：由核心提供的随机源。
+    返 回 值：包含招式和目标的敌方计划。
+    说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
    ***************************************************************************/
   EnemyPlan plan(const EnemyDecisionView&, DecisionRandom&) const override {
     return {1,
@@ -59,7 +59,7 @@ class TestPolicy final : public IEnemyPolicy {
 /***************************************************************************
   类型名称：TestRegistry
   功    能：给真实战斗系统提供五种测试牌、角色、遗物、敌人及策略。
-  说    明：测试内容不是 B 的正式卡库；内容地址在测试期间保持有效。
+  说    明：测试内容不是B的正式卡库；内容地址在测试期间保持有效。
  ***************************************************************************/
 class TestRegistry final : public ContentRegistry {
  public:
@@ -73,7 +73,7 @@ class TestRegistry final : public ContentRegistry {
     功    能：建立默认卡牌与轮初配置。
     输入参数：无。
     返 回 值：无。
-    说    明：普通攻击 1 费，升级攻击 0 费；选择牌抽两张后选一张消耗。
+    说    明：普通攻击1费，升级攻击0费；选择牌抽两张后选一张消耗。
    ***************************************************************************/
   TestRegistry() {
     character.id = kCharacter;
@@ -121,39 +121,74 @@ class TestRegistry final : public ContentRegistry {
     cards = {strike, defend, choice, burn, kill};
   }
   /***************************************************************************
-    函数名称：findCard / findCharacter / findRelic / findEnemy / findEnemyPolicy / findRule
-    功    能：实现注册表的只读查找。
-    输入参数：对应静态定义 ID。
-    返 回 值：稳定指针；未知为 nullptr。
-    说    明：测试无自定义规则。
+    函数名称：findCard
+    功    能：按定义编号查找牌。
+    输入参数：id：卡牌定义编号。
+    返 回 值：指向对应牌的借用指针，未找到时返回 nullptr。
+    说    明：遇到不满足条件的输入时提前返回 nullptr。
    ***************************************************************************/
   const CardDefinition* findCard(CardDefinitionId id) const override {
     for (const auto& card : cards)
       if (card.id == id) return &card;
     return nullptr;
   }
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findCharacter 接口。
+   ***************************************************************************/
   const CharacterDefinition* findCharacter(
       CharacterDefinitionId id) const override {
     return id == kCharacter ? &character : nullptr;
   }
+  /***************************************************************************
+    函数名称：findRelic
+    功    能：按定义编号查找遗物。
+    输入参数：id：遗物定义编号。
+    返 回 值：指向对应遗物的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findRelic 接口。
+   ***************************************************************************/
   const RelicDefinition* findRelic(RelicDefinitionId id) const override {
     return id == kRelic ? &relic : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
     return id == kEnemy ? &enemy : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findEnemyPolicy 接口。
+   ***************************************************************************/
   const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId id) const override {
     return id == kPolicy ? &policy : nullptr;
   }
+  /***************************************************************************
+    函数名称：findRule
+    功    能：按定义编号查找规则。
+    输入参数：未命名参数：内容规则编号。
+    返 回 值：指向对应规则的借用指针，未找到时返回 nullptr。
+    说    明：以 nullptr 为依据。
+   ***************************************************************************/
   const IContentRule* findRule(ContentRuleId) const override { return nullptr; }
 };
 
 /***************************************************************************
   函数名称：MakeSetup
   功    能：创建有重复、升级卡的可信入场记录。
-  输入参数：dual：是否双人。
-  返 回 值：BattleSetup。
-  说    明：最大 HP 使用冒险输入，不强行改为角色基础值。
+  输入参数：dual：是否双人，默认为 true。
+  返 回 值：入场配置。
+  说    明：最大HP使用冒险输入，不强行改为角色基础值。
  ***************************************************************************/
 BattleSetup MakeSetup(bool dual = true) {
   BattleSetup setup{kBattle, 2026, {}, {kEnemy}};
@@ -172,9 +207,10 @@ BattleSetup MakeSetup(bool dual = true) {
 /***************************************************************************
   函数名称：Envelope
   功    能：建立携带指定序号的命令信封。
-  输入参数：stamp、player、id、seq、command。
-  返 回 值：CommandEnvelope。
-  说    明：测试显式控制每个序号与 ID，便于模拟重传和乱序。
+  输入参数：stamp：观察到的战斗标记；player：玩家身份；id：待定位的64 位无符号整数；seq：客户端序号参数；
+            command：待提交的战斗操作。
+  返 回 值：命令及其序号。
+  说    明：测试显式控制每个序号与ID，便于模拟重传和乱序。
  ***************************************************************************/
 CommandEnvelope Envelope(BattleViewStamp stamp, PlayerId player,
                          std::uint64_t id, ClientSequence seq,
@@ -185,8 +221,9 @@ CommandEnvelope Envelope(BattleViewStamp stamp, PlayerId player,
 /***************************************************************************
   函数名称：FindCard
   功    能：按定义和升级形态找公开手牌。
-  输入参数：player、definition、upgraded。
-  返 回 值：卡牌实例 ID；找不到则抛出。
+  输入参数：player：玩家席位标识；definition：卡牌定义编号；upgraded：是否使用升级形态，
+            默认为 false。
+  返 回 值：卡牌实例ID；找不到则抛出。
   说    明：测试使用快照而不是内部实例表。
  ***************************************************************************/
 CardInstanceId FindCard(const PlayerView& player, CardDefinitionId definition,
@@ -201,9 +238,10 @@ CardInstanceId FindCard(const PlayerView& player, CardDefinitionId definition,
 /***************************************************************************
   函数名称：IsRejected
   功    能：验证规则拒绝不携带新的状态帧。
-  输入参数：update、error、next、ordered：期望回执字段。
-  返 回 值：全部符合为 true。
-  说    明：用于同时检查状态、序号和 HostOrder 占用规则。
+  输入参数：update：本次处理产生的战斗更新；error：错误信息的输出位置；next：下一条命令的预期序号；
+            ordered：期望回执字段。
+  返 回 值：全部符合为true。
+  说    明：用于同时检查状态、序号和HostOrder占用规则。
  ***************************************************************************/
 bool IsRejected(const BattleUpdate& update, CommandError error,
                 ClientSequence next, bool ordered) {
@@ -217,9 +255,9 @@ bool IsRejected(const BattleUpdate& update, CommandError error,
 
 /***************************************************************************
   函数名称：runBattleSystemTests
-  功    能：通过正式入口执行开场、出牌、回合、等待及终局回归。
+  功    能：执行战斗系统测试用例。
   输入参数：无。
-  返 回 值：全部检查通过时 true。
+  返 回 值：全部检查通过时为 true，否则为 false。
   说    明：每个场景独立创建注册表和房主；所有断言都执行。
  ***************************************************************************/
 bool runBattleSystemTests() {

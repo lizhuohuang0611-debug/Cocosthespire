@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：OnlineAdventure.cpp
+  功    能：实现处理联机冒险操作、房间进度和玩家资源同步。
+  调用关系：OnlineLobby、OnlineLobbyTests 引用本文件的实现，
+            主要使用 AdventureSave、AdventureResources、EventCatalog 中的声明。
+  说    明：对应 OnlineAdventure.h 的接口，文件内辅助逻辑服务于处理联机冒险操作、房间进度和玩家资源同步。
+ ***************************************************************************/
 #include "Network/OnlineAdventure.h"
 #include "Content/AdventureSave.h"
 
@@ -33,22 +40,50 @@ using cts::content::RoomType;
 // 竞技场两轮投票的选项编号相同，用投票动作的第二个参数区分轮次。
 constexpr int kArenaRematchGroup = 1;
 
+/***************************************************************************
+  函数名称：IsArenaRematch
+  功    能：判断是否竞技场重赛。
+  输入参数：room：房间标识。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：用于联机中的处理联机冒险操作、房间进度和玩家资源同步。
+ ***************************************************************************/
 bool IsArenaRematch(const cts::content::EventRoom& room) {
   return room.id == EventId::T23 && room.phase == EventPhase::Rematch;
 }
 
+/***************************************************************************
+  函数名称：WriteString
+  功    能：写入字符串。
+  输入参数：writer：用于追加编码结果的写入器；value：待处理的值。
+  返 回 值：无。
+  说    明：处理过程中调用 writer.U32、writer.Raw。
+ ***************************************************************************/
 void WriteString(cts::protocol::BinaryWriter& writer,
                  const std::string& value) {
   writer.U32(static_cast<std::uint32_t>(value.size()));
   writer.Raw(reinterpret_cast<const std::uint8_t*>(value.data()), value.size());
 }
 
+/***************************************************************************
+  函数名称：ReadString
+  功    能：读取字符串。
+  输入参数：reader：从当前游标读取字节的读取器；limit：上限，默认为 4096。
+  返 回 值：读取字符串对应的文本。
+  说    明：处理过程中调用 reader.Bytes。
+ ***************************************************************************/
 std::string ReadString(cts::protocol::BinaryReader& reader,
                        std::size_t limit = 4096) {
   const std::vector<std::uint8_t> bytes = reader.Bytes(limit);
   return std::string(bytes.begin(), bytes.end());
 }
 
+/***************************************************************************
+  函数名称：ProjectStatistics
+  功    能：取得预估统计。
+  输入参数：run：所属的冒险会话；players：参与本局的玩家列表。
+  返 回 值：整局冒险统计，未取得结果时为空。
+  说    明：处理过程中调用 run.Statistics。
+ ***************************************************************************/
 std::optional<cts::content::RunStatistics> ProjectStatistics(
     const AdventureRun& run,
     const std::vector<OnlinePlayerAdventureView>& players) {
@@ -80,6 +115,13 @@ std::optional<cts::content::RunStatistics> ProjectStatistics(
   return stats;
 }
 
+/***************************************************************************
+  函数名称：WriteCards
+  功    能：写入卡牌。
+  输入参数：writer：用于追加编码结果的写入器；cards：参与处理的卡牌集合。
+  返 回 值：无。
+  说    明：处理过程中调用 writer.U32、writer.Bool。
+ ***************************************************************************/
 void WriteCards(cts::protocol::BinaryWriter& writer,
                 const std::vector<OnlineCardRef>& cards) {
   writer.U32(static_cast<std::uint32_t>(cards.size()));
@@ -89,6 +131,13 @@ void WriteCards(cts::protocol::BinaryWriter& writer,
   }
 }
 
+/***************************************************************************
+  函数名称：ReadCards
+  功    能：计算联机牌引用列表中的读取卡牌。
+  输入参数：reader：从当前游标读取字节的读取器；limit：上限，默认为 4096。
+  返 回 值：联机牌引用列表。
+  说    明：处理过程中调用 reader.CollectionSize、reader.Ok、reader.Remaining。
+ ***************************************************************************/
 std::vector<OnlineCardRef> ReadCards(cts::protocol::BinaryReader& reader,
                                      std::uint32_t limit = 4096) {
   std::vector<OnlineCardRef> cards;
@@ -107,6 +156,13 @@ std::vector<OnlineCardRef> ReadCards(cts::protocol::BinaryReader& reader,
   return cards;
 }
 
+/***************************************************************************
+  函数名称：WriteRelicChoices
+  功    能：写入遗物选择。
+  输入参数：writer：用于追加编码结果的写入器；choices：选择项。
+  返 回 值：无。
+  说    明：处理过程中调用 writer.U32、writer.U64、writer.I32。
+ ***************************************************************************/
 void WriteRelicChoices(cts::protocol::BinaryWriter& writer,
                        const std::vector<OnlineRelicChoiceView>& choices) {
   writer.U32(static_cast<std::uint32_t>(choices.size()));
@@ -117,6 +173,13 @@ void WriteRelicChoices(cts::protocol::BinaryWriter& writer,
   }
 }
 
+/***************************************************************************
+  函数名称：ReadRelicChoices
+  功    能：读取遗物选择。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：联机遗物选择视图列表。
+  说    明：处理过程中调用 reader.CollectionSize、reader.Ok、reader.Fail。
+ ***************************************************************************/
 std::vector<OnlineRelicChoiceView> ReadRelicChoices(
     cts::protocol::BinaryReader& reader) {
   std::vector<OnlineRelicChoiceView> choices;
@@ -136,6 +199,13 @@ std::vector<OnlineRelicChoiceView> ReadRelicChoices(
   return choices;
 }
 
+/***************************************************************************
+  函数名称：WriteAncientTargets
+  功    能：写入先古遗物目标集合。
+  输入参数：writer：用于追加编码结果的写入器；player：玩家席位标识。
+  返 回 值：无。
+  说    明：处理过程中调用 writeSlots、writer.U32、WriteCards。
+ ***************************************************************************/
 void WriteAncientTargets(cts::protocol::BinaryWriter& writer,
                          const OnlinePlayerAdventureView& player) {
   const auto writeSlots = [&](const std::vector<std::size_t>& slots) {
@@ -154,6 +224,13 @@ void WriteAncientTargets(cts::protocol::BinaryWriter& writer,
   writer.U64(player.ancientShownRelic);
 }
 
+/***************************************************************************
+  函数名称：ReadAncientTargets
+  功    能：读取先古遗物目标集合。
+  输入参数：reader：从当前游标读取字节的读取器；player：玩家席位标识，通过引用传入。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 readSlots、reader.CollectionSize、reader.Ok。
+ ***************************************************************************/
 bool ReadAncientTargets(cts::protocol::BinaryReader& reader,
                         OnlinePlayerAdventureView& player) {
   const auto readSlots = [&](std::vector<std::size_t>& slots,
@@ -210,6 +287,13 @@ bool ReadAncientTargets(cts::protocol::BinaryReader& reader,
   return reader.Ok();
 }
 
+/***************************************************************************
+  函数名称：WritePlayerView
+  功    能：写入玩家视图。
+  输入参数：writer：用于追加编码结果的写入器；player：玩家席位标识。
+  返 回 值：无。
+  说    明：处理过程中调用 writer.U64、writer.I32、writer.Bool。
+ ***************************************************************************/
 void WritePlayerView(cts::protocol::BinaryWriter& writer,
                      const OnlinePlayerAdventureView& player) {
   writer.U64(player.player);
@@ -301,6 +385,13 @@ void WritePlayerView(cts::protocol::BinaryWriter& writer,
   writeTargets(player.bossEditableTargets);
 }
 
+/***************************************************************************
+  函数名称：ReadPlayerView
+  功    能：读取玩家视图。
+  输入参数：reader：从当前游标读取字节的读取器。
+  返 回 值：联机玩家冒险视图。
+  说    明：处理过程中调用 reader.U64、reader.I32、reader.Bool。
+ ***************************************************************************/
 OnlinePlayerAdventureView ReadPlayerView(cts::protocol::BinaryReader& reader) {
   OnlinePlayerAdventureView player;
   player.player = reader.U64();
@@ -492,11 +583,23 @@ OnlinePlayerAdventureView ReadPlayerView(cts::protocol::BinaryReader& reader) {
   return player;
 }
 
+/***************************************************************************
+  类型名称：EventDeckPrompt
+  功    能：保存事件牌组提示相关的选项、规则。
+  说    明：包含 option、rule 字段。
+ ***************************************************************************/
 struct EventDeckPrompt {
   int option = -1;
   cts::content::EventTargetRule rule;
 };
 
+/***************************************************************************
+  函数名称：EventDeckPromptFor
+  功    能：取得事件牌组提示对应。
+  输入参数：room：房间标识；player：玩家冒险数据；duo：是否双人。
+  返 回 值：事件牌组提示。
+  说    明：处理过程中调用 cts::content::EventTargetRuleFor。
+ ***************************************************************************/
 EventDeckPrompt EventDeckPromptFor(const cts::content::EventRoom& room,
                                    const cts::content::EventPlayer& player,
                                    bool duo) {
@@ -516,6 +619,13 @@ EventDeckPrompt EventDeckPromptFor(const cts::content::EventRoom& room,
              : EventDeckPrompt{static_cast<int>(*option), rule};
 }
 
+/***************************************************************************
+  函数名称：HasEventDeckPrompt
+  功    能：检查是否存在事件牌组提示。
+  输入参数：room：房间标识；players：参与本局的玩家列表。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：用于联机中的处理联机冒险操作、房间进度和玩家资源同步。
+ ***************************************************************************/
 bool HasEventDeckPrompt(const cts::content::EventRoom& room,
                         const std::vector<cts::content::EventPlayer>& players) {
   return std::any_of(players.begin(), players.end(), [&](const auto& player) {
@@ -523,12 +633,26 @@ bool HasEventDeckPrompt(const cts::content::EventRoom& room,
   });
 }
 
+/***************************************************************************
+  函数名称：StrictlyIncreasing
+  功    能：严格递增。
+  输入参数：targets：按选择顺序提供的目标集合。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool StrictlyIncreasing(const std::vector<std::size_t>& targets) {
   for (std::size_t i = 1; i < targets.size(); ++i)
     if (targets[i - 1] >= targets[i]) return false;
   return true;
 }
 
+/***************************************************************************
+  函数名称：BossEditable
+  功    能：首领可编辑。
+  输入参数：entry：当前记录。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 cts::content::FindCardInfo、cts::content::CanRemoveEventCard。
+ ***************************************************************************/
 bool BossEditable(const DeckEntry& entry) {
   const auto* card = cts::content::FindCardInfo(entry.definition);
   return card && card->pool != cts::content::CardPool::Event &&
@@ -543,16 +667,37 @@ constexpr auto kBossAstrolabe = cts::content::GeneralBossRelicId(12);
 constexpr auto kBossCage = cts::content::GeneralBossRelicId(14);
 constexpr auto kBossPandora = cts::content::GeneralBossRelicId(15);
 
+/***************************************************************************
+  函数名称：ToCardRef
+  功    能：转为牌引用。
+  输入参数：card：牌组条目。
+  返 回 值：联机牌引用。
+  说    明：用于联机中的处理联机冒险操作、房间进度和玩家资源同步。
+ ***************************************************************************/
 OnlineCardRef ToCardRef(const DeckEntry& card) {
   return {static_cast<std::uint32_t>(card.definition), card.upgraded};
 }
 
+/***************************************************************************
+  函数名称：CanCopyShopDeckPosition
+  功    能：判断能否复制商店牌组位置。
+  输入参数：player：玩家冒险数据；index：目标索引。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 cts::content::CanCopyRelicDeckCard。
+ ***************************************************************************/
 bool CanCopyShopDeckPosition(const cts::content::EventPlayer& player,
                              std::size_t index) {
   return player.hp > 0 && player.canAddCard && index < player.deck.size() &&
          cts::content::CanCopyRelicDeckCard(player.deck[index]);
 }
 
+/***************************************************************************
+  函数名称：ToCardRefs
+  功    能：转为牌引用。
+  输入参数：cards：参与处理的卡牌集合。
+  返 回 值：联机牌引用列表。
+  说    明：处理过程中调用 ToCardRef。
+ ***************************************************************************/
 std::vector<OnlineCardRef> ToCardRefs(const std::vector<DeckEntry>& cards) {
   std::vector<OnlineCardRef> result;
   result.reserve(cards.size());
@@ -562,6 +707,13 @@ std::vector<OnlineCardRef> ToCardRefs(const std::vector<DeckEntry>& cards) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：UsesPotionToken
+  功    能：使用药水令牌。
+  输入参数：type：要处理的类别。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：用于联机中的处理联机冒险操作、房间进度和玩家资源同步。
+ ***************************************************************************/
 bool UsesPotionToken(OnlineAdventureActionType type) {
   return type == OnlineAdventureActionType::ChoosePotionReward ||
          type == OnlineAdventureActionType::UseAdventurePotion ||
@@ -571,6 +723,13 @@ bool UsesPotionToken(OnlineAdventureActionType type) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::FlowRandom::uniformIndex
+  功    能：在指定范围内均匀抽取索引。
+  输入参数：count：本次处理的数量。
+  返 回 值：大于等于零且小于 count 的索引。
+  说    明：处理过程中调用 distribution。
+ ***************************************************************************/
 std::uint32_t OnlineAdventureFlow::FlowRandom::uniformIndex(
     std::uint32_t count) {
   if (count == 0) {
@@ -580,6 +739,13 @@ std::uint32_t OnlineAdventureFlow::FlowRandom::uniformIndex(
   return distribution(engine_);
 }
 
+/***************************************************************************
+  函数名称：EncodeOnlineAdventureAction
+  功    能：编码联机冒险行为。
+  输入参数：action：待执行的行为。
+  返 回 值：字节列表。
+  说    明：处理过程中调用 writer.U8、writer.I32、writer.U64。
+ ***************************************************************************/
 std::vector<std::uint8_t> EncodeOnlineAdventureAction(
     const OnlineAdventureAction& action) {
   cts::protocol::BinaryWriter writer;
@@ -597,6 +763,13 @@ std::vector<std::uint8_t> EncodeOnlineAdventureAction(
   return writer.Take();
 }
 
+/***************************************************************************
+  函数名称：DecodeOnlineAdventureAction
+  功    能：解码联机冒险行为。
+  输入参数：bytes：待处理的字节序列；action：待执行的行为。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 reader.U8、reader.Ok、reader.I32。
+ ***************************************************************************/
 bool DecodeOnlineAdventureAction(const std::vector<std::uint8_t>& bytes,
                                  OnlineAdventureAction& action) {
   cts::protocol::BinaryReader reader(bytes.data(), bytes.size());
@@ -636,6 +809,13 @@ bool DecodeOnlineAdventureAction(const std::vector<std::uint8_t>& bytes,
   return true;
 }
 
+/***************************************************************************
+  函数名称：EncodeOnlineAdventureView
+  功    能：编码联机冒险视图。
+  输入参数：view：待补充的公开视图。
+  返 回 值：字节列表。
+  说    明：处理过程中调用 writer.U64、writer.U8、writer.I32。
+ ***************************************************************************/
 std::vector<std::uint8_t> EncodeOnlineAdventureView(
     const OnlineAdventureView& view) {
   cts::protocol::BinaryWriter writer;
@@ -692,6 +872,13 @@ std::vector<std::uint8_t> EncodeOnlineAdventureView(
   return writer.Take();
 }
 
+/***************************************************************************
+  函数名称：DecodeOnlineAdventureView
+  功    能：解码联机冒险视图。
+  输入参数：bytes：待处理的字节序列；view：待补充的公开视图。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 reader.U64、reader.U8、reader.Ok。
+ ***************************************************************************/
 bool DecodeOnlineAdventureView(const std::vector<std::uint8_t>& bytes,
                                OnlineAdventureView& view) {
   cts::protocol::BinaryReader reader(bytes.data(), bytes.size());
@@ -773,12 +960,26 @@ bool DecodeOnlineAdventureView(const std::vector<std::uint8_t>& bytes,
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::OnlineAdventureFlow
+  功    能：初始化 OnlineAdventureFlow 对象，接收执行、种子。
+  输入参数：run：所属的冒险会话；seed：用于复现随机序列的种子。
+  返 回 值：无。
+  说    明：由 OnlineAdventureFlow 提供，使用当前实例的状态。
+ ***************************************************************************/
 OnlineAdventureFlow::OnlineAdventureFlow(AdventureRun& run, std::uint64_t seed)
     : run_(run),
       seed_(seed),
       routeRandom_(seed ^ 0x5A17C0DE12345678ULL),
       stage_(run.Rooms().Rooms().Map().stage) {}
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::Initialize
+  功    能：初始化本次联机冒险的展示进度。
+  输入参数：startingNotices：开始通知。
+  返 回 值：无。
+  说    明：接收已有卡牌通知，清空访问记录并进入地图阶段。
+ ***************************************************************************/
 void OnlineAdventureFlow::Initialize(OnlineCardNoticeHistory startingNotices) {
   cardNotices_ = std::move(startingNotices);
   visited_.clear();
@@ -797,13 +998,34 @@ void OnlineAdventureFlow::Initialize(OnlineCardNoticeHistory startingNotices) {
   BeginPotionRewards(cts::content::PotionRewardSource::Starting);
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::Touch
+  功    能：标记联机冒险状态已更新。
+  输入参数：无。
+  返 回 值：无。
+  说    明：递增修订号，供后续同步识别新状态。
+ ***************************************************************************/
 void OnlineAdventureFlow::Touch() { ++revision_; }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::SetMessage
+  功    能：设置协议消息。
+  输入参数：message：错误提示或待处理的消息。
+  返 回 值：无。
+  说    明：处理过程中调用 Touch。
+ ***************************************************************************/
 void OnlineAdventureFlow::SetMessage(const std::string& message) {
   message_ = message;
   Touch();
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ResetRoomState
+  功    能：重置房间状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 RotatePotionToken。
+ ***************************************************************************/
 void OnlineAdventureFlow::ResetRoomState() {
   mapVotes_[0] = -1;
   mapVotes_[1] = -1;
@@ -834,14 +1056,35 @@ void OnlineAdventureFlow::ResetRoomState() {
   activeBattle_.reset();
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::SeatIndex
+  功    能：取得席位索引。
+  输入参数：player：玩家身份。
+  返 回 值：席位索引。
+  说    明：由 OnlineAdventureFlow 提供，使用当前实例的状态。
+ ***************************************************************************/
 int OnlineAdventureFlow::SeatIndex(PlayerId player) const {
   return player == PlayerId{1} ? 0 : (player == PlayerId{2} ? 1 : -1);
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::SeatPlayer
+  功    能：取得席位玩家。
+  输入参数：index：目标索引。
+  返 回 值：对应的玩家席位编号。
+  说    明：由 OnlineAdventureFlow 提供，使用当前实例的状态。
+ ***************************************************************************/
 PlayerId OnlineAdventureFlow::SeatPlayer(int index) const {
   return index == 0 ? PlayerId{1} : PlayerId{2};
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::AvailableNodes
+  功    能：取得可用节点。
+  输入参数：无。
+  返 回 值：数值列表。
+  说    明：处理过程中调用 run_.Rooms。
+ ***************************************************************************/
 std::vector<int> OnlineAdventureFlow::AvailableNodes() const {
   std::vector<int> available;
   const auto& map = run_.Rooms().Rooms().Map();
@@ -863,6 +1106,13 @@ std::vector<int> OnlineAdventureFlow::AvailableNodes() const {
   return available;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::RequestBattle
+  功    能：请求战斗。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 OnlineAdventureFlow 提供，使用当前实例的状态。
+ ***************************************************************************/
 void OnlineAdventureFlow::RequestBattle() {
   const auto id = BattleId{nextBattleId_};
   ++nextBattleId_;
@@ -870,17 +1120,38 @@ void OnlineAdventureFlow::RequestBattle() {
   activeBattle_ = id;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::NextRandomBit
+  功    能：取得下一项随机位。
+  输入参数：无。
+  返 回 值：下一项随机位。
+  说    明：由 OnlineAdventureFlow 提供，使用当前实例的状态。
+ ***************************************************************************/
 int OnlineAdventureFlow::NextRandomBit() {
   ++randomDraws_;
   return std::uniform_int_distribution<int>(0, 1)(routeRandom_);
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::TakePendingBattle
+  功    能：取出待处理战斗。
+  输入参数：无。
+  返 回 值：战斗场次，通过 optional 表示结果是否存在。
+  说    明：以 pending 为依据。
+ ***************************************************************************/
 std::optional<protocol::BattleId> OnlineAdventureFlow::TakePendingBattle() {
   const auto pending = pendingBattle_;
   pendingBattle_.reset();
   return pending;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::BattleSeed
+  功    能：取得战斗种子。
+  输入参数：battle：战斗场次。
+  返 回 值：战斗种子。
+  说    明：由 OnlineAdventureFlow 提供，使用当前实例的状态。
+ ***************************************************************************/
 std::uint64_t OnlineAdventureFlow::BattleSeed(protocol::BattleId battle) const {
   const std::uint64_t id = static_cast<std::uint64_t>(battle);
   const auto found = battleSeeds_.find(id);
@@ -890,6 +1161,13 @@ std::uint64_t OnlineAdventureFlow::BattleSeed(protocol::BattleId battle) const {
   return (seed_ ^ (id * 0x9E3779B97F4A7C15ULL)) ^ 0xA5A5A5A5C3C3C3C3ULL;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ParseAction
+  功    能：计算联机冒险行为中的解析行为。
+  输入参数：bytes：待处理的字节序列；requestId：关联的请求编号。
+  返 回 值：联机冒险行为。
+  说    明：处理过程中调用 DecodeOnlineAdventureAction。
+ ***************************************************************************/
 OnlineAdventureAction OnlineAdventureFlow::ParseAction(
     const std::vector<std::uint8_t>& bytes, std::uint64_t requestId) {
   OnlineAdventureAction action;
@@ -899,6 +1177,13 @@ OnlineAdventureAction OnlineAdventureFlow::ParseAction(
   return action;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::Apply
+  功    能：应用。
+  输入参数：player：玩家身份；action：待执行的行为。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 SeatIndex、UsesPotionToken、ApplyInventoryPotion。
+ ***************************************************************************/
 bool OnlineAdventureFlow::Apply(PlayerId player,
                                 const OnlineAdventureAction& action) {
   const int seat = SeatIndex(player);
@@ -1011,6 +1296,13 @@ bool OnlineAdventureFlow::Apply(PlayerId player,
   return false;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyMapVote
+  功    能：应用地图投票。
+  输入参数：seat：当前席位；node：当前章节的房间编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 AvailableNodes、SetMessage、Touch。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyMapVote(int seat, int node) {
   const std::vector<int> available = AvailableNodes();
   if (std::find(available.begin(), available.end(), node) == available.end()) {
@@ -1037,6 +1329,13 @@ bool OnlineAdventureFlow::ApplyMapVote(int seat, int node) {
   return EnterChosenRoute(chosen);
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::EnterChosenRoute
+  功    能：进入已选路线。
+  输入参数：chosen：已选条目。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 AvailableNodes、SetMessage、run_.Enter。
+ ***************************************************************************/
 bool OnlineAdventureFlow::EnterChosenRoute(int chosen) {
   const std::vector<int> available = AvailableNodes();
   if (std::find(available.begin(), available.end(), chosen) ==
@@ -1061,6 +1360,13 @@ bool OnlineAdventureFlow::EnterChosenRoute(int chosen) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::CompleteRouteDraw
+  功    能：完成路线抽牌。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 EnterChosenRoute。
+ ***************************************************************************/
 bool OnlineAdventureFlow::CompleteRouteDraw() {
   if (phase_ != OnlineAdventurePhase::RouteDraw || drawChosen_ < 0) {
     return false;
@@ -1068,6 +1374,13 @@ bool OnlineAdventureFlow::CompleteRouteDraw() {
   return EnterChosenRoute(drawChosen_);
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::RememberRoomEntry
+  功    能：保存房间条目。
+  输入参数：type：要处理的类别。
+  返 回 值：无。
+  说    明：处理过程中调用 run_.Checkpoint、cts::content::EncodeAdventure、point.checkpoint.assign。
+ ***************************************************************************/
 void OnlineAdventureFlow::RememberRoomEntry(cts::content::RoomType type) {
   roomEntry_.reset();
   const auto checkpoint = run_.Checkpoint();
@@ -1111,6 +1424,13 @@ void OnlineAdventureFlow::RememberRoomEntry(cts::content::RoomType type) {
   roomEntry_ = std::move(point);
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::TakeRoomEntrySnapshot
+  功    能：取出房间条目快照。
+  输入参数：out：接收联机冒险存档位置的输出位置，通过引用传入。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool OnlineAdventureFlow::TakeRoomEntrySnapshot(
     OnlineAdventureSavePoint& out) const {
   if (!roomEntry_.has_value()) {
@@ -1121,6 +1441,13 @@ bool OnlineAdventureFlow::TakeRoomEntrySnapshot(
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::CaptureSavePoint
+  功    能：捕获存档位置。
+  输入参数：out：接收联机冒险存档位置的输出位置，通过引用传入。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.Resources、out.visited.assign、run_.Checkpoint。
+ ***************************************************************************/
 bool OnlineAdventureFlow::CaptureSavePoint(
     OnlineAdventureSavePoint& out) const {
   out = OnlineAdventureSavePoint{};
@@ -1190,6 +1517,13 @@ bool OnlineAdventureFlow::CaptureSavePoint(
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::RestoreSavePoint
+  功    能：恢复存档位置。
+  输入参数：point：当前处理位置。
+  返 回 值：无。
+  说    明：处理过程中调用 routeRandom_.seed、ResetRoomState、RequestBattle。
+ ***************************************************************************/
 void OnlineAdventureFlow::RestoreSavePoint(
     const OnlineAdventureSavePoint& point) {
   visited_.clear();
@@ -1247,6 +1581,13 @@ void OnlineAdventureFlow::RestoreSavePoint(
   Touch();
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::RestartBattle
+  功    能：计算战斗场次中的重开战斗。
+  输入参数：无。
+  返 回 值：对应的战斗场次编号。
+  说    明：处理过程中调用 run_.StartedSetup、BattleSeed、RequestBattle。
+ ***************************************************************************/
 protocol::BattleId OnlineAdventureFlow::RestartBattle() {
   if (phase_ != OnlineAdventurePhase::Battle || !activeBattle_) {
     return protocol::BattleId{0};
@@ -1267,6 +1608,13 @@ protocol::BattleId OnlineAdventureFlow::RestartBattle() {
   return *pendingBattle_;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::EnterRoom
+  功    能：进入房间。
+  输入参数：type：要处理的类别。
+  返 回 值：无。
+  说    明：处理过程中调用 ResetRoomState、RequestBattle、run_.Rooms。
+ ***************************************************************************/
 void OnlineAdventureFlow::EnterRoom(RoomType type) {
   roomType_ = type;
   ResetRoomState();
@@ -1299,6 +1647,13 @@ void OnlineAdventureFlow::EnterRoom(RoomType type) {
   }
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::RefreshRelicChoices
+  功    能：刷新遗物选择。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 run_.OpenRelics、SeatPlayer、run_.Resources。
+ ***************************************************************************/
 void OnlineAdventureFlow::RefreshRelicChoices() {
   for (int i = 0; i < 2; ++i) {
     relicChoices_[i].clear();
@@ -1319,6 +1674,13 @@ void OnlineAdventureFlow::RefreshRelicChoices() {
   }
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::RefreshShopView
+  功    能：刷新商店视图。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 run_.Stock、SeatPlayer、run_.RemovalPrice。
+ ***************************************************************************/
 void OnlineAdventureFlow::RefreshShopView() {
   for (int i = 0; i < 2; ++i) {
     shopCards_[i].clear();
@@ -1346,6 +1708,13 @@ void OnlineAdventureFlow::RefreshShopView() {
   }
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::BeginRewardCards
+  功    能：开始奖励卡牌。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 OpenNextBattleCardGroup、Touch、AfterCardsComplete。
+ ***************************************************************************/
 void OnlineAdventureFlow::BeginRewardCards() {
   phase_ = OnlineAdventurePhase::RewardCards;
   mapVotes_[0] = -1;
@@ -1359,6 +1728,13 @@ void OnlineAdventureFlow::BeginRewardCards() {
   AfterCardsComplete();
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::OpenNextBattleCardGroup
+  功    能：打开下一项战斗牌分组。
+  输入参数：seat：当前席位。
+  返 回 值：无。
+  说    明：处理过程中调用 SeatPlayer、run_.PendingCardRewardGroup、random.uniformIndex。
+ ***************************************************************************/
 void OnlineAdventureFlow::OpenNextBattleCardGroup(int seat) {
   cardOffers_[seat].clear();
   rewardPending_[seat] = false;
@@ -1389,6 +1765,13 @@ void OnlineAdventureFlow::OpenNextBattleCardGroup(int seat) {
   }
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyChooseCard
+  功    能：应用选择牌。
+  输入参数：seat：当前席位；group：当前处理的组号；selected：已选中的条目。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 SetMessage、run_.ChooseCard、SeatPlayer。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyChooseCard(int seat, int group,
                                           std::optional<std::size_t> selected) {
   if (!rewardPending_[seat] || !activeBattle_.has_value()) {
@@ -1419,10 +1802,24 @@ bool OnlineAdventureFlow::ApplyChooseCard(int seat, int group,
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::AfterCardsComplete
+  功    能：之后卡牌完成。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BeginPotionRewards。
+ ***************************************************************************/
 void OnlineAdventureFlow::AfterCardsComplete() {
   BeginPotionRewards(cts::content::PotionRewardSource::Battle);
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ContinueAfterBattleRewards
+  功    能：继续之后战斗奖励。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 TrySettleEvent、AfterEventSettled、run_.Rooms。
+ ***************************************************************************/
 void OnlineAdventureFlow::ContinueAfterBattleRewards() {
   if (roomType_ == RoomType::Event) {
     if (TrySettleEvent()) {
@@ -1452,10 +1849,24 @@ void OnlineAdventureFlow::ContinueAfterBattleRewards() {
   Touch();
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::RotatePotionToken
+  功    能：轮换药水令牌。
+  输入参数：seat：当前席位。
+  返 回 值：无。
+  说    明：由 OnlineAdventureFlow 提供，使用当前实例的状态。
+ ***************************************************************************/
 void OnlineAdventureFlow::RotatePotionToken(int seat) {
   potionTokens_[seat] = nextPotionToken_++;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::CanManagePotions
+  功    能：判断能否管理药水。
+  输入参数：seat：当前席位。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 run_.Stock、SeatPlayer、run_.Resources。
+ ***************************************************************************/
 bool OnlineAdventureFlow::CanManagePotions(int seat) const {
   if (phase_ != OnlineAdventurePhase::Map &&
       (phase_ != OnlineAdventurePhase::Shop || shopLeft_[seat] ||
@@ -1468,6 +1879,13 @@ bool OnlineAdventureFlow::CanManagePotions(int seat) const {
                      });
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyInventoryPotion
+  功    能：应用库存药水。
+  输入参数：seat：当前席位；action：待执行的行为。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 CanManagePotions、SeatPlayer、run_.Resources。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyInventoryPotion(
     int seat, const OnlineAdventureAction& action) {
   if (!CanManagePotions(seat) || action.arg < 0 || action.arg2 <= 0)
@@ -1490,6 +1908,13 @@ bool OnlineAdventureFlow::ApplyInventoryPotion(
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::BeginPotionRewards
+  功    能：开始药水奖励。
+  输入参数：source：操作来源。
+  返 回 值：无。
+  说    明：处理过程中调用 run_.RevealPotion、SeatPlayer、FinishPotionRewards。
+ ***************************************************************************/
 void OnlineAdventureFlow::BeginPotionRewards(
     cts::content::PotionRewardSource source) {
   potionRewardSource_ = source;
@@ -1505,8 +1930,20 @@ void OnlineAdventureFlow::BeginPotionRewards(
   Touch();
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::FinishPotionRewards
+  功    能：结束药水奖励。
+  输入参数：source：操作来源。
+  返 回 值：无。
+  说    明：处理过程中调用 BeginPotionRewards、ContinueAfterBattleRewards、RotatePotionToken。
+ ***************************************************************************/
 void OnlineAdventureFlow::FinishPotionRewards(
     cts::content::PotionRewardSource source) {
+  /***************************************************************************
+    类型名称：Source
+    功    能：为来源定义类型别名。
+    说    明：对应 cts::content::PotionRewardSource，用于联机中的来源。
+   ***************************************************************************/
   using Source = cts::content::PotionRewardSource;
   switch (source) {
     case Source::Starting:
@@ -1529,6 +1966,13 @@ void OnlineAdventureFlow::FinishPotionRewards(
   Touch();
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyPotionReward
+  功    能：应用药水奖励。
+  输入参数：seat：当前席位；selection：已确认的选择结果。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 SeatPlayer、run_.ResolvePotion、RotatePotionToken。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyPotionReward(int seat, int selection) {
   if (!potionRewards_[seat] || selection < -2) return false;
   const auto player = SeatPlayer(seat);
@@ -1547,6 +1991,13 @@ bool OnlineAdventureFlow::ApplyPotionReward(int seat, int selection) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyChooseRelic
+  功    能：应用选择遗物。
+  输入参数：seat：当前席位；slot：目标槽位的索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.ChooseRelic、SeatPlayer、SetMessage。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyChooseRelic(int seat,
                                            std::optional<std::size_t> slot) {
   if (phase_ == OnlineAdventurePhase::RewardRelic ||
@@ -1574,6 +2025,13 @@ bool OnlineAdventureFlow::ApplyChooseRelic(int seat,
   return false;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::BeginBossRelics
+  功    能：开始首领遗物。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 run_.OpenBossRelics、SeatPlayer、AdvanceToNextStage。
+ ***************************************************************************/
 void OnlineAdventureFlow::BeginBossRelics() {
   phase_ = OnlineAdventurePhase::RewardBossRelic;
   bossDone_[0] = false;
@@ -1599,6 +2057,14 @@ void OnlineAdventureFlow::BeginBossRelics() {
   Touch();
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyChooseBossRelic
+  功    能：应用选择首领遗物。
+  输入参数：seat：当前席位；index：目标索引；targets：按选择顺序提供的目标集合；
+            explicitTargets：是否指定的目标集合。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 StrictlyIncreasing、SeatPlayer、run_.Resources。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyChooseBossRelic(
     int seat, int index, const std::vector<std::size_t>& targets,
     bool explicitTargets) {
@@ -1659,6 +2125,13 @@ bool OnlineAdventureFlow::ApplyChooseBossRelic(
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::AdvanceToNextStage
+  功    能：推进转为下一项章节。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 cts::content::GenerateStageMap、run_.AdvanceStage、SetMessage。
+ ***************************************************************************/
 void OnlineAdventureFlow::AdvanceToNextStage() {
   const int nextStage = stage_ + 1;
   const auto map = cts::content::GenerateStageMap(nextStage, seed_);
@@ -1675,6 +2148,13 @@ void OnlineAdventureFlow::AdvanceToNextStage() {
   BeginPotionRewards(cts::content::PotionRewardSource::Map);
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyCamp
+  功    能：应用火堆。
+  输入参数：seat：当前席位；action：选择的火堆操作；target：目标条目的下标。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.Camp、SeatPlayer、SetMessage。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyCamp(int seat, CampAction action,
                                     std::optional<std::size_t> target) {
   if (campDone_[seat]) {
@@ -1693,6 +2173,13 @@ bool OnlineAdventureFlow::ApplyCamp(int seat, CampAction action,
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyEventVote
+  功    能：应用事件投票。
+  输入参数：seat：当前席位；option：选项下标；target：效果作用的目标。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.Rooms、ApplyEventTrade、run_.Resources。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyEventVote(int seat, int option, int target) {
   const auto* current = run_.Rooms().Current();
   if (!current) {
@@ -1775,6 +2262,13 @@ bool OnlineAdventureFlow::ApplyEventVote(int seat, int option, int target) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::EventTradeCandidates
+  功    能：取得事件交易候选。
+  输入参数：seat：当前席位。
+  返 回 值：遗物定义编号列表。
+  说    明：处理过程中调用 SeatPlayer、run_.Resources、resources.Assets。
+ ***************************************************************************/
 std::vector<RelicDefinitionId> OnlineAdventureFlow::EventTradeCandidates(
     int seat) const {
   const auto player = SeatPlayer(seat);
@@ -1791,6 +2285,13 @@ std::vector<RelicDefinitionId> OnlineAdventureFlow::EventTradeCandidates(
   return candidates;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyEventTrade
+  功    能：应用事件交易。
+  输入参数：seat：当前席位；option：选项下标；target：效果作用的目标。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 validSelection、SetMessage、Touch。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyEventTrade(int seat, int option, int target) {
   if (eventTradeSelections_[seat]) {
     return false;
@@ -1849,6 +2350,13 @@ bool OnlineAdventureFlow::ApplyEventTrade(int seat, int option, int target) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyConfirmEventTargets
+  功    能：应用确认事件目标集合。
+  输入参数：seat：当前席位；option：选项下标；targets：按选择顺序提供的目标集合。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.Rooms、run_.Resources、SeatPlayer。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyConfirmEventTargets(
     int seat, int option, const std::vector<std::size_t>& targets) {
   const auto* room = run_.Rooms().Current();
@@ -1894,6 +2402,13 @@ bool OnlineAdventureFlow::ApplyConfirmEventTargets(
   return false;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::TrySettleEvent
+  功    能：尝试结算事件。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.Rooms、IsArenaRematch、run_.SettleEvent。
+ ***************************************************************************/
 bool OnlineAdventureFlow::TrySettleEvent() {
   const auto* room = run_.Rooms().Current();
   if (!room || room->id == EventId::T27) {
@@ -1955,6 +2470,13 @@ bool OnlineAdventureFlow::TrySettleEvent() {
   return settle(targets);
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::AfterEventSettled
+  功    能：之后事件已结算。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 run_.Rooms、Touch、LoadEventGroup。
+ ***************************************************************************/
 void OnlineAdventureFlow::AfterEventSettled() {
   const auto* room = run_.Rooms().Current();
   if (room && room->phase == EventPhase::Defeat) {
@@ -1969,6 +2491,13 @@ void OnlineAdventureFlow::AfterEventSettled() {
   LoadEventGroup(0);
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::LoadEventGroup
+  功    能：读取事件分组。
+  输入参数：fromGroup：来源组号。
+  返 回 值：无。
+  说    明：处理过程中调用 Touch、run_.Resources、SeatPlayer。
+ ***************************************************************************/
 void OnlineAdventureFlow::LoadEventGroup(std::size_t fromGroup) {
   if (!eventId_.has_value()) {
     phase_ = OnlineAdventurePhase::Map;
@@ -2007,6 +2536,13 @@ void OnlineAdventureFlow::LoadEventGroup(std::size_t fromGroup) {
   BeginPotionRewards(cts::content::PotionRewardSource::Event);
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyEventCard
+  功    能：应用事件牌。
+  输入参数：seat：当前席位；selected：已选中的条目。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.ChooseEventCard、SeatPlayer、SetMessage。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyEventCard(int seat,
                                          std::optional<std::size_t> selected) {
   if (!eventId_.has_value() || !eventHasOffer_[seat] || eventCardDone_[seat]) {
@@ -2034,6 +2570,13 @@ bool OnlineAdventureFlow::ApplyEventCard(int seat,
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyShopBuyRelic
+  功    能：应用商店购买遗物。
+  输入参数：seat：当前席位；slot：目标槽位的索引；copyTarget：复制操作选择的目标牌下标。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 SeatPlayer、run_.Resources、CanCopyShopDeckPosition。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyShopBuyRelic(int seat, int slot,
                                             int copyTarget) {
   if (shopLeft_[seat] || slot < -1 || copyTarget < -1 ||
@@ -2072,6 +2615,13 @@ bool OnlineAdventureFlow::ApplyShopBuyRelic(int seat, int slot,
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyShopBuyCard
+  功    能：应用商店购买牌。
+  输入参数：seat：当前席位；slot：目标槽位的索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.BuyCard、SeatPlayer、SetMessage。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyShopBuyCard(int seat, int slot) {
   if (shopLeft_[seat] || slot < 0) {
     return false;
@@ -2087,6 +2637,13 @@ bool OnlineAdventureFlow::ApplyShopBuyCard(int seat, int slot) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyShopBuyPotion
+  功    能：应用商店购买药水。
+  输入参数：seat：当前席位；slot：目标槽位的索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.BuyPotion、SeatPlayer、SetMessage。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyShopBuyPotion(int seat, int slot) {
   if (shopLeft_[seat] || slot < 0) {
     return false;
@@ -2104,6 +2661,13 @@ bool OnlineAdventureFlow::ApplyShopBuyPotion(int seat, int slot) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyShopRemoveCard
+  功    能：应用商店移除牌。
+  输入参数：seat：当前席位；deckIndex：永久牌组中的下标。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.RemoveAtShop、SeatPlayer、SetMessage。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyShopRemoveCard(int seat, int deckIndex) {
   if (shopLeft_[seat] || deckIndex < 0) {
     return false;
@@ -2120,6 +2684,13 @@ bool OnlineAdventureFlow::ApplyShopRemoveCard(int seat, int deckIndex) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ApplyLeaveRoom
+  功    能：应用离开房间。
+  输入参数：seat：当前席位。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.ChooseRelic、SeatPlayer、Touch。
+ ***************************************************************************/
 bool OnlineAdventureFlow::ApplyLeaveRoom(int seat) {
   if (phase_ == OnlineAdventurePhase::Chest) {
     if (relicDone_[seat]) {
@@ -2155,6 +2726,13 @@ bool OnlineAdventureFlow::ApplyLeaveRoom(int seat) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::OnBattleFinished
+  功    能：处理战斗完成时的回调。
+  输入参数：settlement：本次战斗的结算信息。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_.Snapshot、Touch、run_.Rooms。
+ ***************************************************************************/
 bool OnlineAdventureFlow::OnBattleFinished(
     std::optional<cts::content::BattleSettlement> settlement) {
   if (phase_ != OnlineAdventurePhase::Battle || !activeBattle_ || !settlement) {
@@ -2193,6 +2771,13 @@ bool OnlineAdventureFlow::OnBattleFinished(
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::OnBattleStartFailed
+  功    能：处理战斗开始失败时的回调。
+  输入参数：无。
+  返 回 值：true。
+  说    明：处理过程中调用 Touch。
+ ***************************************************************************/
 bool OnlineAdventureFlow::OnBattleStartFailed() {
   pendingBattle_.reset();
   message_ = "开始战斗失败";
@@ -2201,6 +2786,13 @@ bool OnlineAdventureFlow::OnBattleStartFailed() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::ObserveBattleFrame
+  功    能：观察战斗状态帧。
+  输入参数：stamp：观察到的战斗标记。
+  返 回 值：无。
+  说    明：处理过程中调用 Touch。
+ ***************************************************************************/
 void OnlineAdventureFlow::ObserveBattleFrame(
     std::optional<cts::battle::BattleViewStamp> stamp) {
   if (phase_ != OnlineAdventurePhase::Battle) {
@@ -2216,6 +2808,13 @@ void OnlineAdventureFlow::ObserveBattleFrame(
   }
 }
 
+/***************************************************************************
+  函数名称：OnlineAdventureFlow::View
+  功    能：构建当前联机冒险的公开视图。
+  输入参数：无。
+  返 回 值：包含修订号、阶段、地图和玩家信息的视图。
+  说    明：从当前冒险进度生成供界面和网络使用的副本。
+ ***************************************************************************/
 OnlineAdventureView OnlineAdventureFlow::View() const {
   OnlineAdventureView view;
   view.revision = revision_;

@@ -1,27 +1,61 @@
+/***************************************************************************
+  文件名称：RelicCatalog.cpp
+  功    能：实现按来源与稀有度登记常规遗物。
+  调用关系：GameSession、RelicInfo、AdventureResources 引用本文件的实现。
+  说    明：对应 RelicCatalog.h 的接口，文件内辅助逻辑服务于按来源与稀有度登记常规遗物。
+ ***************************************************************************/
 #include "Content/Relics/RelicCatalog.h"
 
 namespace cts::content {
 namespace {
 using battle::RelicDefinitionId;
 
+/***************************************************************************
+  函数名称：Common
+  功    能：构造普通遗物目录条目。
+  输入参数：n：数值参数；code：用于区分错误或状态的编号；name：标识对象的名称；effect：当前效果。
+  返 回 值：遗物信息。
+  说    明：处理过程中调用 CommonRelic。
+ ***************************************************************************/
 constexpr RelicInfo Common(unsigned n, std::string_view code,
                            std::string_view name, std::string_view effect) {
   return {CommonRelic(n), code,         name,  RelicSource::Regular,
           Rarity::Common, std::nullopt, effect};
 }
 
+/***************************************************************************
+  函数名称：Uncommon
+  功    能：构造罕见遗物目录条目。
+  输入参数：n：数值参数；code：用于区分错误或状态的编号；name：标识对象的名称；effect：当前效果。
+  返 回 值：遗物信息。
+  说    明：处理过程中调用 UncommonRelic。
+ ***************************************************************************/
 constexpr RelicInfo Uncommon(unsigned n, std::string_view code,
                              std::string_view name, std::string_view effect) {
   return {UncommonRelic(n), code,         name,  RelicSource::Regular,
           Rarity::Uncommon, std::nullopt, effect};
 }
 
+/***************************************************************************
+  函数名称：Rare
+  功    能：构造稀有遗物目录条目。
+  输入参数：n：数值参数；code：用于区分错误或状态的编号；name：标识对象的名称；effect：当前效果。
+  返 回 值：遗物信息。
+  说    明：处理过程中调用 RareRelic。
+ ***************************************************************************/
 constexpr RelicInfo Rare(unsigned n, std::string_view code,
                          std::string_view name, std::string_view effect) {
   return {RareRelic(n), code,         name,  RelicSource::Regular,
           Rarity::Rare, std::nullopt, effect};
 }
 
+/***************************************************************************
+  函数名称：Shop
+  功    能：构造商店遗物目录条目。
+  输入参数：n：数值参数；code：用于区分错误或状态的编号；name：标识对象的名称；effect：当前效果。
+  返 回 值：遗物信息。
+  说    明：处理过程中调用 ShopRelic。
+ ***************************************************************************/
 constexpr RelicInfo Shop(unsigned n, std::string_view code,
                          std::string_view name, std::string_view effect) {
   return {ShopRelic(n),    code,         name,  RelicSource::Shop,
@@ -30,6 +64,13 @@ constexpr RelicInfo Shop(unsigned n, std::string_view code,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RelicCatalog
+  功    能：取得遗物目录。
+  输入参数：无。
+  返 回 值：array遗物信息132的引用。
+  说    明：处理过程中调用 Common、Uncommon、Rare。
+ ***************************************************************************/
 const std::array<RelicInfo, 132>& RelicCatalog() {
   static constexpr std::array<RelicInfo, 132> catalog = {{
       Common(1, "R-C01", "锚", "首回合获得 10 点格挡。"),
@@ -254,6 +295,13 @@ const std::array<RelicInfo, 132>& RelicCatalog() {
   return catalog;
 }
 
+/***************************************************************************
+  函数名称：FindRelicInfo
+  功    能：查找遗物信息。
+  输入参数：id：遗物定义编号。
+  返 回 值：遗物信息指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 RelicCatalog。
+ ***************************************************************************/
 const RelicInfo* FindRelicInfo(battle::RelicDefinitionId id) {
   for (const auto& entry : RelicCatalog()) {
     if (entry.id == id) return &entry;

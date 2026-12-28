@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：SoloRoomSaveTests.cpp
+  功    能：验证单人房间存档相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 AdventureSave、GameSession、RunHistory 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -30,11 +37,30 @@ namespace fs = std::filesystem;
 
 constexpr PlayerId kPlayer{1};
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  类型名称：PrivateSaveDirectory
+  功    能：保存私有存档目录相关的路径。
+  说    明：包含 path 字段。
+ ***************************************************************************/
 struct PrivateSaveDirectory {
+  /***************************************************************************
+    函数名称：PrivateSaveDirectory
+    功    能：初始化 PrivateSaveDirectory 对象，接收基础值。
+    输入参数：base：修正前的基础值。
+    返 回 值：无。
+    说    明：处理过程中调用 Check、path.is_absolute、fs::create_directory。
+   ***************************************************************************/
   explicit PrivateSaveDirectory(const fs::path& base)
       : path(base /
              (L"solo-save-测试-" + std::to_wstring(GetCurrentProcessId()) +
@@ -45,6 +71,13 @@ struct PrivateSaveDirectory {
           "CTS_SAVE_DIR failed");
   }
 
+  /***************************************************************************
+    函数名称：~PrivateSaveDirectory
+    功    能：结束 PrivateSaveDirectory 对象的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 fs::remove_all。
+   ***************************************************************************/
   ~PrivateSaveDirectory() {
     std::error_code error;
     fs::remove_all(path, error);
@@ -53,6 +86,13 @@ struct PrivateSaveDirectory {
   fs::path path;
 };
 
+/***************************************************************************
+  函数名称：ReadFile
+  功    能：计算字符串中的读取文件。
+  输入参数：path：目标文件路径。
+  返 回 值：读取文件对应的文本。
+  说    明：处理过程中调用 Check。
+ ***************************************************************************/
 std::string ReadFile(const std::string& path) {
   std::ifstream file(fs::u8path(path), std::ios::binary);
   Check(static_cast<bool>(file), "could not read private save");
@@ -60,6 +100,13 @@ std::string ReadFile(const std::string& path) {
           std::istreambuf_iterator<char>()};
 }
 
+/***************************************************************************
+  函数名称：Route
+  功    能：获取路线信息。
+  输入参数：types：允许的类型。
+  返 回 值：本章地图及房间连接关系。
+  说    明：供单人房间存档相关用例使用。
+ ***************************************************************************/
 StageMap Route(std::initializer_list<RoomType> types) {
   StageMap route;
   route.stage = 1;
@@ -73,6 +120,14 @@ StageMap Route(std::initializer_list<RoomType> types) {
 }
 
 // 使用原始 CTSSAVE1 封装，v1 缺少房间恢复字节。
+/***************************************************************************
+  函数名称：WriteSaveEnvelope
+  功    能：写入存档命令封装。
+  输入参数：path：目标文件路径；run：所属的冒险会话；version：当前版本号；statistics：本局统计信息，
+            默认为 std::nullopt。
+  返 回 值：无。
+  说    明：处理过程中调用 run.Checkpoint、Check、text。
+ ***************************************************************************/
 void WriteSaveEnvelope(const std::string& path, const AdventureRun& run,
                        unsigned version,
                        std::optional<RunStatistics> statistics = std::nullopt) {
@@ -106,6 +161,13 @@ void WriteSaveEnvelope(const std::string& path, const AdventureRun& run,
   Check(static_cast<bool>(file), "could not write private legacy fixture");
 }
 
+/***************************************************************************
+  函数名称：Result
+  功    能：检查测试结果。
+  输入参数：id：待定位的字符串；start：开始，默认为 123。
+  返 回 值：整局的统计信息。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 RunStatistics Result(std::string id, std::uint64_t start = 123) {
   RunStatistics statistics;
   statistics.id = std::move(id);
@@ -119,6 +181,13 @@ RunStatistics Result(std::string id, std::uint64_t start = 123) {
   return statistics;
 }
 
+/***************************************************************************
+  函数名称：CheckCheckpointStatistics
+  功    能：验证检查点统计的行为。
+  输入参数：path：目标文件路径。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、run.Checkpoint、EncodeAdventure。
+ ***************************************************************************/
 void CheckCheckpointStatistics(const std::string& path) {
   AdventureRun run({{kPlayer, kIroncladCharacter}}, Route({RoomType::Campfire}),
                    236);
@@ -195,6 +264,13 @@ void CheckCheckpointStatistics(const std::string& path) {
         "v2 save restored the wrong statistics");
 }
 
+/***************************************************************************
+  函数名称：SharedTerminalResult
+  功    能：取得共享终局结果。
+  输入参数：无。
+  返 回 值：整局的统计信息。
+  说    明：处理过程中调用 Result、fight.seats.resize。
+ ***************************************************************************/
 RunStatistics SharedTerminalResult() {
   auto result = Result("shared-terminal");
   auto& fight = result.fights.emplace_back();
@@ -206,6 +282,13 @@ RunStatistics SharedTerminalResult() {
   return result;
 }
 
+/***************************************************************************
+  函数名称：WriteGuestHistoryInChild
+  功    能：写入访客历史中的子项。
+  输入参数：directory：存档目录；expectContention：是否预期Contention，默认为 false。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 GetModuleFileNameW、Check、module.resize。
+ ***************************************************************************/
 bool WriteGuestHistoryInChild(const fs::path& directory,
                               bool expectContention = false) {
   std::wstring module(32768, L'\0');
@@ -234,6 +317,13 @@ bool WriteGuestHistoryInChild(const fs::path& directory,
   return success;
 }
 
+/***************************************************************************
+  函数名称：CheckTerminalArchive
+  功    能：验证终局归档的行为。
+  输入参数：savePath：存档路径。
+  返 回 值：无。
+  说    明：处理过程中调用 fs::u8path、ReadFile、Check。
+ ***************************************************************************/
 void CheckTerminalArchive(const std::string& savePath) {
   using cocosthespire::ArchiveTerminalRun;
   using cocosthespire::HasPendingRunHistory;
@@ -342,6 +432,13 @@ void CheckTerminalArchive(const std::string& savePath) {
   Check(fs::remove(historyPath), "could not reset private history fixture");
 }
 
+/***************************************************************************
+  函数名称：CheckRunHistory
+  功    能：验证执行历史的行为。
+  输入参数：savePath：存档路径。
+  返 回 值：无。
+  说    明：处理过程中调用 fs::u8path、ReadFile、Check。
+ ***************************************************************************/
 void CheckRunHistory(const std::string& savePath) {
   using cocosthespire::LoadRunHistory;
   using cocosthespire::StoreRunHistory;
@@ -422,6 +519,13 @@ void CheckRunHistory(const std::string& savePath) {
         "the pending result did not persist");
 }
 
+/***************************************************************************
+  函数名称：CheckAbandonedHistory
+  功    能：验证已放弃历史的行为。
+  输入参数：savePath：存档路径。
+  返 回 值：无。
+  说    明：处理过程中调用 fs::u8path、Check、fs::remove。
+ ***************************************************************************/
 void CheckAbandonedHistory(const std::string& savePath) {
   using cocosthespire::ArchiveTerminalRun;
   using cocosthespire::HasPendingRunHistory;
@@ -510,6 +614,13 @@ void CheckAbandonedHistory(const std::string& savePath) {
       "corrupt abandoned history affected completed history or was overwritten");
 }
 
+/***************************************************************************
+  函数名称：CheckShop
+  功    能：验证商店的行为。
+  输入参数：path：目标文件路径。
+  返 回 值：无。
+  说    明：处理过程中调用 GameSession::Get、Route、WriteSaveEnvelope。
+ ***************************************************************************/
 void CheckShop(const std::string& path) {
   auto& session = GameSession::Get();
   AdventureRun start({{kPlayer, kIroncladCharacter}},
@@ -588,6 +699,13 @@ void CheckShop(const std::string& path) {
         "later save lost the pending shop purchase");
 }
 
+/***************************************************************************
+  函数名称：StartEvent
+  功    能：开始事件。
+  输入参数：path：目标文件路径；id：事件编号。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void StartEvent(const std::string& path, EventId id) {
   auto& session = GameSession::Get();
   const auto route =
@@ -614,6 +732,13 @@ void StartEvent(const std::string& path, EventId id) {
   throw std::runtime_error("could not find deterministic event fixture");
 }
 
+/***************************************************************************
+  函数名称：CheckEventChoices
+  功    能：验证事件选择的行为。
+  输入参数：path：目标文件路径。
+  返 回 值：无。
+  说    明：处理过程中调用 GameSession::Get、StartEvent、ReadFile。
+ ***************************************************************************/
 void CheckEventChoices(const std::string& path) {
   auto& session = GameSession::Get();
   StartEvent(path, EventId::T07);
@@ -644,6 +769,13 @@ void CheckEventChoices(const std::string& path) {
         "event completion did not persist or could reward twice");
 }
 
+/***************************************************************************
+  函数名称：CheckEventWinPath
+  功    能：验证事件胜利路径的行为。
+  输入参数：path：目标文件路径；id：事件编号；skipSave：是否跳过存档。
+  返 回 值：无。
+  说    明：处理过程中调用 GameSession::Get、StartEvent、ReadFile。
+ ***************************************************************************/
 void CheckEventWinPath(const std::string& path, EventId id, bool skipSave) {
   auto& session = GameSession::Get();
   const bool arena = id == EventId::T23;
@@ -719,12 +851,26 @@ void CheckEventWinPath(const std::string& path, EventId id, bool skipSave) {
         "won event could not complete exactly once");
 }
 
+/***************************************************************************
+  函数名称：CheckEventWin
+  功    能：验证事件胜利的行为。
+  输入参数：path：目标文件路径；id：事件编号。
+  返 回 值：无。
+  说    明：处理过程中调用 CheckEventWinPath。
+ ***************************************************************************/
 void CheckEventWin(const std::string& path, EventId id) {
   CheckEventWinPath(path, id, true);
   CheckEventWinPath(path, id, false);
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：wmain
+  功    能：获取入口信息。
+  输入参数：argc：命令行参数个数；argv：命令行参数列表。
+  返 回 值：入口。
+  说    明：处理过程中调用 Check、directory.is_absolute、directory.filename。
+ ***************************************************************************/
 int wmain(int argc, wchar_t** argv) {
   try {
     const std::wstring_view mode = argc == 3 ? argv[1] : L"";

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：TutorialController.cpp
+  功    能：实现管理教学步骤与操作引导。
+  调用关系：TutorialRunContext 引用本文件的实现，
+            主要使用 GameSession、TutorialScenario、CardCatalog 中的声明。
+  说    明：对应 TutorialController.h 的接口，文件内辅助逻辑服务于管理教学步骤与操作引导。
+ ***************************************************************************/
 #include "Common/TutorialController.h"
 
 #include <algorithm>
@@ -12,6 +19,13 @@ namespace {
 
 constexpr battle::PlayerId kLocalPlayer{1};
 
+/***************************************************************************
+  函数名称：PlayedForm
+  功    能：已打出的牌卡牌形态。
+  输入参数：card：卡牌控件。
+  返 回 值：对应形态的费用和效果配置指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 cts::content::FindCardInfo。
+ ***************************************************************************/
 const battle::CardForm* PlayedForm(const battle::CardView& card) {
   const auto* info = cts::content::FindCardInfo(card.definition);
   if (!info || !info->playable) return nullptr;
@@ -20,6 +34,13 @@ const battle::CardForm* PlayedForm(const battle::CardView& card) {
                        : &definition.base;
 }
 
+/***************************************************************************
+  函数名称：GivesBlock
+  功    能：给予格挡。
+  输入参数：form：卡牌当前形态。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：用于应用公共层中的管理教学步骤与操作引导。
+ ***************************************************************************/
 bool GivesBlock(const battle::CardForm& form) {
   return std::any_of(
       form.effects.begin(), form.effects.end(), [](const auto& effect) {
@@ -32,6 +53,13 @@ bool GivesBlock(const battle::CardForm& form) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：TutorialController::TargetNode
+  功    能：取得目标节点。
+  输入参数：无。
+  返 回 值：目标节点。
+  说    明：由 TutorialController 提供，使用当前实例的状态。
+ ***************************************************************************/
 int TutorialController::TargetNode() const {
   switch (step_) {
     case TutorialStep::Map:
@@ -47,6 +75,13 @@ int TutorialController::TargetNode() const {
   }
 }
 
+/***************************************************************************
+  函数名称：TutorialController::EnterRoom
+  功    能：进入房间。
+  输入参数：session：当前会话。
+  返 回 值：无。
+  说    明：处理过程中调用 session.IsTutorial、TargetNode、session.current_node。
+ ***************************************************************************/
 void TutorialController::EnterRoom(const GameSession& session) {
   if (!session.IsTutorial() || TargetNode() < 0 ||
       session.current_node() != TargetNode())
@@ -80,6 +115,13 @@ void TutorialController::EnterRoom(const GameSession& session) {
   }
 }
 
+/***************************************************************************
+  函数名称：TutorialController::LeaveEvent
+  功    能：离开事件。
+  输入参数：session：当前会话。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 session.current_node、session.CompleteTutorialEvent。
+ ***************************************************************************/
 bool TutorialController::LeaveEvent(GameSession& session) {
   const bool relic = step_ == TutorialStep::Event &&
                      session.current_node() == kTutorialRelicNode;
@@ -90,6 +132,13 @@ bool TutorialController::LeaveEvent(GameSession& session) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：TutorialController::Observe
+  功    能：根据真实战斗更新推进教程。
+  输入参数：update：本次处理产生的战斗更新。
+  返 回 值：无。
+  说    明：按当前教学步骤检查回执和事件是否满足引导要求。
+ ***************************************************************************/
 void TutorialController::Observe(const battle::BattleUpdate& update) {
   switch (step_) {
     case TutorialStep::Hand:
@@ -247,6 +296,13 @@ void TutorialController::Observe(const battle::BattleUpdate& update) {
   }
 }
 
+/***************************************************************************
+  函数名称：TutorialController::Acknowledge
+  功    能：确认已完成的教学提示。
+  输入参数：无。
+  返 回 值：无。
+  说    明：手牌或新回合提示准备完成后推进到对应步骤。
+ ***************************************************************************/
 void TutorialController::Acknowledge() {
   if (step_ == TutorialStep::Hand && hand_ready_)
     step_ = TutorialStep::Attack;
@@ -254,17 +310,38 @@ void TutorialController::Acknowledge() {
     step_ = TutorialStep::Victory;
 }
 
+/***************************************************************************
+  函数名称：TutorialController::InspectIntent
+  功    能：检查意图。
+  输入参数：无。
+  返 回 值：无。
+  说    明：在不满足处理条件时提前返回。
+ ***************************************************************************/
 void TutorialController::InspectIntent() {
   if (step_ != TutorialStep::Guard) return;
   intent_inspected_ = true;
   if (guard_played_) step_ = TutorialStep::EndTurn;
 }
 
+/***************************************************************************
+  函数名称：TutorialController::InspectStatus
+  功    能：检查状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 TutorialController 提供，使用当前实例的状态。
+ ***************************************************************************/
 void TutorialController::InspectStatus() {
   if (step_ == TutorialStep::Status && status_ready_)
     step_ = TutorialStep::Guard;
 }
 
+/***************************************************************************
+  函数名称：TutorialController::SkipHint
+  功    能：跳过提示。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 TutorialController 提供，使用当前实例的状态。
+ ***************************************************************************/
 void TutorialController::SkipHint() {
   switch (step_) {
     case TutorialStep::Hand:
@@ -292,6 +369,13 @@ void TutorialController::SkipHint() {
   guard_pending_ = false;
 }
 
+/***************************************************************************
+  函数名称：TutorialController::CardRewardResolved
+  功    能：牌奖励结算完成。
+  输入参数：before：变化前的数据；after：变化后的数据。
+  返 回 值：无。
+  说    明：在不满足处理条件时提前返回。
+ ***************************************************************************/
 void TutorialController::CardRewardResolved(std::size_t before,
                                             std::size_t after) {
   // 实际奖励操作只允许加一张牌或明确放弃。
@@ -303,6 +387,13 @@ void TutorialController::CardRewardResolved(std::size_t before,
   reward_resolved_ = true;
 }
 
+/***************************************************************************
+  函数名称：TutorialController::LeaveReward
+  功    能：离开奖励。
+  输入参数：无。
+  返 回 值：无。
+  说    明：在不满足处理条件时提前返回。
+ ***************************************************************************/
 void TutorialController::LeaveReward() {
   if (step_ != TutorialStep::Reward || !reward_resolved_) return;
   if (final_battle_) {
@@ -314,6 +405,13 @@ void TutorialController::LeaveReward() {
   step_ = TutorialStep::EventMap;
 }
 
+/***************************************************************************
+  函数名称：TutorialController::Fail
+  功    能：标记教程失败。
+  输入参数：无。
+  返 回 值：无。
+  说    明：已完成的教程保持原状态。
+ ***************************************************************************/
 void TutorialController::Fail() {
   if (step_ != TutorialStep::Complete) step_ = TutorialStep::Failed;
 }

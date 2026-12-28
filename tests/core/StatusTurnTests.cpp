@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：StatusTurnTests.cpp
-  功    能：验证 P4 状态与四个钩子时机在真实 P3 回合链中的顺序。
-  调用关系：TestMain 调用 runStatusTurnTests。
-  说    明：配置为测试专用；使用真实 TurnManager、P1 出牌和 P2 抽牌。
+  功    能：验证状态回合相关的行为和边界条件。
+  调用关系：TestMain调用runStatusTurnTests。
+  说    明：通过构造测试输入并核对结果检查测试用例。
  ***************************************************************************/
 #include <cstdint>
 #include <vector>
@@ -58,8 +58,8 @@ constexpr CardInstanceId kCardB{21};
   函数名称：MakeBattle
   功    能：构造两席位、两敌人与各一张普通牌。
   输入参数：无。
-  返 回 值：轮次 1 的玩家行动状态。
-  说    明：初始随机流已独立初始化；HP 40，格挡 0。
+  返 回 值：轮次1的玩家行动状态。
+  说    明：处理过程中调用 DrawSystem::SeedShuffleRandom。
  ***************************************************************************/
 BattleState MakeBattle() {
   BattleState state;
@@ -93,7 +93,7 @@ BattleState MakeBattle() {
   函数名称：MakeConfig
   功    能：创建两位玩家基础能量和固定敌人测试配置。
   输入参数：无。
-  返 回 值：两敌人攻击 5/7、轮初抽牌 0、普通防御牌定义。
+  返 回 值：两敌人攻击5/7、轮初抽牌0、普通防御牌定义。
   说    明：独立用例可添加钩子或修改配置。
  ***************************************************************************/
 TurnConfig MakeConfig() {
@@ -112,10 +112,10 @@ TurnConfig MakeConfig() {
 
 /***************************************************************************
   函数名称：Register
-  功    能：向测试配置添加一条指定时机的 Actor 效果钩子。
-  输入参数：config、owner、point、effect：效果规格。
+  功    能：向测试配置添加一条指定时机的Actor效果钩子。
+  输入参数：config：本次操作的配置；owner：实体编号；point：当前处理位置；effect：效果规格。
   返 回 值：无。
-  说    明：测试统一使用优先级 0；排序测试由 StatusTests 完成。
+  说    明：测试统一使用优先级0；排序测试由StatusTests完成。
  ***************************************************************************/
 void Register(TurnConfig& config, EntityId owner, HookPoint point,
               PrimitiveEffect effect) {
@@ -128,10 +128,10 @@ void Register(TurnConfig& config, EntityId owner, HookPoint point,
 
 /***************************************************************************
   函数名称：runStatusTurnTests
-  功    能：检查状态、死亡和四个触发点的完整回合时序。
+  功    能：执行状态回合测试用例。
   输入参数：无。
-  返 回 值：全部通过时 true。
-  说    明：不通过手动改阶段模拟动作结算；使用 TurnManager 入口。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：不通过手动改阶段模拟动作结算；使用TurnManager入口。
  ***************************************************************************/
 bool runStatusTurnTests() {
   bool passed = true;

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：HealthBar.cpp
+  功    能：实现绘制生命及格挡数值。
+  调用关系：BattleScene、MapScene、RewardScene 引用本文件的实现，
+            主要使用 ArtCatalog、Theme 中的声明。
+  说    明：对应 HealthBar.h 的接口，文件内辅助逻辑服务于绘制生命及格挡数值。
+ ***************************************************************************/
 #include "UI/ArtCatalog.h"
 #include "UI/HealthBar.h"
 
@@ -15,12 +22,24 @@ namespace {
 constexpr float kBarHeight = 18.0f;
 const Color3B kPoisonPreview(108, 154, 106);
 
+/***************************************************************************
+  类型名称：FillShape
+  功    能：保存填充形状相关的points、数量。
+  说    明：包含 points、count 字段。
+ ***************************************************************************/
 struct FillShape {
   // 四段圆弧各取七个点，额外预留最多四处直线切口。
   std::array<Vec2, 36> points;
   unsigned count = 0;
 };
 
+/***************************************************************************
+  函数名称：RoundedFill
+  功    能：取得圆角填充。
+  输入参数：fill：填充颜色。
+  返 回 值：填充形状。
+  说    明：处理过程中调用 fill.getMaxX、fill.getMinY、fill.getMaxY。
+ ***************************************************************************/
 FillShape RoundedFill(const Rect& fill) {
   const float radius =
       std::min(4.5f, std::min(fill.size.width, fill.size.height) * 0.5f);
@@ -41,6 +60,14 @@ FillShape RoundedFill(const Rect& fill) {
   return shape;
 }
 
+/***************************************************************************
+  函数名称：CutFill
+  功    能：取得裁切填充。
+  输入参数：shape：形状；limit：上限；vertical：是否标志参数；
+            keep_greater：是否保留greater。
+  返 回 值：填充形状。
+  说    明：处理过程中调用 inside、coord。
+ ***************************************************************************/
 FillShape CutFill(const FillShape& shape, float limit, bool vertical,
                   bool keep_greater) {
   FillShape clipped;
@@ -63,6 +90,13 @@ FillShape CutFill(const FillShape& shape, float limit, bool vertical,
   return clipped;
 }
 
+/***************************************************************************
+  函数名称：DrawFill
+  功    能：抽牌填充。
+  输入参数：node：当前章节的房间编号；shape：形状；color：显示颜色；gloss_alpha：数值参数。
+  返 回 值：无。
+  说    明：处理过程中调用 node->drawSolidPoly、theme::ToColor4F、CutFill。
+ ***************************************************************************/
 void DrawFill(DrawNode* node, const FillShape& shape, const Color3B& color,
               float gloss_alpha) {
   if (shape.count < 3) return;
@@ -76,6 +110,13 @@ void DrawFill(DrawNode* node, const FillShape& shape, const Color3B& color,
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：HealthBar::Create
+  功    能：创建生命栏。
+  输入参数：width：宽度；show_text：是否显示文本。
+  返 回 值：创建的生命栏节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 HealthBar* HealthBar::Create(float width, bool show_text) {
   auto* bar = new (std::nothrow) HealthBar();
   if (bar != nullptr && bar->Init(width, show_text)) {
@@ -86,6 +127,13 @@ HealthBar* HealthBar::Create(float width, bool show_text) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：HealthBar::Init
+  功    能：初始化生命栏的界面节点和交互状态。
+  输入参数：width：宽度；show_text：是否显示文本。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：处理过程中调用 Node::init、setContentSize、Size。
+ ***************************************************************************/
 bool HealthBar::Init(float width, bool show_text) {
   if (!Node::init()) {
     return false;
@@ -117,6 +165,13 @@ bool HealthBar::Init(float width, bool show_text) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：HealthBar::SetValue
+  功    能：设置数值。
+  输入参数：hp：当前生命值；max_hp：生命上限；animate：是否标志参数。
+  返 回 值：无。
+  说    明：处理过程中调用 Redraw。
+ ***************************************************************************/
 void HealthBar::SetValue(int hp, int max_hp, bool animate) {
   hp_ = std::max(0, hp);
   max_hp_ = std::max(1, max_hp);
@@ -126,6 +181,13 @@ void HealthBar::SetValue(int hp, int max_hp, bool animate) {
   Redraw();
 }
 
+/***************************************************************************
+  函数名称：HealthBar::SetBlock
+  功    能：设置格挡。
+  输入参数：block：格挡值。
+  返 回 值：无。
+  说    明：处理过程中调用 Redraw。
+ ***************************************************************************/
 void HealthBar::SetBlock(int block) {
   if (block_ != block) {
     block_ = block;
@@ -133,6 +195,13 @@ void HealthBar::SetBlock(int block) {
   }
 }
 
+/***************************************************************************
+  函数名称：HealthBar::SetPoisonPreview
+  功    能：设置中毒预览。
+  输入参数：damage：本次伤害。
+  返 回 值：无。
+  说    明：处理过程中调用 Redraw。
+ ***************************************************************************/
 void HealthBar::SetPoisonPreview(int damage) {
   damage = std::max(0, damage);
   if (poison_preview_ != damage) {
@@ -141,6 +210,13 @@ void HealthBar::SetPoisonPreview(int damage) {
   }
 }
 
+/***************************************************************************
+  函数名称：HealthBar::update
+  功    能：按帧更新生命栏。
+  输入参数：delta：变化量。
+  返 回 值：无。
+  说    明：处理过程中调用 Redraw。
+ ***************************************************************************/
 void HealthBar::update(float delta) {
   const float target = static_cast<float>(hp_);
   if (std::abs(displayed_hp_ - target) < 0.5f) {
@@ -159,6 +235,13 @@ void HealthBar::update(float delta) {
   Redraw();
 }
 
+/***************************************************************************
+  函数名称：HealthBar::Redraw
+  功    能：重新绘制生命栏。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 bar_->clear、theme::FillRoundRect、theme::ToColor4F。
+ ***************************************************************************/
 void HealthBar::Redraw() {
   bar_->clear();
 

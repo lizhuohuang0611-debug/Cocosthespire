@@ -1,8 +1,8 @@
 ﻿/***************************************************************************
   文件名称：EventTestRegistry.h
-  功    能：提供事件与本地客户端测试使用的最小可信内容库。
-  调用关系：BattleEventTests、BattleClientTests 构造独立夹具。
-  说    明：不是 B 的正式内容；实际动作、状态、调度和房主均由真实 Core 负责。
+  功    能：提供事件测试所需的内容注册表。
+  调用关系：BattleEventTests、BattleClientTests构造独立夹具。
+  说    明：不是B的正式内容；实际动作、状态、调度和房主均由真实Core负责。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_TESTS_CORE_EVENT_TEST_REGISTRY_H_
 #define COCOSTHESPIRE_TESTS_CORE_EVENT_TEST_REGISTRY_H_
@@ -30,17 +30,17 @@ inline constexpr CardDefinitionId kFault{6};
 
 /***************************************************************************
   类型名称：Policy
-  功    能：返回每轮固定基础攻击，按最低 HP 选择玩家。
+  功    能：返回每轮固定基础攻击，按最低HP选择玩家。
   说    明：用于观测意图实际变化而非重复刷新。
  ***************************************************************************/
 class Policy final : public IEnemyPolicy {
  public:
   /***************************************************************************
     函数名称：plan
-    功    能：提供有效的敌人行动。
-    输入参数：决策视图、随机源（本策略不使用）。
-    返 回 值：攻击计划。
-    说    明：确定性，攻击 6 点。
+    功    能：根据当前战斗信息生成敌人行动计划。
+    输入参数：未命名参数：用于规划的只读敌方决策视图；未命名参数：由核心提供的随机源。
+    返 回 值：包含招式和目标的敌方计划。
+    说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
    ***************************************************************************/
   EnemyPlan plan(const EnemyDecisionView&, DecisionRandom&) const override {
     return {
@@ -116,30 +116,65 @@ class Registry final : public ContentRegistry {
   }
 
   /***************************************************************************
-    函数名称：findCard / findCharacter / findRelic / findEnemy / findEnemyPolicy / findRule
-    功    能：实现测试库的可信只读查找。
-    输入参数：对应定义 ID。
-    返 回 值：稳定指针或 nullptr。
-    说    明：本夹具未定义遗物或自定义规则。
+    函数名称：findCard
+    功    能：按定义编号查找牌。
+    输入参数：id：卡牌定义编号。
+    返 回 值：指向对应牌的借用指针，未找到时返回 nullptr。
+    说    明：遇到不满足条件的输入时提前返回 nullptr。
    ***************************************************************************/
   const CardDefinition* findCard(CardDefinitionId id) const override {
     for (const auto& card : cards)
       if (card.id == id) return &card;
     return nullptr;
   }
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findCharacter 接口。
+   ***************************************************************************/
   const CharacterDefinition* findCharacter(
       CharacterDefinitionId id) const override {
     return id == kCharacter ? &character : nullptr;
   }
+  /***************************************************************************
+    函数名称：findRelic
+    功    能：按定义编号查找遗物。
+    输入参数：未命名参数：遗物定义编号。
+    返 回 值：指向对应遗物的借用指针，未找到时返回 nullptr。
+    说    明：以 nullptr 为依据。
+   ***************************************************************************/
   const RelicDefinition* findRelic(RelicDefinitionId) const override {
     return nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
     return id == kEnemy ? &enemy : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findEnemyPolicy 接口。
+   ***************************************************************************/
   const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId id) const override {
     return id == kPolicy ? &policy : nullptr;
   }
+  /***************************************************************************
+    函数名称：findRule
+    功    能：按定义编号查找规则。
+    输入参数：未命名参数：内容规则编号。
+    返 回 值：指向对应规则的借用指针，未找到时返回 nullptr。
+    说    明：以 nullptr 为依据。
+   ***************************************************************************/
   const IContentRule* findRule(ContentRuleId) const override { return nullptr; }
 };
 
@@ -147,7 +182,7 @@ class Registry final : public ContentRegistry {
   函数名称：Setup
   功    能：提供具有指定永久牌组的可信单人入场记录。
   输入参数：deck：永久牌组。
-  返 回 值：BattleSetup。
+  返 回 值：入场配置。
   说    明：所有测试使用同一场种子；每个房主实例独立。
  ***************************************************************************/
 inline BattleSetup Setup(std::vector<DeckEntry> deck) {

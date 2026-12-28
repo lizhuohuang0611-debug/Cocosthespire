@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：OnlineMapScene.cpp
+  功    能：实现展示多人冒险状态并提交房间操作。
+  调用关系：由游戏场景模块编译，主要使用 ArtCatalog、Constants、GameSession 中的声明。
+  说    明：本文件属于游戏场景模块，负责展示多人冒险状态并提交房间操作。
+ ***************************************************************************/
 #include "UI/ArtCatalog.h"
 #include "Common/Constants.h"
 
@@ -42,6 +48,13 @@ constexpr std::size_t kEventDeckLimit = 4096;
 constexpr auto kBossStampId = static_cast<std::uint64_t>(
     cts::content::BossRelicId(cts::content::StageBoss::Mirror, 3));
 
+/***************************************************************************
+  函数名称：RoomArt
+  功    能：取得房间插画。
+  输入参数：type：要处理的类别。
+  返 回 值：房间类型。
+  说    明：用于游戏场景中的展示多人冒险状态并提交房间操作。
+ ***************************************************************************/
 NodeType RoomArt(cts::content::RoomType type) {
   switch (type) {
     case cts::content::RoomType::Monster:
@@ -64,6 +77,13 @@ NodeType RoomArt(cts::content::RoomType type) {
   return NodeType::kEvent;
 }
 
+/***************************************************************************
+  函数名称：RoomColor
+  功    能：取得房间颜色。
+  输入参数：type：要处理的类别。
+  返 回 值：颜色3B。
+  说    明：处理过程中调用 Color3B。
+ ***************************************************************************/
 Color3B RoomColor(cts::content::RoomType type) {
   switch (type) {
     case cts::content::RoomType::Monster:
@@ -86,6 +106,13 @@ Color3B RoomColor(cts::content::RoomType type) {
   return Color3B(90, 96, 112);
 }
 
+/***************************************************************************
+  函数名称：CardName
+  功    能：取得牌名称。
+  输入参数：card：本次操作的卡牌。
+  返 回 值：牌名称对应的文本。
+  说    明：处理过程中调用 cts::content::FindCardInfo。
+ ***************************************************************************/
 std::string CardName(const cts::network::OnlineCardRef& card) {
   const auto* info = cts::content::FindCardInfo(
       cts::battle::CardDefinitionId{card.definition});
@@ -96,6 +123,13 @@ std::string CardName(const cts::network::OnlineCardRef& card) {
   return name;
 }
 
+/***************************************************************************
+  函数名称：ToDeckEntry
+  功    能：转为牌组条目。
+  输入参数：card：本次操作的卡牌。
+  返 回 值：对应的永久牌组条目。
+  说    明：用于游戏场景中的展示多人冒险状态并提交房间操作。
+ ***************************************************************************/
 cts::battle::DeckEntry ToDeckEntry(const cts::network::OnlineCardRef& card) {
   cts::battle::DeckEntry entry;
   entry.definition = cts::battle::CardDefinitionId{card.definition};
@@ -103,26 +137,61 @@ cts::battle::DeckEntry ToDeckEntry(const cts::network::OnlineCardRef& card) {
   return entry;
 }
 
+/***************************************************************************
+  函数名称：ToViewData
+  功    能：转为视图数据。
+  输入参数：card：本次操作的卡牌。
+  返 回 值：卡面数据。
+  说    明：处理过程中调用 ToCardViewData、GameSession::BuildCardData、ToDeckEntry。
+ ***************************************************************************/
 CardViewData ToViewData(const cts::network::OnlineCardRef& card) {
   return ToCardViewData(GameSession::BuildCardData(ToDeckEntry(card)));
 }
 
+/***************************************************************************
+  函数名称：RelicLabel
+  功    能：取得遗物标签。
+  输入参数：id：待定位的64 位无符号整数。
+  返 回 值：遗物标签对应的文本。
+  说    明：以 RelicName(relic) 为依据。
+ ***************************************************************************/
 std::string RelicLabel(std::uint64_t id) {
   const cts::battle::RelicDefinitionId relic{static_cast<std::uint32_t>(id)};
   return RelicName(relic);
 }
 
+/***************************************************************************
+  函数名称：RelicDesc
+  功    能：取得遗物描述。
+  输入参数：name：标识对象的名称。
+  返 回 值：遗物描述对应的文本。
+  说    明：处理过程中调用 RelicDescription。
+ ***************************************************************************/
 std::string RelicDesc(const std::string& name) {
   const std::string text = RelicDescription(name);
   return text.empty() ? "（暂无说明）" : text;
 }
 
+/***************************************************************************
+  函数名称：PotionLabel
+  功    能：取得药水标签。
+  输入参数：id：待定位的32 位无符号整数。
+  返 回 值：药水标签对应的文本。
+  说    明：处理过程中调用 cts::content::FindPotionInfo。
+ ***************************************************************************/
 std::string PotionLabel(std::uint32_t id) {
   const auto* info =
       cts::content::FindPotionInfo(static_cast<cts::content::PotionId>(id));
   return info != nullptr ? std::string(info->name) : "药水";
 }
 
+/***************************************************************************
+  函数名称：PotionDesc
+  功    能：取得药水描述。
+  输入参数：id：待定位的32 位无符号整数。
+  返 回 值：药水描述对应的文本。
+  说    明：处理过程中调用 cts::content::FindPotionInfo。
+ ***************************************************************************/
 std::string PotionDesc(std::uint32_t id) {
   const auto* info =
       cts::content::FindPotionInfo(static_cast<cts::content::PotionId>(id));
@@ -132,8 +201,20 @@ std::string PotionDesc(std::uint32_t id) {
   return "（暂无说明）";
 }
 
+/***************************************************************************
+  类型名称：OnlineMapLayer
+  功    能：组织展示多人冒险状态并提交房间操作所需的界面和事件处理。
+  说    明：继承 Cocos2d-x 的 Layer，通过场景树管理子节点。
+ ***************************************************************************/
 class OnlineMapLayer : public Layer {
  public:
+  /***************************************************************************
+    函数名称：Create
+    功    能：创建联机地图图层。
+    输入参数：无。
+    返 回 值：创建的联机地图图层节点指针，失败时返回 nullptr。
+    说    明：由场景树管理节点的生命周期。
+   ***************************************************************************/
   static OnlineMapLayer* Create() {
     auto* layer = new (std::nothrow) OnlineMapLayer();
     if (layer != nullptr && layer->init()) {
@@ -144,6 +225,13 @@ class OnlineMapLayer : public Layer {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：init
+    功    能：初始化联机地图图层的界面节点和交互状态。
+    输入参数：无。
+    返 回 值：初始化成功时为 true，否则为 false。
+    说    明：处理过程中调用 Layer::init、art::Background、Node::create。
+   ***************************************************************************/
   bool init() override {
     if (!Layer::init()) {
       return false;
@@ -171,6 +259,13 @@ class OnlineMapLayer : public Layer {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：onExit
+    功    能：离开场景树时处理联机地图图层的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：由 Cocos2d-x 在节点退出场景树时调用。
+   ***************************************************************************/
   void onExit() override {
     unschedule("online_map_poll");
     unschedule("online_map_leave");
@@ -178,11 +273,37 @@ class OnlineMapLayer : public Layer {
   }
 
  private:
+  /***************************************************************************
+    类型名称：ActionType
+    功    能：为行为类型定义类型别名。
+    说    明：对应 cts::network::OnlineAdventureActionType，
+              用于游戏场景中的行为类型。
+   ***************************************************************************/
   using ActionType = cts::network::OnlineAdventureActionType;
+  /***************************************************************************
+    类型名称：Phase
+    功    能：为阶段定义类型别名。
+    说    明：对应 cts::network::OnlineAdventurePhase，用于游戏场景中的阶段。
+   ***************************************************************************/
   using Phase = cts::network::OnlineAdventurePhase;
+  /***************************************************************************
+    类型名称：CardRef
+    功    能：为牌引用定义类型别名。
+    说    明：对应 cts::network::OnlineCardRef，用于游戏场景中的牌引用。
+   ***************************************************************************/
   using CardRef = cts::network::OnlineCardRef;
+  /***************************************************************************
+    类型名称：Clock
+    功    能：为时钟定义类型别名。
+    说    明：对应 std::chrono::steady_clock，用于游戏场景中的时钟。
+   ***************************************************************************/
   using Clock = std::chrono::steady_clock;
 
+  /***************************************************************************
+    类型名称：PendingCardAction
+    功    能：封装待处理牌的执行步骤。
+    说    明：包含 phase、revision、stage、node、player 等字段。
+   ***************************************************************************/
   struct PendingCardAction {
     Phase phase;
     std::uint64_t revision;
@@ -197,6 +318,11 @@ class OnlineMapLayer : public Layer {
     Clock::time_point deadline;
   };
 
+  /***************************************************************************
+    类型名称：PendingSetupAction
+    功    能：封装待处理入场配置的执行步骤。
+    说    明：包含 phase、localState、deadline、advanceGroup 字段。
+   ***************************************************************************/
   struct PendingSetupAction {
     Phase phase;
     std::string localState;
@@ -204,20 +330,47 @@ class OnlineMapLayer : public Layer {
     int advanceGroup = -1;
   };
 
+  /***************************************************************************
+    类型名称：CardReceipt
+    功    能：保存牌回执相关的牌、上一。
+    说    明：包含 card、previous 字段。
+   ***************************************************************************/
   struct CardReceipt {
     CardRef card;
     std::optional<CardRef> previous;
     const char* title;
   };
 
+  /***************************************************************************
+    函数名称：SameCard
+    功    能：比较两个牌是否一致。
+    输入参数：a：第一个比较对象；b：第二个比较对象。
+    返 回 值：匹配时为 true，否则为 false。
+    说    明：以 a.definition == b.definition && a.upgraded == b.upgraded 为依据，
+              返回值随当前状态变化。
+   ***************************************************************************/
   static bool SameCard(const CardRef& a, const CardRef& b) {
     return a.definition == b.definition && a.upgraded == b.upgraded;
   }
 
+  /***************************************************************************
+    函数名称：Entry
+    功    能：获取条目信息。
+    输入参数：card：本次操作的卡牌。
+    返 回 值：对应的永久牌组条目。
+    说    明：由 OnlineMapLayer 提供，调用时无需实例。
+   ***************************************************************************/
   static battle::DeckEntry Entry(const CardRef& card) {
     return {battle::CardDefinitionId{card.definition}, card.upgraded};
   }
 
+  /***************************************************************************
+    函数名称：MatchesOffer
+    功    能：匹配候选奖励。
+    输入参数：offer：本次展示的奖励候选；committed：已提交。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 SameCard、cts::content::NextCardUpgrade、Entry。
+   ***************************************************************************/
   static bool MatchesOffer(const CardRef& offer, const CardRef& committed) {
     if (SameCard(offer, committed)) {
       return true;
@@ -230,6 +383,13 @@ class OnlineMapLayer : public Layer {
            upgraded->upgraded == committed.upgraded;
   }
 
+  /***************************************************************************
+    函数名称：Tick
+    功    能：单次结算。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 OnlineGame::Get、lobby.Poll、lobby.Hosting。
+   ***************************************************************************/
   void Tick() {
     auto& lobby = OnlineGame::Get().lobby();
     lobby.Poll();
@@ -317,6 +477,13 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ReadCardConfirmations
+    功    能：读取牌确认。
+    输入参数：view：待补充的公开视图；me：本地玩家视图。
+    返 回 值：无。
+    说    明：处理过程中调用 SameCard、MatchesOffer。
+   ***************************************************************************/
   void ReadCardConfirmations(
       const cts::network::OnlineAdventureView& view,
       const cts::network::OnlinePlayerAdventureView& me) {
@@ -371,6 +538,13 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ShowReceipt
+    功    能：显示回执。
+    输入参数：receipt：回执。
+    返 回 值：无。
+    说    明：处理过程中调用 GameSession::BuildCardData、Entry、ShowCardReceipt。
+   ***************************************************************************/
   void ShowReceipt(const CardReceipt& receipt) {
     const auto before =
         receipt.previous ? std::optional<CardData>{GameSession::BuildCardData(
@@ -381,6 +555,13 @@ class OnlineMapLayer : public Layer {
         [this]() { activeReceipt_ = nullptr; }, before ? &*before : nullptr);
   }
 
+  /***************************************************************************
+    函数名称：ShowNextCardReceipt
+    功    能：显示下一项牌回执。
+    输入参数：lobby：大厅；me：本地玩家视图。
+    返 回 值：无。
+    说    明：处理过程中调用 lobby.PresentedCardNoticeCount、ShowReceipt、cardReceipts_.pop_front。
+   ***************************************************************************/
   void ShowNextCardReceipt(cts::network::OnlineLobby& lobby,
                            const cts::network::OnlinePlayerAdventureView* me) {
     const auto next = lobby.PresentedCardNoticeCount();
@@ -392,6 +573,11 @@ class OnlineMapLayer : public Layer {
     if (activeReceipt_ != nullptr || !hasUnreadNotices_) return;
 
     const auto& notice = me->cardNotices[next];
+    /***************************************************************************
+      类型名称：Source
+      功    能：为来源定义类型别名。
+      说    明：对应 cts::network::OnlineCardNoticeSource，用于游戏场景中的来源。
+     ***************************************************************************/
     using Source = cts::network::OnlineCardNoticeSource;
     const char* title =
         notice.previous ? "事件所得 · 卡牌已转换" : "事件所得 · 已加入牌组";
@@ -417,11 +603,25 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：HasCardReceipt
+    功    能：检查是否存在牌回执。
+    输入参数：无。
+    返 回 值：检查通过时为 true，否则为 false。
+    说    明：由 OnlineMapLayer 提供，使用当前实例的状态。
+   ***************************************************************************/
   bool HasCardReceipt() const {
     return activeReceipt_ != nullptr || hasUnreadNotices_ ||
            !cardReceipts_.empty();
   }
 
+  /***************************************************************************
+    函数名称：HasSettledRecap
+    功    能：检查是否存在已结算回顾。
+    输入参数：view：待补充的公开视图。
+    返 回 值：检查通过时为 true，否则为 false。
+    说    明：遇到不满足条件的输入时提前返回 false。
+   ***************************************************************************/
   static bool HasSettledRecap(const cts::network::OnlineAdventureView& view) {
     if (!view.statistics || !view.statistics->outcome) return false;
     const auto outcome = *view.statistics->outcome;
@@ -431,6 +631,13 @@ class OnlineMapLayer : public Layer {
             outcome == battle::BattleOutcome::Defeat);
   }
 
+  /***************************************************************************
+    函数名称：OpenRecap
+    功    能：打开回顾。
+    输入参数：statistics：本局统计信息。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 ContentInputBlocked、RunRecap::Open。
+   ***************************************************************************/
   bool OpenRecap(const cts::content::RunStatistics& statistics) {
     if (ContentInputBlocked() || disconnected_ || shopMirrorPicker_)
       return false;
@@ -438,6 +645,13 @@ class OnlineMapLayer : public Layer {
     return recap_ != nullptr;
   }
 
+  /***************************************************************************
+    函数名称：ShowCurrentRecap
+    功    能：显示当前回顾。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ContentInputBlocked、OnlineGame::Get、HasSettledRecap。
+   ***************************************************************************/
   void ShowCurrentRecap() {
     if (ContentInputBlocked() || disconnected_ || shopMirrorPicker_) return;
     const auto view = OnlineGame::Get().lobby().AdventureView();
@@ -451,12 +665,26 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ContentInputBlocked
+    功    能：内容输入受阻。
+    输入参数：无。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 HasCardReceipt。
+   ***************************************************************************/
   bool ContentInputBlocked() const {
     return leaving_ || recap_ != nullptr || HasCardReceipt() ||
            deckPanel_ != nullptr || infoPanel_ != nullptr ||
            potionPanel_ != nullptr || menu_overlay_ != nullptr;
   }
 
+  /***************************************************************************
+    函数名称：CloseMenuOverlay
+    功    能：关闭菜单覆盖层。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 menu_overlay_->setVisible、menu_overlay_->runAction、RemoveSelf::create。
+   ***************************************************************************/
   void CloseMenuOverlay() {
     if (menu_overlay_ == nullptr) {
       return;
@@ -466,6 +694,13 @@ class OnlineMapLayer : public Layer {
     menu_overlay_ = nullptr;
   }
 
+  /***************************************************************************
+    函数名称：LeaveOnlineWithoutSaving
+    功    能：离开联机缺少保存。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CloseMenuOverlay、unschedule、OnlineGame::Get。
+   ***************************************************************************/
   void LeaveOnlineWithoutSaving() {
     CloseMenuOverlay();
     leaving_ = true;
@@ -474,6 +709,13 @@ class OnlineMapLayer : public Layer {
     SceneRouter::GoToMainMenu();
   }
 
+  /***************************************************************************
+    函数名称：SaveAndQuitOnline
+    功    能：存档与退出联机。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 OnlineGame::Get、lobby.Hosting、lobby.SaveHostAndQuit。
+   ***************************************************************************/
   void SaveAndQuitOnline() {
     auto& lobby = OnlineGame::Get().lobby();
     const bool saved =
@@ -485,6 +727,13 @@ class OnlineMapLayer : public Layer {
     LeaveOnlineWithoutSaving();
   }
 
+  /***************************************************************************
+    函数名称：ShowMenuOverlay
+    功    能：显示菜单覆盖层。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ContentInputBlocked、Node::create、menu_overlay_->setLocalZOrder。
+   ***************************************************************************/
   void ShowMenuOverlay() {
     if (menu_overlay_ != nullptr || leaving_ || ContentInputBlocked()) {
       return;
@@ -533,6 +782,13 @@ class OnlineMapLayer : public Layer {
         [this]() { LeaveOnlineWithoutSaving(); }, false);
   }
 
+  /***************************************************************************
+    函数名称：EnterBattle
+    功    能：进入战斗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 unschedule、scheduleOnce。
+   ***************************************************************************/
   void EnterBattle() {
     if (leaving_) {
       return;
@@ -543,6 +799,13 @@ class OnlineMapLayer : public Layer {
                  "online_map_leave");
   }
 
+  /***************************************************************************
+    函数名称：Submit
+    功    能：向联机大厅提交当前冒险操作。
+    输入参数：action：待执行的行为。
+    返 回 值：无。
+    说    明：处理过程中调用 ContentInputBlocked、Clock::now、OnlineGame::Get。
+   ***************************************************************************/
   void Submit(cts::network::OnlineAdventureAction action) {
     if (disconnected_ || ContentInputBlocked() ||
         (pendingCard_ && Clock::now() < pendingCard_->deadline)) {
@@ -603,6 +866,13 @@ class OnlineMapLayer : public Layer {
     dirty_ = true;
   }
 
+  /***************************************************************************
+    函数名称：SubmitMapVote
+    功    能：提交地图投票。
+    输入参数：node：当前章节的房间编号。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit。
+   ***************************************************************************/
   void SubmitMapVote(int node) {
     cts::network::OnlineAdventureAction action;
     action.type = cts::network::OnlineAdventureActionType::MapVote;
@@ -610,6 +880,13 @@ class OnlineMapLayer : public Layer {
     Submit(action);
   }
 
+  /***************************************************************************
+    函数名称：SubmitChooseCard
+    功    能：提交选择牌。
+    输入参数：index：目标索引；group：当前处理的组号。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit。
+   ***************************************************************************/
   void SubmitChooseCard(int index, int group) {
     cts::network::OnlineAdventureAction action;
     action.type = cts::network::OnlineAdventureActionType::ChooseCard;
@@ -618,6 +895,13 @@ class OnlineMapLayer : public Layer {
     Submit(action);
   }
 
+  /***************************************************************************
+    函数名称：SubmitChooseRelic
+    功    能：提交选择遗物。
+    输入参数：index：目标索引。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit。
+   ***************************************************************************/
   void SubmitChooseRelic(int index) {
     cts::network::OnlineAdventureAction action;
     action.type = cts::network::OnlineAdventureActionType::ChooseRelic;
@@ -625,6 +909,13 @@ class OnlineMapLayer : public Layer {
     Submit(action);
   }
 
+  /***************************************************************************
+    函数名称：SubmitBossRelic
+    功    能：提交首领遗物。
+    输入参数：index：目标索引。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit。
+   ***************************************************************************/
   void SubmitBossRelic(int index) {
     cts::network::OnlineAdventureAction action;
     action.type = ActionType::ChooseBossRelic;
@@ -632,6 +923,14 @@ class OnlineMapLayer : public Layer {
     Submit(action);
   }
 
+  /***************************************************************************
+    函数名称：SubmitDeckTargets
+    功    能：提交牌组目标集合。
+    输入参数：type：要处理的类别；revision：冒险状态的修订号；option：选项下标；
+              token：用于区分本次操作的标记；targets：按选择顺序提供的目标集合。
+    返 回 值：无。
+    说    明：处理过程中调用 OnlineGame::Get、lobby.AdventureView、Submit。
+   ***************************************************************************/
   void SubmitDeckTargets(ActionType type, std::uint64_t revision, int option,
                          int token, const std::vector<std::size_t>& targets) {
     auto& lobby = OnlineGame::Get().lobby();
@@ -645,6 +944,13 @@ class OnlineMapLayer : public Layer {
     Submit(action);
   }
 
+  /***************************************************************************
+    函数名称：SubmitCamp
+    功    能：提交火堆。
+    输入参数：type：要处理的类别；target：效果作用的目标。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit。
+   ***************************************************************************/
   void SubmitCamp(int type, int target) {
     cts::network::OnlineAdventureAction action;
     action.type = cts::network::OnlineAdventureActionType::Camp;
@@ -653,6 +959,13 @@ class OnlineMapLayer : public Layer {
     Submit(action);
   }
 
+  /***************************************************************************
+    函数名称：SubmitEventVote
+    功    能：提交事件投票。
+    输入参数：option：选项下标；target：效果作用的目标，默认为 -1。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit。
+   ***************************************************************************/
   void SubmitEventVote(int option, int target = -1) {
     cts::network::OnlineAdventureAction action;
     action.type = cts::network::OnlineAdventureActionType::EventVote;
@@ -661,6 +974,13 @@ class OnlineMapLayer : public Layer {
     Submit(action);
   }
 
+  /***************************************************************************
+    函数名称：SubmitEventCard
+    功    能：提交事件牌。
+    输入参数：index：目标索引；group：当前处理的组号。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit。
+   ***************************************************************************/
   void SubmitEventCard(int index, int group) {
     cts::network::OnlineAdventureAction action;
     action.type = ActionType::EventCard;
@@ -669,6 +989,13 @@ class OnlineMapLayer : public Layer {
     Submit(action);
   }
 
+  /***************************************************************************
+    函数名称：SubmitShop
+    功    能：提交商店。
+    输入参数：type：要处理的类别；arg：数值参数；arg2：数值参数，默认为 -1。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit。
+   ***************************************************************************/
   void SubmitShop(cts::network::OnlineAdventureActionType type, int arg,
                   int arg2 = -1) {
     cts::network::OnlineAdventureAction action;
@@ -678,6 +1005,14 @@ class OnlineMapLayer : public Layer {
     Submit(action);
   }
 
+  /***************************************************************************
+    函数名称：SubmitPotion
+    功    能：提交药水。
+    输入参数：type：要处理的类别；arg：数值参数；token：用于区分本次操作的标记；expected：预期结果，
+              默认为 -1。
+    返 回 值：无。
+    说    明：处理过程中调用 ContentInputBlocked、OnlineGame::Get、lobby.AdventureView。
+   ***************************************************************************/
   void SubmitPotion(ActionType type, int arg, std::uint64_t token,
                     int expected = -1) {
     if (disconnected_ || ContentInputBlocked()) return;
@@ -694,16 +1029,38 @@ class OnlineMapLayer : public Layer {
     dirty_ = true;
   }
 
+  /***************************************************************************
+    函数名称：SubmitLeave
+    功    能：提交离开。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit。
+   ***************************************************************************/
   void SubmitLeave() {
     cts::network::OnlineAdventureAction action;
     action.type = cts::network::OnlineAdventureActionType::LeaveRoom;
     Submit(action);
   }
 
+  /***************************************************************************
+    函数名称：CardActionPending
+    功    能：牌行为待处理。
+    输入参数：无。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：以 pendingCard_ && Clock::now() < pendingCard_->deadline 为依据，
+              返回值随当前状态变化。
+   ***************************************************************************/
   bool CardActionPending() const {
     return pendingCard_ && Clock::now() < pendingCard_->deadline;
   }
 
+  /***************************************************************************
+    函数名称：SetupStateKey
+    功    能：入场配置状态键。
+    输入参数：me：本地玩家视图。
+    返 回 值：入场配置状态键对应的文本。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   static std::string SetupStateKey(
       const cts::network::OnlinePlayerAdventureView& me) {
     // 只观察当前席位，队友更新不得解除本地操作锁定。
@@ -724,6 +1081,13 @@ class OnlineMapLayer : public Layer {
     return key;
   }
 
+  /***************************************************************************
+    函数名称：ReadSetupConfirmation
+    功    能：读取入场配置确认。
+    输入参数：view：待补充的公开视图；me：本地玩家视图。
+    返 回 值：无。
+    说    明：处理过程中调用 SetupStateKey、Clock::now。
+   ***************************************************************************/
   void ReadSetupConfirmation(
       const cts::network::OnlineAdventureView& view,
       const cts::network::OnlinePlayerAdventureView& me) {
@@ -746,6 +1110,13 @@ class OnlineMapLayer : public Layer {
     dirty_ = true;
   }
 
+  /***************************************************************************
+    函数名称：SubmitSetup
+    功    能：提交入场配置。
+    输入参数：type：要处理的类别；arg：数值参数，默认为 -1；arg2：数值参数，默认为 -1。
+    返 回 值：无。
+    说    明：处理过程中调用 ContentInputBlocked、OnlineGame::Get、lobby.AdventureView。
+   ***************************************************************************/
   void SubmitSetup(ActionType type, int arg = -1, int arg2 = -1) {
     if (disconnected_ || ContentInputBlocked() || pendingSetup_) {
       return;
@@ -779,6 +1150,15 @@ class OnlineMapLayer : public Layer {
     dirty_ = true;
   }
 
+  /***************************************************************************
+    函数名称：AddButton
+    功    能：计算扁平按钮中的添加按钮。
+    输入参数：text：待处理的文本；size：本次处理的大小；pos：目标位置；callback：操作完成时调用的回调；
+              enabled：是否启用，默认为 true；accent：是否强调，默认为 false；
+              font：字体，默认为 18.0f。
+    返 回 值：扁平按钮指针。
+    说    明：处理过程中调用 FlatButton::Create、button->SetEnabled、button->SetAccent。
+   ***************************************************************************/
   FlatButton* AddButton(const std::string& text, const Size& size,
                         const Vec2& pos, const std::function<void()>& callback,
                         bool enabled = true, bool accent = false,
@@ -796,6 +1176,14 @@ class OnlineMapLayer : public Layer {
     return button;
   }
 
+  /***************************************************************************
+    函数名称：AddLabel
+    功    能：计算标签中的添加标签。
+    输入参数：text：待处理的文本；size：本次处理的大小；pos：目标位置；color：显示颜色，
+              默认为 theme::kText；width：宽度，默认为 0.0f。
+    返 回 值：标签指针。
+    说    明：处理过程中调用 theme::MakeWrappedLabel、theme::MakeLabel、label->setPosition。
+   ***************************************************************************/
   Label* AddLabel(const std::string& text, float size, const Vec2& pos,
                   const Color3B& color = theme::kText, float width = 0.0f) {
     Label* label = width > 0.0f
@@ -806,6 +1194,13 @@ class OnlineMapLayer : public Layer {
     return label;
   }
 
+  /***************************************************************************
+    函数名称：UpdatePickerScroll
+    功    能：更新选择器滚动。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 pickerScrollContent_->setPosition、pickerScrollbar_->clear、pickerScrollbar_->drawSolidRect。
+   ***************************************************************************/
   void UpdatePickerScroll() {
     if (pickerScrollContent_ != nullptr && pickerScroll_ != nullptr) {
       pickerScrollContent_->setPosition(
@@ -834,6 +1229,13 @@ class OnlineMapLayer : public Layer {
                                     theme::ToColor4F(theme::kGold));
   }
 
+  /***************************************************************************
+    函数名称：ScrollPicker
+    功    能：滚动选择器。
+    输入参数：wheel_delta：wheel变化量。
+    返 回 值：无。
+    说    明：处理过程中调用 UpdatePickerScroll。
+   ***************************************************************************/
   void ScrollPicker(float wheel_delta) {
     if (pickerScrollContent_ == nullptr || pickerScroll_ == nullptr ||
         pickerScrollMax_ <= 0.0f) {
@@ -844,6 +1246,15 @@ class OnlineMapLayer : public Layer {
     UpdatePickerScroll();
   }
 
+  /***************************************************************************
+    函数名称：BuildCardPicker
+    功    能：组装牌选择器区域的控件。
+    输入参数：cards：参与处理的卡牌集合；slots：槽位；upgrade：是否采用升级效果；
+              selection：已确认的选择结果；scroll：滚动；area：区域；
+              preview_rect：预览矩形；on_select：选中条目时调用的回调。
+    返 回 值：无。
+    说    明：处理过程中调用 DrawNode::create、theme::DrawPanel、Rect。
+   ***************************************************************************/
   void BuildCardPicker(const std::vector<CardRef>& cards,
                        const std::vector<int>& slots, bool upgrade,
                        int selection, float& scroll, const Rect& area,
@@ -1083,6 +1494,13 @@ class OnlineMapLayer : public Layer {
     UpdatePickerScroll();
   }
 
+  /***************************************************************************
+    函数名称：BeginPanel
+    功    能：开始面板。
+    输入参数：title：标题文本；width：宽度；height：高度。
+    返 回 值：无。
+    说    明：处理过程中调用 DrawNode::create、theme::DrawPanel、theme::ToColor4F。
+   ***************************************************************************/
   void BeginPanel(const std::string& title, float width, float height) {
     const Rect rect(kDesignWidth * 0.5f - width * 0.5f,
                     kDesignHeight * 0.5f - height * 0.5f, width, height);
@@ -1094,6 +1512,13 @@ class OnlineMapLayer : public Layer {
     AddLabel(title, 24.0f, Vec2(rect.getMidX(), rect.getMaxY() - 34.0f));
   }
 
+  /***************************************************************************
+    函数名称：LocalOffersKey
+    功    能：取得本地候选奖励键。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：本地候选奖励键对应的文本。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   std::string LocalOffersKey(const cts::network::OnlineAdventureView& view,
                              int localSeat) const {
     std::string key = std::to_string(static_cast<int>(view.phase));
@@ -1138,6 +1563,13 @@ class OnlineMapLayer : public Layer {
     return key;
   }
 
+  /***************************************************************************
+    函数名称：DismissModal
+    功    能：关闭弹窗。
+    输入参数：panel：容纳控件的面板。
+    返 回 值：无。
+    说    明：处理过程中调用 panel->setVisible、panel->runAction、RemoveSelf::create。
+   ***************************************************************************/
   static void DismissModal(Node*& panel) {
     if (panel != nullptr) {
       // 关闭按钮在弹窗自身的触摸回调中执行。
@@ -1147,6 +1579,13 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：CloseDeckPanel
+    功    能：关闭牌组面板。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 DismissModal。
+   ***************************************************************************/
   void CloseDeckPanel() {
     if (deckPanel_ != nullptr) {
       DismissModal(deckPanel_);
@@ -1159,8 +1598,22 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：CloseInfoPanel
+    功    能：关闭信息面板。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 DismissModal。
+   ***************************************************************************/
   void CloseInfoPanel() { DismissModal(infoPanel_); }
 
+  /***************************************************************************
+    函数名称：MakeModalRoot
+    功    能：构造弹窗根。
+    输入参数：rect：目标矩形。
+    返 回 值：节点指针。
+    说    明：处理过程中调用 Node::create、addChild、LayerColor::create。
+   ***************************************************************************/
   Node* MakeModalRoot(const Rect& rect) {
     auto* root = Node::create();
     addChild(root, 90);  // 卡牌回执显示在查看面板上方。
@@ -1182,6 +1635,13 @@ class OnlineMapLayer : public Layer {
     return root;
   }
 
+  /***************************************************************************
+    函数名称：OpenDeckPanel
+    功    能：打开牌组面板。
+    输入参数：owner：操作所属的玩家。
+    返 回 值：无。
+    说    明：处理过程中调用 CloseDeckPanel、MakeModalRoot、theme::MakeLabel。
+   ***************************************************************************/
   void OpenDeckPanel(int owner) {
     CloseDeckPanel();
     deckOwner_ = owner;
@@ -1234,6 +1694,13 @@ class OnlineMapLayer : public Layer {
     RefreshDeckPage();
   }
 
+  /***************************************************************************
+    函数名称：RefreshDeckPage
+    功    能：更新牌组页面的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 deckCards_->removeAllChildren、OnlineGame::Get、deckTitle_->setString。
+   ***************************************************************************/
   void RefreshDeckPage() {
     if (deckCards_ == nullptr) {
       return;
@@ -1308,6 +1775,13 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：OpenPotionInventory
+    功    能：打开药水库存。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 OnlineGame::Get、lobby.AdventureView、lobby.Hosting。
+   ***************************************************************************/
   void OpenPotionInventory() {
     auto& lobby = OnlineGame::Get().lobby();
     const auto view = lobby.AdventureView();
@@ -1371,6 +1845,13 @@ class OnlineMapLayer : public Layer {
     button("关闭", 640.0f, 133.0f, [this]() { DismissModal(potionPanel_); });
   }
 
+  /***************************************************************************
+    函数名称：BuildPotionReward
+    功    能：组装药水奖励区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginPanel、AddLabel、Vec2。
+   ***************************************************************************/
   void BuildPotionReward(const cts::network::OnlineAdventureView& view,
                          int localSeat) {
     if (localSeat < 0 ||
@@ -1378,6 +1859,11 @@ class OnlineMapLayer : public Layer {
       return;
     const auto& me = view.players[localSeat];
     std::string title = "药水奖励";
+    /***************************************************************************
+      类型名称：Source
+      功    能：为来源定义类型别名。
+      说    明：对应 cts::content::PotionRewardSource，用于游戏场景中的来源。
+     ***************************************************************************/
     using Source = cts::content::PotionRewardSource;
     if (me.potionRewardSource) {
       switch (*me.potionRewardSource) {
@@ -1434,6 +1920,13 @@ class OnlineMapLayer : public Layer {
               [submit]() { submit(-2); });
   }
 
+  /***************************************************************************
+    函数名称：OpenInfoPanel
+    功    能：打开信息面板。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CloseInfoPanel、MakeModalRoot、OnlineGame::Get。
+   ***************************************************************************/
   void OpenInfoPanel() {
     CloseInfoPanel();
     const Rect rect(160.0f, 10.0f, 960.0f, 700.0f);
@@ -1534,6 +2027,14 @@ class OnlineMapLayer : public Layer {
     infoPanel_->addChild(close);
   }
 
+  /***************************************************************************
+    函数名称：addInfoLine
+    功    能：添加信息行。
+    输入参数：text：待处理的文本；size：本次处理的大小；x：横坐标；y：纵坐标；width：宽度；
+              color：显示颜色；gap：缺口。
+    返 回 值：无。
+    说    明：处理过程中调用 theme::MakeLabel、label->setAnchorPoint、Vec2。
+   ***************************************************************************/
   void addInfoLine(const std::string& text, float size, float x, float y,
                    float width, const Color3B& color, float gap) {
     (void)width;
@@ -1544,6 +2045,13 @@ class OnlineMapLayer : public Layer {
     infoPanel_->addChild(label);
   }
 
+  /***************************************************************************
+    函数名称：BuildHeader
+    功    能：组装帧头区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位；title：标题文本。
+    返 回 值：无。
+    说    明：处理过程中调用 AddLabel、Vec2、heading->setAnchorPoint。
+   ***************************************************************************/
   void BuildHeader(const cts::network::OnlineAdventureView& view, int localSeat,
                    const std::string& title) {
     auto* heading = AddLabel(title, 22, Vec2(24, 690), theme::kGold);
@@ -1623,6 +2131,13 @@ class OnlineMapLayer : public Layer {
     theme::FitLabelToBox(relics, 1200, 20);
   }
 
+  /***************************************************************************
+    函数名称：Rebuild
+    功    能：按联机冒险视图重建地图界面。
+    输入参数：view：待补充的公开视图。
+    返 回 值：无。
+    说    明：处理过程中调用 OnlineGame::Get、lobby.Hosting、lobby.GuestAdventureStarted。
+   ***************************************************************************/
   void Rebuild(const cts::network::OnlineAdventureView& view) {
     const bool first = !built_;
     const bool phaseChanged = first || view.phase != shownPhase_;
@@ -1791,6 +2306,13 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：BuildDisconnected
+    功    能：组装已断开区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginPanel、OnlineGame::Get、AddLabel。
+   ***************************************************************************/
   void BuildDisconnected() {
     BeginPanel("连接已断开", 660.0f, 280.0f);
     const auto& error = OnlineGame::Get().lobby().LastError();
@@ -1820,8 +2342,20 @@ class OnlineMapLayer : public Layer {
     });
   }
 
+  /***************************************************************************
+    类型名称：PreviewCards
+    功    能：为预览卡牌定义类型别名。
+    说    明：对应 std::vector<std::pair<CardRef, int>>，用于游戏场景中的预览卡牌。
+   ***************************************************************************/
   using PreviewCards = std::vector<std::pair<CardRef, int>>;
 
+  /***************************************************************************
+    函数名称：SummarizeCards
+    功    能：取得汇总卡牌。
+    输入参数：cards：参与处理的卡牌集合。
+    返 回 值：预览卡牌。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   static PreviewCards SummarizeCards(const std::vector<CardRef>& cards) {
     PreviewCards counts;
     for (const auto& card : cards) {
@@ -1836,6 +2370,13 @@ class OnlineMapLayer : public Layer {
     return counts;
   }
 
+  /***************************************************************************
+    函数名称：BuildCardPreview
+    功    能：组装牌预览区域的控件。
+    输入参数：cards：参与处理的卡牌集合；y：纵坐标；scale：缩放比例。
+    返 回 值：无。
+    说    明：处理过程中调用 AddPickerCard、Vec2、AddLabel。
+   ***************************************************************************/
   void BuildCardPreview(const PreviewCards& cards, float y, float scale) {
     if (cards.empty()) return;
     const float count = static_cast<float>(cards.size());
@@ -1853,6 +2394,13 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：BuildCharacterSelect
+    功    能：组装角色选择区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：无。
+    说    明：处理过程中调用 cts::content::Characters、GameSession::BuildCharacterData、AddButton。
+   ***************************************************************************/
   void BuildCharacterSelect(const cts::network::OnlineAdventureView& view,
                             int localSeat) {
     if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size()))
@@ -1916,6 +2464,13 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：AncientCost
+    功    能：取得先古遗物费用。
+    输入参数：choice：本次选择。
+    返 回 值：先古遗物费用对应的文本。
+    说    明：由 OnlineMapLayer 提供，调用时无需实例。
+   ***************************************************************************/
   static std::string AncientCost(
       const cts::network::OnlineAncientChoiceView& choice) {
     std::string cost;
@@ -1927,6 +2482,13 @@ class OnlineMapLayer : public Layer {
     return cost;
   }
 
+  /***************************************************************************
+    函数名称：BuildAncientStarters
+    功    能：组装先古遗物初始牌区域的控件。
+    输入参数：me：本地玩家视图；choice：本次选择。
+    返 回 值：无。
+    说    明：处理过程中调用 CardName、AddLabel、Vec2。
+   ***************************************************************************/
   void BuildAncientStarters(
       const cts::network::OnlinePlayerAdventureView& me,
       const cts::network::OnlineAncientChoiceView& choice) {
@@ -1995,6 +2557,13 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：BuildAncientCardGroups
+    功    能：组装先古遗物牌分组区域的控件。
+    输入参数：me：本地玩家视图。
+    返 回 值：无。
+    说    明：处理过程中调用 AddButton、Size、Vec2。
+   ***************************************************************************/
   void BuildAncientCardGroups(
       const cts::network::OnlinePlayerAdventureView& me) {
     const auto& groups = me.ancientCardGroups;
@@ -2048,6 +2617,13 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：BuildAncientSelect
+    功    能：组装先古遗物选择区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：无。
+    说    明：处理过程中调用 AddLabel、Vec2、AddButton。
+   ***************************************************************************/
   void BuildAncientSelect(const cts::network::OnlineAdventureView& view,
                           int localSeat) {
     if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size()))
@@ -2149,6 +2725,13 @@ class OnlineMapLayer : public Layer {
         me.ancientReady && !pendingSetup_, true, 17.0f);
   }
 
+  /***************************************************************************
+    函数名称：NodePosition
+    功    能：取得节点位置。
+    输入参数：view：待补充的公开视图；node：当前章节的房间编号。
+    返 回 值：列表2。
+    说    明：处理过程中调用 Vec2。
+   ***************************************************************************/
   Vec2 NodePosition(const cts::network::OnlineAdventureView& view,
                     const cts::network::OnlineMapNodeView& node) const {
     // 联机快照保留章节地图列号 1 至 5，只有单机视图转为 0 至 4。
@@ -2159,6 +2742,13 @@ class OnlineMapLayer : public Layer {
     return Vec2(x, y);
   }
 
+  /***************************************************************************
+    函数名称：BuildMap
+    功    能：组装地图区域的控件。
+    输入参数：view：待补充的公开视图；animStep：anim步骤。
+    返 回 值：无。
+    说    明：处理过程中调用 AddLabel、Vec2、NodePosition。
+   ***************************************************************************/
   void BuildMap(const cts::network::OnlineAdventureView& view, int animStep) {
     const bool routeDraw =
         view.phase == cts::network::OnlineAdventurePhase::RouteDraw;
@@ -2302,6 +2892,13 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：WaitText
+    功    能：取得等待文本。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：等待文本对应的文本。
+    说    明：由 OnlineMapLayer 提供，使用当前实例的状态。
+   ***************************************************************************/
   std::string WaitText(const cts::network::OnlineAdventureView& view,
                        int localSeat) const {
     const int other = 1 - localSeat;
@@ -2314,6 +2911,13 @@ class OnlineMapLayer : public Layer {
     return "等待结算…";
   }
 
+  /***************************************************************************
+    函数名称：BuildMateStatus
+    功    能：组装队友状态区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位；pos：目标位置。
+    返 回 值：无。
+    说    明：处理过程中调用 AddLabel。
+   ***************************************************************************/
   void BuildMateStatus(const cts::network::OnlineAdventureView& view,
                        int localSeat, const Vec2& pos) {
     const int other = 1 - localSeat;
@@ -2324,6 +2928,14 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：AddPickerCard
+    功    能：添加选择器牌。
+    输入参数：card：本次操作的卡牌；position：目标位置；selected：是否已选中的条目；scale：缩放比例；
+              onPick：处理选择，默认为 {}。
+    返 回 值：无。
+    说    明：处理过程中调用 CardView::Create、ToViewData、Vec2。
+   ***************************************************************************/
   void AddPickerCard(const CardRef& card, const Vec2& position, bool selected,
                      float scale, const std::function<void()>& onPick = {}) {
     auto* cardView = CardView::Create(ToViewData(card));
@@ -2361,6 +2973,13 @@ class OnlineMapLayer : public Layer {
         listener, cardView);
   }
 
+  /***************************************************************************
+    函数名称：BuildRoomCardPicker
+    功    能：组装房间牌选择器区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位；event：是否当前事件。
+    返 回 值：无。
+    说    明：处理过程中调用 AddLabel、Vec2、WaitText。
+   ***************************************************************************/
   void BuildRoomCardPicker(const cts::network::OnlineAdventureView& view,
                            int localSeat, bool event) {
     if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size()))
@@ -2423,11 +3042,25 @@ class OnlineMapLayer : public Layer {
     BuildMateStatus(view, localSeat, Vec2(640.0f, 560.0f));
   }
 
+  /***************************************************************************
+    函数名称：BuildRewardCards
+    功    能：组装奖励卡牌区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：无。
+    说    明：处理过程中调用 BuildRoomCardPicker。
+   ***************************************************************************/
   void BuildRewardCards(const cts::network::OnlineAdventureView& view,
                         int localSeat) {
     BuildRoomCardPicker(view, localSeat, false);
   }
 
+  /***************************************************************************
+    函数名称：BuildRelicChoice
+    功    能：组装遗物选择区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位；title：标题文本；skipText：跳过文本。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginPanel、AddLabel、WaitText。
+   ***************************************************************************/
   void BuildRelicChoice(const cts::network::OnlineAdventureView& view,
                         int localSeat, const std::string& title,
                         const std::string& skipText) {
@@ -2472,11 +3105,23 @@ class OnlineMapLayer : public Layer {
     BuildMateStatus(view, localSeat, Vec2(640.0f, 90.0f));
   }
 
+  /***************************************************************************
+    类型名称：DeckTargetPicker
+    功    能：保存牌组目标选择器相关的页面、选中。
+    说    明：包含 page、selected 字段。
+   ***************************************************************************/
   struct DeckTargetPicker {
     std::size_t page = 0;
     std::vector<std::size_t> selected;
   };
 
+  /***************************************************************************
+    函数名称：BossTargetCount
+    功    能：取得首领目标数量。
+    输入参数：id：待定位的64 位无符号整数。
+    返 回 值：首领目标数量。
+    说    明：处理过程中调用 cts::content::GeneralBossRelicId。
+   ***************************************************************************/
   static std::size_t BossTargetCount(std::uint64_t id) {
     if (id == kBossStampId) return 1;
     if (id == static_cast<std::uint64_t>(cts::content::GeneralBossRelicId(12)))
@@ -2486,11 +3131,28 @@ class OnlineMapLayer : public Layer {
     return 0;
   }
 
+  /***************************************************************************
+    函数名称：BossTargetSlots
+    功    能：取得首领目标槽位。
+    输入参数：me：本地玩家视图；id：待定位的64 位无符号整数。
+    返 回 值：数量列表的引用。
+    说    明：由 OnlineMapLayer 提供，调用时无需实例。
+   ***************************************************************************/
   static const std::vector<std::size_t>& BossTargetSlots(
       const cts::network::OnlinePlayerAdventureView& me, std::uint64_t id) {
     return id == kBossStampId ? me.bossStampTargets : me.bossEditableTargets;
   }
 
+  /***************************************************************************
+    函数名称：BuildDeckTargetPicker
+    功    能：组装牌组目标选择器区域的控件。
+    输入参数：title：标题文本；me：本地玩家视图；legal：合法；minimum：数量参数；maximum：最大值；
+              stamp：是否观察到的战斗标记；picker：选择器；action：待执行的行为；
+              revision：冒险状态的修订号；option：选项下标；token：用于区分本次操作的标记；
+              cancel：取消。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginPanel、AddPickerCard、Vec2。
+   ***************************************************************************/
   void BuildDeckTargetPicker(const std::string& title,
                              const cts::network::OnlinePlayerAdventureView& me,
                              const std::vector<std::size_t>& legal,
@@ -2586,6 +3248,13 @@ class OnlineMapLayer : public Layer {
         selected.size() >= minimum && selected.size() <= maximum, true);
   }
 
+  /***************************************************************************
+    函数名称：BuildBossRelic
+    功    能：组装首领遗物区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：无。
+    说    明：处理过程中调用 BossTargetCount、BossTargetSlots、RelicLabel。
+   ***************************************************************************/
   void BuildBossRelic(const cts::network::OnlineAdventureView& view,
                       int localSeat) {
     if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size())) {
@@ -2653,6 +3322,13 @@ class OnlineMapLayer : public Layer {
     BuildMateStatus(view, localSeat, Vec2(640.0f, 150.0f));
   }
 
+  /***************************************************************************
+    函数名称：BuildCampfire
+    功    能：组装火堆区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：无。
+    说    明：处理过程中调用 owns、cts::content::GeneralBossRelicId、ToDeckEntry。
+   ***************************************************************************/
   void BuildCampfire(const cts::network::OnlineAdventureView& view,
                      int localSeat) {
     if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size()))
@@ -2730,6 +3406,13 @@ class OnlineMapLayer : public Layer {
     BuildMateStatus(view, localSeat, Vec2(640.0f, 220.0f));
   }
 
+  /***************************************************************************
+    函数名称：BuildEventTrade
+    功    能：组装事件交易区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginPanel、AddLabel、Vec2。
+   ***************************************************************************/
   void BuildEventTrade(const cts::network::OnlineAdventureView& view,
                        int localSeat) {
     BeginPanel(view.eventName.empty() ? "旧物置换" : view.eventName, 900.0f,
@@ -2799,6 +3482,13 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：BuildEvent
+    功    能：组装事件区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：无。
+    说    明：处理过程中调用 BuildEventTrade、BuildDeckTargetPicker、BeginPanel。
+   ***************************************************************************/
   void BuildEvent(const cts::network::OnlineAdventureView& view,
                   int localSeat) {
     if (view.eventTrade) {
@@ -2893,11 +3583,25 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：BuildEventCards
+    功    能：组装事件卡牌区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：无。
+    说    明：处理过程中调用 BuildRoomCardPicker。
+   ***************************************************************************/
   void BuildEventCards(const cts::network::OnlineAdventureView& view,
                        int localSeat) {
     BuildRoomCardPicker(view, localSeat, true);
   }
 
+  /***************************************************************************
+    函数名称：BuildShop
+    功    能：组装商店区域的控件。
+    输入参数：view：待补充的公开视图；localSeat：本地席位。
+    返 回 值：无。
+    说    明：处理过程中调用 ShopMirrorStillCurrent、BuildShopMirror、BeginPanel。
+   ***************************************************************************/
   void BuildShop(const cts::network::OnlineAdventureView& view, int localSeat) {
     if (localSeat < 0 || localSeat >= static_cast<int>(view.players.size())) {
       shopMirrorPicker_.reset();
@@ -3058,11 +3762,23 @@ class OnlineMapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：SubmitShopRelic
+    功    能：提交商店遗物。
+    输入参数：index：目标索引；target：效果作用的目标，默认为 -1。
+    返 回 值：无。
+    说    明：处理过程中调用 SubmitShop。
+   ***************************************************************************/
   void SubmitShopRelic(int index, int target = -1) {
     SubmitShop(cts::network::OnlineAdventureActionType::ShopBuyRelic, index,
                target);
   }
 
+  /***************************************************************************
+    类型名称：ShopMirrorPicker
+    功    能：保存商店镜像选择器相关的章节、节点、玩家。
+    说    明：包含 stage、node、player、slot、price 等字段。
+   ***************************************************************************/
   struct ShopMirrorPicker {
     int stage;
     int node;
@@ -3074,10 +3790,24 @@ class OnlineMapLayer : public Layer {
     int selected = -1;
   };
 
+  /***************************************************************************
+    函数名称：IsShopMirror
+    功    能：判断是否商店镜像。
+    输入参数：slot：目标槽位的索引。
+    返 回 值：条件成立时为 true，否则为 false。
+    说    明：处理过程中调用 cts::content::ShopRelic。
+   ***************************************************************************/
   static bool IsShopMirror(const cts::network::OnlineRelicChoiceView& slot) {
     return slot.id == static_cast<std::uint64_t>(cts::content::ShopRelic(4));
   }
 
+  /***************************************************************************
+    函数名称：ShopMirrorAvailable
+    功    能：商店镜像可用。
+    输入参数：me：本地玩家视图；slot：目标槽位的索引。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 IsShopMirror。
+   ***************************************************************************/
   static bool ShopMirrorAvailable(
       const cts::network::OnlinePlayerAdventureView& me, int slot) {
     if (me.done || slot < 0 ||
@@ -3089,6 +3819,13 @@ class OnlineMapLayer : public Layer {
            !me.shopRelicCopyTargets.empty();
   }
 
+  /***************************************************************************
+    函数名称：ShopMirrorStillCurrent
+    功    能：商店镜像仍然当前。
+    输入参数：view：待补充的公开视图；me：本地玩家视图。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 ShopMirrorAvailable。
+   ***************************************************************************/
   bool ShopMirrorStillCurrent(
       const cts::network::OnlineAdventureView& view,
       const cts::network::OnlinePlayerAdventureView& me) const {
@@ -3104,6 +3841,13 @@ class OnlineMapLayer : public Layer {
                       picker.deck.begin(), picker.deck.end(), SameCard);
   }
 
+  /***************************************************************************
+    函数名称：OpenShopMirror
+    功    能：打开商店镜像。
+    输入参数：stage：当前章节；node：当前章节的房间编号；slot：目标槽位的索引。
+    返 回 值：无。
+    说    明：处理过程中调用 OnlineGame::Get、lobby.AdventureView、lobby.Hosting。
+   ***************************************************************************/
   void OpenShopMirror(int stage, int node, int slot) {
     auto& lobby = OnlineGame::Get().lobby();
     const auto view = lobby.AdventureView();
@@ -3131,6 +3875,13 @@ class OnlineMapLayer : public Layer {
     dirty_ = true;
   }
 
+  /***************************************************************************
+    函数名称：ConfirmShopMirror
+    功    能：确认商店镜像。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 OnlineGame::Get、lobby.AdventureView、lobby.Hosting。
+   ***************************************************************************/
   void ConfirmShopMirror() {
     auto& lobby = OnlineGame::Get().lobby();
     const auto view = lobby.AdventureView();
@@ -3151,6 +3902,13 @@ class OnlineMapLayer : public Layer {
     Toast::Show(this, "选择已失效，请重新选择");
   }
 
+  /***************************************************************************
+    函数名称：BuildShopMirror
+    功    能：组装商店镜像区域的控件。
+    输入参数：me：本地玩家视图。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginPanel、AddPickerCard、Vec2。
+   ***************************************************************************/
   void BuildShopMirror(const cts::network::OnlinePlayerAdventureView& me) {
     auto& picker = *shopMirrorPicker_;
     const auto& targets = me.shopRelicCopyTargets;
@@ -3222,6 +3980,13 @@ class OnlineMapLayer : public Layer {
         [this]() { ConfirmShopMirror(); }, valid_selected, true);
   }
 
+  /***************************************************************************
+    函数名称：BuildResult
+    功    能：组装结果区域的控件。
+    输入参数：victory：是否获胜。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginPanel、AddLabel、Vec2。
+   ***************************************************************************/
   void BuildResult(bool victory) {
     BeginPanel(victory ? "冒险胜利" : "冒险失败", 640.0f, 300.0f);
     AddLabel(victory ? "你与队友击败了最终首领！" : "队伍倒在了冒险途中。",
@@ -3303,6 +4068,13 @@ class OnlineMapLayer : public Layer {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CreateOnlineMapScene
+  功    能：创建联机地图场景。
+  输入参数：无。
+  返 回 值：创建的联机地图场景节点指针。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateOnlineMapScene() {
   auto* scene = Scene::create();
   if (auto* layer = OnlineMapLayer::Create()) {

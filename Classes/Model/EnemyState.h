@@ -1,4 +1,10 @@
-﻿#ifndef COCOSTHESPIRE_CLASSES_MODEL_ENEMY_STATE_H_
+﻿/***************************************************************************
+  文件名称：EnemyState.h
+  功    能：保存敌人的生命、意图、行动计划及特殊机制进度。
+  调用关系：由 BattleState 按站位保存，EnemyPlanning 生成计划，伤害与死亡系统更新生命状态。
+  说    明：公开意图与内部计划分别保存，转阶段沿用实体 ID。
+ ***************************************************************************/
+#ifndef COCOSTHESPIRE_CLASSES_MODEL_ENEMY_STATE_H_
 #define COCOSTHESPIRE_CLASSES_MODEL_ENEMY_STATE_H_
 
 #include "Common/Ids.h"
@@ -11,7 +17,12 @@
 namespace cts::battle {
 
 // 存储所有参战玩家共享的一名敌人的战斗状态。
-// 敌人 AI、行动意图和状态效果将在后续阶段加入。
+// 规划系统维护行动意图，状态系统维护效果层数。
+/***************************************************************************
+  类型名称：EnemyState
+  功    能：维护全体玩家共享的单个敌人状态。
+  说    明：保存意图及对应的可信计划，执行前需重新核对目标。
+ ***************************************************************************/
 struct EnemyState {
   EntityId entity{};
   int hp = 0;
@@ -19,12 +30,19 @@ struct EnemyState {
   int block = 0;
 
   // 假死者同样是零生命，不参与常规行动、选目标或存活计数。
+  /***************************************************************************
+    函数名称：isAlive
+    功    能：判断该实体是否存活。
+    输入参数：无。
+    返 回 值：生命值大于零时为 true，否则为 false。
+    说    明：从当前生命值推导，避免维护独立的存活标记。
+   ***************************************************************************/
   bool isAlive() const noexcept { return hp > 0; }
 
   // 本实体的状态记录；由 StatusSystem 统一维护。
   StatusEffects statuses;
 
-  // 已公布意图的内部数据；P5 负责快照及变更事件。
+  // 已公布意图的内部数据；供快照和意图变更事件读取。
   std::optional<EnemyIntent> intent{};
 
   // 与意图配对的可信计划，执行时重新核对存活目标。
@@ -35,6 +53,13 @@ struct EnemyState {
   bool phaseOpeningPending = false;
   // 独立于 W1 和存活状态，下一轮开始时失效。
   bool dragonTransitionGuard = false;
+  /***************************************************************************
+    函数名称：canReceiveHostileTarget
+    功    能：判断敌人是否可作为敌对操作目标。
+    输入参数：无。
+    返 回 值：存活且不处于巨龙转阶段保护时为 true。
+    说    明：转阶段保护独立于生命值。
+   ***************************************************************************/
   bool canReceiveHostileTarget() const noexcept {
     return isAlive() && !dragonTransitionGuard;
   }

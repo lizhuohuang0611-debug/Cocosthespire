@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：PotionBattleTests.cpp
+  功    能：验证药水战斗相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 BattleContent、CardCatalog、Monsters 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -16,14 +23,35 @@ namespace {
 using namespace cts::battle;
 using namespace cts::content;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const std::string& message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：PotionRef
+  功    能：取得药水引用。
+  输入参数：id：药水编号。
+  返 回 值：药水定义编号。
+  说    明：供药水战斗相关用例使用。
+ ***************************************************************************/
 PotionDefinitionId PotionRef(PotionId id) {
   return PotionDefinitionId{static_cast<std::uint32_t>(id)};
 }
 
+/***************************************************************************
+  函数名称：StatusStacks
+  功    能：取得状态层数。
+  输入参数：combatant：参战实体；type：状态类型编号。
+  返 回 值：状态层数。
+  说    明：供药水战斗相关用例使用。
+ ***************************************************************************/
 int StatusStacks(const CombatantView& combatant, StatusTypeId type) {
   for (const auto& status : combatant.statuses) {
     if (status.type == type) return status.stacks;
@@ -31,6 +59,11 @@ int StatusStacks(const CombatantView& combatant, StatusTypeId type) {
   return 0;
 }
 
+/***************************************************************************
+  类型名称：Battle
+  功    能：保存战斗相关的核心、玩家、下一项编号。
+  说    明：通过 Start、Submit、Self 提供相关操作。
+ ***************************************************************************/
 struct Battle {
   BattleSystem core{BattleContent()};
   PlayerId player{1};
@@ -38,6 +71,18 @@ struct Battle {
   ClientSequence next_sequence = 1;
   ClientSequence ally_sequence = 1;
 
+  /***************************************************************************
+    函数名称：Start
+    功    能：启动当前测试场景。
+    输入参数：deck：玩家永久牌组，默认为 {}；hp：当前生命值，默认为 80；max_hp：生命上限，默认为 80；
+              potions：药水，默认为 {}；bark：是否标志参数，默认为 false；
+              with_ally：是否带有队友，默认为 false；character：角色定义编号，
+              默认为 kIroncladCharacter；encounterKey：遭遇键，
+              默认为 {EncounterPool::Weak, 1, 1}；tail：是否尾巴，
+              默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 PotionRef、CardId、FindMonsterEncounter。
+   ***************************************************************************/
   void Start(std::vector<DeckEntry> deck = {}, int hp = 80, int max_hp = 80,
              std::vector<PotionId> potions = {}, bool bark = false,
              bool with_ally = false,
@@ -67,6 +112,13 @@ struct Battle {
           "测试开战失败");
   }
 
+  /***************************************************************************
+    函数名称：Submit
+    功    能：向被测接口提交操作。
+    输入参数：command：待提交的战斗操作；from_ally：是否来源队友，默认为 false。
+    返 回 值：本次产生的命令回执及可选状态帧。
+    说    明：处理过程中调用 core.snapshot、core.submit。
+   ***************************************************************************/
   BattleUpdate Submit(BattleCommand command, bool from_ally = false) {
     const auto stamp = core.snapshot().stamp;
     const CommandId id = next_id;
@@ -84,20 +136,55 @@ struct Battle {
     return update;
   }
 
+  /***************************************************************************
+    函数名称：Self
+    功    能：获取自身信息。
+    输入参数：无。
+    返 回 值：玩家视图。
+    说    明：以 core.snapshot().players.front() 为依据。
+   ***************************************************************************/
   PlayerView Self() const { return core.snapshot().players.front(); }
+  /***************************************************************************
+    函数名称：Enemy
+    功    能：获取敌人信息。
+    输入参数：无。
+    返 回 值：敌人视图。
+    说    明：以 core.snapshot().enemies.front() 为依据。
+   ***************************************************************************/
   EnemyView Enemy() const { return core.snapshot().enemies.front(); }
 
+  /***************************************************************************
+    函数名称：Use
+    功    能：使用测试输入。
+    输入参数：potion：药水；slot：目标槽位的索引，默认为 0。
+    返 回 值：本次产生的命令回执及可选状态帧。
+    说    明：处理过程中调用 Submit、PotionRef。
+   ***************************************************************************/
   BattleUpdate Use(PotionId potion, std::uint32_t slot = 0) {
     return Submit(UsePotionCommand{PotionRef(potion), {}, slot});
   }
 };
 
+/***************************************************************************
+  函数名称：HasHandCard
+  功    能：检查是否存在手牌视图。
+  输入参数：battle：战斗场次标识；id：卡牌实例编号。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 battle.Self。
+ ***************************************************************************/
 bool HasHandCard(const Battle& battle, CardInstanceId id) {
   const auto hand = battle.Self().hand;
   return std::any_of(hand.begin(), hand.end(),
                      [=](const auto& card) { return card.id == id; });
 }
 
+/***************************************************************************
+  函数名称：HandCard
+  功    能：根据实例和定义生成一张手牌的公开视图。
+  输入参数：battle：战斗场次标识；definition：卡牌定义编号。
+  返 回 值：包含当前卡面和实例信息的 CardView。
+  说    明：通过实例索引定位卡牌，引用不一致时抛出 logic_error。
+ ***************************************************************************/
 CardView HandCard(const Battle& battle, CardDefinitionId definition) {
   const auto hand = battle.Self().hand;
   const auto card = std::find_if(hand.begin(), hand.end(), [=](const auto& c) {
@@ -107,6 +194,13 @@ CardView HandCard(const Battle& battle, CardDefinitionId definition) {
   return *card;
 }
 
+/***************************************************************************
+  函数名称：CountEvents
+  功    能：取得数量事件。
+  输入参数：update：本次处理产生的战斗更新。
+  返 回 值：自动。
+  说    明：处理过程中调用 Check。
+ ***************************************************************************/
 template <class Event>
 auto CountEvents(const BattleUpdate& update) {
   Check(update.frame.has_value(), "测试命令没有战斗帧");
@@ -116,6 +210,13 @@ auto CountEvents(const BattleUpdate& update) {
                        });
 }
 
+/***************************************************************************
+  函数名称：Definitions
+  功    能：定义。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、FindPotionBattleDefinition、PotionRef。
+ ***************************************************************************/
 void Definitions() {
   for (auto id : {PotionId::BloodPotion, PotionId::Ashwater,
                   PotionId::SoldiersStew, PotionId::PoisonPotion,
@@ -130,6 +231,13 @@ void Definitions() {
   }
 }
 
+/***************************************************************************
+  函数名称：BloodPotion
+  功    能：鲜血药水。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 battle.Start、battle.Submit、PotionRef。
+ ***************************************************************************/
 void BloodPotion() {
   Battle battle;
   battle.Start({}, 40, 80);
@@ -140,6 +248,13 @@ void BloodPotion() {
   Check(battle.Self().combatant.hp == 56, "鲜血药水应按最大生命 20% 恢复");
 }
 
+/***************************************************************************
+  函数名称：PoisonPotion
+  功    能：中毒药水。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 battle.Start、battle.Enemy、battle.Submit。
+ ***************************************************************************/
 void PoisonPotion() {
   Battle battle;
   battle.Start();
@@ -151,6 +266,13 @@ void PoisonPotion() {
         "毒药水应施加 6 层中毒");
 }
 
+/***************************************************************************
+  函数名称：CunningPotion
+  功    能：狡猾药水。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 battle.Start、battle.Submit、PotionRef。
+ ***************************************************************************/
 void CunningPotion() {
   Battle battle;
   battle.Start();
@@ -167,6 +289,13 @@ void CunningPotion() {
   }
 }
 
+/***************************************************************************
+  函数名称：GhostInAJar
+  功    能：幽灵中的A罐。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 battle.Start、battle.Submit、PotionRef。
+ ***************************************************************************/
 void GhostInAJar() {
   Battle battle;
   battle.Start();
@@ -187,6 +316,13 @@ void GhostInAJar() {
       "无实体应在下一个玩家回合开始时衰减");
 }
 
+/***************************************************************************
+  函数名称：SoldiersStew
+  功    能：士兵炖汤。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 battle.Start、CardId、battle.Submit。
+ ***************************************************************************/
 void SoldiersStew() {
   Battle battle;
   battle.Start({{CardId(CardPool::Ironclad, 1), false}});
@@ -213,6 +349,13 @@ void SoldiersStew() {
   Check(battle.Self().energy == 2, "重放不应重复扣费");
 }
 
+/***************************************************************************
+  函数名称：StewStacksWithCardReplay
+  功    能：炖汤层数带有牌回放。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、battle.Start、Check。
+ ***************************************************************************/
 void StewStacksWithCardReplay() {
   Battle battle;
   constexpr auto combo = CardId(CardPool::Ironclad, 314);
@@ -248,6 +391,13 @@ void StewStacksWithCardReplay() {
         "每次重放必须发布实际出牌事件，不能只复制伤害效果");
 }
 
+/***************************************************************************
+  函数名称：Ashwater
+  功    能：Ashwater。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 battle.Start、CardId、battle.Self。
+ ***************************************************************************/
 void Ashwater() {
   Battle battle;
   battle.Start({{CardId(CardPool::Ironclad, 1), false},
@@ -275,6 +425,13 @@ void Ashwater() {
         "灰水恢复后必须释放用药续接，不能阻止下一轮");
 }
 
+/***************************************************************************
+  函数名称：ForgeUpgradesOnlyCurrentHandForThisBattle
+  功    能：锻造升级仅当前手牌对应当前战斗。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、battle.Start、battle.Self。
+ ***************************************************************************/
 void ForgeUpgradesOnlyCurrentHandForThisBattle() {
   Battle battle;
   constexpr auto strike = CardId(CardPool::Ironclad, 1);
@@ -305,6 +462,13 @@ void ForgeUpgradesOnlyCurrentHandForThisBattle() {
   }
 }
 
+/***************************************************************************
+  函数名称：DuplicationStacksAndExpires
+  功    能：重复层数与到期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、battle.Start、battle.Use。
+ ***************************************************************************/
 void DuplicationStacksAndExpires() {
   Battle battle;
   constexpr auto defend = CardId(CardPool::Ironclad, 2);
@@ -342,6 +506,13 @@ void DuplicationStacksAndExpires() {
         "未使用的复制效果应在本回合结束时到期");
 }
 
+/***************************************************************************
+  函数名称：ClarityDrawsOnExactlyThreeFutureTurns
+  功    能：清晰抽牌处理恰好三后续回合。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、battle.Start、battle.Use。
+ ***************************************************************************/
 void ClarityDrawsOnExactlyThreeFutureTurns() {
   for (const bool bark : {false, true}) {
     Battle battle;
@@ -361,6 +532,13 @@ void ClarityDrawsOnExactlyThreeFutureTurns() {
   }
 }
 
+/***************************************************************************
+  函数名称：MadnessFiltersAndRevalidatesActualInstances
+  功    能：疯狂筛选条件与重新校验实际实例。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、no_candidate.Start、no_candidate.Use。
+ ***************************************************************************/
 void MadnessFiltersAndRevalidatesActualInstances() {
   constexpr auto strike = CardId(CardPool::Ironclad, 1);
   constexpr auto x_cost = CardId(CardPool::Ironclad, 214);
@@ -423,6 +601,13 @@ void MadnessFiltersAndRevalidatesActualInstances() {
   }
 }
 
+/***************************************************************************
+  函数名称：SolidificationUsesCurrentBlock
+  功    能：固化使用当前格挡。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、battle.Start、Check。
+ ***************************************************************************/
 void SolidificationUsesCurrentBlock() {
   for (const bool bark : {false, true}) {
     Battle battle;
@@ -460,6 +645,13 @@ void SolidificationUsesCurrentBlock() {
         "固化援助只改变已准备队友的格挡，只消耗使用者的药水");
 }
 
+/***************************************************************************
+  函数名称：SerumRetainsWithoutPreventingHandDamage
+  功    能：血清保留缺少阻止手牌伤害。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、battle.Start、HandCard。
+ ***************************************************************************/
 void SerumRetainsWithoutPreventingHandDamage() {
   for (const bool bark : {false, true}) {
     Battle battle;
@@ -496,6 +688,13 @@ void SerumRetainsWithoutPreventingHandDamage() {
   }
 }
 
+/***************************************************************************
+  函数名称：RitualAndFruitJuice
+  功    能：仪式与果实果汁。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 battle.Start、battle.Use、Check。
+ ***************************************************************************/
 void RitualAndFruitJuice() {
   for (const bool bark : {false, true}) {
     Battle battle;
@@ -524,7 +723,19 @@ void RitualAndFruitJuice() {
   }
 }
 
+/***************************************************************************
+  函数名称：BasicAndRolePotions
+  功    能：基础与角色药水。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、resources.Start、checkUse。
+ ***************************************************************************/
 void BasicAndRolePotions() {
+  /***************************************************************************
+    类型名称：Id
+    功    能：为编号定义类型别名。
+    说    明：对应 PotionId，用于测试中的编号。
+   ***************************************************************************/
   using Id = PotionId;
   const auto defend = CardId(CardPool::Ironclad, 2);
   const auto checkUse = [](const BattleUpdate& u) {
@@ -637,7 +848,19 @@ void BasicAndRolePotions() {
         "蒸馏混沌自动打出三张而不扣能");
 }
 
+/***************************************************************************
+  函数名称：PotionGeneratingCards
+  功    能：药水生成卡牌。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、random.Start、random.Submit。
+ ***************************************************************************/
 void PotionGeneratingCards() {
+  /***************************************************************************
+    类型名称：Id
+    功    能：为编号定义类型别名。
+    说    明：对应 PotionId，用于测试中的编号。
+   ***************************************************************************/
   using Id = PotionId;
   const auto brew = CardId(CardPool::Colorless, 55);
   Battle random;
@@ -671,7 +894,19 @@ void PotionGeneratingCards() {
         "佳酿+应按真实费用与特殊来源生成一瓶酒");
 }
 
+/***************************************************************************
+  函数名称：InventoryAndRevival
+  功    能：库存与复活。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 refill.Start、refill.Self、refill.Use。
+ ***************************************************************************/
 void InventoryAndRevival() {
+  /***************************************************************************
+    类型名称：Id
+    功    能：为编号定义类型别名。
+    说    明：对应 PotionId，用于测试中的编号。
+   ***************************************************************************/
   using Id = PotionId;
   Battle refill;
   refill.Start({}, 80, 80,
@@ -723,6 +958,13 @@ void InventoryAndRevival() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行药水战斗相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     Definitions();

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：FullRunTests.cpp
+  功    能：验证已满执行相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 AdventureRun、Dragon、EnemyEffects 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -26,12 +33,26 @@ constexpr auto kTemptation = CardId(CardPool::Special, 6);
 constexpr std::array kStageBosses{StageBoss::Medusa, StageBoss::Giant,
                                   StageBoss::Minotaur};
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
 // 仅验证整局流程，不是初始牌组平衡测试。通过已确认的开局记录提供强构筑及额外生命，
 // 使用正式的破击+（先伤害再施加易伤）、迅捷打击+，以及 Boss 塞入的可打出牌。
+/***************************************************************************
+  函数名称：TestWarrior
+  功    能：验证战士的处理结果。
+  输入参数：无。
+  返 回 值：冒险席位。
+  说    明：供已满执行相关用例使用。
+ ***************************************************************************/
 AdventureSeat TestWarrior() {
   AncientResult start{ancient::A03,
                       {{kBreak, true},
@@ -44,7 +65,19 @@ AdventureSeat TestWarrior() {
   return {kPlayer, kIroncladCharacter, start};
 }
 
+/***************************************************************************
+  类型名称：FirstPick
+  功    能：组织首个选择的均匀索引。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct FirstPick final : DecisionRandom {
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：以 0 为依据。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     Check(count > 0, "奖励池为空");
     return 0;
@@ -52,14 +85,33 @@ struct FirstPick final : DecisionRandom {
 };
 
 // 第二条路线的先古、奖励品质与候选共享独立固定流；不重抽，也不指定候选内容。
+/***************************************************************************
+  类型名称：RunRandom
+  功    能：保存执行随机相关的流。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct RunRandom final : DecisionRandom {
   map_detail::Random stream{651, 1, 0x43415244u};
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：处理过程中调用 Check、stream.Below。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     Check(count > 0, "奖励池为空");
     return static_cast<std::uint32_t>(stream.Below(static_cast<int>(count)));
   }
 };
 
+/***************************************************************************
+  函数名称：StarterWarrior
+  功    能：计算冒险席位中的初始战士。
+  输入参数：random：用于候选抽取的随机源。
+  返 回 值：冒险席位。
+  说    明：处理过程中调用 AncientOffer::DrawPlayable、FindCharacterInfo、offer.Confirm。
+ ***************************************************************************/
 AdventureSeat StarterWarrior(RunRandom& random) {
   auto offer =
       AncientOffer::DrawPlayable(CardPool::Ironclad, false, random).value();
@@ -85,6 +137,13 @@ AdventureSeat StarterWarrior(RunRandom& random) {
   return {kPlayer, kIroncladCharacter, start};
 }
 
+/***************************************************************************
+  函数名称：PotionPriority
+  功    能：取得药水优先级。
+  输入参数：id：药水编号。
+  返 回 值：药水优先级。
+  说    明：供已满执行相关用例使用。
+ ***************************************************************************/
 int PotionPriority(PotionId id) {
   switch (id) {
     case PotionId::BloodPotion:
@@ -122,6 +181,13 @@ int PotionPriority(PotionId id) {
   }
 }
 
+/***************************************************************************
+  函数名称：TakeReward
+  功    能：取出奖励。
+  输入参数：run：所属的冒险会话；id：本次战斗的场次编号；type：要处理的类别；random：用于候选抽取的随机源。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void TakeReward(AdventureRun& run, BattleId id, RoomType type,
                 RunRandom& random) {
   // 非首领奖励品质由上层决定：本例普通与罕见按 2:1 抽取，首领沿用正式稀有牌规则。
@@ -184,6 +250,13 @@ void TakeReward(AdventureRun& run, BattleId id, RoomType type,
   }
 }
 
+/***************************************************************************
+  函数名称：IncomingDamage
+  功    能：取得入站伤害。
+  输入参数：enemy：当前敌人。
+  返 回 值：入站伤害。
+  说    明：供已满执行相关用例使用。
+ ***************************************************************************/
 int IncomingDamage(const EnemyView& enemy) {
   int attack = 0;
   if (enemy.combatant.hp > 0 && enemy.intent) {
@@ -196,12 +269,26 @@ int IncomingDamage(const EnemyView& enemy) {
 }
 
 // 继续集火已叠易伤的敌人；否则先消除本轮攻击最高的威胁，同伤害先收掉血盾少的。
+/***************************************************************************
+  函数名称：TargetPriority
+  功    能：取得目标优先级。
+  输入参数：enemy：当前敌人。
+  返 回 值：自动。
+  说    明：处理过程中调用 enemy::Stacks、IncomingDamage。
+ ***************************************************************************/
 auto TargetPriority(const EnemyView& enemy) {
   const auto& unit = enemy.combatant;
   return std::make_tuple(unit.hp > 0, enemy::Stacks(unit, kVulnerableStatus),
                          IncomingDamage(enemy), -unit.hp - unit.block);
 }
 
+/***************************************************************************
+  函数名称：StarterPotion
+  功    能：计算可选使用药水命令中的初始药水。
+  输入参数：state：战斗快照的当前状态；next：下一条命令的预期序号；majorBattle：是否major战斗。
+  返 回 值：使用药水命令，未取得结果时为空。
+  说    明：处理过程中调用 IncomingDamage、enemy::Stacks。
+ ***************************************************************************/
 std::optional<UsePotionCommand> StarterPotion(const BattleSnapshot& state,
                                               const BattleCommand& next,
                                               bool majorBattle) {
@@ -334,6 +421,13 @@ std::optional<UsePotionCommand> StarterPotion(const BattleSnapshot& state,
   return std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：NextCommand
+  功    能：取得下一项命令。
+  输入参数：state：战斗快照的当前状态；starter：是否初始；dragon：是否为巨龙战。
+  返 回 值：战斗命令。
+  说    明：处理过程中调用 Check、enemy::Stacks、CardId。
+ ***************************************************************************/
 BattleCommand NextCommand(const BattleSnapshot& state, bool starter,
                           bool dragon) {
   const auto& player = state.players.at(0);
@@ -476,6 +570,13 @@ BattleCommand NextCommand(const BattleSnapshot& state, bool starter,
   return EndTurnCommand{};
 }
 
+/***************************************************************************
+  函数名称：WinBattle
+  功    能：胜利战斗。
+  输入参数：run：所属的冒险会话；type：要处理的类别；floor：地图楼层；starter：初始；boss：当前首领。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor,
                RunRandom* starter, std::optional<StageBoss> boss) {
   const BattleId id{floor};
@@ -648,6 +749,13 @@ void WinBattle(AdventureRun& run, RoomType type, std::uint64_t floor,
         "战后未能展示并跳过选牌");
 }
 
+/***************************************************************************
+  函数名称：StarterCamp
+  功    能：初始火堆。
+  输入参数：run：所属的冒险会话；floor：地图楼层。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、run.Camp、run.Resources。
+ ***************************************************************************/
 void StarterCamp(AdventureRun& run, std::uint64_t floor) {
   if (floor == 21 || floor == 30 || floor == 32) {
     Check(run.Camp(kPlayer, CampAction::Rest), "火堆休息失败");
@@ -668,6 +776,13 @@ void StarterCamp(AdventureRun& run, std::uint64_t floor) {
         "火堆删牌或升级恶魔形态失败");
 }
 
+/***************************************************************************
+  函数名称：StarterShop
+  功    能：初始商店。
+  输入参数：run：所属的冒险会话；stage：当前章节；node：当前章节的房间编号。
+  返 回 值：无。
+  说    明：处理过程中调用 run.RemovalPrice、run.Resources、Check。
+ ***************************************************************************/
 void StarterShop(AdventureRun& run, int stage, MapNodeId node) {
   // 第一家删最后一张防御，第二家删打击，使用商店实时价格扣款。
   const auto price = run.RemovalPrice(kPlayer).value();
@@ -695,6 +810,13 @@ void StarterShop(AdventureRun& run, int stage, MapNodeId node) {
         "商店购牌未扣款、未入组或未标记售罄");
 }
 
+/***************************************************************************
+  函数名称：FullRun
+  功    能：已满执行。
+  输入参数：visited：已访问；starter：初始，默认为 nullptr。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void FullRun(std::uint64_t& visited, RunRandom* starter = nullptr) {
   visited = 0;
   auto map = GenerateStageMap(1, kSeed).value();
@@ -789,6 +911,13 @@ void FullRun(std::uint64_t& visited, RunRandom* starter = nullptr) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行已满执行相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   std::uint64_t visited = 0;
   try {

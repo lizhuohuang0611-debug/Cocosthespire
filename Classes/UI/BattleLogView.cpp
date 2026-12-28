@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：BattleLogView.cpp
+  功    能：实现展示战斗事件日志。
+  调用关系：BattleScene 引用本文件的实现，主要使用 Theme 中的声明。
+  说    明：对应 BattleLogView.h 的接口，文件内辅助逻辑服务于展示战斗事件日志。
+ ***************************************************************************/
 #include "UI/BattleLogView.h"
 
 #include <algorithm>
@@ -18,6 +24,13 @@ constexpr float kBottomPadding = 28.0f;
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：BattleLogView::Create
+  功    能：创建战斗日志视图。
+  输入参数：无。
+  返 回 值：创建的战斗日志视图节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 BattleLogView* BattleLogView::Create() {
   auto* view = new (std::nothrow) BattleLogView();
   if (view != nullptr && view->Init()) {
@@ -28,6 +41,13 @@ BattleLogView* BattleLogView::Create() {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：BattleLogView::Init
+  功    能：初始化战斗日志视图的界面节点和交互状态。
+  输入参数：无。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：处理过程中调用 Node::init、setContentSize、Size。
+ ***************************************************************************/
 bool BattleLogView::Init() {
   if (!Node::init()) {
     return false;
@@ -83,6 +103,13 @@ bool BattleLogView::Init() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：BattleLogView::AddLine
+  功    能：添加行。
+  输入参数：text：待处理的文本；color：显示颜色。
+  返 回 值：无。
+  说    明：处理过程中调用 Rebuild。
+ ***************************************************************************/
 void BattleLogView::AddLine(const std::string& text, const Color3B& color) {
   lines_.emplace_back(text, color);
   if (static_cast<int>(lines_.size()) > kMaxLines) {
@@ -97,12 +124,26 @@ void BattleLogView::AddLine(const std::string& text, const Color3B& color) {
   Rebuild();
 }
 
+/***************************************************************************
+  函数名称：BattleLogView::Clear
+  功    能：清空战斗日志视图。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Rebuild。
+ ***************************************************************************/
 void BattleLogView::Clear() {
   lines_.clear();
   scroll_lines_ = 0;
   Rebuild();
 }
 
+/***************************************************************************
+  函数名称：BattleLogView::Rebuild
+  功    能：重建战斗日志视图。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 line_container_->removeAllChildren、title_->setString、theme::MakeWrappedLabel。
+ ***************************************************************************/
 void BattleLogView::Rebuild() {
   line_container_->removeAllChildren();
   title_->setString("战斗历史  " + std::to_string(lines_.size()) + " 条");
@@ -128,6 +169,13 @@ void BattleLogView::Rebuild() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleLogView::Toggle
+  功    能：切换战斗日志视图。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 stopAllActions、runAction、MoveBy::create。
+ ***************************************************************************/
 void BattleLogView::Toggle() {
   open_ = !open_;
   stopAllActions();
