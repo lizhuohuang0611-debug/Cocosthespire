@@ -195,8 +195,8 @@ enum class MonsterMechanic {
 enum class EnemySupport { None, First, Second, AllOthers };
 /***************************************************************************
   类型名称：EnemyAid
-  功    能：保存敌人支援相关的目标、格挡、力量。
-  说    明：包含 target、block、strength 字段。
+  功    能：指定敌人向同伴提供的支援。
+  说    明：目标规则决定受益者，格挡和力量分别结算。
  ***************************************************************************/
 struct EnemyAid {
   EnemySupport target = EnemySupport::None;
@@ -354,8 +354,8 @@ struct EffectHistory {
 };
 /***************************************************************************
   类型名称：DamageReadResult
-  功    能：汇总伤害读取的处理结果。
-  说    明：包含 target、kind、blockAbsorbed、hpLost、depletedHp 等字段。
+  功    能：记录一次伤害结算的实际结果。
+  说    明：区分格挡吸收量和生命损失，供后续效果读取实际命中结果。
  ***************************************************************************/
 struct DamageReadResult {
   EntityId target{};
@@ -576,7 +576,7 @@ class ContentRegistry {
     功    能：按定义编号查找药水。
     输入参数：未命名参数：药水定义编号。
     返 回 值：指向对应药水的借用指针，未找到时返回 nullptr。
-    说    明：以 nullptr 为依据。
+    说    明：默认实现不提供药水。派生类返回的定义由内容库持有。
    ***************************************************************************/
   virtual const PotionDefinition* findPotion(PotionDefinitionId) const {
     return nullptr;
@@ -585,8 +585,8 @@ class ContentRegistry {
     函数名称：canHoldPotion
     功    能：判断能否持有药水。
     输入参数：未命名参数：角色定义编号；id：药水定义编号。
-    返 回 值：条件成立时为 true，否则为 false。
-    说    明：以 findPotion(id) != nullptr 为依据，返回值随当前状态变化。
+    返 回 值：该角色可持有此药水时为 true。
+    说    明：默认仅检查定义是否存在，派生类可增加角色限制。
    ***************************************************************************/
   virtual bool canHoldPotion(CharacterDefinitionId,
                              PotionDefinitionId id) const {
@@ -594,10 +594,10 @@ class ContentRegistry {
   }
   /***************************************************************************
     函数名称：rollPotion
-    功    能：取得随机抽取药水。
-    输入参数：未命名参数：角色定义编号；未命名参数：由核心提供的随机源。
-    返 回 值：药水定义编号，未取得结果时为空。
-    说    明：以 std::nullopt 为依据。
+    功    能：从角色可用的药水池随机抽取一种药水。
+    输入参数：角色编号；用于抽取的随机源，抽取时推进其状态。
+    返 回 值：抽中的定义编号，无可用候选时为空。
+    说    明：默认实现不消耗随机数，返回空值。
    ***************************************************************************/
   virtual std::optional<PotionDefinitionId> rollPotion(CharacterDefinitionId,
                                                        DecisionRandom&) const {
@@ -605,10 +605,10 @@ class ContentRegistry {
   }
   /***************************************************************************
     函数名称：potionWine
-    功    能：取得药水葡萄酒。
+    功    能：查询该角色的葡萄酒效果对应的药水。
     输入参数：未命名参数：角色定义编号。
     返 回 值：药水定义编号，未取得结果时为空。
-    说    明：以 std::nullopt 为依据。
+    说    明：默认实现不指定药水。
    ***************************************************************************/
   virtual std::optional<PotionDefinitionId> potionWine(
       CharacterDefinitionId) const {

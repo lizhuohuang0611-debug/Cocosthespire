@@ -16,11 +16,10 @@
 
 namespace cts::battle {
 
-// 只记录已生效的操作及期限，不缓存费用，也不在过期时恢复旧报价。
 /***************************************************************************
   类型名称：CardCostChange
-  功    能：保存牌费用变化相关的变化、时长、数值。
-  说    明：包含 change、duration、amount、attacksBefore、skillsBefore 等字段。
+  功    能：记录一次费用修改及其生效期限。
+  说    明：报价时按顺序重算，过期后移除该项，保留其他修改。
  ***************************************************************************/
 struct CardCostChange {
   CardChange change = CardChange::CostFree;
@@ -43,6 +42,7 @@ struct CardInstance {
   PlayerId owner{};               // 拥有该牌的玩家。
   bool upgraded = false;          // 是否使用升级形态。
   int replay = 0;                 // 本场附加执行次数，非额外支付或复制。
+  // 打出时消耗、轮末保留和虚无消耗分别在对应时机检查。
   bool exhaustOnPlay = false;
   bool retainTurn = false;
   bool ethereal = false;
@@ -51,6 +51,7 @@ struct CardInstance {
   bool etherealTurn = false;
   bool exhaustOnPlayTurn = false;
   std::vector<CardCostChange> costChanges{};  // 按生效顺序重算。
+  // 分开记录本场和本轮附加的弃牌自动打出标记，轮末清除临时标记。
   bool sly = false, slyTurn = false;
   int attackGrowth = 0;  // 同名牌不共享，洗回牌堆不重置。
   bool inky = false;

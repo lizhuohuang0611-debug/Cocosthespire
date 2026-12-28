@@ -26,11 +26,12 @@ namespace cts::battle {
 /***************************************************************************
   类型名称：BattleState
   功    能：集中持有单场战斗的权威数据。
-  说    明：实体按席位或站位排列，卡牌实例全场统一编号，客户端只取得公开快照。
+  说    明：行为链直接修改此状态，发布时按可见范围生成快照。
  ***************************************************************************/
 struct BattleState {
   // 按值持有待发布事件；临时状态副本不会向真实战斗发事件。
   BattleEventDispatcher events;
+  // 场次固定，轮次随回合推进，版本在发布权威状态时递增。
   BattleViewStamp stamp{};
   BattlePhase phase = BattlePhase::Initialization;
   std::optional<BattleOutcome> outcome;  // 尚未产生结果时为空。
@@ -79,14 +80,18 @@ struct BattleState {
 
   // 房主独立敌人决策流，不使用任何玩家的 shuffleRandom。
   std::mt19937_64 enemyDecisionRandom{};
-  // 联机合作规则开关；由 BattleSetup 传入，仅影响敌人攻击型目标选择。
+  // 联机合作规则开关；按开战席位数确定，仅影响敌人攻击型目标选择。
   bool enemyHitsAllPlayers = false;
   // 倍率入场时固定，死亡与复活均不改变它。
   int enemyScalingMultiplier = kEnemyScalingDenominator;
   std::vector<CardDefinitionId> monsterPlayedThisRound;  // 模仿：全队出牌顺序。
+  // 按玩家分别计数，轮初清空；听觉机制在某位玩家达到出牌阈值时触发。
   std::map<PlayerId, unsigned> monsterHearingPlaysThisRound;
+  // 两只桶怪据此分配第 3、5 轮的引爆顺序；缺省时使用敌人决策随机流。
   std::optional<std::uint64_t> monsterPrivateSeed;
+  // 嵌套伤害共用死亡批次，最外层结束时统一处理连锁效果并判定胜负。
   EnemyDefeatBatchState defeatBatch;
+  // 记录各席金币和敌人偷取的金额，区分返还与敌人逃脱造成的损失。
   EnemyGold enemyGold;
   // 开局实例分配结束后设置；新实例单调递增，死亡删除也不重用编号。
   std::uint64_t nextCardInstanceId = 1;
