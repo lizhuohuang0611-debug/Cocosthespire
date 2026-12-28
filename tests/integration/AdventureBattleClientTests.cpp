@@ -1,9 +1,8 @@
 /***************************************************************************
   文件名称：AdventureBattleClientTests.cpp
-  功    能：验证正式 B 冒险与 C 公共客户端接口的真实 Core 集成。
-  调用关系：CTest 目标 cts_adventure_client_tests，链接 cts_content。
-  说    明：使用正式角色、正式卡牌、正式阶段 Boss；不构造替身战斗核心，
-            只为回归固定地图路线和种子，避免依赖随机地图布局。
+  功    能：验证冒险战斗客户端相关的行为和边界条件。
+  调用关系：CTest目标cts_adventure_client_tests，链接cts_content。
+  说    明：使用正式角色、正式卡牌、正式阶段Boss；不构造替身战斗核心，只为回归固定地图路线和种子，避免依赖随机地图布局。
  ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
@@ -27,16 +26,23 @@ constexpr BattleId kNext{102};
 constexpr auto kSurvivor = CardId(CardPool::Silent, 4);
 
 /***************************************************************************
-  函数名称：Require / RequireLogicError
-  功    能：检查测试条件及拒绝未开战操作的异常。
-  输入参数：条件或待执行函数、失败说明。
-  返 回 值：无；失败抛出异常。
-  说    明：Release 下也执行断言。
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：condition：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
  ***************************************************************************/
 void Require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：RequireLogicError
+  功    能：要求逻辑错误。
+  输入参数：function：Function参数；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 template <typename Function>
 void RequireLogicError(Function function, const char* message) {
   try {
@@ -50,9 +56,9 @@ void RequireLogicError(Function function, const char* message) {
 /***************************************************************************
   函数名称：Route
   功    能：构造固定的正式房间路线，隔离随机地图布局。
-  输入参数：stage、types：阶段和房间类型。
-  返 回 值：StageMap。
-  说    明：怪物、首领及奖励仍使用 B 的正式注册表。
+  输入参数：stage：当前章节；types：阶段和房间类型。
+  返 回 值：本章地图及房间连接关系。
+  说    明：怪物、首领及奖励仍使用B的正式注册表。
  ***************************************************************************/
 StageMap Route(int stage, std::initializer_list<RoomType> types) {
   StageMap map;
@@ -68,16 +74,16 @@ StageMap Route(int stage, std::initializer_list<RoomType> types) {
 
 /***************************************************************************
   类型名称：FirstPick
-  功    能：为 B 的真实奖励池提供确定性的选择随机流。
+  功    能：为B的真实奖励池提供确定性的选择随机流。
   说    明：只决定合法候选下标，不自行生成卡牌。
  ***************************************************************************/
 class FirstPick final : public DecisionRandom {
  public:
   /***************************************************************************
     函数名称：uniformIndex
-    功    能：返回固定合法下标。
-    输入参数：count：候选数。
-    返 回 值：0；空候选抛出异常。
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
     说    明：便于重复测试。
    ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
@@ -87,11 +93,11 @@ class FirstPick final : public DecisionRandom {
 };
 
 /***************************************************************************
-  函数名称：Current / CheckAuthority
-  功    能：读取客户端的公开快照，并与同一 AdventureRun 的快照核对。
-  输入参数：client、run。
-  返 回 值：公开快照（Current）；无（CheckAuthority）。
-  说    明：验证的不是复制的第二套模拟规则。
+  函数名称：Current
+  功    能：获取战斗快照。
+  输入参数：client：客户端。
+  返 回 值：当前发布状态的快照副本。
+  说    明：处理过程中调用 client.latestSnapshot、Require。
  ***************************************************************************/
 BattleSnapshot Current(const IBattleClient& client) {
   const auto s = client.latestSnapshot();
@@ -99,6 +105,13 @@ BattleSnapshot Current(const IBattleClient& client) {
   return *s;
 }
 
+/***************************************************************************
+  函数名称：CheckAuthority
+  功    能：验证权威的行为。
+  输入参数：run：所属的冒险会话；client：客户端。
+  返 回 值：无。
+  说    明：处理过程中调用 run.Snapshot、Current、Require。
+ ***************************************************************************/
 void CheckAuthority(const AdventureRun& run, const IBattleClient& client) {
   const auto actual = run.Snapshot();
   const auto cached = Current(client);
@@ -123,11 +136,11 @@ void CheckAuthority(const AdventureRun& run, const IBattleClient& client) {
 }
 
 /***************************************************************************
-  函数名称：ConsumeOne / CheckReceipt / CheckEvents
-  功    能：消费一次真实更新，检查命令归属与状态，验证连续事件序号。
-  输入参数：client、update、id、state、last。
-  返 回 值：消费的更新（ConsumeOne），无（其余）。
-  说    明：选择恢复可能同时包含原命令与回应的回执。
+  函数名称：ConsumeOne
+  功    能：计算战斗更新中的消耗单个。
+  输入参数：client：客户端。
+  返 回 值：本次产生的命令回执及可选状态帧。
+  说    明：处理过程中调用 client.pollUpdates、Require。
  ***************************************************************************/
 BattleUpdate ConsumeOne(IBattleClient& client) {
   auto updates = client.pollUpdates();
@@ -136,6 +149,13 @@ BattleUpdate ConsumeOne(IBattleClient& client) {
   return std::move(updates.front());
 }
 
+/***************************************************************************
+  函数名称：CheckReceipt
+  功    能：验证回执的行为。
+  输入参数：update：本次处理产生的战斗更新；id：待定位的命令编号；state：命令状态的当前状态。
+  返 回 值：无。
+  说    明：处理过程中调用 Require。
+ ***************************************************************************/
 void CheckReceipt(const BattleUpdate& update, CommandId id,
                   CommandState state) {
   const auto count = std::count_if(
@@ -145,6 +165,13 @@ void CheckReceipt(const BattleUpdate& update, CommandId id,
   Require(count == 1, "Missing or duplicated command receipt");
 }
 
+/***************************************************************************
+  函数名称：CheckEvents
+  功    能：验证事件的行为。
+  输入参数：update：本次处理产生的战斗更新；last：上一次。
+  返 回 值：无。
+  说    明：处理过程中调用 Require。
+ ***************************************************************************/
 void CheckEvents(const BattleUpdate& update, EventSequence& last) {
   Require(update.frame.has_value(), "Expected real frame");
   for (const auto& event : update.frame->events) {
@@ -158,11 +185,11 @@ void CheckEvents(const BattleUpdate& update, EventSequence& last) {
 
 /***************************************************************************
   函数名称：PlayToEnd
-  功    能：通过真实 IBattleClient 进行确定性基础攻击或结束回合。
-  输入参数：run、client、attack、last。
+  功    能：通过真实IBattleClient进行确定性基础攻击或结束回合。
+  输入参数：run：所属的冒险会话；client：客户端；attack：是否当前攻击；last：上一次。
   返 回 值：真实终局快照。
   说    明：只用于固定正式战士回归路线，不是正式自动出牌系统。
- **************************************************************************/
+ ***************************************************************************/
 BattleSnapshot PlayToEnd(AdventureRun& run, IBattleClient& client, bool attack,
                          EventSequence& last) {
   for (int step = 0; step < 300; ++step) {
@@ -201,7 +228,7 @@ BattleSnapshot PlayToEnd(AdventureRun& run, IBattleClient& client, bool attack,
   函数名称：CheckVictoryAndNextRoom
   功    能：正式战士首领战、一次性终局、实际奖励、下一阶段入场。
   输入参数：无。
-  返 回 值：无；失败抛出异常。
+  返 回 值：无。
   说    明：同时验证开战门禁、旧场次拒绝及新场命令编号重置。
  ***************************************************************************/
 void CheckVictoryAndNextRoom() {
@@ -307,9 +334,9 @@ void CheckVictoryAndNextRoom() {
 
 /***************************************************************************
   函数名称：FindSurvivor
-  功    能：从当前公开手牌定位 B 的真实猎手生存者。
-  输入参数：snapshot。
-  返 回 值：实例 ID（若抽到）。
+  功    能：从当前公开手牌定位B的真实猎手生存者。
+  输入参数：snapshot：已发布的战斗状态快照。
+  返 回 值：实例ID（若抽到）。
   说    明：不查看隐藏牌堆顺序。
  ***************************************************************************/
 std::optional<CardInstanceId> FindSurvivor(const BattleSnapshot& snapshot) {
@@ -323,8 +350,8 @@ std::optional<CardInstanceId> FindSurvivor(const BattleSnapshot& snapshot) {
   函数名称：CheckChoiceAndCancel
   功    能：正式猎手的选牌挂起、非法回应、双回执恢复、取消等待和重开。
   输入参数：无。
-  返 回 值：无；失败抛出异常。
-  说    明：取消时必须从 Core 收到实际停止及原命令中断回执。
+  返 回 值：无。
+  说    明：取消时必须从Core收到实际停止及原命令中断回执。
  ***************************************************************************/
 void CheckChoiceAndCancel() {
   AdventureRun run({{kPlayer, kSilentCharacter}}, Route(1, {RoomType::Boss}),
@@ -423,7 +450,7 @@ void CheckChoiceAndCancel() {
   函数名称：CheckDefeatAndSeats
   功    能：校验单席位限制及真实失败只提交一次、不发奖励。
   输入参数：无。
-  返 回 值：无；失败抛出异常。
+  返 回 值：无。
   说    明：双人必须走房主网络适配，不允许两个本地客户端分配命令序号。
  ***************************************************************************/
 void CheckDefeatAndSeats() {
@@ -468,10 +495,10 @@ void CheckDefeatAndSeats() {
 
 /***************************************************************************
   函数名称：main
-  功    能：执行三个独立正式冒险客户端场景。
+  功    能：执行冒险战斗客户端相关的测试用例。
   输入参数：无。
-  返 回 值：全通过为 0，失败为 1。
-  说    明：逐场输出错误，一个失败不遮蔽其他场景。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
  ***************************************************************************/
 int main() {
   bool ok = true;

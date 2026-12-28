@@ -1,3 +1,9 @@
+# ***************************************************************************
+# 文件名称：CMakeLists.txt
+# 功    能：组织内容库与内容测试目标。
+# 调用关系：上层构建引入 cts_content，内容库链接 cts_core。
+# 说    明：卡牌、冒险与事件等内容实现通过同一静态库提供。
+# ***************************************************************************
 add_library(cts_content STATIC
   RunStatistics.cpp
   CardCatalog.h CardCatalog.cpp CardRewards.h CardRewards.cpp

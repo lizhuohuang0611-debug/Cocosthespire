@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：BattleArt.h
+  功    能：声明用于组织战斗角色、敌人及卡牌的显示效果的接口和数据类型。
+  调用关系：BattleScene、EnergyOrb、HandLayout 引用本文件的声明，
+            主要使用 Theme、ArtCatalog 中的声明。
+  说    明：使用 Theme、ArtCatalog 定义的类型表达界面控件数据。
+ ***************************************************************************/
 #pragma once
 
 #include <algorithm>
@@ -20,12 +27,26 @@ inline constexpr float kEnemyFieldCenterX = 845.0f;
 inline constexpr float kHandCenterX = 640.0f;
 inline constexpr float kHandBaseY = 118.0f;
 
+/***************************************************************************
+  函数名称：EnemySlotSpacing
+  功    能：取得敌人槽位间距。
+  输入参数：count：本次处理的数量。
+  返 回 值：敌人槽位间距。
+  说    明：用于界面控件中的组织战斗角色、敌人及卡牌的显示效果。
+ ***************************************************************************/
 inline float EnemySlotSpacing(std::size_t count) {
   return count > 1
              ? std::min(kEnemySpacing, 590.0f / static_cast<float>(count - 1))
              : kEnemySpacing;
 }
 
+/***************************************************************************
+  函数名称：EnemyCenter
+  功    能：取得敌人中心。
+  输入参数：index：目标索引；count：本次处理的数量；first_is_boss：首个是否为首领。
+  返 回 值：cocos2d列表2。
+  说    明：处理过程中调用 EnemySlotSpacing。
+ ***************************************************************************/
 inline cocos2d::Vec2 EnemyCenter(std::size_t index, std::size_t count,
                                  bool first_is_boss) {
   const auto slot =
@@ -36,8 +57,22 @@ inline cocos2d::Vec2 EnemyCenter(std::size_t index, std::size_t count,
           kEnemyCenterY};
 }
 
+/***************************************************************************
+  函数名称：EnemyRadius
+  功    能：取得敌人半径。
+  输入参数：boss：是否当前首领。
+  返 回 值：敌人半径。
+  说    明：用于界面控件中的组织战斗角色、敌人及卡牌的显示效果。
+ ***************************************************************************/
 inline float EnemyRadius(bool boss) { return boss ? 78.0f : 56.0f; }
 
+/***************************************************************************
+  函数名称：HeroColor
+  功    能：取得角色颜色。
+  输入参数：character：角色定义编号。
+  返 回 值：cocos2d颜色3B。
+  说    明：处理过程中调用 Color3B。
+ ***************************************************************************/
 inline cocos2d::Color3B HeroColor(CharacterId character) {
   using cocos2d::Color3B;
   return character == CharacterId::kSilent  ? Color3B(62, 104, 96)
@@ -45,6 +80,13 @@ inline cocos2d::Color3B HeroColor(CharacterId character) {
                                             : Color3B(122, 62, 62);
 }
 
+/***************************************************************************
+  函数名称：DrawHero
+  功    能：抽牌角色。
+  输入参数：body：角色节点；color：显示颜色；ally：是否队友。
+  返 回 值：无。
+  说    明：处理过程中调用 body->setName、body->setCascadeOpacityEnabled、HeroColor。
+ ***************************************************************************/
 inline void DrawHero(cocos2d::DrawNode* body, const cocos2d::Color3B& color,
                      bool ally) {
   using namespace cocos2d;
@@ -73,6 +115,13 @@ inline void DrawHero(cocos2d::DrawNode* body, const cocos2d::Color3B& color,
   }
 }
 
+/***************************************************************************
+  函数名称：DrawEnemy
+  功    能：抽牌敌人。
+  输入参数：body：角色节点；boss：是否当前首领；index：目标索引；name：标识对象的名称，默认为 {}。
+  返 回 值：无。
+  说    明：处理过程中调用 body->setName、body->setCascadeOpacityEnabled、art::EnemySlot。
+ ***************************************************************************/
 inline void DrawEnemy(cocos2d::DrawNode* body, bool boss, std::size_t index,
                       std::string_view name = {}) {
   using namespace cocos2d;
@@ -91,6 +140,13 @@ inline void DrawEnemy(cocos2d::DrawNode* body, bool boss, std::size_t index,
   }
 }
 
+/***************************************************************************
+  函数名称：Pose
+  功    能：姿态。
+  输入参数：body：角色节点；pose：姿态。
+  返 回 值：无。
+  说    明：处理过程中调用 body->getChildByTag、image->setVisible。
+ ***************************************************************************/
 inline void Pose(cocos2d::Node* body, int pose) {
   if (!body->getChildByTag(100 + pose)) pose = 0;
   for (int index = 0; index < 3; ++index)
@@ -98,6 +154,13 @@ inline void Pose(cocos2d::Node* body, int pose) {
       image->setVisible(index == pose);
 }
 
+/***************************************************************************
+  函数名称：Recoil
+  功    能：后退。
+  输入参数：root：本轮执行的根行为。
+  返 回 值：无。
+  说    明：处理过程中调用 root->getChildByName、body->stopAllActions、Pose。
+ ***************************************************************************/
 inline void Recoil(cocos2d::Node* root) {
   using namespace cocos2d;
   auto* body = root ? root->getChildByName("fighter") : nullptr;
@@ -110,6 +173,13 @@ inline void Recoil(cocos2d::Node* root) {
       CallFunc::create([body]() { Pose(body, 0); }), nullptr));
 }
 
+/***************************************************************************
+  函数名称：Act
+  功    能：行动。
+  输入参数：root：本轮执行的根行为；pose：姿态；reach：数值参数。
+  返 回 值：无。
+  说    明：处理过程中调用 root->getChildByName、body->stopAllActions、body->setPosition。
+ ***************************************************************************/
 inline void Act(cocos2d::Node* root, int pose, float reach) {
   using namespace cocos2d;
   auto* body = root ? root->getChildByName("fighter") : nullptr;
@@ -126,11 +196,23 @@ inline void Act(cocos2d::Node* root, int pose, float reach) {
       CallFunc::create([body]() { Pose(body, 0); }), nullptr));
 }
 
+/***************************************************************************
+  类型名称：CardPose
+  功    能：保存牌姿态相关的位置、轮换。
+  说    明：包含 position、rotation 字段。
+ ***************************************************************************/
 struct CardPose {
   cocos2d::Vec2 position;
   float rotation;
 };
 
+/***************************************************************************
+  函数名称：HandPose
+  功    能：取得手牌姿态。
+  输入参数：index：目标索引；count：本次处理的数量；base_y：基础值y，默认为 kHandBaseY。
+  返 回 值：牌姿态。
+  说    明：用于界面控件中的组织战斗角色、敌人及卡牌的显示效果。
+ ***************************************************************************/
 inline CardPose HandPose(std::size_t index, std::size_t count,
                          float base_y = kHandBaseY) {
   constexpr float kMaxSpacing = 158.0f;
@@ -150,6 +232,13 @@ inline CardPose HandPose(std::size_t index, std::size_t count,
           normalized * kHandFanDegrees};
 }
 
+/***************************************************************************
+  函数名称：DrawEnergyOrb
+  功    能：抽牌能量球形控件。
+  输入参数：orb：球形控件。
+  返 回 值：无。
+  说    明：处理过程中调用 orb->removeAllChildren、art::Icon。
+ ***************************************************************************/
 inline void DrawEnergyOrb(cocos2d::DrawNode* orb) {
   using namespace cocos2d;
   orb->removeAllChildren();

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：PotionBar.cpp
+  功    能：实现展示药水库存及槽位信息。
+  调用关系：BattleScene、MapScene、RewardScene 引用本文件的实现，
+            主要使用 ArtCatalog、Constants、Theme 中的声明。
+  说    明：对应 PotionBar.h 的接口，文件内辅助逻辑服务于展示药水库存及槽位信息。
+ ***************************************************************************/
 #include "UI/ArtCatalog.h"
 #include "UI/PotionBar.h"
 
@@ -16,6 +23,13 @@ namespace {
 constexpr float kSlotSize = 42.0f;
 constexpr float kSlotGap = 50.0f;
 
+/***************************************************************************
+  函数名称：PotionColor
+  功    能：取得药水颜色。
+  输入参数：info：目录条目。
+  返 回 值：颜色3B。
+  说    明：处理过程中调用 Color3B、info->rarity.value_or。
+ ***************************************************************************/
 Color3B PotionColor(const cts::content::PotionInfo* info) {
   if (info == nullptr) {
     return Color3B(100, 108, 126);
@@ -34,6 +48,13 @@ Color3B PotionColor(const cts::content::PotionInfo* info) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：PotionBar::Create
+  功    能：创建药水栏。
+  输入参数：无。
+  返 回 值：创建的药水栏节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 PotionBar* PotionBar::Create() {
   auto* bar = new (std::nothrow) PotionBar();
   if (bar != nullptr && bar->Init()) {
@@ -44,6 +65,13 @@ PotionBar* PotionBar::Create() {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：PotionBar::Init
+  功    能：初始化药水栏的界面节点和交互状态。
+  输入参数：无。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：处理过程中调用 Node::init、setAnchorPoint、setContentSize。
+ ***************************************************************************/
 bool PotionBar::Init() {
   if (!Node::init()) {
     return false;
@@ -53,6 +81,13 @@ bool PotionBar::Init() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：PotionBar::SetPotions
+  功    能：设置药水。
+  输入参数：potions：药水；capacity：缓冲区容量。
+  返 回 值：无。
+  说    明：处理过程中调用 Rebuild。
+ ***************************************************************************/
 void PotionBar::SetPotions(const std::vector<cts::content::PotionId>& potions,
                            std::size_t capacity) {
   const std::size_t next_capacity = std::max<std::size_t>(1, capacity);
@@ -64,6 +99,13 @@ void PotionBar::SetPotions(const std::vector<cts::content::PotionId>& potions,
   Rebuild();
 }
 
+/***************************************************************************
+  函数名称：PotionBar::Rebuild
+  功    能：重建药水栏。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 removeAllChildren、setContentSize、Size。
+ ***************************************************************************/
 void PotionBar::Rebuild() {
   removeAllChildren();
   centers_.clear();
@@ -101,6 +143,13 @@ void PotionBar::Rebuild() {
   }
 }
 
+/***************************************************************************
+  函数名称：PotionBar::HitTest
+  功    能：命中测试。
+  输入参数：local_point：本地位置；index：目标索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool PotionBar::HitTest(const Vec2& local_point, int* index) const {
   for (std::size_t i = 0; i < centers_.size(); ++i) {
     if (std::abs(local_point.x - centers_[i].x) <= kSlotSize * 0.5f &&
@@ -114,6 +163,13 @@ bool PotionBar::HitTest(const Vec2& local_point, int* index) const {
   return false;
 }
 
+/***************************************************************************
+  函数名称：PotionBar::UpdateHover
+  功    能：更新悬停。
+  输入参数：world_point：世界坐标系中的位置。
+  返 回 值：无。
+  说    明：处理过程中调用 HitTest、convertToNodeSpace、ShowTooltip。
+ ***************************************************************************/
 void PotionBar::UpdateHover(const Vec2& world_point) {
   int hit = -1;
   HitTest(convertToNodeSpace(world_point), &hit);
@@ -128,6 +184,13 @@ void PotionBar::UpdateHover(const Vec2& world_point) {
   }
 }
 
+/***************************************************************************
+  函数名称：PotionBar::ShowTooltip
+  功    能：显示悬浮提示。
+  输入参数：index：目标索引。
+  返 回 值：无。
+  说    明：处理过程中调用 HideTooltip、cts::content::FindPotionInfo、Node::create。
+ ***************************************************************************/
 void PotionBar::ShowTooltip(int index) {
   HideTooltip();
   if (index < 0 || index >= static_cast<int>(potions_.size())) {
@@ -161,6 +224,13 @@ void PotionBar::ShowTooltip(int index) {
   addChild(tooltip_, 5000);
 }
 
+/***************************************************************************
+  函数名称：PotionBar::HideTooltip
+  功    能：隐藏悬浮提示。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 tooltip_->removeFromParent。
+ ***************************************************************************/
 void PotionBar::HideTooltip() {
   if (tooltip_ != nullptr) {
     tooltip_->removeFromParent();
@@ -168,6 +238,13 @@ void PotionBar::HideTooltip() {
   }
 }
 
+/***************************************************************************
+  函数名称：PotionBar::onEnter
+  功    能：进入场景树时处理药水栏的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 Cocos2d-x 在节点进入场景树时调用。
+ ***************************************************************************/
 void PotionBar::onEnter() {
   Node::onEnter();
   mouse_listener_ = EventListenerMouse::create();
@@ -205,6 +282,13 @@ void PotionBar::onEnter() {
                                                                this);
 }
 
+/***************************************************************************
+  函数名称：PotionBar::onExit
+  功    能：离开场景树时处理药水栏的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 Cocos2d-x 在节点退出场景树时调用。
+ ***************************************************************************/
 void PotionBar::onExit() {
   if (mouse_listener_ != nullptr) {
     getEventDispatcher()->removeEventListener(mouse_listener_);

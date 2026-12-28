@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：CardFoundationTests.cpp
-  功    能：验证静态卡牌数据、实例、牌区移动及效果解析。
-  调用关系：由 TestMain.cpp 的 runCardFoundationTests 调用。
-  说    明：本文件只编入测试目标；测试卡为临时样例，不是 B 的正式卡库。
+  功    能：验证牌基础相关的行为和边界条件。
+  调用关系：由TestMain.cpp的runCardFoundationTests调用。
+  说    明：本文件只编入测试目标；测试卡为临时样例，不是B的正式卡库。
  ***************************************************************************/
 
 #include <memory>
@@ -55,7 +55,7 @@ constexpr CardInstanceId kOther{21};
   函数名称：MakeStrike
   功    能：构造临时的打击卡定义。
   输入参数：无。
-  返 回 值：普通形态 1 费 6 伤，升级 1 费 9 伤。
+  返 回 值：普通形态1费6伤，升级1费9伤。
   说    明：测试定义在本文件内，不污染正式内容库。
  ***************************************************************************/
 CardDefinition MakeStrike() {
@@ -76,7 +76,7 @@ CardDefinition MakeStrike() {
   函数名称：MakeBattle
   功    能：构造两名玩家、一个敌人及三张卡牌实例。
   输入参数：无。
-  返 回 值：独立的 BattleState 值对象。
+  返 回 值：独立的BattleState值对象。
   说    明：两个同定义实例归玩家一，第三个实例归队友。
  ***************************************************************************/
 BattleState MakeBattle() {
@@ -105,25 +105,25 @@ BattleState MakeBattle() {
 
 /***************************************************************************
   类型名称：EffectChainProbe
-  功    能：将解析生成的行为登记进 P0.3 的后续计划。
-  说    明：只用于测试；不扣能量、不移牌，不等价于 PlayCardAction。
+  功    能：封装效果行为链探针所需的参数和推进步骤。
+  说    明：只用于测试；不扣能量、不移牌，不等价于PlayCardAction。
  ***************************************************************************/
 class EffectChainProbe final : public GameAction {
  public:
   /***************************************************************************
-    函数名称：EffectChainProbe::EffectChainProbe
+    函数名称：EffectChainProbe
     功    能：接管已经解析的行为序列。
     输入参数：actions：行为所有权。
-    返 回 值：无（构造函数）。
-    说    明：move 转移 vector 中所有 unique_ptr。
+    返 回 值：无。
+    说    明：move转移vector中所有unique_ptr。
    ***************************************************************************/
   explicit EffectChainProbe(std::vector<std::unique_ptr<GameAction>> actions)
       : actions_(std::move(actions)) {}
 
   /***************************************************************************
-    函数名称：EffectChainProbe::advance
+    函数名称：advance
     功    能：登记效果子行为。
-    输入参数：context：当前执行环境；恢复输入未使用。
+    输入参数：context：当前执行环境；未命名的恢复输入：本步不读取选择结果。
     返 回 值：StepCompleted。
     说    明：执行器按依赖顺序运行子行为，不在本函数直接执行伤害。
    ***************************************************************************/
@@ -143,8 +143,8 @@ class EffectChainProbe final : public GameAction {
   函数名称：IsInvalidEffect
   功    能：检查解析是否返回预期错误。
   输入参数：result：解析结果。
-  返 回 值：若为 InvalidEffect 则 true。
-  说    明：get_if 类型不匹配返回空指针。
+  返 回 值：若为InvalidEffect则true。
+  说    明：get_if类型不匹配返回空指针。
  ***************************************************************************/
 bool IsInvalidEffect(const battle::EffectResolution& result) {
   const auto* fault = std::get_if<ActionFault>(&result);
@@ -155,10 +155,10 @@ bool IsInvalidEffect(const battle::EffectResolution& result) {
 
 /***************************************************************************
   函数名称：runCardFoundationTests
-  功    能：逐项执行 P1 前半阶段检查。
+  功    能：执行牌基础测试用例。
   输入参数：无。
-  返 回 值：全部通过时 true，否则 false。
-  说    明：每组用独立状态；先调用 check 再与旧结果合并，避免短路漏测。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：每组用独立状态；先调用check再与旧结果合并，避免短路漏测。
  ***************************************************************************/
 bool runCardFoundationTests() {
   bool passed = true;

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：MonsterRosterTests.cpp
+  功    能：验证怪物名单相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 BattleContent、Monsters、BattleSystem 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -19,10 +26,26 @@
 namespace {
 using namespace cts::battle;
 using namespace cts::content;
+/***************************************************************************
+  类型名称：Statuses
+  功    能：为状态定义类型别名。
+  说    明：对应 std::map<StatusTypeId, int>，用于测试中的状态。
+ ***************************************************************************/
 using Statuses = std::map<StatusTypeId, int>;
+/***************************************************************************
+  类型名称：Hits
+  功    能：为命中定义类型别名。
+  说    明：对应 std::vector<std::tuple<EntityId, EntityId, int>>，
+            用于测试中的命中。
+ ***************************************************************************/
 using Hits =
     std::vector<std::tuple<EntityId, EntityId, int>>;  // 行动者、目标、单段伤害
 
+/***************************************************************************
+  类型名称：FirstMove
+  功    能：保存首个移动相关的名称、命中、格挡。
+  说    明：包含 name、hits、block、debuffs、strength 等字段。
+ ***************************************************************************/
 struct FirstMove {
   std::string_view name;
   std::vector<int> hits{};
@@ -33,6 +56,11 @@ struct FirstMove {
   Statuses selfStatuses{};
 };
 
+/***************************************************************************
+  类型名称：Initial
+  功    能：保存初始相关的生命值、格挡、人工制品。
+  说    明：通过 MaxHp 提供相关操作。
+ ***************************************************************************/
 struct Initial {
   int hp;
   int block = 0;
@@ -44,17 +72,34 @@ struct Initial {
   int minHp = 0;
   int duoHp = 0;
 
+  /***************************************************************************
+    函数名称：MaxHp
+    功    能：取得最大生命值。
+    输入参数：seats：参战席位数。
+    返 回 值：最大生命值。
+    说    明：由 Initial 提供，使用当前实例的状态。
+   ***************************************************************************/
   int MaxHp(std::size_t seats) const {
     return seats == 1 ? hp : (duoHp ? duoHp : (18 * hp + 9) / 10);
   }
 };
 
+/***************************************************************************
+  类型名称：Member
+  功    能：保存成员相关的名称、初始、openers。
+  说    明：包含 name、initial、openers 字段。
+ ***************************************************************************/
 struct Member {
   std::string_view name;
   Initial initial;
   std::vector<FirstMove> openers;
 };
 
+/***************************************************************************
+  类型名称：Group
+  功    能：保存分组相关的标记、名称、阵容。
+  说    明：包含 tag、name、lineup 字段。
+ ***************************************************************************/
 struct Group {
   std::string_view tag;
   std::string_view name;
@@ -176,15 +221,36 @@ const Group kGroups[] = {
 };
 static_assert(std::size(kGroups) == 33);
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const std::string& message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Position
+  功    能：获取位置信息。
+  输入参数：group：当前处理的组号；i：数量参数。
+  返 回 值：位置对应的文本。
+  说    明：供怪物名单相关用例使用。
+ ***************************************************************************/
 std::string Position(const Group& group, std::size_t i) {
   return std::string(group.tag) + " 第" + std::to_string(i + 1) + "位 " +
          std::string(group.lineup[i].name) + "：";
 }
 
+/***************************************************************************
+  函数名称：CheckRegistration
+  功    能：验证注册的行为。
+  输入参数：monster：怪物；expected：预期结果；where：字符串参数。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、expected.MaxHp。
+ ***************************************************************************/
 void CheckRegistration(const MonsterInfo& monster, const Initial& expected,
                        const std::string& where) {
   Check(monster.solo.maxHp == expected.MaxHp(1) &&
@@ -200,6 +266,14 @@ void CheckRegistration(const MonsterInfo& monster, const Initial& expected,
         where + "初始格挡或状态登记错误");
 }
 
+/***************************************************************************
+  函数名称：CheckIntent
+  功    能：验证意图的行为。
+  输入参数：member：成员；monster：怪物；enemy：当前敌人；seats：各席位的角色和初始资源；
+            target：实体编号；expectedHits：预期命中；where：字符串参数。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、monster.FindMove。
+ ***************************************************************************/
 void CheckIntent(const Member& member, const MonsterInfo& monster,
                  const EnemyView& enemy, const std::vector<EntityId>& seats,
                  EntityId target, Hits& expectedHits,
@@ -258,6 +332,13 @@ void CheckIntent(const Member& member, const MonsterInfo& monster,
   }
 }
 
+/***************************************************************************
+  函数名称：CheckBattle
+  功    能：验证战斗的行为。
+  输入参数：group：当前处理的组号；encounter：遭遇配置；seats：参战席位数。
+  返 回 值：无。
+  说    明：处理过程中调用 ResolveEncounter、Check、lineup->size。
+ ***************************************************************************/
 void CheckBattle(const Group& group, const MonsterEncounter& encounter,
                  std::size_t seats) {
   const auto label =
@@ -375,6 +456,13 @@ void CheckBattle(const Group& group, const MonsterEncounter& encounter,
   }
 }
 
+/***************************************************************************
+  函数名称：CheckRoster
+  功    能：验证名单的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 MonsterEncounters、Check、FindMonsterEncounter。
+ ***************************************************************************/
 void CheckRoster() {
   const auto& encounters = MonsterEncounters();
   Check(encounters.size() == std::size(kGroups), "遭遇总数应为 33 组");
@@ -417,6 +505,13 @@ void CheckRoster() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行怪物名单相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckRoster();

@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：CardLibraryTests.cpp
-  功    能：验证卡牌图鉴只读数据层的分类、筛选、计数和费用文本。
-  调用关系：CTest 目标 cts_card_library_tests，链接 cts_content。
-  说    明：不依赖 Cocos、存档、网络或战斗实例。
+  功    能：验证牌图鉴相关的行为和边界条件。
+  调用关系：CTest目标cts_card_library_tests，链接cts_content。
+  说    明：不依赖Cocos、存档、网络或战斗实例。
  ***************************************************************************/
 #include <algorithm>
 #include <iostream>
@@ -20,12 +20,26 @@ namespace {
 using namespace cts::content;
 using namespace cocosthespire;
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：condition：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool condition, const char* message) {
   if (!condition) {
     throw std::runtime_error(message);
   }
 }
 
+/***************************************************************************
+  函数名称：CheckCostText
+  功    能：验证费用文本的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、CardLibraryCostText、view.CostLabel。
+ ***************************************************************************/
 void CheckCostText() {
   CardInfo zero{};
   zero.baseCost = 0;
@@ -68,6 +82,13 @@ void CheckCostText() {
   Require(view.CostLabel() == "X", "卡面 X 费用文本错误");
 }
 
+/***************************************************************************
+  函数名称：CheckFilters
+  功    能：验证筛选条件的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardLibraryCards、Require、CardLibraryCount。
+ ***************************************************************************/
 void CheckFilters() {
   for (const CardKind kind :
        {CardKind::Attack, CardKind::Skill, CardKind::Power, CardKind::Status,
@@ -122,6 +143,13 @@ void CheckFilters() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckTabs
+  功    能：验证标签页的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、CardLibraryTotalCount、CardCatalog。
+ ***************************************************************************/
 void CheckTabs() {
   Require(CardLibraryTotalCount() == CardCatalog().size(),
           "总卡数与目录不一致");
@@ -157,6 +185,13 @@ void CheckTabs() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行牌图鉴相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckTabs();

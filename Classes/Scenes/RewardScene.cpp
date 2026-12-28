@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：RewardScene.cpp
+  功    能：实现处理战斗奖励界面及卡牌、药水和遗物选择。
+  调用关系：由游戏场景模块编译，主要使用 ArtCatalog、MusicManager、Constants 中的声明。
+  说    明：本文件属于游戏场景模块，负责处理战斗奖励界面及卡牌、药水和遗物选择。
+ ***************************************************************************/
 #include "UI/ArtCatalog.h"
 #include "Audio/MusicManager.h"
 #include "Common/Constants.h"
@@ -39,6 +45,13 @@ constexpr auto kCallingBell = cts::content::GeneralBossRelicId(11);
 constexpr auto kAstrolabe = cts::content::GeneralBossRelicId(12);
 constexpr auto kPandorasBox = cts::content::GeneralBossRelicId(15);
 
+/***************************************************************************
+  函数名称：DeckEntryName
+  功    能：取得牌组条目名称。
+  输入参数：entry：当前记录。
+  返 回 值：牌组条目名称对应的文本。
+  说    明：处理过程中调用 cts::content::FindCardInfo。
+ ***************************************************************************/
 std::string DeckEntryName(const cts::battle::DeckEntry& entry) {
   const auto* info = cts::content::FindCardInfo(entry.definition);
   std::string name = info == nullptr ? "未知卡牌" : std::string(info->name);
@@ -48,6 +61,13 @@ std::string DeckEntryName(const cts::battle::DeckEntry& entry) {
   return name;
 }
 
+/***************************************************************************
+  函数名称：BossEditable
+  功    能：首领可编辑。
+  输入参数：entry：当前记录。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 cts::content::FindCardInfo、cts::content::CanRemoveEventCard。
+ ***************************************************************************/
 bool BossEditable(const cts::battle::DeckEntry& entry) {
   const auto* info = cts::content::FindCardInfo(entry.definition);
   if (info == nullptr || info->pool == cts::content::CardPool::Event ||
@@ -58,8 +78,20 @@ bool BossEditable(const cts::battle::DeckEntry& entry) {
   return cts::content::CanRemoveEventCard(entry);
 }
 
+/***************************************************************************
+  类型名称：RewardLayer
+  功    能：组织处理战斗奖励界面及卡牌、药水和遗物选择所需的界面和事件处理。
+  说    明：继承 Cocos2d-x 的 Layer，通过场景树管理子节点。
+ ***************************************************************************/
 class RewardLayer : public Layer {
  public:
+  /***************************************************************************
+    函数名称：Create
+    功    能：创建奖励图层。
+    输入参数：tutorial：教程上下文。
+    返 回 值：创建的奖励图层节点指针，失败时返回 nullptr。
+    说    明：由场景树管理节点的生命周期。
+   ***************************************************************************/
   static RewardLayer* Create(std::shared_ptr<TutorialRunContext> tutorial) {
     auto* layer = new (std::nothrow) RewardLayer(std::move(tutorial));
     if (layer != nullptr && layer->init()) {
@@ -70,6 +102,13 @@ class RewardLayer : public Layer {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：init
+    功    能：初始化奖励图层的界面节点和交互状态。
+    输入参数：无。
+    返 回 值：初始化成功时为 true，否则为 false。
+    说    明：处理过程中调用 Layer::init、theme::AddBackground、MusicManager::Get。
+   ***************************************************************************/
   bool init() override {
     if (!Layer::init()) {
       return false;
@@ -124,12 +163,24 @@ class RewardLayer : public Layer {
   }
 
  private:
+  /***************************************************************************
+    类型名称：InspectionMode
+    功    能：区分查看模式的取值。
+    说    明：取值包括 None、Deck、Map。
+   ***************************************************************************/
   enum class InspectionMode {
     None,
     Deck,
     Map,
   };
 
+  /***************************************************************************
+    函数名称：BuildTopBar
+    功    能：组装堆顶栏区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Node::create、top_bar_->setLocalZOrder、addChild。
+   ***************************************************************************/
   void BuildTopBar() {
     top_bar_ = Node::create();
     top_bar_->setLocalZOrder(9000);
@@ -183,6 +234,13 @@ class RewardLayer : public Layer {
     top_bar_->addChild(menu_button);
   }
 
+  /***************************************************************************
+    函数名称：RefreshHud
+    功    能：更新状态栏的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、gold_label_->setString、session.hp。
+   ***************************************************************************/
   void RefreshHud() {
     auto& session = Session();
     if (tutorial_ && gold_label_ != nullptr) {
@@ -218,6 +276,13 @@ class RewardLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：CloseInspection
+    功    能：关闭查看。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 old->setVisible、old->runAction、Sequence::create。
+   ***************************************************************************/
   void CloseInspection() {
     if (inspection_panel_ != nullptr) {
       Node* old = inspection_panel_;
@@ -235,6 +300,13 @@ class RewardLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：BeginInspection
+    功    能：计算节点中的开始查看。
+    输入参数：title：标题文本。
+    返 回 值：节点指针。
+    说    明：处理过程中调用 CloseInspection、Node::create、inspection_panel_->setLocalZOrder。
+   ***************************************************************************/
   Node* BeginInspection(const std::string& title) {
     CloseInspection();
     inspection_panel_ = Node::create();
@@ -265,6 +337,13 @@ class RewardLayer : public Layer {
     return inspection_panel_;
   }
 
+  /***************************************************************************
+    函数名称：ToggleDeckInspection
+    功    能：切换牌组查看。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CloseInspection、ShowDeckInspection。
+   ***************************************************************************/
   void ToggleDeckInspection() {
     if (inspection_mode_ == InspectionMode::Deck) {
       CloseInspection();
@@ -273,6 +352,13 @@ class RewardLayer : public Layer {
     ShowDeckInspection();
   }
 
+  /***************************************************************************
+    函数名称：ShowDeckInspection
+    功    能：显示牌组查看。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、BeginInspection、session.deck。
+   ***************************************************************************/
   void ShowDeckInspection() {
     auto& session = Session();
     BeginInspection("当前牌组（" + std::to_string(session.deck().size()) +
@@ -313,6 +399,13 @@ class RewardLayer : public Layer {
     RefreshDeckInspectionPage();
   }
 
+  /***************************************************************************
+    函数名称：RefreshDeckInspectionPage
+    功    能：更新牌组查看页面的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 inspection_cards_->removeAllChildren、Session、inspection_page_label_->setString。
+   ***************************************************************************/
   void RefreshDeckInspectionPage() {
     if (inspection_cards_ == nullptr) {
       return;
@@ -368,6 +461,13 @@ class RewardLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ToggleMapInspection
+    功    能：切换地图查看。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CloseInspection、ShowMapInspection。
+   ***************************************************************************/
   void ToggleMapInspection() {
     if (inspection_mode_ == InspectionMode::Map) {
       CloseInspection();
@@ -376,6 +476,13 @@ class RewardLayer : public Layer {
     ShowMapInspection();
   }
 
+  /***************************************************************************
+    函数名称：ShowMapInspection
+    功    能：显示地图查看。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginInspection、Session、cts::network::ProjectBattleMap。
+   ***************************************************************************/
   void ShowMapInspection() {
     BeginInspection("地图 · 仅查看");
     inspection_mode_ = InspectionMode::Map;
@@ -399,6 +506,13 @@ class RewardLayer : public Layer {
     inspection_panel_->addChild(close);
   }
 
+  /***************************************************************************
+    函数名称：ShowMenuConfirm
+    功    能：显示菜单确认。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Node::create、menu_modal_->setLocalZOrder、addChild。
+   ***************************************************************************/
   void ShowMenuConfirm() {
     if (menu_modal_ != nullptr) {
       return;
@@ -448,6 +562,13 @@ class RewardLayer : public Layer {
     menu_modal_->addChild(exit);
   }
 
+  /***************************************************************************
+    函数名称：CloseMenuConfirm
+    功    能：关闭菜单确认。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 old->setVisible、old->runAction、Sequence::create。
+   ***************************************************************************/
   void CloseMenuConfirm() {
     if (menu_modal_ == nullptr) {
       return;
@@ -459,13 +580,34 @@ class RewardLayer : public Layer {
                                     RemoveSelf::create(), nullptr));
   }
 
+  /***************************************************************************
+    函数名称：RewardLayer
+    功    能：初始化 RewardLayer 对象，接收教程。
+    输入参数：tutorial：教程上下文。
+    返 回 值：无。
+    说    明：由 RewardLayer 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit RewardLayer(std::shared_ptr<TutorialRunContext> tutorial)
       : tutorial_(std::move(tutorial)) {}
 
+  /***************************************************************************
+    函数名称：Session
+    功    能：访问当前场景使用的游戏会话。
+    输入参数：无。
+    返 回 值：借用的会话引用。
+    说    明：处理过程中调用 GameSession::Get。
+   ***************************************************************************/
   GameSession& Session() const {
     return tutorial_ ? *tutorial_->session : GameSession::Get();
   }
 
+  /***************************************************************************
+    函数名称：IsTutorialRoom
+    功    能：判断是否教程房间。
+    输入参数：无。
+    返 回 值：条件成立时为 true，否则为 false。
+    说    明：处理过程中调用 Session、session.HasRun、session.finished_battle。
+   ***************************************************************************/
   bool IsTutorialRoom() const {
     const auto& session = Session();
     return session.HasRun() && session.finished_battle().has_value() &&
@@ -476,6 +618,13 @@ class RewardLayer : public Layer {
            session.current_node_type() == NodeType::kBattle;
   }
 
+  /***************************************************************************
+    函数名称：CanFinishTutorial
+    功    能：判断能否结束教程。
+    输入参数：无。
+    返 回 值：条件成立时为 true，否则为 false。
+    说    明：处理过程中调用 IsTutorialRoom、tutorial_->controller.Step、tutorial_->controller.RewardResolved。
+   ***************************************************************************/
   bool CanFinishTutorial() const {
     if (!IsTutorialRoom() ||
         tutorial_->controller.Step() != TutorialStep::Reward ||
@@ -490,12 +639,26 @@ class RewardLayer : public Layer {
            !assets->potions.pending();
   }
 
+  /***************************************************************************
+    函数名称：OpenTutorialRetry
+    功    能：打开教程重试。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 SceneRouter::GoToTutorialEnd。
+   ***************************************************************************/
   void OpenTutorialRetry() {
     if (tutorial_leaving_) return;
     tutorial_leaving_ = true;
     SceneRouter::GoToTutorialEnd(tutorial_, false);
   }
 
+  /***************************************************************************
+    函数名称：ShowTutorialFailure
+    功    能：显示教程失败。
+    输入参数：message：错误提示或待处理的消息。
+    返 回 值：无。
+    说    明：处理过程中调用 tutorial_->controller.Fail、tutorial_overlay_->Refresh、BeginRelicModal。
+   ***************************************************************************/
   void ShowTutorialFailure(const std::string& message) {
     tutorial_->controller.Fail();
     if (tutorial_overlay_) tutorial_overlay_->Refresh();
@@ -507,6 +670,13 @@ class RewardLayer : public Layer {
         "查看重试选项", 310.0f, [this]() { OpenTutorialRetry(); }, true);
   }
 
+  /***************************************************************************
+    函数名称：ShowTutorialExit
+    功    能：显示教程退出。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 dialog->setVisible、dialog->runAction、RemoveSelf::create。
+   ***************************************************************************/
   void ShowTutorialExit() {
     if (tutorial_exit_) {
       auto* dialog = tutorial_exit_;
@@ -552,6 +722,13 @@ class RewardLayer : public Layer {
     addChild(tutorial_exit_, 120);
   }
 
+  /***************************************************************************
+    函数名称：ShowTutorialCompletion
+    功    能：显示教程完成。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CanFinishTutorial、ShowTutorialFailure、BeginRelicModal。
+   ***************************************************************************/
   void ShowTutorialCompletion() {
     if (!CanFinishTutorial()) {
       ShowTutorialFailure("本场奖励尚未完整结算，可重新开始练习。");
@@ -587,15 +764,36 @@ class RewardLayer : public Layer {
         true);
   }
 
+  /***************************************************************************
+    函数名称：OpenLootHubSoon
+    功    能：打开战利品中心即将。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 scheduleOnce。
+   ***************************************************************************/
   void OpenLootHubSoon() {
     scheduleOnce([this](float) { ShowLootHub(); }, 0.0f, "loot_hub_refresh");
   }
 
+  /***************************************************************************
+    函数名称：OpenCardRewardSoon
+    功    能：打开牌奖励即将。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 scheduleOnce。
+   ***************************************************************************/
   void OpenCardRewardSoon() {
     scheduleOnce([this](float) { ShowNextCardGroup(); }, 0.0f,
                  "card_reward_refresh");
   }
 
+  /***************************************************************************
+    函数名称：FinishLoot
+    功    能：结束战利品。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.current_node_type、session.AdvanceStage。
+   ***************************************************************************/
   void FinishLoot() {
     auto& session = Session();
     if (session.current_node_type() == NodeType::kBoss && boss_relic_taken_) {
@@ -605,6 +803,13 @@ class RewardLayer : public Layer {
   }
 
   // 战斗胜利后的统一战利品页：卡牌、遗物、药水可任意顺序领取。
+  /***************************************************************************
+    函数名称：ShowLootHub
+    功    能：显示战利品中心。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、RefreshHud、CloseRelicModal。
+   ***************************************************************************/
   void ShowLootHub() {
     auto& session = Session();
     RefreshHud();
@@ -669,6 +874,11 @@ class RewardLayer : public Layer {
       cards_panel_->addChild(relic_header);
       y -= 28.0f;
 
+      /***************************************************************************
+        类型名称：RelicEntry
+        功    能：保存遗物条目相关的槽位、编号、首领。
+        说    明：包含 slot、id、boss 字段。
+       ***************************************************************************/
       struct RelicEntry {
         std::size_t slot = 0;
         cts::battle::RelicDefinitionId id{};
@@ -784,6 +994,13 @@ class RewardLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ShowNextCardGroup
+    功    能：显示下一项牌分组。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、RefreshHud、cards_panel_->removeFromParent。
+   ***************************************************************************/
   void ShowNextCardGroup() {
     auto& session = Session();
     RefreshHud();
@@ -867,6 +1084,13 @@ class RewardLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：BuildCards
+    功    能：组装卡牌区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CardView::Create、ToCardViewData、card->setPosition。
+   ***************************************************************************/
   void BuildCards() {
     const int count = static_cast<int>(choices_.size());
     for (int i = 0; i < count; ++i) {
@@ -900,6 +1124,13 @@ class RewardLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：Select
+    功    能：选择当前列表中的指定条目。
+    输入参数：index：目标索引。
+    返 回 值：无。
+    说    明：处理过程中调用 card->stopAllActions、card->base_position、card->runAction。
+   ***************************************************************************/
   void Select(int index) {
     if (!group_) {
       return;
@@ -918,6 +1149,13 @@ class RewardLayer : public Layer {
     confirm_->SetText("加入牌组");
   }
 
+  /***************************************************************************
+    函数名称：ConfirmCard
+    功    能：确认当前选择的奖励卡牌。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ResolveCardReward。
+   ***************************************************************************/
   void ConfirmCard() {
     if (!group_ || selected_ < 0 ||
         selected_ >= static_cast<int>(choices_.size())) {
@@ -926,8 +1164,22 @@ class RewardLayer : public Layer {
     ResolveCardReward(static_cast<std::size_t>(selected_));
   }
 
+  /***************************************************************************
+    函数名称：SkipCard
+    功    能：跳过当前选牌奖励。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ResolveCardReward。
+   ***************************************************************************/
   void SkipCard() { ResolveCardReward(std::nullopt); }
 
+  /***************************************************************************
+    函数名称：ResolveCardReward
+    功    能：结算牌奖励。
+    输入参数：selected：已选中的条目。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.deck、session.ChooseCard。
+   ***************************************************************************/
   void ResolveCardReward(std::optional<std::size_t> selected) {
     if (!group_ || tutorial_leaving_) return;
     auto& session = Session();
@@ -958,6 +1210,13 @@ class RewardLayer : public Layer {
     AdvanceCardGroup(committed);
   }
 
+  /***************************************************************************
+    函数名称：AdvanceCardGroup
+    功    能：推进牌分组。
+    输入参数：committed：已提交，默认为 nullptr。
+    返 回 值：无。
+    说    明：处理过程中调用 confirm_->SetEnabled、skip_->SetEnabled、Session。
+   ***************************************************************************/
   void AdvanceCardGroup(const CardData* committed = nullptr) {
     // 当前按钮仍处于触摸回调；先锁定本组，再于下一帧替换节点。
     group_.reset();
@@ -986,6 +1245,13 @@ class RewardLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：AfterCards
+    功    能：之后卡牌。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.current_node_type、IsTutorialRoom。
+   ***************************************************************************/
   void AfterCards() {
     if (tutorial_leaving_) return;
     auto& session = Session();
@@ -1051,6 +1317,13 @@ class RewardLayer : public Layer {
     SceneRouter::GoToMap();
   }
 
+  /***************************************************************************
+    函数名称：CloseRelicModal
+    功    能：关闭遗物弹窗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 old->setVisible、old->runAction、Sequence::create。
+   ***************************************************************************/
   void CloseRelicModal() {
     if (relic_modal_ == nullptr) {
       return;
@@ -1063,6 +1336,13 @@ class RewardLayer : public Layer {
                                     RemoveSelf::create(), nullptr));
   }
 
+  /***************************************************************************
+    函数名称：BeginRelicModal
+    功    能：开始遗物弹窗。
+    输入参数：title：标题文本；height：高度；width：宽度，默认为 660.0f。
+    返 回 值：无。
+    说    明：处理过程中调用 CloseRelicModal、Node::create、relic_modal_->setLocalZOrder。
+   ***************************************************************************/
   void BeginRelicModal(const std::string& title, float height,
                        float width = 660.0f) {
     CloseRelicModal();
@@ -1094,6 +1374,13 @@ class RewardLayer : public Layer {
     relic_modal_->addChild(label);
   }
 
+  /***************************************************************************
+    函数名称：AddPotionButton
+    功    能：添加药水按钮。
+    输入参数：text：待处理的文本；y：纵坐标；action：待执行的行为；accent：是否强调，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 FlatButton::Create、Size、button->SetAccent。
+   ***************************************************************************/
   void AddPotionButton(const std::string& text, float y,
                        std::function<void()> action, bool accent = false) {
     auto* button = FlatButton::Create(text, Size(480, 46), std::move(action));
@@ -1102,6 +1389,13 @@ class RewardLayer : public Layer {
     relic_modal_->addChild(button);
   }
 
+  /***************************************************************************
+    函数名称：ShowPotionDrop
+    功    能：显示药水掉落。
+    输入参数：id：药水编号；replacing：是否标志参数，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.held_potions、session.potion_capacity。
+   ***************************************************************************/
   void ShowPotionDrop(cts::content::PotionId id, bool replacing = false) {
     const auto& session = Session();
     const auto held = session.held_potions();
@@ -1165,6 +1459,13 @@ class RewardLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ResolvePotionDrop
+    功    能：结算药水掉落。
+    输入参数：take：是否领取奖励；replacement：用于替换的条目，默认为 std::nullopt。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、run->ResolvePotion、RefreshHud。
+   ***************************************************************************/
   void ResolvePotionDrop(
       bool take, std::optional<std::size_t> replacement = std::nullopt) {
     auto* run = Session().run();
@@ -1181,6 +1482,13 @@ class RewardLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ShowEliteRelicModal
+    功    能：显示精英遗物弹窗。
+    输入参数：offer：本次展示的奖励候选。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginRelicModal、RelicName、RelicDescription。
+   ***************************************************************************/
   void ShowEliteRelicModal(const cts::content::RelicOffer& offer) {
     const int count = static_cast<int>(offer.slots.size());
     BeginRelicModal("选择一件遗物", 200.0f + count * 94.0f);
@@ -1220,6 +1528,13 @@ class RewardLayer : public Layer {
     relic_modal_->addChild(skip);
   }
 
+  /***************************************************************************
+    函数名称：BossTargetCount
+    功    能：取得首领目标数量。
+    输入参数：id：遗物定义编号。
+    返 回 值：首领目标数量。
+    说    明：处理过程中调用 cts::content::GeneralBossRelicId、cts::content::BossRelicId。
+   ***************************************************************************/
   int BossTargetCount(cts::battle::RelicDefinitionId id) const {
     if (id == kAstrolabe) {
       return 3;
@@ -1233,6 +1548,13 @@ class RewardLayer : public Layer {
     return 0;
   }
 
+  /***************************************************************************
+    函数名称：ConfirmBossRelic
+    功    能：确认首领遗物。
+    输入参数：id：遗物定义编号。
+    返 回 值：无。
+    说    明：处理过程中调用 BossTargetCount、ShowBossTargetModal、CommitBossRelic。
+   ***************************************************************************/
   void ConfirmBossRelic(cts::battle::RelicDefinitionId id) {
     if (BossTargetCount(id) > 0) {
       ShowBossTargetModal(id, 0);
@@ -1241,6 +1563,13 @@ class RewardLayer : public Layer {
     CommitBossRelic(id, {}, "选择首领遗物失败");
   }
 
+  /***************************************************************************
+    函数名称：CommitBossRelic
+    功    能：提交首领遗物。
+    输入参数：id：遗物定义编号；targets：按选择顺序提供的目标集合；failure_message：失败消息。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.deck、session.ChooseBossRelic。
+   ***************************************************************************/
   void CommitBossRelic(cts::battle::RelicDefinitionId id,
                        const std::vector<std::size_t>& targets,
                        const char* failure_message) {
@@ -1291,6 +1620,13 @@ class RewardLayer : public Layer {
                      });
   }
 
+  /***************************************************************************
+    函数名称：ShowBossTargetModal
+    功    能：显示首领目标弹窗。
+    输入参数：id：遗物定义编号；page：当前页号。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.run、run->Resources。
+   ***************************************************************************/
   void ShowBossTargetModal(cts::battle::RelicDefinitionId id, int page) {
     auto& session = Session();
     const auto* run = session.run();
@@ -1461,6 +1797,13 @@ class RewardLayer : public Layer {
     relic_modal_->addChild(cancel);
   }
 
+  /***************************************************************************
+    函数名称：ShowBossRelicModalIfAvailable
+    功    能：显示首领遗物弹窗在条件满足时可用。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、ShowBossRelicModal。
+   ***************************************************************************/
   void ShowBossRelicModalIfAvailable() {
     const auto offer = Session().OpenBossRelics();
     if (offer) {
@@ -1468,6 +1811,13 @@ class RewardLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ShowBossRelicModal
+    功    能：显示首领遗物弹窗。
+    输入参数：offer：本次展示的奖励候选。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginRelicModal、RelicName、RelicDescription。
+   ***************************************************************************/
   void ShowBossRelicModal(const cts::content::BossRelicOffer& offer) {
     BeginRelicModal("选择一件首领遗物", 460.0f);
     const float panel_top = kDesignHeight * 0.5f + 230.0f;
@@ -1525,6 +1875,13 @@ class RewardLayer : public Layer {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CreateRewardScene
+  功    能：创建奖励场景。
+  输入参数：tutorial：教程上下文。
+  返 回 值：创建的奖励场景节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateRewardScene(std::shared_ptr<TutorialRunContext> tutorial) {
   auto* scene = Scene::create();
   if (scene == nullptr) return nullptr;

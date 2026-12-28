@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：IntentBadge.cpp
+  功    能：实现绘制敌人的行动意图。
+  调用关系：BattleScene、ReplayPlayer 引用本文件的实现，主要使用 Art、Theme 中的声明。
+  说    明：对应 IntentBadge.h 的接口，文件内辅助逻辑服务于绘制敌人的行动意图。
+ ***************************************************************************/
 #include "UI/Art.h"
 #include "UI/IntentBadge.h"
 
@@ -11,11 +17,23 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
+/***************************************************************************
+  类型名称：IntentStyle
+  功    能：保存意图样式相关的颜色。
+  说    明：包含 color 字段。
+ ***************************************************************************/
 struct IntentStyle {
   const char* prefix;
   Color3B color;
 };
 
+/***************************************************************************
+  函数名称：StyleOf
+  功    能：取得样式的。
+  输入参数：kind：本次操作的类别。
+  返 回 值：意图样式。
+  说    明：处理过程中调用 Color3B。
+ ***************************************************************************/
 IntentStyle StyleOf(IntentKind kind) {
   switch (kind) {
     case IntentKind::kAttack:
@@ -36,6 +54,13 @@ IntentStyle StyleOf(IntentKind kind) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：IntentBadge::Create
+  功    能：创建意图徽章。
+  输入参数：无。
+  返 回 值：创建的意图徽章节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 IntentBadge* IntentBadge::Create() {
   auto* badge = new (std::nothrow) IntentBadge();
   if (badge != nullptr && badge->Init()) {
@@ -46,6 +71,13 @@ IntentBadge* IntentBadge::Create() {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：IntentBadge::Init
+  功    能：初始化意图徽章的界面节点和交互状态。
+  输入参数：无。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：处理过程中调用 Node::init、DrawNode::create、addChild。
+ ***************************************************************************/
 bool IntentBadge::Init() {
   if (!Node::init()) {
     return false;
@@ -61,6 +93,13 @@ bool IntentBadge::Init() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：IntentBadge::SetIntent
+  功    能：设置意图。
+  输入参数：intent：敌方行动意图。
+  返 回 值：无。
+  说    明：处理过程中调用 StyleOf、title_->setString、label_->setString。
+ ***************************************************************************/
 void IntentBadge::SetIntent(const IntentView& intent) {
   const IntentStyle style = StyleOf(intent.kind);
   std::string text = intent.text;

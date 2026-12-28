@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：OnlineScene.cpp
+  功    能：实现处理联机大厅的发现、直连、准备和恢复。
+  调用关系：由游戏场景模块编译，主要使用 MusicManager、Constants、UIEditBox 中的声明。
+  说    明：本文件属于游戏场景模块，负责处理联机大厅的发现、直连、准备和恢复。
+ ***************************************************************************/
 #include "Audio/MusicManager.h"
 #include "Common/Constants.h"
 
@@ -25,6 +31,13 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
+/***************************************************************************
+  函数名称：RoomKey
+  功    能：取得房间键。
+  输入参数：rooms：房间进度。
+  返 回 值：房间键对应的文本。
+  说    明：处理过程中调用 room.StableKey。
+ ***************************************************************************/
 std::string RoomKey(const std::vector<cts::network::DiscoveredRoom>& rooms) {
   std::string key;
   for (const auto& room : rooms) {
@@ -38,10 +51,29 @@ std::string RoomKey(const std::vector<cts::network::DiscoveredRoom>& rooms) {
   return key;
 }
 
+/***************************************************************************
+  类型名称：OnlineLayer
+  功    能：组织处理联机大厅的发现、直连、准备和恢复所需的界面和事件处理。
+  说    明：继承 Cocos2d-x 的 Layer，通过场景树管理子节点。
+ ***************************************************************************/
 class OnlineLayer : public Layer {
  public:
+  /***************************************************************************
+    函数名称：OnlineLayer
+    功    能：初始化 OnlineLayer 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：由 OnlineLayer 提供，使用当前实例的状态。
+   ***************************************************************************/
   OnlineLayer() : lobby_(OnlineGame::Get().lobby()) {}
 
+  /***************************************************************************
+    函数名称：Create
+    功    能：创建联机图层。
+    输入参数：无。
+    返 回 值：创建的联机图层节点指针，失败时返回 nullptr。
+    说    明：由场景树管理节点的生命周期。
+   ***************************************************************************/
   static OnlineLayer* Create() {
     auto* layer = new (std::nothrow) OnlineLayer();
     if (layer != nullptr && layer->init()) {
@@ -52,6 +84,13 @@ class OnlineLayer : public Layer {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：init
+    功    能：初始化联机图层的界面节点和交互状态。
+    输入参数：无。
+    返 回 值：初始化成功时为 true，否则为 false。
+    说    明：处理过程中调用 Layer::init、theme::AddBackground、MusicManager::Get。
+   ***************************************************************************/
   bool init() override {
     if (!Layer::init()) {
       return false;
@@ -256,6 +295,13 @@ class OnlineLayer : public Layer {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：onExit
+    功    能：离开场景树时处理联机图层的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：由 Cocos2d-x 在节点退出场景树时调用。
+   ***************************************************************************/
   void onExit() override {
     unschedule("online_lobby");
     unschedule("online_rooms");
@@ -263,6 +309,13 @@ class OnlineLayer : public Layer {
   }
 
  private:
+  /***************************************************************************
+    函数名称：OnStartAdventureClick
+    功    能：响应开始冒险点击操作。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 lobby_.BothReady、Toast::Show、RefreshUi。
+   ***************************************************************************/
   void OnStartAdventureClick() {
     if (!lobby_.BothReady()) {
       Toast::Show(this, "需要双方都准备后才能开始冒险");
@@ -277,6 +330,13 @@ class OnlineLayer : public Layer {
     EnterOnlineMapScene();
   }
 
+  /***************************************************************************
+    函数名称：EnterOnlineMapScene
+    功    能：进入联机地图场景。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 RefreshUi、scheduleOnce。
+   ***************************************************************************/
   void EnterOnlineMapScene() {
     if (entering_) {
       return;
@@ -289,12 +349,12 @@ class OnlineLayer : public Layer {
 
 #if defined(__ANDROID__)
   /***************************************************************************
-      函数名称：ShowDirectInput
-      功    能：在屏幕上方打开可粘贴的单行输入框和触摸操作按钮。
-      输入参数：无。
-      返 回 值：无。
-      说    明：输入框复用引擎原生 EditText，关闭面板时由 EditBox 收起键盘。
-     ***************************************************************************/
+    函数名称：ShowDirectInput
+    功    能：显示直接输入。
+    输入参数：无。
+    返 回 值：无。
+    说    明：输入框复用引擎原生EditText，关闭面板时由EditBox收起键盘。
+   ***************************************************************************/
   void ShowDirectInput() {
     if (direct_panel_) return;
     if (lobby_.GuestJoined()) {
@@ -362,6 +422,13 @@ class OnlineLayer : public Layer {
     input->openKeyboard();
   }
 #else
+  /***************************************************************************
+    函数名称：OnKeyPressed
+    功    能：响应键按下操作。
+    输入参数：code：用于区分错误或状态的编号。
+    返 回 值：无。
+    说    明：处理过程中调用 direct_text_.pop_back、RefreshDirectLabel、ConnectDirect。
+   ***************************************************************************/
   void OnKeyPressed(EventKeyboard::KeyCode code) {
     char ch = '\0';
     switch (code) {
@@ -419,6 +486,13 @@ class OnlineLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：RefreshDirectLabel
+    功    能：更新直接标签的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 direct_input_->setString、theme::FitLabelToBox。
+   ***************************************************************************/
   void RefreshDirectLabel() {
     direct_input_->setString(
         "输入：" + (direct_text_.empty() ? "（等待键盘输入）" : direct_text_));
@@ -427,6 +501,13 @@ class OnlineLayer : public Layer {
 
 #endif
   // 触摸和键盘入口共用解析及加入流程，输入错误时保留编辑内容。
+  /***************************************************************************
+    函数名称：ConnectDirect
+    功    能：连接直接。
+    输入参数：无。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 cts::network::ParseDirectInput、Toast::Show、lobby_.JoinDirect。
+   ***************************************************************************/
   bool ConnectDirect() {
     std::string address;
     std::uint16_t port = 0;
@@ -443,6 +524,13 @@ class OnlineLayer : public Layer {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：JoinRoomClick
+    功    能：加入房间点击。
+    输入参数：room：房间标识。
+    返 回 值：无。
+    说    明：处理过程中调用 lobby_.JoinRoom、Toast::Show、lobby_.LastError。
+   ***************************************************************************/
   void JoinRoomClick(const cts::network::DiscoveredRoom& room) {
     if (!lobby_.JoinRoom(room)) {
       Toast::Show(this, lobby_.LastError());
@@ -453,6 +541,13 @@ class OnlineLayer : public Layer {
     RefreshUi();
   }
 
+  /***************************************************************************
+    函数名称：RefreshUi
+    功    能：更新界面的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 lobby_.Hosting、lobby_.HostAdventureStarted、EnterOnlineMapScene。
+   ***************************************************************************/
   void RefreshUi() {
     if (entering_) {
       return;
@@ -536,6 +631,13 @@ class OnlineLayer : public Layer {
     RefreshRoomButtons();
   }
 
+  /***************************************************************************
+    函数名称：RefreshGuestUi
+    功    能：更新访客界面的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 lobby_.GuestAdventureStarted、EnterOnlineMapScene、lobby_.GuestJoined。
+   ***************************************************************************/
   void RefreshGuestUi() {
     if (lobby_.GuestAdventureStarted()) {
       EnterOnlineMapScene();
@@ -599,6 +701,13 @@ class OnlineLayer : public Layer {
     guest_refresh_->SetEnabled(true);
   }
 
+  /***************************************************************************
+    函数名称：RefreshRoomButtons
+    功    能：更新房间按钮的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 RoomKey、lobby_.Rooms、scheduleOnce。
+   ***************************************************************************/
   void RefreshRoomButtons() {
     const std::string key = RoomKey(lobby_.Rooms());
     if (key == room_key_) {
@@ -612,6 +721,13 @@ class OnlineLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：RebuildRoomButtons
+    功    能：重建房间按钮。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 RoomKey、lobby_.Rooms、button->removeFromParentAndCleanup。
+   ***************************************************************************/
   void RebuildRoomButtons() {
     rooms_rebuild_pending_ = false;
     room_key_ = RoomKey(lobby_.Rooms());
@@ -675,6 +791,13 @@ class OnlineLayer : public Layer {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CreateOnlineScene
+  功    能：创建联机场景。
+  输入参数：无。
+  返 回 值：创建的联机场景节点指针。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateOnlineScene() {
   auto* scene = Scene::create();
   if (auto* layer = OnlineLayer::Create()) {

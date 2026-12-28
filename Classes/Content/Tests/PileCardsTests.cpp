@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：PileCardsTests.cpp
+  功    能：验证牌堆卡牌相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 CardCostSystem、CardMutationSystem、CardPileSystem 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -20,15 +27,46 @@
 namespace {
 using namespace cts::battle;
 using namespace cts::content;
+/***************************************************************************
+  类型名称：Deck
+  功    能：为牌组定义类型别名。
+  说    明：对应 std::vector<DeckEntry>，用于测试中的牌组。
+ ***************************************************************************/
 using Deck = std::vector<DeckEntry>;
+/***************************************************************************
+  类型名称：Ids
+  功    能：为编号集合定义类型别名。
+  说    明：对应 std::vector<CardInstanceId>，用于测试中的编号集合。
+ ***************************************************************************/
 using Ids = std::vector<CardInstanceId>;
 constexpr PlayerId kPlayer{1};
+/***************************************************************************
+  函数名称：C
+  功    能：将局部编号转换为无色牌卡池中的定义编号。
+  输入参数：n：卡池内的局部编号。
+  返 回 值：对应的卡牌定义编号。
+  说    明：使用 CardId 拼接卡池和局部编号。
+ ***************************************************************************/
 constexpr CardDefinitionId C(std::uint16_t n) {
   return CardId(CardPool::Colorless, n);
 }
+/***************************************************************************
+  函数名称：I
+  功    能：将局部编号转换为战士卡池中的定义编号。
+  输入参数：n：卡池内的局部编号。
+  返 回 值：对应的卡牌定义编号。
+  说    明：使用 CardId 拼接卡池和局部编号。
+ ***************************************************************************/
 constexpr CardDefinitionId I(std::uint16_t n) {
   return CardId(CardPool::Ironclad, n);
 }
+/***************************************************************************
+  函数名称：S
+  功    能：将局部编号转换为猎手卡池中的定义编号。
+  输入参数：n：卡池内的局部编号。
+  返 回 值：对应的卡牌定义编号。
+  说    明：使用 CardId 拼接卡池和局部编号。
+ ***************************************************************************/
 constexpr CardDefinitionId S(std::uint16_t n) {
   return CardId(CardPool::Silent, n);
 }
@@ -38,10 +76,24 @@ constexpr auto kRock = CardId(CardPool::Special, 1);
 constexpr auto kWait = CommandState::WaitingForInput;
 constexpr auto kReject = CommandState::Rejected;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const std::string& message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Form
+  功    能：取得卡牌形态。
+  输入参数：id：卡牌定义编号；up：是否使用升级形态。
+  返 回 值：对应形态的费用和效果配置的引用。
+  说    明：处理过程中调用 FindCardInfo、Check、card->CanPlayForm。
+ ***************************************************************************/
 const CardForm& Form(CardDefinitionId id, bool up) {
   const auto* card = FindCardInfo(id);
   Check(card && card->CanPlayForm(up),
@@ -49,30 +101,78 @@ const CardForm& Form(CardDefinitionId id, bool up) {
   return up ? *card->playable->upgraded : card->playable->base;
 }
 
+/***************************************************************************
+  函数名称：Has
+  功    能：检查是否存在。
+  输入参数：pile：目标牌区；id：卡牌实例编号。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：供牌堆卡牌相关用例使用。
+ ***************************************************************************/
 bool Has(const std::vector<CardView>& pile, CardInstanceId id) {
   return std::any_of(pile.begin(), pile.end(),
                      [id](const auto& card) { return card.id == id; });
 }
 
 // 只换角色和敌方意图；牌、费用、抽洗、触发及等待均走实际战斗链。
+/***************************************************************************
+  类型名称：Registry
+  功    能：保存注册表相关的角色、敌人。
+  说    明：继承 CardRegistry, IEnemyPolicy，
+            实现 findCharacter、findEnemy、findEnemyPolicy。
+ ***************************************************************************/
 struct Registry final : CardRegistry, IEnemyPolicy {
   CharacterDefinition hero{CharacterDefinitionId{1}, 100, 10, 1, {}, {}};
   EnemyDefinition enemy{EnemyDefinitionId{1}, 500, EnemyPolicyId{1}, {}};
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findCharacter 接口。
+   ***************************************************************************/
   const CharacterDefinition* findCharacter(
       CharacterDefinitionId id) const override {
     return id == hero.id ? &hero : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
     return id == enemy.id ? &enemy : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findEnemyPolicy 接口。
+   ***************************************************************************/
   const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId id) const override {
     return id == enemy.policy ? this : nullptr;
   }
+  /***************************************************************************
+    函数名称：plan
+    功    能：根据当前战斗信息生成敌人行动计划。
+    输入参数：未命名参数：用于规划的只读敌方决策视图；未命名参数：由核心提供的随机源。
+    返 回 值：包含招式和目标的敌方计划。
+    说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
+   ***************************************************************************/
   EnemyPlan plan(const EnemyDecisionView&, DecisionRandom&) const override {
     return {1, EnemyTargetPolicy::Fixed, {}, {}};
   }
 };
 
+/***************************************************************************
+  函数名称：Ordered
+  功    能：获取有序信息。
+  输入参数：hand：当前手牌；stock：库存；seed：用于复现随机序列的种子。
+  返 回 值：牌组。
+  说    明：处理过程中调用 DrawSystem::SeedShuffleRandom、DrawSystem::ShuffleInitialDeck、probe.piles.draw.rbegin。
+ ***************************************************************************/
 Deck Ordered(Deck hand, const Deck& stock, std::uint64_t seed) {
   hand.insert(hand.end(), stock.begin(), stock.end());
   PlayerState probe;
@@ -87,12 +187,25 @@ Deck Ordered(Deck hand, const Deck& stock, std::uint64_t seed) {
   return deck;
 }
 
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的注册表、战斗、序号。
+  说    明：通过 Player、Enemy、Damage 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   Registry registry;
   BattleSystem battle{registry};
   ClientSequence sequence = 0;
   BattleFrame frame{};
 
+  /***************************************************************************
+    函数名称：Fight
+    功    能：初始化 Fight 对象，接收手牌、库存、种子。
+    输入参数：hand：当前手牌；stock：库存，默认为 {}；seed：用于复现随机序列的种子，默认为 173；
+              duo：是否双人，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 Ordered、I、battle.start。
+   ***************************************************************************/
   Fight(const Deck& hand, const Deck& stock = {}, std::uint64_t seed = 173,
         bool duo = false) {
     registry.hero.drawPerTurn = static_cast<std::uint32_t>(hand.size());
@@ -111,26 +224,76 @@ struct Fight {
     frame = std::move(*start.update.frame);
     Check(Player().hand.size() == hand.size(), "首轮抽牌错误");
   }
+  /***************************************************************************
+    函数名称：Player
+    功    能：计算玩家视图中的玩家。
+    输入参数：无。
+    返 回 值：玩家视图的引用。
+    说    明：以 frame.snapshot.players.at(0) 为依据。
+   ***************************************************************************/
   const PlayerView& Player() const { return frame.snapshot.players.at(0); }
+  /***************************************************************************
+    函数名称：Enemy
+    功    能：获取敌人信息。
+    输入参数：无。
+    返 回 值：参战实体的公开属性的引用。
+    说    明：以 frame.snapshot.enemies.at(0).combatant 为依据。
+   ***************************************************************************/
   const CombatantView& Enemy() const {
     return frame.snapshot.enemies.at(0).combatant;
   }
+  /***************************************************************************
+    函数名称：Damage
+    功    能：获取伤害信息。
+    输入参数：无。
+    返 回 值：伤害。
+    说    明：以 Enemy().maxHp - Enemy().hp 为依据。
+   ***************************************************************************/
   int Damage() const { return Enemy().maxHp - Enemy().hp; }
+  /***************************************************************************
+    函数名称：Pile
+    功    能：获取牌堆信息。
+    输入参数：zone：指定的牌区。
+    返 回 值：卡牌控件列表。
+    说    明：处理过程中调用 battle.pileCards。
+   ***************************************************************************/
   std::vector<CardView> Pile(CardZone zone) const {
     return battle.pileCards(kPlayer, zone);
   }
+  /***************************************************************************
+    函数名称：Hand
+    功    能：获取手牌信息。
+    输入参数：id：卡牌定义编号。
+    返 回 值：供界面读取的卡牌视图。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   CardView Hand(CardDefinitionId id) const {
     for (const auto& card : Player().hand)
       if (card.definition == id) return card;
     throw std::runtime_error("手中缺少：" +
                              std::string(FindCardInfo(id)->name));
   }
+  /***************************************************************************
+    函数名称：Draws
+    功    能：计算数量中的抽牌。
+    输入参数：无。
+    返 回 值：抽牌。
+    说    明：由 Fight 提供，使用当前实例的状态。
+   ***************************************************************************/
   std::size_t Draws() const {
     return std::count_if(
         frame.events.begin(), frame.events.end(), [](const auto& event) {
           return std::holds_alternative<CardDrawnEvent>(event.data);
         });
   }
+  /***************************************************************************
+    函数名称：Send
+    功    能：发送测试消息。
+    输入参数：command：待提交的战斗操作；label：用于定位测试用例的提示文本；expected：预期结果，
+              默认为 CommandState::Resolved。
+    返 回 值：无。
+    说    明：处理过程中调用 battle.submit、Check、battle.snapshot。
+   ***************************************************************************/
   void Send(BattleCommand command, const std::string& label,
             CommandState expected = CommandState::Resolved) {
     ++sequence;
@@ -149,6 +312,13 @@ struct Fight {
     Check(update.frame.has_value(), label + "：未发布战斗帧");
     frame = std::move(*update.frame);
   }
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：id：卡牌定义编号；expected：预期结果，默认为 CommandState::Resolved。
+    返 回 值：无。
+    说    明：处理过程中调用 Hand、Form、Enemy。
+   ***************************************************************************/
   void Play(CardDefinitionId id,
             CommandState expected = CommandState::Resolved) {
     const auto card = Hand(id);
@@ -160,14 +330,35 @@ struct Fight {
     Check(frame.snapshot.pendingChoice.has_value() == (expected == kWait),
           "选择时机错误");
   }
+  /***************************************************************************
+    函数名称：Choose
+    功    能：向被测流程提交选择结果。
+    输入参数：ids：待处理的标识集合；expected：预期结果，默认为 CommandState::Resolved。
+    返 回 值：无。
+    说    明：处理过程中调用 Send。
+   ***************************************************************************/
   void Choose(Ids ids, CommandState expected = CommandState::Resolved) {
     Send(ChooseCardsCommand{frame.snapshot.pendingChoice.value().request,
                             std::move(ids)},
          "选牌", expected);
   }
+  /***************************************************************************
+    函数名称：Next
+    功    能：推进测试中的下一步。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Send。
+   ***************************************************************************/
   void Next() { Send(EndTurnCommand{}, "结束回合"); }
 };
 
+/***************************************************************************
+  函数名称：CheckBellCurse
+  功    能：验证铃铛诅咒的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Check、Form。
+ ***************************************************************************/
 void CheckBellCurse() {
   constexpr auto curse = CardId(CardPool::Special, 7);
   constexpr auto otherCurse = CardId(CardPool::Special, 8);
@@ -253,6 +444,13 @@ void CheckBellCurse() {
         "底层操作不能消耗、复制、变化或移除铃铛");
 }
 
+/***************************************************************************
+  函数名称：CheckInkCopies
+  功    能：验证墨水副本的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、S、C。
+ ***************************************************************************/
 void CheckInkCopies() {
   constexpr auto shiv = CardId(CardPool::Special, 2);
   Fight game({{S(306)}, {C(23), true}, {kScabbard}, {S(312), true}});
@@ -278,6 +476,13 @@ void CheckInkCopies() {
         "夜魇应按选定副本的墨迹生成三张独立小刀");
 }
 
+/***************************************************************************
+  函数名称：CheckCatalog
+  功    能：验证目录的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 C、I、S。
+ ***************************************************************************/
 void CheckCatalog(bool up) {
   for (const auto id :
        {C(23), C(35), C(48), C(56), kScabbard, I(317), I(224), S(312)}) {
@@ -299,6 +504,13 @@ void CheckCatalog(bool up) {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckBottom
+  功    能：验证底部的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 C、I、game.Hand。
+ ***************************************************************************/
 void CheckBottom(bool up) {
   Deck hand{{C(23), up}, {I(202)}};
   if (up) hand.insert(hand.end(), {{I(214)}, {kBurn}, {I(2)}});
@@ -351,6 +563,13 @@ void CheckBottom(bool up) {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckFetch
+  功    能：验证读取的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 I、C、violence.Pile。
+ ***************************************************************************/
 void CheckFetch(bool up) {
   Deck full(10, {I(2)});
   full.front() = {C(35), up};
@@ -413,6 +632,13 @@ void CheckFetch(bool up) {
   Check(Has(keep.Player().hand, id) == up, "仅天选+应保留");
 }
 
+/***************************************************************************
+  函数名称：CheckSample
+  功    能：验证采样的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 C、Deck、I。
+ ***************************************************************************/
 void CheckSample(bool up) {
   Fight game({{C(48), up}}, Deck(7, {I(1)}));
   const auto stock = game.Pile(CardZone::Draw);
@@ -465,6 +691,13 @@ void CheckSample(bool up) {
         "满手的探寻打击也应完成所选检索并转弃");
 }
 
+/***************************************************************************
+  函数名称：CheckCopy
+  功    能：验证复制的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 C、I、game.Hand。
+ ***************************************************************************/
 void CheckCopy(bool up) {
   Fight game({{kScabbard, up}, {C(4)}, {C(23)}, {I(202), true}});
   const auto original = game.Hand(I(202)).id;
@@ -532,6 +765,13 @@ void CheckCopy(bool up) {
         "重放生成的满手副本应进入弃牌堆，不移动原牌");
 }
 
+/***************************************************************************
+  函数名称：CheckReturn
+  功    能：验证返回的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 I、Check、innate.Player。
+ ***************************************************************************/
 void CheckReturn(bool up) {
   Fight innate({{I(2)}}, {{I(317), up}});
   Check(innate.Player().hand.front().definition == (up ? I(317) : I(2)),
@@ -571,6 +811,13 @@ void CheckReturn(bool up) {
         "满手返还应只升级原攻击牌并留在弃牌堆");
 }
 
+/***************************************************************************
+  函数名称：CheckNightmare
+  功    能：验证噩梦的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 S、I、Deck。
+ ***************************************************************************/
 void CheckNightmare(bool up) {
   Fight game({{S(312), up}, {I(202), up}, {I(315)}}, Deck(6, {C(24)}));
   const auto original = game.Hand(I(202)).id;
@@ -615,6 +862,13 @@ void CheckNightmare(bool up) {
 }
 
 // 按实际可生成攻击池找能覆盖指定边界的战斗种子，不在战斗内替换池或修改随机流。
+/***************************************************************************
+  函数名称：SeedFor
+  功    能：取得种子对应。
+  输入参数：pool：可选条目的候选池；id：卡牌定义编号。
+  返 回 值：种子对应。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 std::uint64_t SeedFor(const std::vector<CardDefinitionId>& pool,
                       CardDefinitionId id) {
   Check(!pool.empty(), "地狱之刃缺少攻击池");
@@ -627,6 +881,13 @@ std::uint64_t SeedFor(const std::vector<CardDefinitionId>& pool,
   throw std::runtime_error("无法覆盖指定的随机攻击");
 }
 
+/***************************************************************************
+  函数名称：CheckBlade
+  功    能：验证刀刃的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 Form、I、CardCatalog。
+ ***************************************************************************/
 void CheckBlade(bool up) {
   const auto& effect =
       std::get<PrimitiveEffectSpec>(Form(I(224), up).effects.at(0));
@@ -704,7 +965,19 @@ void CheckBlade(bool up) {
         "地狱之刃满手时仅把新产物放到弃牌堆，仍享本轮免费");
 }
 
+/***************************************************************************
+  函数名称：CheckInvalidSpecs
+  功    能：验证无效规格的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 reject、I。
+ ***************************************************************************/
 void CheckInvalidSpecs() {
+  /***************************************************************************
+    类型名称：Op
+    功    能：为操作定义类型别名。
+    说    明：对应 PileOperation，用于测试中的操作。
+   ***************************************************************************/
   using Op = PileOperation;
   const Registry registry;
   const auto reject = [&](const PileOperationSpec& spec) {
@@ -726,6 +999,13 @@ void CheckInvalidSpecs() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行牌堆卡牌相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckInvalidSpecs();

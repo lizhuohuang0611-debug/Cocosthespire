@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：CardCarryTests.cpp
+  功    能：验证牌携带相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 AdventureSave、StatusIds 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <functional>
 #include <iostream>
@@ -14,10 +20,24 @@ constexpr PlayerId warrior{42}, ronin{7};  // 装配顺序与存档 map 顺序�
 constexpr auto feed = CardId(CardPool::Ironclad, 302);
 constexpr auto momentum = CardId(CardPool::Ronin, 301);
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：RouteSeed
+  功    能：取得路线种子。
+  输入参数：无。
+  返 回 值：路线种子。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 std::uint64_t RouteSeed() {
   for (std::uint64_t seed = 0; seed < 256; ++seed) {
     EncounterPools pool(1, seed);
@@ -28,19 +48,43 @@ std::uint64_t RouteSeed() {
   throw std::runtime_error("未找到蝙蝠、猎犬连续遭遇");
 }
 
+/***************************************************************************
+  类型名称：FirstPick
+  功    能：保存首个选择相关的calls。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct FirstPick final : DecisionRandom {
   std::size_t calls = 0;
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：未命名参数：32 位无符号整数。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：以 0 为依据。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t) override {
     ++calls;
     return 0;
   }
 };
 
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的状态。
+  说    明：通过 Send、Hit、NextRound 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   AdventureRun& run;
   BattleSnapshot state;
   ClientSequence seq[2]{};
 
+  /***************************************************************************
+    函数名称：Fight
+    功    能：初始化 Fight 对象，接收冒险、编号、能量。
+    输入参数：adventure：冒险；id：本次战斗的场次编号；energy：能量，默认为 0；draw：抽牌，默认为 0。
+    返 回 值：无。
+    说    明：处理过程中调用 run.StartBattle、Check。
+   ***************************************************************************/
   Fight(AdventureRun& adventure, BattleId id, int energy = 0, unsigned draw = 0)
       : run(adventure) {
     const auto start = run.StartBattle(id, 19);
@@ -53,6 +97,13 @@ struct Fight {
           "首轮能量或额外抽牌错误、串席或重复发放");
   }
 
+  /***************************************************************************
+    函数名称：Send
+    功    能：发送测试消息。
+    输入参数：seat：当前席位；command：待提交的战斗操作。
+    返 回 值：无。
+    说    明：处理过程中调用 run.Submit、Check。
+   ***************************************************************************/
   void Send(int seat, BattleCommand command) {
     const auto player = state.players.at(seat).player;
     const auto n = ++seq[seat];
@@ -67,6 +118,13 @@ struct Fight {
       Check(!run.Submit(player, envelope).frame, "末击重传再次推进战斗");
   }
 
+  /***************************************************************************
+    函数名称：Hit
+    功    能：命中。
+    输入参数：seat：当前席位；target：目标条目的下标。
+    返 回 值：无。
+    说    明：处理过程中调用 Check、Send。
+   ***************************************************************************/
   void Hit(int seat, std::size_t target) {
     const auto& hand = state.players.at(seat).hand;
     const auto card =
@@ -79,12 +137,26 @@ struct Fight {
          PlayCardCommand{card->id, {state.enemies.at(target).combatant.id}});
   }
 
+  /***************************************************************************
+    函数名称：NextRound
+    功    能：下一项轮次。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Send。
+   ***************************************************************************/
   void NextRound() {
     Send(0, EndTurnCommand{});
     Send(1, EndTurnCommand{});
   }
 
   // 按公开快照计算缩放后的生命和格挡，每次攻击都实际出牌。
+  /***************************************************************************
+    函数名称：WeakenWithFeed
+    功    能：削弱带有供给。
+    输入参数：target：目标条目的下标；threshold：阈值。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void WeakenWithFeed(std::size_t target, int threshold) {
     for (int attacks = 0; attacks < 20; ++attacks) {
       const auto& unit = state.enemies.at(target).combatant;
@@ -95,6 +167,13 @@ struct Fight {
     throw std::runtime_error("狂宴未在预算内削弱目标");
   }
 
+  /***************************************************************************
+    函数名称：Finish
+    功    能：结束当前测试场景并处理结果。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Check、run.Finish、run.Checkpoint。
+   ***************************************************************************/
   void Finish() {
     Check(state.outcome == BattleOutcome::Victory && run.Finish() &&
               !run.Finish() && !run.Checkpoint(),
@@ -112,6 +191,13 @@ struct Fight {
   }
 };
 
+/***************************************************************************
+  函数名称：CheckCarry
+  功    能：验证携带的行为。
+  输入参数：up：是否使用升级形态；roninLast：是否浪人上一次。
+  返 回 值：无。
+  说    明：处理过程中调用 RouteSeed、Check、run.Enter。
+ ***************************************************************************/
 void CheckCarry(bool up, bool roninLast) {
   StageMap route;
   route.stage = 1;
@@ -218,11 +304,23 @@ constexpr PlayerId hunter{19};
 constexpr auto hunt = CardId(CardPool::Silent, 304);
 constexpr auto heavyHit = CardId(CardPool::Colorless, 53);
 
+/***************************************************************************
+  类型名称：HuntFight
+  功    能：保存狩猎战斗相关的状态、提交、序列。
+  说    明：通过 Send、Hit、WinWithHunts 提供相关操作。
+ ***************************************************************************/
 struct HuntFight {
   BattleSnapshot state;
   std::function<BattleUpdate(PlayerId, const CommandEnvelope&)> submit;
   std::map<PlayerId, ClientSequence> sequences;
 
+  /***************************************************************************
+    函数名称：Send
+    功    能：发送测试消息。
+    输入参数：player：玩家身份；command：待提交的战斗操作。
+    返 回 值：无。
+    说    明：处理过程中调用 submit、Check。
+   ***************************************************************************/
   void Send(PlayerId player, BattleCommand command) {
     const auto sequence = ++sequences[player];
     const CommandEnvelope envelope{state.stamp, player, CommandId{sequence},
@@ -236,6 +334,13 @@ struct HuntFight {
       Check(!submit(player, envelope).frame, "狩猎末击重传不应重复结算");
   }
 
+  /***************************************************************************
+    函数名称：Hit
+    功    能：命中。
+    输入参数：seat：当前席位；definition：卡牌定义编号；enemy：当前敌人。
+    返 回 值：无。
+    说    明：处理过程中调用 Check、Send。
+   ***************************************************************************/
   void Hit(std::size_t seat, CardDefinitionId definition, std::size_t enemy) {
     const auto& owner = state.players.at(seat);
     const auto card =
@@ -248,6 +353,13 @@ struct HuntFight {
          PlayCardCommand{card->id, {state.enemies.at(enemy).combatant.id}});
   }
 
+  /***************************************************************************
+    函数名称：WinWithHunts
+    功    能：胜利带有狩猎。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Check、Hit、Send。
+   ***************************************************************************/
   void WinWithHunts() {
     for (int i = 0; i < 180 && !state.outcome; ++i) {
       const auto target = std::find_if(
@@ -274,6 +386,13 @@ struct HuntFight {
   }
 };
 
+/***************************************************************************
+  函数名称：CheckHuntGroups
+  功    能：验证狩猎分组的行为。
+  输入参数：upgraded：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、UncommonRelic、RouteSeed。
+ ***************************************************************************/
 void CheckHuntGroups(bool upgraded) {
   StageMap route;
   route.stage = 1;
@@ -371,6 +490,13 @@ void CheckHuntGroups(bool upgraded) {
         "狩猎组漏结算、覆盖前次入牌升级或修改主组的批注本");
 }
 
+/***************************************************************************
+  函数名称：CheckHuntPoisonFinish
+  功    能：验证狩猎中毒结束的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、BattleContent、content.Start。
+ ***************************************************************************/
 void CheckHuntPoisonFinish() {
   const PlayerSetup seat{
       hunter,
@@ -404,6 +530,13 @@ void CheckHuntPoisonFinish() {
         "轮末毒杀不应冒领狩猎奖励，普通选牌仍存在");
 }
 
+/***************************************************************************
+  函数名称：CheckHuntDefeat
+  功    能：验证狩猎战败的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BattleContent、content.Start、Check。
+ ***************************************************************************/
 void CheckHuntDefeat() {
   const PlayerSetup seat{hunter, kSilentCharacter, 1, 70, {{hunt, true}}, {}};
   GameState game(BattleContent(), {seat});
@@ -428,6 +561,13 @@ void CheckHuntDefeat() {
         "战败不得兑现此前登记的狩猎斩杀");
 }
 
+/***************************************************************************
+  函数名称：HuntEvent
+  功    能：取得狩猎事件。
+  输入参数：event：当前事件；player：玩家冒险数据。
+  返 回 值：事件与房间进度。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 EventRun HuntEvent(EventId event, const EventPlayer& player) {
   StageMap map;
   map.stage = 1;
@@ -449,6 +589,13 @@ EventRun HuntEvent(EventId event, const EventPlayer& player) {
   throw std::runtime_error("狩猎事件未找到固定种子");
 }
 
+/***************************************************************************
+  函数名称：CheckHuntEventAndFinal
+  功    能：验证狩猎事件与最终的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BattleContent、HuntEvent、content.StartEvent。
+ ***************************************************************************/
 void CheckHuntEventAndFinal() {
   const PlayerSetup seat{hunter,
                          kSilentCharacter,
@@ -535,6 +682,13 @@ void CheckHuntEventAndFinal() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行牌携带相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     for (bool up : {false, true})

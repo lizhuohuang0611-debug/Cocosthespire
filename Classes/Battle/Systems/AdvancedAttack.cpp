@@ -1,6 +1,8 @@
 /***************************************************************************
   文件名称：AdvancedAttack.cpp
-  功    能：逐个目标结算普通攻击、实例成长、击杀回响、附加状态或中毒。
+  功    能：实现预检并构造多段攻击、清除格挡及主动结毒行为。
+  调用关系：HeroAttackRuntime、RuntimeEffectSystem、AdvancedAttackTests 引用本文件的实现，
+            主要使用 ActionContext、StatusActions、BattleLifecycle 中的声明。
   说    明：不展开次数列表，不开新根链；每次只登记当前命中及其续步。
  ***************************************************************************/
 #include "Battle/Systems/AdvancedAttack.h"
@@ -27,6 +29,13 @@ namespace cts::battle {
 namespace {
 
 // 只在该规格首次执行时取值；选牌已恢复，前置动作已生效。
+/***************************************************************************
+  函数名称：RepeatCount
+  功    能：取得重复数量。
+  输入参数：state：战斗状态；player：玩家状态；attack：当前攻击。
+  返 回 值：64 位无符号整数，未取得结果时为空。
+  说    明：处理过程中调用 StatusSystem::Stacks。
+ ***************************************************************************/
 std::optional<std::uint64_t> RepeatCount(const BattleState& state,
                                          const PlayerState& player,
                                          const RepeatedAttackSpec& attack) {
@@ -69,6 +78,13 @@ std::optional<std::uint64_t> RepeatCount(const BattleState& state,
 }
 
 // 只修改本次动作持有的攻击副本。先锁定本次基础伤害，再更新下次执行要读的状态。
+/***************************************************************************
+  函数名称：ScaleHit
+  功    能：缩放比例命中。
+  输入参数：state：战斗状态，通过引用传入；owner：玩家状态，通过引用传入；attack：当前攻击。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ResolvingAttackInstance。
+ ***************************************************************************/
 bool ScaleHit(BattleState& state, PlayerState& owner,
               RepeatedAttackSpec& attack) {
   constexpr auto limit = std::numeric_limits<int>::max();
@@ -104,6 +120,14 @@ bool ScaleHit(BattleState& state, PlayerState& owner,
 }
 
 // 兄弟动作按依赖顺序完成：伤害及派生动作 -> 同目标附加状态 -> 下个目标。
+/***************************************************************************
+  函数名称：ScheduleHit
+  功    能：安排命中。
+  输入参数：context：当前行为访问状态及登记后续效果的上下文；actor：发起效果的实体编号；target：实体编号；
+            attack：当前攻击；card_attack：是否按卡牌攻击处理。
+  返 回 值：无。
+  说    明：处理过程中调用 context.scheduleFollowUp。
+ ***************************************************************************/
 void ScheduleHit(ActionContext& context, EntityId actor, EntityId target,
                  const RepeatedAttackSpec* attack, bool card_attack) {
   if (!attack) {
@@ -121,8 +145,21 @@ void ScheduleHit(ActionContext& context, EntityId actor, EntityId target,
   }
 }
 
+/***************************************************************************
+  类型名称：AdvancedAttackAction
+  功    能：封装高级攻击所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存施放者、命令目标、规格。
+ ***************************************************************************/
 class AdvancedAttackAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：AdvancedAttackAction
+    功    能：初始化 AdvancedAttackAction 对象，接收施放者、命令目标、规格。
+    输入参数：actor：发起效果的实体编号；command_target：命令目标；spec：待解释的效果规格；
+              card_attack：是否按卡牌攻击处理。
+    返 回 值：无。
+    说    明：由 AdvancedAttackAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   AdvancedAttackAction(EntityId actor, EntityId command_target,
                        const PrimitiveEffectSpec& spec, bool card_attack)
       : actor_(actor),
@@ -130,6 +167,13 @@ class AdvancedAttackAction final : public GameAction {
         spec_(spec),
         card_attack_(card_attack) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进高级攻击的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、owner->isAlive。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
     if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
@@ -261,6 +305,11 @@ class AdvancedAttackAction final : public GameAction {
   }
 
  private:
+  /***************************************************************************
+    类型名称：SweepResult
+    功    能：汇总清扫的处理结果。
+    说    明：包含 hit、kills 字段。
+   ***************************************************************************/
   struct SweepResult {
     bool hit = false;
     std::uint64_t kills = 0;
@@ -280,6 +329,13 @@ class AdvancedAttackAction final : public GameAction {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：ValidAdvancedAttack
+  功    能：检查高级攻击是否合法。
+  输入参数：spec：待解释的效果规格。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 StatusSystem::IsSupported、StatusSystem::CanApply。
+ ***************************************************************************/
 bool ValidAdvancedAttack(const PrimitiveEffectSpec& spec) {
   const bool single = spec.targets == TargetBinding::CommandTargets;
   const bool all = spec.targets == TargetBinding::AllLivingEnemies;
@@ -321,6 +377,14 @@ bool ValidAdvancedAttack(const PrimitiveEffectSpec& spec) {
                                  attack->afterHit->stacks));
 }
 
+/***************************************************************************
+  函数名称：MakeAdvancedAttack
+  功    能：构造高级攻击。
+  输入参数：actor：发起效果的实体编号；targets：按选择顺序提供的目标集合；spec：待解释的效果规格；
+            card_attack：是否按卡牌攻击处理。
+  返 回 值：由调用方独占的战斗行为对象，无法构造时返回 nullptr。
+  说    明：处理过程中调用 ValidAdvancedAttack、MakeConsumeAttack。
+ ***************************************************************************/
 std::unique_ptr<GameAction> MakeAdvancedAttack(
     EntityId actor, const std::vector<EntityId>& targets,
     const PrimitiveEffectSpec& spec, bool card_attack) {

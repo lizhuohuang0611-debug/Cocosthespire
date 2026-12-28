@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：ReplayPlayer.cpp
+  功    能：实现展示回放帧及对应的战斗画面。
+  调用关系：RunRecap 引用本文件的实现，
+            主要使用 Constants、CardDescriptions、Characters 中的声明。
+  说    明：对应 ReplayPlayer.h 的接口，文件内辅助逻辑服务于展示回放帧及对应的战斗画面。
+ ***************************************************************************/
 #include "UI/ReplayPlayer.h"
 
 #include <algorithm>
@@ -43,6 +50,15 @@ constexpr float kReplayHandY = 181.0f;  // 播放控件位于扇形手牌下方�
 constexpr float kReplayCardScale = 0.74f;
 const Rect kSidePanelRect(kLogX, 222.0f, kLogWidth, 392.0f);
 
+/***************************************************************************
+  函数名称：Text
+  功    能：计算标签中的读取文本。
+  输入参数：node：当前章节的房间编号；value：待处理的值；x：横坐标；y：纵坐标；width：宽度；font：字体，
+            默认为 17.0f；color：显示颜色，默认为 theme::kText；center：是否中心，
+            默认为 false。
+  返 回 值：本次读取的文本。
+  说    明：处理过程中调用 theme::MakeLabel、label->setAnchorPoint、Vec2。
+ ***************************************************************************/
 Label* Text(Node* node, const std::string& value, float x, float y, float width,
             float font = 17.0f, const Color3B& color = theme::kText,
             bool center = false) {
@@ -55,6 +71,13 @@ Label* Text(Node* node, const std::string& value, float x, float y, float width,
   return label;
 }
 
+/***************************************************************************
+  函数名称：Panel
+  功    能：面板。
+  输入参数：node：当前章节的房间编号；rect：目标矩形；fill：填充颜色，默认为 theme::kPanelFill。
+  返 回 值：无。
+  说    明：处理过程中调用 DrawNode::create、theme::DrawPanel、node->addChild。
+ ***************************************************************************/
 void Panel(Node* node, const Rect& rect,
            const Color4F& fill = theme::kPanelFill) {
   auto* draw = DrawNode::create();
@@ -62,6 +85,15 @@ void Panel(Node* node, const Rect& rect,
   node->addChild(draw);
 }
 
+/***************************************************************************
+  函数名称：Button
+  功    能：构建回放界面的操作按钮。
+  输入参数：node：当前章节的房间编号；text：待处理的文本；x：横坐标；y：纵坐标；width：宽度；
+            click：点击事件；enabled：是否启用，默认为 true；active：是否活跃，
+            默认为 false；height：高度，默认为 34.0f。
+  返 回 值：扁平按钮指针。
+  说    明：处理过程中调用 FlatButton::Create、Size、button->SetFontSize。
+ ***************************************************************************/
 FlatButton* Button(Node* node, const std::string& text, float x, float y,
                    float width, const std::function<void()>& click,
                    bool enabled = true, bool active = false,
@@ -75,10 +107,25 @@ FlatButton* Button(Node* node, const std::string& text, float x, float y,
   return button;
 }
 
+/***************************************************************************
+  函数名称：PageCount
+  功    能：取得页面数量。
+  输入参数：size：本次处理的大小；page_size：页面尺寸。
+  返 回 值：页面数量。
+  说    明：用于界面控件中的展示回放帧及对应的战斗画面。
+ ***************************************************************************/
 std::size_t PageCount(std::size_t size, std::size_t page_size) {
   return std::max(std::size_t{1}, (size + page_size - 1) / page_size);
 }
 
+/***************************************************************************
+  函数名称：Pager
+  功    能：分页器。
+  输入参数：node：当前章节的房间编号；page：当前页号；size：本次处理的大小；page_size：页面尺寸；
+            x：横坐标；y：纵坐标；refresh：刷新。
+  返 回 值：无。
+  说    明：处理过程中调用 PageCount、Button、Text。
+ ***************************************************************************/
 void Pager(Node* node, std::size_t& page, std::size_t size,
            std::size_t page_size, float x, float y,
            const std::function<void()>& refresh) {
@@ -104,11 +151,25 @@ void Pager(Node* node, std::size_t& page, std::size_t size,
       page + 1 < pages, false, 25.0f);
 }
 
+/***************************************************************************
+  函数名称：IdText
+  功    能：取得编号文本。
+  输入参数：id：待定位的编号。
+  返 回 值：编号文本对应的文本。
+  说    明：以 std::to_string(static_cast<std::uint64_t>(id)) 为依据。
+ ***************************************************************************/
 template <class Id>
 std::string IdText(Id id) {
   return std::to_string(static_cast<std::uint64_t>(id));
 }
 
+/***************************************************************************
+  函数名称：CardName
+  功    能：取得牌名称。
+  输入参数：id：卡牌定义编号；upgraded：是否使用升级形态。
+  返 回 值：牌名称对应的文本。
+  说    明：处理过程中调用 content::FindCardInfo、IdText。
+ ***************************************************************************/
 std::string CardName(wire::CardDefinitionId id, bool upgraded) {
   const auto* info =
       content::FindCardInfo(static_cast<cts::battle::CardDefinitionId>(id));
@@ -116,18 +177,39 @@ std::string CardName(wire::CardDefinitionId id, bool upgraded) {
          (upgraded ? "+" : "");
 }
 
+/***************************************************************************
+  函数名称：PotionName
+  功    能：取得药水名称。
+  输入参数：id：药水定义编号。
+  返 回 值：药水名称对应的文本。
+  说    明：处理过程中调用 content::FindPotionInfo、IdText。
+ ***************************************************************************/
 std::string PotionName(wire::PotionDefinitionId id) {
   const auto* info =
       content::FindPotionInfo(static_cast<content::PotionId>(id));
   return info ? std::string(info->name) : "未知药水 #" + IdText(id);
 }
 
+/***************************************************************************
+  函数名称：StatusName
+  功    能：取得状态名称。
+  输入参数：id：状态类型编号。
+  返 回 值：状态名称对应的文本。
+  说    明：处理过程中调用 content::StatusName、IdText。
+ ***************************************************************************/
 std::string StatusName(wire::StatusTypeId id) {
   auto label = content::StatusName(static_cast<cts::battle::StatusTypeId>(id));
   if (label == "未知状态") label += " #" + IdText(id);
   return label;
 }
 
+/***************************************************************************
+  函数名称：SeatName
+  功    能：取得席位名称。
+  输入参数：record：待处理的记录；id：玩家身份。
+  返 回 值：席位名称对应的文本。
+  说    明：处理过程中调用 content::FindCharacterInfo、IdText。
+ ***************************************************************************/
 std::string SeatName(const ReplayRecord& record, wire::PlayerId id) {
   for (std::size_t i = 0; i < record.seats.size(); ++i) {
     const auto& seat = record.seats[i];
@@ -142,6 +224,13 @@ std::string SeatName(const ReplayRecord& record, wire::PlayerId id) {
   return "未知席位 #" + IdText(id);
 }
 
+/***************************************************************************
+  函数名称：EntityName
+  功    能：取得实体名称。
+  输入参数：record：待处理的记录；snapshot：已发布的战斗状态快照；id：实体编号。
+  返 回 值：实体名称对应的文本。
+  说    明：处理过程中调用 SeatName、IdText。
+ ***************************************************************************/
 std::string EntityName(const ReplayRecord& record,
                        const wire::BattleSnapshot& snapshot,
                        wire::EntityId id) {
@@ -159,6 +248,13 @@ std::string EntityName(const ReplayRecord& record,
   return "未知实体 #" + IdText(id);
 }
 
+/***************************************************************************
+  函数名称：RoomName
+  功    能：取得房间名称。
+  输入参数：room：房间标识。
+  返 回 值：房间名称对应的文本指针。
+  说    明：用于界面控件中的展示回放帧及对应的战斗画面。
+ ***************************************************************************/
 const char* RoomName(content::RoomType room) {
   switch (room) {
     case content::RoomType::Monster:
@@ -176,6 +272,13 @@ const char* RoomName(content::RoomType room) {
   }
 }
 
+/***************************************************************************
+  函数名称：OutcomeName
+  功    能：取得胜负名称。
+  输入参数：outcome：战斗胜负。
+  返 回 值：胜负名称对应的文本指针。
+  说    明：用于界面控件中的展示回放帧及对应的战斗画面。
+ ***************************************************************************/
 const char* OutcomeName(wire::BattleOutcome outcome) {
   switch (outcome) {
     case wire::BattleOutcome::Victory:
@@ -186,6 +289,13 @@ const char* OutcomeName(wire::BattleOutcome outcome) {
   return "未知结果";
 }
 
+/***************************************************************************
+  函数名称：PhaseName
+  功    能：取得阶段名称。
+  输入参数：phase：当前战斗阶段。
+  返 回 值：阶段名称对应的文本指针。
+  说    明：用于界面控件中的展示回放帧及对应的战斗画面。
+ ***************************************************************************/
 const char* PhaseName(wire::BattlePhase phase) {
   switch (phase) {
     case wire::BattlePhase::Initialization:
@@ -208,6 +318,13 @@ const char* PhaseName(wire::BattlePhase phase) {
   return "未知阶段";
 }
 
+/***************************************************************************
+  函数名称：ZoneName
+  功    能：取得牌区名称。
+  输入参数：zone：指定的牌区。
+  返 回 值：牌区名称对应的文本指针。
+  说    明：用于界面控件中的展示回放帧及对应的战斗画面。
+ ***************************************************************************/
 const char* ZoneName(wire::CardZone zone) {
   switch (zone) {
     case wire::CardZone::Draw:
@@ -224,6 +341,13 @@ const char* ZoneName(wire::CardZone zone) {
   return "未知牌区";
 }
 
+/***************************************************************************
+  函数名称：DamageName
+  功    能：取得伤害名称。
+  输入参数：kind：本次操作的类别。
+  返 回 值：伤害名称对应的文本指针。
+  说    明：用于界面控件中的展示回放帧及对应的战斗画面。
+ ***************************************************************************/
 const char* DamageName(wire::DamageKind kind) {
   switch (kind) {
     case wire::DamageKind::Attack:
@@ -242,6 +366,13 @@ const char* DamageName(wire::DamageKind kind) {
   return "伤害";
 }
 
+/***************************************************************************
+  函数名称：ChoiceName
+  功    能：取得选择名称。
+  输入参数：domain：允许选择的目标范围。
+  返 回 值：选择名称对应的文本指针。
+  说    明：用于界面控件中的展示回放帧及对应的战斗画面。
+ ***************************************************************************/
 const char* ChoiceName(wire::TargetDomain domain) {
   switch (domain) {
     case wire::TargetDomain::None:
@@ -268,6 +399,13 @@ const char* ChoiceName(wire::TargetDomain domain) {
   return "未知选择";
 }
 
+/***************************************************************************
+  函数名称：DescribeChoice
+  功    能：生成选择的说明文本。
+  输入参数：record：待处理的记录；choice：本次选择。
+  返 回 值：用于界面展示的中文说明。
+  说    明：处理过程中调用 SeatName、ChoiceName。
+ ***************************************************************************/
 std::string DescribeChoice(const ReplayRecord& record,
                            const wire::ChoiceView& choice) {
   auto label = SeatName(record, choice.owner) + "：";
@@ -279,6 +417,13 @@ std::string DescribeChoice(const ReplayRecord& record,
   return label + " 项";
 }
 
+/***************************************************************************
+  函数名称：Intent
+  功    能：从回放状态中提取敌方意图。
+  输入参数：record：待处理的记录；snapshot：已发布的战斗状态快照；intent：敌方行动意图。
+  返 回 值：意图视图。
+  说    明：处理过程中调用 content::FindBossMove、content::FindMonster、monster->FindMove。
+ ***************************************************************************/
 IntentView Intent(const ReplayRecord& record,
                   const wire::BattleSnapshot& snapshot,
                   const wire::EnemyIntent& intent) {
@@ -338,6 +483,13 @@ IntentView Intent(const ReplayRecord& record,
   return result;
 }
 
+/***************************************************************************
+  函数名称：EventText
+  功    能：取得事件文本。
+  输入参数：record：待处理的记录；snapshot：已发布的战斗状态快照；data：待处理的数据。
+  返 回 值：事件文本对应的文本。
+  说    明：用于界面控件中的展示回放帧及对应的战斗画面。
+ ***************************************************************************/
 std::string EventText(const ReplayRecord& record,
                       const wire::BattleSnapshot& snapshot,
                       const wire::BattleEventData& data) {
@@ -350,6 +502,11 @@ std::string EventText(const ReplayRecord& record,
   };
   return std::visit(
       [&](const auto& event) -> std::string {
+        /***************************************************************************
+          类型名称：T
+          功    能：为T定义类型别名。
+          说    明：对应 std::decay_t<decltype(event)>，用于界面控件中的T。
+         ***************************************************************************/
         using T = std::decay_t<decltype(event)>;
         if constexpr (std::is_same_v<T, wire::CardPlayedEvent>)
           return seat(event.player) + " 打出 " + card(event.card);
@@ -435,6 +592,13 @@ std::string EventText(const ReplayRecord& record,
       data);
 }
 
+/***************************************************************************
+  函数名称：SnapshotDiff
+  功    能：取得快照差异。
+  输入参数：record：待处理的记录；before：变化前的数据；after：变化后的数据。
+  返 回 值：快照差异对应的文本。
+  说    明：处理过程中调用 append、EntityName、SeatName。
+ ***************************************************************************/
 std::string SnapshotDiff(const ReplayRecord& record,
                          const wire::BattleSnapshot& before,
                          const wire::BattleSnapshot& after) {
@@ -466,6 +630,13 @@ std::string SnapshotDiff(const ReplayRecord& record,
   return summary.empty() ? summary : "快照变化（不代表事件顺序）：" + summary;
 }
 
+/***************************************************************************
+  函数名称：StatusKind
+  功    能：取得状态类别。
+  输入参数：id：状态类型编号。
+  返 回 值：状态类型。
+  说    明：处理过程中调用 IsPlayerAbilityStatus。
+ ***************************************************************************/
 StatusType StatusKind(cts::battle::StatusTypeId id) {
   using namespace cts::battle;
   switch (id) {
@@ -543,6 +714,13 @@ StatusType StatusKind(cts::battle::StatusTypeId id) {
   }
 }
 
+/***************************************************************************
+  函数名称：RecordedStatus
+  功    能：已记录状态。
+  输入参数：view：待补充的公开视图；id：状态类型编号。
+  返 回 值：已记录状态。
+  说    明：用于界面控件中的展示回放帧及对应的战斗画面。
+ ***************************************************************************/
 int RecordedStatus(const wire::CombatantView& view,
                    cts::battle::StatusTypeId id) {
   const auto found = std::find_if(
@@ -552,6 +730,13 @@ int RecordedStatus(const wire::CombatantView& view,
   return found == view.statuses.end() ? 0 : found->stacks;
 }
 
+/***************************************************************************
+  函数名称：IsBadgeStatus
+  功    能：判断是否徽章状态。
+  输入参数：status：状态效果。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 IsSleepStatPreviewStatus。
+ ***************************************************************************/
 bool IsBadgeStatus(const wire::StatusView& status) {
   using namespace cts::battle;
   const auto id = static_cast<StatusTypeId>(status.type);
@@ -561,6 +746,14 @@ bool IsBadgeStatus(const wire::StatusView& status) {
 }
 
 constexpr std::size_t kStatusesPerPage = 3;
+/***************************************************************************
+  函数名称：Combatant
+  功    能：参战实体。
+  输入参数：node：当前章节的房间编号；view：待补充的公开视图；hp_y：生命值y；width：宽度；
+            status_y：状态y；status_width：状态宽度；status_page：状态页面。
+  返 回 值：无。
+  说    明：处理过程中调用 HealthBar::Create、bar->SetValue、bar->SetBlock。
+ ***************************************************************************/
 void Combatant(Node* node, const wire::CombatantView& view, float hp_y,
                float width, float status_y, float status_width,
                std::size_t status_page) {
@@ -594,6 +787,13 @@ void Combatant(Node* node, const wire::CombatantView& view, float hp_y,
   node->addChild(row, 3);
 }
 
+/***************************************************************************
+  函数名称：HeroCharacter
+  功    能：取得角色角色。
+  输入参数：id：待定位的32 位无符号整数。
+  返 回 值：角色编号。
+  说    明：用于界面控件中的展示回放帧及对应的战斗画面。
+ ***************************************************************************/
 CharacterId HeroCharacter(std::uint32_t id) {
   const auto character = static_cast<cts::battle::CharacterDefinitionId>(id);
   if (character == content::kSilentCharacter) return CharacterId::kSilent;
@@ -601,6 +801,13 @@ CharacterId HeroCharacter(std::uint32_t id) {
   return CharacterId::kIronclad;
 }
 
+/***************************************************************************
+  函数名称：IsBoss
+  功    能：判断是否首领。
+  输入参数：record：待处理的记录；enemy：当前敌人。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 ResolveEnemyDisplayInfo。
+ ***************************************************************************/
 bool IsBoss(const ReplayRecord& record, const wire::EnemyView& enemy) {
   const auto info = std::find_if(
       record.enemies.begin(), record.enemies.end(),
@@ -616,6 +823,13 @@ bool IsBoss(const ReplayRecord& record, const wire::EnemyView& enemy) {
   return false;
 }
 
+/***************************************************************************
+  函数名称：CardFace
+  功    能：取得牌牌面。
+  输入参数：card：卡牌控件。
+  返 回 值：卡面数据。
+  说    明：处理过程中调用 content::FindCardInfo、ToCardViewData、ToCardData。
+ ***************************************************************************/
 CardViewData CardFace(const wire::CardView& card) {
   CardViewData data;
   const auto id = static_cast<cts::battle::CardDefinitionId>(card.definition);
@@ -639,6 +853,13 @@ CardViewData CardFace(const wire::CardView& card) {
   return data;
 }
 
+/***************************************************************************
+  函数名称：MarkNextCard
+  功    能：标记下一项牌。
+  输入参数：card：卡牌控件。
+  返 回 值：无。
+  说    明：处理过程中调用 DrawNode::create、theme::ToColor4F、theme::StrokeRoundRect。
+ ***************************************************************************/
 void MarkNextCard(CardView* card) {
   auto* marker = DrawNode::create();
   const auto gold = theme::ToColor4F(theme::kGold);
@@ -655,6 +876,13 @@ void MarkNextCard(CardView* card) {
   Text(marker, "下一步", -27.0f, -86.0f, 64.0f, 17.0f, theme::kGold, true);
 }
 
+/***************************************************************************
+  函数名称：DrawPile
+  功    能：抽牌牌堆。
+  输入参数：node：当前章节的房间编号；name：标识对象的名称；count：本次处理的数量；x：横坐标。
+  返 回 值：无。
+  说    明：处理过程中调用 DrawNode::create、art->drawSolidRect、Vec2。
+ ***************************************************************************/
 void DrawPile(Node* node, const std::string& name, std::uint32_t count,
               float x) {
   auto* art = DrawNode::create();
@@ -670,9 +898,23 @@ void DrawPile(Node* node, const std::string& name, std::uint32_t count,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：ReplayPlayer::ReplayPlayer
+  功    能：初始化 ReplayPlayer 对象，接收记录。
+  输入参数：record：待处理的记录。
+  返 回 值：无。
+  说    明：由 ReplayPlayer 提供，使用当前实例的状态。
+ ***************************************************************************/
 ReplayPlayer::ReplayPlayer(ReplayRecord record)
     : controller_(std::move(record)) {}
 
+/***************************************************************************
+  函数名称：ReplayPlayer::Open
+  功    能：打开回放玩家。
+  输入参数：parent：容纳控件的父节点；record：待处理的记录；on_close：关闭时调用的回调。
+  返 回 值：回放玩家指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 player->Init、player->autorelease、parent->addChild。
+ ***************************************************************************/
 ReplayPlayer* ReplayPlayer::Open(Node* parent, ReplayRecord record,
                                  std::function<void()> on_close) {
   if (record.steps.empty()) return nullptr;
@@ -686,6 +928,13 @@ ReplayPlayer* ReplayPlayer::Open(Node* parent, ReplayRecord record,
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::Init
+  功    能：初始化回放玩家的界面节点和交互状态。
+  输入参数：on_close：关闭时调用的回调。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：处理过程中调用 Node::init、theme::AddBackground、Node::create。
+ ***************************************************************************/
 bool ReplayPlayer::Init(std::function<void()> on_close) {
   if (!Node::init()) return false;
   on_close_ = std::move(on_close);
@@ -731,6 +980,11 @@ bool ReplayPlayer::Init(std::function<void()> on_close) {
   keyboard->onKeyPressed = [this](EventKeyboard::KeyCode key, Event* event) {
     event->stopPropagation();
     if (closed_) return;
+    /***************************************************************************
+      类型名称：Key
+      功    能：为键定义类型别名。
+      说    明：对应 EventKeyboard::KeyCode，用于界面控件中的键。
+     ***************************************************************************/
     using Key = EventKeyboard::KeyCode;
     switch (key) {
       case Key::KEY_ESCAPE:
@@ -767,6 +1021,13 @@ bool ReplayPlayer::Init(std::function<void()> on_close) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::Close
+  功    能：关闭回放玩家。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 controller_.Pause、unscheduleUpdate、setVisible。
+ ***************************************************************************/
 void ReplayPlayer::Close() {
   if (closed_) return;
   closed_ = true;
@@ -780,6 +1041,13 @@ void ReplayPlayer::Close() {
   if (callback) callback();
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::RequestRender
+  功    能：请求绘制。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 isScheduled、scheduleOnce。
+ ***************************************************************************/
 void ReplayPlayer::RequestRender() {
   if (closed_ || isScheduled("replay_render")) return;
   scheduleOnce(
@@ -789,6 +1057,13 @@ void ReplayPlayer::RequestRender() {
       0.0f, "replay_render");
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::Navigate
+  功    能：导航至回放玩家。
+  输入参数：change：本次变化。
+  返 回 值：无。
+  说    明：处理过程中调用 controller_.index、change、RequestRender。
+ ***************************************************************************/
 void ReplayPlayer::Navigate(const std::function<void()>& change) {
   if (closed_) return;
   const auto old = controller_.index();
@@ -797,6 +1072,13 @@ void ReplayPlayer::Navigate(const std::function<void()>& change) {
   RequestRender();
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::SetTimelinePosition
+  功    能：设置时间线位置。
+  输入参数：world：世界坐标。
+  返 回 值：无。
+  说    明：处理过程中调用 convertToNodeSpace、controller_.index、controller_.playing。
+ ***************************************************************************/
 void ReplayPlayer::SetTimelinePosition(const Vec2& world) {
   const auto fraction = std::clamp(
       (convertToNodeSpace(world).x - kTimelineX) / kTimelineWidth, 0.0f, 1.0f);
@@ -806,6 +1088,13 @@ void ReplayPlayer::SetTimelinePosition(const Vec2& world) {
     Navigate([this, index]() { controller_.Seek(index); });
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::update
+  功    能：按帧更新回放玩家。
+  输入参数：delta：变化量。
+  返 回 值：无。
+  说    明：处理过程中调用 controller_.Tick、RequestRender。
+ ***************************************************************************/
 void ReplayPlayer::update(float delta) {
   if (!closed_ && controller_.Tick(delta)) {
     event_page_ = 0;
@@ -813,11 +1102,25 @@ void ReplayPlayer::update(float delta) {
   }
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::ToggleSidePanel
+  功    能：切换侧面板。
+  输入参数：panel：容纳控件的面板。
+  返 回 值：无。
+  说    明：处理过程中调用 RequestRender。
+ ***************************************************************************/
 void ReplayPlayer::ToggleSidePanel(SidePanel panel) {
   side_panel_ = side_panel_ == panel ? SidePanel::None : panel;
   RequestRender();
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::HoverHand
+  功    能：悬停手牌。
+  输入参数：world：世界坐标。
+  返 回 值：无。
+  说    明：处理过程中调用 convertToNodeSpace、kSidePanelRect.containsPoint、battle_art::HandPose。
+ ***************************************************************************/
 void ReplayPlayer::HoverHand(const Vec2& world) {
   const auto point = convertToNodeSpace(world);
   std::optional<std::size_t> next;
@@ -852,6 +1155,13 @@ void ReplayPlayer::HoverHand(const Vec2& world) {
   }
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::Render
+  功    能：渲染回放玩家。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 controller_.step、body_->removeAllChildren、controller_.next_action。
+ ***************************************************************************/
 void ReplayPlayer::Render() {
   const auto* step = controller_.step();
   if (!step) return;
@@ -864,6 +1174,13 @@ void ReplayPlayer::Render() {
   RefreshTransport();
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::RenderBattle
+  功    能：绘制战斗。
+  输入参数：step：当前步骤；next：下一条命令的预期序号。
+  返 回 值：无。
+  说    明：处理过程中调用 controller_.record、controller_.hand_owner、DrawNode::create。
+ ***************************************************************************/
 void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step,
                                 const ReplayController::NextAction* next) {
   using namespace cts::battle;
@@ -1141,6 +1458,13 @@ void ReplayPlayer::RenderBattle(const cts::records::ReplayStep& step,
          theme::kTextDim, true);
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::RenderSidePanel
+  功    能：绘制侧面板。
+  输入参数：step：当前步骤；next：下一条命令的预期序号。
+  返 回 值：无。
+  说    明：处理过程中调用 Node::create、body_->addChild、Panel。
+ ***************************************************************************/
 void ReplayPlayer::RenderSidePanel(const cts::records::ReplayStep& step,
                                    const ReplayController::NextAction* next) {
   if (side_panel_ == SidePanel::None) return;
@@ -1242,6 +1566,13 @@ void ReplayPlayer::RenderSidePanel(const cts::records::ReplayStep& step,
          theme::kTextDim);
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::BuildTransport
+  功    能：组装传输区域的控件。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Node::create、addChild、DrawNode::create。
+ ***************************************************************************/
 void ReplayPlayer::BuildTransport() {
   // 帧切换时保留播放控件，避免四倍速下中断按压。
   auto* controls = Node::create();
@@ -1290,6 +1621,13 @@ void ReplayPlayer::BuildTransport() {
   }
 }
 
+/***************************************************************************
+  函数名称：ReplayPlayer::RefreshTransport
+  功    能：更新传输的显示状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 controller_.index、progress_->clear、progress_->drawSegment。
+ ***************************************************************************/
 void ReplayPlayer::RefreshTransport() {
   const auto fraction =
       controller_.count() > 1

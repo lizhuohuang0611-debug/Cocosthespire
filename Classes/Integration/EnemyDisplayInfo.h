@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：EnemyDisplayInfo.h
+  功    能：提供敌人展示信息。
+  调用关系：AdventureBattleView、OnlineBattleView、Replay 引用本文件的声明，
+            主要使用 Dragon、Monsters、StageBoss 中的声明。
+  说    明：使用 Dragon、Monsters 定义的类型表达接口适配数据。
+ ***************************************************************************/
 #pragma once
 
 #include <algorithm>
@@ -9,11 +16,23 @@
 
 namespace cocosthespire {
 
+/***************************************************************************
+  类型名称：EnemyDisplayInfo
+  功    能：提供敌人展示信息。
+  说    明：包含 name、is_boss 字段。
+ ***************************************************************************/
 struct EnemyDisplayInfo {
   std::string_view name;
   bool is_boss = false;
 };
 
+/***************************************************************************
+  函数名称：ResolveEnemyDisplayInfo
+  功    能：结算敌人显示信息。
+  输入参数：definition：内容库中的定义。
+  返 回 值：敌人显示信息。
+  说    明：处理过程中调用 BossEnemyName、StageBosses、DragonDefinition。
+ ***************************************************************************/
 inline EnemyDisplayInfo ResolveEnemyDisplayInfo(
     cts::battle::EnemyDefinitionId definition) {
   using namespace cts::content;

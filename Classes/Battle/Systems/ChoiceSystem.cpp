@@ -1,7 +1,8 @@
 /***************************************************************************
   文件名称：ChoiceSystem.cpp
-  功    能：实现确定性候选生成、一次性回应校验与选牌移动。
-  调用关系：ChoiceSession 与未来 RequestChoiceAction、MoveChosenCardsAction。
+  功    能：实现建立选择请求，检查答复并移动所选卡牌。
+  调用关系：ActionTypes、EventRelicRuntime、BattleEventTests 引用本文件的实现，
+            主要使用 BattleLifecycle、CardPileSystem、BattleState 中的声明。
   说    明：拒绝不改变状态；本模块不负责调度或发布事件。
  ***************************************************************************/
 #include "Battle/Systems/ChoiceSystem.h"
@@ -22,9 +23,9 @@ namespace {
 /***************************************************************************
   函数名称：Contains
   功    能：检查值是否存在于候选集合。
-  输入参数：options：候选列表；value：强类型 ID。
-  返 回 值：存在则 true。
-  说    明：variant 比较同时检查 ID 类型和值。
+  输入参数：options：候选列表；value：强类型ID。
+  返 回 值：存在则true。
+  说    明：variant比较同时检查ID类型和值。
  ***************************************************************************/
 bool Contains(const std::vector<ChoiceOption>& options,
               const ChoiceOption& value) {
@@ -35,8 +36,8 @@ bool Contains(const std::vector<ChoiceOption>& options,
   函数名称：ValidRule
   功    能：检查支持的选择域和数量约束。
   输入参数：rule：目标约束。
-  返 回 值：结构合法则 true。
-  说    明：None 仅允许 0/0；Self 最多选择一个；其余遵循 min <= max。
+  返 回 值：结构合法则true。
+  说    明：None仅允许0/0；Self最多选择一个；其余遵循min<=max。
  ***************************************************************************/
 bool ValidRule(const TargetRule& rule) {
   if (rule.minCount > rule.maxCount) {
@@ -63,6 +64,13 @@ bool ValidRule(const TargetRule& rule) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：ChoiceSourceCard
+  功    能：取得选择来源牌。
+  输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号；source：牌区。
+  返 回 值：卡牌实例指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 zone->begin、zone->end。
+ ***************************************************************************/
 const CardInstance* ChoiceSourceCard(const BattleState& state, PlayerId owner,
                                      CardInstanceId id, CardZone source) {
   const CardInstance* found = nullptr;
@@ -94,9 +102,12 @@ namespace {
 
 /***************************************************************************
   函数名称：Candidates
-  功    能：根据最新状态生成有序候选，检测相关数据不变量。
-  输入参数：state：真实状态；owner：归属；rule：已检查规则。
-  返 回 值：候选列表；nullopt 表示内部数据损坏或未知归属。
+  功    能：筛选当前条件下可用的候选项。
+  输入参数：state：真实状态；owner：玩家身份；rule：已检查规则；
+            allowed_definitions：允许出现的卡牌定义集合，默认为 std::nullopt；
+            allowed_instances：允许选择的实例集合，默认为 std::nullopt；
+            exclude_deck_bound：是否排除绑定永久牌组的牌，默认为 false。
+  返 回 值：候选列表；nullopt表示内部数据损坏或未知归属。
   说    明：存活席位、敌人站位、本人手牌均保持原顺序。
  ***************************************************************************/
 std::optional<std::vector<ChoiceOption>> Candidates(
@@ -219,9 +230,10 @@ std::optional<std::vector<ChoiceOption>> Candidates(
 }
 
 /***************************************************************************
-  函数名称：Reject
+  函数名称：MoveCardBatch
   功    能：构造不携带合法选择的回应。
-  输入参数：result：拒绝原因。
+  输入参数：state：战斗状态，通过引用传入；owner：玩家身份；seen：已见过的条目；source：牌区；
+            destination：移动后的目标牌区。
   返 回 值：ChoiceReply。
   说    明：不修改会话。
  ***************************************************************************/
@@ -229,6 +241,13 @@ ChoiceMoveResult MoveCardBatch(BattleState& state, PlayerId owner,
                                const std::vector<ChoiceOption>& seen,
                                CardZone source, CardZone destination);
 
+/***************************************************************************
+  函数名称：Reject
+  功    能：构造一条拒绝命令的内部结果。
+  输入参数：result：上一步的处理结果。
+  返 回 值：带指定错误码的 Rejected 结果。
+  说    明：拒绝分支不请求发布新帧。
+ ***************************************************************************/
 ChoiceReply Reject(ChoiceReplyResult result) { return {result, std::nullopt}; }
 
 }  // namespace
@@ -236,7 +255,10 @@ ChoiceReply Reject(ChoiceReplyResult result) { return {result, std::nullopt}; }
 /***************************************************************************
   函数名称：ChoiceSession::Open
   功    能：建立一次合法选择请求。
-  输入参数：state、owner、rule。
+  输入参数：state：战斗状态；owner：玩家身份；rule：限制候选和选择数量的规则；
+            allowed_definitions：允许出现的卡牌定义集合；
+            allowed_instances：允许选择的实例集合；generated_options：生成选项；
+            exclude_deck_bound：是否排除绑定永久牌组的牌。
   返 回 值：请求状态。
   说    明：空结果和不足候选不消耗编号；不自动替玩家选择。
  ***************************************************************************/
@@ -306,9 +328,10 @@ ChoiceOpenResult ChoiceSession::Open(
 /***************************************************************************
   函数名称：ChoiceSession::Submit
   功    能：验证身份、请求、数量、重复值和候选有效性。
-  输入参数：state、battle、request、owner、values。
+  输入参数：state：战斗状态；battle：战斗场次；request：选择请求编号；owner：玩家身份；
+            values：按选择顺序提交的选项。
   返 回 值：合法值副本或明确拒绝原因。
-  说    明：只有最后一步成功才清空 pending；错误回应可重试。
+  说    明：只有最后一步成功才清空pending；错误回应可重试。
  ***************************************************************************/
 ChoiceReply ChoiceSession::Submit(const BattleState& state, BattleId battle,
                                   ChoiceRequestId request, PlayerId owner,
@@ -366,7 +389,7 @@ ChoiceReply ChoiceSession::Submit(const BattleState& state, BattleId battle,
   功    能：关闭会话并清除未消费请求。
   输入参数：无。
   返 回 值：无。
-  说    明：原请求不能恢复，后续 Open 也拒绝。
+  说    明：原请求不能恢复，后续Open也拒绝。
  ***************************************************************************/
 void ChoiceSession::Abort() noexcept {
   pending_.reset();
@@ -375,10 +398,10 @@ void ChoiceSession::Abort() noexcept {
 
 /***************************************************************************
   函数名称：MoveSelectedHandCards
-  功    能：检查已选手牌，借助 CardPileSystem 准备整批移动。
-  输入参数：state、selection、destination。
+  功    能：检查已选手牌，借助CardPileSystem准备整批移动。
+  输入参数：state：战斗状态，通过引用传入；selection：已确认的选择结果；destination：移动后的目标牌区。
   返 回 值：移动或拒绝/故障。
-  说    明：先在战斗副本调用既有 Move；只提交本玩家牌区，保留其他字段。
+  说    明：先在战斗副本调用既有Move；只提交本玩家牌区，保留其他字段。
  ***************************************************************************/
 ChoiceMoveResult MoveSelectedHandCards(BattleState& state,
                                        const ChoiceSelection& selection,
@@ -420,9 +443,10 @@ namespace {
 /***************************************************************************
   函数名称：MoveCardBatch
   功    能：将已校验实例按稳定顺序原子地移动到目的牌区。
-  输入参数：state、owner、seen、source、destination。
+  输入参数：state：战斗状态，通过引用传入；owner：玩家身份；seen：已见过的条目；source：牌区；
+            destination：移动后的目标牌区。
   返 回 值：移动结果。
-  说    明：仅可信规则调用；复用单张 Move 并在成功后提交整批状态。
+  说    明：仅可信规则调用；复用单张Move并在成功后提交整批状态。
  ***************************************************************************/
 ChoiceMoveResult MoveCardBatch(BattleState& state, PlayerId owner,
                                const std::vector<ChoiceOption>& seen,
@@ -461,8 +485,8 @@ ChoiceMoveResult MoveCardBatch(BattleState& state, PlayerId owner,
   函数名称：ValidAutomaticCardSelection
   功    能：校验自动选牌模式、来源和去向。
   输入参数：spec：可信静态规格。
-  返 回 值：合法返回 true。
-  说    明：All 不批量入手，避免未约定的满手截断策略。
+  返 回 值：合法返回true。
+  说    明：All不批量入手，避免未约定的满手截断策略。
  ***************************************************************************/
 bool ValidAutomaticCardSelection(const AutomaticCardSelectionSpec& spec) {
   const auto source = ChoiceSourceZone(spec.domain);
@@ -486,9 +510,9 @@ bool ValidAutomaticCardSelection(const AutomaticCardSelectionSpec& spec) {
 /***************************************************************************
   函数名称：ApplyAutomaticCardSelection
   功    能：在当前真实牌区筛选并随机选一张或全部，原子提交移牌。
-  输入参数：state、owner、spec。
+  输入参数：state：战斗状态，通过引用传入；owner：玩家身份；spec：待解释的效果规格。
   返 回 值：成功、关闭或故障。
-  说    明：随机源按席位隔离；0/1 候选不消耗随机数；结果按本次覆盖。
+  说    明：随机源按席位隔离；0/1候选不消耗随机数；结果按本次覆盖。
  ***************************************************************************/
 ChoiceMoveResult ApplyAutomaticCardSelection(
     BattleState& state, PlayerId owner,

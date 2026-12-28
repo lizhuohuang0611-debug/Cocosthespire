@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：CardRewardTests.cpp
+  功    能：验证战后选牌奖励相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 ActionExecutor、ContentAssembly、DrawSystem 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <iostream>
 #include <set>
@@ -20,15 +27,41 @@ namespace {
 using namespace cts::battle;
 using namespace cts::content;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  类型名称：Random
+  功    能：保存随机相关的选择、边界。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct Random : DecisionRandom {
+  /***************************************************************************
+    函数名称：Random
+    功    能：初始化 Random 对象，接收values。
+    输入参数：values：按选择顺序提交的选项，默认为 {}。
+    返 回 值：无。
+    说    明：由 Random 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit Random(std::vector<unsigned> values = {})
       : choices(std::move(values)) {}
   std::vector<unsigned> choices;
   std::vector<unsigned> bounds;
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：覆写基类的 uniformIndex 接口。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     const auto i = bounds.size();
     bounds.push_back(count);
@@ -36,6 +69,13 @@ struct Random : DecisionRandom {
   }
 };
 
+/***************************************************************************
+  函数名称：ShopAndTransforms
+  功    能：商店与变换。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、RewardCards、ColorlessShop。
+ ***************************************************************************/
 void ShopAndTransforms() {
   constexpr auto colorless = CardPool::Colorless;
   Check(RewardCards(colorless, false, Rarity::Uncommon).size() == 38 &&
@@ -96,6 +136,13 @@ void ShopAndTransforms() {
         "仅限战斗的诱惑不能加入永久牌组");
 }
 
+/***************************************************************************
+  函数名称：PlayablePools
+  功    能：可执行候选池。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 checkPool、PlayableRewardCards、Check。
+ ***************************************************************************/
 void PlayablePools() {
   // 角色稀有牌列出全部正式候选，其余清单保留已验收的最低集合。
   const auto checkPool = [](CardPool pool, Rarity rarity,
@@ -218,6 +265,13 @@ void PlayablePools() {
   }
 }
 
+/***************************************************************************
+  函数名称：GenerationPools
+  功    能：生成候选池。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 GenerateCardChoices、Check、FindCardInfo。
+ ***************************************************************************/
 void GenerationPools() {
   Random rng;
   const auto discover = GenerateCardChoices(Generation::Discovery,
@@ -262,6 +316,13 @@ void GenerationPools() {
         "无色池不是角色奖励池");
 }
 
+/***************************************************************************
+  函数名称：StageRewards
+  功    能：章节奖励。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 rewards.OpenCards、Check、rewards.Open。
+ ***************************************************************************/
 void StageRewards() {
   BossRewards rewards;
   Random random;
@@ -304,6 +365,13 @@ void StageRewards() {
         "金冠仅减少稀有选牌，跳过后仍应展示遗物");
 }
 
+/***************************************************************************
+  函数名称：FirstEncounter
+  功    能：首个遭遇。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 AncientOffer::Draw、offer.Confirm、Check。
+ ***************************************************************************/
 void FirstEncounter() {
   // 验证 B08 的特殊开局确实应用了扣血、删牌和升级，而非回退到默认初始牌组。
   Random draws({6, 7, 0});
@@ -369,6 +437,13 @@ void FirstEncounter() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行战后选牌奖励相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     ShopAndTransforms();

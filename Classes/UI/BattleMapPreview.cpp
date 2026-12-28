@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：BattleMapPreview.cpp
+  功    能：实现构造战斗内地图预览。
+  调用关系：BattleScene、MapScene、RewardScene 引用本文件的实现，
+            主要使用 ArtCatalog、WireTypes、Theme 中的声明。
+  说    明：对应 BattleMapPreview.h 的接口，文件内辅助逻辑服务于构造战斗内地图预览。
+ ***************************************************************************/
 #include "UI/ArtCatalog.h"
 #include "UI/BattleMapPreview.h"
 
@@ -24,6 +31,11 @@ constexpr float kColumnGap = 111.0f;
 constexpr float kGraphHeight = 330.0f;
 constexpr float kMaxFloorGap = 112.0f;
 
+/***************************************************************************
+  类型名称：RoomStyle
+  功    能：保存房间样式相关的类型、图标、颜色。
+  说    明：包含 type、icon、color 字段。
+ ***************************************************************************/
 struct RoomStyle {
   RoomType type;
   int icon;
@@ -43,6 +55,13 @@ const RoomStyle kRoomStyles[] = {
     {RoomType::Dragon, 7, "巨龙", {150, 52, 64}},
 };
 
+/***************************************************************************
+  函数名称：StyleFor
+  功    能：取得样式对应。
+  输入参数：type：要处理的类别。
+  返 回 值：房间样式的引用。
+  说    明：用于界面控件中的构造战斗内地图预览。
+ ***************************************************************************/
 const RoomStyle& StyleFor(RoomType type) {
   for (const auto& style : kRoomStyles) {
     if (style.type == type) {
@@ -54,6 +73,15 @@ const RoomStyle& StyleFor(RoomType type) {
   return kUnknown;
 }
 
+/***************************************************************************
+  函数名称：AddLabel
+  功    能：添加标签。
+  输入参数：root：本轮执行的根行为；text：待处理的文本；size：本次处理的大小；position：目标位置；
+            color：显示颜色，默认为 theme::kText；anchor_x：anchorX值，
+            默认为 0.5f。
+  返 回 值：无。
+  说    明：处理过程中调用 theme::MakeLabel、label->setAnchorPoint、Vec2。
+ ***************************************************************************/
 void AddLabel(Node* root, const std::string& text, float size,
               const Vec2& position, const Color3B& color = theme::kText,
               float anchor_x = 0.5f) {
@@ -63,11 +91,26 @@ void AddLabel(Node* root, const std::string& text, float size,
   root->addChild(label, 3);
 }
 
+/***************************************************************************
+  函数名称：HasMapPosition
+  功    能：检查是否存在地图位置。
+  输入参数：node：当前章节的房间编号。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：用于界面控件中的构造战斗内地图预览。
+ ***************************************************************************/
 bool HasMapPosition(const BattleMapNode& node) {
   return node.column >= 1 && node.column <= kColumnCount && node.floor >= 1 &&
          node.floor <= kMaxFloors;
 }
 
+/***************************************************************************
+  函数名称：DrawRoom
+  功    能：抽牌房间。
+  输入参数：ink：墨水；position：目标位置；radius：半径；fill：填充颜色；visited：是否已访问；
+            current：是否当前记录。
+  返 回 值：无。
+  说    明：处理过程中调用 theme::ToColor4F、Color3B、ink->drawSolidCircle。
+ ***************************************************************************/
 void DrawRoom(DrawNode* ink, const Vec2& position, float radius,
               const Color3B& fill, bool visited, bool current) {
   const auto gold = theme::ToColor4F(theme::kGold);
@@ -80,6 +123,13 @@ void DrawRoom(DrawNode* ink, const Vec2& position, float radius,
   }
 }
 
+/***************************************************************************
+  函数名称：DrawLegend
+  功    能：抽牌图例。
+  输入参数：root：本轮执行的根行为；panel：容纳控件的面板；ink：墨水。
+  返 回 值：无。
+  说    明：处理过程中调用 panel->drawSegment、Vec2、AddLabel。
+ ***************************************************************************/
 void DrawLegend(Node* root, DrawNode* panel, DrawNode* ink) {
   panel->drawSegment(Vec2(213.0f, -205.0f), Vec2(213.0f, 174.0f), 0.75f,
                      theme::kPanelBorder);
@@ -106,6 +156,13 @@ void DrawLegend(Node* root, DrawNode* panel, DrawNode* ink) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CreateBattleMapPreview
+  功    能：创建战斗地图预览。
+  输入参数：map：当前章节地图。
+  返 回 值：创建的战斗地图预览节点指针。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Node* CreateBattleMapPreview(const cts::protocol::BattleMapView& map) {
   auto* root = Node::create();
   auto* panel = DrawNode::create();

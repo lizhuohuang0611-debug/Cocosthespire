@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：TutorialOverlay.cpp
+  功    能：实现在场景上叠加教程提示和操作引导。
+  调用关系：SceneRouter、BattleScene、MapScene 引用本文件的实现，
+            主要使用 BattleViewState、Constants、SceneRouter 中的声明。
+  说    明：对应 TutorialOverlay.h 的接口，文件内辅助逻辑服务于在场景上叠加教程提示和操作引导。
+ ***************************************************************************/
 #include "UI/TutorialOverlay.h"
 
 #include <algorithm>
@@ -16,6 +23,14 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
+/***************************************************************************
+  函数名称：AddButton
+  功    能：计算扁平按钮中的添加按钮。
+  输入参数：parent：容纳控件的父节点；text：待处理的文本；pos：目标位置；width：宽度；click：点击事件；
+            accent：是否强调，默认为 false。
+  返 回 值：扁平按钮指针。
+  说    明：处理过程中调用 FlatButton::Create、Size、button->SetFontSize。
+ ***************************************************************************/
 FlatButton* AddButton(Node* parent, const char* text, const Vec2& pos,
                       float width, const std::function<void()>& click,
                       bool accent = false) {
@@ -27,12 +42,26 @@ FlatButton* AddButton(Node* parent, const char* text, const Vec2& pos,
   return button;
 }
 
+/***************************************************************************
+  函数名称：Skippable
+  功    能：可跳过。
+  输入参数：step：当前步骤。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：用于界面控件中的在场景上叠加教程提示和操作引导。
+ ***************************************************************************/
 bool Skippable(TutorialStep step) {
   return step == TutorialStep::Hand || step == TutorialStep::Attack ||
          step == TutorialStep::Status || step == TutorialStep::Guard ||
          step == TutorialStep::EndTurn || step == TutorialStep::NewRound;
 }
 
+/***************************************************************************
+  函数名称：SuggestedCard
+  功    能：取得推荐牌。
+  输入参数：battle：战斗界面状态；guard：是否保护。
+  返 回 值：推荐牌对应的文本。
+  说    明：用于界面控件中的在场景上叠加教程提示和操作引导。
+ ***************************************************************************/
 std::string SuggestedCard(const BattleViewState* battle, bool guard) {
   if (!battle) return {};
   const auto card = std::find_if(
@@ -47,6 +76,13 @@ std::string SuggestedCard(const BattleViewState* battle, bool guard) {
          (guard ? " 格挡" : " 伤害");
 }
 
+/***************************************************************************
+  函数名称：DescribeIntent
+  功    能：生成意图的说明文本。
+  输入参数：battle：战斗界面状态。
+  返 回 值：用于界面展示的中文说明。
+  说    明：用于界面控件中的在场景上叠加教程提示和操作引导。
+ ***************************************************************************/
 std::string DescribeIntent(const BattleViewState* battle) {
   if (!battle) return {};
   for (const auto& enemy : battle->enemies) {
@@ -61,6 +97,13 @@ std::string DescribeIntent(const BattleViewState* battle) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：TutorialOverlay::Create
+  功    能：创建教程覆盖层。
+  输入参数：tutorial：教程上下文。
+  返 回 值：创建的教程覆盖层节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 TutorialOverlay* TutorialOverlay::Create(
     std::shared_ptr<TutorialRunContext> tutorial) {
   auto* overlay = new (std::nothrow) TutorialOverlay();
@@ -72,6 +115,13 @@ TutorialOverlay* TutorialOverlay::Create(
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：TutorialOverlay::Init
+  功    能：初始化教程覆盖层的界面节点和交互状态。
+  输入参数：tutorial：教程上下文。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：处理过程中调用 Node::init、Node::create、addChild。
+ ***************************************************************************/
 bool TutorialOverlay::Init(std::shared_ptr<TutorialRunContext> tutorial) {
   if (!tutorial || !Node::init()) return false;
   tutorial_ = std::move(tutorial);
@@ -107,6 +157,13 @@ bool TutorialOverlay::Init(std::shared_ptr<TutorialRunContext> tutorial) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：TutorialOverlay::ToggleHelp
+  功    能：切换帮助。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content_->setVisible、compact_panel_->setVisible、hide_->SetText。
+ ***************************************************************************/
 void TutorialOverlay::ToggleHelp() {
   hidden_ = !hidden_;
   content_->setVisible(!hidden_);
@@ -114,6 +171,13 @@ void TutorialOverlay::ToggleHelp() {
   hide_->SetText(hidden_ ? "显示提示" : "隐藏提示");
 }
 
+/***************************************************************************
+  函数名称：TutorialOverlay::Confirm
+  功    能：确认当前教程提示。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 controller.Step、controller.InspectIntent、controller.Acknowledge。
+ ***************************************************************************/
 void TutorialOverlay::Confirm() {
   auto& controller = tutorial_->controller;
   if (controller.Step() == TutorialStep::Guard)
@@ -122,6 +186,13 @@ void TutorialOverlay::Confirm() {
     controller.Acknowledge();
 }
 
+/***************************************************************************
+  函数名称：TutorialOverlay::Refresh
+  功    能：更新的显示状态。
+  输入参数：battle：战斗界面状态。
+  返 回 值：无。
+  说    明：处理过程中调用 controller.Step、SuggestedCard、controller.StatusReady。
+ ***************************************************************************/
 void TutorialOverlay::Refresh(const BattleViewState* battle) {
   const auto& controller = tutorial_->controller;
   const auto step = controller.Step();
@@ -240,6 +311,13 @@ void TutorialOverlay::Refresh(const BattleViewState* battle) {
   skip_->setVisible(Skippable(step));
 }
 
+/***************************************************************************
+  函数名称：TutorialOverlay::CreateEndScene
+  功    能：创建教程覆盖层。
+  输入参数：success：是否成功。
+  返 回 值：创建的教程覆盖层节点指针。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* TutorialOverlay::CreateEndScene(bool success) {
   auto* scene = Scene::create();
   auto* layer = Layer::create();

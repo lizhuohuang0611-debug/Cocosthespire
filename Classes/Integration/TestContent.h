@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：TestContent.h
+  功    能：提供测试所需的战斗内容。
+  调用关系：LocalBattleView 引用本文件的声明，
+            主要使用 BattleApi、GameTypes、StatusIds 中的声明。
+  说    明：使用 BattleApi、GameTypes 定义的类型表达接口适配数据。
+ ***************************************************************************/
 #pragma once
 
 // 正式内容注册表完成前的独立测试装配（对应 toC.md 的「测试角色及敌人配置」）。
@@ -23,6 +30,11 @@ inline constexpr battle::EnemyDefinitionId kTestEnemy{1};
 inline constexpr battle::EnemyPolicyId kTestPolicy{1};
 
 // 与 MockContent 的卡牌一一对应。
+/***************************************************************************
+  类型名称：TestCard
+  功    能：区分测试牌的取值。
+  说    明：取值包括 kStrike、kDefend、kBash、kSurvivor、kCleave 等。
+ ***************************************************************************/
 enum class TestCard : std::uint32_t {
   kStrike = 1,
   kDefend = 2,
@@ -38,6 +50,11 @@ enum class TestCard : std::uint32_t {
   kShrug = 12
 };
 
+/***************************************************************************
+  类型名称：TestCardSpec
+  功    能：描述测试牌效果的参数。
+  说    明：包含 id、type、target 字段。
+ ***************************************************************************/
 struct TestCardSpec {
   std::uint32_t id;
   const char* name;
@@ -47,6 +64,13 @@ struct TestCardSpec {
 };
 
 // 攻击牌基础伤害（与描述文字一致），供界面按力量加成显示绿字。
+/***************************************************************************
+  函数名称：TestCardDamage
+  功    能：测试牌伤害。
+  输入参数：id：待定位的32 位无符号整数。
+  返 回 值：测试牌伤害。
+  说    明：用于接口适配中的提供测试所需的战斗内容。
+ ***************************************************************************/
 inline int TestCardDamage(std::uint32_t id) {
   switch (id) {
     case 1:
@@ -66,6 +90,13 @@ inline int TestCardDamage(std::uint32_t id) {
   }
 }
 
+/***************************************************************************
+  函数名称：TestCardSpecs
+  功    能：测试牌规格。
+  输入参数：无。
+  返 回 值：测试牌规格列表的引用。
+  说    明：用于接口适配中的提供测试所需的战斗内容。
+ ***************************************************************************/
 inline const std::vector<TestCardSpec>& TestCardSpecs() {
   static const std::vector<TestCardSpec> specs = {
       {1, "打击", "造成 6 点伤害。", CardType::kAttack,
@@ -92,6 +123,13 @@ inline const std::vector<TestCardSpec>& TestCardSpecs() {
   return specs;
 }
 
+/***************************************************************************
+  函数名称：FindTestCardSpec
+  功    能：查找测试牌规格。
+  输入参数：id：卡牌定义编号。
+  返 回 值：测试牌规格指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 TestCardSpecs。
+ ***************************************************************************/
 inline const TestCardSpec* FindTestCardSpec(battle::CardDefinitionId id) {
   for (const auto& spec : TestCardSpecs()) {
     if (spec.id == static_cast<std::uint32_t>(id)) {
@@ -101,6 +139,13 @@ inline const TestCardSpec* FindTestCardSpec(battle::CardDefinitionId id) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FindTestCardId
+  功    能：查找测试牌编号。
+  输入参数：name：标识对象的名称。
+  返 回 值：查找测试牌编号。
+  说    明：处理过程中调用 TestCardSpecs。
+ ***************************************************************************/
 inline std::uint32_t FindTestCardId(const std::string& name) {
   for (const auto& spec : TestCardSpecs()) {
     if (name == spec.name) {
@@ -111,10 +156,29 @@ inline std::uint32_t FindTestCardId(const std::string& name) {
 }
 
 // 固定伤害攻击，按最低 HP 选择目标。正式敌人策略由 B 提供。
+/***************************************************************************
+  类型名称：TestPolicy
+  功    能：保存测试策略相关的伤害。
+  说    明：继承 battle::IEnemyPolicy，实现 plan。
+ ***************************************************************************/
 class TestPolicy final : public battle::IEnemyPolicy {
  public:
+  /***************************************************************************
+    函数名称：TestPolicy
+    功    能：初始化 TestPolicy 对象，接收伤害。
+    输入参数：damage：本次伤害。
+    返 回 值：无。
+    说    明：由 TestPolicy 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit TestPolicy(int damage) : damage_(damage) {}
 
+  /***************************************************************************
+    函数名称：plan
+    功    能：根据当前战斗信息生成敌人行动计划。
+    输入参数：未命名参数：用于规划的只读敌方决策视图；未命名参数：由核心提供的随机源。
+    返 回 值：包含招式和目标的敌方计划。
+    说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
+   ***************************************************************************/
   battle::EnemyPlan plan(const battle::EnemyDecisionView&,
                          battle::DecisionRandom&) const override {
     return {1,
@@ -129,8 +193,21 @@ class TestPolicy final : public battle::IEnemyPolicy {
 };
 
 // 与 A 的 tests/core/EventTestRegistry.h 同构的最小可信内容库。
+/***************************************************************************
+  类型名称：TestRegistry
+  功    能：保存测试注册表相关的角色、敌人、policies。
+  说    明：继承 battle::ContentRegistry，
+            实现 findCard、findCharacter、findRelic。
+ ***************************************************************************/
 class TestRegistry final : public battle::ContentRegistry {
  public:
+  /***************************************************************************
+    函数名称：TestRegistry
+    功    能：初始化 TestRegistry 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 make_attack、make_block。
+   ***************************************************************************/
   TestRegistry() {
     character_.id = kTestCharacter;
     character_.baseMaxHp = 80;
@@ -228,6 +305,13 @@ class TestRegistry final : public battle::ContentRegistry {
     cards_.push_back(shrug);
   }
 
+  /***************************************************************************
+    函数名称：findCard
+    功    能：按定义编号查找牌。
+    输入参数：id：卡牌定义编号。
+    返 回 值：指向对应牌的借用指针，未找到时返回 nullptr。
+    说    明：遇到不满足条件的输入时提前返回 nullptr。
+   ***************************************************************************/
   const battle::CardDefinition* findCard(
       battle::CardDefinitionId id) const override {
     for (const auto& card : cards_) {
@@ -238,16 +322,37 @@ class TestRegistry final : public battle::ContentRegistry {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findCharacter 接口。
+   ***************************************************************************/
   const battle::CharacterDefinition* findCharacter(
       battle::CharacterDefinitionId id) const override {
     return id == kTestCharacter ? &character_ : nullptr;
   }
 
+  /***************************************************************************
+    函数名称：findRelic
+    功    能：按定义编号查找遗物。
+    输入参数：未命名参数：遗物定义编号。
+    返 回 值：指向对应遗物的借用指针，未找到时返回 nullptr。
+    说    明：以 nullptr 为依据。
+   ***************************************************************************/
   const battle::RelicDefinition* findRelic(
       battle::RelicDefinitionId) const override {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const battle::EnemyDefinition* findEnemy(
       battle::EnemyDefinitionId id) const override {
     for (const auto& enemy : enemies_) {
@@ -258,6 +363,13 @@ class TestRegistry final : public battle::ContentRegistry {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findEnemyPolicy 接口。
+   ***************************************************************************/
   const battle::IEnemyPolicy* findEnemyPolicy(
       battle::EnemyPolicyId id) const override {
     const auto index = static_cast<std::size_t>(id);
@@ -265,6 +377,13 @@ class TestRegistry final : public battle::ContentRegistry {
                                                    : nullptr;
   }
 
+  /***************************************************************************
+    函数名称：findRule
+    功    能：按定义编号查找规则。
+    输入参数：未命名参数：内容规则编号。
+    返 回 值：指向对应规则的借用指针，未找到时返回 nullptr。
+    说    明：以 nullptr 为依据。
+   ***************************************************************************/
   const battle::IContentRule* findRule(battle::ContentRuleId) const override {
     return nullptr;
   }
@@ -278,6 +397,14 @@ class TestRegistry final : public battle::ContentRegistry {
 
 // 用界面选定的牌组构造入场记录，保证战斗内牌组与角色选择/奖励界面一致。
 // 遭遇按《地图生成系统设计》：前 4 层或前两场普通战斗必为弱怪；之后按层数概率抽强怪。
+/***************************************************************************
+  函数名称：MakeSetupFromDeck
+  功    能：构造入场配置来源牌组。
+  输入参数：deck：玩家永久牌组；hp：当前生命值；max_hp：生命上限；node_type：地图节点类型；act：行动；
+            floor：地图楼层；normal_battles：常规战斗。
+  返 回 值：入场配置。
+  说    明：处理过程中调用 FindTestCardId。
+ ***************************************************************************/
 inline battle::BattleSetup MakeSetupFromDeck(const std::vector<CardData>& deck,
                                              int hp, int max_hp,
                                              NodeType node_type, int act,
@@ -335,6 +462,13 @@ inline battle::BattleSetup MakeSetupFromDeck(const std::vector<CardData>& deck,
   return setup;
 }
 
+/***************************************************************************
+  函数名称：SharedTestRegistry
+  功    能：取得共享测试注册表。
+  输入参数：无。
+  返 回 值：测试注册表的引用。
+  说    明：以 registry 为依据。
+ ***************************************************************************/
 inline TestRegistry& SharedTestRegistry() {
   static TestRegistry registry;
   return registry;

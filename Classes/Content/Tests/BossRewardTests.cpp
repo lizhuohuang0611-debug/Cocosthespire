@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：BossRewardTests.cpp
+  功    能：验证首领奖励相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 CardCatalog、BossRewards、RelicRegistry 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <cstdint>
 #include <initializer_list>
 #include <iostream>
@@ -12,22 +19,60 @@ namespace {
 using namespace cts::battle;
 using namespace cts::content;
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
 // 脚本同时验证每次抽取的池大小和抽取顺序，不用概率阈值判定测试结果。
+/***************************************************************************
+  类型名称：Draw
+  功    能：保存抽牌相关的数量。
+  说    明：包含 count 字段。
+ ***************************************************************************/
 struct Draw {
   std::uint32_t count, index;
 };
+/***************************************************************************
+  类型名称：Script
+  功    能：保存脚本相关的抽牌、下一项。
+  说    明：继承 DecisionRandom，实现 uniformIndex、Done。
+ ***************************************************************************/
 class Script final : public DecisionRandom {
  public:
+  /***************************************************************************
+    函数名称：Script
+    功    能：初始化 Script 对象，接收抽牌。
+    输入参数：draws：抽牌。
+    返 回 值：无。
+    说    明：由 Script 提供，使用当前实例的状态。
+   ***************************************************************************/
   Script(std::initializer_list<Draw> draws) : draws_(draws) {}
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：处理过程中调用 Require、Done。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     Require(!Done() && count == draws_[next_].count,
             "抽取次数或候选池大小不符");
     return draws_[next_++].index;
   }
+  /***************************************************************************
+    函数名称：Done
+    功    能：完成。
+    输入参数：无。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：以 next_ == draws_.size() 为依据，返回值随当前状态变化。
+   ***************************************************************************/
   bool Done() const { return next_ == draws_.size(); }
 
  private:
@@ -35,6 +80,13 @@ class Script final : public DecisionRandom {
   std::size_t next_ = 0;
 };
 
+/***************************************************************************
+  函数名称：CheckCatalog
+  功    能：验证目录的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BossRelicId、GeneralBossRelicId、BossRelicCatalog。
+ ***************************************************************************/
 void CheckCatalog() {
   static_assert(BossRelicId(StageBoss::Minotaur, 2) == RelicDefinitionId{2052});
   static_assert(GeneralBossRelicId(19) == RelicDefinitionId{3019});
@@ -62,6 +114,13 @@ void CheckCatalog() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckProgress
+  功    能：验证进度的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 StarterDeck、Require、rewards.Open。
+ ***************************************************************************/
 void CheckProgress() {
   const auto deck = StarterDeck(CardPool::Ironclad);
   const auto a = StageBoss::Taotie, b = StageBoss::Giant, c = StageBoss::Angel;
@@ -121,6 +180,13 @@ void CheckProgress() {
           "第三阶段仍应且只能选一次");
 }
 
+/***************************************************************************
+  函数名称：CheckAllBossPools
+  功    能：验证全部首领候选池的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 StarterDeck、rewards.Open、Require。
+ ***************************************************************************/
 void CheckAllBossPools() {
   const auto deck = StarterDeck(CardPool::Silent);
   for (const auto& route :
@@ -149,6 +215,13 @@ void CheckAllBossPools() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckPublishedMedusaPool
+  功    能：验证已发布美杜莎候选池的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BossRelicCatalog、LookupRelic、Require。
+ ***************************************************************************/
 void CheckPublishedMedusaPool() {
   // 保留上面的完整设计池测试；实机首领三栏只接收已经发布的候选。
   std::vector<RelicDefinitionId> unavailable;
@@ -177,6 +250,13 @@ void CheckPublishedMedusaPool() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckDeckAndStamp
+  功    能：验证牌组与状态标记的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、FindCardInfo、Require。
+ ***************************************************************************/
 void CheckDeckAndStamp() {
   const auto basic = CardId(CardPool::Ironclad, 3);  // 痛击不是打击或防御
   const auto rare = CardId(CardPool::Ironclad, 311);
@@ -288,6 +368,13 @@ void CheckDeckAndStamp() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckExhaustion
+  功    能：验证消耗的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BossRelicCatalog、Require、rewards.Open。
+ ***************************************************************************/
 void CheckExhaustion() {
   const auto boss = StageBoss::Taotie;
   BossRewards rewards;
@@ -306,6 +393,13 @@ void CheckExhaustion() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行首领奖励相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckCatalog();

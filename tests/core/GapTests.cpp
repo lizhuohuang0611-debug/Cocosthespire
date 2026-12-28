@@ -1,8 +1,8 @@
 ﻿/***************************************************************************
   文件名称：GapTests.cpp
-  功    能：验证 P6 扩展通过真实 BattleSystem、命令去重及 D 编解码。
-  调用关系：CTest 的 cts_gap_tests；链接生产核心和协议库。
-  说    明：测试内容使用已有 EventTestRegistry，不修改 B 的正式注册表。
+  功    能：检查公开战斗接口中的资源和牌堆操作。
+  调用关系：CTest的cts_gap_tests；链接生产核心和协议库。
+  说    明：测试内容使用已有EventTestRegistry，不修改B的正式注册表。
  ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
@@ -16,6 +16,13 @@
 #include "Protocol/Codec.h"
 #include "EventTestRegistry.h"
 
+/***************************************************************************
+  函数名称：RunGapRuleTests
+  功    能：执行缺口规则测试用例。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由测试入口调用，汇总本组检查结果。
+ ***************************************************************************/
 void RunGapRuleTests();
 namespace {
 namespace b = cts::battle;
@@ -24,15 +31,22 @@ namespace p = cts::protocol;
 namespace f = cts::test::event_fixture;
 
 /***************************************************************************
-  函数名称：Require / FindCard / Count
-  功    能：检查结果、查找真实公开手牌并统计特定事件。
-  输入参数：条件及说明、快照与定义、公开帧。
-  返 回 值：无、CardInstanceId、事件数量。
-  说    明：不从内部状态或定义 ID 伪造卡实例。
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
  ***************************************************************************/
 void Require(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
+/***************************************************************************
+  函数名称：FindCard
+  功    能：计算b牌实例编号中的查找牌。
+  输入参数：snap：b战斗快照参数；def：定义。
+  返 回 值：对应的卡牌实例编号。
+  说    明：处理过程中调用 Require。
+ ***************************************************************************/
 b::CardInstanceId FindCard(const b::BattleSnapshot& snap,
                            b::CardDefinitionId def) {
   const auto& hand = snap.players.at(0).hand;
@@ -42,6 +56,13 @@ b::CardInstanceId FindCard(const b::BattleSnapshot& snap,
   Require(it != hand.end(), "Expected card absent");
   return it->id;
 }
+/***************************************************************************
+  函数名称：Count
+  功    能：获取数量信息。
+  输入参数：frame：当前状态帧。
+  返 回 值：数量。
+  说    明：供缺口相关用例使用。
+ ***************************************************************************/
 template <typename Event>
 std::size_t Count(const b::BattleFrame& frame) {
   return static_cast<std::size_t>(std::count_if(
@@ -53,9 +74,9 @@ std::size_t Count(const b::BattleFrame& frame) {
 /***************************************************************************
   函数名称：CheckWire
   功    能：将实际战斗帧转换、编码、解码并还原，核对两个新增事件及帧内容。
-  输入参数：实际房主帧。
-  返 回 值：无；任何字段不一致抛异常。
-  说    明：使用 D 的正式 Codec 和 ProtocolConversions，不模拟网络数据格式。
+  输入参数：frame：当前状态帧。
+  返 回 值：无。
+  说    明：使用D的正式Codec和ProtocolConversions，不模拟网络数据格式。
  ***************************************************************************/
 void CheckWire(const b::BattleFrame& frame) {
   const auto protocol_frame = n::ToProtocol(frame);
@@ -96,8 +117,8 @@ void CheckWire(const b::BattleFrame& frame) {
   函数名称：CheckPublicResources
   功    能：验证一张真实注册定义在公共出牌入口中回能、治疗及重复提交。
   输入参数：无。
-  返 回 值：无；失败抛异常。
-  说    明：测试卡仅用于行为验收，不伪装成 B 已发布卡牌。
+  返 回 值：无。
+  说    明：测试卡仅用于行为验收，不伪装成B已发布卡牌。
  ***************************************************************************/
 void CheckPublicResources() {
   f::Registry registry;
@@ -141,10 +162,10 @@ void CheckPublicResources() {
 
 /***************************************************************************
   函数名称：CheckPublicTopDeck
-  功    能：使用完整 P5B 选择挂起链，将一张手牌置顶并立即抽回。
+  功    能：验证公开堆顶牌组的行为。
   输入参数：无。
-  返 回 值：无；失败抛异常。
-  说    明：验证真实实例身份、公开事件和恢复后的顺序，不直接写 BattleState。
+  返 回 值：无。
+  说    明：验证真实实例身份、公开事件和恢复后的顺序，不直接写BattleState。
  ***************************************************************************/
 void CheckPublicTopDeck() {
   f::Registry registry;
@@ -204,10 +225,10 @@ void CheckPublicTopDeck() {
 
 /***************************************************************************
   函数名称：main
-  功    能：运行全部 P6 缺口测试并报告实际失败。
+  功    能：检查公开战斗接口中的资源和牌堆操作。
   输入参数：无。
-  返 回 值：全部通过为 0，否则 1。
-  说    明：任何异常不冒充通过，独立场景继续运行。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
  ***************************************************************************/
 int main() {
   bool ok = true;

@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：OnlineLobbyTests.cpp
-  功    能：验证联机大厅的发现、加入、准备及战斗同步，包括手牌重放显示。
-  调用关系：独立 CTest 目标 cts_online_lobby_tests；仅本机回环真实 TCP/UDP。
-  说    明：使用临时 UDP 发现端口，避免与本机其他测试或真实房间冲突。
+  功    能：验证联机大厅相关的行为和边界条件。
+  调用关系：独立CTest目标cts_online_lobby_tests；仅本机回环真实TCP/UDP。
+  说    明：使用临时UDP发现端口，避免与本机其他测试或真实房间冲突。
  ***************************************************************************/
 #include <algorithm>
 #include <chrono>
@@ -45,12 +45,31 @@ namespace {
 namespace network = cts::network;
 namespace protocol = cts::protocol;
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：condition：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  类型名称：OnlineTestDirectory
+  功    能：保存联机测试目录相关的路径。
+  说    明：包含 path 字段。
+ ***************************************************************************/
 struct OnlineTestDirectory {
   std::filesystem::path path;
+  /***************************************************************************
+    函数名称：OnlineTestDirectory
+    功    能：初始化 OnlineTestDirectory 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   OnlineTestDirectory() {
     std::random_device random;
     const auto root = std::filesystem::temp_directory_path();
@@ -65,20 +84,46 @@ struct OnlineTestDirectory {
     throw std::runtime_error(
         "Could not reserve an isolated TCP lobby test directory");
   }
+  /***************************************************************************
+    函数名称：~OnlineTestDirectory
+    功    能：结束 OnlineTestDirectory 对象的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：由 OnlineTestDirectory 提供，使用当前实例的状态。
+   ***************************************************************************/
   ~OnlineTestDirectory() {
     std::error_code error;
     std::filesystem::remove_all(path, error);
   }
 };
 
+/***************************************************************************
+  类型名称：TestLobby
+  功    能：保存测试大厅相关的存档目录。
+  说    明：继承 network::OnlineLobby。
+ ***************************************************************************/
 class TestLobby final : public network::OnlineLobby {
  public:
+  /***************************************************************************
+    函数名称：TestLobby
+    功    能：验证大厅的处理结果。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 SetMultiplayerSaveDirectory、save_directory_.path.u8string。
+   ***************************************************************************/
   TestLobby() { SetMultiplayerSaveDirectory(save_directory_.path.u8string()); }
 
  private:
   OnlineTestDirectory save_directory_;
 };
 
+/***************************************************************************
+  函数名称：Pump
+  功    能：推进测试连接的消息收发。
+  输入参数：host：房主；guest：访客；done：是否已经完成；refresh：是否刷新，默认为 false。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 template <typename Predicate>
 void Pump(network::OnlineLobby& host, network::OnlineLobby& guest,
           Predicate done, bool refresh = false) {
@@ -97,6 +142,13 @@ void Pump(network::OnlineLobby& host, network::OnlineLobby& guest,
                            host.LastError() + " guest=" + guest.LastError());
 }
 
+/***************************************************************************
+  函数名称：HostConfig
+  功    能：取得房主配置。
+  输入参数：无。
+  返 回 值：网络房间发现配置。
+  说    明：供联机大厅相关用例使用。
+ ***************************************************************************/
 network::RoomDiscoveryConfig HostConfig() {
   network::RoomDiscoveryConfig config;
   config.discoveryPort = 0;
@@ -107,6 +159,13 @@ network::RoomDiscoveryConfig HostConfig() {
   return config;
 }
 
+/***************************************************************************
+  函数名称：GuestConfig
+  功    能：取得访客配置。
+  输入参数：discoveryPort：发现端口。
+  返 回 值：网络房间发现配置。
+  说    明：供联机大厅相关用例使用。
+ ***************************************************************************/
 network::RoomDiscoveryConfig GuestConfig(std::uint16_t discoveryPort) {
   network::RoomDiscoveryConfig config;
   config.discoveryPort = discoveryPort;
@@ -119,6 +178,12 @@ network::RoomDiscoveryConfig GuestConfig(std::uint16_t discoveryPort) {
 }
 
 // 注入只读战斗帧，不替换正式渲染或数值计算；预览不允许提交命令。
+/***************************************************************************
+  类型名称：PreviewClient
+  功    能：保存预览客户端相关的快照、攻击、技能。
+  说    明：继承 cocosthespire::IBattleViewClient，
+            实现 submit、latestSnapshot、pollUpdates。
+ ***************************************************************************/
 class PreviewClient final : public cocosthespire::IBattleViewClient {
  public:
   cts::battle::BattleSnapshot snapshot{};
@@ -126,22 +191,64 @@ class PreviewClient final : public cocosthespire::IBattleViewClient {
   cocosthespire::CardData skill{};
   int submissions = 0;
 
+  /***************************************************************************
+    函数名称：submit
+    功    能：计算命令编号中的提交。
+    输入参数：未命名参数：战斗标记；未命名参数：战斗命令。
+    返 回 值：标识本次请求的命令编号。
+    说    明：覆写基类的 submit 接口。
+   ***************************************************************************/
   cts::battle::CommandId submit(cts::battle::BattleViewStamp,
                                 cts::battle::BattleCommand) override {
     ++submissions;
     return {};
   }
+  /***************************************************************************
+    函数名称：latestSnapshot
+    功    能：计算可选战斗快照中的最新快照。
+    输入参数：无。
+    返 回 值：战斗快照，通过 optional 表示结果是否存在。
+    说    明：以 snapshot 为依据。
+   ***************************************************************************/
   std::optional<cts::battle::BattleSnapshot> latestSnapshot() const override {
     return snapshot;
   }
+  /***************************************************************************
+    函数名称：pollUpdates
+    功    能：计算战斗更新列表中的轮询更新。
+    输入参数：无。
+    返 回 值：战斗更新列表。
+    说    明：覆写基类的 pollUpdates 接口。
+   ***************************************************************************/
   std::vector<cts::battle::BattleUpdate> pollUpdates() override { return {}; }
+  /***************************************************************************
+    函数名称：FindCard
+    功    能：计算cocosthespire牌数据中的查找牌。
+    输入参数：id：卡牌定义编号。
+    返 回 值：供界面显示的卡牌数据指针。
+    说    明：覆写基类的 FindCard 接口。
+   ***************************************************************************/
   const cocosthespire::CardData* FindCard(
       cts::battle::CardDefinitionId id) const override {
     return id == cts::battle::CardDefinitionId{1} ? &attack : &skill;
   }
+  /***************************************************************************
+    函数名称：EnemyName
+    功    能：取得敌人名称。
+    输入参数：未命名参数：实体编号。
+    返 回 值：敌人名称对应的文本。
+    说    明：覆写基类的 EnemyName 接口。
+   ***************************************************************************/
   std::string EnemyName(cts::battle::EntityId) const override { return "敌人"; }
 };
 
+/***************************************************************************
+  函数名称：CheckAimedDamagePreview
+  功    能：验证瞄准伤害预览的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、facade.GetState、facade.PreviewAttackDamage。
+ ***************************************************************************/
 void CheckAimedDamagePreview() {
   using namespace cts::battle;
   using namespace cocosthespire;
@@ -315,6 +422,13 @@ void CheckAimedDamagePreview() {
       << std::endl;
 }
 
+/***************************************************************************
+  函数名称：CheckDiscoveryJoinAndReady
+  功    能：验证发现加入与准备状态的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、host.StartHost、HostConfig。
+ ***************************************************************************/
 void CheckDiscoveryJoinAndReady() {
   TestLobby host;
   Require(host.StartHost("测试房间", "房主", nullptr, protocol::RoomId{8888},
@@ -363,6 +477,13 @@ void CheckDiscoveryJoinAndReady() {
 }
 
 // 验证手动输入边界及失败时输出不被部分覆盖。
+/***************************************************************************
+  函数名称：CheckDirectInput
+  功    能：验证直接输入的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、network::ParseDirectInput。
+ ***************************************************************************/
 void CheckDirectInput() {
   std::string address;
   std::uint16_t port = 0;
@@ -388,6 +509,13 @@ void CheckDirectInput() {
 }
 
 // 模拟另一个应用占用发现端口，确认手动直连和关闭监听仍然有效。
+/***************************************************************************
+  函数名称：CheckDirectOnlyHost
+  功    能：验证直接仅房主的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 HostConfig、network::UdpSocket::Bind、Require。
+ ***************************************************************************/
 void CheckDirectOnlyHost() {
   TestLobby host;
   TestLobby guest;
@@ -415,6 +543,13 @@ void CheckDirectOnlyHost() {
           "Host could not be recreated");
 }
 
+/***************************************************************************
+  函数名称：CheckDirectJoinAndRejections
+  功    能：验证直接加入与拒绝的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CheckDirectInput、CheckDirectOnlyHost、Require。
+ ***************************************************************************/
 void CheckDirectJoinAndRejections() {
   CheckDirectInput();
   CheckDirectOnlyHost();
@@ -461,6 +596,13 @@ void CheckDirectJoinAndRejections() {
   std::cout << "[PASS] OnlineLobby: direct join and room-not-found feedback\n";
 }
 
+/***************************************************************************
+  函数名称：SendSetupAction
+  功    能：发送入场配置行为。
+  输入参数：lobby：大厅；type：要处理的类别；arg：数值参数，默认为 -1；arg2：数值参数，默认为 -1。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、lobby.SubmitAdventureAction。
+ ***************************************************************************/
 void SendSetupAction(network::OnlineLobby& lobby,
                      network::OnlineAdventureActionType type, int arg = -1,
                      int arg2 = -1) {
@@ -468,6 +610,13 @@ void SendSetupAction(network::OnlineLobby& lobby,
           "Adventure setup action failed");
 }
 
+/***************************************************************************
+  函数名称：ConfirmOnlineCharacters
+  功    能：确认联机角色。
+  输入参数：host：房主；guest：访客；guestFirst：是否访客首个，默认为 false。
+  返 回 值：无。
+  说    明：处理过程中调用 SendSetupAction、Pump、Require。
+ ***************************************************************************/
 void ConfirmOnlineCharacters(network::OnlineLobby& host,
                              network::OnlineLobby& guest,
                              bool guestFirst = false) {
@@ -516,6 +665,13 @@ void ConfirmOnlineCharacters(network::OnlineLobby& host,
   });
 }
 
+/***************************************************************************
+  函数名称：PotionAction
+  功    能：取得药水行为。
+  输入参数：type：要处理的类别；seat：当前席位；arg：数值参数；expected：预期结果，默认为 -1。
+  返 回 值：网络联机冒险行为。
+  说    明：供联机大厅相关用例使用。
+ ***************************************************************************/
 network::OnlineAdventureAction PotionAction(
     network::OnlineAdventureActionType type,
     const network::OnlinePlayerAdventureView& seat, int arg,
@@ -525,6 +681,13 @@ network::OnlineAdventureAction PotionAction(
   return action;
 }
 
+/***************************************************************************
+  函数名称：FinishOnlineSetup
+  功    能：结束联机入场配置。
+  输入参数：host：房主；guest：访客。
+  返 回 值：无。
+  说    明：处理过程中调用 ConfirmOnlineCharacters、SendSetupAction、Pump。
+ ***************************************************************************/
 void FinishOnlineSetup(network::OnlineLobby& host,
                        network::OnlineLobby& guest) {
   ConfirmOnlineCharacters(host, guest);
@@ -552,6 +715,11 @@ void FinishOnlineSetup(network::OnlineLobby& host,
   });
   SendSetupAction(host, network::OnlineAdventureActionType::ConfirmAncient);
   SendSetupAction(guest, network::OnlineAdventureActionType::ConfirmAncient);
+  /***************************************************************************
+    类型名称：Phase
+    功    能：为阶段定义类型别名。
+    说    明：对应 network::OnlineAdventurePhase，用于测试中的阶段。
+   ***************************************************************************/
   using Phase = network::OnlineAdventurePhase;
   for (int step = 0; step < 8; ++step) {
     Pump(host, guest, [&] {
@@ -578,12 +746,27 @@ void FinishOnlineSetup(network::OnlineLobby& host,
   Require(false, "Setup potion phases did not settle");
 }
 
+/***************************************************************************
+  函数名称：SameReceiptCard
+  功    能：比较两个回执牌是否一致。
+  输入参数：actual：实际；expected：预期结果。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：供联机大厅相关用例使用。
+ ***************************************************************************/
 bool SameReceiptCard(const network::OnlineCardRef& actual,
                      const network::OnlineCardRef& expected) {
   return actual.definition == expected.definition &&
          actual.upgraded == expected.upgraded;
 }
 
+/***************************************************************************
+  函数名称：RequireCardNotice
+  功    能：要求牌提示。
+  输入参数：notice：待处理的通知；source：操作来源；actual：实际；previous：上一，
+            默认为 nullptr。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、SameReceiptCard。
+ ***************************************************************************/
 void RequireCardNotice(const network::OnlineEventCardNotice& notice,
                        network::OnlineCardNoticeSource source,
                        const network::OnlineCardRef& actual,
@@ -595,12 +778,43 @@ void RequireCardNotice(const network::OnlineEventCardNotice& notice,
       "Receipt did not match the committed card form and its exact original");
 }
 
+/***************************************************************************
+  函数名称：CheckOnlineAncientTargets
+  功    能：验证联机先古遗物目标集合的行为。
+  输入参数：guestAncient：访客先古遗物。
+  返 回 值：无。
+  说    明：处理过程中调用 content::AncientOffer::DrawPlayable、red->preview、green->preview。
+ ***************************************************************************/
 void CheckOnlineAncientTargets(cts::battle::RelicDefinitionId guestAncient) {
   namespace content = cts::content;
+  /***************************************************************************
+    类型名称：Action
+    功    能：为行为定义类型别名。
+    说    明：对应 network::OnlineAdventureActionType，用于测试中的行为。
+   ***************************************************************************/
   using Action = network::OnlineAdventureActionType;
   // 使用各席位相同的初始化随机流寻找跨平台种子，断言仅依据实际下发的视图和持久化冒险数据。
+  /***************************************************************************
+    类型名称：FixtureRandom
+    功    能：保存测试环境随机相关的引擎。
+    说    明：继承 cts::battle::DecisionRandom，实现 uniformIndex。
+   ***************************************************************************/
   struct FixtureRandom final : cts::battle::DecisionRandom {
+    /***************************************************************************
+      函数名称：FixtureRandom
+      功    能：初始化 FixtureRandom 对象，接收种子。
+      输入参数：seed：用于复现随机序列的种子。
+      返 回 值：无。
+      说    明：由 FixtureRandom 提供，使用当前实例的状态。
+     ***************************************************************************/
     explicit FixtureRandom(std::uint64_t seed) : engine(seed) {}
+    /***************************************************************************
+      函数名称：uniformIndex
+      功    能：在指定范围内均匀抽取索引。
+      输入参数：count：本次处理的数量。
+      返 回 值：大于等于零且小于 count 的索引。
+      说    明：覆写基类的 uniformIndex 接口。
+     ***************************************************************************/
     std::uint32_t uniformIndex(std::uint32_t count) override {
       return count <= 1 ? 0
                         : std::uniform_int_distribution<std::uint32_t>(
@@ -724,6 +938,11 @@ void CheckOnlineAncientTargets(cts::battle::RelicDefinitionId guestAncient) {
   Require(
       hostConfirmed.cardNotices.size() == 1 && selected.cardNotices.empty(),
       "Waiting B05 must publish one transform and no receipt for the removed card or unconfirmed guest");
+  /***************************************************************************
+    类型名称：Source
+    功    能：为来源定义类型别名。
+    说    明：对应 network::OnlineCardNoticeSource，用于测试中的来源。
+   ***************************************************************************/
   using Source = network::OnlineCardNoticeSource;
   RequireCardNotice(hostConfirmed.cardNotices.front(), Source::Ancient,
                     hostConfirmed.deckCards[transform - 1],
@@ -799,6 +1018,13 @@ void CheckOnlineAncientTargets(cts::battle::RelicDefinitionId guestAncient) {
       << "[PASS] OnlineLobby: independent classic Ancient targets, pre-confirm edits and committed decks\n";
 }
 
+/***************************************************************************
+  函数名称：CheckHostSeedRoll
+  功    能：验证房主种子随机抽取的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 network::OnlineLobby::RollAdventureSeed、Require、host.HostAdventureSeed。
+ ***************************************************************************/
 void CheckHostSeedRoll() {
   namespace content = cts::content;
   TestLobby host, guest;
@@ -825,8 +1051,27 @@ void CheckHostSeedRoll() {
       "Only the host lobby may reroll; its seed locks at character selection");
   Pump(host, guest, [&] { return guest.GuestAdventureStarted(); });
   ConfirmOnlineCharacters(host, guest);
+  /***************************************************************************
+    类型名称：SeedRandom
+    功    能：保存种子随机相关的引擎。
+    说    明：继承 cts::battle::DecisionRandom，实现 uniformIndex。
+   ***************************************************************************/
   struct SeedRandom final : cts::battle::DecisionRandom {
+    /***************************************************************************
+      函数名称：SeedRandom
+      功    能：初始化 SeedRandom 对象，接收种子。
+      输入参数：seed：用于复现随机序列的种子。
+      返 回 值：无。
+      说    明：由 SeedRandom 提供，使用当前实例的状态。
+     ***************************************************************************/
     explicit SeedRandom(std::uint64_t seed) : engine(seed) {}
+    /***************************************************************************
+      函数名称：uniformIndex
+      功    能：在指定范围内均匀抽取索引。
+      输入参数：count：本次处理的数量。
+      返 回 值：大于等于零且小于 count 的索引。
+      说    明：覆写基类的 uniformIndex 接口。
+     ***************************************************************************/
     std::uint32_t uniformIndex(std::uint32_t count) override {
       return count <= 1 ? 0
                         : std::uniform_int_distribution<std::uint32_t>(
@@ -850,6 +1095,13 @@ void CheckHostSeedRoll() {
       << "[PASS] OnlineLobby: host random seed reroll, scope and start lock\n";
 }
 
+/***************************************************************************
+  函数名称：CheckAdventureStartAndBattleSync
+  功    能：验证冒险开始与战斗同步的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、host.StartAdventureHost、HostConfig。
+ ***************************************************************************/
 void CheckAdventureStartAndBattleSync() {
   TestLobby host;
   Require(host.StartAdventureHost("冒险房间", "房主一", 20261220,
@@ -1030,34 +1282,85 @@ void CheckAdventureStartAndBattleSync() {
 }
 
 // 仅固定战斗环境；牌的效果、抽牌、命令与帧都走正式实现。
+/***************************************************************************
+  类型名称：ReplayRegistry
+  功    能：保存回放注册表相关的角色、敌人。
+  说    明：继承 cts::content::CardRegistry, public cts::battle::IEnemyPolicy，
+            实现 findCharacter、findEnemy、findEnemyPolicy。
+ ***************************************************************************/
 class ReplayRegistry final : public cts::content::CardRegistry,
                              public cts::battle::IEnemyPolicy {
  public:
+  /***************************************************************************
+    类型名称：CharacterDefinition
+    功    能：描述角色的开场属性与初始牌组。
+    说    明：内容库保存定义，入场时按玩家席位构建独立状态。
+   ***************************************************************************/
   using CharacterDefinition = cts::battle::CharacterDefinition;
+  /***************************************************************************
+    类型名称：EnemyDefinition
+    功    能：为敌人定义定义类型别名。
+    说    明：对应 cts::battle::EnemyDefinition，用于测试中的敌人定义。
+   ***************************************************************************/
   using EnemyDefinition = cts::battle::EnemyDefinition;
   const CharacterDefinition hero{
       cts::battle::CharacterDefinitionId{1}, 100, 3, 2, {}, {}};
   const EnemyDefinition enemy{cts::battle::EnemyDefinitionId{1}, 100,
                               cts::battle::EnemyPolicyId{1}, std::nullopt};
 
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findCharacter 接口。
+   ***************************************************************************/
   const CharacterDefinition* findCharacter(
       cts::battle::CharacterDefinitionId id) const override {
     return id == hero.id ? &hero : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const EnemyDefinition* findEnemy(
       cts::battle::EnemyDefinitionId id) const override {
     return id == enemy.id ? &enemy : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findEnemyPolicy 接口。
+   ***************************************************************************/
   const cts::battle::IEnemyPolicy* findEnemyPolicy(
       cts::battle::EnemyPolicyId id) const override {
     return id == enemy.policy ? this : nullptr;
   }
+  /***************************************************************************
+    函数名称：plan
+    功    能：根据当前战斗信息生成敌人行动计划。
+    输入参数：未命名参数：用于规划的只读敌方决策视图；未命名参数：由核心提供的随机源。
+    返 回 值：包含招式和目标的敌方计划。
+    说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
+   ***************************************************************************/
   cts::battle::EnemyPlan plan(const cts::battle::EnemyDecisionView&,
                               cts::battle::DecisionRandom&) const override {
     return {1, cts::battle::EnemyTargetPolicy::Fixed, {}, {}};
   }
 };
 
+/***************************************************************************
+  函数名称：CheckOnlineReplayDisplay
+  功    能：验证联机回放显示的行为。
+  输入参数：upgraded：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、DrawSystem::SeedShuffleRandom、DrawSystem::ShuffleInitialDeck。
+ ***************************************************************************/
 void CheckOnlineReplayDisplay(bool upgraded) {
   using namespace cts::battle;
   using cts::content::CardId;
@@ -1237,6 +1540,15 @@ void CheckOnlineReplayDisplay(bool upgraded) {
             << ", temporary retain and exact execution\n";
 }
 
+/***************************************************************************
+  函数名称：DriveBattle
+  功    能：驱动战斗。
+  输入参数：host：房主；guest：访客；host_facade：房主战斗接口；guest_facade：访客战斗接口；
+            pass_only：是否pass仅，默认为 false；
+            poll_host_adventure：是否轮询房主冒险，默认为 true。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 host.Poll、host.HostClient、guest.Poll。
+ ***************************************************************************/
 bool DriveBattle(network::OnlineLobby& host, network::OnlineLobby& guest,
                  cocosthespire::IBattleFacade& host_facade,
                  cocosthespire::IBattleFacade& guest_facade,
@@ -1298,6 +1610,13 @@ bool DriveBattle(network::OnlineLobby& host, network::OnlineLobby& guest,
   return host_facade.IsOver() && guest_facade.IsOver();
 }
 
+/***************************************************************************
+  函数名称：StartOnlineAdventure
+  功    能：开始联机冒险。
+  输入参数：host：房主；guest：访客；seed：用于复现随机序列的种子。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、host.StartAdventureHost、HostConfig。
+ ***************************************************************************/
 void StartOnlineAdventure(network::OnlineLobby& host,
                           network::OnlineLobby& guest, std::uint64_t seed) {
   Require(host.StartAdventureHost("整局测试", "房主", seed,
@@ -1324,6 +1643,13 @@ void StartOnlineAdventure(network::OnlineLobby& host,
   FinishOnlineSetup(host, guest);
 }
 
+/***************************************************************************
+  函数名称：RequireSharedStatistics
+  功    能：要求共享统计。
+  输入参数：host：房主；guest：访客。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、cts::content::EncodeRunStatistics。
+ ***************************************************************************/
 void RequireSharedStatistics(const network::OnlineAdventureView& host,
                              const network::OnlineAdventureView& guest) {
   Require(host.statistics && guest.statistics &&
@@ -1359,6 +1685,13 @@ void RequireSharedStatistics(const network::OnlineAdventureView& host,
   }
 }
 
+/***************************************************************************
+  函数名称：EnterFirstOnlineBattle
+  功    能：取得进入首个联机战斗。
+  输入参数：host：房主；guest：访客。
+  返 回 值：进入首个联机战斗。
+  说    明：处理过程中调用 host.AdventureView、Require、host.SubmitAdventureAction。
+ ***************************************************************************/
 int EnterFirstOnlineBattle(network::OnlineLobby& host,
                            network::OnlineLobby& guest) {
   const auto view = host.AdventureView();
@@ -1384,6 +1717,13 @@ int EnterFirstOnlineBattle(network::OnlineLobby& host,
 }
 
 // 复用结算断言，分别验证房主重置和访客重连。
+/***************************************************************************
+  函数名称：CheckOnlinePlayableBattleLoop
+  功    能：验证联机可执行战斗循环的行为。
+  输入参数：reconnect：是否重连。
+  返 回 值：无。
+  说    明：处理过程中调用 StartOnlineAdventure、EnterFirstOnlineBattle、host.AdventureView。
+ ***************************************************************************/
 void CheckOnlinePlayableBattleLoop(bool reconnect) {
   using namespace cts::battle;
   TestLobby host;
@@ -1656,10 +1996,27 @@ void CheckOnlinePlayableBattleLoop(bool reconnect) {
       << "[PASS] OnlineLobby: automated battle, reward, map advance and route conflict\n";
 }
 
+/***************************************************************************
+  类型名称：OnlineReplayDirectory
+  功    能：标识联机回放目录这一分支。
+  说    明：继承 OnlineTestDirectory。
+ ***************************************************************************/
 struct OnlineReplayDirectory : OnlineTestDirectory {
+  /***************************************************************************
+    函数名称：~OnlineReplayDirectory
+    功    能：结束 OnlineReplayDirectory 对象的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 cts::records::FlushReplayWrites。
+   ***************************************************************************/
   ~OnlineReplayDirectory() { cts::records::FlushReplayWrites(); }
 };
 
+/***************************************************************************
+  类型名称：OnlineReplayTrace
+  功    能：保存联机回放跟踪相关的尝试、begins、战斗。
+  说    明：包含 attempt、begins、battle、valid、hostSeen 等字段。
+ ***************************************************************************/
 struct OnlineReplayTrace {
   std::uint64_t attempt = 0;
   unsigned begins = 0, aborts = 0, completes = 0;
@@ -1669,11 +2026,31 @@ struct OnlineReplayTrace {
   std::optional<cts::battle::BattleOutcome> terminal;
 };
 
+/***************************************************************************
+  类型名称：OnlineReplaySpy
+  功    能：保存联机回放观察器相关的录制器。
+  说    明：继承 cts::content::ReplayCapture，
+            实现 Begin、Observe、Complete。
+ ***************************************************************************/
 class OnlineReplaySpy final : public cts::content::ReplayCapture {
  public:
+  /***************************************************************************
+    函数名称：OnlineReplaySpy
+    功    能：初始化 OnlineReplaySpy 对象，接收跟踪、路径。
+    输入参数：trace：跟踪；path：目标文件路径。
+    返 回 值：无。
+    说    明：由 OnlineReplaySpy 提供，使用当前实例的状态。
+   ***************************************************************************/
   OnlineReplaySpy(OnlineReplayTrace& trace, const std::filesystem::path& path)
       : trace_(trace), recorder_(cts::records::MakeReplayRecorder(path)) {}
 
+  /***************************************************************************
+    函数名称：Begin
+    功    能：初始化当前测试场景。
+    输入参数：runId：本局冒险编号；fight：关联的战斗记录；setup：本场战斗的入场配置。
+    返 回 值：无。
+    说    明：处理过程中调用 recorder_->Begin。
+   ***************************************************************************/
   void Begin(const std::string& runId,
              const cts::content::FightStatistics& fight,
              const cts::battle::BattleSetup& setup) noexcept override {
@@ -1686,6 +2063,13 @@ class OnlineReplaySpy final : public cts::content::ReplayCapture {
     recorder_->Begin(runId, fight, setup);
   }
 
+  /***************************************************************************
+    函数名称：Observe
+    功    能：记录测试接收到的战斗更新。
+    输入参数：frame：当前状态帧；command：待提交的战斗操作。
+    返 回 值：无。
+    说    明：处理过程中调用 recorder_->Observe。
+   ***************************************************************************/
   void Observe(const cts::battle::BattleFrame& frame,
                const cts::battle::CommandEnvelope* command) noexcept override {
     trace_.valid &= frame.snapshot.stamp.battle == trace_.battle;
@@ -1697,6 +2081,13 @@ class OnlineReplaySpy final : public cts::content::ReplayCapture {
     recorder_->Observe(frame, command);
   }
 
+  /***************************************************************************
+    函数名称：Complete
+    功    能：结束测试记录并返回结果。
+    输入参数：outcome：战斗胜负。
+    返 回 值：完成。
+    说    明：处理过程中调用 recorder_->Complete。
+   ***************************************************************************/
   std::uint64_t Complete(cts::battle::BattleOutcome outcome) noexcept override {
     ++trace_.completes;
     trace_.valid &= trace_.terminal == outcome;
@@ -1704,6 +2095,13 @@ class OnlineReplaySpy final : public cts::content::ReplayCapture {
     return trace_.attempt;
   }
 
+  /***************************************************************************
+    函数名称：Abort
+    功    能：中止当前测试记录。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 recorder_->Abort。
+   ***************************************************************************/
   void Abort() noexcept override {
     ++trace_.aborts;
     recorder_->Abort();
@@ -1714,6 +2112,13 @@ class OnlineReplaySpy final : public cts::content::ReplayCapture {
   std::unique_ptr<cts::content::ReplayCapture> recorder_;
 };
 
+/***************************************************************************
+  函数名称：CheckOnlineDefeatStatistics
+  功    能：验证联机战败统计的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 host.SetTerminalHistorySink、guest.SetTerminalHistorySink、host.SetReplayRecorderFactory。
+ ***************************************************************************/
 void CheckOnlineDefeatStatistics() {
   using namespace cts::battle;
   const OnlineReplayDirectory directory;
@@ -1940,8 +2345,20 @@ void CheckOnlineDefeatStatistics() {
       << "[PASS] OnlineLobby: settled defeat with both recap seats over TCP\n";
 }
 
+/***************************************************************************
+  函数名称：CheckSavedBattleResumeAndCompletion
+  功    能：验证已保存战斗恢复与完成的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckSavedBattleResumeAndCompletion() {
   using namespace cts::battle;
+  /***************************************************************************
+    类型名称：Phase
+    功    能：为阶段定义类型别名。
+    说    明：对应 network::OnlineAdventurePhase，用于测试中的阶段。
+   ***************************************************************************/
   using Phase = network::OnlineAdventurePhase;
   TestLobby host, guest;
   StartOnlineAdventure(host, guest, 20261220);
@@ -2161,6 +2578,13 @@ void CheckSavedBattleResumeAndCompletion() {
       "The resumed guest must retire its save on receiving the settled result");
 }
 
+/***************************************************************************
+  函数名称：CheckStoppedAdventureDoesNotSettle
+  功    能：验证已停止冒险Does不结算的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 host.SetTerminalHistorySink、guest.SetTerminalHistorySink、StartOnlineAdventure。
+ ***************************************************************************/
 void CheckStoppedAdventureDoesNotSettle() {
   TestLobby host;
   TestLobby guest;
@@ -2193,11 +2617,28 @@ void CheckStoppedAdventureDoesNotSettle() {
 
 namespace battle = cts::battle;
 namespace content = cts::content;
+/***************************************************************************
+  类型名称：Action
+  功    能：为行为定义类型别名。
+  说    明：对应 network::OnlineAdventureActionType，用于测试中的行为。
+ ***************************************************************************/
 using Action = network::OnlineAdventureActionType;
+/***************************************************************************
+  类型名称：Phase
+  功    能：为阶段定义类型别名。
+  说    明：对应 network::OnlineAdventurePhase，用于测试中的阶段。
+ ***************************************************************************/
 using Phase = network::OnlineAdventurePhase;
 constexpr battle::PlayerId kHostSeat{1};
 constexpr battle::PlayerId kGuestSeat{2};
 
+/***************************************************************************
+  函数名称：FixtureRoute
+  功    能：取得测试环境路线。
+  输入参数：types：允许的类型。
+  返 回 值：本章地图及房间连接关系。
+  说    明：供联机大厅相关用例使用。
+ ***************************************************************************/
 content::StageMap FixtureRoute(std::initializer_list<content::RoomType> types) {
   content::StageMap route;
   route.stage = 1;
@@ -2211,8 +2652,20 @@ content::StageMap FixtureRoute(std::initializer_list<content::RoomType> types) {
 }
 
 // 仅注入冒险路线和初始席位。访客操作与视图经过正式 TCP 消息，所有状态变更由房主执行。
+/***************************************************************************
+  类型名称：AdventureFlowPair
+  功    能：保存冒险流程配对相关的流程、房主、访客。
+  说    明：通过 Submit、SubmitPotion、SendPotion 提供相关操作。
+ ***************************************************************************/
 class AdventureFlowPair {
  public:
+  /***************************************************************************
+    函数名称：AdventureFlowPair
+    功    能：初始化 AdventureFlowPair 对象，接收执行、种子。
+    输入参数：run：所属的冒险会话；seed：用于复现随机序列的种子。
+    返 回 值：无。
+    说    明：处理过程中调用 Require、host_.StartHost、HostConfig。
+   ***************************************************************************/
   AdventureFlowPair(content::AdventureRun& run, std::uint64_t seed)
       : flow_(run, seed) {
     constexpr protocol::RoomId room{6790};
@@ -2238,10 +2691,24 @@ class AdventureFlowPair {
     Publish();
   }
 
+  /***************************************************************************
+    函数名称：Submit
+    功    能：提交。
+    输入参数：seat：当前席位；type：要处理的类别；arg：数值参数，默认为 -1；arg2：数值参数，默认为 -1。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 Send。
+   ***************************************************************************/
   bool Submit(battle::PlayerId seat, Action type, int arg = -1, int arg2 = -1) {
     return Send(seat, {type, arg, arg2, ++requestId_});
   }
 
+  /***************************************************************************
+    函数名称：SubmitPotion
+    功    能：提交药水。
+    输入参数：seat：当前席位；type：要处理的类别；arg：数值参数；expected：预期结果，默认为 -1。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 PotionAction、View、SendPotion。
+   ***************************************************************************/
   bool SubmitPotion(battle::PlayerId seat, Action type, int arg,
                     int expected = -1) {
     auto action = PotionAction(
@@ -2249,21 +2716,50 @@ class AdventureFlowPair {
     return SendPotion(seat, action);
   }
 
+  /***************************************************************************
+    函数名称：SendPotion
+    功    能：发送药水。
+    输入参数：seat：当前席位；action：待执行的行为。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 Send。
+   ***************************************************************************/
   bool SendPotion(battle::PlayerId seat,
                   network::OnlineAdventureAction action) {
     action.requestId = ++requestId_;
     return Send(seat, action);
   }
 
+  /***************************************************************************
+    函数名称：ConfirmTargets
+    功    能：确认目标集合。
+    输入参数：seat：当前席位；type：要处理的类别；option：选项下标；token：用于区分本次操作的标记；
+              targets：按选择顺序提供的目标集合。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 Send。
+   ***************************************************************************/
   bool ConfirmTargets(battle::PlayerId seat, Action type, int option, int token,
                       std::vector<std::size_t> targets) {
     return Send(seat, {type, option, token, ++requestId_, std::move(targets)});
   }
 
+  /***************************************************************************
+    函数名称：Replay
+    功    能：回放。
+    输入参数：seat：当前席位；type：要处理的类别；arg：数值参数；arg2：数值参数。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 Send。
+   ***************************************************************************/
   bool Replay(battle::PlayerId seat, Action type, int arg, int arg2) {
     return Send(seat, {type, arg, arg2, requestId_});
   }
 
+  /***************************************************************************
+    函数名称：Send
+    功    能：发送。
+    输入参数：seat：当前席位；action：待执行的行为。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 flow_.Apply、Require、guest_.GuestClient。
+   ***************************************************************************/
   bool Send(battle::PlayerId seat,
             const network::OnlineAdventureAction& action) {
     bool accepted;
@@ -2283,8 +2779,22 @@ class AdventureFlowPair {
     return accepted;
   }
 
+  /***************************************************************************
+    函数名称：View
+    功    能：获取视图信息。
+    输入参数：无。
+    返 回 值：网络联机冒险视图。
+    说    明：以 guest_.AdventureView() 为依据。
+   ***************************************************************************/
   network::OnlineAdventureView View() { return guest_.AdventureView(); }
 
+  /***************************************************************************
+    函数名称：Enter
+    功    能：进入冒险流程配对的操作。
+    输入参数：node：当前章节的房间编号；phase：当前战斗阶段。
+    返 回 值：无。
+    说    明：处理过程中调用 Require、Submit、View。
+   ***************************************************************************/
   void Enter(int node, Phase phase) {
     Require(Submit(kHostSeat, Action::MapVote, node) &&
                 Submit(kGuestSeat, Action::MapVote, node),
@@ -2294,16 +2804,37 @@ class AdventureFlowPair {
             "Campaign fixture entered wrong room");
   }
 
+  /***************************************************************************
+    函数名称：TakePendingBattle
+    功    能：取出待处理战斗。
+    输入参数：无。
+    返 回 值：战斗场次，通过 optional 表示结果是否存在。
+    说    明：以 flow_.TakePendingBattle() 为依据。
+   ***************************************************************************/
   std::optional<protocol::BattleId> TakePendingBattle() {
     return flow_.TakePendingBattle();
   }
 
+  /***************************************************************************
+    函数名称：StartBattle
+    功    能：计算入场结果中的开始战斗。
+    输入参数：run：所属的冒险会话；pending：当前等待的选择请求。
+    返 回 值：入场校验错误或开场更新。
+    说    明：处理过程中调用 run.StartBattle、network::ToBattle、flow_.BattleSeed。
+   ***************************************************************************/
   battle::BattleStartResult StartBattle(content::AdventureRun& run,
                                         protocol::BattleId pending) {
     return run.StartBattle(network::ToBattle(pending),
                            flow_.BattleSeed(pending));
   }
 
+  /***************************************************************************
+    函数名称：PublishBattleFinish
+    功    能：发布战斗结束。
+    输入参数：settlement：本次战斗的结算信息。
+    返 回 值：无。
+    说    明：处理过程中调用 Require、flow_.OnBattleFinished、Publish。
+   ***************************************************************************/
   void PublishBattleFinish(
       std::optional<content::BattleSettlement> settlement) {
     Require(flow_.OnBattleFinished(std::move(settlement)),
@@ -2311,6 +2842,13 @@ class AdventureFlowPair {
     Publish();
   }
 
+  /***************************************************************************
+    函数名称：WinBattle
+    功    能：胜利战斗。
+    输入参数：run：所属的冒险会话。
+    返 回 值：无。
+    说    明：处理过程中调用 flow_.TakePendingBattle、Require、run.StartBattle。
+   ***************************************************************************/
   void WinBattle(content::AdventureRun& run) {
     const auto pending = flow_.TakePendingBattle();
     Require(pending.has_value(), "Missing fixture battle");
@@ -2324,6 +2862,13 @@ class AdventureFlowPair {
   }
 
  private:
+  /***************************************************************************
+    函数名称：Publish
+    功    能：发布冒险流程配对的操作。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 flow_.View、network::EncodeOnlineAdventureView、Require。
+   ***************************************************************************/
   void Publish() {
     const auto view = flow_.View();
     const auto encoded = network::EncodeOnlineAdventureView(view);
@@ -2345,9 +2890,26 @@ class AdventureFlowPair {
   std::uint64_t requestId_ = 0;
 };
 
+/***************************************************************************
+  函数名称：CheckPotionRewardsAndInventory
+  功    能：验证药水奖励与库存的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::StarterDeck、FixtureRoute、initial.Checkpoint。
+ ***************************************************************************/
 void CheckPotionRewardsAndInventory() {
   using content::RoomType;
+  /***************************************************************************
+    类型名称：Source
+    功    能：为来源定义类型别名。
+    说    明：对应 content::PotionRewardSource，用于测试中的来源。
+   ***************************************************************************/
   using Source = content::PotionRewardSource;
+  /***************************************************************************
+    类型名称：Id
+    功    能：为编号定义类型别名。
+    说    明：对应 content::PotionId，用于测试中的编号。
+   ***************************************************************************/
   using Id = content::PotionId;
   constexpr std::uint64_t seed = 12;
   constexpr auto blood = static_cast<int>(Id::BloodPotion);
@@ -2504,9 +3066,21 @@ void CheckPotionRewardsAndInventory() {
       << "[PASS] Post-card potion drops, exact replacement, continuation, and stale inventory actions\n";
 }
 
+/***************************************************************************
+  函数名称：CheckEventAndRelicPotionSources
+  功    能：验证事件与遗物药水来源的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::StarterDeck、FixtureRoute、content::EventCatalog。
+ ***************************************************************************/
 void CheckEventAndRelicPotionSources() {
   using content::EventId;
   using content::RoomType;
+  /***************************************************************************
+    类型名称：Source
+    功    能：为来源定义类型别名。
+    说    明：对应 content::PotionRewardSource，用于测试中的来源。
+   ***************************************************************************/
   using Source = content::PotionRewardSource;
   content::AncientResult start{
       content::ancient::C01, content::StarterDeck(content::CardPool::Ironclad),
@@ -2633,6 +3207,13 @@ void CheckEventAndRelicPotionSources() {
       << "[PASS] Escort, event potion requests and shop cauldron stay in their own reward queues\n";
 }
 
+/***************************************************************************
+  函数名称：CheckOnlineBossStamp
+  功    能：验证联机首领状态标记的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::BossRelicId、content::CardId、seat。
+ ***************************************************************************/
 void CheckOnlineBossStamp() {
   constexpr std::uint64_t seed = 293;
   constexpr battle::BattleId first{901};
@@ -2657,7 +3238,19 @@ void CheckOnlineBossStamp() {
   Require(run.Enter(0) && run.StartBattle(first, seed).update.frame &&
               run.DebugWin(first).frame && run.Finish(),
           "Could not prepare stage one for the stamp fixture");
+  /***************************************************************************
+    类型名称：FirstPick
+    功    能：组织首个选择的均匀索引。
+    说    明：继承 battle::DecisionRandom，实现 uniformIndex。
+   ***************************************************************************/
   struct FirstPick final : battle::DecisionRandom {
+    /***************************************************************************
+      函数名称：uniformIndex
+      功    能：在指定范围内均匀抽取索引。
+      输入参数：未命名参数：32 位无符号整数。
+      返 回 值：大于等于零且小于 count 的索引。
+      说    明：以 0 为依据。
+     ***************************************************************************/
     std::uint32_t uniformIndex(std::uint32_t) override { return 0; }
   } random;
   for (const auto player : {kHostSeat, kGuestSeat}) {
@@ -2767,6 +3360,13 @@ void CheckOnlineBossStamp() {
       << "[PASS] OnlineAdventureFlow: B04-3 owner slots, real upgrades, invalid/stale and duplicate actions\n";
 }
 
+/***************************************************************************
+  函数名称：CheckOnlineGeneralBossTargets
+  功    能：验证联机通用首领目标集合的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::GeneralBossRelicId、FixtureRoute、seat。
+ ***************************************************************************/
 void CheckOnlineGeneralBossTargets() {
   constexpr auto cage = content::GeneralBossRelicId(14);
   constexpr auto astrolabe = content::GeneralBossRelicId(12);
@@ -2782,7 +3382,19 @@ void CheckOnlineGeneralBossTargets() {
   };
   const std::vector<content::AdventureSeat> seats{seat(kHostSeat, 14),
                                                   seat(kGuestSeat, 15)};
+  /***************************************************************************
+    类型名称：FirstPick
+    功    能：组织首个选择的均匀索引。
+    说    明：继承 battle::DecisionRandom，实现 uniformIndex。
+   ***************************************************************************/
   struct FirstPick final : battle::DecisionRandom {
+    /***************************************************************************
+      函数名称：uniformIndex
+      功    能：在指定范围内均匀抽取索引。
+      输入参数：未命名参数：32 位无符号整数。
+      返 回 值：大于等于零且小于 count 的索引。
+      说    明：以 0 为依据。
+     ***************************************************************************/
     std::uint32_t uniformIndex(std::uint32_t) override { return 0; }
   } random;
   std::optional<std::uint64_t> seed;
@@ -2867,6 +3479,11 @@ void CheckOnlineGeneralBossTargets() {
       "Empty Cage did not remove exact late slots and advance");
   const auto stageMap = pair.View();
   const auto& afterCage = stageMap.players[0].deckCards;
+  /***************************************************************************
+    类型名称：Source
+    功    能：为来源定义类型别名。
+    说    明：对应 network::OnlineCardNoticeSource，用于测试中的来源。
+   ***************************************************************************/
   using Source = network::OnlineCardNoticeSource;
   for (const auto* snapshot : {&after, &stageMap}) {
     Require(
@@ -2893,6 +3510,13 @@ void CheckOnlineGeneralBossTargets() {
       << "[PASS] OnlineAdventureFlow: Astrolabe and Empty Cage exact owner targets\n";
 }
 
+/***************************************************************************
+  函数名称：CheckShopMembership
+  功    能：验证商店归属的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::ShopRelic、FixtureRoute、content::StarterDeck。
+ ***************************************************************************/
 void CheckShopMembership() {
   constexpr auto membership = content::ShopRelic(9);
   const auto route =
@@ -3119,6 +3743,13 @@ void CheckShopMembership() {
       << "[PASS] OnlineAdventureFlow: SH09 per-seat prices, purchases and persistent discount\n";
 }
 
+/***************************************************************************
+  函数名称：CheckOnlineDollyMirror
+  功    能：验证联机玩偶镜像的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::ShopRelic、FixtureRoute、content::CardId。
+ ***************************************************************************/
 void CheckOnlineDollyMirror() {
   constexpr auto mirror = content::ShopRelic(4);
   constexpr auto membership = content::ShopRelic(9);
@@ -3260,6 +3891,13 @@ void CheckOnlineDollyMirror() {
       << "[PASS] OnlineAdventureFlow: SH04 exact owner targets, upgraded copy, invalid actions and price\n";
 }
 
+/***************************************************************************
+  函数名称：CheckOnlineEventCardReceipt
+  功    能：验证联机事件牌回执的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 FixtureRoute、seat、content::EventCatalog。
+ ***************************************************************************/
 void CheckOnlineEventCardReceipt() {
   const auto route =
       FixtureRoute({content::RoomType::Chest, content::RoomType::Event,
@@ -3378,6 +4016,13 @@ void CheckOnlineEventCardReceipt() {
             << std::endl;
 }
 
+/***************************************************************************
+  函数名称：CheckT27TradeTargets
+  功    能：验证T27交易目标集合的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::CommonRelic、FixtureRoute、content::StarterDeck。
+ ***************************************************************************/
 void CheckT27TradeTargets() {
   constexpr auto hostRelic = content::CommonRelic(2);
   constexpr auto guestStarterRelic = content::CommonRelic(1);
@@ -3517,7 +4162,19 @@ void CheckT27TradeTargets() {
       << "[PASS] OnlineAdventureFlow: T27 actual seat targets, wait, single settlement and continuation\n";
 }
 
+/***************************************************************************
+  类型名称：FlowStrongSeat
+  功    能：组织流程强席位的席位。
+  说    明：通过 Seat 提供相关操作。
+ ***************************************************************************/
 struct FlowStrongSeat {
+  /***************************************************************************
+    函数名称：Seat
+    功    能：获取席位信息。
+    输入参数：id：玩家身份；hp：当前生命值，默认为 200。
+    返 回 值：冒险席位。
+    说    明：处理过程中调用 cts::content::CardId。
+   ***************************************************************************/
   cts::content::AdventureSeat Seat(cts::battle::PlayerId id,
                                    int hp = 200) const {
     const auto kBreak =
@@ -3542,6 +4199,13 @@ struct FlowStrongSeat {
   }
 };
 
+/***************************************************************************
+  函数名称：DriveAdventureBattleToEnd
+  功    能：驱动冒险战斗转为结束。
+  输入参数：run：所属的冒险会话；id：本次战斗的场次编号。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void DriveAdventureBattleToEnd(cts::content::AdventureRun& run,
                                cts::battle::BattleId id) {
   using namespace cts::battle;
@@ -3552,6 +4216,11 @@ void DriveAdventureBattleToEnd(cts::content::AdventureRun& run,
   auto describe = [](const BattleCommand& command) {
     return std::visit(
         [](const auto& value) {
+          /***************************************************************************
+            类型名称：T
+            功    能：为T定义类型别名。
+            说    明：对应 std::decay_t<decltype(value)>，用于测试中的T。
+           ***************************************************************************/
           using T = std::decay_t<decltype(value)>;
           if constexpr (std::is_same_v<T, PlayCardCommand>)
             return "play:" +
@@ -3752,6 +4421,13 @@ void DriveAdventureBattleToEnd(cts::content::AdventureRun& run,
   }
 }
 
+/***************************************************************************
+  函数名称：CheckT23Arena
+  功    能：验证T23竞技场的行为。
+  输入参数：rematch：是否重赛。
+  返 回 值：无。
+  说    明：处理过程中调用 FixtureRoute、content::EventCatalog、strong.Seat。
+ ***************************************************************************/
 void CheckT23Arena(bool rematch) {
   using content::EventId;
   using content::EventPhase;
@@ -3948,6 +4624,13 @@ void CheckT23Arena(bool rematch) {
             << (rematch ? "rematch relics" : "take gold") << '\n';
 }
 
+/***************************************************************************
+  函数名称：CheckFullOnlineAdventureFlow
+  功    能：验证已满联机冒险流程的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckFullOnlineAdventureFlow() {
   constexpr std::uint64_t seed = 236;
   auto map = cts::content::GenerateStageMap(1, seed);
@@ -4225,6 +4908,13 @@ void CheckFullOnlineAdventureFlow() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行联机大厅相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   bool ok = true;
   try {

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：PileOperations.cpp
+  功    能：实现将牌堆操作规格转换为战斗行为。
+  调用关系：CardTriggers、RuntimeEffectSystem、PileCardsTests 引用本文件的实现，
+            主要使用 ActionContext、ChoiceActions、BattleLifecycle 中的声明。
+  说    明：对应 PileOperations.h 的接口，文件内辅助逻辑服务于将牌堆操作规格转换为战斗行为。
+ ***************************************************************************/
 #include "Battle/Systems/PileOperations.h"
 
 #include <algorithm>
@@ -17,10 +24,27 @@
 
 namespace cts::battle {
 namespace {
+/***************************************************************************
+  类型名称：Op
+  功    能：为操作定义类型别名。
+  说    明：对应 PileOperation，用于战斗规则中的操作。
+ ***************************************************************************/
 using Op = PileOperation;
+/***************************************************************************
+  类型名称：Ids
+  功    能：为编号集合定义类型别名。
+  说    明：对应 std::vector<CardInstanceId>，用于战斗规则中的编号集合。
+ ***************************************************************************/
 using Ids = std::vector<CardInstanceId>;
 
 // 定义池使用稳定 ID 顺序。只验证引用，不递归展开候选的效果（天选也能取回天选）。
+/***************************************************************************
+  函数名称：Valid
+  功    能：检查是否合法。
+  输入参数：spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 ids->begin、ids->end、registry.findCard。
+ ***************************************************************************/
 bool Valid(const PileOperationSpec& spec, const ContentRegistry& registry) {
   const bool generate = spec.operation == Op::GenerateAttack;
   if (!generate && !spec.multiplayer.empty()) return false;
@@ -66,6 +90,13 @@ bool Valid(const PileOperationSpec& spec, const ContentRegistry& registry) {
 }
 
 // 只打乱候选副本的前 count 项，不改变实际牌堆；同定义的不同 ID 各占一个位置。
+/***************************************************************************
+  函数名称：Sample
+  功    能：采样编号集合。
+  输入参数：ids：待处理的标识集合；random：用于候选抽取的随机源；count：本次处理的数量。
+  返 回 值：无。
+  说    明：处理过程中调用 card_detail::RandomIndex、ids.resize。
+ ***************************************************************************/
 void Sample(Ids& ids, std::mt19937_64& random, std::size_t count) {
   count = std::min(count, ids.size());
   for (std::size_t i = 0; i < count; ++i) {
@@ -75,12 +106,27 @@ void Sample(Ids& ids, std::mt19937_64& random, std::size_t count) {
   ids.resize(count);
 }
 
+/***************************************************************************
+  函数名称：SelectedHand
+  功    能：选中手牌。
+  输入参数：player：玩家状态。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：用于战斗规则中的将牌堆操作规格转换为战斗行为。
+ ***************************************************************************/
 bool SelectedHand(const PlayerState& player) {
   return player.lastSelection &&
          player.lastSelection->source == CardZone::Hand &&
          !player.lastSelection->destination;
 }
 
+/***************************************************************************
+  函数名称：Bottom
+  功    能：底部。
+  输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入；
+            registry：供查找定义和规则的内容注册表。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 SelectedHand、CardCostSystem::Modify、CardPileSystem::Move。
+ ***************************************************************************/
 bool Bottom(BattleState& state, PlayerState& player,
             const ContentRegistry& registry) {
   if (!SelectedHand(player)) return false;
@@ -102,6 +148,14 @@ bool Bottom(BattleState& state, PlayerState& player,
   return true;
 }
 
+/***************************************************************************
+  函数名称：Fetch
+  功    能：读取。
+  输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入；spec：待解释的效果规格；
+            registry：供查找定义和规则的内容注册表。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pile.rbegin、pile.rend、ChoiceSourceCard。
+ ***************************************************************************/
 bool Fetch(BattleState& state, PlayerState& player,
            const PileOperationSpec& spec, const ContentRegistry& registry) {
   const bool returning = spec.operation == Op::ReturnAttack;
@@ -157,10 +211,25 @@ bool Fetch(BattleState& state, PlayerState& player,
 }
 
 // 两种复制都只保留定义和本场升级，不固化仅本轮升级，也不继承费用、重放等修饰。
+/***************************************************************************
+  函数名称：Snapshot
+  功    能：快照卡牌实例。
+  输入参数：card：卡牌实例。
+  返 回 值：牌生成条目。
+  说    明：用于战斗规则中的将牌堆操作规格转换为战斗行为。
+ ***************************************************************************/
 CardGenerationEntry Snapshot(const CardInstance& card) {
   return {card.definition, card.upgraded && !card.upgradeTurn};
 }
 
+/***************************************************************************
+  函数名称：Generate
+  功    能：生成。
+  输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入；spec：待解释的效果规格；
+            registry：供查找定义和规则的内容注册表。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ChoiceSourceCard、CardPileSystem::IsDeckBound、Snapshot。
+ ***************************************************************************/
 bool Generate(BattleState& state, PlayerState& player,
               const PileOperationSpec& spec, const ContentRegistry& registry) {
   GenerateCardsSpec generate;
@@ -182,6 +251,11 @@ bool Generate(BattleState& state, PlayerState& player,
     }
   }
   // 创建实例时同时将修正写入公开的卡牌视图。
+  /***************************************************************************
+    类型名称：Modifier
+    功    能：为修正定义类型别名。
+    说    明：对应 CardMutationSystem::GeneratedModifier，用于战斗规则中的修正。
+   ***************************************************************************/
   using Modifier = CardMutationSystem::GeneratedModifier;
   return CardMutationSystem::Generate(
       state, registry, {player.player}, generate,
@@ -189,12 +263,31 @@ bool Generate(BattleState& state, PlayerState& player,
                                     : Modifier::FreeThisTurn);
 }
 
+/***************************************************************************
+  类型名称：PileAction
+  功    能：封装牌堆所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存施放者、规格。
+ ***************************************************************************/
 class PileAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：PileAction
+    功    能：初始化 PileAction 对象，接收施放者、规格、注册表。
+    输入参数：actor：发起效果的实体编号；spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
+    返 回 值：无。
+    说    明：由 PileAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   PileAction(EntityId actor, const PileOperationSpec& spec,
              const ContentRegistry& registry)
       : actor_(actor), spec_(spec), registry_(registry) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进牌堆的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
     if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
@@ -281,6 +374,13 @@ class PileAction final : public GameAction {
 };
 }  // namespace
 
+/***************************************************************************
+  函数名称：MakePileOperation
+  功    能：构造牌堆操作。
+  输入参数：actor：发起效果的实体编号；spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
+  返 回 值：由调用方独占的战斗行为对象，无法构造时返回 nullptr。
+  说    明：处理过程中调用 Valid。
+ ***************************************************************************/
 std::unique_ptr<GameAction> MakePileOperation(EntityId actor,
                                               const PileOperationSpec& spec,
                                               const ContentRegistry& registry) {

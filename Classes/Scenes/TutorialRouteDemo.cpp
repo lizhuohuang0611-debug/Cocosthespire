@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：TutorialRouteDemo.cpp
+  功    能：实现演示教程中的地图路线和房间选择。
+  调用关系：由游戏场景模块编译，主要使用 TutorialDemos、CardView、Theme 中的声明。
+  说    明：本文件属于游戏场景模块，负责演示教程中的地图路线和房间选择。
+ ***************************************************************************/
 #include "Scenes/TutorialDemos.h"
 
 #include "UI/CardView.h"
@@ -10,6 +16,14 @@ namespace {
 
 constexpr float kIntroPause = 0.65f;
 
+/***************************************************************************
+  函数名称：AddLabel
+  功    能：计算标签中的添加标签。
+  输入参数：parent：容纳控件的父节点；text：待处理的文本；size：本次处理的大小；at：目标位置；
+            color：显示颜色。
+  返 回 值：标签指针。
+  说    明：处理过程中调用 theme::MakeLabel、label->setPosition、parent->addChild。
+ ***************************************************************************/
 Label* AddLabel(Node* parent, const char* text, float size, const Vec2& at,
                 const Color3B& color) {
   auto* label = theme::MakeLabel(text, size, color);
@@ -18,6 +32,14 @@ Label* AddLabel(Node* parent, const char* text, float size, const Vec2& at,
   return label;
 }
 
+/***************************************************************************
+  函数名称：AddRoom
+  功    能：计算标签中的添加房间。
+  输入参数：parent：容纳控件的父节点；at：目标位置；glyph：文本参数；name：标识对象的名称；
+            color：显示颜色；dimmed：是否变暗，默认为 false。
+  返 回 值：标签指针。
+  说    明：处理过程中调用 DrawNode::create、room->setPosition、room->drawSolidCircle。
+ ***************************************************************************/
 Label* AddRoom(Node* parent, const Vec2& at, const char* glyph,
                const char* name, const Color3B& color, bool dimmed = false) {
   auto* room = DrawNode::create();
@@ -31,6 +53,13 @@ Label* AddRoom(Node* parent, const Vec2& at, const char* glyph,
                   dimmed ? theme::kTextDim : theme::kText);
 }
 
+/***************************************************************************
+  函数名称：AddPawn
+  功    能：计算抽牌节点中的添加棋子。
+  输入参数：parent：容纳控件的父节点；at：目标位置。
+  返 回 值：抽牌节点指针。
+  说    明：处理过程中调用 DrawNode::create、theme::ToColor4F、pawn->drawSolidCircle。
+ ***************************************************************************/
 DrawNode* AddPawn(Node* parent, const Vec2& at) {
   auto* pawn = DrawNode::create();
   const auto gold = theme::ToColor4F(theme::kGold);
@@ -44,6 +73,13 @@ DrawNode* AddPawn(Node* parent, const Vec2& at) {
   return pawn;
 }
 
+/***************************************************************************
+  函数名称：AddRewardCard
+  功    能：添加奖励牌。
+  输入参数：parent：容纳控件的父节点；data：卡牌的显示数据。
+  返 回 值：供界面读取的卡牌视图指针。
+  说    明：处理过程中调用 CardView::Create、parent->addChild、DrawNode::create。
+ ***************************************************************************/
 CardView* AddRewardCard(Node* parent, const CardViewData& data) {
   auto* card = CardView::Create(data);
   parent->addChild(card);
@@ -71,6 +107,13 @@ CardView* AddRewardCard(Node* parent, const CardViewData& data) {
   return card;
 }
 
+/***************************************************************************
+  函数名称：AddDeck
+  功    能：计算抽牌节点中的添加牌组。
+  输入参数：parent：容纳控件的父节点；at：目标位置。
+  返 回 值：抽牌节点指针。
+  说    明：处理过程中调用 DrawNode::create、stack->setPosition、parent->addChild。
+ ***************************************************************************/
 DrawNode* AddDeck(Node* parent, const Vec2& at) {
   auto* stack = DrawNode::create();
   stack->setPosition(at);
@@ -88,6 +131,13 @@ DrawNode* AddDeck(Node* parent, const Vec2& at) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：PlayMap
+  功    能：出牌地图。
+  输入参数：demo：演示配置；status：状态效果。
+  返 回 值：无。
+  说    明：处理过程中调用 status->setString、DrawNode::create、demo->addChild。
+ ***************************************************************************/
 void PlayMap(Node* demo, Label* status) {
   const Vec2 start(100, 145);
   const Vec2 battle(332, 207);
@@ -147,6 +197,13 @@ void PlayMap(Node* demo, Label* status) {
       ScaleTo::create(0.14f, 1.18f), ScaleTo::create(0.15f, 1.0f), nullptr));
 }
 
+/***************************************************************************
+  函数名称：PlayReward
+  功    能：出牌奖励。
+  输入参数：demo：演示配置；status：状态效果。
+  返 回 值：无。
+  说    明：处理过程中调用 status->setString、AddRewardCard、other->setPosition。
+ ***************************************************************************/
 void PlayReward(Node* demo, Label* status) {
   const Vec2 offer_at(320, 145);
   const Vec2 raised(320, 159);

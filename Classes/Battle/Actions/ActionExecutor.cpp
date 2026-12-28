@@ -1,8 +1,9 @@
 /***************************************************************************
   文件名称：ActionExecutor.cpp
-  功    能：实现调度、选择挂起恢复、正常取消及故障停止。
-  调用关系：出牌入口启动根链；执行器构造上下文并调用行为。
-  说    明：取消只清理未执行步骤；已生效效果保留，故障仍为 Stopped。
+  功    能：实现调度根行为和派生计划，处理选择恢复、取消与故障。
+  调用关系：通过 ActionContext 向行为传递状态，
+            借助 ActionQueue 和 ChoiceSession 管理执行进度。
+  说    明：先完成子行为及其派生效果再继续同级计划，取消时保留已生效的修改。
  ***************************************************************************/
 #include "Battle/Actions/ActionExecutor.h"
 
@@ -16,10 +17,10 @@ namespace cts::battle {
 
 /***************************************************************************
   函数名称：ActionExecutor::ActionExecutor
-  功    能：初始化引用和上限。
+  功    能：绑定权威状态并设置每条行为链的步数上限。
   输入参数：state：原始状态；step_limit：最大步数。
   返 回 值：无。
-  说    明：零上限属于错误。
+  说    明：上限为零时抛出 invalid_argument，外部状态必须在执行器存活期间保持有效。
  ***************************************************************************/
 ActionExecutor::ActionExecutor(BattleState& state, std::size_t step_limit)
     : state_(state), step_limit_(step_limit) {
@@ -30,10 +31,10 @@ ActionExecutor::ActionExecutor(BattleState& state, std::size_t step_limit)
 
 /***************************************************************************
   函数名称：ActionExecutor::begin
-  功    能：转移根行为所有权。
-  输入参数：root：根行为。
+  功    能：接收根行为并初始化一条行为链。
+  输入参数：root：本轮执行的根行为，按值移交所有权。
   返 回 值：无。
-  说    明：先检查空闲，再入队。
+  说    明：忙碌或停止时抛出 logic_error，入队时转移所有权，结算由 runUntilBlocked 推进。
  ***************************************************************************/
 void ActionExecutor::begin(std::unique_ptr<GameAction> root) {
   // 一次只接受一条根行为链；出错停止后也不能开始新链。
@@ -48,10 +49,10 @@ void ActionExecutor::begin(std::unique_ptr<GameAction> root) {
 
 /***************************************************************************
   函数名称：ActionExecutor::PromoteNext
-  功    能：按依赖顺序入队。
+  功    能：从最内层计划中取出下一个可执行行为。
   输入参数：无。
   返 回 值：无。
-  说    明：先处理最内层计划。
+  说    明：队列已有行为时直接返回，每次仅移交一步以保留派生顺序。
  ***************************************************************************/
 void ActionExecutor::PromoteNext() {
   // 已有可执行行为时先运行它，不能越过 FIFO 中的行为。
@@ -76,6 +77,13 @@ void ActionExecutor::PromoteNext() {
   }
 }
 
+/***************************************************************************
+  函数名称：ActionExecutor::CancelPlans
+  功    能：清理当前行为、队列和未完成的计划。
+  输入参数：无。
+  返 回 值：无。
+  说    明：从栈顶向外处理已登记的收尾，防止已完成的子牌重复归堆。
+ ***************************************************************************/
 void ActionExecutor::CancelPlans() {
   current_.reset();
   queue_.clear();
@@ -104,7 +112,7 @@ void ActionExecutor::CancelPlans() {
 /***************************************************************************
   函数名称：ActionExecutor::Fail
   功    能：保存错误并停止。
-  输入参数：code：故障码。
+  输入参数：code：用于区分错误或状态的编号。
   返 回 值：无。
   说    明：释放剩余行为，不回滚已执行状态。
  ***************************************************************************/
@@ -125,10 +133,10 @@ void ActionExecutor::Fail(ActionFaultCode code) noexcept {
 
 /***************************************************************************
   函数名称：ActionExecutor::runUntilBlocked
-  功    能：执行行为链。
+  功    能：推进行为链直至完成、等待选择或发生故障。
   输入参数：无。
-  返 回 值：Idle、WaitingForChoice 或 Stopped。
-  说    明：每步调用一次 advance，区别完成、取消与故障。
+  返 回 值：Idle 表示结束，WaitingForChoice 表示挂起，Stopped 表示故障停止。
+  说    明：禁止重入，超过步数上限时停止，等待期间保留当前行为和计划栈。
  ***************************************************************************/
 ExecutorState ActionExecutor::runUntilBlocked() {
   if (running_) {
@@ -230,10 +238,10 @@ ExecutorState ActionExecutor::runUntilBlocked() {
 
 /***************************************************************************
   函数名称：ActionExecutor::lastFault
-  功    能：读取故障码。
+  功    能：查询执行器记录的故障。
   输入参数：无。
-  返 回 值：optional 故障码。
-  说    明：无故障返回空。
+  返 回 值：有故障时返回原因，否则为空。
+  说    明：正常取消行为链不会产生故障码。
  ***************************************************************************/
 std::optional<ActionFaultCode> ActionExecutor::lastFault() const {
   return fault_;
@@ -241,10 +249,10 @@ std::optional<ActionFaultCode> ActionExecutor::lastFault() const {
 
 /***************************************************************************
   函数名称：ActionExecutor::canBegin
-  功    能：查询是否可以接收根链。
+  功    能：判断执行器是否可以开始下一条行为链。
   输入参数：无。
-  返 回 值：空闲且无故障时为 true。
-  说    明：不改变队列或战斗数据。
+  返 回 值：空闲且无故障和待处理计划时为 true。
+  说    明：执行期间及停止后均不能开始新链。
  ***************************************************************************/
 bool ActionExecutor::canBegin() const noexcept {
   return !active_ && !running_ && !fault_ && !play_ && !potion_;
@@ -252,10 +260,10 @@ bool ActionExecutor::canBegin() const noexcept {
 
 /***************************************************************************
   函数名称：ActionExecutor::state
-  功    能：取得所绑定的战斗状态。
+  功    能：访问执行器绑定的战斗状态。
   输入参数：无。
-  返 回 值：原始状态引用。
-  说    明：入口与执行器访问同一个对象。
+  返 回 值：外部 BattleState 的引用。
+  说    明：只借用构造时传入的对象。
  ***************************************************************************/
 BattleState& ActionExecutor::state() noexcept { return state_; }
 
@@ -277,10 +285,10 @@ void ActionExecutor::stopForFault(ActionFaultCode code) {
 
 /***************************************************************************
   函数名称：ActionExecutor::pendingChoice
-  功    能：查询会话。
+  功    能：查询正在等待答复的选择请求。
   输入参数：无。
-  返 回 值：等待请求副本。
-  说    明：不暴露内部可修改引用。
+  返 回 值：当前请求的副本，无待处理选择时为空。
+  说    明：读取请求不会消费答复。
  ***************************************************************************/
 std::optional<PendingChoice> ActionExecutor::pendingChoice() const {
   return choices_ ? choices_->pending() : std::nullopt;
@@ -288,10 +296,10 @@ std::optional<PendingChoice> ActionExecutor::pendingChoice() const {
 
 /***************************************************************************
   函数名称：ActionExecutor::submitChoice
-  功    能：验证回应并保存一次恢复输入。
-  输入参数：battle/request/owner/values：可信入口提供。
-  返 回 值：校验结果。
-  说    明：非法回应不改变原行为和等待；成功后等待下一次推进。
+  功    能：校验玩家答复并登记恢复输入。
+  输入参数：battle：战斗场次；request：选择请求编号；owner：玩家身份；values：按选择顺序提交的选项。
+  返 回 值：选择会话的答复结果。
+  说    明：仅接受匹配的待处理请求，随后由调用方继续推进执行器。
  ***************************************************************************/
 ChoiceReplyResult ActionExecutor::submitChoice(
     BattleId battle, ChoiceRequestId request, PlayerId owner,

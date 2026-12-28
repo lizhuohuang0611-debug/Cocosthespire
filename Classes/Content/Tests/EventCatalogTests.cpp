@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：EventCatalogTests.cpp
+  功    能：验证事件目录相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 EventCatalog、Monsters、AncientRelics 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -17,20 +24,47 @@ using namespace cts::content;
 using cts::battle::DeckEntry;
 using cts::battle::PlayerId;
 using cts::battle::RelicDefinitionId;
+/***************************************************************************
+  类型名称：Id
+  功    能：为编号定义类型别名。
+  说    明：对应 EventId，用于测试中的编号。
+ ***************************************************************************/
 using Id = EventId;
 constexpr auto Ironclad = CardPool::Ironclad;
 constexpr DeckEntry strike{CardId(Ironclad, 1)};
 constexpr DeckEntry uncommon{CardId(Ironclad, 201)};
 constexpr DeckEntry bell{CardId(CardPool::Special, 7)};
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Contains
+  功    能：包含。
+  输入参数：text：待处理的文本；part：文本参数。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 text.find(part) != std::string_view::npos 为依据，
+            返回值随当前状态变化。
+ ***************************************************************************/
 bool Contains(std::string_view text, std::string_view part) {
   return text.find(part) != std::string_view::npos;
 }
 
+/***************************************************************************
+  函数名称：CheckPlayerCopy
+  功    能：验证玩家复制的行为。
+  输入参数：text：待处理的文本。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、text.find_first_of。
+ ***************************************************************************/
 void CheckPlayerCopy(std::string_view text) {
   Require(!text.empty() && text.find_first_of("\r\n") == std::string_view::npos,
           "事件选项须是一段简短的效果说明");
@@ -45,6 +79,13 @@ void CheckPlayerCopy(std::string_view text) {
   }
 }
 
+/***************************************************************************
+  函数名称：Player
+  功    能：计算玩家冒险数据中的玩家。
+  输入参数：无。
+  返 回 值：玩家冒险数据。
+  说    明：处理过程中调用 player.deck.assign、CardId。
+ ***************************************************************************/
 EventPlayer Player() {
   EventPlayer player;
   player.player = PlayerId{1};
@@ -57,6 +98,13 @@ EventPlayer Player() {
   return player;
 }
 
+/***************************************************************************
+  函数名称：CheckCatalog
+  功    能：验证目录的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 EventCatalog、Require、FindEvent。
+ ***************************************************************************/
 void CheckCatalog() {
   const auto& catalog = EventCatalog();
   Require(catalog.size() == 56 && !FindEvent(Id{}) &&
@@ -126,6 +174,13 @@ void CheckCatalog() {
           "战斗条件奖励预览错误");
 }
 
+/***************************************************************************
+  函数名称：CheckEncounterPreviews
+  功    能：验证遭遇预览的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 FindEventEncounter、Require、Contains。
+ ***************************************************************************/
 void CheckEncounterPreviews() {
   constexpr std::array eventIds{Id::Y02, Id::Z02, Id::D02};
   constexpr std::array<std::string_view, 3> opponents{
@@ -172,6 +227,13 @@ void CheckEncounterPreviews() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckPools
+  功    能：验证候选池的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、EventCandidates、Require。
+ ***************************************************************************/
 void CheckPools() {
   auto poor = Player();
   poor.hp = 1;
@@ -239,6 +301,13 @@ void CheckPools() {
           "非法地图、队伍或事件编号未拒绝");
 }
 
+/***************************************************************************
+  函数名称：CheckTrades
+  功    能：验证交易的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、Require、EligibleEvent。
+ ***************************************************************************/
 void CheckTrades() {
   auto p = Player();
   p.gold = 64;
@@ -286,6 +355,13 @@ void CheckTrades() {
   Require(!EligibleEvent(Id::T25, 1, 2, {p}), "禁得金币时不可卖牌");
 }
 
+/***************************************************************************
+  函数名称：CheckSolo
+  功    能：验证单人的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、Require、EligibleEvent。
+ ***************************************************************************/
 void CheckSolo() {
   auto p = Player();
   p.gold = 44;
@@ -326,6 +402,13 @@ void CheckSolo() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckTogether
+  功    能：验证一起的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Player、Require、EligibleEvent。
+ ***************************************************************************/
 void CheckTogether() {
   auto a = Player(), b = Player();
   b.player = PlayerId{2};
@@ -364,6 +447,13 @@ void CheckTogether() {
           "铃铛的诅咒不可作为行李或消字墨的删除目标");
 }
 
+/***************************************************************************
+  函数名称：CheckCards
+  功    能：验证卡牌的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Require、CanRemoveEventCard。
+ ***************************************************************************/
 void CheckCards() {
   for (const auto& entry :
        {DeckEntry{}, bell, DeckEntry{CardId(CardPool::Special, 4)},
@@ -406,12 +496,31 @@ void CheckCards() {
 }
 
 // A 池固定抽 A02；普通宝箱固定抽普通品质。非法池即使抽不到混入项也应整体拒绝。
+/***************************************************************************
+  类型名称：Rolls
+  功    能：组织随机抽取的均匀索引。
+  说    明：继承 cts::battle::DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct Rolls final : cts::battle::DecisionRandom {
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：覆写基类的 uniformIndex 接口。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     return count == 8 ? 1u : 0u;
   }
 };
 
+/***************************************************************************
+  函数名称：CheckRelics
+  功    能：验证遗物的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、AncientOffer::Draw、DrawC03Chest。
+ ***************************************************************************/
 void CheckRelics() {
   const std::array<Id, 9> sources{Id::Y01, Id::Y02, Id::Y03, Id::Z01, Id::Z02,
                                   Id::Z03, Id::D01, Id::D02, Id::D03};
@@ -440,6 +549,13 @@ void CheckRelics() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行事件目录相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckCatalog();

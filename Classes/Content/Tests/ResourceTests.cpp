@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：ResourceTests.cpp
+  功    能：验证资源相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 AdventureResources 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <cstdint>
 #include <iostream>
 #include <optional>
@@ -10,20 +16,56 @@
 namespace {
 using namespace cts::battle;
 using namespace cts::content;
+/***************************************************************************
+  类型名称：Id
+  功    能：为编号定义类型别名。
+  说    明：对应 EventId，用于测试中的编号。
+ ***************************************************************************/
 using Id = EventId;
+/***************************************************************************
+  类型名称：Act
+  功    能：为行动定义类型别名。
+  说    明：对应 CampAction，用于测试中的行动。
+ ***************************************************************************/
 using Act = CampAction;
 constexpr PlayerId a{1}, b{2}, outsider{3};
 constexpr auto hero = kIroncladCharacter;
 const std::vector<AdventureSeat> duo{{a, hero, {}}, {b, hero, {}}};
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
 // 固定 A06、B06 和指定的 C 项，使用真正确认后的开局结果。
+/***************************************************************************
+  函数名称：Confirmed
+  功    能：取得已确认。
+  输入参数：id：遗物定义编号；hp：当前生命值，默认为 80。
+  返 回 值：先古遗物结果。
+  说    明：处理过程中调用 AncientOffer::Draw、offer.Confirm。
+ ***************************************************************************/
 AncientResult Confirmed(RelicDefinitionId id, int hp = 80) {
+  /***************************************************************************
+    类型名称：Rolls
+    功    能：保存随机抽取相关的回合。
+    说    明：继承 DecisionRandom，实现 uniformIndex。
+   ***************************************************************************/
   struct Rolls final : DecisionRandom {
     std::uint32_t turn = 0, c = 0;
+    /***************************************************************************
+      函数名称：uniformIndex
+      功    能：在指定范围内均匀抽取索引。
+      输入参数：未命名参数：32 位无符号整数。
+      返 回 值：大于等于零且小于 count 的索引。
+      说    明：覆写基类的 uniformIndex 接口。
+     ***************************************************************************/
     std::uint32_t uniformIndex(std::uint32_t) override {
       return turn++ == 2 ? c : 5;
     }
@@ -33,6 +75,13 @@ AncientResult Confirmed(RelicDefinitionId id, int hp = 80) {
   return offer.Confirm({id}, hp, 80, rolls).value();
 }
 
+/***************************************************************************
+  函数名称：Rejected
+  功    能：被拒绝。
+  输入参数：seats：各席位的角色和初始资源。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 AdventureResources。
+ ***************************************************************************/
 bool Rejected(const std::vector<AdventureSeat>& seats) {
   try {
     (void)AdventureResources(seats);
@@ -42,6 +91,13 @@ bool Rejected(const std::vector<AdventureSeat>& seats) {
   return false;
 }
 
+/***************************************************************************
+  函数名称：Chosen
+  功    能：获取已选信息。
+  输入参数：r：冒险资源参数；id：待定位的编号；option：选项下标；stage：当前章节，默认为 1。
+  返 回 值：事件与房间进度。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 EventRun Chosen(const AdventureResources& r, Id id, std::size_t option,
                 int stage = 1) {
   std::set<Id> seen;
@@ -63,6 +119,13 @@ EventRun Chosen(const AdventureResources& r, Id id, std::size_t option,
   throw std::runtime_error("未揭示事件正文");
 }
 
+/***************************************************************************
+  函数名称：Camps
+  功    能：获取火堆信息。
+  输入参数：r：冒险资源参数；stage：当前章节。
+  返 回 值：事件与房间进度。
+  说    明：处理过程中调用 Check、run.Enter、r.Players。
+ ***************************************************************************/
 EventRun Camps(const AdventureResources& r, int stage) {
   StageMap map;
   map.stage = stage;
@@ -74,6 +137,13 @@ EventRun Camps(const AdventureResources& r, int stage) {
   return run;
 }
 
+/***************************************************************************
+  函数名称：CheckStart
+  功    能：验证开始的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Confirmed、r.Players、Check。
+ ***************************************************************************/
 void CheckStart() {
   AdventureResources r({{a, hero, Confirmed(ancient::C01)},
                         {b, hero, Confirmed(ancient::A06, 70)}});
@@ -104,6 +174,13 @@ void CheckStart() {
         "非法开局未拒绝");
 }
 
+/***************************************************************************
+  函数名称：CheckEvents
+  功    能：验证事件的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Chosen、Check、salvage.SettleEvent。
+ ***************************************************************************/
 void CheckEvents() {
   for (int option : {0, 1}) {
     AdventureResources salvage({duo[0]});
@@ -149,6 +226,13 @@ void CheckEvents() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckPersonalTrades
+  功    能：验证个人交易的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Chosen、Check、bag.SettleEvent。
+ ***************************************************************************/
 void CheckPersonalTrades() {
   AdventureResources bag(duo);
   auto backpack = Chosen(bag, Id::T08, 0);
@@ -231,6 +315,13 @@ void CheckPersonalTrades() {
         "置换没有保留已见、错发品质或影响了离开的队友");
 }
 
+/***************************************************************************
+  函数名称：CheckPotionClaims
+  功    能：验证药水领取的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Confirmed、Chosen、Check。
+ ***************************************************************************/
 void CheckPotionClaims() {
   AdventureResources r({{a, hero, Confirmed(ancient::C04)}, {b, hero, {}}});
   auto event = Chosen(r, Id::T04, 1);
@@ -277,6 +368,13 @@ void CheckPotionClaims() {
         "满栏替换失败或重复发放");
 }
 
+/***************************************************************************
+  函数名称：CheckCards
+  功    能：验证卡牌的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Chosen、Check、r.SettleEvent。
+ ***************************************************************************/
 void CheckCards() {
   constexpr auto book = Id::T07;
   AdventureResources r(duo);
@@ -331,6 +429,13 @@ void CheckCards() {
   Check(Rejected({{a, hero, start}}), "超限牌组未拒绝");
 }
 
+/***************************************************************************
+  函数名称：CheckCampfires
+  功    能：验证火堆的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Confirmed、r.Players、Camps。
+ ***************************************************************************/
 void CheckCampfires() {
   AdventureResources r({{a, hero, Confirmed(ancient::C01, 20)},
                         {b, hero, Confirmed(ancient::C07, 20)}});
@@ -361,6 +466,13 @@ void CheckCampfires() {
         "重复升级或余温石累计错误");
 }
 
+/***************************************************************************
+  函数名称：CheckNewCards
+  功    能：验证新建卡牌的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CommonRelic、UncommonRelic、StarterDeck。
+ ***************************************************************************/
 void CheckNewCards() {
   for (auto relic : {CommonRelic(23), UncommonRelic(13), CommonRelic(29),
                      UncommonRelic(26)}) {
@@ -397,6 +509,13 @@ void CheckNewCards() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckLunchbox
+  功    能：验证饭盒的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Confirmed、Chosen、Camps。
+ ***************************************************************************/
 void CheckLunchbox() {
   AdventureResources r({{a, hero, Confirmed(ancient::C01, 20)}}), late = r;
   auto box = Chosen(r, Id::Z03, 0, 2), later = box;
@@ -429,6 +548,13 @@ void CheckLunchbox() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行资源相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckStart();

@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：StatusIds.h
-  功    能：统一 P4 四种基础状态的稳定 ID。
-  调用关系：B 的卡牌、遗物及敌人定义引用；A 的 StatusSystem 解释。
-  说    明：本阶段提出的共享编号，需与 B 的现有内容 ID 核对后合并。
+  功    能：约定状态编号与玩家能力标记之间的转换规则。
+  调用关系：B的卡牌、遗物及敌人定义引用；A的StatusSystem解释。
+  说    明：本阶段提出的共享编号，需与B的现有内容ID核对后合并。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_STATUSIDS_H_
 #define COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_STATUSIDS_H_
@@ -16,7 +16,7 @@ inline constexpr StatusTypeId kPoisonStatus{1};
 inline constexpr StatusTypeId kStrengthStatus{2};
 inline constexpr StatusTypeId kWeakStatus{3};
 inline constexpr StatusTypeId kVulnerableStatus{4};
-// P6 扩展编号：保留 1～4；与 B 的私有目录编号合并前核对。
+// 保留已有状态编号，扩展状态使用独立编号。
 inline constexpr StatusTypeId kDexterityStatus{5};
 inline constexpr StatusTypeId kFrailStatus{6};
 inline constexpr StatusTypeId kArtifactStatus{7};
@@ -59,6 +59,13 @@ inline constexpr StatusTypeId kDragonGreedViewStatus{38};
 inline constexpr StatusTypeId kPoisonDamagePreviewViewStatus{39};
 inline constexpr StatusTypeId kDragonTransitionGuardViewStatus{40};
 // 有符号属性可能有相互抵消的来源；快照按需携带沉睡时仍生效的正向值。
+/***************************************************************************
+  函数名称：SleepStatPreviewStatus
+  功    能：取得睡眠属性预览状态。
+  输入参数：type：状态类型编号。
+  返 回 值：状态类型编号。
+  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+ ***************************************************************************/
 inline constexpr StatusTypeId SleepStatPreviewStatus(StatusTypeId type) {
   if (type == kStrengthStatus) return StatusTypeId{41};
   if (type == kTemporaryStrengthStatus) return StatusTypeId{42};
@@ -66,6 +73,13 @@ inline constexpr StatusTypeId SleepStatPreviewStatus(StatusTypeId type) {
   if (type == kTemporaryDexterityStatus) return StatusTypeId{44};
   return StatusTypeId{};
 }
+/***************************************************************************
+  函数名称：IsSleepStatPreviewStatus
+  功    能：判断是否睡眠属性预览状态。
+  输入参数：type：状态类型编号。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+ ***************************************************************************/
 inline constexpr bool IsSleepStatPreviewStatus(StatusTypeId type) {
   return type >= StatusTypeId{41} && type <= StatusTypeId{44};
 }
@@ -74,6 +88,11 @@ inline constexpr std::uint32_t kMonsterAbilityStatusBase = 1000;
 inline constexpr std::uint32_t kBossAbilityStatusBase = 1100;
 
 // 仅用于玩家公开快照，不参与 StatusSystem 数值结算。编号按序追加，不可重排。
+/***************************************************************************
+  类型名称：PlayerAbility
+  功    能：区分玩家能力的取值。
+  说    明：取值包括 KeepBlock、KeepBlockNext、KeepHand、KeepHandThisTurn、NoDraw 等。
+ ***************************************************************************/
 enum class PlayerAbility : std::uint32_t {
   KeepBlock,
   KeepBlockNext,
@@ -173,11 +192,25 @@ static_assert(static_cast<std::uint32_t>(PlayerAbility::Count) < 100);
 
 // 只有计数触发器使用高位步进，记录距离下次触发的实际事件数。
 // stacks 仍是数值或次数，remainingTurns 仍是轮数；不增加协议字段。
+/***************************************************************************
+  函数名称：PlayerAbilityId
+  功    能：玩家能力编号。
+  输入参数：ability：能力；untilTrigger：直到触发器，默认为 0。
+  返 回 值：状态类型编号。
+  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+ ***************************************************************************/
 inline constexpr StatusTypeId PlayerAbilityId(PlayerAbility ability,
                                               std::uint32_t untilTrigger = 0) {
   return StatusTypeId{kPlayerAbilityStatusBase +
                       static_cast<std::uint32_t>(ability) + 100 * untilTrigger};
 }
+/***************************************************************************
+  函数名称：IsPlayerAbilityStatus
+  功    能：判断是否玩家能力状态。
+  输入参数：id：状态类型编号。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 inline constexpr bool IsPlayerAbilityStatus(StatusTypeId id) {
   const auto value = static_cast<std::uint32_t>(id);
   if (value < kPlayerAbilityStatusBase) return false;
@@ -188,20 +221,49 @@ inline constexpr bool IsPlayerAbilityStatus(StatusTypeId id) {
   return (ability == PlayerAbility::EveryFifthDamage && progress <= 5) ||
          (ability == PlayerAbility::EveryTenthDrawEnergy && progress <= 10);
 }
+/***************************************************************************
+  函数名称：BasePlayerAbilityId
+  功    能：取得基础值玩家能力编号。
+  输入参数：id：状态类型编号。
+  返 回 值：状态类型编号。
+  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+ ***************************************************************************/
 inline constexpr StatusTypeId BasePlayerAbilityId(StatusTypeId id) {
   return StatusTypeId{
       kPlayerAbilityStatusBase +
       (static_cast<std::uint32_t>(id) - kPlayerAbilityStatusBase) % 100};
 }
+/***************************************************************************
+  函数名称：PlayerAbilityUntilTrigger
+  功    能：玩家能力直到触发器。
+  输入参数：id：状态类型编号。
+  返 回 值：玩家能力直到触发器。
+  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+ ***************************************************************************/
 inline constexpr std::uint32_t PlayerAbilityUntilTrigger(StatusTypeId id) {
   return (static_cast<std::uint32_t>(id) - kPlayerAbilityStatusBase) / 100;
 }
 
+/***************************************************************************
+  函数名称：IsSleepStatus
+  功    能：判断是否睡眠状态。
+  输入参数：type：状态类型编号。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：以 type == kSleepingStatus || type == kDormantStatus 为依据，
+            返回值随当前状态变化。
+ ***************************************************************************/
 inline constexpr bool IsSleepStatus(StatusTypeId type) {
   return type == kSleepingStatus || type == kDormantStatus;
 }
 
 // 沉睡只暂停减益效果，不修改状态记录或施加规则。
+/***************************************************************************
+  函数名称：SuppressedBySleep
+  功    能：抑制按睡眠。
+  输入参数：type：状态类型编号；stacks：本次涉及的状态层数。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+ ***************************************************************************/
 inline constexpr bool SuppressedBySleep(StatusTypeId type,
                                         std::int32_t stacks) {
   if (stacks < 0) {

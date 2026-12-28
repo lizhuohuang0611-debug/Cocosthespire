@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：OnlineLobby.cpp
+  功    能：实现协调建房、发现、加入、联机冒险及存档恢复。
+  调用关系：从场景更新循环接收操作，调用 HostSession、GuestBattleClient 和房间发现服务。
+  说    明：存档成功退出时释放对应客户端，恢复时分别处理房主检查点和访客凭证。
+ ***************************************************************************/
 #include "Network/OnlineLobby.h"
 
 #include <algorithm>
@@ -30,29 +36,69 @@ namespace cts::network {
 
 namespace {
 
+/***************************************************************************
+  类型名称：LobbyOnlyCore
+  功    能：组织大厅仅核心的开始、提交。
+  说    明：继承 IBattleCore，实现 Start、Submit、Snapshot。
+ ***************************************************************************/
 class LobbyOnlyCore final : public IBattleCore {
  public:
+  /***************************************************************************
+    函数名称：Start
+    功    能：开始大厅仅核心的处理流程。
+    输入参数：未命名参数：入场配置对象。
+    返 回 值：入场校验错误或开场更新。
+    说    明：覆写基类的 Start 接口。
+   ***************************************************************************/
   protocol::BattleStartResult Start(const protocol::BattleSetup&) override {
     protocol::BattleStartResult result;
     result.error = protocol::SetupError::InvalidContent;
     return result;
   }
 
+  /***************************************************************************
+    函数名称：Submit
+    功    能：提交大厅仅核心的处理流程。
+    输入参数：未命名参数：玩家身份；未命名参数：命令及其序号对象。
+    返 回 值：本次产生的命令回执及可选状态帧。
+    说    明：覆写基类的 Submit 接口。
+   ***************************************************************************/
   protocol::BattleUpdate Submit(protocol::PlayerId,
                                 const protocol::CommandEnvelope&) override {
     return protocol::BattleUpdate{};
   }
 
+  /***************************************************************************
+    函数名称：Snapshot
+    功    能：读取当前战斗快照。
+    输入参数：无。
+    返 回 值：当前发布状态的快照副本。
+    说    明：覆写基类的 Snapshot 接口。
+   ***************************************************************************/
   protocol::BattleSnapshot Snapshot() const override {
     return protocol::BattleSnapshot{};
   }
 
+  /***************************************************************************
+    函数名称：Abort
+    功    能：中止大厅仅核心的处理流程。
+    输入参数：未命名参数：战斗场次；未命名参数：战斗停止原因。
+    返 回 值：本次产生的命令回执及可选状态帧。
+    说    明：覆写基类的 Abort 接口。
+   ***************************************************************************/
   protocol::BattleUpdate Abort(protocol::BattleId,
                                protocol::BattleStopReason) override {
     return protocol::BattleUpdate{};
   }
 };
 
+/***************************************************************************
+  函数名称：GenerateRoomId
+  功    能：生成房间编号。
+  输入参数：无。
+  返 回 值：房间编号。
+  说    明：用于联机中的协调建房、发现、加入、联机冒险及存档恢复。
+ ***************************************************************************/
 protocol::RoomId GenerateRoomId() {
   const auto ticks =
       std::chrono::system_clock::now().time_since_epoch().count();
@@ -60,6 +106,13 @@ protocol::RoomId GenerateRoomId() {
   return static_cast<protocol::RoomId>(value + 100000000ull);
 }
 
+/***************************************************************************
+  函数名称：GenerateRunId
+  功    能：生成执行编号。
+  输入参数：无。
+  返 回 值：冒险编号。
+  说    明：处理过程中调用 device。
+ ***************************************************************************/
 protocol::RunId GenerateRunId() {
   std::random_device device;
   std::uint64_t value = (static_cast<std::uint64_t>(device()) << 32) ^
@@ -73,11 +126,25 @@ protocol::RunId GenerateRunId() {
 constexpr int kAncientPickUnset = -2;
 constexpr int kAncientPickSkip = -1;
 
+/***************************************************************************
+  函数名称：IsTerminalAdventurePhase
+  功    能：判断是否终局冒险阶段。
+  输入参数：phase：当前战斗阶段。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：用于联机中的协调建房、发现、加入、联机冒险及存档恢复。
+ ***************************************************************************/
 bool IsTerminalAdventurePhase(OnlineAdventurePhase phase) {
   return phase == OnlineAdventurePhase::Finished ||
          phase == OnlineAdventurePhase::Defeat;
 }
 
+/***************************************************************************
+  函数名称：TerminalOutcome
+  功    能：取得终局胜负。
+  输入参数：view：待补充的公开视图。
+  返 回 值：胜负结果，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<cts::battle::BattleOutcome> TerminalOutcome(
     const OnlineAdventureView& view) {
   using cts::battle::BattleOutcome;
@@ -92,10 +159,24 @@ std::optional<cts::battle::BattleOutcome> TerminalOutcome(
   return std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：SetupCard
+  功    能：入场配置牌。
+  输入参数：card：牌组条目。
+  返 回 值：联机牌引用。
+  说    明：用于联机中的协调建房、发现、加入、联机冒险及存档恢复。
+ ***************************************************************************/
 OnlineCardRef SetupCard(const cts::battle::DeckEntry& card) {
   return {static_cast<std::uint32_t>(card.definition), card.upgraded};
 }
 
+/***************************************************************************
+  函数名称：AncientCardNotices
+  功    能：取得先古遗物牌通知。
+  输入参数：choice：本次选择；starters：初始牌；result：上一步的处理结果。
+  返 回 值：联机事件牌提示列表。
+  说    明：处理过程中调用 SetupCard。
+ ***************************************************************************/
 std::vector<OnlineEventCardNotice> AncientCardNotices(
     const cts::content::AncientChoice& choice,
     const std::vector<cts::battle::DeckEntry>& starters,
@@ -119,6 +200,13 @@ std::vector<OnlineEventCardNotice> AncientCardNotices(
   return notices;
 }
 
+/***************************************************************************
+  函数名称：SetupCards
+  功    能：入场配置卡牌。
+  输入参数：cards：参与处理的卡牌集合。
+  返 回 值：联机牌引用列表。
+  说    明：处理过程中调用 SetupCard。
+ ***************************************************************************/
 template <typename Cards>
 std::vector<OnlineCardRef> SetupCards(const Cards& cards) {
   std::vector<OnlineCardRef> view;
@@ -129,8 +217,20 @@ std::vector<OnlineCardRef> SetupCards(const Cards& cards) {
   return view;
 }
 
+/***************************************************************************
+  类型名称：SetupRandom
+  功    能：保存入场配置随机相关的引擎。
+  说    明：继承 cts::battle::DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct SetupRandom final : cts::battle::DecisionRandom {
   std::mt19937_64 engine;
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：覆写基类的 uniformIndex 接口。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     if (count <= 1) {
       return 0;
@@ -140,6 +240,11 @@ struct SetupRandom final : cts::battle::DecisionRandom {
   }
 };
 
+/***************************************************************************
+  类型名称：HostSetupSeat
+  功    能：保存房主入场配置席位相关的角色、角色已确认、候选奖励。
+  说    明：通过 SelectedCandidate、PendingChoice 提供相关操作。
+ ***************************************************************************/
 struct HostSetupSeat {
   std::uint32_t character = 0;
   bool characterConfirmed = false;
@@ -150,6 +255,13 @@ struct HostSetupSeat {
   std::optional<cts::content::AncientResult> ancientResult;
   SetupRandom random;
 
+  /***************************************************************************
+    函数名称：SelectedCandidate
+    功    能：计算先古遗物信息中的选中候选。
+    输入参数：无。
+    返 回 值：先古遗物信息指针，未找到时返回 nullptr。
+    说    明：处理过程中调用 offer->preview。
+   ***************************************************************************/
   const cts::content::AncientInfo* SelectedCandidate() const {
     if (!offer || ancientSelection < 0 ||
         static_cast<std::size_t>(ancientSelection) >=
@@ -160,6 +272,13 @@ struct HostSetupSeat {
                 .candidates[static_cast<std::size_t>(ancientSelection)];
   }
 
+  /***************************************************************************
+    函数名称：PendingChoice
+    功    能：取得待处理的选择请求。
+    输入参数：hp：当前生命值；maxHp：生命上限。
+    返 回 值：先古遗物选择，未取得结果时为空。
+    说    明：处理过程中调用 SelectedCandidate、offer->CanConfirm。
+   ***************************************************************************/
   std::optional<cts::content::AncientChoice> PendingChoice(int hp,
                                                            int maxHp) const {
     const auto* candidate = SelectedCandidate();
@@ -185,6 +304,11 @@ struct HostSetupSeat {
 
 }  // namespace
 
+/***************************************************************************
+  类型名称：HostSetupState
+  功    能：保存房主入场配置状态相关的牌通知、上一次访客请求。
+  说    明：包含 cardNotices、lastGuestRequest 字段。
+ ***************************************************************************/
 struct HostSetupState {
   HostSetupSeat seats[2];
   OnlineCardNoticeHistory cardNotices;
@@ -192,6 +316,13 @@ struct HostSetupState {
 };
 
 // 十进制字段逐位检查，避免房间号溢出或被截断。
+/***************************************************************************
+  函数名称：ParseUnsigned
+  功    能：解析无符号。
+  输入参数：text：待处理的文本；value：待处理的值，通过引用传入。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 static bool ParseUnsigned(const std::string& text, std::uint64_t& value) {
   if (text.empty()) {
     return false;
@@ -213,10 +344,10 @@ static bool ParseUnsigned(const std::string& text, std::uint64_t& value) {
 
 /***************************************************************************
   函数名称：ParseDirectInput
-  功    能：校验大厅共用的 IPv4/端口/房间号。
-  输入参数：input 为地址文本，其余参数接收解析结果。
-  返 回 值：全部字段有效时返回 true。
-  说    明：仅在成功时更新输出，拒绝广播、未指定地址和非规范 IPv4。
+  功    能：校验大厅共用的IPv4/端口/房间号。
+  输入参数：input：当前步骤的输入；address：对端地址；port：通信端口；room：房间标识。
+  返 回 值：全部字段有效时返回true。
+  说    明：仅在成功时更新输出，拒绝广播、未指定地址和非规范IPv4。
  ***************************************************************************/
 bool ParseDirectInput(const std::string& input, std::string& address,
                       std::uint16_t& port, cts::protocol::RoomId& room) {
@@ -268,10 +399,32 @@ bool ParseDirectInput(const std::string& input, std::string& address,
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::OnlineLobby
+  功    能：初始化 OnlineLobby 对象。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由编译器生成默认实现。
+ ***************************************************************************/
 OnlineLobby::OnlineLobby() = default;
 
+/***************************************************************************
+  函数名称：OnlineLobby::~OnlineLobby
+  功    能：结束 OnlineLobby 对象的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CloseAll。
+ ***************************************************************************/
 OnlineLobby::~OnlineLobby() { CloseAll(); }
 
+/***************************************************************************
+  函数名称：OnlineLobby::StartHost
+  功    能：开始房主。
+  输入参数：roomName：房间名称；hostName：房主显示名称；core：执行战斗规则的核心对象，按值移交所有权；
+            room：房间标识；config：本次操作的配置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 StartHostInternal、GenerateRunId。
+ ***************************************************************************/
 bool OnlineLobby::StartHost(const std::string& roomName,
                             const std::string& hostName,
                             std::unique_ptr<IBattleCore> core,
@@ -281,6 +434,15 @@ bool OnlineLobby::StartHost(const std::string& roomName,
                            GenerateRunId());
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::StartHostInternal
+  功    能：开始房主内部。
+  输入参数：roomName：房间名称；hostName：房主显示名称；core：执行战斗规则的核心对象，按值移交所有权；
+            room：房间标识；config：本次操作的配置；listenPort：本地监听端口；
+            runId：本局冒险编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 TcpSocket::Listen、listener.IsValid、GenerateRoomId。
+ ***************************************************************************/
 bool OnlineLobby::StartHostInternal(const std::string& roomName,
                                     const std::string& hostName,
                                     std::unique_ptr<IBattleCore> core,
@@ -337,16 +499,38 @@ bool OnlineLobby::StartHostInternal(const std::string& roomName,
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::SetReplayRecorderFactory
+  功    能：设置回放录制器工厂。
+  输入参数：factory：创建对象的回调，按值移交所有权。
+  返 回 值：无。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 void OnlineLobby::SetReplayRecorderFactory(
     std::function<std::unique_ptr<cts::content::ReplayCapture>()> factory) {
   replayRecorderFactory_ = std::move(factory);
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::RollAdventureSeed
+  功    能：取得随机抽取冒险种子。
+  输入参数：无。
+  返 回 值：随机抽取冒险种子。
+  说    明：由 OnlineLobby 提供，使用当前实例的状态。
+ ***************************************************************************/
 std::uint64_t OnlineLobby::RollAdventureSeed() {
   std::random_device entropy;
   return std::uniform_int_distribution<std::uint64_t>{}(entropy);
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::StartAdventureHost
+  功    能：开始冒险房主。
+  输入参数：roomName：房间名称；hostName：房主显示名称；seed：用于复现随机序列的种子；room：房间标识；
+            config：本次操作的配置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 StartHost、host_->SetAdventureHandler。
+ ***************************************************************************/
 bool OnlineLobby::StartAdventureHost(const std::string& roomName,
                                      const std::string& hostName,
                                      std::uint64_t seed, protocol::RoomId room,
@@ -383,11 +567,25 @@ bool OnlineLobby::StartAdventureHost(const std::string& roomName,
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HostAdventureSeed
+  功    能：取得房主冒险种子。
+  输入参数：无。
+  返 回 值：64 位无符号整数，未取得结果时为空。
+  说    明：缺少所需数据时返回空值。
+ ***************************************************************************/
 std::optional<std::uint64_t> OnlineLobby::HostAdventureSeed() const {
   return host_ && adventureCore_ ? std::optional<std::uint64_t>{runSeed_}
                                  : std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::RerollAdventureSeed
+  功    能：重新抽取冒险种子。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 HostAdventureSeed、RollAdventureSeed。
+ ***************************************************************************/
 bool OnlineLobby::RerollAdventureSeed() {
   if (!HostAdventureSeed() || adventureStarted_) {
     lastError_ = "只能在冒险开始前重掷种子";
@@ -406,6 +604,13 @@ bool OnlineLobby::RerollAdventureSeed() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::ReadyHost
+  功    能：准备状态房主。
+  输入参数：ready：是否准备就绪。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 host_->SetLocalReady。
+ ***************************************************************************/
 bool OnlineLobby::ReadyHost(bool ready) {
   if (!host_) {
     lastError_ = "尚未创建房主房间";
@@ -418,6 +623,13 @@ bool OnlineLobby::ReadyHost(bool ready) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::PollHost
+  功    能：轮询房主。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 hostClient_->Poll、host_->Poll、discoveryHost_->Poll。
+ ***************************************************************************/
 void OnlineLobby::PollHost() {
   if (!host_) {
     return;
@@ -445,6 +657,13 @@ void OnlineLobby::PollHost() {
   ProcessHostAdventure();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::CurrentAdventureRevision
+  功    能：取得当前冒险修订号。
+  输入参数：无。
+  返 回 值：当前冒险修订号。
+  说    明：处理过程中调用 flow_->Revision。
+ ***************************************************************************/
 std::uint64_t OnlineLobby::CurrentAdventureRevision() const {
   if (setupPhase_) {
     return setupRevision_;
@@ -452,6 +671,13 @@ std::uint64_t OnlineLobby::CurrentAdventureRevision() const {
   return flow_ ? flow_->Revision() : 0;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::ProcessHostAdventure
+  功    能：处理房主冒险。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 host_->GuestJoined、host_->TakeGuestSavedQuit、host_->TakeGuestLeft。
+ ***************************************************************************/
 void OnlineLobby::ProcessHostAdventure() {
   if (!host_ || !adventureStarted_) {
     return;
@@ -532,6 +758,13 @@ void OnlineLobby::ProcessHostAdventure() {
   }
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::RefreshHostBattleStatistics
+  功    能：刷新房主战斗统计。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 flow_->Phase、host_->CurrentSetup、hostClient_->latestSnapshot。
+ ***************************************************************************/
 void OnlineLobby::RefreshHostBattleStatistics() {
   if (!flow_) return;
   std::optional<cts::battle::BattleViewStamp> stamp;
@@ -548,8 +781,22 @@ void OnlineLobby::RefreshHostBattleStatistics() {
   flow_->ObserveBattleFrame(stamp);
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::TouchSetup
+  功    能：触摸入场配置。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 OnlineLobby 提供，使用当前实例的状态。
+ ***************************************************************************/
 void OnlineLobby::TouchSetup() { ++setupRevision_; }
 
+/***************************************************************************
+  函数名称：OnlineLobby::ApplySetupAction
+  功    能：应用入场配置行为。
+  输入参数：seat：当前席位；action：待执行的行为。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 host_->GuestJoined、cts::content::FindCharacterInfo、TouchSetup。
+ ***************************************************************************/
 bool OnlineLobby::ApplySetupAction(int seat,
                                    const OnlineAdventureAction& action) {
   if (!setup_ || seat < 0 || seat > 1 || (seat == 1 && !host_->GuestJoined())) {
@@ -682,6 +929,13 @@ bool OnlineLobby::ApplySetupAction(int seat,
   return false;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::TryFinishSetup
+  功    能：尝试结束入场配置。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 cts::content::GenerateStageMap、run->SetReplayCapture、replayRecorderFactory_。
+ ***************************************************************************/
 bool OnlineLobby::TryFinishSetup() {
   if (!setupPhase_ || !setup_) {
     return false;
@@ -738,6 +992,13 @@ bool OnlineLobby::TryFinishSetup() {
   }
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::BuildSetupView
+  功    能：构造入场配置视图。
+  输入参数：无。
+  返 回 值：联机冒险视图。
+  说    明：处理过程中调用 cts::content::FindCharacterInfo、seat.offer->preview、SetupCards。
+ ***************************************************************************/
 OnlineAdventureView OnlineLobby::BuildSetupView() {
   OnlineAdventureView view;
   view.revision = setupRevision_;
@@ -814,6 +1075,13 @@ OnlineAdventureView OnlineLobby::BuildSetupView() {
   return view;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::StartPendingHostBattle
+  功    能：开始待处理房主战斗。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 host_->GuestJoined、flow_->TakePendingBattle、flow_->BattleSeed。
+ ***************************************************************************/
 bool OnlineLobby::StartPendingHostBattle() {
   // 访客断线时，队列中的投票可能刚刚生效。
   // 保留选中的战斗，直到双方都能开始。
@@ -839,6 +1107,13 @@ bool OnlineLobby::StartPendingHostBattle() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::BroadcastHostAdventureState
+  功    能：广播房主冒险状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BuildSetupView、flow_->View、host_->GuestJoined。
+ ***************************************************************************/
 void OnlineLobby::BroadcastHostAdventureState() {
   if (!host_ || (!flow_ && !setupPhase_)) {
     return;
@@ -860,6 +1135,13 @@ void OnlineLobby::BroadcastHostAdventureState() {
   PublishTerminalHistory(view);
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::PublishTerminalHistory
+  功    能：发布终局历史。
+  输入参数：view：待补充的公开视图。
+  返 回 值：无。
+  说    明：处理过程中调用 TerminalOutcome、sink。
+ ***************************************************************************/
 void OnlineLobby::PublishTerminalHistory(const OnlineAdventureView& view) {
   const auto outcome = TerminalOutcome(view);
   if (!outcome || !terminalHistorySink_ || !view.statistics ||
@@ -875,22 +1157,57 @@ void OnlineLobby::PublishTerminalHistory(const OnlineAdventureView& view) {
   }
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::SetMultiplayerSaveDirectory
+  功    能：设置联机存档目录。
+  输入参数：directory：存档目录。
+  返 回 值：无。
+  说    明：由 OnlineLobby 提供，使用当前实例的状态。
+ ***************************************************************************/
 void OnlineLobby::SetMultiplayerSaveDirectory(const std::string& directory) {
   saveDirectory_ = directory;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::SaveDirectory
+  功    能：读取存档目录。
+  输入参数：无。
+  返 回 值：存档目录对应的文本的引用。
+  说    明：直接访问成员 saveDirectory_。
+ ***************************************************************************/
 const std::string& OnlineLobby::SaveDirectory() const { return saveDirectory_; }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HasHostSave
+  功    能：检查是否存在房主存档。
+  输入参数：无。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 ReadHostSave、HostSavePath。
+ ***************************************************************************/
 bool OnlineLobby::HasHostSave() const {
   OnlineHostSave save;
   return ReadHostSave(save, HostSavePath(saveDirectory_)) && !save.completed;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HasGuestSave
+  功    能：检查是否存在访客存档。
+  输入参数：无。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 ReadGuestSave、GuestSavePath。
+ ***************************************************************************/
 bool OnlineLobby::HasGuestSave() const {
   OnlineGuestSave save;
   return ReadGuestSave(save, GuestSavePath(saveDirectory_));
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::RollbackHostRoomToEntry
+  功    能：回滚房主房间转为条目。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 flow_->TakeRoomEntrySnapshot、cts::content::DecodeAdventure、host_->RunId。
+ ***************************************************************************/
 void OnlineLobby::RollbackHostRoomToEntry() {
   if (!flow_ || !host_) {
     return;
@@ -924,6 +1241,13 @@ void OnlineLobby::RollbackHostRoomToEntry() {
   }
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::SaveHostAndQuit
+  功    能：保存房主进度并退出房间。
+  输入参数：无。
+  返 回 值：保存成功并关闭房间时为 true，否则为 false。
+  说    明：先保存检查点，再通知访客暂停并释放房主客户端。
+ ***************************************************************************/
 bool OnlineLobby::SaveHostAndQuit() {
   if (!host_ || !flow_ || !adventureStarted_ || setupPhase_) {
     lastError_ = "当前没有可保存的联机冒险";
@@ -994,6 +1318,13 @@ bool OnlineLobby::SaveHostAndQuit() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::RestoreHostFromSave
+  功    能：恢复房主来源存档。
+  输入参数：config：本次操作的配置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ReadHostSave、HostSavePath、cts::content::DecodeAdventure。
+ ***************************************************************************/
 bool OnlineLobby::RestoreHostFromSave(const RoomDiscoveryConfig& config) {
   if (host_) {
     lastError_ = "房主房间已经创建";
@@ -1092,6 +1423,13 @@ bool OnlineLobby::RestoreHostFromSave(const RoomDiscoveryConfig& config) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::StopHost
+  功    能：停止房主侧的发现和会话。
+  输入参数：无。
+  返 回 值：无。
+  说    明：先停止借用会话的发现服务，再释放战斗客户端及房主对象。
+ ***************************************************************************/
 void OnlineLobby::StopHost() {
 #if defined(__ANDROID__)
   if (host_) {
@@ -1135,20 +1473,55 @@ void OnlineLobby::StopHost() {
   lastGuestFlowRequest_ = 0;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::Hosting
+  功    能：正在建房。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 host_ != nullptr 为依据，返回值随当前状态变化。
+ ***************************************************************************/
 bool OnlineLobby::Hosting() const { return host_ != nullptr; }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HostRoomId
+  功    能：取得房主房间编号。
+  输入参数：无。
+  返 回 值：房间编号。
+  说    明：处理过程中调用 host_->Room。
+ ***************************************************************************/
 protocol::RoomId OnlineLobby::HostRoomId() const {
   return host_ ? host_->Room() : protocol::RoomId{0};
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HostTcpPort
+  功    能：取得房主TCP端口。
+  输入参数：无。
+  返 回 值：房主TCP端口。
+  说    明：处理过程中调用 host_->Port。
+ ***************************************************************************/
 std::uint16_t OnlineLobby::HostTcpPort() const {
   return host_ ? host_->Port() : 0;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HostDiscoveryPort
+  功    能：取得房主发现端口。
+  输入参数：无。
+  返 回 值：房主发现端口。
+  说    明：处理过程中调用 discoveryHost_->Port。
+ ***************************************************************************/
 std::uint16_t OnlineLobby::HostDiscoveryPort() const {
   return discoveryHost_ ? discoveryHost_->Port() : 0;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HostRoomState
+  功    能：取得房主房间状态。
+  输入参数：无。
+  返 回 值：房间状态。
+  说    明：处理过程中调用 host_->CurrentRoom。
+ ***************************************************************************/
 protocol::RoomState OnlineLobby::HostRoomState() const {
   if (!host_) {
     return protocol::RoomState{};
@@ -1156,18 +1529,53 @@ protocol::RoomState OnlineLobby::HostRoomState() const {
   return host_->CurrentRoom();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::Host
+  功    能：查询房主会话。
+  输入参数：无。
+  返 回 值：借用指针，未建房时为空。
+  说    明：会话由大厅持有，停止房主后失效。
+ ***************************************************************************/
 HostSession* OnlineLobby::Host() const { return host_.get(); }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HostClient
+  功    能：获取房主战斗客户端。
+  输入参数：无。
+  返 回 值：借用指针，未创建或已释放时为 nullptr。
+  说    明：客户端由大厅持有，停止房主会话后不可继续使用。
+ ***************************************************************************/
 HostBattleClient* OnlineLobby::HostClient() const { return hostClient_.get(); }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HostAdventureHost
+  功    能：取得房主冒险房主。
+  输入参数：无。
+  返 回 值：冒险执行房主指针。
+  说    明：以 hostAdventure_.get() 为依据。
+ ***************************************************************************/
 AdventureRunHost* OnlineLobby::HostAdventureHost() const {
   return hostAdventure_.get();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HostRun
+  功    能：取得房主执行。
+  输入参数：无。
+  返 回 值：冒险会话指针。
+  说    明：以 hostRun_.get() 为依据。
+ ***************************************************************************/
 cts::content::AdventureRun* OnlineLobby::HostRun() const {
   return hostRun_.get();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::BothReady
+  功    能：双方准备状态。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 host_->CurrentRoom。
+ ***************************************************************************/
 bool OnlineLobby::BothReady() const {
   if (!host_) {
     return false;
@@ -1181,6 +1589,13 @@ bool OnlineLobby::BothReady() const {
                      });
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::StartAdventure
+  功    能：开始冒险。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 host_->BattleRunning、BothReady、TouchSetup。
+ ***************************************************************************/
 bool OnlineLobby::StartAdventure() {
   if (!host_ || adventureCore_ == nullptr) {
     lastError_ = "尚未创建联机冒险房间";
@@ -1211,12 +1626,33 @@ bool OnlineLobby::StartAdventure() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::StartAdventureBattle
+  功    能：开始冒险战斗。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 StartAdventure() 为依据，返回值随当前状态变化。
+ ***************************************************************************/
 bool OnlineLobby::StartAdventureBattle() { return StartAdventure(); }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HostAdventureStarted
+  功    能：房主冒险开始。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 host_ != nullptr && adventureStarted_ 为依据，返回值随当前状态变化。
+ ***************************************************************************/
 bool OnlineLobby::HostAdventureStarted() const {
   return host_ != nullptr && adventureStarted_;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::AdventureView
+  功    能：取得冒险视图。
+  输入参数：无。
+  返 回 值：联机冒险视图。
+  说    明：处理过程中调用 BuildSetupView、flow_->View。
+ ***************************************************************************/
 OnlineAdventureView OnlineLobby::AdventureView() {
   if (host_ && adventureStarted_) {
     if (setupPhase_) {
@@ -1229,17 +1665,38 @@ OnlineAdventureView OnlineLobby::AdventureView() {
   return guestView_;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::PresentedCardNoticeCount
+  功    能：取得已展示牌提示数量。
+  输入参数：无。
+  返 回 值：已展示牌提示数量。
+  说    明：处理过程中调用 HostAdventureStarted。
+ ***************************************************************************/
 std::size_t OnlineLobby::PresentedCardNoticeCount() const {
   return HostAdventureStarted() ? presentedHostCardNotices_
                                 : presentedGuestCardNotices_;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::MarkCardNoticePresented
+  功    能：标记牌提示已展示。
+  输入参数：index：目标索引。
+  返 回 值：无。
+  说    明：处理过程中调用 HostAdventureStarted。
+ ***************************************************************************/
 void OnlineLobby::MarkCardNoticePresented(std::size_t index) {
   auto& count = HostAdventureStarted() ? presentedHostCardNotices_
                                        : presentedGuestCardNotices_;
   if (index == count) ++count;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::SubmitAdventureAction
+  功    能：提交冒险行为。
+  输入参数：action：待执行的行为。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ApplySetupAction、flow_->Apply、ProcessHostAdventure。
+ ***************************************************************************/
 bool OnlineLobby::SubmitAdventureAction(OnlineAdventureAction action) {
   if (host_ && adventureStarted_) {
     bool applied = false;
@@ -1265,6 +1722,13 @@ bool OnlineLobby::SubmitAdventureAction(OnlineAdventureAction action) {
   return false;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::TrySettleHostBattle
+  功    能：尝试结算房主战斗。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 flow_->Phase、host_->Completed、host_->BattleRunning。
+ ***************************************************************************/
 bool OnlineLobby::TrySettleHostBattle() {
   if (!host_ || !hostAdventure_ || !hostClient_ || !hostRun_ || !flow_ ||
       flow_->Phase() != OnlineAdventurePhase::Battle || host_->Completed() ||
@@ -1307,6 +1771,13 @@ bool OnlineLobby::TrySettleHostBattle() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::FinishAdventureBattle
+  功    能：结束冒险战斗。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 host_->CurrentSetup、TrySettleHostBattle、RefreshHostBattleStatistics。
+ ***************************************************************************/
 bool OnlineLobby::FinishAdventureBattle() {
   if (!host_ || !flow_ || !adventureStarted_) {
     lastError_ = "尚未在联机冒险中";
@@ -1326,6 +1797,13 @@ bool OnlineLobby::FinishAdventureBattle() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::RestartAdventureBattle
+  功    能：重开冒险战斗。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 host_->BattleRunning、host_->ActiveBattle、flow_->RestartBattle。
+ ***************************************************************************/
 bool OnlineLobby::RestartAdventureBattle() {
   if (!host_ || !hostAdventure_ || !flow_ || !adventureStarted_ ||
       setupPhase_) {
@@ -1357,6 +1835,13 @@ bool OnlineLobby::RestartAdventureBattle() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::DebugWinAdventureBattle
+  功    能：调试胜利冒险战斗。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 host_->ActiveBattle、hostRun_->DebugWin、ToBattle。
+ ***************************************************************************/
 bool OnlineLobby::DebugWinAdventureBattle() {
 #ifdef NDEBUG
   return false;
@@ -1377,6 +1862,13 @@ bool OnlineLobby::DebugWinAdventureBattle() {
 #endif
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HostBattleStarted
+  功    能：房主战斗开始。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 host_->ActiveBattle、hostClient_->latestSnapshot。
+ ***************************************************************************/
 bool OnlineLobby::HostBattleStarted() const {
   if (!host_ || !host_->ActiveBattle().has_value() || !hostClient_) {
     return false;
@@ -1388,6 +1880,13 @@ bool OnlineLobby::HostBattleStarted() const {
          !snapshot->outcome.has_value();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::HostActiveBattle
+  功    能：取得房主活跃战斗。
+  输入参数：无。
+  返 回 值：战斗场次，未取得结果时为空。
+  说    明：处理过程中调用 host_->ActiveBattle。
+ ***************************************************************************/
 std::optional<protocol::BattleId> OnlineLobby::HostActiveBattle() const {
   if (!host_) {
     return std::nullopt;
@@ -1395,6 +1894,13 @@ std::optional<protocol::BattleId> OnlineLobby::HostActiveBattle() const {
   return host_->ActiveBattle();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::StartDiscovery
+  功    能：开始发现。
+  输入参数：displayName：玩家显示名称；config：本次操作的配置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 discoveryClient_->Stop、discoveryClient_->Start、discoveryClient_->LastError。
+ ***************************************************************************/
 bool OnlineLobby::StartDiscovery(const std::string& displayName,
                                  const RoomDiscoveryConfig& config) {
   if (guest_) {
@@ -1416,6 +1922,13 @@ bool OnlineLobby::StartDiscovery(const std::string& displayName,
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::PollGuest
+  功    能：轮询访客。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 discoveryClient_->Poll、discoveryClient_->LastError、guest_->Poll。
+ ***************************************************************************/
 void OnlineLobby::PollGuest() {
   if (discoveryClient_) {
     discoveryClient_->Poll();
@@ -1545,6 +2058,13 @@ void OnlineLobby::PollGuest() {
   }
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::RefreshRooms
+  功    能：刷新房间。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 discoveryClient_->Refresh。
+ ***************************************************************************/
 bool OnlineLobby::RefreshRooms() {
   if (!discoveryClient_) {
     lastError_ = "尚未开始搜索房间";
@@ -1554,6 +2074,13 @@ bool OnlineLobby::RefreshRooms() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::Rooms
+  功    能：查询大厅可展示的房间。
+  输入参数：无。
+  返 回 值：当前发现的房间列表，未启动发现客户端时为空。
+  说    明：从发现客户端取得列表，再结合本地房主状态处理。
+ ***************************************************************************/
 std::vector<DiscoveredRoom> OnlineLobby::Rooms() const {
   if (!discoveryClient_) {
     return {};
@@ -1572,6 +2099,13 @@ std::vector<DiscoveredRoom> OnlineLobby::Rooms() const {
   return rooms;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::JoinRoom
+  功    能：加入房间。
+  输入参数：room：房间标识。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 JoinDirect。
+ ***************************************************************************/
 bool OnlineLobby::JoinRoom(const DiscoveredRoom& room) {
   if (!room.joinable) {
     lastError_ = "该房间当前不可加入";
@@ -1591,6 +2125,13 @@ bool OnlineLobby::JoinRoom(const DiscoveredRoom& room) {
   return joined;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::JoinDirect
+  功    能：加入直接。
+  输入参数：address：对端地址；port：通信端口；room：房间标识。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 HostRoomId、HostTcpPort、ReadMatchingGuestSave。
+ ***************************************************************************/
 bool OnlineLobby::JoinDirect(const std::string& address, std::uint16_t port,
                              protocol::RoomId room) {
   if (address.empty() || port == 0) {
@@ -1657,6 +2198,13 @@ bool OnlineLobby::JoinDirect(const std::string& address, std::uint16_t port,
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::ReadyGuest
+  功    能：准备状态访客。
+  输入参数：ready：是否准备就绪。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 guest_->SendReady。
+ ***************************************************************************/
 bool OnlineLobby::ReadyGuest(bool ready) {
   if (!guest_) {
     lastError_ = "尚未加入房间";
@@ -1669,6 +2217,13 @@ bool OnlineLobby::ReadyGuest(bool ready) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::ResetGuestSession
+  功    能：清理访客会话和连接状态。
+  输入参数：notifyHost：是否通知房主；forgetSave：是否清除保存的重连数据。
+  返 回 值：无。
+  说    明：按参数决定是否通知房主及删除已有重连信息。
+ ***************************************************************************/
 void OnlineLobby::ResetGuestSession(bool notifyHost, bool forgetSave) {
   if (guest_) {
     if (notifyHost && guest_->Connected() && guestJoinedSeen_) {
@@ -1701,12 +2256,26 @@ void OnlineLobby::ResetGuestSession(bool notifyHost, bool forgetSave) {
   guestRoomPaused_ = false;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::LeaveGuest
+  功    能：离开访客。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 ResetGuestSession。
+ ***************************************************************************/
 void OnlineLobby::LeaveGuest() {
   // 本地关闭按传输断开处理，便于房主预留席位并准备恢复战斗。主动保存退出时由 SaveGuestAndQuit 发送 SavedAndQuit 请求。
   ResetGuestSession(false, false);
   lastError_.clear();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::ReadMatchingGuestSave
+  功    能：读取匹配访客存档。
+  输入参数：room：房间标识；runIdHint：期望加入的冒险编号；out：接收联机访客存档的输出位置，通过引用传入。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ReadGuestSave、GuestSavePath。
+ ***************************************************************************/
 bool OnlineLobby::ReadMatchingGuestSave(protocol::RoomId room,
                                         protocol::RunId runIdHint,
                                         OnlineGuestSave& out) const {
@@ -1728,10 +2297,10 @@ bool OnlineLobby::ReadMatchingGuestSave(protocol::RoomId room,
 }
 
 /***************************************************************************
-  函数名称：PersistGuestSave
+  函数名称：OnlineLobby::PersistGuestSave
   功    能：将访客席位及原房间地址保存到私有目录。
   输入参数：无。
-  返 回 值：存档成功返回 true。
+  返 回 值：存档成功返回true。
   说    明：错误信息不包含重连凭证。
  ***************************************************************************/
 bool OnlineLobby::PersistGuestSave() {
@@ -1769,6 +2338,13 @@ bool OnlineLobby::PersistGuestSave() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::SaveGuestAndQuit
+  功    能：保存访客重连信息并离开房间。
+  输入参数：无。
+  返 回 值：保存并发出离开请求后返回 true，前置步骤失败时为 false。
+  说    明：先落盘，再等待离开确认或连接关闭，最后释放访客客户端。
+ ***************************************************************************/
 bool OnlineLobby::SaveGuestAndQuit() {
   if (!GuestJoined()) {
     lastError_ = "尚未加入房间，无法保存退出";
@@ -1801,6 +2377,13 @@ bool OnlineLobby::SaveGuestAndQuit() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::ResumeGuestFromSave
+  功    能：恢复访客来源存档。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ReadGuestSave、GuestSavePath、JoinDirect。
+ ***************************************************************************/
 bool OnlineLobby::ResumeGuestFromSave() {
   OnlineGuestSave save;
   std::string error;
@@ -1823,6 +2406,13 @@ bool OnlineLobby::ResumeGuestFromSave() {
   return joined;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::ForgetGuestSave
+  功    能：清除访客存档。
+  输入参数：无。
+  返 回 值：true。
+  说    明：处理过程中调用 DeleteGuestSave、GuestSavePath。
+ ***************************************************************************/
 bool OnlineLobby::ForgetGuestSave() {
   DeleteGuestSave(GuestSavePath(saveDirectory_));
   guestCredential_.clear();
@@ -1832,8 +2422,22 @@ bool OnlineLobby::ForgetGuestSave() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::GuestRoomPaused
+  功    能：读取访客房间已暂停。
+  输入参数：无。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：直接访问成员 guestRoomPaused_。
+ ***************************************************************************/
 bool OnlineLobby::GuestRoomPaused() const { return guestRoomPaused_; }
 
+/***************************************************************************
+  函数名称：OnlineLobby::StopDiscovery
+  功    能：停止发现。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 discoveryClient_->Stop。
+ ***************************************************************************/
 void OnlineLobby::StopDiscovery() {
   if (discoveryClient_) {
     discoveryClient_->Stop();
@@ -1841,18 +2445,48 @@ void OnlineLobby::StopDiscovery() {
   }
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::Discovering
+  功    能：正在发现。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 discoveryClient_ != nullptr && discoveryClient_->Running() 为依据，
+            返回值随当前状态变化。
+ ***************************************************************************/
 bool OnlineLobby::Discovering() const {
   return discoveryClient_ != nullptr && discoveryClient_->Running();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::GuestJoined
+  功    能：访客已加入。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 guest_ && guest_->Connected() && guest_->JoinAccepted() 为依据，
+            返回值随当前状态变化。
+ ***************************************************************************/
 bool OnlineLobby::GuestJoined() const {
   return guest_ && guest_->Connected() && guest_->JoinAccepted();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::GuestConnected
+  功    能：访客已连接。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 guest_ && guest_->Connected() 为依据，返回值随当前状态变化。
+ ***************************************************************************/
 bool OnlineLobby::GuestConnected() const {
   return guest_ && guest_->Connected();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::GuestRejectReason
+  功    能：取得访客拒绝原因。
+  输入参数：无。
+  返 回 值：加入拒绝原因。
+  说    明：处理过程中调用 guest_->Session。
+ ***************************************************************************/
 protocol::JoinRejectReason OnlineLobby::GuestRejectReason() const {
   if (!guest_ || guest_->Session() == nullptr) {
     return protocol::JoinRejectReason::None;
@@ -1860,6 +2494,13 @@ protocol::JoinRejectReason OnlineLobby::GuestRejectReason() const {
   return guest_->Session()->JoinReason();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::GuestRoomState
+  功    能：取得访客房间状态。
+  输入参数：无。
+  返 回 值：房间状态，未取得结果时为空。
+  说    明：处理过程中调用 guest_->Session。
+ ***************************************************************************/
 std::optional<protocol::RoomState> OnlineLobby::GuestRoomState() const {
   if (!guest_ || guest_->Session() == nullptr) {
     return std::nullopt;
@@ -1867,8 +2508,22 @@ std::optional<protocol::RoomState> OnlineLobby::GuestRoomState() const {
   return guest_->Session()->CurrentRoom();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::GuestClient
+  功    能：获取访客战斗客户端。
+  输入参数：无。
+  返 回 值：借用指针，未创建或已释放时为 nullptr。
+  说    明：客户端由大厅持有，重置访客会话后不可继续使用。
+ ***************************************************************************/
 GuestBattleClient* OnlineLobby::GuestClient() const { return guest_.get(); }
 
+/***************************************************************************
+  函数名称：OnlineLobby::GuestBattleStarted
+  功    能：访客战斗开始。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 GuestJoined、guest_->ActiveBattle、guest_->latestSnapshot。
+ ***************************************************************************/
 bool OnlineLobby::GuestBattleStarted() const {
   if (!GuestJoined() || !guest_->ActiveBattle().has_value()) {
     return false;
@@ -1880,10 +2535,31 @@ bool OnlineLobby::GuestBattleStarted() const {
          !snapshot->outcome.has_value();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::GuestAdventureStarted
+  功    能：读取访客视图有效。
+  输入参数：无。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：直接访问成员 guestViewValid_。
+ ***************************************************************************/
 bool OnlineLobby::GuestAdventureStarted() const { return guestViewValid_; }
 
+/***************************************************************************
+  函数名称：OnlineLobby::GuestDisconnected
+  功    能：读取访客已断开。
+  输入参数：无。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：直接访问成员 guestDisconnected_。
+ ***************************************************************************/
 bool OnlineLobby::GuestDisconnected() const { return guestDisconnected_; }
 
+/***************************************************************************
+  函数名称：OnlineLobby::ReconnectGuest
+  功    能：重连访客。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ReadMatchingGuestSave、client->Valid、client->SetCredential。
+ ***************************************************************************/
 bool OnlineLobby::ReconnectGuest() {
   if (lastGuestAddress_.empty() || lastGuestPort_ == 0 || lastGuestRoom_ == 0) {
     lastError_ = "没有可重新连接的房间";
@@ -1926,23 +2602,58 @@ bool OnlineLobby::ReconnectGuest() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::SetTerminalHistorySink
+  功    能：设置终局历史接收端。
+  输入参数：sink：接收结果的对象。
+  返 回 值：无。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 void OnlineLobby::SetTerminalHistorySink(
     std::function<void(const cts::content::RunStatistics&)> sink) {
   terminalHistorySink_ = std::move(sink);
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::Poll
+  功    能：推进当前角色的房间连接和冒险同步。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由场景更新循环调用，分别处理房主和访客状态。
+ ***************************************************************************/
 void OnlineLobby::Poll() {
   PollHost();
   PollGuest();
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::CloseAll
+  功    能：关闭全部。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 StopHost、ResetGuestSession。
+ ***************************************************************************/
 void OnlineLobby::CloseAll() {
   StopHost();
   ResetGuestSession(false, false);
 }
 
+/***************************************************************************
+  函数名称：OnlineLobby::LastError
+  功    能：读取上一次错误。
+  输入参数：无。
+  返 回 值：上一次错误对应的文本的引用。
+  说    明：直接访问成员 lastError_。
+ ***************************************************************************/
 const std::string& OnlineLobby::LastError() const { return lastError_; }
 
+/***************************************************************************
+  函数名称：OnlineLobby::ParseJoinRejected
+  功    能：解析加入被拒绝。
+  输入参数：reason：触发处理的原因；message：错误提示或待处理的消息。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool OnlineLobby::ParseJoinRejected(protocol::JoinRejectReason reason,
                                     std::string& message) {
   switch (reason) {

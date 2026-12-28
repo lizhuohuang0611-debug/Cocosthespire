@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：GameTypes.h
+  功    能：定义界面使用的角色、卡牌、敌人及状态类型。
+  调用关系：BattleViewState、GameSession、IBattleViewClient 引用本文件的声明。
+  说    明：定义应用公共层使用的游戏类型数据。
+ ***************************************************************************/
 // 基础类型与只读数据（不依赖 cocos2d，A/B 可直接包含）
 #ifndef COCOSTHESPIRE_FRAMEWORK_GAME_TYPES_H_
 #define COCOSTHESPIRE_FRAMEWORK_GAME_TYPES_H_
@@ -13,10 +19,35 @@ struct CardInfo;
 
 namespace cocosthespire {
 
+/***************************************************************************
+  类型名称：CharacterId
+  功    能：区分角色编号的取值。
+  说    明：取值包括 kIronclad、kSilent、kRonin。
+ ***************************************************************************/
 enum class CharacterId { kIronclad, kSilent, kRonin };
+/***************************************************************************
+  类型名称：CardType
+  功    能：区分牌类型的取值。
+  说    明：取值包括 kAttack、kSkill、kPower、kStatus、kCurse。
+ ***************************************************************************/
 enum class CardType { kAttack, kSkill, kPower, kStatus, kCurse };
+/***************************************************************************
+  类型名称：CardRarity
+  功    能：区分牌稀有度的取值。
+  说    明：取值包括 kBasic、kCommon、kUncommon、kRare、kAncient 等。
+ ***************************************************************************/
 enum class CardRarity { kBasic, kCommon, kUncommon, kRare, kAncient, kSpecial };
+/***************************************************************************
+  类型名称：TargetType
+  功    能：区分目标类型的取值。
+  说    明：取值包括 kNone、kSingleEnemy、kSelf、kAllEnemies。
+ ***************************************************************************/
 enum class TargetType { kNone, kSingleEnemy, kSelf, kAllEnemies };
+/***************************************************************************
+  类型名称：StatusType
+  功    能：区分状态类型的取值。
+  说    明：取值包括 kStrength、kDexterity、kVulnerable、kWeak、kPoison 等。
+ ***************************************************************************/
 enum class StatusType {
   kStrength,
   kDexterity,
@@ -57,7 +88,17 @@ enum class StatusType {
   kEnemyAbility,
   kPlayerAbility
 };
+/***************************************************************************
+  类型名称：TurnPhase
+  功    能：区分回合阶段的取值。
+  说    明：取值包括 kPlayerTurn、kEnemyTurn、kBattleOver。
+ ***************************************************************************/
 enum class TurnPhase { kPlayerTurn, kEnemyTurn, kBattleOver };
+/***************************************************************************
+  类型名称：NodeType
+  功    能：区分房间类型的取值。
+  说    明：取值包括 kBattle、kElite、kRest、kTreasure、kBoss 等。
+ ***************************************************************************/
 enum class NodeType {
   kBattle,
   kElite,
@@ -68,11 +109,31 @@ enum class NodeType {
   kEvent,
   kDragon
 };
+/***************************************************************************
+  类型名称：IntentKind
+  功    能：区分攻击、格挡、状态和特殊意图。
+  说    明：供界面选择相应的展示方式。
+ ***************************************************************************/
 enum class IntentKind { kAttack, kDefend, kBuff, kDebuff, kSpecial, kUnknown };
+/***************************************************************************
+  类型名称：PileKind
+  功    能：区分牌堆类别的取值。
+  说    明：取值包括 kDraw、kDiscard、kExhaust。
+ ***************************************************************************/
 enum class PileKind { kDraw, kDiscard, kExhaust };
+/***************************************************************************
+  类型名称：CardFaction
+  功    能：区分牌阵营的取值。
+  说    明：取值包括 kIronclad、kSilent、kRonin、kColorless。
+ ***************************************************************************/
 enum class CardFaction { kIronclad, kSilent, kRonin, kColorless };
 
 /// 卡牌静态数据（B 的 CardLibrary 产出，界面只读）。
+/***************************************************************************
+  类型名称：CardData
+  功    能：保存卡牌数据相关的编号、名称、描述。
+  说    明：包含 id、name、description、definition_id、cost 等字段。
+ ***************************************************************************/
 struct CardData {
   std::string id;
   std::string name;
@@ -97,9 +158,21 @@ struct CardData {
 };
 
 // 局外、单机和联机使用相同的静态形态；实际费用由战斗快照覆盖。
+/***************************************************************************
+  函数名称：ToCardData
+  功    能：转为牌数据。
+  输入参数：info：目录条目；upgraded：是否使用升级形态。
+  返 回 值：供界面显示的卡牌数据。
+  说    明：用于应用公共层中的定义界面使用的角色、卡牌、敌人及状态类型。
+ ***************************************************************************/
 CardData ToCardData(const cts::content::CardInfo& info, bool upgraded);
 
 /// 卡牌渲染投影（A 的 BattleSystem 提供）。
+/***************************************************************************
+  类型名称：CardViewData
+  功    能：保存卡面数据相关的实例编号、名称、描述。
+  说    明：通过 InstanceTags、CostLabel、ListLabel 提供相关操作。
+ ***************************************************************************/
 struct CardViewData {
   int instance_id = 0;
   std::string name;
@@ -132,6 +205,13 @@ struct CardViewData {
   int replay = 0;
   std::uint32_t definition_id = 0;
 
+  /***************************************************************************
+    函数名称：InstanceTags
+    功    能：取得实例标记。
+    输入参数：include_infection：是否include感染，默认为 true。
+    返 回 值：文本列表。
+    说    明：由 CardViewData 提供，使用当前实例的状态。
+   ***************************************************************************/
   std::vector<std::string> InstanceTags(bool include_infection = true) const {
     std::vector<std::string> tags;
     if (replay > 0) tags.push_back("重放×" + std::to_string(replay));
@@ -145,12 +225,26 @@ struct CardViewData {
     return tags;
   }
 
+  /***************************************************************************
+    函数名称：CostLabel
+    功    能：取得费用标签。
+    输入参数：无。
+    返 回 值：费用标签对应的文本。
+    说    明：由 CardViewData 提供，使用当前实例的状态。
+   ***************************************************************************/
   std::string CostLabel() const {
     if (unplayable) return "禁打";
     if (cost_missing) return "—";
     return x_cost ? "X" : std::to_string(cost);
   }
 
+  /***************************************************************************
+    函数名称：ListLabel
+    功    能：取得列表标签。
+    输入参数：无。
+    返 回 值：列表标签对应的文本。
+    说    明：处理过程中调用 CostLabel、InstanceTags。
+   ***************************************************************************/
   std::string ListLabel() const {
     std::string label = name + (upgraded ? "+" : "") + "  ·  " + CostLabel() +
                         (unplayable ? "" : "费");
@@ -159,6 +253,13 @@ struct CardViewData {
   }
 };
 
+/***************************************************************************
+  函数名称：ToCardViewData
+  功    能：转为牌视图数据。
+  输入参数：card：卡牌数据。
+  返 回 值：卡面数据。
+  说    明：用于应用公共层中的定义界面使用的角色、卡牌、敌人及状态类型。
+ ***************************************************************************/
 inline CardViewData ToCardViewData(const CardData& card) {
   CardViewData data;
   data.name = card.name;
@@ -182,6 +283,11 @@ inline CardViewData ToCardViewData(const CardData& card) {
   return data;
 }
 
+/***************************************************************************
+  类型名称：StatusStack
+  功    能：保存状态层数相关的类型、数值、能力编号。
+  说    明：包含 type、amount、ability_id、suppressed、remaining_turns 字段。
+ ***************************************************************************/
 struct StatusStack {
   StatusType type = StatusType::kStrength;
   int amount = 0;
@@ -190,6 +296,11 @@ struct StatusStack {
   std::optional<std::uint32_t> remaining_turns = std::nullopt;
 };
 
+/***************************************************************************
+  类型名称：CharacterData
+  功    能：保存角色信息相关的编号、定义编号、名称。
+  说    明：包含 id、definition_id、name、title、mechanic 等字段。
+ ***************************************************************************/
 struct CharacterData {
   CharacterId id = CharacterId::kIronclad;
   std::uint32_t definition_id = 1;  // B 的 CharacterDefinitionId
@@ -201,6 +312,13 @@ struct CharacterData {
   std::vector<CardData> starting_deck;
 };
 
+/***************************************************************************
+  函数名称：ToDisplayName
+  功    能：转为显示名称。
+  输入参数：type：要处理的类别。
+  返 回 值：转为显示名称对应的文本指针。
+  说    明：用于应用公共层中的定义界面使用的角色、卡牌、敌人及状态类型。
+ ***************************************************************************/
 inline const char* ToDisplayName(StatusType type) {
   switch (type) {
     case StatusType::kStrength:
@@ -283,6 +401,13 @@ inline const char* ToDisplayName(StatusType type) {
   return "状态";
 }
 
+/***************************************************************************
+  函数名称：ToDisplayName
+  功    能：转为显示名称。
+  输入参数：type：房间类型。
+  返 回 值：转为显示名称对应的文本指针。
+  说    明：用于应用公共层中的定义界面使用的角色、卡牌、敌人及状态类型。
+ ***************************************************************************/
 inline const char* ToDisplayName(NodeType type) {
   switch (type) {
     case NodeType::kBattle:
@@ -305,6 +430,13 @@ inline const char* ToDisplayName(NodeType type) {
   return "未知";
 }
 
+/***************************************************************************
+  函数名称：ToDisplayName
+  功    能：转为显示名称。
+  输入参数：type：要处理的类别。
+  返 回 值：转为显示名称对应的文本指针。
+  说    明：用于应用公共层中的定义界面使用的角色、卡牌、敌人及状态类型。
+ ***************************************************************************/
 inline const char* ToDisplayName(CardType type) {
   switch (type) {
     case CardType::kAttack:

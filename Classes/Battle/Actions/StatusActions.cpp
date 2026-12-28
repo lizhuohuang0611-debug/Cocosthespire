@@ -1,7 +1,7 @@
 /***************************************************************************
   文件名称：StatusActions.cpp
-  功    能：实现状态行为与毒伤、普通伤害的依赖关系。
-  调用关系：由 ActionExecutor 推进；调用 StatusSystem 和已有 DamageAction。
+  功    能：实现执行状态施加、中毒伤害及限时状态衰减。
+  调用关系：由ActionExecutor推进；调用StatusSystem和已有DamageAction。
   说    明：中毒只在行动起点触发；原伤害规则负责格挡、死亡与胜负。
  ***************************************************************************/
 
@@ -26,10 +26,10 @@ namespace {
 
 /***************************************************************************
   函数名称：Fault
-  功    能：构造统一状态不变量故障。
+  功    能：构造内部故障导致的中断结果。
   输入参数：无。
-  返 回 值：ActionFault。
-  说    明：执行器停止本场。
+  返 回 值：状态为 Interrupted 的分派结果。
+  说    明：调用方据此停止正常结算。
  ***************************************************************************/
 StepResult Fault() { return ActionFault{ActionFaultCode::StateInvariant}; }
 
@@ -48,6 +48,13 @@ StepResult Result(StatusResult result) {
 }
 
 // 触媒只在一条毒伤链开始时汇总；玩家不会吃到触媒额外结算。
+/***************************************************************************
+  函数名称：ExtraPoisonTicks
+  功    能：取得额外中毒结算次数。
+  输入参数：state：战斗状态；target：实体编号。
+  返 回 值：额外中毒结算次数。
+  说    明：处理过程中调用 state.findEnemy、player.isAlive。
+ ***************************************************************************/
 std::int64_t ExtraPoisonTicks(const BattleState& state, EntityId target) {
   std::int64_t extra = 0;
   if (state.findEnemy(target)) {
@@ -60,10 +67,29 @@ std::int64_t ExtraPoisonTicks(const BattleState& state, EntityId target) {
 constexpr int kPoisonDecayPerHit = 1;
 
 // 轮末的其他行为可能先改变层数，不能在 TurnManager 登记计划时提前取值。
+/***************************************************************************
+  类型名称：PlatingAction
+  功    能：封装金属化所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，成员保存目标。
+ ***************************************************************************/
 class PlatingAction final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：PlatingAction
+    功    能：初始化 PlatingAction 对象，接收目标。
+    输入参数：target：实体编号。
+    返 回 值：无。
+    说    明：由 PlatingAction 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit PlatingAction(EntityId target) : target_(target) {}
 
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进金属化的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、StatusSystem::Stacks。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
     if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};
@@ -83,6 +109,13 @@ class PlatingAction final : public GameAction {
 };
 }  // namespace
 
+/***************************************************************************
+  函数名称：PreviewPoisonDamage
+  功    能：取得预览中毒伤害。
+  输入参数：state：战斗状态；target：实体编号。
+  返 回 值：预览中毒伤害。
+  说    明：处理过程中调用 BattleLifecycle::IsClosed、StatusSystem::EffectiveStacks、state.findEnemy。
+ ***************************************************************************/
 int PreviewPoisonDamage(const BattleState& state, EntityId target) {
   if (BattleLifecycle::IsClosed(state)) return 0;
   const auto stacks =
@@ -121,6 +154,13 @@ int PreviewPoisonDamage(const BattleState& state, EntityId target) {
   return total;
 }
 
+/***************************************************************************
+  函数名称：QueuePlating
+  功    能：队列金属化。
+  输入参数：context：当前行为访问状态及登记后续效果的上下文；target：实体编号。
+  返 回 值：无。
+  说    明：处理过程中调用 context.scheduleFollowUp。
+ ***************************************************************************/
 void QueuePlating(ActionContext& context, EntityId target) {
   context.scheduleFollowUp(std::make_unique<PlatingAction>(target));
 }
@@ -128,7 +168,7 @@ void QueuePlating(ActionContext& context, EntityId target) {
 /***************************************************************************
   函数名称：ApplyStatusAction::ApplyStatusAction
   功    能：保存施加状态的参数。
-  输入参数：source/target：来源和目标；type：类型；stacks：数量。
+  输入参数：source：操作来源；target：实体编号；type：状态类型编号；stacks：本次涉及的状态层数。
   返 回 值：无。
   说    明：不修改状态。
  ***************************************************************************/
@@ -140,7 +180,7 @@ ApplyStatusAction::ApplyStatusAction(std::optional<EntityId> source,
 /***************************************************************************
   函数名称：ApplyStatusAction::advance
   功    能：应用状态叠加规则。
-  输入参数：context：权威状态；恢复输入不用。
+  输入参数：context：权威状态；未命名的恢复输入：本步不读取选择结果。
   返 回 值：完成、取消或故障。
   说    明：终局不再执行普通状态变更。
  ***************************************************************************/
@@ -168,9 +208,10 @@ StepResult ApplyStatusAction::advance(ActionContext& context,
 /***************************************************************************
   函数名称：StatusDamageAction::StatusDamageAction
   功    能：保存普通攻击参数。
-  输入参数：actor/target：实体；base：基础值；kind：伤害种类。
+  输入参数：actor：发起效果的实体编号；target：实体编号；base：修正前的基础值；kind：伤害种类；
+            card_attack：是否按卡牌攻击处理；focus_multiplier：专注的修正倍率。
   返 回 值：无。
-  说    明：只允许 Attack；保留默认构造参数以兼容现有调用。
+  说    明：只允许Attack；保留默认构造参数以兼容现有调用。
  ***************************************************************************/
 StatusDamageAction::StatusDamageAction(EntityId actor, EntityId target,
                                        std::int32_t base, DamageKind kind,
@@ -185,9 +226,9 @@ StatusDamageAction::StatusDamageAction(EntityId actor, EntityId target,
 /***************************************************************************
   函数名称：StatusDamageAction::advance
   功    能：读取实时状态，登记原伤害动作。
-  输入参数：context：战斗；恢复输入不用。
+  输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
   返 回 值：完成、取消或故障。
-  说    明：不直接扣 HP；原 DamageAction 继续处理格挡和终局。
+  说    明：不直接扣HP；原DamageAction继续处理格挡和终局。
  ***************************************************************************/
 StepResult StatusDamageAction::advance(ActionContext& context,
                                        const ResumeInput&) {
@@ -234,7 +275,7 @@ StepResult StatusDamageAction::advance(ActionContext& context,
 /***************************************************************************
   函数名称：PoisonTickAction::PoisonTickAction
   功    能：保存中毒实体。
-  输入参数：target：实体。
+  输入参数：target：实体编号；trigger：触发器。
   返 回 值：无。
   说    明：不提前取层数。
  ***************************************************************************/
@@ -244,7 +285,7 @@ PoisonTickAction::PoisonTickAction(EntityId target, Trigger trigger)
 /***************************************************************************
   函数名称：PoisonTickAction::advance
   功    能：按实时层数登记毒伤及衰减。
-  输入参数：context：战斗；恢复输入不用。
+  输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
   返 回 值：完成、取消或故障。
   说    明：毒伤无攻击者修正、绕过格挡；死亡后不衰减。
  ***************************************************************************/
@@ -289,7 +330,7 @@ StepResult PoisonTickAction::advance(ActionContext& context,
 /***************************************************************************
   函数名称：DecayTimedStatusesAction::DecayTimedStatusesAction
   功    能：保存持续型状态归属。
-  输入参数：target：实体。
+  输入参数：target：实体编号。
   返 回 值：无。
   说    明：实际衰减在自身行动结束。
  ***************************************************************************/
@@ -299,7 +340,7 @@ DecayTimedStatusesAction::DecayTimedStatusesAction(EntityId target)
 /***************************************************************************
   函数名称：DecayTimedStatusesAction::advance
   功    能：衰减虚弱和易伤。
-  输入参数：context：真实状态；恢复输入不用。
+  输入参数：context：真实状态；未命名的恢复输入：本步不读取选择结果。
   返 回 值：完成、取消或故障。
   说    明：先检查记录，再分别减一；死亡者不参与。
  ***************************************************************************/

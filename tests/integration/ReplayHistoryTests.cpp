@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：ReplayHistoryTests.cpp
+  功    能：验证回放历史相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 AdventureSave、GameSession、ReplayLocal 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -27,16 +34,37 @@ using namespace cts::battle;
 using namespace cts::content;
 using namespace cocosthespire;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；why：文本参数。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* why) {
   if (!ok) throw std::runtime_error(why);
 }
 
+/***************************************************************************
+  函数名称：ReadBytes
+  功    能：计算字符串中的读取字节。
+  输入参数：path：目标文件路径。
+  返 回 值：读取字节对应的文本。
+  说    明：处理过程中调用 Check、in.good。
+ ***************************************************************************/
 std::string ReadBytes(const fs::path& path) {
   std::ifstream in(path, std::ios::binary);
   Check(in.good(), "could not read private fixture file");
   return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
+/***************************************************************************
+  函数名称：PlayBattle
+  功    能：出牌战斗。
+  输入参数：session：当前会话；win：是否胜利。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void PlayBattle(GameSession& session, bool win) {
   Check(session.BeginBattle(), "could not start a real first-stage battle");
   auto& client = *session.battle_client();
@@ -89,6 +117,13 @@ void PlayBattle(GameSession& session, bool win) {
   throw std::runtime_error("real battle ran past its action budget");
 }
 
+/***************************************************************************
+  函数名称：RunFixture
+  功    能：验证测试环境的行为。
+  输入参数：directory：存档目录。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、SetEnvironmentVariableW、SaveFilePath。
+ ***************************************************************************/
 void RunFixture(const fs::path& directory) {
   Check(SetEnvironmentVariableW(L"CTS_SAVE_DIR", directory.c_str()) != 0,
         "cannot set private save root");
@@ -221,6 +256,13 @@ void RunFixture(const fs::path& directory) {
         "opening replays changed save or history bytes");
   session.Reset();
 }
+/***************************************************************************
+  函数名称：CheckAbandonment
+  功    能：验证Abandonment的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 GameSession::Get、SaveFilePath、start。
+ ***************************************************************************/
 void CheckAbandonment() {
   auto& session = GameSession::Get();
   const auto save = SaveFilePath();
@@ -340,6 +382,13 @@ void CheckAbandonment() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：wmain
+  功    能：获取入口信息。
+  输入参数：argc：命令行参数个数；argv：命令行参数列表。
+  返 回 值：入口。
+  说    明：处理过程中调用 Check、base.is_absolute、fs::is_directory。
+ ***************************************************************************/
 int wmain(int argc, wchar_t** argv) {
   fs::path directory;
   bool keep = false;

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：AncientPlayableTests.cpp
+  功    能：验证先古遗物可执行相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 CardRewards、AncientRelics、RelicPool 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <initializer_list>
@@ -13,16 +20,47 @@ namespace {
 using namespace cts::battle;
 using namespace cts::content;
 using namespace cts::content::ancient;
+/***************************************************************************
+  类型名称：Cards
+  功    能：为卡牌定义类型别名。
+  说    明：对应 std::vector<DeckEntry>，用于测试中的卡牌。
+ ***************************************************************************/
 using Cards = std::vector<DeckEntry>;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
 // 未指定时取末项。三池加两组三选一最多九次，拒绝空池和重抽。
+/***************************************************************************
+  类型名称：Script
+  功    能：保存脚本相关的values。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct Script final : DecisionRandom {
   std::vector<std::size_t> values, bounds;
+  /***************************************************************************
+    函数名称：Script
+    功    能：初始化 Script 对象，接收初始化。
+    输入参数：init：初始化，默认为 {}。
+    返 回 值：无。
+    说    明：由 Script 提供，使用当前实例的状态。
+   ***************************************************************************/
   Script(std::initializer_list<std::size_t> init = {}) : values(init) {}
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：处理过程中调用 Check。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     const auto i = bounds.size();
     Check(count && i < 9, "抽取空池或重复抽取");
@@ -32,10 +70,25 @@ struct Script final : DecisionRandom {
   }
 };
 
+/***************************************************************************
+  函数名称：Same
+  功    能：比较两个是否一致。
+  输入参数：a：第一个比较对象；b：第二个比较对象。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：以 a.definition == b.definition && a.upgraded == b.upgraded 为依据，
+            返回值随当前状态变化。
+ ***************************************************************************/
 bool Same(DeckEntry a, DeckEntry b) {
   return a.definition == b.definition && a.upgraded == b.upgraded;
 }
 
+/***************************************************************************
+  函数名称：Published
+  功    能：取得已发布。
+  输入参数：design：卡牌参数；upgraded：是否使用升级形态，默认为 false。
+  返 回 值：卡牌。
+  说    明：处理过程中调用 FindCardInfo、info->CanPlayForm。
+ ***************************************************************************/
 Cards Published(const Cards& design, bool upgraded = false) {
   Cards cards;
   for (auto entry : design) {
@@ -46,7 +99,19 @@ Cards Published(const Cards& design, bool upgraded = false) {
   return cards;
 }
 
+/***************************************************************************
+  函数名称：CheckPreviews
+  功    能：验证预览的行为。
+  输入参数：hero：角色节点；multi：是否标志参数；deck：玩家永久牌组。
+  返 回 值：检查预览。
+  说    明：处理过程中调用 Published、RewardCards、CardId。
+ ***************************************************************************/
 std::size_t CheckPreviews(CardPool hero, bool multi, const Cards& deck) {
+  /***************************************************************************
+    类型名称：Option
+    功    能：保存选项相关的编号、卡牌。
+    说    明：包含 id、cards 字段。
+   ***************************************************************************/
   struct Option {
     RelicDefinitionId id;
     Cards cards;
@@ -121,6 +186,13 @@ std::size_t CheckPreviews(CardPool hero, bool multi, const Cards& deck) {
   return options.size();
 }
 
+/***************************************************************************
+  函数名称：CheckEdits
+  功    能：验证编辑的行为。
+  输入参数：hero：角色节点；multi：是否标志参数；deck：玩家永久牌组；aCount：a数量。
+  返 回 值：无。
+  说    明：处理过程中调用 AncientPools、AncientOffer::DrawPlayable、offer.preview。
+ ***************************************************************************/
 void CheckEdits(CardPool hero, bool multi, const Cards& deck,
                 std::size_t aCount) {
   for (std::size_t b = 0; b < AncientPools()[1].size(); ++b) {
@@ -171,6 +243,13 @@ void CheckEdits(CardPool hero, bool multi, const Cards& deck,
   }
 }
 
+/***************************************************************************
+  函数名称：CheckFailure
+  功    能：验证失败的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、AncientOffer::DrawPlayable、offer.Confirm。
+ ***************************************************************************/
 void CheckFailure() {
   Script none;
   Check(!AncientOffer::DrawPlayable(CardPool::Colorless, false, none) &&
@@ -191,6 +270,13 @@ void CheckFailure() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行先古遗物可执行相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     for (auto hero : {CardPool::Ironclad, CardPool::Silent, CardPool::Ronin}) {

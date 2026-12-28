@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：PlayCardSystem.cpp
+  功    能：实现校验出牌、安排自动打出并恢复中途选择。
+  调用关系：AutoPlaySystem、PotionEffectsRuntime、PotionSystem 引用本文件的实现，
+            主要使用 ActionContext、ActionExecutor、PlayCardAction 中的声明。
+  说    明：对应 PlayCardSystem.h 的接口，文件内辅助逻辑服务于校验出牌、安排自动打出并恢复中途选择。
+ ***************************************************************************/
 #include "Battle/Systems/PlayCardSystem.h"
 
 #include <algorithm>
@@ -22,6 +29,14 @@
 namespace cts::battle {
 namespace {
 
+/***************************************************************************
+  函数名称：CheckTargets
+  功    能：检查目标集合。
+  输入参数：state：战斗状态；actor：发起效果的实体编号；rule：限制候选和选择数量的规则；
+            targets：按选择顺序提供的目标集合。
+  返 回 值：出牌是否结算、等待选择、被拒绝或发生故障。
+  说    明：处理过程中调用 state.findEnemy、enemy->canReceiveHostileTarget。
+ ***************************************************************************/
 PlayCardResult CheckTargets(const BattleState& state, EntityId actor,
                             const TargetRule& rule,
                             const std::vector<EntityId>& targets) {
@@ -58,7 +73,23 @@ PlayCardResult CheckTargets(const BattleState& state, EntityId actor,
 }
 
 // 手动和自动入口只在来源、免能量与指定消耗上不同；预检均在移牌、消费资格之前。
+/***************************************************************************
+  类型名称：PreparedPlay
+  功    能：为已准备出牌定义类型别名。
+  说    明：通过 variant 保存一个分支，调用方按实际类型访问。
+ ***************************************************************************/
 using PreparedPlay = std::variant<PlayCardResult, std::unique_ptr<GameAction>>;
+/***************************************************************************
+  函数名称：Prepare
+  功    能：准备战斗状态。
+  输入参数：state：战斗状态；player：玩家状态；instance：实例；definition：卡牌定义；
+            form：卡牌当前形态；targets：按选择顺序提供的目标集合；
+            registry：供查找定义和规则的内容注册表；automatic_from：自动来源；
+            force_exhaust：是否强制将牌移入消耗区；after_finish：结算完成后的处理，
+            按值移交所有权，默认为 nullptr。
+  返 回 值：已准备出牌。
+  说    明：处理过程中调用 CardCostSystem::Quote、CheckTargets、StatusSystem::Stacks。
+ ***************************************************************************/
 PreparedPlay Prepare(const BattleState& state, const PlayerState& player,
                      const CardInstance& instance,
                      const CardDefinition& definition, const CardForm& form,
@@ -155,6 +186,13 @@ PreparedPlay Prepare(const BattleState& state, const PlayerState& player,
       std::move(after_finish), std::move(options));
 }
 
+/***************************************************************************
+  函数名称：HasFan
+  功    能：检查是否存在扇形。
+  输入参数：state：战斗状态；actor：发起效果的实体编号；form：卡牌当前形态。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 StatusSystem::Stacks。
+ ***************************************************************************/
 bool HasFan(const BattleState& state, EntityId actor, const CardForm& form) {
   return form.shivTag &&
          StatusSystem::Stacks(state, actor, kFanStatus).value_or(0) > 0;
@@ -162,12 +200,27 @@ bool HasFan(const BattleState& state, EntityId actor, const CardForm& form) {
 
 // 小刀的底层规格仍需单体绑定。刀扇生效时固定用首名存活敌人占位，不消耗随机数；
 // 真正的全体范围由小刀攻击动作在执行时读取。
+/***************************************************************************
+  函数名称：FanBinding
+  功    能：取得扇形绑定。
+  输入参数：state：战斗状态。
+  返 回 值：实体编号列表。
+  说    明：处理过程中调用 enemy.canReceiveHostileTarget。
+ ***************************************************************************/
 std::vector<EntityId> FanBinding(const BattleState& state) {
   for (const auto& enemy : state.enemies)
     if (enemy.canReceiveHostileTarget()) return {enemy.entity};
   return {};
 }
 
+/***************************************************************************
+  函数名称：AutoTargets
+  功    能：取得自动目标集合。
+  输入参数：state：战斗状态；actor：发起效果的实体编号；domain：允许选择的目标范围；
+            random：用于候选抽取的随机源。
+  返 回 值：实体编号列表。
+  说    明：处理过程中调用 enemy.canReceiveHostileTarget、p.isAlive、card_detail::RandomIndex。
+ ***************************************************************************/
 std::vector<EntityId> AutoTargets(const BattleState& state, EntityId actor,
                                   TargetDomain domain,
                                   std::mt19937_64& random) {
@@ -193,6 +246,14 @@ std::vector<EntityId> AutoTargets(const BattleState& state, EntityId actor,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：PlayCardSystem::QueueTopCard
+  功    能：队列堆顶牌。
+  输入参数：context：当前行为访问状态及登记后续效果的上下文；owner：玩家身份；
+            force_exhaust：是否强制将牌移入消耗区；registry：供查找定义和规则的内容注册表。
+  返 回 值：当前步骤的完成、等待、取消或故障结果。
+  说    明：处理过程中调用 context.state、state.findPlayer、QueueAutomatic。
+ ***************************************************************************/
 StepResult PlayCardSystem::QueueTopCard(ActionContext& context, PlayerId owner,
                                         bool force_exhaust,
                                         const ContentRegistry& registry) {
@@ -204,6 +265,15 @@ StepResult PlayCardSystem::QueueTopCard(ActionContext& context, PlayerId owner,
                         CardZone::Draw, registry, std::nullopt, force_exhaust);
 }
 
+/***************************************************************************
+  函数名称：PlayCardSystem::QueueAutomatic
+  功    能：计算步骤结果中的队列自动。
+  输入参数：context：当前行为访问状态及登记后续效果的上下文；owner：玩家身份；card：卡牌实例编号；
+            source：牌区；registry：供查找定义和规则的内容注册表；target：效果作用的目标；
+            force_exhaust：是否强制将牌移入消耗区。
+  返 回 值：当前步骤的完成、等待、取消或故障结果。
+  说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+ ***************************************************************************/
 StepResult PlayCardSystem::QueueAutomatic(ActionContext& context,
                                           PlayerId owner, CardInstanceId card,
                                           CardZone source,
@@ -273,6 +343,16 @@ StepResult PlayCardSystem::QueueAutomatic(ActionContext& context,
   return StepCompleted{};
 }
 
+/***************************************************************************
+  函数名称：PlayCardSystem::TryPlay
+  功    能：计算出牌结果中的尝试出牌。
+  输入参数：executor：绑定当前战斗的行为执行器；player_id：玩家编号；card：卡牌实例编号；
+            definition：卡牌定义；targets：按选择顺序提供的目标集合；
+            registry：供查找定义和规则的内容注册表；after_finish：结算完成后的处理，
+            按值移交所有权。
+  返 回 值：出牌是否结算、等待选择、被拒绝或发生故障。
+  说    明：处理过程中调用 executor.lastFault、executor.canBegin、executor.state。
+ ***************************************************************************/
 PlayCardResult PlayCardSystem::TryPlay(
     ActionExecutor& executor, PlayerId player_id, CardInstanceId card,
     const CardDefinition& definition, const std::vector<EntityId>& targets,
@@ -345,6 +425,13 @@ PlayCardResult PlayCardSystem::TryPlay(
   return Finish(executor);
 }
 
+/***************************************************************************
+  函数名称：PlayCardSystem::Finish
+  功    能：推进当前出牌链并整理结算结果。
+  输入参数：executor：绑定当前战斗的行为执行器。
+  返 回 值：本次出牌的完成、等待选择或故障状态。
+  说    明：执行器等待时保留出牌进度，完成后清除当前出牌标记。
+ ***************************************************************************/
 PlayCardResult PlayCardSystem::Finish(ActionExecutor& executor) {
   const auto execution = executor.runUntilBlocked();
   if (execution == ExecutorState::Stopped) return PlayCardResult::InternalFault;
@@ -363,6 +450,14 @@ PlayCardResult PlayCardSystem::Finish(ActionExecutor& executor) {
                                    : PlayCardResult::ActorDied;
 }
 
+/***************************************************************************
+  函数名称：PlayCardSystem::Resume
+  功    能：根据玩家的选择回应恢复行为链。
+  输入参数：executor：绑定当前战斗的行为执行器；battle：战斗场次；request：选择请求编号；
+            owner：玩家身份；values：按选择顺序提交的选项。
+  返 回 值：回应校验及原操作的推进结果。
+  说    明：校验失败时不推进，成功后按出牌或用药路径继续。
+ ***************************************************************************/
 PlayResumeResult PlayCardSystem::Resume(
     ActionExecutor& executor, BattleId battle, ChoiceRequestId request,
     PlayerId owner, const std::vector<ChoiceOption>& values) {

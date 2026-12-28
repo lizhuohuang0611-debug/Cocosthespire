@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：GameSession.cpp
+  功    能：实现维护单机冒险、战斗客户端与地图显示缓存。
+  调用关系：由地图、战斗和奖励场景调用，
+            通过 AdventureRun 和 AdventureBattleClient 修改局内进度。
+  说    明：地图和牌组缓存供显示使用，重置时先销毁借用冒险对象的客户端。
+ ***************************************************************************/
 #include "Common/GameSession.h"
 
 #include "Common/RunHistory.h"
@@ -20,6 +27,13 @@
 namespace cocosthespire {
 namespace {
 
+/***************************************************************************
+  函数名称：ToNodeType
+  功    能：转为节点类型。
+  输入参数：type：要处理的类别。
+  返 回 值：房间类型。
+  说    明：用于应用公共层中的维护单机冒险、战斗客户端与地图显示缓存。
+ ***************************************************************************/
 NodeType ToNodeType(cts::content::RoomType type) {
   switch (type) {
     case cts::content::RoomType::Monster:
@@ -42,6 +56,13 @@ NodeType ToNodeType(cts::content::RoomType type) {
   return NodeType::kBattle;
 }
 
+/***************************************************************************
+  函数名称：ToCharacterId
+  功    能：转为角色编号。
+  输入参数：id：待定位的角色定义编号。
+  返 回 值：角色编号。
+  说    明：用于应用公共层中的维护单机冒险、战斗客户端与地图显示缓存。
+ ***************************************************************************/
 CharacterId ToCharacterId(cts::battle::CharacterDefinitionId id) {
   switch (static_cast<std::uint32_t>(id)) {
     case 2:
@@ -53,6 +74,13 @@ CharacterId ToCharacterId(cts::battle::CharacterDefinitionId id) {
   }
 }
 
+/***************************************************************************
+  函数名称：ToCharacterData
+  功    能：转为角色数据。
+  输入参数：hero：角色节点。
+  返 回 值：角色信息。
+  说    明：处理过程中调用 ToCharacterId、GameSession::BuildCardData。
+ ***************************************************************************/
 CharacterData ToCharacterData(const cts::content::CharacterInfo& hero) {
   CharacterData data;
   data.definition_id = static_cast<std::uint32_t>(hero.id);
@@ -84,6 +112,13 @@ CharacterData ToCharacterData(const cts::content::CharacterInfo& hero) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RunMap::Find
+  功    能：按节点编号查找地图显示数据。
+  输入参数：id：待定位的数值。
+  返 回 值：借用节点指针，找不到时返回 nullptr。
+  说    明：节点列表更新后需重新查找。
+ ***************************************************************************/
 const MapNode* RunMap::Find(int id) const {
   for (const auto& node : nodes_) {
     if (node.id == id) {
@@ -93,6 +128,13 @@ const MapNode* RunMap::Find(int id) const {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：RunMap::AvailableNodes
+  功    能：取得可用节点。
+  输入参数：current_id：当前编号。
+  返 回 值：数值列表。
+  说    明：处理过程中调用 Find。
+ ***************************************************************************/
 std::vector<int> RunMap::AvailableNodes(int current_id) const {
   std::vector<int> result;
   if (current_id < 0) {
@@ -110,17 +152,38 @@ std::vector<int> RunMap::AvailableNodes(int current_id) const {
   return result;
 }
 
+/***************************************************************************
+  函数名称：GameSession::Get
+  功    能：取得正式单机共享会话。
+  输入参数：无。
+  返 回 值：共享 GameSession 对象的引用。
+  说    明：首领测试和教程另建独立会话。
+ ***************************************************************************/
 GameSession& GameSession::Get() {
   static GameSession session;
   return session;
 }
 
+/***************************************************************************
+  函数名称：GameSession::BuildCharacterData
+  功    能：根据定义编号构造角色显示数据。
+  输入参数：definition_id：内容定义编号。
+  返 回 值：角色信息。
+  说    明：界面使用该数据展示角色。
+ ***************************************************************************/
 CharacterData GameSession::BuildCharacterData(std::uint32_t definition_id) {
   const auto* hero = cts::content::FindCharacterInfo(
       static_cast<battle::CharacterDefinitionId>(definition_id));
   return hero == nullptr ? CharacterData() : ToCharacterData(*hero);
 }
 
+/***************************************************************************
+  函数名称：GameSession::CreateBossTest
+  功    能：创建独立的首领测试会话。
+  输入参数：config：本次操作的配置。
+  返 回 值：由调用方持有的临时会话，创建失败时为空。
+  说    明：测试使用独立会话，不改动正式单机进度。
+ ***************************************************************************/
 std::unique_ptr<GameSession> GameSession::CreateBossTest(
     const BossTestConfig& config) {
   using namespace cts::content;
@@ -243,6 +306,13 @@ std::unique_ptr<GameSession> GameSession::CreateBossTest(
   }
 }
 
+/***************************************************************************
+  函数名称：GameSession::CreateTutorial
+  功    能：创建独立的教学会话。
+  输入参数：seed：用于复现随机序列的种子。
+  返 回 值：由调用方持有的教学会话，初始化失败时为空。
+  说    明：使用固定路线和事件，沿用正式战斗与结算入口。
+ ***************************************************************************/
 std::unique_ptr<GameSession> GameSession::CreateTutorial(unsigned seed) {
   if (seed != kTutorialSeed) return nullptr;
   auto session = std::unique_ptr<GameSession>(new GameSession(true));
@@ -255,6 +325,13 @@ std::unique_ptr<GameSession> GameSession::CreateTutorial(unsigned seed) {
   return session;
 }
 
+/***************************************************************************
+  函数名称：GameSession::BuildCardData
+  功    能：将牌组条目转换为显示数据。
+  输入参数：entry：当前记录。
+  返 回 值：对应的卡面数据。
+  说    明：按牌组条目区分基础与升级形态。
+ ***************************************************************************/
 CardData GameSession::BuildCardData(battle::DeckEntry entry) {
   const auto* info = cts::content::FindCardInfo(entry.definition);
   if (info) return ToCardData(*info, entry.upgraded);
@@ -266,6 +343,13 @@ CardData GameSession::BuildCardData(battle::DeckEntry entry) {
   return data;
 }
 
+/***************************************************************************
+  函数名称：GameSession::StartNewRun
+  功    能：按角色、种子和先古选择启动新局。
+  输入参数：character：角色定义编号；seed：用于复现随机序列的种子；ancient：先古遗物的选择结果。
+  返 回 值：无。
+  说    明：先重置旧会话，生成首章地图，应用层随机序列与战斗随机流分开。
+ ***************************************************************************/
 void GameSession::StartNewRun(
     const CharacterData& character, unsigned seed,
     std::optional<cts::content::AncientResult> ancient) {
@@ -329,6 +413,13 @@ void GameSession::StartNewRun(
   RefreshCaches();
 }
 
+/***************************************************************************
+  函数名称：GameSession::Reset
+  功    能：释放当前单机会话并清空界面缓存。
+  输入参数：无。
+  返 回 值：无。
+  说    明：先释放借用 AdventureRun 的战斗客户端，再释放冒险对象。
+ ***************************************************************************/
 void GameSession::Reset() {
   battle_client_.reset();
   run_.reset();
@@ -351,6 +442,13 @@ void GameSession::Reset() {
   resume_room_ = false;
 }
 
+/***************************************************************************
+  函数名称：GameSession::RefreshCaches
+  功    能：从冒险数据更新地图和界面资源。
+  输入参数：无。
+  返 回 值：无。
+  说    明：地图列号从内容层的 1 起始转换为界面的 0 起始。
+ ***************************************************************************/
 void GameSession::RefreshCaches() {
   if (!run_) {
     map_.SetNodes({});
@@ -397,6 +495,13 @@ void GameSession::RefreshCaches() {
   }
 }
 
+/***************************************************************************
+  函数名称：GameSession::hp
+  功    能：查询本地玩家的当前生命值。
+  输入参数：无。
+  返 回 值：当前生命值，缺少冒险或玩家时为零。
+  说    明：从冒险资源的首个席位读取。
+ ***************************************************************************/
 int GameSession::hp() const {
   if (!run_ || run_->Resources().Players().empty()) {
     return 0;
@@ -404,6 +509,13 @@ int GameSession::hp() const {
   return run_->Resources().Players().front().hp;
 }
 
+/***************************************************************************
+  函数名称：GameSession::max_hp
+  功    能：查询本地玩家的生命上限。
+  输入参数：无。
+  返 回 值：生命上限，缺少冒险或玩家时为零。
+  说    明：从冒险资源的首个席位读取。
+ ***************************************************************************/
 int GameSession::max_hp() const {
   if (!run_ || run_->Resources().Players().empty()) {
     return 0;
@@ -411,6 +523,13 @@ int GameSession::max_hp() const {
   return run_->Resources().Players().front().maxHp;
 }
 
+/***************************************************************************
+  函数名称：GameSession::gold
+  功    能：查询本地玩家的金币数量。
+  输入参数：无。
+  返 回 值：当前金币，缺少冒险或玩家时为零。
+  说    明：从冒险资源的首个席位读取。
+ ***************************************************************************/
 int GameSession::gold() const {
   if (!run_ || run_->Resources().Players().empty()) {
     return 0;
@@ -418,11 +537,25 @@ int GameSession::gold() const {
   return run_->Resources().Players().front().gold;
 }
 
+/***************************************************************************
+  函数名称：GameSession::floor_number
+  功    能：查询当前房间所在楼层。
+  输入参数：无。
+  返 回 值：楼层号，节点不存在时为零。
+  说    明：按当前节点编号查询地图投影。
+ ***************************************************************************/
 int GameSession::floor_number() const {
   const MapNode* node = map_.Find(current_node_);
   return node == nullptr ? 0 : node->floor;
 }
 
+/***************************************************************************
+  函数名称：GameSession::act
+  功    能：查询界面使用的章节序号。
+  输入参数：无。
+  返 回 值：从零起始的序号，无冒险时为零。
+  说    明：由内容层的章节号减一得到。
+ ***************************************************************************/
 int GameSession::act() const {
   if (!run_) {
     return 0;
@@ -430,6 +563,13 @@ int GameSession::act() const {
   return run_->Rooms().Rooms().Map().stage - 1;
 }
 
+/***************************************************************************
+  函数名称：GameSession::normal_battles
+  功    能：查询普通战斗次数。
+  输入参数：无。
+  返 回 值：当前计数，无冒险时为零。
+  说    明：从房间进度读取。
+ ***************************************************************************/
 int GameSession::normal_battles() const {
   if (!run_) {
     return 0;
@@ -437,12 +577,33 @@ int GameSession::normal_battles() const {
   return run_->Rooms().Rooms().NormalBattles();
 }
 
+/***************************************************************************
+  函数名称：GameSession::IsFinalMap
+  功    能：判断是否已进入最终地图。
+  输入参数：无。
+  返 回 值：本局处于第四章时为 true，否则为 false。
+  说    明：使用冒险的实际章节号判断。
+ ***************************************************************************/
 bool GameSession::IsFinalMap() const {
   return run_ != nullptr && run_->Rooms().Rooms().Map().stage == 4;
 }
 
+/***************************************************************************
+  函数名称：GameSession::IsDead
+  功    能：判断本地玩家生命是否耗尽。
+  输入参数：无。
+  返 回 值：生命值小于或等于零时为 true。
+  说    明：无玩家数据时 hp 返回零。
+ ***************************************************************************/
 bool GameSession::IsDead() const { return hp() <= 0; }
 
+/***************************************************************************
+  函数名称：GameSession::current_node_type
+  功    能：查询当前房间的实际类型。
+  输入参数：无。
+  返 回 值：已访问房间或地图节点的类型，缺失时按战斗房间处理。
+  说    明：优先使用访问记录。
+ ***************************************************************************/
 NodeType GameSession::current_node_type() const {
   if (run_ && current_node_ >= 0) {
     const auto room = run_->Rooms().Rooms().Visited(
@@ -455,6 +616,13 @@ NodeType GameSession::current_node_type() const {
   return node == nullptr ? NodeType::kBattle : node->type;
 }
 
+/***************************************************************************
+  函数名称：GameSession::EnterNode
+  功    能：尝试进入指定地图节点。
+  输入参数：id：待定位的数值。
+  返 回 值：实际房间结果，无法进入时为空。
+  说    明：成功后更新地图和永久资源的显示缓存。
+ ***************************************************************************/
 std::optional<cts::content::RoomResult> GameSession::EnterNode(int id) {
   if (!run_ || id < 0 || (room_transaction_open_ && id != current_node_)) {
     return std::nullopt;
@@ -509,6 +677,13 @@ std::optional<cts::content::RoomResult> GameSession::EnterNode(int id) {
   return room;
 }
 
+/***************************************************************************
+  函数名称：GameSession::BeginBattle
+  功    能：使用当前房间启动一场战斗。
+  输入参数：无。
+  返 回 值：开场成功时为 true，否则为 false。
+  说    明：按整局种子及下一场编号派生战斗种子。
+ ***************************************************************************/
 bool GameSession::BeginBattle() {
   const std::uint64_t battle_seed = (static_cast<std::uint64_t>(seed_) << 32) ^
                                     (next_battle_id_ * 0x9E3779B97F4A7C15ULL) ^
@@ -516,6 +691,13 @@ bool GameSession::BeginBattle() {
   return BeginBattleWithSeed(battle_seed);
 }
 
+/***************************************************************************
+  函数名称：GameSession::BeginBattleWithSeed
+  功    能：使用给定种子启动当前房间的战斗。
+  输入参数：battle_seed：当前场次的随机种子。
+  返 回 值：收到有效开场帧时为 true，否则为 false。
+  说    明：已有活跃战斗、缺少房间、开场异常或技术停止均视为失败。
+ ***************************************************************************/
 bool GameSession::BeginBattleWithSeed(std::uint64_t battle_seed) {
   if (!run_ || !battle_client_ || active_battle_ ||
       !run_->Rooms().Rooms().Current()) {
@@ -536,6 +718,13 @@ bool GameSession::BeginBattleWithSeed(std::uint64_t battle_seed) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::DebugWinBattle
+  功    能：调试胜利战斗。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 IsTutorial、battle_client_->debugWin。
+ ***************************************************************************/
 bool GameSession::DebugWinBattle() {
   if (IsTutorial() || !battle_client_ || !active_battle_) {
     return false;
@@ -543,6 +732,13 @@ bool GameSession::DebugWinBattle() {
   return battle_client_->debugWin();
 }
 
+/***************************************************************************
+  函数名称：GameSession::DebugAddGold
+  功    能：调试添加金币。
+  输入参数：amount：增减的金币数量。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 IsTutorial、run_->DebugAddGold、RefreshCaches。
+ ***************************************************************************/
 bool GameSession::DebugAddGold(int amount) {
   if (IsTutorial() || !run_ || !run_->DebugAddGold(amount)) {
     return false;
@@ -551,6 +747,13 @@ bool GameSession::DebugAddGold(int amount) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::FinishBattle
+  功    能：将权威终局交回冒险流程。
+  输入参数：无。
+  返 回 值：结算成功时为 true，否则为 false。
+  说    明：记录已完成的场次，清除活跃标记，必要时归档战报并刷新缓存。
+ ***************************************************************************/
 bool GameSession::FinishBattle() {
   if (!run_ || !battle_client_ || !active_battle_) {
     return false;
@@ -579,6 +782,13 @@ bool GameSession::FinishBattle() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::ArchiveTerminalStatistics
+  功    能：归档本局终局统计。
+  输入参数：无。
+  返 回 值：无。
+  说    明：将统计交给本地战报记录流程。
+ ***************************************************************************/
 void GameSession::ArchiveTerminalStatistics() const noexcept {
   if (!run_ || IsTutorial()) return;
   try {
@@ -588,12 +798,26 @@ void GameSession::ArchiveTerminalStatistics() const noexcept {
   }
 }
 
+/***************************************************************************
+  函数名称：GameSession::PendingCardRewardGroup
+  功    能：取得待处理牌奖励分组。
+  输入参数：无。
+  返 回 值：数量，未取得结果时为空。
+  说    明：处理过程中调用 run_->PendingCardRewardGroup。
+ ***************************************************************************/
 std::optional<std::size_t> GameSession::PendingCardRewardGroup() const {
   return run_ && finished_battle_
              ? run_->PendingCardRewardGroup(battle::PlayerId{1})
              : std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：GameSession::OpenCardRewards
+  功    能：打开牌奖励。
+  输入参数：group：当前处理的组号。
+  返 回 值：冒险牌候选奖励，未取得结果时为空。
+  说    明：处理过程中调用 PendingCardRewardGroup、current_node_type、random_->uniformIndex。
+ ***************************************************************************/
 std::optional<cts::content::AdventureCardOffer> GameSession::OpenCardRewards(
     std::size_t group) {
   if (!random_ || PendingCardRewardGroup() != group) {
@@ -615,6 +839,13 @@ std::optional<cts::content::AdventureCardOffer> GameSession::OpenCardRewards(
                          *random_, options);
 }
 
+/***************************************************************************
+  函数名称：GameSession::ChooseCard
+  功    能：选择牌。
+  输入参数：selected：已选中的条目；group：当前处理的组号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->ChooseCard、RefreshCaches。
+ ***************************************************************************/
 bool GameSession::ChooseCard(std::optional<std::size_t> selected,
                              std::size_t group) {
   if (!run_ || !finished_battle_) {
@@ -628,6 +859,13 @@ bool GameSession::ChooseCard(std::optional<std::size_t> selected,
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::OpenRelics
+  功    能：计算可选遗物奖励候选中的打开遗物。
+  输入参数：无。
+  返 回 值：遗物奖励候选，未取得结果时为空。
+  说    明：处理过程中调用 run_->OpenRelics。
+ ***************************************************************************/
 std::optional<cts::content::RelicOffer> GameSession::OpenRelics() {
   if (!run_) {
     return std::nullopt;
@@ -635,6 +873,13 @@ std::optional<cts::content::RelicOffer> GameSession::OpenRelics() {
   return run_->OpenRelics(battle::PlayerId{1});
 }
 
+/***************************************************************************
+  函数名称：GameSession::ChooseRelic
+  功    能：选择遗物。
+  输入参数：slot：目标槽位的索引；copy_target：复制目标。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->Rooms、run_->ChooseRelic、RefreshCaches。
+ ***************************************************************************/
 bool GameSession::ChooseRelic(std::optional<std::size_t> slot,
                               std::optional<std::size_t> copy_target) {
   if (!run_) {
@@ -653,6 +898,13 @@ bool GameSession::ChooseRelic(std::optional<std::size_t> slot,
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::OpenBossRelics
+  功    能：打开首领遗物。
+  输入参数：无。
+  返 回 值：首领遗物候选，未取得结果时为空。
+  说    明：处理过程中调用 run_->OpenBossRelics。
+ ***************************************************************************/
 std::optional<cts::content::BossRelicOffer> GameSession::OpenBossRelics() {
   if (!run_) {
     return std::nullopt;
@@ -660,6 +912,13 @@ std::optional<cts::content::BossRelicOffer> GameSession::OpenBossRelics() {
   return run_->OpenBossRelics(battle::PlayerId{1});
 }
 
+/***************************************************************************
+  函数名称：GameSession::ChooseBossRelic
+  功    能：选择首领遗物。
+  输入参数：id：遗物定义编号；targets：按选择顺序提供的目标集合。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->OpenBossRelics、run_->ChooseBossRelic、RefreshCaches。
+ ***************************************************************************/
 bool GameSession::ChooseBossRelic(battle::RelicDefinitionId id,
                                   const std::vector<std::size_t>& targets) {
   if (!run_) {
@@ -676,6 +935,13 @@ bool GameSession::ChooseBossRelic(battle::RelicDefinitionId id,
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::OpenShopStock
+  功    能：打开商店库存。
+  输入参数：无。
+  返 回 值：商店库存，未取得结果时为空。
+  说    明：处理过程中调用 run_->Stock。
+ ***************************************************************************/
 std::optional<cts::content::ShopStock> GameSession::OpenShopStock() const {
   if (!run_) {
     return std::nullopt;
@@ -683,6 +949,13 @@ std::optional<cts::content::ShopStock> GameSession::OpenShopStock() const {
   return run_->Stock(battle::PlayerId{1});
 }
 
+/***************************************************************************
+  函数名称：GameSession::BuyShopCard
+  功    能：购买商店牌。
+  输入参数：slot：目标槽位的索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->Rooms、rooms.Current、run_->BuyCard。
+ ***************************************************************************/
 bool GameSession::BuyShopCard(std::size_t slot) {
   if (!run_) {
     return false;
@@ -699,6 +972,13 @@ bool GameSession::BuyShopCard(std::size_t slot) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::BuyShopPotion
+  功    能：购买商店药水。
+  输入参数：slot：目标槽位的索引；replace：替换的库存槽位。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->Rooms、rooms.Current、run_->BuyPotion。
+ ***************************************************************************/
 bool GameSession::BuyShopPotion(std::size_t slot,
                                 std::optional<std::size_t> replace) {
   if (!run_) {
@@ -717,6 +997,13 @@ bool GameSession::BuyShopPotion(std::size_t slot,
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::ShopRemovalPrice
+  功    能：取得商店移除价格。
+  输入参数：无。
+  返 回 值：数值，未取得结果时为空。
+  说    明：处理过程中调用 run_->RemovalPrice。
+ ***************************************************************************/
 std::optional<int> GameSession::ShopRemovalPrice() const {
   if (!run_) {
     return std::nullopt;
@@ -724,6 +1011,13 @@ std::optional<int> GameSession::ShopRemovalPrice() const {
   return run_->RemovalPrice(battle::PlayerId{1});
 }
 
+/***************************************************************************
+  函数名称：GameSession::RemoveShopCard
+  功    能：移除商店牌。
+  输入参数：deck_index：牌组索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->Rooms、rooms.Current、run_->RemoveAtShop。
+ ***************************************************************************/
 bool GameSession::RemoveShopCard(std::size_t deck_index) {
   if (!run_) {
     return false;
@@ -741,6 +1035,13 @@ bool GameSession::RemoveShopCard(std::size_t deck_index) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::ShopMember
+  功    能：商店成员。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->Resources、cts::content::ShopRelic。
+ ***************************************************************************/
 bool GameSession::ShopMember() const {
   if (!run_) {
     return false;
@@ -750,6 +1051,13 @@ bool GameSession::ShopMember() const {
          assets->relics.count(cts::content::ShopRelic(9)) != 0;
 }
 
+/***************************************************************************
+  函数名称：GameSession::held_potions
+  功    能：取得持有药水。
+  输入参数：无。
+  返 回 值：药水编号列表。
+  说    明：处理过程中调用 run_->Resources、assets->potions.held。
+ ***************************************************************************/
 std::vector<cts::content::PotionId> GameSession::held_potions() const {
   if (!run_) {
     return {};
@@ -759,6 +1067,13 @@ std::vector<cts::content::PotionId> GameSession::held_potions() const {
                            : assets->potions.held();
 }
 
+/***************************************************************************
+  函数名称：GameSession::potion_capacity
+  功    能：取得药水容量。
+  输入参数：无。
+  返 回 值：药水容量。
+  说    明：处理过程中调用 run_->Resources、assets->potions.capacity。
+ ***************************************************************************/
 int GameSession::potion_capacity() const {
   if (!run_) {
     return 0;
@@ -767,12 +1082,26 @@ int GameSession::potion_capacity() const {
   return assets == nullptr ? 0 : static_cast<int>(assets->potions.capacity());
 }
 
+/***************************************************************************
+  函数名称：GameSession::DiscardPotion
+  功    能：弃牌药水。
+  输入参数：slot：目标槽位的索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->DiscardPotion、RefreshCaches。
+ ***************************************************************************/
 bool GameSession::DiscardPotion(std::size_t slot) {
   if (!run_ || !run_->DiscardPotion(battle::PlayerId{1}, slot)) return false;
   RefreshCaches();
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::UsePotionOutsideBattle
+  功    能：使用药水外部战斗。
+  输入参数：slot：目标槽位的索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->UsePotionOutsideBattle、RefreshCaches。
+ ***************************************************************************/
 bool GameSession::UsePotionOutsideBattle(std::size_t slot) {
   if (!run_) {
     return false;
@@ -784,6 +1113,13 @@ bool GameSession::UsePotionOutsideBattle(std::size_t slot) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::AdvanceStage
+  功    能：推进章节。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->Rooms、cts::content::GenerateStageMap、run_->AdvanceStage。
+ ***************************************************************************/
 bool GameSession::AdvanceStage() {
   if (!run_) {
     return false;
@@ -808,6 +1144,13 @@ bool GameSession::AdvanceStage() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::Camp
+  功    能：火堆。
+  输入参数：action：选择的火堆操作；target：目标条目的下标。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->Camp、RefreshCaches。
+ ***************************************************************************/
 bool GameSession::Camp(cts::content::CampAction action,
                        std::optional<std::size_t> target) {
   if (!run_) {
@@ -820,6 +1163,13 @@ bool GameSession::Camp(cts::content::CampAction action,
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::Vote
+  功    能：投票。
+  输入参数：option：选项下标。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 IsTutorial、run_->Vote。
+ ***************************************************************************/
 bool GameSession::Vote(std::size_t option) {
   if (!run_ || event_victory_unsaved_ ||
       (IsTutorial() && option != kTutorialEventOption)) {
@@ -828,6 +1178,13 @@ bool GameSession::Vote(std::size_t option) {
   return run_->Vote(battle::PlayerId{1}, option);
 }
 
+/***************************************************************************
+  函数名称：GameSession::SettleEvent
+  功    能：结算事件。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->SettleEvent、current_event、ArchiveTerminalStatistics。
+ ***************************************************************************/
 bool GameSession::SettleEvent() {
   if (!run_ || event_victory_unsaved_) {
     return false;
@@ -842,6 +1199,13 @@ bool GameSession::SettleEvent() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::CompleteTutorialEvent
+  功    能：完成教程事件。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 IsTutorial、HasActiveBattle、current_event。
+ ***************************************************************************/
 bool GameSession::CompleteTutorialEvent() {
   using namespace cts::content;
   if (!IsTutorial() || !run_ || !room_transaction_open_ || HasActiveBattle() ||
@@ -873,6 +1237,13 @@ bool GameSession::CompleteTutorialEvent() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::SettleEventWithTargets
+  功    能：结算事件带有目标集合。
+  输入参数：targets：按选择顺序提供的目标集合；trade_ins：交易ins。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->SettleEvent、current_event、ArchiveTerminalStatistics。
+ ***************************************************************************/
 bool GameSession::SettleEventWithTargets(
     const cts::content::EventTargets& targets,
     const cts::content::EventRelicTargets& trade_ins) {
@@ -889,6 +1260,13 @@ bool GameSession::SettleEventWithTargets(
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::current_event
+  功    能：取得当前事件。
+  输入参数：无。
+  返 回 值：事件房间指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 run_->Rooms。
+ ***************************************************************************/
 const cts::content::EventRoom* GameSession::current_event() const {
   if (!run_) {
     return nullptr;
@@ -896,6 +1274,13 @@ const cts::content::EventRoom* GameSession::current_event() const {
   return run_->Rooms().Current();
 }
 
+/***************************************************************************
+  函数名称：GameSession::EventCardOffer
+  功    能：取得事件牌候选奖励。
+  输入参数：group：当前处理的组号。
+  返 回 值：牌组条目列表。
+  说    明：处理过程中调用 run_->Rooms、run_->Resources。
+ ***************************************************************************/
 std::vector<battle::DeckEntry> GameSession::EventCardOffer(
     std::size_t group) const {
   if (!run_) {
@@ -910,6 +1295,13 @@ std::vector<battle::DeckEntry> GameSession::EventCardOffer(
   return offer == nullptr ? std::vector<battle::DeckEntry>{} : *offer;
 }
 
+/***************************************************************************
+  函数名称：GameSession::ChooseEventCard
+  功    能：选择事件牌。
+  输入参数：group：当前处理的组号；selected：已选中的条目。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 run_->Rooms、run_->ChooseEventCard、RefreshCaches。
+ ***************************************************************************/
 bool GameSession::ChooseEventCard(std::size_t group,
                                   std::optional<std::size_t> selected) {
   if (!run_) {
@@ -926,6 +1318,13 @@ bool GameSession::ChooseEventCard(std::size_t group,
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::NextEventCardGroup
+  功    能：取得下一项事件牌分组。
+  输入参数：无。
+  返 回 值：数量，未取得结果时为空。
+  说    明：处理过程中调用 run_->Rooms、EventCardOffer。
+ ***************************************************************************/
 std::optional<std::size_t> GameSession::NextEventCardGroup() const {
   const auto node = run_ ? run_->Rooms().Rooms().Current() : std::nullopt;
   const auto* receipt = node ? run_->Rooms().Receipt(*node) : nullptr;
@@ -940,6 +1339,13 @@ std::optional<std::size_t> GameSession::NextEventCardGroup() const {
   return std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：GameSession::HasEventPotionReward
+  功    能：检查是否存在事件药水奖励。
+  输入参数：无。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 current_event、run_->Resources、assets->potions.pending。
+ ***************************************************************************/
 bool GameSession::HasEventPotionReward() const {
   if (current_event() == nullptr) return false;
   const auto* assets = run_->Resources().Assets(battle::PlayerId{1});
@@ -959,6 +1365,13 @@ bool GameSession::HasEventPotionReward() const {
          room->outcome == cts::content::QuestionOutcome::NormalBattle;
 }
 
+/***************************************************************************
+  函数名称：GameSession::CanSaveCompletedRoom
+  功    能：判断能否存档完成房间。
+  输入参数：无。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 current_event、NextEventCardGroup、HasEventPotionReward。
+ ***************************************************************************/
 bool GameSession::CanSaveCompletedRoom() const {
   if (const auto* event = current_event()) {
     return event->phase == cts::content::EventPhase::Done &&
@@ -972,6 +1385,13 @@ bool GameSession::CanSaveCompletedRoom() const {
   return true;
 }
 
+/***************************************************************************
+  函数名称：GameSession::current_enemy_lineup
+  功    能：取得当前敌人阵容。
+  输入参数：无。
+  返 回 值：敌人定义编号列表的引用。
+  说    明：处理过程中调用 run_->StartedSetup。
+ ***************************************************************************/
 const std::vector<battle::EnemyDefinitionId>&
 GameSession::current_enemy_lineup() const {
   static const std::vector<battle::EnemyDefinitionId> empty;

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：SessionIntegrationTests.cpp
+  功    能：验证会话集成相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 FakeBattleCore、ClientSession、FramedConnection 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -29,6 +36,13 @@ constexpr RoomId kRoom = 42;
 constexpr BattleId kBattle{100};
 constexpr BattleId kRestoredBattle{101};
 
+/***************************************************************************
+  函数名称：MakeDeck
+  功    能：计算卡牌定义编号列表中的构造牌组。
+  输入参数：definitions：定义。
+  返 回 值：卡牌定义编号列表。
+  说    明：供会话集成相关用例使用。
+ ***************************************************************************/
 std::vector<CardDefinitionId> MakeDeck(
     std::initializer_list<std::uint32_t> definitions) {
   std::vector<CardDefinitionId> deck;
@@ -42,6 +56,13 @@ const std::vector<CardDefinitionId> kHostDeck = MakeDeck({1, 77, 3, 4, 5, 6});
 const std::vector<CardDefinitionId> kGuestDeck =
     MakeDeck({10, 11, 12, 13, 14, 15});
 
+/***************************************************************************
+  函数名称：PumpUntil
+  功    能：轮询直到。
+  输入参数：pollAll：轮询全部；done：是否已经完成；timeoutMs：等待上限，单位为毫秒，默认为 4000。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pollAll、done。
+ ***************************************************************************/
 template <typename PollAll, typename Done>
 bool PumpUntil(PollAll pollAll, Done done, int timeoutMs = 4000) {
   const auto deadline =
@@ -58,12 +79,26 @@ bool PumpUntil(PollAll pollAll, Done done, int timeoutMs = 4000) {
   }
 }
 
+/***************************************************************************
+  函数名称：ConnectTo
+  功    能：计算分帧连接中的连接转为。
+  输入参数：port：通信端口。
+  返 回 值：分帧连接。
+  说    明：处理过程中调用 TcpSocket::Connect、FramedConnection。
+ ***************************************************************************/
 FramedConnection ConnectTo(std::uint16_t port) {
   std::string error;
   TcpSocket socket = TcpSocket::Connect("127.0.0.1", port, 2000, &error);
   return FramedConnection(std::move(socket));
 }
 
+/***************************************************************************
+  函数名称：MakePlayer
+  功    能：计算玩家入场配置中的构造玩家。
+  输入参数：player：玩家身份；character：角色定义编号；deck：玩家永久牌组。
+  返 回 值：玩家入场配置。
+  说    明：供会话集成相关用例使用。
+ ***************************************************************************/
 PlayerSetup MakePlayer(PlayerId player, CharacterDefinitionId character,
                        const std::vector<CardDefinitionId>& deck) {
   PlayerSetup setup;
@@ -77,6 +112,13 @@ PlayerSetup MakePlayer(PlayerId player, CharacterDefinitionId character,
   return setup;
 }
 
+/***************************************************************************
+  函数名称：MakeSetup
+  功    能：构造入场配置。
+  输入参数：battle：战斗场次。
+  返 回 值：入场配置。
+  说    明：处理过程中调用 MakePlayer。
+ ***************************************************************************/
 BattleSetup MakeSetup(BattleId battle) {
   BattleSetup setup;
   setup.battle = battle;
@@ -89,6 +131,13 @@ BattleSetup MakeSetup(BattleId battle) {
   return setup;
 }
 
+/***************************************************************************
+  函数名称：MakeCheckpoint
+  功    能：构造检查点。
+  输入参数：无。
+  返 回 值：房间检查点。
+  说    明：处理过程中调用 MakePlayer。
+ ***************************************************************************/
 RoomCheckpoint MakeCheckpoint() {
   RoomCheckpoint checkpoint;
   checkpoint.beforeRoom.run = RunId{5};
@@ -102,6 +151,13 @@ RoomCheckpoint MakeCheckpoint() {
   return checkpoint;
 }
 
+/***************************************************************************
+  函数名称：MakeRestoreFactory
+  功    能：构造恢复工厂。
+  输入参数：无。
+  返 回 值：恢复战斗工厂。
+  说    明：供会话集成相关用例使用。
+ ***************************************************************************/
 RestoreBattleFactory MakeRestoreFactory() {
   return [](const RoomCheckpoint& checkpoint, BattleId fresh) {
     BattleSetup setup;
@@ -117,6 +173,13 @@ RestoreBattleFactory MakeRestoreFactory() {
   };
 }
 
+/***************************************************************************
+  函数名称：StampOf
+  功    能：取得状态标记的。
+  输入参数：snapshot：已发布的战斗状态快照。
+  返 回 值：战斗标记。
+  说    明：供会话集成相关用例使用。
+ ***************************************************************************/
 BattleViewStamp StampOf(const BattleSnapshot& snapshot) {
   BattleViewStamp stamp;
   stamp.battle = snapshot.stamp.battle;
@@ -125,6 +188,13 @@ BattleViewStamp StampOf(const BattleSnapshot& snapshot) {
   return stamp;
 }
 
+/***************************************************************************
+  函数名称：FindPlayer
+  功    能：计算玩家视图中的查找玩家。
+  输入参数：snapshot：已发布的战斗状态快照；player：玩家身份。
+  返 回 值：玩家视图指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 const PlayerView* FindPlayer(const BattleSnapshot& snapshot, PlayerId player) {
   for (const PlayerView& view : snapshot.players) {
     if (view.player == player) {
@@ -134,6 +204,13 @@ const PlayerView* FindPlayer(const BattleSnapshot& snapshot, PlayerId player) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FindCardByCost
+  功    能：查找牌按费用。
+  输入参数：player：玩家席位标识；cost：本次所需的费用。
+  返 回 值：供界面读取的卡牌视图指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 const CardView* FindCardByCost(const PlayerView& player, std::int32_t cost) {
   for (const CardView& card : player.hand) {
     if (card.energyCost == cost) {
@@ -143,6 +220,13 @@ const CardView* FindCardByCost(const PlayerView& player, std::int32_t cost) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FindResult
+  功    能：计算命令回执中的查找结果。
+  输入参数：results：结果；id：待定位的命令编号。
+  返 回 值：命令的受理状态及错误信息指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 const CommandResult* FindResult(const std::vector<CommandResult>& results,
                                 CommandId id) {
   for (const CommandResult& result : results) {
@@ -153,6 +237,13 @@ const CommandResult* FindResult(const std::vector<CommandResult>& results,
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：EventSequences
+  功    能：取得事件序列。
+  输入参数：events：本次发布的事件列表。
+  返 回 值：事件序号列表。
+  说    明：供会话集成相关用例使用。
+ ***************************************************************************/
 std::vector<EventSequence> EventSequences(
     const std::vector<BattleEvent>& events) {
   std::vector<EventSequence> result;
@@ -162,6 +253,13 @@ std::vector<EventSequence> EventSequences(
   return result;
 }
 
+/***************************************************************************
+  函数名称：SameSnapshot
+  功    能：比较两个快照是否一致。
+  输入参数：left：左侧输入；right：右侧输入。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool SameSnapshot(const BattleSnapshot& left, const BattleSnapshot& right) {
   if (left.stamp.battle != right.stamp.battle ||
       left.stamp.round != right.stamp.round ||
@@ -227,6 +325,11 @@ bool SameSnapshot(const BattleSnapshot& left, const BattleSnapshot& right) {
   return true;
 }
 
+/***************************************************************************
+  类型名称：UpdateSummary
+  功    能：保存更新摘要相关的结果、帧、已停止。
+  说    明：包含 results、frames、stopped、resolutions 字段。
+ ***************************************************************************/
 struct UpdateSummary {
   std::vector<CommandResult> results;
   std::vector<BattleUpdate> frames;
@@ -234,6 +337,13 @@ struct UpdateSummary {
   std::vector<BattleResolution> resolutions;
 };
 
+/***************************************************************************
+  函数名称：Summarize
+  功    能：获取汇总信息。
+  输入参数：updates：待处理的更新列表。
+  返 回 值：更新摘要。
+  说    明：供会话集成相关用例使用。
+ ***************************************************************************/
 UpdateSummary Summarize(const std::vector<BattleUpdate>& updates) {
   UpdateSummary summary;
   for (const BattleUpdate& update : updates) {
@@ -253,10 +363,22 @@ UpdateSummary Summarize(const std::vector<BattleUpdate>& updates) {
   return summary;
 }
 
+/***************************************************************************
+  类型名称：TestHost
+  功    能：保存测试房主相关的会话。
+  说    明：通过 operator->、Core、Port 提供相关操作。
+ ***************************************************************************/
 struct TestHost {
   FakeBattleCore* core = nullptr;
   std::unique_ptr<HostSession> session;
 
+  /***************************************************************************
+    函数名称：TestHost
+    功    能：初始化 TestHost 对象，接收敌人最大生命值、房间。
+    输入参数：enemyMaxHp：敌人最大生命值，默认为 30；room：房间标识，默认为 kRoom。
+    返 回 值：无。
+    说    明：处理过程中调用 TcpSocket::Listen。
+   ***************************************************************************/
   explicit TestHost(int enemyMaxHp = 30, RoomId room = kRoom) {
     std::string error;
     TcpSocket listener = TcpSocket::Listen("127.0.0.1", 0, 8, &error);
@@ -266,25 +388,77 @@ struct TestHost {
                                             "HostPlayer", std::move(owned));
   }
 
+  /***************************************************************************
+    函数名称：operator->
+    功    能：实现 operator-> 运算。
+    输入参数：无。
+    返 回 值：房主会话指针。
+    说    明：以 session.get() 为依据。
+   ***************************************************************************/
   HostSession* operator->() const { return session.get(); }
 
+  /***************************************************************************
+    函数名称：Core
+    功    能：获取核心信息。
+    输入参数：无。
+    返 回 值：模拟战斗核心的引用。
+    说    明：以 *core 为依据。
+   ***************************************************************************/
   FakeBattleCore& Core() { return *core; }
 
+  /***************************************************************************
+    函数名称：Port
+    功    能：获取端口信息。
+    输入参数：无。
+    返 回 值：端口。
+    说    明：以 session->Port() 为依据。
+   ***************************************************************************/
   std::uint16_t Port() const { return session->Port(); }
 };
 
+/***************************************************************************
+  类型名称：TestClient
+  功    能：标识测试客户端这一分支。
+  说    明：继承 ClientSession。
+ ***************************************************************************/
 struct TestClient : ClientSession {
+  /***************************************************************************
+    函数名称：TestClient
+    功    能：初始化 TestClient 对象，接收端口、房间、名称。
+    输入参数：port：通信端口；room：房间标识，默认为 kRoom；name：标识对象的名称，默认为 "Guest"。
+    返 回 值：无。
+    说    明：由 TestClient 提供，使用当前实例的状态。
+   ***************************************************************************/
   TestClient(std::uint16_t port, RoomId room = kRoom,
              const std::string& name = "Guest")
       : ClientSession(ConnectTo(port), room, name) {}
 };
 
+/***************************************************************************
+  类型名称：RawPeer
+  功    能：保存原始对端相关的连接、inbox。
+  说    明：通过 Poll、Send、Last 提供相关操作。
+ ***************************************************************************/
 struct RawPeer {
   FramedConnection connection;
   std::vector<Message> inbox;
 
+  /***************************************************************************
+    函数名称：RawPeer
+    功    能：初始化 RawPeer 对象，接收端口。
+    输入参数：port：通信端口。
+    返 回 值：无。
+    说    明：由 RawPeer 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit RawPeer(std::uint16_t port) : connection(ConnectTo(port)) {}
 
+  /***************************************************************************
+    函数名称：Poll
+    功    能：轮询被测对象的最新状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 connection.Poll。
+   ***************************************************************************/
   void Poll() {
     std::vector<Message> messages;
     connection.Poll(messages);
@@ -293,8 +467,22 @@ struct RawPeer {
     }
   }
 
+  /***************************************************************************
+    函数名称：Send
+    功    能：发送。
+    输入参数：message：用于定位测试用例的提示文本。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：以 connection.Send(message) 为依据，返回值随当前状态变化。
+   ***************************************************************************/
   bool Send(const Message& message) { return connection.Send(message); }
 
+  /***************************************************************************
+    函数名称：Last
+    功    能：取得上一次。
+    输入参数：无。
+    返 回 值：T指针，未找到时返回 nullptr。
+    说    明：处理过程中调用 inbox.rbegin、inbox.rend。
+   ***************************************************************************/
   template <typename T>
   const T* Last() const {
     for (auto it = inbox.rbegin(); it != inbox.rend(); ++it) {
@@ -305,6 +493,13 @@ struct RawPeer {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：Count
+    功    能：获取数量信息。
+    输入参数：无。
+    返 回 值：数量。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   template <typename T>
   int Count() const {
     int count = 0;
@@ -317,19 +512,59 @@ struct RawPeer {
   }
 };
 
+/***************************************************************************
+  类型名称：StandardBattle
+  功    能：保存标准战斗相关的房主、访客、房主更新。
+  说    明：通过 operator=、Boot、Poll 提供相关操作。
+ ***************************************************************************/
 class StandardBattle {
  public:
+  /***************************************************************************
+    函数名称：StandardBattle
+    功    能：初始化 StandardBattle 对象，接收敌人最大生命值。
+    输入参数：enemyMaxHp：敌人最大生命值，默认为 30。
+    返 回 值：无。
+    说    明：由 StandardBattle 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit StandardBattle(int enemyMaxHp = 30) : host_(enemyMaxHp) {}
 
+  /***************************************************************************
+    函数名称：~StandardBattle
+    功    能：结束 StandardBattle 对象的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 host_.session->Close。
+   ***************************************************************************/
   ~StandardBattle() {
     if (host_.session != nullptr) {
       host_.session->Close();
     }
   }
 
+  /***************************************************************************
+    函数名称：StandardBattle
+    功    能：禁止复制构造 StandardBattle 对象。
+    输入参数：未命名参数：用于声明被禁止的复制操作的同类对象。
+    返 回 值：无。
+    说    明：通过 delete 禁止调用此特殊成员函数。
+   ***************************************************************************/
   StandardBattle(const StandardBattle&) = delete;
+  /***************************************************************************
+    函数名称：operator=
+    功    能：禁止复制赋值 StandardBattle 对象。
+    输入参数：未命名参数：用于声明被禁止的复制操作的同类对象。
+    返 回 值：无，调用在编译期被禁止。
+    说    明：通过 delete 禁止调用此特殊成员函数。
+   ***************************************************************************/
   StandardBattle& operator=(const StandardBattle&) = delete;
 
+  /***************************************************************************
+    函数名称：Boot
+    功    能：启动。
+    输入参数：restoreFactory：根据检查点重建战斗的回调，默认为 MakeRestoreFactory()。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 host_->Poll、host_.Port、guest->Start。
+   ***************************************************************************/
   bool Boot(RestoreBattleFactory restoreFactory = MakeRestoreFactory()) {
     host_->Poll();
     guest = std::make_unique<TestClient>(host_.Port());
@@ -367,6 +602,13 @@ class StandardBattle {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：Poll
+    功    能：轮询被测对象的最新状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 host_->Poll、guest->Poll。
+   ***************************************************************************/
   void Poll() {
     host_->Poll();
     if (guest != nullptr) {
@@ -374,8 +616,22 @@ class StandardBattle {
     }
   }
 
+  /***************************************************************************
+    函数名称：Host
+    功    能：获取房主信息。
+    输入参数：无。
+    返 回 值：房主会话的引用。
+    说    明：以 *host_.session 为依据。
+   ***************************************************************************/
   HostSession& Host() { return *host_.session; }
 
+  /***************************************************************************
+    函数名称：Core
+    功    能：获取核心信息。
+    输入参数：无。
+    返 回 值：模拟战斗核心的引用。
+    说    明：以 *host_.core 为依据。
+   ***************************************************************************/
   FakeBattleCore& Core() { return *host_.core; }
 
   TestHost host_;
@@ -384,15 +640,41 @@ class StandardBattle {
   std::vector<BattleUpdate> guestUpdates;
 };
 
+/***************************************************************************
+  类型名称：ScriptServer
+  功    能：保存脚本服务端相关的监听端、连接、inbox。
+  说    明：通过 Port、Poll、Send 提供相关操作。
+ ***************************************************************************/
 struct ScriptServer {
   TcpSocket listener;
   std::optional<FramedConnection> connection;
   std::vector<Message> inbox;
 
+  /***************************************************************************
+    函数名称：ScriptServer
+    功    能：初始化 ScriptServer 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：由 ScriptServer 提供，使用当前实例的状态。
+   ***************************************************************************/
   ScriptServer() : listener(TcpSocket::Listen("127.0.0.1", 0, 4, nullptr)) {}
 
+  /***************************************************************************
+    函数名称：Port
+    功    能：获取端口信息。
+    输入参数：无。
+    返 回 值：端口。
+    说    明：以 listener.LocalPort() 为依据。
+   ***************************************************************************/
   std::uint16_t Port() const { return listener.LocalPort(); }
 
+  /***************************************************************************
+    函数名称：Poll
+    功    能：轮询被测对象的最新状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 listener.Accept、connection.emplace、connection->Poll。
+   ***************************************************************************/
   void Poll() {
     if (!connection.has_value()) {
       TcpSocket incoming;
@@ -409,10 +691,25 @@ struct ScriptServer {
     }
   }
 
+  /***************************************************************************
+    函数名称：Send
+    功    能：发送。
+    输入参数：message：用于定位测试用例的提示文本。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：以 connection.has_value() && connection->Send(message) 为依据，
+              返回值随当前状态变化。
+   ***************************************************************************/
   bool Send(const Message& message) {
     return connection.has_value() && connection->Send(message);
   }
 
+  /***************************************************************************
+    函数名称：Count
+    功    能：获取数量信息。
+    输入参数：无。
+    返 回 值：数量。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   template <typename T>
   int Count() const {
     int count = 0;
@@ -425,6 +722,13 @@ struct ScriptServer {
   }
 };
 
+/***************************************************************************
+  函数名称：ScriptSnapshot
+  功    能：取得脚本快照。
+  输入参数：battle：战斗场次；version：当前版本号；lastEvent：上一次事件；round：当前轮次。
+  返 回 值：当前发布状态的快照副本。
+  说    明：供会话集成相关用例使用。
+ ***************************************************************************/
 BattleSnapshot ScriptSnapshot(BattleId battle, BattleVersion version,
                               EventSequence lastEvent, std::uint32_t round) {
   BattleSnapshot snapshot;
@@ -436,6 +740,14 @@ BattleSnapshot ScriptSnapshot(BattleId battle, BattleVersion version,
   return snapshot;
 }
 
+/***************************************************************************
+  函数名称：ScriptFrame
+  功    能：取得脚本状态帧。
+  输入参数：battle：战斗场次；version：当前版本号；lastEvent：上一次事件；round：当前轮次；
+            sequences：序列。
+  返 回 值：战斗帧。
+  说    明：处理过程中调用 ScriptSnapshot。
+ ***************************************************************************/
 BattleFrame ScriptFrame(BattleId battle, BattleVersion version,
                         EventSequence lastEvent, std::uint32_t round,
                         const std::vector<EventSequence>& sequences) {
@@ -453,6 +765,13 @@ BattleFrame ScriptFrame(BattleId battle, BattleVersion version,
 }
 
 // 在本机分配临时端口，关闭监听后验证连接拒绝不会产生有效套接字。
+/***************************************************************************
+  函数名称：TestConnectionRefused
+  功    能：验证连接拒绝的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 TcpSocket::Listen、listener.LocalPort、Check。
+ ***************************************************************************/
 void TestConnectionRefused() {
   std::string error;
   auto listener = TcpSocket::Listen("127.0.0.1", 0, 1, &error);
@@ -464,6 +783,13 @@ void TestConnectionRefused() {
         "connect: refused port is not a connected socket");
 }
 
+/***************************************************************************
+  函数名称：TestRoomLifecycleAndStart
+  功    能：验证房间生命周期与开始的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、host.Port、client.Start。
+ ***************************************************************************/
 void TestRoomLifecycleAndStart() {
   TestHost host;
   Check(host.Port() != 0, "start: host listener bound ephemeral port");
@@ -609,6 +935,13 @@ void TestRoomLifecycleAndStart() {
   }
 }
 
+/***************************************************************************
+  函数名称：TestLegalAndIllegalCommands
+  功    能：验证合法与非法命令的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、battle.Boot、battle.guest->LatestSnapshot。
+ ***************************************************************************/
 void TestLegalAndIllegalCommands() {
   StandardBattle battle;
   Check(battle.Boot(), "commands: standard battle boots");
@@ -870,6 +1203,13 @@ void TestLegalAndIllegalCommands() {
         "commands: only legal plays applied");
 }
 
+/***************************************************************************
+  函数名称：TestRawPeerEnforcement
+  功    能：验证原始对端强制执行的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 host.Port、host->Poll、Check。
+ ***************************************************************************/
 void TestRawPeerEnforcement() {
   TestHost host;
   RawPeer raw(host.Port());
@@ -1220,6 +1560,13 @@ void TestRawPeerEnforcement() {
         "raw: host notified battle stopped");
 }
 
+/***************************************************************************
+  函数名称：TestRawJoinRejections
+  功    能：验证原始加入拒绝的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 host->Poll、host.Port、Check。
+ ***************************************************************************/
 void TestRawJoinRejections() {
   TestHost host;
   host->Poll();
@@ -1361,6 +1708,13 @@ void TestRawJoinRejections() {
         "join: existing guest connection stays open");
 }
 
+/***************************************************************************
+  函数名称：TestCrossSubmission
+  功    能：验证跨越提交的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、battle.Boot、battle.guest->LatestSnapshot。
+ ***************************************************************************/
 void TestCrossSubmission() {
   StandardBattle battle;
   Check(battle.Boot(), "cross: standard battle boots");
@@ -1507,6 +1861,13 @@ void TestCrossSubmission() {
         "cross: rejected commands leave state unchanged");
 }
 
+/***************************************************************************
+  函数名称：TestEndTurnCancelRaceHostFirst
+  功    能：验证结束回合取消竞争房主首个的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、battle.Boot、battle.guest->LatestSnapshot。
+ ***************************************************************************/
 void TestEndTurnCancelRaceHostFirst() {
   StandardBattle battle;
   Check(battle.Boot(), "race1: standard battle boots");
@@ -1622,6 +1983,13 @@ void TestEndTurnCancelRaceHostFirst() {
   }
 }
 
+/***************************************************************************
+  函数名称：TestEndTurnCancelRaceGuestFirst
+  功    能：验证结束回合取消竞争访客首个的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、battle.Boot、StampOf。
+ ***************************************************************************/
 void TestEndTurnCancelRaceGuestFirst() {
   StandardBattle battle;
   Check(battle.Boot(), "race2: standard battle boots");
@@ -1729,6 +2097,13 @@ void TestEndTurnCancelRaceGuestFirst() {
   }
 }
 
+/***************************************************************************
+  函数名称：TestPendingChoice
+  功    能：验证待处理的选择请求的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、battle.Boot、FindPlayer。
+ ***************************************************************************/
 void TestPendingChoice() {
   StandardBattle battle;
   Check(battle.Boot(), "choice: standard battle boots");
@@ -2050,6 +2425,13 @@ void TestPendingChoice() {
         "choice: guest final snapshot matches authority");
 }
 
+/***************************************************************************
+  函数名称：TestClientResendDuplicate
+  功    能：验证客户端重发重复的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、battle.Boot、battle.guest->LatestSnapshot。
+ ***************************************************************************/
 void TestClientResendDuplicate() {
   StandardBattle battle;
   Check(battle.Boot(), "resend: standard battle boots");
@@ -2136,6 +2518,13 @@ void TestClientResendDuplicate() {
       "resend: next command frame events 15..17 enemy hp 20");
 }
 
+/***************************************************************************
+  函数名称：TestTerminalVictory
+  功    能：验证终局胜利的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、battle.Boot、battle.guest->LatestSnapshot。
+ ***************************************************************************/
 void TestTerminalVictory() {
   StandardBattle battle(10);
   Check(battle.Boot(), "terminal: low-health battle boots");
@@ -2296,6 +2685,13 @@ void TestTerminalVictory() {
         "terminal: post-battle guest command not applied");
 }
 
+/***************************************************************************
+  函数名称：TestDisconnectDuringChoiceAndRestore
+  功    能：验证断线期间选择与恢复的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、battle.Boot、FindCardByCost。
+ ***************************************************************************/
 void TestDisconnectDuringChoiceAndRestore() {
   StandardBattle battle;
   int restoreCalls = 0;
@@ -2578,6 +2974,13 @@ void TestDisconnectDuringChoiceAndRestore() {
         "restore: both sides consistent on fresh battle version 3");
 }
 
+/***************************************************************************
+  函数名称：TestStartFailureKeepsLobby
+  功    能：验证开始失败保留大厅的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 host.Port、client.Start、Check。
+ ***************************************************************************/
 void TestStartFailureKeepsLobby() {
   TestHost host;
   TestClient client(host.Port());
@@ -2636,6 +3039,13 @@ void TestStartFailureKeepsLobby() {
   Check(!host->LastError().empty(), "startfail: host records last error");
 }
 
+/***************************************************************************
+  函数名称：TestScriptedHostGapFill
+  功    能：验证预设房主缺口填充的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、server.Port、client.Start。
+ ***************************************************************************/
 void TestScriptedHostGapFill() {
   ScriptServer server;
   Check(server.Port() != 0, "syncwire: scripted server listening");
@@ -2825,6 +3235,13 @@ void TestScriptedHostGapFill() {
         "syncwire: stale frame produces no update");
 }
 
+/***************************************************************************
+  函数名称：TestScriptedBattleMapLifetime
+  功    能：验证预设战斗地图生命周期的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 server.Port、client.Start、Check。
+ ***************************************************************************/
 void TestScriptedBattleMapLifetime() {
   ScriptServer server;
   TestClient client(server.Port());
@@ -2875,6 +3292,13 @@ void TestScriptedBattleMapLifetime() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RunSessionIntegrationTests
+  功    能：执行会话集成测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 TestConnectionRefused、TestRoomLifecycleAndStart、TestLegalAndIllegalCommands。
+ ***************************************************************************/
 bool RunSessionIntegrationTests() {
   TestConnectionRefused();
   TestRoomLifecycleAndStart();

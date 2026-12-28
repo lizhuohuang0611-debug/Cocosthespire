@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：StatusRow.cpp
+  功    能：实现排列状态图标和层数提示。
+  调用关系：BattleScene、ReplayPlayer 引用本文件的实现，
+            主要使用 Art、Constants、CardDescriptions 中的声明。
+  说    明：对应 StatusRow.h 的接口，文件内辅助逻辑服务于排列状态图标和层数提示。
+ ***************************************************************************/
 #include "UI/Art.h"
 #include "UI/StatusRow.h"
 
@@ -20,6 +27,13 @@ constexpr float kRowGap = 4.0f;
 constexpr int kAbilityRowsPerPage =
     2;  // 玩家栏的下方是手牌，长列表用滚轮翻页。
 
+/***************************************************************************
+  函数名称：ColorOf
+  功    能：取得颜色的。
+  输入参数：type：要处理的类别。
+  返 回 值：颜色3B。
+  说    明：处理过程中调用 Color3B。
+ ***************************************************************************/
 Color3B ColorOf(StatusType type) {
   switch (type) {
     case StatusType::kStrength:
@@ -93,6 +107,13 @@ Color3B ColorOf(StatusType type) {
   return Color3B(140, 148, 168);
 }
 
+/***************************************************************************
+  函数名称：CoreStatusId
+  功    能：取得核心状态编号。
+  输入参数：type：要处理的类别。
+  返 回 值：状态类型编号。
+  说    明：用于界面控件中的排列状态图标和层数提示。
+ ***************************************************************************/
 cts::battle::StatusTypeId CoreStatusId(StatusType type) {
   switch (type) {
     case StatusType::kPoison:
@@ -172,6 +193,13 @@ cts::battle::StatusTypeId CoreStatusId(StatusType type) {
   return cts::battle::StatusTypeId{0};
 }
 
+/***************************************************************************
+  函数名称：StatusTitle
+  功    能：取得状态标题。
+  输入参数：status：状态效果。
+  返 回 值：状态标题对应的文本。
+  说    明：处理过程中调用 cts::content::StatusName、ToDisplayName。
+ ***************************************************************************/
 std::string StatusTitle(const StatusStack& status) {
   if (status.type == StatusType::kEnemyAbility ||
       status.type == StatusType::kPlayerAbility)
@@ -180,6 +208,13 @@ std::string StatusTitle(const StatusStack& status) {
   return ToDisplayName(status.type);
 }
 
+/***************************************************************************
+  函数名称：StatusDescription
+  功    能：取得状态描述。
+  输入参数：status：状态效果。
+  返 回 值：状态描述对应的文本。
+  说    明：处理过程中调用 CoreStatusId、cts::content::DescribeStatus。
+ ***************************************************************************/
 std::string StatusDescription(const StatusStack& status) {
   // 荆棘目前由受击反击实现，没有独立的 Core 状态号，单独补说明。
   if (status.type == StatusType::kThorns) {
@@ -193,6 +228,13 @@ std::string StatusDescription(const StatusStack& status) {
   return text.empty() || text == "未知状态" ? "暂无说明" : text;
 }
 
+/***************************************************************************
+  函数名称：SameStatuses
+  功    能：比较两个状态是否一致。
+  输入参数：a：第一个比较对象；b：第二个比较对象。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool SameStatuses(const std::vector<StatusStack>& a,
                   const std::vector<StatusStack>& b) {
   if (a.size() != b.size()) {
@@ -211,6 +253,13 @@ bool SameStatuses(const std::vector<StatusStack>& a,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：StatusRow::Create
+  功    能：创建状态行。
+  输入参数：无。
+  返 回 值：创建的状态行节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 StatusRow* StatusRow::Create() {
   auto* row = new (std::nothrow) StatusRow();
   if (row != nullptr && row->Init()) {
@@ -221,6 +270,13 @@ StatusRow* StatusRow::Create() {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：StatusRow::Init
+  功    能：初始化状态行的界面节点和交互状态。
+  输入参数：无。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：处理过程中调用 Node::init、Node::create、addChild。
+ ***************************************************************************/
 bool StatusRow::Init() {
   if (!Node::init()) {
     return false;
@@ -230,6 +286,13 @@ bool StatusRow::Init() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：StatusRow::SetMaxWidth
+  功    能：设置最大宽度。
+  输入参数：width：宽度。
+  返 回 值：无。
+  说    明：处理过程中调用 Rebuild。
+ ***************************************************************************/
 void StatusRow::SetMaxWidth(float width) {
   if (max_width_ == width) {
     return;
@@ -238,6 +301,13 @@ void StatusRow::SetMaxWidth(float width) {
   Rebuild();
 }
 
+/***************************************************************************
+  函数名称：StatusRow::SetStatuses
+  功    能：设置状态。
+  输入参数：statuses：状态列表。
+  返 回 值：无。
+  说    明：处理过程中调用 SameStatuses、Rebuild。
+ ***************************************************************************/
 void StatusRow::SetStatuses(const std::vector<StatusStack>& statuses) {
   if (SameStatuses(statuses_, statuses)) {
     return;
@@ -246,6 +316,13 @@ void StatusRow::SetStatuses(const std::vector<StatusStack>& statuses) {
   Rebuild();
 }
 
+/***************************************************************************
+  函数名称：StatusRow::Rebuild
+  功    能：重建状态行。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 HideTooltip、container_->removeAllChildren、StatusTitle。
+ ***************************************************************************/
 void StatusRow::Rebuild() {
   HideTooltip();
   hovered_ = -1;
@@ -253,6 +330,11 @@ void StatusRow::Rebuild() {
   visible_statuses_.clear();
   badge_rects_.clear();
 
+  /***************************************************************************
+    类型名称：BadgePlacement
+    功    能：保存徽章布局相关的状态、X值、宽度。
+    说    明：包含 status、x、width、row 字段。
+   ***************************************************************************/
   struct BadgePlacement {
     StatusStack status;
     Label* label;
@@ -334,6 +416,13 @@ void StatusRow::Rebuild() {
   }
 }
 
+/***************************************************************************
+  函数名称：StatusRow::HitBadge
+  功    能：取得命中徽章。
+  输入参数：world_point：世界坐标系中的位置。
+  返 回 值：命中徽章。
+  说    明：处理过程中调用 node->getParent、node->isVisible、convertToNodeSpace。
+ ***************************************************************************/
 int StatusRow::HitBadge(const Vec2& world_point) const {
   for (const Node* node = this; node != nullptr; node = node->getParent())
     if (!node->isVisible()) return -1;
@@ -343,6 +432,13 @@ int StatusRow::HitBadge(const Vec2& world_point) const {
   return -1;
 }
 
+/***************************************************************************
+  函数名称：StatusRow::BadgeBounds
+  功    能：取得徽章边界。
+  输入参数：type：要处理的类别。
+  返 回 值：矩形，未取得结果时为空。
+  说    明：处理过程中调用 convertToWorldSpace、Vec2、bounds.getMaxX。
+ ***************************************************************************/
 std::optional<Rect> StatusRow::BadgeBounds(StatusType type) const {
   for (std::size_t i = 0; i < visible_statuses_.size(); ++i) {
     if (visible_statuses_[i].type != type) continue;
@@ -355,6 +451,13 @@ std::optional<Rect> StatusRow::BadgeBounds(StatusType type) const {
   return std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：StatusRow::Inspect
+  功    能：查看状态行。
+  输入参数：point：当前处理位置。
+  返 回 值：无。
+  说    明：处理过程中调用 HitBadge、UpdateHover、on_inspect_。
+ ***************************************************************************/
 void StatusRow::Inspect(const Vec2& point) {
   const int hit = HitBadge(point);
   UpdateHover(point);
@@ -363,6 +466,13 @@ void StatusRow::Inspect(const Vec2& point) {
     on_inspect_(visible_statuses_[hit].type);
 }
 
+/***************************************************************************
+  函数名称：StatusRow::UpdateHover
+  功    能：更新悬停。
+  输入参数：world_point：世界坐标系中的位置。
+  返 回 值：无。
+  说    明：处理过程中调用 HitBadge、ShowTooltip、HideTooltip。
+ ***************************************************************************/
 void StatusRow::UpdateHover(const Vec2& world_point) {
   const int hit = HitBadge(world_point);
   if (hit == hovered_) {
@@ -376,6 +486,13 @@ void StatusRow::UpdateHover(const Vec2& world_point) {
   }
 }
 
+/***************************************************************************
+  函数名称：StatusRow::ShowTooltip
+  功    能：显示悬浮提示。
+  输入参数：index：目标索引。
+  返 回 值：无。
+  说    明：处理过程中调用 HideTooltip、getScene、StatusTitle。
+ ***************************************************************************/
 void StatusRow::ShowTooltip(int index) {
   HideTooltip();
   if (index < 0 || index >= static_cast<int>(visible_statuses_.size())) {
@@ -432,6 +549,13 @@ void StatusRow::ShowTooltip(int index) {
   scene->addChild(tooltip_, 10000);
 }
 
+/***************************************************************************
+  函数名称：StatusRow::HideTooltip
+  功    能：隐藏悬浮提示。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 tooltip_->removeFromParent。
+ ***************************************************************************/
 void StatusRow::HideTooltip() {
   if (tooltip_ != nullptr) {
     tooltip_->removeFromParent();
@@ -439,6 +563,13 @@ void StatusRow::HideTooltip() {
   }
 }
 
+/***************************************************************************
+  函数名称：StatusRow::onEnter
+  功    能：进入场景树时处理状态行的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 Cocos2d-x 在节点进入场景树时调用。
+ ***************************************************************************/
 void StatusRow::onEnter() {
   Node::onEnter();
   mouse_listener_ = EventListenerMouse::create();
@@ -480,6 +611,13 @@ void StatusRow::onEnter() {
                                                                this);
 }
 
+/***************************************************************************
+  函数名称：StatusRow::onExit
+  功    能：离开场景树时处理状态行的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 Cocos2d-x 在节点退出场景树时调用。
+ ***************************************************************************/
 void StatusRow::onExit() {
   if (mouse_listener_ != nullptr) {
     getEventDispatcher()->removeEventListener(mouse_listener_);

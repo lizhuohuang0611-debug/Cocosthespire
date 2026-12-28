@@ -1,3 +1,9 @@
+# ***************************************************************************
+# 文件名称：CMakeLists.txt
+# 功    能：配置桌面端构建、模块依赖及测试入口。
+# 调用关系：加载 GameSources.cmake 和各模块的构建文件，按选项启用游戏和测试。
+# 说    明：游戏目标要求 Visual Studio 18 2026、MSVC 和 Win32，核心库可单独配置。
+# ***************************************************************************
 cmake_minimum_required(VERSION 4.2)
 include(cmake/GameSources.cmake)
 project(CocosTheSpire VERSION ${CTS_GAME_VERSION} LANGUAGES C CXX)

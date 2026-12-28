@@ -1,4 +1,11 @@
 /***************************************************************************
+  文件名称：StageBoss.cpp
+  功    能：实现提供章节首领的行动、阵容和策略。
+  调用关系：BattleFacadeAdapter、BattleContent、StageMap 引用本文件的实现，
+            主要使用 CardCatalog、EnemyEffects 中的声明。
+  说    明：对应 StageBoss.h 的接口，文件内辅助逻辑服务于提供章节首领的行动、阵容和策略。
+ ***************************************************************************/
+/***************************************************************************
   阶段 Boss：用核心提供的已执行招式和本轮事实决策，不在策略对象中记状态。
   每段伤害独立登记；全部玩家效果按当前存活席位结算，自身效果只执行一次。
  ***************************************************************************/
@@ -49,6 +56,14 @@ constexpr const EnemyDefinition* kAdds[] = {&kHematite,    &kObsidian,
                                             &kCherubASolo, &kCherubBSolo,
                                             &kCherubADuo,  &kCherubBDuo};
 
+/***************************************************************************
+  函数名称：Boss
+  功    能：获取首领信息。
+  输入参数：boss：当前首领；mechanic：需要判断的特殊机制；name：标识对象的名称；hint：提示；
+            soloHp：单人生命值；block：格挡值；artifact：人工制品。
+  返 回 值：章节首领信息。
+  说    明：用于游戏内容中的提供章节首领的行动、阵容和策略。
+ ***************************************************************************/
 StageBossInfo Boss(StageBoss boss, BossMechanic mechanic, std::string_view name,
                    std::string_view hint, int soloHp, int block, int artifact) {
   const auto number = static_cast<std::uint32_t>(boss);
@@ -71,6 +86,13 @@ StageBossInfo Boss(StageBoss boss, BossMechanic mechanic, std::string_view name,
            soloHp}};
 }
 
+/***************************************************************************
+  函数名称：NextMove
+  功    能：取得下一项移动。
+  输入参数：mechanic：需要判断的特殊机制；view：待补充的公开视图。
+  返 回 值：下一项移动。
+  说    明：用于游戏内容中的提供章节首领的行动、阵容和策略。
+ ***************************************************************************/
 std::uint32_t NextMove(BossMechanic mechanic, const EnemyDecisionView& view) {
   if (mechanic == BossMechanic::Hematite || mechanic == BossMechanic::Obsidian)
     return 0;
@@ -138,10 +160,29 @@ std::uint32_t NextMove(BossMechanic mechanic, const EnemyDecisionView& view) {
   }
 }
 
+/***************************************************************************
+  类型名称：BossPolicy
+  功    能：保存首领策略相关的机制。
+  说    明：继承 IEnemyPolicy，实现 plan。
+ ***************************************************************************/
 class BossPolicy final : public IEnemyPolicy {
  public:
+  /***************************************************************************
+    函数名称：BossPolicy
+    功    能：初始化 BossPolicy 对象，接收机制。
+    输入参数：mechanic：需要判断的特殊机制。
+    返 回 值：无。
+    说    明：由 BossPolicy 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit BossPolicy(BossMechanic mechanic) : mechanic_(mechanic) {}
 
+  /***************************************************************************
+    函数名称：plan
+    功    能：根据当前战斗信息生成敌人行动计划。
+    输入参数：view：待补充的公开视图；未命名参数：由核心提供的随机源。
+    返 回 值：包含招式和目标的敌方计划。
+    说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
+   ***************************************************************************/
   EnemyPlan plan(const EnemyDecisionView& view,
                  DecisionRandom&) const override {
     if (!view.round || std::none_of(view.enemies.begin(), view.enemies.end(),
@@ -170,6 +211,13 @@ class BossPolicy final : public IEnemyPolicy {
 };
 }  // namespace
 
+/***************************************************************************
+  函数名称：StageBosses
+  功    能：取得章节首领。
+  输入参数：无。
+  返 回 值：array章节首领信息6的引用。
+  说    明：处理过程中调用 Boss。
+ ***************************************************************************/
 const std::array<StageBossInfo, 6>& StageBosses() {
   static const std::array<StageBossInfo, 6> bosses = {
       Boss(StageBoss::Taotie, BossMechanic::Taotie, "暴食·饕餮",
@@ -191,7 +239,19 @@ const std::array<StageBossInfo, 6>& StageBosses() {
   return bosses;
 }
 
+/***************************************************************************
+  函数名称：FindBossMove
+  功    能：查找首领移动。
+  输入参数：moveId：移动编号。
+  返 回 值：首领移动指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 Strike、Operation、Apply。
+ ***************************************************************************/
 const BossMove* FindBossMove(std::uint32_t moveId) {
+  /***************************************************************************
+    类型名称：Op
+    功    能：为操作定义类型别名。
+    说    明：对应 EnemyOperation，用于游戏内容中的操作。
+   ***************************************************************************/
   using Op = EnemyOperation;
   static const BossMove moves[] = {
       {101, "掘地", BossAim::All, {Strike(10), Operation(Op::SummonOres)}},
@@ -267,6 +327,13 @@ const BossMove* FindBossMove(std::uint32_t moveId) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：BossDefinition
+  功    能：取得首领定义。
+  输入参数：boss：当前首领；playerCount：参与人数。
+  返 回 值：敌人属性和行动配置指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 StageBosses。
+ ***************************************************************************/
 const battle::EnemyDefinition* BossDefinition(StageBoss boss,
                                               std::size_t playerCount) {
   for (const auto& info : StageBosses()) {
@@ -277,6 +344,13 @@ const battle::EnemyDefinition* BossDefinition(StageBoss boss,
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：BossLineup
+  功    能：取得首领阵容。
+  输入参数：boss：当前首领；playerCount：参与人数。
+  返 回 值：敌人定义编号列表。
+  说    明：处理过程中调用 BossDefinition。
+ ***************************************************************************/
 std::vector<battle::EnemyDefinitionId> BossLineup(StageBoss boss,
                                                   std::size_t playerCount) {
   const auto* parent = BossDefinition(boss, playerCount);
@@ -291,6 +365,13 @@ std::vector<battle::EnemyDefinitionId> BossLineup(StageBoss boss,
   return {parent->id};
 }
 
+/***************************************************************************
+  函数名称：FindBossEnemy
+  功    能：查找首领敌人。
+  输入参数：id：待定位的敌人定义编号。
+  返 回 值：敌人属性和行动配置指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 StageBosses。
+ ***************************************************************************/
 const battle::EnemyDefinition* FindBossEnemy(battle::EnemyDefinitionId id) {
   for (const auto& boss : StageBosses()) {
     if (boss.solo.id == id) return &boss.solo;
@@ -302,6 +383,13 @@ const battle::EnemyDefinition* FindBossEnemy(battle::EnemyDefinitionId id) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：BossEnemyName
+  功    能：取得首领敌人名称。
+  输入参数：id：待定位的敌人定义编号。
+  返 回 值：首领敌人名称对应的文本。
+  说    明：处理过程中调用 StageBosses。
+ ***************************************************************************/
 std::string_view BossEnemyName(battle::EnemyDefinitionId id) {
   for (const auto& boss : StageBosses()) {
     if (boss.solo.id == id || boss.duo.id == id) return boss.name;
@@ -313,7 +401,19 @@ std::string_view BossEnemyName(battle::EnemyDefinitionId id) {
   return {};
 }
 
+/***************************************************************************
+  函数名称：FindBossPolicy
+  功    能：查找首领策略。
+  输入参数：id：待定位的敌人策略编号。
+  返 回 值：I敌人策略指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 BossPolicy。
+ ***************************************************************************/
 const battle::IEnemyPolicy* FindBossPolicy(battle::EnemyPolicyId id) {
+  /***************************************************************************
+    类型名称：Entry
+    功    能：保存条目相关的编号、策略。
+    说    明：包含 id、policy 字段。
+   ***************************************************************************/
   struct Entry {
     EnemyPolicyId id;
     BossPolicy policy;

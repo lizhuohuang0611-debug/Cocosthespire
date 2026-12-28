@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：MapScene.cpp
+  功    能：实现展示单机地图并处理房间进入及交互。
+  调用关系：由游戏场景模块编译，主要使用 ArtCatalog、Constants、MusicManager 中的声明。
+  说    明：本文件属于游戏场景模块，负责展示单机地图并处理房间进入及交互。
+ ***************************************************************************/
 #include "UI/ArtCatalog.h"
 #include "Common/Constants.h"
 
@@ -46,6 +52,13 @@ constexpr float kMapViewportBottom = 108.0f;
 constexpr float kEventOptionWidth = 540.0f;
 constexpr float kEventOptionLabelWidth = 516.0f;
 
+/***************************************************************************
+  函数名称：NodeColor
+  功    能：取得节点颜色。
+  输入参数：type：房间类型。
+  返 回 值：颜色3B。
+  说    明：处理过程中调用 Color3B。
+ ***************************************************************************/
 Color3B NodeColor(NodeType type) {
   switch (type) {
     case NodeType::kBattle:
@@ -68,16 +81,42 @@ Color3B NodeColor(NodeType type) {
   return Color3B(90, 96, 112);
 }
 
+/***************************************************************************
+  函数名称：EntryName
+  功    能：取得条目名称。
+  输入参数：entry：当前记录。
+  返 回 值：条目名称对应的文本。
+  说    明：处理过程中调用 ToCardViewData、GameSession::BuildCardData。
+ ***************************************************************************/
 std::string EntryName(const cts::battle::DeckEntry& entry) {
   return ToCardViewData(GameSession::BuildCardData(entry)).ListLabel();
 }
 
+/***************************************************************************
+  函数名称：EntryDescription
+  功    能：取得条目描述。
+  输入参数：entry：当前记录。
+  返 回 值：条目描述对应的文本。
+  说    明：以 cts::content::DescribeCard(entry) 为依据。
+ ***************************************************************************/
 std::string EntryDescription(const cts::battle::DeckEntry& entry) {
   return cts::content::DescribeCard(entry);
 }
 
+/***************************************************************************
+  类型名称：MapLayer
+  功    能：组织展示单机地图并处理房间进入及交互所需的界面和事件处理。
+  说    明：继承 Cocos2d-x 的 Layer，通过场景树管理子节点。
+ ***************************************************************************/
 class MapLayer : public Layer {
  public:
+  /***************************************************************************
+    函数名称：Create
+    功    能：创建地图图层。
+    输入参数：tutorial：教程上下文。
+    返 回 值：创建的地图图层节点指针，失败时返回 nullptr。
+    说    明：由场景树管理节点的生命周期。
+   ***************************************************************************/
   static MapLayer* Create(std::shared_ptr<TutorialRunContext> tutorial) {
     auto* layer = new (std::nothrow) MapLayer(std::move(tutorial));
     if (layer != nullptr && layer->init()) {
@@ -88,6 +127,13 @@ class MapLayer : public Layer {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：init
+    功    能：初始化地图图层的界面节点和交互状态。
+    输入参数：无。
+    返 回 值：初始化成功时为 true，否则为 false。
+    说    明：处理过程中调用 Layer::init、art::Background、MusicManager::Get。
+   ***************************************************************************/
   bool init() override {
     if (!Layer::init()) {
       return false;
@@ -253,6 +299,13 @@ class MapLayer : public Layer {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：onEnterTransitionDidFinish
+    功    能：处理进入过渡已结束时的回调。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Layer::onEnterTransitionDidFinish、scheduleOnce。
+   ***************************************************************************/
   void onEnterTransitionDidFinish() override {
     Layer::onEnterTransitionDidFinish();
     if (pending_room_resume_ >= 0) {
@@ -271,15 +324,41 @@ class MapLayer : public Layer {
   }
 
  private:
+  /***************************************************************************
+    函数名称：MapLayer
+    功    能：初始化 MapLayer 对象，接收教程。
+    输入参数：tutorial：教程上下文。
+    返 回 值：无。
+    说    明：由 MapLayer 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit MapLayer(std::shared_ptr<TutorialRunContext> tutorial)
       : tutorial_(std::move(tutorial)) {}
 
+  /***************************************************************************
+    函数名称：Session
+    功    能：访问当前场景使用的游戏会话。
+    输入参数：无。
+    返 回 值：借用的会话引用。
+    说    明：处理过程中调用 GameSession::Get。
+   ***************************************************************************/
   GameSession& Session() const {
     return tutorial_ ? *tutorial_->session : GameSession::Get();
   }
 
+  /***************************************************************************
+    函数名称：MapViewportTop
+    功    能：取得地图视口堆顶。
+    输入参数：无。
+    返 回 值：地图视口堆顶。
+    说    明：由 MapLayer 提供，使用当前实例的状态。
+   ***************************************************************************/
   float MapViewportTop() const { return tutorial_ ? 512.0f : 624.0f; }
 
+  /***************************************************************************
+    类型名称：LegendItem
+    功    能：保存图例物品相关的类型、矩形。
+    说    明：包含 type、rect 字段。
+   ***************************************************************************/
   struct LegendItem {
     NodeType type = NodeType::kBattle;
     Node* node = nullptr;
@@ -287,12 +366,24 @@ class MapLayer : public Layer {
     Rect rect;
   };
 
+  /***************************************************************************
+    类型名称：MapNodeVisual
+    功    能：保存地图节点视觉相关的类型。
+    说    明：包含 type 字段。
+   ***************************************************************************/
   struct MapNodeVisual {
     NodeType type = NodeType::kBattle;
     Node* root = nullptr;
     Node* highlight = nullptr;
   };
 
+  /***************************************************************************
+    函数名称：CanEnterTutorialNode
+    功    能：判断能否进入教程节点。
+    输入参数：node：当前章节的房间编号。
+    返 回 值：条件成立时为 true，否则为 false。
+    说    明：处理过程中调用 tutorial_->controller.TargetNode、tutorial_->controller.Step、Session。
+   ***************************************************************************/
   bool CanEnterTutorialNode(const MapNode& node) const {
     if (!tutorial_ || tutorial_leaving_ ||
         node.id != tutorial_->controller.TargetNode())
@@ -309,6 +400,13 @@ class MapLayer : public Layer {
            available.end();
   }
 
+  /***************************************************************************
+    函数名称：ShowTutorialFailure
+    功    能：显示教程失败。
+    输入参数：message：错误提示或待处理的消息。
+    返 回 值：无。
+    说    明：处理过程中调用 ClearNodeTypeHighlight、CloseModal、tutorial_->controller.Fail。
+   ***************************************************************************/
   void ShowTutorialFailure(const char* message) {
     ClearNodeTypeHighlight();
     tutorial_menu_open_ = false;
@@ -327,8 +425,20 @@ class MapLayer : public Layer {
     addChild(recovery, 44);
   }
 
+  /***************************************************************************
+    类型名称：PotionOfferSource
+    功    能：区分药水候选奖励来源的取值。
+    说    明：取值包括 Event、Ancient、Shop。
+   ***************************************************************************/
   enum class PotionOfferSource { Event, Ancient, Shop };
 
+  /***************************************************************************
+    函数名称：ShowRunRecap
+    功    能：显示执行回顾。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 isScheduled、Session、ClearNodeTypeHighlight。
+   ***************************************************************************/
   void ShowRunRecap() {
     if (tutorial_ || recap_ || modal_ || deck_panel_ || room_exit_dialog_ ||
         card_receipt_open_ || pending_room_resume_ >= 0 ||
@@ -341,6 +451,13 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：PresentCard
+    功    能：展示指定卡牌及相关信息。
+    输入参数：card：卡牌数据；title：标题文本；previous：上一，默认为 nullptr。
+    返 回 值：无。
+    说    明：处理过程中调用 ClearNodeTypeHighlight、ShowCardReceipt。
+   ***************************************************************************/
   void PresentCard(const CardData& card, const char* title,
                    const CardData* previous = nullptr) {
     ClearNodeTypeHighlight();
@@ -350,6 +467,13 @@ class MapLayer : public Layer {
             previous) != nullptr;
   }
 
+  /***************************************************************************
+    函数名称：ConfirmRoomExit
+    功    能：确认房间退出。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.HasOpenRoomTransaction、session.HasActiveBattle。
+   ***************************************************************************/
   void ConfirmRoomExit() {
     if (tutorial_) return;
     auto& session = Session();
@@ -403,6 +527,13 @@ class MapLayer : public Layer {
     addChild(room_exit_dialog_, 10000);
   }
 
+  /***************************************************************************
+    函数名称：BeginModal
+    功    能：计算节点中的开始弹窗。
+    输入参数：title：标题文本；height：高度；width：宽度，默认为 620.0f。
+    返 回 值：节点指针。
+    说    明：处理过程中调用 ClearNodeTypeHighlight、CloseModal、room_exit_button_->setVisible。
+   ***************************************************************************/
   Node* BeginModal(const std::string& title, float height,
                    float width = 620.0f) {
     ClearNodeTypeHighlight();
@@ -454,6 +585,13 @@ class MapLayer : public Layer {
 
   // 在按钮自己的点击回调里直接 removeFromParent 会把按钮连同父节点一起销毁，
   // 回调返回后触摸监听继续访问已释放的对象就会闪退；推迟到下一帧再移除。
+  /***************************************************************************
+    函数名称：DeferRemove
+    功    能：延迟移除。
+    输入参数：node：当前章节的房间编号。
+    返 回 值：无。
+    说    明：处理过程中调用 node->setVisible、node->runAction、RemoveSelf::create。
+   ***************************************************************************/
   void DeferRemove(Node* node) {
     if (node == nullptr) {
       return;
@@ -462,11 +600,24 @@ class MapLayer : public Layer {
     node->runAction(RemoveSelf::create());
   }
 
+  /***************************************************************************
+    类型名称：ModalOption
+    功    能：保存弹窗选项相关的矩形、callback。
+    说    明：包含 rect、callback 字段。
+   ***************************************************************************/
   struct ModalOption {
     Rect rect;
     std::function<void()> callback;
   };
 
+  /***************************************************************************
+    函数名称：AddModalOption
+    功    能：添加弹窗选项。
+    输入参数：center_y：中心y；text：待处理的文本；callback：操作完成时调用的回调；
+              accent：是否强调，默认为 false；description：描述，默认为 ""。
+    返 回 值：无。
+    说    明：处理过程中调用 art::Tile、art::Plaque、background->setPosition。
+   ***************************************************************************/
   void AddModalOption(float center_y, const std::string& text,
                       const std::function<void()>& callback,
                       bool accent = false,
@@ -500,6 +651,13 @@ class MapLayer : public Layer {
     modal_options_.push_back({rect, callback});
   }
 
+  /***************************************************************************
+    函数名称：CloseModal
+    功    能：关闭弹窗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ResetCardPicker、DeferRemove、room_exit_button_->setVisible。
+   ***************************************************************************/
   void CloseModal() {
     menu_modal_open_ = false;
     ResetCardPicker();
@@ -512,6 +670,13 @@ class MapLayer : public Layer {
     if (room_exit_button_) room_exit_button_->setVisible(false);
   }
 
+  /***************************************************************************
+    函数名称：CloseTutorialMenu
+    功    能：关闭教程菜单。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CloseModal、tutorial_->controller.Step、ResumeEvent。
+   ***************************************************************************/
   void CloseTutorialMenu() {
     tutorial_menu_open_ = false;
     CloseModal();
@@ -520,6 +685,13 @@ class MapLayer : public Layer {
       ResumeEvent();
   }
 
+  /***************************************************************************
+    函数名称：ShowMenuModal
+    功    能：显示菜单弹窗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginModal、theme::MakeLabel、hint->setPosition。
+   ***************************************************************************/
   void ShowMenuModal() {
     if (tutorial_) {
       if (tutorial_leaving_ || tutorial_menu_open_) return;
@@ -579,6 +751,13 @@ class MapLayer : public Layer {
     });
   }
 
+  /***************************************************************************
+    函数名称：FinishNode
+    功    能：结束节点。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、tutorial_->controller.LeaveEvent、ShowTutorialFailure。
+   ***************************************************************************/
   void FinishNode() {
     auto& session = Session();
     if (tutorial_) {
@@ -617,6 +796,13 @@ class MapLayer : public Layer {
     ReturnToMap(transactional);
   }
 
+  /***************************************************************************
+    函数名称：ReturnToMap
+    功    能：返回转为地图。
+    输入参数：transactional：是否标志参数。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、CloseModal、MusicManager::Get。
+   ***************************************************************************/
   void ReturnToMap(bool transactional) {
     auto& session = Session();
     CloseModal();
@@ -631,6 +817,13 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ShowChestModal
+    功    能：显示宝箱弹窗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.OpenRelics、session.ChooseRelic。
+   ***************************************************************************/
   void ShowChestModal() {
     auto& session = Session();
     const auto offer = session.OpenRelics();
@@ -674,6 +867,13 @@ class MapLayer : public Layer {
     });
   }
 
+  /***************************************************************************
+    函数名称：ShowShopModal
+    功    能：显示商店弹窗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ResumeShopPotion、MusicManager::Get、Session。
+   ***************************************************************************/
   void ShowShopModal() {
     if (ResumeShopPotion()) {
       return;
@@ -736,6 +936,13 @@ class MapLayer : public Layer {
     AddModalOption(y, "返回地图", [this]() { FinishNode(); }, true);
   }
 
+  /***************************************************************************
+    函数名称：ShowShopCards
+    功    能：显示商店卡牌。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.OpenShopStock、BeginModal。
+   ***************************************************************************/
   void ShowShopCards() {
     auto& session = Session();
     const auto stock = session.OpenShopStock();
@@ -785,6 +992,13 @@ class MapLayer : public Layer {
     AddModalOption(y - 10.0f, "返回商店", [this]() { ShowShopModal(); }, true);
   }
 
+  /***************************************************************************
+    函数名称：ShowShopRelics
+    功    能：显示商店遗物。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.OpenRelics、BeginModal。
+   ***************************************************************************/
   void ShowShopRelics() {
     auto& session = Session();
     const auto offer = session.OpenRelics();
@@ -831,6 +1045,13 @@ class MapLayer : public Layer {
     AddModalOption(y - 10.0f, "返回商店", [this]() { ShowShopModal(); }, true);
   }
 
+  /***************************************************************************
+    函数名称：BuyShopRelic
+    功    能：购买商店遗物。
+    输入参数：slot：目标槽位的索引；copy_target：复制目标，默认为 std::nullopt。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.deck、session.ChooseRelic。
+   ***************************************************************************/
   void BuyShopRelic(std::size_t slot,
                     std::optional<std::size_t> copy_target = std::nullopt) {
     auto& session = Session();
@@ -846,6 +1067,14 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ShowShopMirrorPicker
+    功    能：显示商店镜像选择器。
+    输入参数：slot：目标槽位的索引；page：当前页号，默认为 0；selected：已选中的条目，
+              默认为 std::nullopt。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.OpenRelics、session.run。
+   ***************************************************************************/
   void ShowShopMirrorPicker(
       std::size_t slot, int page = 0,
       std::optional<std::size_t> selected = std::nullopt) {
@@ -975,6 +1204,13 @@ class MapLayer : public Layer {
         selected.has_value(), true);
   }
 
+  /***************************************************************************
+    函数名称：ShowShopPotions
+    功    能：显示商店药水。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.OpenShopStock、BeginModal。
+   ***************************************************************************/
   void ShowShopPotions() {
     auto& session = Session();
     const auto stock = session.OpenShopStock();
@@ -1036,6 +1272,13 @@ class MapLayer : public Layer {
     AddModalOption(y - 64.0f, "返回商店", [this]() { ShowShopModal(); }, true);
   }
 
+  /***************************************************************************
+    函数名称：ShowPotionModal
+    功    能：显示药水弹窗。
+    输入参数：in_shop：是否中的商店，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.held_potions、BeginModal。
+   ***************************************************************************/
   void ShowPotionModal(bool in_shop = false) {
     auto& session = Session();
     const auto held = session.held_potions();
@@ -1081,6 +1324,14 @@ class MapLayer : public Layer {
         true);
   }
 
+  /***************************************************************************
+    函数名称：ShowPotionActions
+    功    能：显示药水行为。
+    输入参数：slot：目标槽位的索引；id：药水编号；in_shop：是否中的商店；
+              confirming_discard：是否confirming弃牌，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 cts::content::FindPotionInfo、info->CanUseOutsideBattle、BeginModal。
+   ***************************************************************************/
   void ShowPotionActions(std::size_t slot, cts::content::PotionId id,
                          bool in_shop, bool confirming_discard = false) {
     const auto* info = cts::content::FindPotionInfo(id);
@@ -1122,6 +1373,13 @@ class MapLayer : public Layer {
                    [this, in_shop]() { ShowPotionModal(in_shop); });
   }
 
+  /***************************************************************************
+    函数名称：CommitPotionAction
+    功    能：提交药水行为。
+    输入参数：slot：目标槽位的索引；id：药水编号；in_shop：是否中的商店；discard：是否弃牌。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.held_potions、ShowPotionModal。
+   ***************************************************************************/
   void CommitPotionAction(std::size_t slot, cts::content::PotionId id,
                           bool in_shop, bool discard) {
     auto& session = Session();
@@ -1143,6 +1401,13 @@ class MapLayer : public Layer {
     Toast::Show(this, discard ? "已丢弃药水" : "已使用药水");
   }
 
+  /***************************************************************************
+    函数名称：ResetCardPicker
+    功    能：重置牌选择器。
+    输入参数：无。
+    返 回 值：无。
+    说    明：清空已有记录后再处理后续数据。
+   ***************************************************************************/
   void ResetCardPicker() {
     card_picker_content_ = nullptr;
     card_picker_preview_ = nullptr;
@@ -1161,6 +1426,13 @@ class MapLayer : public Layer {
     card_picker_upgrade_ = false;
   }
 
+  /***************************************************************************
+    函数名称：ScrollCardPicker
+    功    能：滚动牌选择器。
+    输入参数：wheel_delta：wheel变化量。
+    返 回 值：无。
+    说    明：处理过程中调用 UpdateCardPickerScroll。
+   ***************************************************************************/
   void ScrollCardPicker(float wheel_delta) {
     if (card_picker_content_ == nullptr || card_picker_scroll_max_ <= 0.0f) {
       return;
@@ -1170,6 +1442,13 @@ class MapLayer : public Layer {
     UpdateCardPickerScroll();
   }
 
+  /***************************************************************************
+    函数名称：UpdateCardPickerScroll
+    功    能：更新牌选择器滚动。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 card_picker_content_->setPosition、card_picker_scrollbar_->clear、card_picker_scrollbar_->drawSolidRect。
+   ***************************************************************************/
   void UpdateCardPickerScroll() {
     if (card_picker_content_ != nullptr) {
       card_picker_content_->setPosition(
@@ -1200,6 +1479,13 @@ class MapLayer : public Layer {
                                           theme::ToColor4F(theme::kGold));
   }
 
+  /***************************************************************************
+    函数名称：BuildCardPickerPreview
+    功    能：组装牌选择器预览区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 card_picker_preview_->removeAllChildren、DrawNode::create、theme::DrawPanel。
+   ***************************************************************************/
   void BuildCardPickerPreview() {
     if (card_picker_preview_ == nullptr) {
       return;
@@ -1273,6 +1559,13 @@ class MapLayer : public Layer {
     card_picker_preview_->addChild(hint);
   }
 
+  /***************************************************************************
+    函数名称：SelectCardPicker
+    功    能：选择牌选择器。
+    输入参数：index：目标索引。
+    返 回 值：无。
+    说    明：处理过程中调用 card_picker_confirm_button_->SetEnabled、BuildCardPickerPreview。
+   ***************************************************************************/
   void SelectCardPicker(int index) {
     if (index < 0 || index >= static_cast<int>(card_picker_cards_.size())) {
       return;
@@ -1289,6 +1582,14 @@ class MapLayer : public Layer {
     BuildCardPickerPreview();
   }
 
+  /***************************************************************************
+    函数名称：ShowCardPicker
+    功    能：显示牌选择器。
+    输入参数：title：标题文本；confirm_text：确认文本；upgrade：是否采用升级效果；
+              indices：数值列表参数；on_confirm：处理确认；on_cancel：处理取消。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginModal、DrawNode::create、theme::DrawPanel。
+   ***************************************************************************/
   void ShowCardPicker(const std::string& title, const std::string& confirm_text,
                       bool upgrade, std::vector<int> indices,
                       const std::function<void(std::size_t)>& on_confirm,
@@ -1473,6 +1774,13 @@ class MapLayer : public Layer {
                                                                       hit);
   }
 
+  /***************************************************************************
+    函数名称：ShowShopRemoval
+    功    能：显示商店移除。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.ShopRemovalPrice、BeginModal。
+   ***************************************************************************/
   void ShowShopRemoval() {
     auto& session = Session();
     const auto price = session.ShopRemovalPrice();
@@ -1514,6 +1822,13 @@ class MapLayer : public Layer {
         [this]() { ShowShopModal(); });
   }
 
+  /***************************************************************************
+    函数名称：EventReceipt
+    功    能：取得事件回执。
+    输入参数：无。
+    返 回 值：事件结果指针，未找到时返回 nullptr。
+    说    明：处理过程中调用 Session、run->Rooms。
+   ***************************************************************************/
   const cts::content::EventResult* EventReceipt() const {
     const auto* run = Session().run();
     if (run == nullptr) {
@@ -1523,15 +1838,37 @@ class MapLayer : public Layer {
     return node ? run->Rooms().Receipt(*node) : nullptr;
   }
 
+  /***************************************************************************
+    函数名称：ResumeMapPotion
+    功    能：恢复地图药水。
+    输入参数：无。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：以 ResumePotionOffer(PotionOfferSource::Ancient) 为依据，
+              返回值随当前状态变化。
+   ***************************************************************************/
   bool ResumeMapPotion() {
     return ResumePotionOffer(PotionOfferSource::Ancient);
   }
 
+  /***************************************************************************
+    函数名称：ResumeShopPotion
+    功    能：恢复商店药水。
+    输入参数：无。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 Session、ResumePotionOffer。
+   ***************************************************************************/
   bool ResumeShopPotion() {
     return Session().current_node_type() == NodeType::kShop &&
            ResumePotionOffer(PotionOfferSource::Shop);
   }
 
+  /***************************************************************************
+    函数名称：ResumePotionOffer
+    功    能：恢复药水候选奖励。
+    输入参数：source：操作来源。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 Session、run->Resources、assets->potions.pending。
+   ***************************************************************************/
   bool ResumePotionOffer(PotionOfferSource source) {
     auto* run = Session().run();
     const auto* assets =
@@ -1566,11 +1903,31 @@ class MapLayer : public Layer {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：SaveStableMap
+    功    能：存档稳定地图。
+    输入参数：无。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：以 !tutorial_ && Session().SaveGame(SaveFilePath()) 为依据，
+              返回值随当前状态变化。
+   ***************************************************************************/
   bool SaveStableMap() const {
     return !tutorial_ && Session().SaveGame(SaveFilePath());
   }
 
+  /***************************************************************************
+    函数名称：ResumeEvent
+    功    能：恢复事件。
+    输入参数：无。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 Session、session.run、session.current_event。
+   ***************************************************************************/
   bool ResumeEvent() {
+    /***************************************************************************
+      类型名称：Phase
+      功    能：为阶段定义类型别名。
+      说    明：对应 cts::content::EventPhase，用于游戏场景中的阶段。
+     ***************************************************************************/
     using Phase = cts::content::EventPhase;
     auto& session = Session();
     const auto* run = session.run();
@@ -1647,6 +2004,13 @@ class MapLayer : public Layer {
     return false;
   }
 
+  /***************************************************************************
+    函数名称：ShowEventRecovery
+    功    能：显示事件恢复。
+    输入参数：message：错误提示或待处理的消息。
+    返 回 值：无。
+    说    明：处理过程中调用 ShowTutorialFailure、BeginModal、AddEventOption。
+   ***************************************************************************/
   void ShowEventRecovery(const std::string& message) {
     if (tutorial_) {
       ShowTutorialFailure(message.c_str());
@@ -1659,12 +2023,27 @@ class MapLayer : public Layer {
         281.0f, "返回主菜单（不保存）", [this]() { ConfirmRoomExit(); }, true);
   }
 
+  /***************************************************************************
+    函数名称：MeasureEventOptionHeight
+    功    能：取得测量事件选项高度。
+    输入参数：text：待处理的文本。
+    返 回 值：测量事件选项高度。
+    说    明：处理过程中调用 theme::MakeWrappedLabel、label->getContentSize。
+   ***************************************************************************/
   float MeasureEventOptionHeight(const std::string& text) const {
     auto* label = theme::MakeWrappedLabel(text, 15.0f, kEventOptionLabelWidth,
                                           theme::kText);
     return std::max(44.0f, label->getContentSize().height + 18.0f);
   }
 
+  /***************************************************************************
+    函数名称：AddEventOption
+    功    能：添加事件选项。
+    输入参数：center_y：中心y；height：高度；text：待处理的文本；callback：操作完成时调用的回调；
+              enabled：是否启用，默认为 true。
+    返 回 值：无。
+    说    明：处理过程中调用 DrawNode::create、theme::DrawPanel、theme::ToColor4F。
+   ***************************************************************************/
   void AddEventOption(float center_y, float height, const std::string& text,
                       const std::function<void()>& callback,
                       bool enabled = true) {
@@ -1687,6 +2066,13 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ShowEventModal
+    功    能：显示事件弹窗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.current_event、session.run。
+   ***************************************************************************/
   void ShowEventModal() {
     auto& session = Session();
     const auto* event = session.current_event();
@@ -1749,6 +2135,13 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ChooseEventOption
+    功    能：选择事件选项。
+    输入参数：option：选项下标。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.current_event、cts::content::FindEvent。
+   ***************************************************************************/
   void ChooseEventOption(std::size_t option) {
     auto& session = Session();
     const auto* event = session.current_event();
@@ -1771,6 +2164,13 @@ class MapLayer : public Layer {
     BeginEventResolution();
   }
 
+  /***************************************************************************
+    函数名称：BeginEventResolution
+    功    能：开始事件结算。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.current_event、session.run。
+   ***************************************************************************/
   void BeginEventResolution() {
     auto& session = Session();
     const auto* event = session.current_event();
@@ -1807,6 +2207,13 @@ class MapLayer : public Layer {
     SettleEventAndContinue();
   }
 
+  /***************************************************************************
+    函数名称：SettleEventAndContinue
+    功    能：结算事件与继续。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.run、run->Resources。
+   ***************************************************************************/
   void SettleEventAndContinue() {
     auto& session = Session();
     cts::content::EventTargets targets;
@@ -1866,6 +2273,11 @@ class MapLayer : public Layer {
         PresentCard(session.deck().back(), "事件所得 · 已加入牌组");
       } else if (target && session.deck().size() == deck_size) {
         // 升阶可能改变卡牌定义，需检查对应分支。
+        /***************************************************************************
+          类型名称：EventId
+          功    能：为事件编号定义类型别名。
+          说    明：对应 cts::content::EventId，用于游戏场景中的事件编号。
+         ***************************************************************************/
         using EventId = cts::content::EventId;
         const auto* result = EventReceipt();
         const bool transformed =
@@ -1898,12 +2310,27 @@ class MapLayer : public Layer {
     Toast::Show(this, "当前无法结算或进入这场事件战斗");
   }
 
+  /***************************************************************************
+    函数名称：ScheduleEventBattle
+    功    能：安排事件战斗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginModal、scheduleOnce。
+   ***************************************************************************/
   void ScheduleEventBattle() {
     BeginModal("进入事件战斗", 220.0f);
     scheduleOnce([](float) { SceneRouter::GoToBattle(); }, 0.0f,
                  "event_battle");
   }
 
+  /***************************************************************************
+    函数名称：AddPickerControl
+    功    能：添加选择器控件。
+    输入参数：text：待处理的文本；x：横坐标；y：纵坐标；callback：操作完成时调用的回调；
+              enabled：是否启用，默认为 true；accent：是否强调，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 FlatButton::Create、Size、button->SetAccent。
+   ***************************************************************************/
   void AddPickerControl(const std::string& text, float x, float y,
                         const std::function<void()>& callback,
                         bool enabled = true, bool accent = false) {
@@ -1914,6 +2341,13 @@ class MapLayer : public Layer {
     modal_->addChild(button);
   }
 
+  /***************************************************************************
+    函数名称：ShowEventRelicPicker
+    功    能：显示事件遗物选择器。
+    输入参数：page：当前页号，默认为 0。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、run->Resources、ShowEventRecovery。
+   ***************************************************************************/
   void ShowEventRelicPicker(int page = 0) {
     const auto* run = Session().run();
     if (run == nullptr || run->Resources().Players().empty()) {
@@ -1967,6 +2401,13 @@ class MapLayer : public Layer {
         event_relic_trade_.has_value(), true);
   }
 
+  /***************************************************************************
+    函数名称：ShowEventTargetPicker
+    功    能：显示事件目标选择器。
+    输入参数：page：当前页号。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.current_event、session.run。
+   ***************************************************************************/
   void ShowEventTargetPicker(int page) {
     auto& session = Session();
     const auto* event = session.current_event();
@@ -2086,6 +2527,13 @@ class MapLayer : public Layer {
         selected >= rule.minCount && selected <= max_count, true);
   }
 
+  /***************************************************************************
+    函数名称：ShowEventRewards
+    功    能：显示事件奖励。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、RefreshHeader、session.NextEventCardGroup。
+   ***************************************************************************/
   void ShowEventRewards() {
     auto& session = Session();
     RefreshHeader();
@@ -2111,6 +2559,13 @@ class MapLayer : public Layer {
     ShowEventReceipt();  // The receipt is still rollbackable until “返回地图”.
   }
 
+  /***************************************************************************
+    函数名称：ShowEventCardOffer
+    功    能：显示事件牌候选奖励。
+    输入参数：group：当前处理的组号；offer：本次展示的奖励候选。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、run->Resources、BeginModal。
+   ***************************************************************************/
   void ShowEventCardOffer(std::size_t group,
                           const std::vector<cts::battle::DeckEntry>& offer) {
     const auto* run = Session().run();
@@ -2143,6 +2598,13 @@ class MapLayer : public Layer {
         [this, group]() { ChooseEventCardReward(group, std::nullopt); }, true);
   }
 
+  /***************************************************************************
+    函数名称：ChooseEventCardReward
+    功    能：选择事件牌奖励。
+    输入参数：group：当前处理的组号；card：本次操作的卡牌。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.deck、session.ChooseEventCard。
+   ***************************************************************************/
   void ChooseEventCardReward(std::size_t group,
                              std::optional<std::size_t> card) {
     auto& session = Session();
@@ -2157,6 +2619,13 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ShowPotionOffer
+    功    能：显示药水候选奖励。
+    输入参数：id：药水编号；source：操作来源；replacing：是否标志参数，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、cts::content::FindPotionInfo、session.held_potions。
+   ***************************************************************************/
   void ShowPotionOffer(cts::content::PotionId id, PotionOfferSource source,
                        bool replacing = false) {
     auto& session = Session();
@@ -2218,6 +2687,14 @@ class MapLayer : public Layer {
                      [this, source]() { ResolvePotionOffer(source, false); });
   }
 
+  /***************************************************************************
+    函数名称：ResolvePotionOffer
+    功    能：结算药水候选奖励。
+    输入参数：source：操作来源；take：是否领取奖励；replacement：用于替换的条目，
+              默认为 std::nullopt。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、run->ResolvePotion、Toast::Show。
+   ***************************************************************************/
   void ResolvePotionOffer(
       PotionOfferSource source, bool take,
       std::optional<std::size_t> replacement = std::nullopt) {
@@ -2242,6 +2719,13 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ShowEventReceipt
+    功    能：显示事件回执。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 EventReceipt、Session、BeginModal。
+   ***************************************************************************/
   void ShowEventReceipt() {
     const auto* receipt = EventReceipt();
     const auto* run = Session().run();
@@ -2323,6 +2807,13 @@ class MapLayer : public Layer {
         313.0f - body * 0.5f, "返回地图", [this]() { FinishNode(); }, true);
   }
 
+  /***************************************************************************
+    函数名称：ShowRestModal
+    功    能：显示休息弹窗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 BeginModal、AddModalOption。
+   ***************************************************************************/
   void ShowRestModal() {
     BeginModal("火堆：选择一项", 360.0f);
     AddModalOption(430.0f, "休息：恢复 25% 最大生命", [this]() {
@@ -2340,6 +2831,13 @@ class MapLayer : public Layer {
     AddModalOption(290.0f, "删除一张牌", [this]() { ShowDeckPick(false); });
   }
 
+  /***************************************************************************
+    函数名称：ShowDeckPick
+    功    能：显示牌组选择。
+    输入参数：upgrade：是否采用升级效果。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.deck、cts::content::CanUpgradeEventCard。
+   ***************************************************************************/
   void ShowDeckPick(bool upgrade) {
     auto& session = Session();
     std::vector<int> candidates;
@@ -2382,6 +2880,13 @@ class MapLayer : public Layer {
         },
         [this]() { ShowRestModal(); });
   }
+  /***************************************************************************
+    函数名称：NodePosition
+    功    能：取得节点位置。
+    输入参数：node：当前章节的房间编号。
+    返 回 值：列表2。
+    说    明：处理过程中调用 Session、Vec2。
+   ***************************************************************************/
   Vec2 NodePosition(const MapNode& node) const {
     // 5 列 × 11 层（最终地图 2 层），自下而上。最终地图层数少，垂直居中显示。
     const bool final_map = Session().IsFinalMap();
@@ -2391,6 +2896,13 @@ class MapLayer : public Layer {
     return Vec2(x, y);
   }
 
+  /***************************************************************************
+    函数名称：BuildHeader
+    功    能：组装帧头区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Node::create、top_bar_->setLocalZOrder、addChild。
+   ***************************************************************************/
   void BuildHeader() {
     top_bar_ = Node::create();
     top_bar_->setLocalZOrder(200);
@@ -2526,6 +3038,13 @@ class MapLayer : public Layer {
     top_bar_->addChild(menu_button, 21);
   }
 
+  /***************************************************************************
+    函数名称：RefreshHeader
+    功    能：更新帧头的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、floor_label_->setString、session.IsFinalMap。
+   ***************************************************************************/
   void RefreshHeader() {
     auto& session = Session();
     if (tutorial_) {
@@ -2564,6 +3083,13 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：OpenPotionSlot
+    功    能：打开药水槽位。
+    输入参数：slot：目标槽位的索引。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.held_potions、ShowPotionActions。
+   ***************************************************************************/
   void OpenPotionSlot(std::size_t slot) {
     auto& session = Session();
     const auto held = session.held_potions();
@@ -2574,6 +3100,13 @@ class MapLayer : public Layer {
       ShowPotionActions(slot, held[slot], false);
   }
 
+  /***************************************************************************
+    函数名称：SetScroll
+    功    能：设置滚动。
+    输入参数：value：待处理的值。
+    返 回 值：无。
+    说    明：处理过程中调用 map_content_->setPositionY。
+   ***************************************************************************/
   void SetScroll(float value) {
     scroll_ = std::max(min_scroll_, std::min(0.0f, value));
     if (map_content_ != nullptr) {
@@ -2581,6 +3114,13 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ApplyNodeTypeHighlight
+    功    能：应用节点类型高亮。
+    输入参数：type：要处理的类别。
+    返 回 值：无。
+    说    明：处理过程中调用 visual.highlight->setVisible、item.hover->setVisible。
+   ***************************************************************************/
   void ApplyNodeTypeHighlight(int type) {
     legend_hover_type_ = type;
     for (auto& visual : map_node_visuals_) {
@@ -2597,8 +3137,22 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ClearNodeTypeHighlight
+    功    能：清空节点类型高亮。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ApplyNodeTypeHighlight。
+   ***************************************************************************/
   void ClearNodeTypeHighlight() { ApplyNodeTypeHighlight(-1); }
 
+  /***************************************************************************
+    函数名称：UpdateLegendHover
+    功    能：更新图例悬停。
+    输入参数：point：当前处理位置。
+    返 回 值：无。
+    说    明：处理过程中调用 item.rect.containsPoint、ApplyNodeTypeHighlight。
+   ***************************************************************************/
   void UpdateLegendHover(const Vec2& point) {
     int hovered = -1;
     if (modal_ == nullptr && deck_panel_ == nullptr && recap_ == nullptr &&
@@ -2616,6 +3170,13 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：BuildLegend
+    功    能：组装图例区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Node::create、legend->setLocalZOrder、addChild。
+   ***************************************************************************/
   void BuildLegend() {
     legend_items_.clear();
     legend_hover_type_ = -1;
@@ -2700,6 +3261,13 @@ class MapLayer : public Layer {
         mouse, legend);
   }
 
+  /***************************************************************************
+    函数名称：BuildMap
+    功    能：组装地图区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 map_content_->removeAllChildren、Session、session.map。
+   ***************************************************************************/
   void BuildMap() {
     map_node_visuals_.clear();
     map_content_->removeAllChildren();
@@ -2768,6 +3336,14 @@ class MapLayer : public Layer {
     ApplyNodeTypeHighlight(legend_hover_type_);
   }
 
+  /***************************************************************************
+    函数名称：CreateNodeButton
+    功    能：创建地图图层。
+    输入参数：node：当前章节的房间编号；position：目标位置；available：是否可用；
+              current：是否当前记录。
+    返 回 值：创建的地图图层节点指针。
+    说    明：由场景树管理节点的生命周期。
+   ***************************************************************************/
   Node* CreateNodeButton(const MapNode& node, const Vec2& position,
                          bool available, bool current) {
     auto* root = Node::create();
@@ -2832,6 +3408,13 @@ class MapLayer : public Layer {
     return root;
   }
 
+  /***************************************************************************
+    函数名称：DebugNextFloor
+    功    能：调试下一项楼层。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、session.HasRun、session.map。
+   ***************************************************************************/
   void DebugNextFloor() {
     if (tutorial_) return;
     auto& session = Session();
@@ -2860,6 +3443,13 @@ class MapLayer : public Layer {
     EnterNode(*target);
   }
 
+  /***************************************************************************
+    函数名称：EnterNode
+    功    能：进入节点。
+    输入参数：node：当前章节的房间编号。
+    返 回 值：无。
+    说    明：处理过程中调用 Session、CanEnterTutorialNode、session.EnterNode。
+   ***************************************************************************/
   void EnterNode(const MapNode& node) {
     auto& session = Session();
     if (tutorial_) {
@@ -2921,6 +3511,13 @@ class MapLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：CloseMapPreview
+    功    能：关闭地图预览。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 old->setVisible、old->runAction、Sequence::create。
+   ***************************************************************************/
   void CloseMapPreview() {
     if (map_preview_ == nullptr) {
       return;
@@ -2932,6 +3529,13 @@ class MapLayer : public Layer {
                                     RemoveSelf::create(), nullptr));
   }
 
+  /***************************************************************************
+    函数名称：ShowMapPreview
+    功    能：显示地图预览。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CloseMapPreview、ClearNodeTypeHighlight、Node::create。
+   ***************************************************************************/
   void ShowMapPreview() {
     CloseMapPreview();
     ClearNodeTypeHighlight();
@@ -2981,6 +3585,13 @@ class MapLayer : public Layer {
     map_preview_->addChild(close);
   }
 
+  /***************************************************************************
+    函数名称：ToggleDeck
+    功    能：切换牌组。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ClearNodeTypeHighlight、DeferRemove、Session。
+   ***************************************************************************/
   void ToggleDeck() {
     ClearNodeTypeHighlight();
     if (deck_panel_ != nullptr) {
@@ -3063,6 +3674,13 @@ class MapLayer : public Layer {
     RefreshDeckPage();
   }
 
+  /***************************************************************************
+    函数名称：RefreshDeckPage
+    功    能：更新牌组页面的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 deck_cards_->removeAllChildren、Session、deck_page_label_->setString。
+   ***************************************************************************/
   void RefreshDeckPage() {
     if (deck_cards_ == nullptr) {
       return;
@@ -3181,6 +3799,13 @@ class MapLayer : public Layer {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CreateMapScene
+  功    能：创建地图场景。
+  输入参数：tutorial：教程上下文。
+  返 回 值：创建的地图场景节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateMapScene(std::shared_ptr<TutorialRunContext> tutorial) {
   auto* scene = Scene::create();
   if (scene == nullptr) return nullptr;

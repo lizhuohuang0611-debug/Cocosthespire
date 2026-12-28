@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：BattleViewState.h
+  功    能：声明用于组织界面使用的战斗视图及表现事件的接口和数据类型。
+  调用关系：IBattleFacade、IntentBadge、TutorialOverlay 引用本文件的声明，
+            主要使用 GameTypes 中的声明。
+  说    明：使用 GameTypes 定义的类型表达应用公共层数据。
+ ***************************************************************************/
 // 战斗的只读快照与事件
 #ifndef COCOSTHESPIRE_FRAMEWORK_BATTLE_VIEW_STATE_H_
 #define COCOSTHESPIRE_FRAMEWORK_BATTLE_VIEW_STATE_H_
@@ -11,6 +18,11 @@
 
 namespace cocosthespire {
 
+/***************************************************************************
+  类型名称：IntentView
+  功    能：提供意图的读取视图。
+  说    明：包含 kind、value、hits、text、title 等字段。
+ ***************************************************************************/
 struct IntentView {
   IntentKind kind = IntentKind::kUnknown;
   int value = 0;
@@ -20,6 +32,11 @@ struct IntentView {
   std::string follow_up;
 };
 
+/***************************************************************************
+  类型名称：PlayerView
+  功    能：提供玩家的读取视图。
+  说    明：包含 id、name、hp、max_hp、block 等字段。
+ ***************************************************************************/
 struct PlayerView {
   int id = 0;
   std::string name = "玩家";
@@ -33,6 +50,11 @@ struct PlayerView {
   int poison_preview = 0;
 };
 
+/***************************************************************************
+  类型名称：AllyView
+  功    能：提供队友的读取视图。
+  说    明：包含 present、name、hp、max_hp、block 等字段。
+ ***************************************************************************/
 struct AllyView {
   bool present = false;
   std::string name = "队友";
@@ -45,6 +67,11 @@ struct AllyView {
   int poison_preview = 0;
 };
 
+/***************************************************************************
+  类型名称：EnemyView
+  功    能：提供敌人的读取视图。
+  说    明：包含 id、name、hp、max_hp、block 等字段。
+ ***************************************************************************/
 struct EnemyView {
   int id = 100;
   std::string name;
@@ -63,6 +90,11 @@ struct EnemyView {
   int poison_preview = 0;
 };
 
+/***************************************************************************
+  类型名称：PendingChoiceView
+  功    能：提供待处理的选择请求的读取视图。
+  说    明：包含 active、card_choice、read_only、request_id、min_count 等字段。
+ ***************************************************************************/
 struct PendingChoiceView {
   bool active = false;
   bool card_choice = false;  // true：选牌（手牌/牌堆）；false：选目标实体
@@ -75,6 +107,11 @@ struct PendingChoiceView {
   std::string prompt;
 };
 
+/***************************************************************************
+  类型名称：BattleViewState
+  功    能：保存战斗场景使用的玩家、敌人、牌区和选择状态。
+  说    明：由适配器从核心快照构建，表现层读取该视图刷新控件。
+ ***************************************************************************/
 struct BattleViewState {
   PlayerView player;
   AllyView ally;
@@ -96,6 +133,11 @@ struct BattleViewState {
   std::uint64_t battle_version = 0;
 };
 
+/***************************************************************************
+  类型名称：BattleEventType
+  功    能：区分战斗事件类型的取值。
+  说    明：取值包括 kDamage、kBlockGained、kBlockAbsorbed、kPoisonTick、kHeal 等。
+ ***************************************************************************/
 enum class BattleEventType {
   kDamage,
   kBlockGained,
@@ -113,6 +155,11 @@ enum class BattleEventType {
   kCardChanged
 };
 
+/***************************************************************************
+  类型名称：BattleEvent
+  功    能：记录战斗时产生的战斗事件。
+  说    明：包含 type、source_id、target_id、value、text 等字段。
+ ***************************************************************************/
 struct BattleEvent {
   BattleEventType type = BattleEventType::kLog;
   int source_id = -1;

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：BattleScene.cpp
+  功    能：实现组织战斗显示、玩家操作、联机轮询和事件动画。
+  调用关系：单机使用 AdventureBattleView，联机使用 OnlineBattleView，
+            两者均交给 BattleFacadeAdapter。
+  说    明：命令回执决定操作是否完成，事件按调度顺序播放，场景退出时撤销回调。
+ ***************************************************************************/
 #include "Scenes/BattleScene.h"
 
 #include <algorithm>
@@ -48,6 +55,13 @@ using battle_art::kPlayerY;
 constexpr int kChoicePageSize = 6;
 constexpr std::size_t kMaxQueuedPlays = 10;
 
+/***************************************************************************
+  函数名称：AddPartyBanner
+  功    能：添加队伍横幅。
+  输入参数：hero：角色节点；name：标识对象的名称；local：是否为本地玩家。
+  返 回 值：标签指针。
+  说    明：处理过程中调用 art::Plaque、plate->setPosition、theme::MakeLabel。
+ ***************************************************************************/
 Label* AddPartyBanner(Node* hero, const std::string& name, bool local) {
   // 名称与回合状态置于角色上方，下方显示生命和效果。
   if (auto* plate = art::Plaque(hero, 210, 46)) plate->setPosition(0, 116);
@@ -62,6 +76,14 @@ Label* AddPartyBanner(Node* hero, const std::string& name, bool local) {
   return state;
 }
 
+/***************************************************************************
+  函数名称：UpdatePartyState
+  功    能：更新队伍状态。
+  输入参数：label：待更新的标签；alive：是否存活；ready：是否已结束本轮行动；
+            player_turn：是否处于玩家行动阶段。
+  返 回 值：无。
+  说    明：处理过程中调用 label->setString、theme::SetLabelColor、Color3B。
+ ***************************************************************************/
 void UpdatePartyState(Label* label, bool alive, bool ready, bool player_turn) {
   label->setString(!alive         ? "已倒下"
                    : !player_turn ? "等待中"
@@ -73,19 +95,47 @@ void UpdatePartyState(Label* label, bool alive, bool ready, bool player_turn) {
                                   : Color3B(192, 224, 174));
 }
 
+/***************************************************************************
+  函数名称：OwnsChoice
+  功    能：判断本地玩家是否需要回应当前选择。
+  输入参数：state：当前战斗界面状态。
+  返 回 值：选择有效且允许本地操作时为 true。
+  说    明：以 pending_choice 的只读标记区分操作权限。
+ ***************************************************************************/
 bool OwnsChoice(const BattleViewState& state) {
   return state.pending_choice.active && !state.pending_choice.read_only;
 }
 
+/***************************************************************************
+  函数名称：WaitsForAllyChoice
+  功    能：判断本地玩家是否正在等待队友选择。
+  输入参数：state：当前战斗界面状态。
+  返 回 值：选择有效且只读时为 true。
+  说    明：用于显示等待提示和限制出牌。
+ ***************************************************************************/
 bool WaitsForAllyChoice(const BattleViewState& state) {
   return state.pending_choice.active && state.pending_choice.read_only;
 }
 
+/***************************************************************************
+  函数名称：IsTargetableEnemy
+  功    能：检查敌人当前能否作为目标。
+  输入参数：enemy：当前敌人。
+  返 回 值：存活且未假死、逃跑或处于转阶段保护时为 true。
+  说    明：只用于界面筛选，实际操作由核心验证。
+ ***************************************************************************/
 bool IsTargetableEnemy(const EnemyView& enemy) {
   return enemy.alive && !enemy.feigning && !enemy.escaped &&
          !enemy.transition_guard;
 }
 
+/***************************************************************************
+  函数名称：EnemyDisplayName
+  功    能：取得敌人显示名称。
+  输入参数：enemy：当前敌人。
+  返 回 值：敌人显示名称对应的文本。
+  说    明：用于游戏场景中的组织战斗显示、玩家操作、联机轮询和事件动画。
+ ***************************************************************************/
 std::string EnemyDisplayName(const EnemyView& enemy) {
   std::string label = enemy.name;
   if (enemy.feigning)
@@ -96,6 +146,13 @@ std::string EnemyDisplayName(const EnemyView& enemy) {
   return label;
 }
 
+/***************************************************************************
+  函数名称：HandIndex
+  功    能：取得手牌索引。
+  输入参数：state：当前战斗界面状态；instance_id：卡牌实例编号。
+  返 回 值：数值，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<int> HandIndex(const BattleViewState& state, int instance_id) {
   const auto found = std::find_if(state.hand.begin(), state.hand.end(),
                                   [instance_id](const auto& card) {
@@ -105,6 +162,13 @@ std::optional<int> HandIndex(const BattleViewState& state, int instance_id) {
   return static_cast<int>(found - state.hand.begin());
 }
 
+/***************************************************************************
+  函数名称：PileName
+  功    能：取得牌堆名称。
+  输入参数：kind：本次操作的类别。
+  返 回 值：牌堆名称对应的文本指针。
+  说    明：用于游戏场景中的组织战斗显示、玩家操作、联机轮询和事件动画。
+ ***************************************************************************/
 const char* PileName(PileKind kind) {
   switch (kind) {
     case PileKind::kDraw:
@@ -119,6 +183,13 @@ const char* PileName(PileKind kind) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：BattleScene::Create
+  功    能：创建战斗场景。
+  输入参数：tutorial：教程上下文。
+  返 回 值：创建的战斗场景节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 BattleScene* BattleScene::Create(std::shared_ptr<TutorialRunContext> tutorial) {
   auto* scene = new (std::nothrow) BattleScene();
   if (scene != nullptr) scene->tutorial_ = std::move(tutorial);
@@ -130,6 +201,13 @@ BattleScene* BattleScene::Create(std::shared_ptr<TutorialRunContext> tutorial) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::CreateOnline
+  功    能：创建战斗场景。
+  输入参数：无。
+  返 回 值：创建的战斗场景节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 BattleScene* BattleScene::CreateOnline() {
   auto* scene = new (std::nothrow) BattleScene();
   if (scene != nullptr) {
@@ -144,6 +222,13 @@ BattleScene* BattleScene::CreateOnline() {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::CreateBossTest
+  功    能：构造首领测试。
+  输入参数：config：本次操作的配置。
+  返 回 值：战斗场景指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 GameSession::CreateBossTest、scene->init、scene->autorelease。
+ ***************************************************************************/
 BattleScene* BattleScene::CreateBossTest(const BossTestConfig& config) {
   auto* scene = new (std::nothrow) BattleScene();
   if (scene != nullptr) {
@@ -158,6 +243,13 @@ BattleScene* BattleScene::CreateBossTest(const BossTestConfig& config) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::init
+  功    能：初始化战斗图层和客户端适配器。
+  输入参数：无。
+  返 回 值：图层初始化成功时为 true，基础图层初始化失败时为 false。
+  说    明：按模式选择对应视图，联机缺少客户端时显示提示并安排返回大厅。
+ ***************************************************************************/
 bool BattleScene::init() {
   if (!Layer::init()) {
     return false;
@@ -327,6 +419,13 @@ bool BattleScene::init() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::onEnter
+  功    能：在图层进入场景树时初始化画面。
+  输入参数：无。
+  返 回 值：无。
+  说    明：有战斗接口时刷新控件并消费待播放事件。
+ ***************************************************************************/
 void BattleScene::onEnter() {
   Layer::onEnter();
   if (!facade_) {
@@ -336,6 +435,13 @@ void BattleScene::onEnter() {
   ResolveEvents();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::onExit
+  功    能：在图层退出时停止调度并清理输入。
+  输入参数：无。
+  返 回 值：无。
+  说    明：移除联机、教程、事件播放和战斗结束回调，再交给基类处理。
+ ***************************************************************************/
 void BattleScene::onExit() {
   unschedule("online_battle_poll");
   unschedule("tutorial_overlay");
@@ -346,6 +452,13 @@ void BattleScene::onExit() {
   Layer::onExit();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::OnlineBattleTitle
+  功    能：取得联机战斗标题。
+  输入参数：无。
+  返 回 值：联机战斗标题对应的文本。
+  说    明：处理过程中调用 OnlineGame::Get。
+ ***************************************************************************/
 std::string BattleScene::OnlineBattleTitle() {
   int floor = 1;
   int stage = 1;
@@ -362,6 +475,13 @@ std::string BattleScene::OnlineBattleTitle() {
   return text;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::OnlineCharacterColor
+  功    能：取得联机角色颜色。
+  输入参数：seat：当前席位。
+  返 回 值：cocos2d颜色3B。
+  说    明：处理过程中调用 OnlineGame::Get、Color3B。
+ ***************************************************************************/
 cocos2d::Color3B BattleScene::OnlineCharacterColor(int seat) {
   const cts::network::OnlineAdventureView view =
       OnlineGame::Get().lobby().AdventureView();
@@ -379,6 +499,13 @@ cocos2d::Color3B BattleScene::OnlineCharacterColor(int seat) {
   return Color3B(122, 62, 62);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::OnlineCharacterName
+  功    能：取得联机角色名称。
+  输入参数：seat：当前席位。
+  返 回 值：联机角色名称对应的文本。
+  说    明：处理过程中调用 OnlineGame::Get、cts::content::FindCharacterInfo。
+ ***************************************************************************/
 std::string BattleScene::OnlineCharacterName(int seat) {
   const cts::network::OnlineAdventureView view =
       OnlineGame::Get().lobby().AdventureView();
@@ -394,6 +521,13 @@ std::string BattleScene::OnlineCharacterName(int seat) {
   return "铁甲战士";
 }
 
+/***************************************************************************
+  函数名称：BattleScene::OnlineRelicNames
+  功    能：取得联机遗物名称。
+  输入参数：无。
+  返 回 值：文本列表。
+  说    明：处理过程中调用 OnlineGame::Get、RelicName。
+ ***************************************************************************/
 std::vector<std::string> BattleScene::OnlineRelicNames() {
   std::vector<std::string> names;
   const cts::network::OnlineAdventureView view =
@@ -409,6 +543,13 @@ std::vector<std::string> BattleScene::OnlineRelicNames() {
   return names;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::BuildTopBar
+  功    能：组装堆顶栏区域的控件。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 DrawNode::create、bar->drawSolidRect、Vec2。
+ ***************************************************************************/
 void BattleScene::BuildTopBar() {
   auto* bar = DrawNode::create();
   bar->drawSolidRect(Vec2(0, 660), Vec2(kDesignWidth, kDesignHeight),
@@ -505,6 +646,13 @@ void BattleScene::BuildTopBar() {
   addChild(relic_bar_, 21);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::BuildPlayerArea
+  功    能：组装玩家区域区域的控件。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 OnlineCharacterName、OnlineCharacterColor、battle_art::HeroColor。
+ ***************************************************************************/
 void BattleScene::BuildPlayerArea() {
   Color3B color(122, 62, 62);
   std::string player_name = "你";
@@ -557,6 +705,13 @@ void BattleScene::BuildPlayerArea() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::BuildAllyArea
+  功    能：组装队友区域区域的控件。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 OnlineCharacterColor、OnlineCharacterName、Node::create。
+ ***************************************************************************/
 void BattleScene::BuildAllyArea() {
   const int ally_seat = online_host_ ? 1 : 0;
   const Color3B color = OnlineCharacterColor(ally_seat);
@@ -588,6 +743,13 @@ void BattleScene::BuildAllyArea() {
   ally_state_label_->setVisible(false);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::BuildEnemies
+  功    能：组装敌人区域的控件。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、Node::create、addChild。
+ ***************************************************************************/
 void BattleScene::BuildEnemies() {
   const auto& state = facade_->GetState();
   enemy_layer_ = Node::create();
@@ -656,6 +818,13 @@ void BattleScene::BuildEnemies() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::BuildHand
+  功    能：组装手牌区域的控件。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 HandLayout::Create、addChild、hand_->SetPlayHandler。
+ ***************************************************************************/
 void BattleScene::BuildHand() {
   hand_ = HandLayout::Create();
   addChild(hand_, 100);
@@ -670,6 +839,13 @@ void BattleScene::BuildHand() {
   });
 }
 
+/***************************************************************************
+  函数名称：BattleScene::BuildBottomBar
+  功    能：组装底部栏区域的控件。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Node::create、addChild、art::Icon。
+ ***************************************************************************/
 void BattleScene::BuildBottomBar() {
   const auto add_pile_listener = [this](Node* icon, const Rect& rect,
                                         PileKind kind) {
@@ -743,6 +919,13 @@ void BattleScene::BuildBottomBar() {
   addChild(log_view_, 950);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::BuildPauseOverlay
+  功    能：组装暂停覆盖层区域的控件。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Node::create、pause_overlay_->setLocalZOrder、pause_overlay_->setVisible。
+ ***************************************************************************/
 void BattleScene::BuildPauseOverlay() {
   pause_overlay_ = Node::create();
   pause_overlay_->setLocalZOrder(8000);
@@ -881,6 +1064,13 @@ void BattleScene::BuildPauseOverlay() {
       Size(130.0f, 38.0f));
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShowAbandonConfirmation
+  功    能：显示放弃确认。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Node::create、pause_overlay_->setVisible、addChild。
+ ***************************************************************************/
 void BattleScene::ShowAbandonConfirmation() {
   if (abandon_confirmation_ || !paused_ || battle_finished_ || !local_session_)
     return;
@@ -929,6 +1119,13 @@ void BattleScene::ShowAbandonConfirmation() {
   overlay->addChild(abandon);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::CloseAbandonConfirmation
+  功    能：关闭放弃确认。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 overlay->setVisible、overlay->runAction、Sequence::create。
+ ***************************************************************************/
 void BattleScene::CloseAbandonConfirmation() {
   if (!abandon_confirmation_) return;
   auto* overlay = std::exchange(abandon_confirmation_, nullptr);
@@ -938,6 +1135,13 @@ void BattleScene::CloseAbandonConfirmation() {
   pause_overlay_->setVisible(true);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::RefreshBars
+  功    能：更新栏的显示状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、gold_label_->setString、OnlineGame::Get。
+ ***************************************************************************/
 void BattleScene::RefreshBars() {
   const auto& state = facade_->GetState();
   if (gold_label_ != nullptr) {
@@ -1043,12 +1247,26 @@ void BattleScene::RefreshBars() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::CanAimCards
+  功    能：判断能否目标卡牌。
+  输入参数：state：当前战斗界面状态。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 OwnsChoice。
+ ***************************************************************************/
 bool BattleScene::CanAimCards(const BattleViewState& state) const {
   return state.player.alive && !state.self_ready && !state.battle_over &&
          !OwnsChoice(state) && state.phase == TurnPhase::kPlayerTurn &&
          (!state.pending_choice.active || online_);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::RefreshHand
+  功    能：更新手牌的显示状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、hand_->CancelGesture、hand_->ClearHover。
+ ***************************************************************************/
 void BattleScene::RefreshHand() {
   const auto& state = facade_->GetState();
   if (hand_battle_id_ != state.battle_id || hand_round_ != state.turn_number) {
@@ -1061,6 +1279,13 @@ void BattleScene::RefreshHand() {
   hand_->SetCards(state.hand);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::RefreshAll
+  功    能：从战斗视图刷新各区域。
+  输入参数：无。
+  返 回 值：无。
+  说    明：牌堆查看面板根据版本变化重新获取卡面。
+ ***************************************************************************/
 void BattleScene::RefreshAll() {
   const auto& state = facade_->GetState();
   RefreshBars();
@@ -1094,6 +1319,13 @@ void BattleScene::RefreshAll() {
   RefreshPlayNotice();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::RefreshTutorial
+  功    能：更新教程的显示状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 tutorial_focus_->clear、tutorial_overlay_->Refresh、facade_->GetState。
+ ***************************************************************************/
 void BattleScene::RefreshTutorial() {
   if (!tutorial_overlay_ || !tutorial_focus_) return;
   tutorial_focus_->clear();
@@ -1145,6 +1377,13 @@ void BattleScene::RefreshTutorial() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::RefreshCombatInput
+  功    能：根据当前战斗状态更新手牌和结束回合控件。
+  输入参数：无。
+  返 回 值：无。
+  说    明：暂停、终局或面板占用输入时限制操作。
+ ***************************************************************************/
 void BattleScene::RefreshCombatInput() {
   const auto& state = facade_->GetState();
   const bool can_aim = CanAimCards(state) && !paused_ && !battle_finished_ &&
@@ -1157,6 +1396,13 @@ void BattleScene::RefreshCombatInput() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::RefreshPlayNotice
+  功    能：刷新选择等待和出牌队列提示。
+  输入参数：无。
+  返 回 值：无。
+  说    明：根据待确认操作和暂存牌数构造提示，暂停或终局时隐藏。
+ ***************************************************************************/
 void BattleScene::RefreshPlayNotice() {
   if (!play_notice_) return;
   const auto& state = facade_->GetState();
@@ -1173,6 +1419,13 @@ void BattleScene::RefreshPlayNotice() {
 
 namespace {
 // 按钮回调里直接移除父节点会让回调返回后访问已释放对象，推迟到下一帧移除。
+/***************************************************************************
+  函数名称：DeferRemoveNode
+  功    能：延迟移除节点。
+  输入参数：node：当前章节的房间编号。
+  返 回 值：无。
+  说    明：处理过程中调用 node->setVisible、node->runAction、Sequence::create。
+ ***************************************************************************/
 void DeferRemoveNode(Node* node) {
   if (node == nullptr) {
     return;
@@ -1183,6 +1436,13 @@ void DeferRemoveNode(Node* node) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：BattleScene::RefreshChoicePanel
+  功    能：更新选择面板的显示状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、OwnsChoice、DeferRemoveNode。
+ ***************************************************************************/
 void BattleScene::RefreshChoicePanel() {
   const auto& state = facade_->GetState();
   const PendingChoiceView& pending = state.pending_choice;
@@ -1311,6 +1571,13 @@ void BattleScene::RefreshChoicePanel() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::RebuildChoicePanel
+  功    能：重建选择面板。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 DeferRemoveNode、RefreshChoicePanel。
+ ***************************************************************************/
 void BattleScene::RebuildChoicePanel() {
   if (choice_overlay_ != nullptr) {
     DeferRemoveNode(choice_overlay_);
@@ -1319,6 +1586,13 @@ void BattleScene::RebuildChoicePanel() {
   RefreshChoicePanel();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ChangeChoicePage
+  功    能：变化选择页面。
+  输入参数：delta：变化量。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、RebuildChoicePanel。
+ ***************************************************************************/
 void BattleScene::ChangeChoicePage(int delta) {
   const auto& pending = facade_->GetState().pending_choice;
   if (!pending.active || pending.read_only ||
@@ -1336,6 +1610,13 @@ void BattleScene::ChangeChoicePage(int delta) {
   RebuildChoicePanel();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ToggleChoice
+  功    能：切换选择。
+  输入参数：index：目标索引。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、RebuildChoicePanel。
+ ***************************************************************************/
 void BattleScene::ToggleChoice(int index) {
   const auto& pending = facade_->GetState().pending_choice;
   if (!pending.active || pending.read_only ||
@@ -1354,6 +1635,13 @@ void BattleScene::ToggleChoice(int index) {
   RebuildChoicePanel();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ConfirmChoice
+  功    能：确认选择。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、facade_->ChooseCards、facade_->ChooseTargets。
+ ***************************************************************************/
 void BattleScene::ConfirmChoice() {
   const auto& pending = facade_->GetState().pending_choice;
   if ((!online_ && resolving_) || paused_ || battle_finished_ ||
@@ -1380,6 +1668,13 @@ void BattleScene::ConfirmChoice() {
   ResolveEvents();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::CloseInspection
+  功    能：关闭查看。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 recap->Close、DeferRemoveNode、RefreshCombatInput。
+ ***************************************************************************/
 void BattleScene::CloseInspection() {
   if (inspection_panel_ != nullptr) {
     auto* panel = inspection_panel_;
@@ -1402,6 +1697,13 @@ void BattleScene::CloseInspection() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::CloseInspectionIfInterrupted
+  功    能：关闭查看在条件满足时中断。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、OnlineGame::Get、lobby.GuestConnected。
+ ***************************************************************************/
 void BattleScene::CloseInspectionIfInterrupted() {
   if (!inspection_panel_) return;
   const auto& state = facade_->GetState();
@@ -1412,6 +1714,13 @@ void BattleScene::CloseInspectionIfInterrupted() {
   if (OwnsChoice(state) || state.battle_over || unavailable) CloseInspection();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::RefreshPotionPanel
+  功    能：更新药水面板的显示状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、OwnsChoice、ClosePotionPanel。
+ ***************************************************************************/
 void BattleScene::RefreshPotionPanel() {
   if (!facade_) return;
   const auto& state = facade_->GetState();
@@ -1427,6 +1736,13 @@ void BattleScene::RefreshPotionPanel() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ClosePotionPanel
+  功    能：关闭药水面板。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 DeferRemoveNode、RefreshCombatInput。
+ ***************************************************************************/
 void BattleScene::ClosePotionPanel() {
   if (potion_panel_ != nullptr) {
     DeferRemoveNode(potion_panel_);
@@ -1435,6 +1751,13 @@ void BattleScene::ClosePotionPanel() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::BeginPotionPanel
+  功    能：开始药水面板。
+  输入参数：width：宽度；height：高度；title：标题文本。
+  返 回 值：节点指针。
+  说    明：处理过程中调用 ClosePotionPanel、Node::create、panel->setLocalZOrder。
+ ***************************************************************************/
 Node* BattleScene::BeginPotionPanel(float width, float height,
                                     const std::string& title) {
   ClosePotionPanel();
@@ -1469,6 +1792,13 @@ Node* BattleScene::BeginPotionPanel(float width, float height,
   return panel;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::CanUseBattlePotion
+  功    能：判断能否使用战斗药水。
+  输入参数：无。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 facade_->CombatActionPending、facade_->GetState、CanAimCards。
+ ***************************************************************************/
 bool BattleScene::CanUseBattlePotion() const {
   if (facade_ == nullptr || inspection_panel_ || paused_ || resolving_ ||
       battle_finished_ || !queued_plays_.empty() || queued_end_turn_ ||
@@ -1480,6 +1810,13 @@ bool BattleScene::CanUseBattlePotion() const {
          state.phase == TurnPhase::kPlayerTurn;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShowPotions
+  功    能：显示药水。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、OwnsChoice、CanUseBattlePotion。
+ ***************************************************************************/
 void BattleScene::ShowPotions() {
   if (facade_ == nullptr || inspection_panel_ || paused_ ||
       (!online_ && resolving_) || battle_finished_) {
@@ -1547,6 +1884,13 @@ void BattleScene::ShowPotions() {
   panel->addChild(close);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::OnPotionClicked
+  功    能：响应药水已点击操作。
+  输入参数：slot：目标槽位的索引；potion_id：药水定义编号。
+  返 回 值：无。
+  说    明：处理过程中调用 CanUseBattlePotion、Toast::Show、facade_->GetState。
+ ***************************************************************************/
 void BattleScene::OnPotionClicked(std::size_t slot, int potion_id) {
   if (!CanUseBattlePotion()) {
     Toast::Show(this, "当前不能使用药水");
@@ -1572,11 +1916,23 @@ void BattleScene::OnPotionClicked(std::size_t slot, int potion_id) {
   UsePotionAtSlot(slot, potion_id, std::nullopt);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShowPotionTargets
+  功    能：显示药水目标集合。
+  输入参数：slot：目标槽位的索引；potion_id：药水定义编号；definition：内容库中的定义。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、IsTargetableEnemy、Toast::Show。
+ ***************************************************************************/
 void BattleScene::ShowPotionTargets(
     std::size_t slot, int potion_id,
     const battle::PotionDefinition& definition) {
   const auto& state = facade_->GetState();
   const auto domain = definition.targets.domain;
+  /***************************************************************************
+    类型名称：Domain
+    功    能：为目标域定义类型别名。
+    说    明：对应 battle::TargetDomain，用于游戏场景中的目标域。
+   ***************************************************************************/
   using Domain = battle::TargetDomain;
   std::vector<std::pair<int, std::string>> targets;
   if (domain == Domain::LivingEnemies) {
@@ -1623,6 +1979,14 @@ void BattleScene::ShowPotionTargets(
   panel->addChild(cancel);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::UsePotionAtSlot
+  功    能：使用药水位于槽位。
+  输入参数：slot：目标槽位的索引；potion_id：药水定义编号；target_id：界面实体编号，零为自身，负一为队友，
+            正数为敌人。
+  返 回 值：无。
+  说    明：处理过程中调用 CanUseBattlePotion、Toast::Show、ClosePotionPanel。
+ ***************************************************************************/
 void BattleScene::UsePotionAtSlot(std::size_t slot, int potion_id,
                                   std::optional<int> target_id) {
   if (!CanUseBattlePotion()) {
@@ -1640,12 +2004,26 @@ void BattleScene::UsePotionAtSlot(std::size_t slot, int potion_id,
   RefreshPotionPanel();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::CanInspectBattle
+  功    能：判断能否检查战斗。
+  输入参数：无。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 OwnsChoice、facade_->GetState、facade_->IsOver。
+ ***************************************************************************/
 bool BattleScene::CanInspectBattle() const {
   return facade_ && !paused_ && (online_ || !resolving_) && !battle_finished_ &&
          !inspection_panel_ && !potion_panel_ &&
          !OwnsChoice(facade_->GetState()) && !facade_->IsOver();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShowBattleMap
+  功    能：显示战斗地图。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CanInspectBattle、local_session_->run、cts::network::ProjectBattleMap。
+ ***************************************************************************/
 void BattleScene::ShowBattleMap() {
   if (!CanInspectBattle()) return;
   std::optional<cts::protocol::BattleMapView> map;
@@ -1683,6 +2061,13 @@ void BattleScene::ShowBattleMap() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShowRunRecap
+  功    能：显示执行回顾。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CanInspectBattle、OnlineGame::Get、lobby.HostRun。
+ ***************************************************************************/
 void BattleScene::ShowRunRecap() {
   if (tutorial_ || boss_test_session_ || choice_overlay_ || !CanInspectBattle())
     return;
@@ -1712,6 +2097,13 @@ void BattleScene::ShowRunRecap() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShowPermanentDeck
+  功    能：显示永久牌组。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CanInspectBattle、local_session_->active_battle、read_run。
+ ***************************************************************************/
 void BattleScene::ShowPermanentDeck() {
   if (!CanInspectBattle()) return;
   std::vector<CardViewData> cards;
@@ -1760,6 +2152,13 @@ void BattleScene::ShowPermanentDeck() {
   ShowCardInspection("完整牌组 · 本人入战时", std::move(cards));
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShowPile
+  功    能：显示牌堆。
+  输入参数：kind：本次操作的类别。
+  返 回 值：无。
+  说    明：处理过程中调用 CanInspectBattle、facade_->GetState、ShowCardInspection。
+ ***************************************************************************/
 void BattleScene::ShowPile(PileKind kind) {
   if (!CanInspectBattle()) return;
   inspection_pile_ = kind;
@@ -1768,6 +2167,13 @@ void BattleScene::ShowPile(PileKind kind) {
                      facade_->GetPileCards(kind));
 }
 
+/***************************************************************************
+  函数名称：BattleScene::BeginInspection
+  功    能：开始查看。
+  输入参数：title：标题文本；height：高度。
+  返 回 值：无。
+  说    明：处理过程中调用 Node::create、addChild、DrawNode::create。
+ ***************************************************************************/
 void BattleScene::BeginInspection(const std::string& title, float height) {
   inspection_panel_ = Node::create();
   addChild(inspection_panel_, 6000);
@@ -1808,6 +2214,13 @@ void BattleScene::BeginInspection(const std::string& title, float height) {
   RefreshPotionPanel();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShowCardInspection
+  功    能：显示牌查看。
+  输入参数：title：标题文本；cards：参与处理的卡牌集合。
+  返 回 值：无。
+  说    明：处理过程中调用 BeginInspection、theme::MakeLabel、pile_page_label_->setPosition。
+ ***************************************************************************/
 void BattleScene::ShowCardInspection(const std::string& title,
                                      std::vector<CardViewData> cards) {
   inspection_cards_ = std::move(cards);
@@ -1842,6 +2255,13 @@ void BattleScene::ShowCardInspection(const std::string& title,
   RefreshPilePage();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::RefreshPilePage
+  功    能：更新牌堆页面的显示状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 pile_cards_->removeAllChildren、pile_page_label_->setString、pile_prev_->SetEnabled。
+ ***************************************************************************/
 void BattleScene::RefreshPilePage() {
   if (pile_cards_ == nullptr || facade_ == nullptr) {
     return;
@@ -1896,6 +2316,13 @@ void BattleScene::RefreshPilePage() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ValidateQueuedPlay
+  功    能：检查已排队出牌是否合法。
+  输入参数：state：当前战斗界面状态；play：出牌。
+  返 回 值：数值，未取得结果时为空。
+  说    明：处理过程中调用 HandIndex。
+ ***************************************************************************/
 std::optional<int> BattleScene::ValidateQueuedPlay(
     const BattleViewState& state, const QueuedPlay& play) const {
   if (play.battle_id != state.battle_id || play.round != state.turn_number)
@@ -1916,6 +2343,13 @@ std::optional<int> BattleScene::ValidateQueuedPlay(
   return index;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::CancelQueuedPlay
+  功    能：清除暂存出牌和结束行动标记。
+  输入参数：无。
+  返 回 值：无。
+  说    明：消费失败反馈并更新输入状态及提示，调用时需要有效的战斗接口。
+ ***************************************************************************/
 void BattleScene::CancelQueuedPlay() {
   queued_plays_.clear();
   play_in_flight_.reset();
@@ -1927,6 +2361,13 @@ void BattleScene::CancelQueuedPlay() {
   RefreshPlayNotice();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::FinishQueuedAction
+  功    能：结束已排队行为。
+  输入参数：failure：失败。
+  返 回 值：无。
+  说    明：处理过程中调用 queued_plays_.push_front、hand_->RejectCard、Toast::Show。
+ ***************************************************************************/
 void BattleScene::FinishQueuedAction(const std::optional<PlayResult>& failure) {
   const bool retry =
       failure && failure->error == PlayCardError::kWaitingForChoice;
@@ -1943,6 +2384,13 @@ void BattleScene::FinishQueuedAction(const std::optional<PlayResult>& failure) {
   end_turn_in_flight_ = false;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::TrySubmitQueuedPlay
+  功    能：按当前快照推进联机操作队列。
+  输入参数：state：当前战斗界面状态。
+  返 回 值：无。
+  说    明：选择等待期间保留队列，重新校验卡牌和目标后一次提交一项。
+ ***************************************************************************/
 void BattleScene::TrySubmitQueuedPlay(const BattleViewState& state) {
   if (paused_ || facade_->CombatActionPending()) return;
   const auto failure = facade_->ConsumeCombatActionFailure();
@@ -2005,6 +2453,14 @@ void BattleScene::TrySubmitQueuedPlay(const BattleViewState& state) {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::OnPlayRequested
+  功    能：响应出牌请求操作。
+  输入参数：released：卡面数据参数；target_id：界面实体编号，零为自身，负一为队友，正数为敌人；
+            dragged：是否标志参数。
+  返 回 值：无。
+  说    明：处理过程中调用 facade_->GetState、CanAimCards、HandIndex。
+ ***************************************************************************/
 void BattleScene::OnPlayRequested(const CardViewData& released, int target_id,
                                   bool dragged) {
   const auto& state = facade_->GetState();
@@ -2075,6 +2531,14 @@ void BattleScene::OnPlayRequested(const CardViewData& released, int target_id,
   SubmitPlay(*index, instance_id, target_id);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::SubmitPlay
+  功    能：提交手牌操作并安排表现反馈。
+  输入参数：hand_index：手牌列表中的下标；instance_id：卡牌实例编号；target_id：界面实体编号，
+            零为自身，负一为队友，正数为敌人。
+  返 回 值：无。
+  说    明：单机成功后播放动作并移除手牌，访客等待房主快照确认。
+ ***************************************************************************/
 void BattleScene::SubmitPlay(int hand_index, int instance_id, int target_id) {
   const auto& cards = facade_->GetState().hand;
   const bool attack = hand_index >= 0 &&
@@ -2099,6 +2563,13 @@ void BattleScene::SubmitPlay(int hand_index, int instance_id, int target_id) {
   ResolveEvents();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::OnEndTurn
+  功    能：处理结束行动按钮请求。
+  输入参数：无。
+  返 回 值：无。
+  说    明：联机时登记场次和轮次，等待暂存出牌处理完毕后提交。
+ ***************************************************************************/
 void BattleScene::OnEndTurn() {
   const auto& state = facade_->GetState();
   if ((!online_ && resolving_) || paused_ || battle_finished_ ||
@@ -2121,6 +2592,13 @@ void BattleScene::OnEndTurn() {
   ResolveEvents();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ResolveEvents
+  功    能：将战斗更新转换为待播放的表现事件。
+  输入参数：refresh_if_idle：是否刷新在条件满足时idle。
+  返 回 值：无。
+  说    明：正式单机终局需要及时交回冒险层，避免展示结束后丢失结果。
+ ***************************************************************************/
 void BattleScene::ResolveEvents(bool refresh_if_idle) {
   // 正式冒险结果在展示完毕和结算场景销毁后仍须保留。
   if (!online_ && !tutorial_ && !boss_test_session_ &&
@@ -2153,6 +2631,13 @@ void BattleScene::ResolveEvents(bool refresh_if_idle) {
   PlayNextEvent(0.0f);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::PlayNextEvent
+  功    能：按队列顺序播放下一条战斗事件。
+  输入参数：未命名参数：数值。
+  返 回 值：无。
+  说    明：依据事件的播放时长调度下一步，队列耗尽后执行收尾。
+ ***************************************************************************/
 void BattleScene::PlayNextEvent(float /*dt*/) {
   if (pending_index_ >= pending_events_.size()) {
     FinishResolution();
@@ -2165,6 +2650,13 @@ void BattleScene::PlayNextEvent(float /*dt*/) {
                std::max(0.03f, delay), "battle_event");
 }
 
+/***************************************************************************
+  函数名称：BattleScene::FinishResolution
+  功    能：结束当前一轮事件播放。
+  输入参数：无。
+  返 回 值：无。
+  说    明：清除播放进度，重新刷新视图并检查终局。
+ ***************************************************************************/
 void BattleScene::FinishResolution() {
   unschedule("battle_event");
   resolving_ = false;
@@ -2174,6 +2666,13 @@ void BattleScene::FinishResolution() {
   CheckBattleEnd();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ApplyEvent
+  功    能：计算数值中的应用事件。
+  输入参数：event：当前事件。
+  返 回 值：应用事件。
+  说    明：处理过程中调用 battle_art::Act、ShowFloating、PositionOf。
+ ***************************************************************************/
 float BattleScene::ApplyEvent(const BattleEvent& event) {
   float delay = 0.16f;
   switch (event.type) {
@@ -2254,6 +2753,13 @@ float BattleScene::ApplyEvent(const BattleEvent& event) {
   return delay;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShowCardChanges
+  功    能：显示牌变化。
+  输入参数：first：首个条目。
+  返 回 值：显示牌变化。
+  说    明：处理过程中调用 AddLog、Node::create、panel->setPosition。
+ ***************************************************************************/
 float BattleScene::ShowCardChanges(const BattleEvent& first) {
   // 每次展示一页，超出的结果留到下一次播放，不只写进战斗日志。
   const bool paired = first.previous_card.has_value();
@@ -2320,6 +2826,13 @@ float BattleScene::ShowCardChanges(const BattleEvent& first) {
   return 1.4f;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::AddLog
+  功    能：添加日志。
+  输入参数：event：当前事件。
+  返 回 值：无。
+  说    明：处理过程中调用 log_view_->AddLine。
+ ***************************************************************************/
 void BattleScene::AddLog(const BattleEvent& event) {
   if (log_view_ == nullptr) {
     return;
@@ -2349,6 +2862,13 @@ void BattleScene::AddLog(const BattleEvent& event) {
   log_view_->AddLine(event.text, color);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShowFloating
+  功    能：显示浮动。
+  输入参数：position：目标位置；text：待处理的文本；color：显示颜色。
+  返 回 值：无。
+  说    明：处理过程中调用 theme::MakeLabel、label->enableShadow、Color4B。
+ ***************************************************************************/
 void BattleScene::ShowFloating(const Vec2& position, const std::string& text,
                                const Color3B& color) {
   auto* label = theme::MakeLabel(text, 24.0f, color);
@@ -2362,6 +2882,13 @@ void BattleScene::ShowFloating(const Vec2& position, const std::string& text,
                        RemoveSelf::create(), nullptr));
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShowBanner
+  功    能：显示横幅。
+  输入参数：text：待处理的文本；color：显示颜色。
+  返 回 值：无。
+  说    明：处理过程中调用 theme::MakeLabel、label->enableShadow、Color4B。
+ ***************************************************************************/
 void BattleScene::ShowBanner(const std::string& text, const Color3B& color) {
   auto* label = theme::MakeLabel(text, 40.0f, color);
   label->enableShadow(Color4B(0, 0, 0, 200), Size(3, -3));
@@ -2377,6 +2904,13 @@ void BattleScene::ShowBanner(const std::string& text, const Color3B& color) {
                        RemoveSelf::create(), nullptr));
 }
 
+/***************************************************************************
+  函数名称：BattleScene::ShakeAt
+  功    能：抖动位于。
+  输入参数：position：目标位置。
+  返 回 值：无。
+  说    明：处理过程中调用 widget.center.distance、battle_art::Recoil、hero->getPosition。
+ ***************************************************************************/
 void BattleScene::ShakeAt(const Vec2& position) {
   for (const auto& widget : enemies_) {
     if (widget.center.distance(position) < 1.0f) {
@@ -2389,6 +2923,13 @@ void BattleScene::ShakeAt(const Vec2& position) {
       battle_art::Recoil(hero);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::PositionOf
+  功    能：取得位置的。
+  输入参数：entity_id：实体编号。
+  返 回 值：列表2。
+  说    明：处理过程中调用 player_body_->getPosition、Vec2、ally_body_->getPosition。
+ ***************************************************************************/
 Vec2 BattleScene::PositionOf(int entity_id) const {
   if (entity_id == 0) {
     return player_body_ != nullptr ? player_body_->getPosition()
@@ -2405,6 +2946,13 @@ Vec2 BattleScene::PositionOf(int entity_id) const {
   return Vec2(kDesignWidth * 0.5f, kDesignHeight * 0.5f);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::HitTestEnemy
+  功    能：取得命中测试敌人。
+  输入参数：point：当前处理位置。
+  返 回 值：命中测试敌人。
+  说    明：处理过程中调用 widget.center.distance。
+ ***************************************************************************/
 int BattleScene::HitTestEnemy(const Vec2& point) const {
   for (const auto& widget : enemies_) {
     if (widget.targetable &&
@@ -2415,6 +2963,13 @@ int BattleScene::HitTestEnemy(const Vec2& point) const {
   return -1;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::RefreshPauseStatus
+  功    能：更新暂停状态的显示状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 pause_status_label_->setString、OnlineGame::Get、local_session_->hp。
+ ***************************************************************************/
 void BattleScene::RefreshPauseStatus() {
   if (pause_status_label_ == nullptr) {
     return;
@@ -2453,6 +3008,13 @@ void BattleScene::RefreshPauseStatus() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::TogglePause
+  功    能：切换战斗暂停状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：暂停时停止事件播放，恢复时从当前进度继续。
+ ***************************************************************************/
 void BattleScene::TogglePause() {
   if (inspection_panel_ || (battle_finished_ && !tutorial_) ||
       (resolving_ && !tutorial_ && !boss_test_session_ && !online_)) {
@@ -2475,6 +3037,13 @@ void BattleScene::TogglePause() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::CheckBattleEnd
+  功    能：处理已确认的战斗终局。
+  输入参数：无。
+  返 回 值：无。
+  说    明：通过结束标记避免重复结算，按模式安排返回地图、测试结果或奖励流程。
+ ***************************************************************************/
 void BattleScene::CheckBattleEnd() {
   if (battle_finished_ || !facade_->IsOver()) {
     return;
@@ -2562,6 +3131,13 @@ void BattleScene::CheckBattleEnd() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleScene::OnlineTick
+  功    能：轮询联机状态并刷新当前战斗。
+  输入参数：无。
+  返 回 值：无。
+  说    明：先处理大厅消息，再读取战斗更新，访客断线时返回联机地图。
+ ***************************************************************************/
 void BattleScene::OnlineTick() {
   if (!online_ || !facade_) {
     return;
@@ -2622,6 +3198,13 @@ void BattleScene::OnlineTick() {
   if (!battle_finished_) TrySubmitQueuedPlay(facade_->GetState());
 }
 
+/***************************************************************************
+  函数名称：BattleScene::LeaveBossTest
+  功    能：离开首领测试。
+  输入参数：result：上一步的处理结果。
+  返 回 值：无。
+  说    明：处理过程中调用 SceneRouter::GoToBossTest。
+ ***************************************************************************/
 void BattleScene::LeaveBossTest(BossTestResult result) {
   if (leaving_boss_test_) {
     return;
@@ -2632,6 +3215,13 @@ void BattleScene::LeaveBossTest(BossTestResult result) {
   SceneRouter::GoToBossTest(boss_test_config_, result);
 }
 
+/***************************************************************************
+  函数名称：BattleScene::LeaveOnlineToMainMenu
+  功    能：停止战斗调度并返回主菜单。
+  输入参数：无。
+  返 回 值：无。
+  说    明：清理队列和提示时会读取战斗视图，保存退出路径需留意客户端已被释放的情况。
+ ***************************************************************************/
 void BattleScene::LeaveOnlineToMainMenu() {
   unschedule("online_battle_poll");
   unschedule("battle_event");
@@ -2656,6 +3246,13 @@ void BattleScene::LeaveOnlineToMainMenu() {
   SceneRouter::GoToMainMenu();
 }
 
+/***************************************************************************
+  函数名称：BattleScene::SaveOnlineAndQuit
+  功    能：通过当前角色对应的大厅入口保存并退出。
+  输入参数：无。
+  返 回 值：保存成功并进入退出流程时为 true，否则为 false。
+  说    明：保存成功后大厅会释放客户端，场景清理必须注意其生命周期。
+ ***************************************************************************/
 bool BattleScene::SaveOnlineAndQuit() {
   if (!online_) {
     return false;
@@ -2670,6 +3267,13 @@ bool BattleScene::SaveOnlineAndQuit() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：BattleScene::LeaveOnlineToMap
+  功    能：结束当前联机战斗场景并切换到联机地图。
+  输入参数：无。
+  返 回 值：无。
+  说    明：停止战斗轮询和事件播放，交由地图处理冒险进度。
+ ***************************************************************************/
 void BattleScene::LeaveOnlineToMap() {
   unschedule("online_battle_poll");
   unschedule("battle_event");
@@ -2695,6 +3299,13 @@ void BattleScene::LeaveOnlineToMap() {
   SceneRouter::GoToOnlineMap();
 }
 
+/***************************************************************************
+  函数名称：CreateBattleScene
+  功    能：创建战斗场景。
+  输入参数：tutorial：教程上下文。
+  返 回 值：创建的战斗场景节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateBattleScene(std::shared_ptr<TutorialRunContext> tutorial) {
   auto* scene = Scene::create();
   const bool is_tutorial = tutorial != nullptr;
@@ -2706,6 +3317,13 @@ Scene* CreateBattleScene(std::shared_ptr<TutorialRunContext> tutorial) {
   return scene;
 }
 
+/***************************************************************************
+  函数名称：CreateBossTestBattleScene
+  功    能：创建首领测试战斗场景。
+  输入参数：config：本次操作的配置。
+  返 回 值：创建的首领测试战斗场景节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateBossTestBattleScene(const BossTestConfig& config) {
   auto* layer = BattleScene::CreateBossTest(config);
   if (layer == nullptr) {
@@ -2716,6 +3334,13 @@ Scene* CreateBossTestBattleScene(const BossTestConfig& config) {
   return scene;
 }
 
+/***************************************************************************
+  函数名称：CreateOnlineBattleScene
+  功    能：创建联机战斗场景。
+  输入参数：无。
+  返 回 值：创建的联机战斗场景节点指针。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateOnlineBattleScene() {
   auto* scene = Scene::create();
   if (auto* layer = BattleScene::CreateOnline()) {

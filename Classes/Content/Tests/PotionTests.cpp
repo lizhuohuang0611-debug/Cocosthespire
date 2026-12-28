@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：PotionTests.cpp
+  功    能：验证药水相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 PotionCatalog 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <iostream>
 #include <limits>
 #include <set>
@@ -9,20 +15,51 @@
 
 namespace {
 using namespace cts::content;
+/***************************************************************************
+  类型名称：Id
+  功    能：为编号定义类型别名。
+  说    明：对应 PotionId，用于测试中的编号。
+ ***************************************************************************/
 using Id = PotionId;
+/***************************************************************************
+  类型名称：Result
+  功    能：为结果定义类型别名。
+  说    明：对应 PotionResult，用于测试中的结果。
+ ***************************************************************************/
 using Result = PotionResult;
 constexpr auto iron = CardPool::Ironclad;
 constexpr auto silent = CardPool::Silent;
 constexpr auto ronin = CardPool::Ronin;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Ref
+  功    能：获取引用信息。
+  输入参数：id：待定位的编号。
+  返 回 值：药水定义编号。
+  说    明：以 static_cast<cts::battle::PotionDefinitionId>(id) 为依据。
+ ***************************************************************************/
 cts::battle::PotionDefinitionId Ref(Id id) {
   return static_cast<cts::battle::PotionDefinitionId>(id);
 }
 
+/***************************************************************************
+  函数名称：Catalog
+  功    能：目录。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 PotionCatalog、Check、FindPotionInfo。
+ ***************************************************************************/
 void Catalog() {
   std::set<Id> ids, outside, aid;
   std::set<std::string_view> names;
@@ -88,6 +125,13 @@ void Catalog() {
   }
 }
 
+/***************************************************************************
+  函数名称：Rewards
+  功    能：奖励。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、bag.Offer、bag.Skip。
+ ***************************************************************************/
 void Rewards() {
   PotionInventory bag(iron);
   Check(!bag.Offer(Id{}) && !bag.Offer(Id::PoisonPotion) && !bag.Skip() &&
@@ -127,6 +171,13 @@ void Rewards() {
         "战斗内消耗应只移除指定槽位");
 }
 
+/***************************************************************************
+  函数名称：OutsideBattle
+  功    能：外部战斗。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、bag.OfferSaved、bag.Take。
+ ***************************************************************************/
 void OutsideBattle() {
   PotionInventory bag(iron);
   for (auto id : {Id::Ashwater, Id::SpringTonic, Id::DewTonic}) {
@@ -191,15 +242,34 @@ void OutsideBattle() {
         "果汁满血也可用且可被树皮加倍");
 }
 
+/***************************************************************************
+  类型名称：Refills
+  功    能：保存补充相关的边界、失败位于。
+  说    明：继承 cts::battle::DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct Refills : cts::battle::DecisionRandom {
   std::vector<unsigned> bounds;
   unsigned failAt = 0;
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：覆写基类的 uniformIndex 接口。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     bounds.push_back(count);
     return bounds.size() == failAt ? count : 0;
   }
 };
 
+/***************************************************************************
+  函数名称：ChaosAndRevival
+  功    能：混沌与复活。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、bag.GenerateWine、bag.Generate。
+ ***************************************************************************/
 void ChaosAndRevival() {
   PotionInventory bag(ronin, 4);
   Check(bag.GenerateWine() == Result::Added &&
@@ -246,6 +316,13 @@ void ChaosAndRevival() {
         "复生逐瓶触发并向下取整至少为 1，不触碰其他栏位");
 }
 
+/***************************************************************************
+  函数名称：Generation
+  功    能：生成。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、bag.Offer、bag.Generate。
+ ***************************************************************************/
 void Generation() {
   PotionInventory bag(ronin, 6), other(silent);
   Check(!bag.Offer(Id::BottleOfWine) &&
@@ -276,6 +353,13 @@ void Generation() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行药水相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     Catalog();

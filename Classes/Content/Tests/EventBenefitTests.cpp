@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：EventBenefitTests.cpp
+  功    能：验证事件收益相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 BattleContent、Dragon、EventBenefits 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -21,6 +28,11 @@
 namespace {
 using namespace cts::battle;
 using namespace cts::content;
+/***************************************************************************
+  类型名称：Id
+  功    能：为编号定义类型别名。
+  说    明：对应 EventId，用于测试中的编号。
+ ***************************************************************************/
 using Id = EventId;
 constexpr PlayerId kFirst{11}, kSecond{22};
 constexpr std::uint64_t kSeed = 42;
@@ -29,16 +41,37 @@ constexpr auto kDefend = CardId(CardPool::Ironclad, 2);
 constexpr auto kAutoplay = CardId(CardPool::Ironclad, 116);
 constexpr auto kHeavySkill = CardId(CardPool::Ironclad, 115);
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Benefit
+  功    能：获取收益信息。
+  输入参数：event：当前事件；option：选项下标；dragon：是否为巨龙战，默认为 false。
+  返 回 值：遗物定义编号。
+  说    明：处理过程中调用 EventBenefitRelic、Check。
+ ***************************************************************************/
 RelicDefinitionId Benefit(Id event, std::size_t option, bool dragon = false) {
   const auto id = EventBenefitRelic(event, option, dragon);
   Check(id.has_value(), "缺少可执行的事件收益");
   return *id;
 }
 
+/***************************************************************************
+  函数名称：Warrior
+  功    能：获取战士信息。
+  输入参数：player：玩家身份；relics：遗物，默认为 {}。
+  返 回 值：玩家入场配置。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 PlayerSetup Warrior(PlayerId player,
                     std::vector<RelicDefinitionId> relics = {}) {
   return {player,
@@ -50,6 +83,13 @@ PlayerSetup Warrior(PlayerId player,
 }
 
 // 用真实开场洗牌的逆置换布置牌序，不修改开战后的状态。
+/***************************************************************************
+  函数名称：OrderedWarrior
+  功    能：取得有序战士。
+  输入参数：player：玩家身份；topFirst：堆顶首个；relics：遗物，默认为 {}。
+  返 回 值：玩家入场配置。
+  说    明：处理过程中调用 DrawSystem::SeedShuffleRandom、DrawSystem::ShuffleInitialDeck、setup.permanentDeck.resize。
+ ***************************************************************************/
 PlayerSetup OrderedWarrior(PlayerId player, std::vector<DeckEntry> topFirst,
                            std::vector<RelicDefinitionId> relics = {}) {
   PlayerSetup setup{player, kIroncladCharacter, 70, 80, {}, std::move(relics)};
@@ -65,12 +105,24 @@ PlayerSetup OrderedWarrior(PlayerId player, std::vector<DeckEntry> topFirst,
   return setup;
 }
 
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的核心、状态、事件。
+  说    明：通过 Submit、Next、Expect 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   BattleSystem core{BattleContent()};
   BattleSnapshot state{};
   std::vector<BattleEvent> events;
   std::map<PlayerId, ClientSequence> sequences;
 
+  /***************************************************************************
+    函数名称：Fight
+    功    能：初始化 Fight 对象，接收玩家、敌人。
+    输入参数：players：参与本局的玩家列表；enemies：敌人，默认为 {}。
+    返 回 值：无。
+    说    明：处理过程中调用 BossLineup、core.start、Check。
+   ***************************************************************************/
   explicit Fight(std::vector<PlayerSetup> players, EnemyLineup enemies = {}) {
     if (enemies.empty())
       enemies = BossLineup(StageBoss::Taotie, players.size());
@@ -84,6 +136,14 @@ struct Fight {
           "开战未进入首轮行动");
   }
 
+  /***************************************************************************
+    函数名称：Submit
+    功    能：向被测接口提交操作。
+    输入参数：player：玩家身份；command：待提交的战斗操作；expected：预期结果，
+              默认为 CommandState::Resolved。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Submit(PlayerId player, BattleCommand command,
               CommandState expected = CommandState::Resolved) {
     const auto seq = ++sequences[player];
@@ -107,6 +167,13 @@ struct Fight {
     events = update.frame->events;
   }
 
+  /***************************************************************************
+    函数名称：Next
+    功    能：推进测试中的下一步。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit、Check。
+   ***************************************************************************/
   void Next() {
     const auto round = state.stamp.round;
     Submit(kFirst, EndTurnCommand{});
@@ -114,12 +181,26 @@ struct Fight {
     Check(state.stamp.round == round + 1, "回合推进错误");
   }
 
+  /***************************************************************************
+    函数名称：Expect
+    功    能：预期。
+    输入参数：move：移动。
+    返 回 值：无。
+    说    明：处理过程中调用 Check。
+   ***************************************************************************/
   void Expect(DragonMove move) const {
     const auto& intent = state.enemies.front().intent;
     Check(intent && intent->moveId == static_cast<unsigned>(move),
           "巨龙未预告预期招式");
   }
 
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：seat：当前席位；definition：卡牌定义编号；targeted：是否标志参数，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 Check、Submit。
+   ***************************************************************************/
   void Play(std::size_t seat, CardDefinitionId definition,
             bool targeted = false) {
     const auto& p = state.players.at(seat);
@@ -134,6 +215,13 @@ struct Fight {
                                : std::vector<EntityId>{}});
   }
 
+  /***************************************************************************
+    函数名称：Payments
+    功    能：获取支付信息。
+    输入参数：player：玩家身份；definition：卡牌定义编号。
+    返 回 值：数值列表。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   std::vector<int> Payments(PlayerId player,
                             CardDefinitionId definition) const {
     std::vector<int> result;
@@ -145,6 +233,13 @@ struct Fight {
     return result;
   }
 
+  /***************************************************************************
+    函数名称：DrawTrace
+    功    能：计算文本列表中的抽牌跟踪。
+    输入参数：player：玩家身份。
+    返 回 值：文本列表。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   std::vector<char> DrawTrace(PlayerId player) const {
     std::vector<char> trace;
     for (const auto& event : events) {
@@ -158,6 +253,13 @@ struct Fight {
     return trace;
   }
 
+  /***************************************************************************
+    函数名称：Damage
+    功    能：获取伤害信息。
+    输入参数：seat：当前席位；kind：本次操作的类别。
+    返 回 值：伤害已应用事件列表。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   std::vector<DamageAppliedEvent> Damage(std::size_t seat,
                                          DamageKind kind) const {
     std::vector<DamageAppliedEvent> hits;
@@ -171,6 +273,13 @@ struct Fight {
   }
 };
 
+/***************************************************************************
+  函数名称：Stacks
+  功    能：查询指定状态的层数。
+  输入参数：who：参战实体视图参数；type：状态类型编号。
+  返 回 值：该状态的层数。
+  说    明：供事件收益相关用例使用。
+ ***************************************************************************/
 int Stacks(const CombatantView& who, StatusTypeId type) {
   for (const auto& status : who.statuses) {
     if (status.type == type) return status.stacks;
@@ -178,6 +287,13 @@ int Stacks(const CombatantView& who, StatusTypeId type) {
   return 0;
 }
 
+/***************************************************************************
+  函数名称：ScopeAndUnsupported
+  功    能：范围与不支持。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 EventCatalog、EventBenefitRelic、Check。
+ ***************************************************************************/
 void ScopeAndUnsupported() {
   std::set<RelicDefinitionId> ids;
   for (const auto& event : EventCatalog()) {
@@ -213,6 +329,13 @@ void ScopeAndUnsupported() {
   Check(!EventBenefitRelic(Id::T12, 1, true), "胜利后治疗应只在外层结算");
 }
 
+/***************************************************************************
+  函数名称：PlayableEventChoices
+  功    能：可执行事件选择。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 StarterDeck、EventCatalog、Check。
+ ***************************************************************************/
 void PlayableEventChoices() {
   const std::vector<EventPlayer> party{{kFirst, 70, 80, 99, CardPool::Ironclad,
                                         StarterDeck(CardPool::Ironclad)}};
@@ -246,7 +369,19 @@ void PlayableEventChoices() {
   }
 }
 
+/***************************************************************************
+  函数名称：OpeningBlock
+  功    能：开场格挡。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Benefit、Check。
+ ***************************************************************************/
 void OpeningBlock() {
+  /***************************************************************************
+    类型名称：Case
+    功    能：保存用例相关的事件、选项、数值。
+    说    明：包含 event、option、amount 字段。
+   ***************************************************************************/
   struct Case {
     Id event;
     std::size_t option;
@@ -277,6 +412,13 @@ void OpeningBlock() {
   }
 }
 
+/***************************************************************************
+  函数名称：EnergyAndDraw
+  功    能：能量与抽牌。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Benefit、Check。
+ ***************************************************************************/
 void EnergyAndDraw() {
   Fight fight({Warrior(kFirst, {Benefit(Id::Y04, 0), Benefit(Id::Z01, 1),
                                 Benefit(Id::T20, 1)}),
@@ -307,6 +449,13 @@ void EnergyAndDraw() {
         "首轮收益改变了后续轮次的基础资源");
 }
 
+/***************************************************************************
+  函数名称：FirstActualReshuffle
+  功    能：首个实际重洗。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Benefit、first.permanentDeck.resize。
+ ***************************************************************************/
 void FirstActualReshuffle() {
   auto first = Warrior(kFirst, {Benefit(Id::T11, 1)});
   auto second = Warrior(kSecond);
@@ -358,6 +507,13 @@ void FirstActualReshuffle() {
         "T11 不得覆盖原抽牌动作在洗牌前已记录的卡面");
 }
 
+/***************************************************************************
+  函数名称：FirstRoundSkillFetch
+  功    能：首个轮次技能读取。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 OrderedWarrior、Benefit、Warrior。
+ ***************************************************************************/
 void FirstRoundSkillFetch() {
   std::vector<DeckEntry> deck(20, {kStrike});
   deck[11] = deck[17] = {kDefend, true};
@@ -411,6 +567,13 @@ void FirstRoundSkillFetch() {
         "抽牌堆无技能时不应取牌");
 }
 
+/***************************************************************************
+  函数名称：RefundFirstPaidFixedCard
+  功    能：返还首个已支付固定牌。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、deck.resize、OrderedWarrior。
+ ***************************************************************************/
 void RefundFirstPaidFixedCard() {
   constexpr auto cap = CardId(CardPool::Colorless, 22);
   constexpr auto whirlwind = CardId(CardPool::Ironclad, 214);
@@ -473,6 +636,13 @@ void RefundFirstPaidFixedCard() {
         "首次兑现后，第二张符合条件的牌不应再返能");
 }
 
+/***************************************************************************
+  函数名称：ReplayFirstRoundAttack
+  功    能：回放首个轮次攻击。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、deck.resize、OrderedWarrior。
+ ***************************************************************************/
 void ReplayFirstRoundAttack() {
   constexpr auto chain = CardId(CardPool::Ironclad, 314);
   std::vector<DeckEntry> deck{
@@ -516,6 +686,13 @@ void ReplayFirstRoundAttack() {
         "首轮未攻击，D06 应在次轮失效");
 }
 
+/***************************************************************************
+  函数名称：OpeningStatuses
+  功    能：开场状态。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Benefit、DragonDefinition。
+ ***************************************************************************/
 void OpeningStatuses() {
   Fight fight(
       {Warrior(kFirst, {Benefit(Id::T15, 0), Benefit(Id::Z06, 1)}),
@@ -574,6 +751,13 @@ constexpr auto kMetal = CardId(CardPool::Special, 4);
 constexpr auto kBurn = CardId(CardPool::Special, 5);
 constexpr auto kBreak = CardId(CardPool::Ironclad, 501);
 
+/***************************************************************************
+  函数名称：DragonSeat
+  功    能：取得巨龙席位。
+  输入参数：player：玩家身份；relics：遗物，默认为 {}；card：牌组条目，默认为 {kBreak, true}。
+  返 回 值：玩家入场配置。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 PlayerSetup DragonSeat(PlayerId player,
                        std::vector<RelicDefinitionId> relics = {},
                        DeckEntry card = {kBreak, true}) {
@@ -586,11 +770,25 @@ PlayerSetup DragonSeat(PlayerId player,
           std::move(relics)};
 }
 
+/***************************************************************************
+  函数名称：AttackGreed
+  功    能：攻击贪婪。
+  输入参数：fight：关联的战斗记录；seat：当前席位；count：本次处理的数量，默认为 3。
+  返 回 值：无。
+  说    明：处理过程中调用 fight.Play。
+ ***************************************************************************/
 void AttackGreed(Fight& fight, std::size_t seat, int count = 3) {
   for (int i = 0; i < count && fight.state.enemies.front().phase == 1; ++i)
     fight.Play(seat, kBreak, true);
 }
 
+/***************************************************************************
+  函数名称：CheckDragonHit
+  功    能：验证巨龙命中的行为。
+  输入参数：fight：关联的战斗记录；seat：当前席位；base：修正前的基础值；block：格挡值。
+  返 回 值：无。
+  说    明：处理过程中调用 fight.Damage、Stacks、Check。
+ ***************************************************************************/
 void CheckDragonHit(const Fight& fight, std::size_t seat, int base, int block) {
   const auto hits = fight.Damage(seat, DamageKind::Attack);
   const auto& boss = fight.state.enemies.front().combatant;
@@ -601,6 +799,13 @@ void CheckDragonHit(const Fight& fight, std::size_t seat, int base, int block) {
         "巨龙单段攻击未按指定席位的格挡实际结算");
 }
 
+/***************************************************************************
+  函数名称：CheckDragonW1
+  功    能：验证巨龙W1的行为。
+  输入参数：fight：关联的战斗记录。
+  返 回 值：无。
+  说    明：处理过程中调用 fight.Expect、fight.Next、Check。
+ ***************************************************************************/
 void CheckDragonW1(Fight& fight) {
   fight.Expect(DragonMove::W1);
   std::vector<int> hp;
@@ -616,6 +821,13 @@ void CheckDragonW1(Fight& fight) {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckDragonW2
+  功    能：验证巨龙W2的行为。
+  输入参数：fight：关联的战斗记录；seat：当前席位；block：格挡值。
+  返 回 值：无。
+  说    明：处理过程中调用 fight.Damage、Stacks、Check。
+ ***************************************************************************/
 void CheckDragonW2(const Fight& fight, std::size_t seat, int block) {
   const auto hits = fight.Damage(seat, DamageKind::Attack);
   const auto& boss = fight.state.enemies.front().combatant;
@@ -627,6 +839,13 @@ void CheckDragonW2(const Fight& fight, std::size_t seat, int block) {
         "W2 单段攻击没有按预期格挡或结算易伤");
 }
 
+/***************************************************************************
+  函数名称：G2ShieldAndArtifact
+  功    能：G2护盾与人工制品。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 DragonSeat、Benefit、DragonDefinition。
+ ***************************************************************************/
 void G2ShieldAndArtifact() {
   Fight fight({DragonSeat(kFirst, {Benefit(Id::F01, 1, true),
                                    Benefit(Id::F04, 0, true)}),
@@ -686,6 +905,13 @@ void G2ShieldAndArtifact() {
   CheckDragonW2(fight, 1, 0);  // F03 仅保护首个 W2。
 }
 
+/***************************************************************************
+  函数名称：PileCopies
+  功    能：取得牌堆副本。
+  输入参数：fight：关联的战斗记录；player：玩家身份；definition：卡牌定义编号。
+  返 回 值：卡牌控件列表。
+  说    明：处理过程中调用 fight.core.pileCards。
+ ***************************************************************************/
 std::vector<CardView> PileCopies(const Fight& fight, PlayerId player,
                                  CardDefinitionId definition) {
   std::vector<CardView> cards;
@@ -697,6 +923,13 @@ std::vector<CardView> PileCopies(const Fight& fight, PlayerId player,
   return cards;
 }
 
+/***************************************************************************
+  函数名称：W2FallbackAndW1Seal
+  功    能：W2备用与W1封印。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 DragonSeat、Benefit、DragonDefinition。
+ ***************************************************************************/
 void W2FallbackAndW1Seal() {
   // 同时装备同一事件的两个收益只为构造对照；用净化+真正消耗金币。
   Fight fight({DragonSeat(kFirst, {Benefit(Id::F01, 0, true),
@@ -751,6 +984,13 @@ void W2FallbackAndW1Seal() {
   CheckDragonW2(fight, 1, 0);
 }
 
+/***************************************************************************
+  函数名称：EndHandGuard
+  功    能：结束手牌保护。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 DragonSeat、Benefit、DragonDefinition。
+ ***************************************************************************/
 void EndHandGuard() {
   Fight fight(
       {DragonSeat(kFirst),
@@ -795,6 +1035,13 @@ void EndHandGuard() {
   for (int expected : {7, 7, 7, 0}) endHand(expected);
 }
 
+/***************************************************************************
+  函数名称：HollowCrown
+  功    能：空洞王冠。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 DragonSeat、DragonDefinition、fight.Play。
+ ***************************************************************************/
 void HollowCrown() {
   // 破击+ 单段 30；首轮两次打击均穿盾，但仅首段达标触发空冠。
   Fight fight(
@@ -813,7 +1060,19 @@ void HollowCrown() {
         "空冠只能触发一次");
 }
 
+/***************************************************************************
+  函数名称：TemporaryOpeningCards
+  功    能：临时开场卡牌。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、DragonSeat、Benefit。
+ ***************************************************************************/
 void TemporaryOpeningCards() {
+  /***************************************************************************
+    类型名称：Case
+    功    能：保存用例相关的事件、选项、牌。
+    说    明：包含 event、option、card 字段。
+   ***************************************************************************/
   struct Case {
     Id event;
     std::size_t option;
@@ -895,6 +1154,13 @@ void TemporaryOpeningCards() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行事件收益相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     ScopeAndUnsupported();

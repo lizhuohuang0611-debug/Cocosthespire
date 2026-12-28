@@ -1,8 +1,8 @@
 ﻿/***************************************************************************
   文件名称：BattleClientTests.cpp
-  功    能：通过公共房主和本地客户端验证事件帧、回执与恢复边界。
-  调用关系：TestMain 调用 runBattleClientTests。
-  说    明：不访问 BattleState；所有实际结算由 BattleSystem 执行。
+  功    能：验证战斗客户端相关的行为和边界条件。
+  调用关系：TestMain调用runBattleClientTests。
+  说    明：不访问BattleState；所有实际结算由BattleSystem执行。
  ***************************************************************************/
 #include <algorithm>
 #include <stdexcept>
@@ -20,8 +20,8 @@ using namespace event_fixture;
 /***************************************************************************
   函数名称：FindCard
   功    能：从公开手牌按定义查找实例。
-  输入参数：snap、definition、seat：快照、定义及席位下标。
-  返 回 值：实例 ID。
+  输入参数：snap：战斗快照参数；definition：卡牌定义编号；seat：快照、定义及席位下标，默认为 0。
+  返 回 值：实例ID。
   说    明：夹具遗漏预期手牌时抛错，避免继续错误测试。
  ***************************************************************************/
 CardInstanceId FindCard(const BattleSnapshot& snap, CardDefinitionId definition,
@@ -33,11 +33,11 @@ CardInstanceId FindCard(const BattleSnapshot& snap, CardDefinitionId definition,
 }
 
 /***************************************************************************
-  函数名称：Count / Index
-  功    能：统计帧内指定事件或查找其首次位置。
-  输入参数：frame：权威帧。
-  返 回 值：数量或位置；未找到 Index 返回 events.size()。
-  说    明：用于检验真实事件的因果顺序。
+  函数名称：Count
+  功    能：获取数量信息。
+  输入参数：frame：当前状态帧。
+  返 回 值：数量。
+  说    明：供战斗客户端相关用例使用。
  ***************************************************************************/
 template <typename T>
 std::size_t Count(const BattleFrame& frame) {
@@ -45,6 +45,13 @@ std::size_t Count(const BattleFrame& frame) {
       frame.events.begin(), frame.events.end(),
       [](const auto& e) { return std::holds_alternative<T>(e.data); }));
 }
+/***************************************************************************
+  函数名称：Index
+  功    能：获取索引信息。
+  输入参数：frame：当前状态帧。
+  返 回 值：索引。
+  说    明：供战斗客户端相关用例使用。
+ ***************************************************************************/
 template <typename T>
 std::size_t Index(const BattleFrame& frame) {
   for (std::size_t i = 0; i < frame.events.size(); ++i) {
@@ -55,9 +62,9 @@ std::size_t Index(const BattleFrame& frame) {
 
 /***************************************************************************
   函数名称：Continuous
-  功    能：检查帧内事件编号、版本、战斗 ID 与最后序号。
-  输入参数：frame、previous：本帧及上次事件序号。
-  返 回 值：所有事件连续且对应此帧则 true。
+  功    能：检查帧内事件编号、版本、战斗ID与最后序号。
+  输入参数：frame：当前状态帧；previous：本帧及上次事件序号。
+  返 回 值：所有事件连续且对应此帧则true。
   说    明：允许无事件但有新版本的合法帧。
  ***************************************************************************/
 bool Continuous(const BattleFrame& frame, EventSequence previous) {
@@ -73,9 +80,9 @@ bool Continuous(const BattleFrame& frame, EventSequence previous) {
 
 /***************************************************************************
   函数名称：runBattleClientTests
-  功    能：执行单机适配器及真实房主公开事件集成检查。
+  功    能：执行战斗客户端测试用例。
   输入参数：无。
-  返 回 值：全部断言通过则 true。
+  返 回 值：全部检查通过时为 true，否则为 false。
   说    明：初始队列、普通出牌、等待恢复、故障、复活均有独立场景。
  ***************************************************************************/
 bool runBattleClientTests() {

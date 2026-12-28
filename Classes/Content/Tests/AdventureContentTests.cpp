@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：AdventureContentTests.cpp
+  功    能：验证冒险内容相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 AdventureContent、CardRewards、PotionCatalog 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <iostream>
 #include <map>
@@ -18,12 +25,31 @@ constexpr PlayerId kFirst{1}, kSecond{2};
 constexpr BattleId kBattle{1}, kNext{2};
 constexpr EncounterGroup kOpening{EncounterPool::Weak, 1, 1};
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  类型名称：FirstPick
+  功    能：保存首个选择相关的calls。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct FirstPick final : DecisionRandom {
   unsigned calls = 0;
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：以 0 为依据。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     Check(count > 0, "不应从空池抽牌");
     ++calls;
@@ -31,16 +57,44 @@ struct FirstPick final : DecisionRandom {
   }
 };
 
+/***************************************************************************
+  函数名称：Warrior
+  功    能：获取战士信息。
+  输入参数：无。
+  返 回 值：玩家入场配置。
+  说    明：处理过程中调用 NewPlayer。
+ ***************************************************************************/
 PlayerSetup Warrior() {
   return std::get<PlayerSetup>(NewPlayer(kFirst, kIroncladCharacter));
 }
+/***************************************************************************
+  函数名称：Hunter
+  功    能：获取猎手信息。
+  输入参数：无。
+  返 回 值：玩家入场配置。
+  说    明：处理过程中调用 NewPlayer。
+ ***************************************************************************/
 PlayerSetup Hunter() {
   return std::get<PlayerSetup>(NewPlayer(kSecond, kSilentCharacter));
 }
+/***************************************************************************
+  函数名称：Ronin
+  功    能：获取浪人信息。
+  输入参数：id：玩家身份，默认为 kFirst。
+  返 回 值：玩家入场配置。
+  说    明：处理过程中调用 NewPlayer。
+ ***************************************************************************/
 PlayerSetup Ronin(PlayerId id = kFirst) {
   return std::get<PlayerSetup>(NewPlayer(id, kRoninCharacter));
 }
 
+/***************************************************************************
+  函数名称：BossReady
+  功    能：取得首领准备状态。
+  输入参数：hero：角色节点。
+  返 回 值：玩家入场配置。
+  说    明：处理过程中调用 hero.permanentDeck.assign、CardId。
+ ***************************************************************************/
 PlayerSetup BossReady(PlayerSetup hero) {
   // 保留角色、生命、遗物和牌组张数；多血量首领仍以正式卡牌稳定击败。
   hero.permanentDeck.assign(hero.permanentDeck.size(),
@@ -48,6 +102,13 @@ PlayerSetup BossReady(PlayerSetup hero) {
   return hero;
 }
 
+/***************************************************************************
+  函数名称：CheckSetup
+  功    能：验证入场配置的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Check、Hunter。
+ ***************************************************************************/
 void CheckSetup() {
   auto hero = Warrior();
   Check(hero.permanentDeck.size() == 10 && hero.hp == 80 && hero.relics.empty(),
@@ -135,15 +196,35 @@ void CheckSetup() {
         "不能用非法生命开战");
 }
 
+/***************************************************************************
+  类型名称：Run
+  功    能：保存执行相关的游戏、核心、内容。
+  说    明：通过 Start、Submit、PlayToEnd 提供相关操作。
+ ***************************************************************************/
 struct Run {
   GameState game;
   BattleSystem core{BattleContent()};
   AdventureContent content{game, core};
   std::map<PlayerId, ClientSequence> sequences;
 
+  /***************************************************************************
+    函数名称：Run
+    功    能：初始化 Run 对象，接收玩家。
+    输入参数：players：参与本局的玩家列表。
+    返 回 值：无。
+    说    明：由 Run 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit Run(std::vector<PlayerSetup> players)
       : game(BattleContent(), std::move(players)) {}
 
+  /***************************************************************************
+    函数名称：Start
+    功    能：启动当前测试场景。
+    输入参数：room：房间标识；id：本次战斗的场次编号，默认为 kBattle；seed：用于复现随机序列的种子，
+              默认为 42。
+    返 回 值：当前发布状态的快照副本。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   BattleSnapshot Start(BattleEncounter room, BattleId id = kBattle,
                        std::uint64_t seed = 42) {
     const auto result = content.Start(id, seed, room);
@@ -160,6 +241,13 @@ struct Run {
     return result.update.frame->snapshot;
   }
 
+  /***************************************************************************
+    函数名称：Submit
+    功    能：向被测接口提交操作。
+    输入参数：player：玩家身份；command：待提交的战斗操作。
+    返 回 值：本次产生的命令回执及可选状态帧。
+    说    明：处理过程中调用 core.submit、core.snapshot、Check。
+   ***************************************************************************/
   BattleUpdate Submit(PlayerId player, BattleCommand command) {
     const auto sequence = ++sequences[player];
     const auto update =
@@ -172,6 +260,13 @@ struct Run {
   }
 
   // 完整初始牌组只出付得起的攻击牌，其他时间结束回合；不改内部状态。
+  /***************************************************************************
+    函数名称：PlayToEnd
+    功    能：出牌转为结束。
+    输入参数：attack：是否当前攻击。
+    返 回 值：当前发布状态的快照副本。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   BattleSnapshot PlayToEnd(bool attack) {
     for (int step = 0; step < 250; ++step) {
       const auto s = core.snapshot();
@@ -214,20 +309,48 @@ struct Run {
   }
 };
 
+/***************************************************************************
+  函数名称：MobHpMultiplier
+  功    能：取得普通敌人生命值倍率。
+  输入参数：stage：当前章节；duo：是否双人。
+  返 回 值：普通敌人生命值倍率。
+  说    明：供冒险内容相关用例使用。
+ ***************************************************************************/
 int MobHpMultiplier(int stage, bool duo) {
   return !duo ? 10 : stage == 1 ? 22 : 24;
 }
 
+/***************************************************************************
+  函数名称：ExpectedScaled
+  功    能：取得预期缩放后。
+  输入参数：solo：单人；multiplier：以十分之一为单位的倍率分子。
+  返 回 值：预期缩放后。
+  说    明：供冒险内容相关用例使用。
+ ***************************************************************************/
 int ExpectedScaled(int solo, int multiplier) {
   return (solo * multiplier + 9) / 10;
 }
 
+/***************************************************************************
+  函数名称：MobProfile
+  功    能：取得普通敌人档位。
+  输入参数：stage：当前章节。
+  返 回 值：敌人缩放档位。
+  说    明：供冒险内容相关用例使用。
+ ***************************************************************************/
 EnemyScalingProfile MobProfile(int stage) {
   return stage == 1   ? EnemyScalingProfile::Stage1
          : stage == 2 ? EnemyScalingProfile::Stage2
                       : EnemyScalingProfile::Stage3Mobs;
 }
 
+/***************************************************************************
+  函数名称：CheckEncounters
+  功    能：验证遭遇的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Hunter、MonsterEncounters。
+ ***************************************************************************/
 void CheckEncounters() {
   std::map<BattleId, std::vector<int>> soloHpByBattle;
   for (bool duo : {false, true}) {
@@ -278,6 +401,11 @@ void CheckEncounters() {
               "首轮意图、待召唤矿石或敌人生命与格挡倍率错误");
       }
       if (boss) {
+        /***************************************************************************
+          类型名称：Opening
+          功    能：保存开场相关的单人、移动。
+          说    明：包含 solo、move 字段。
+         ***************************************************************************/
         struct Opening {
           int solo, damage, segments;
           unsigned move;
@@ -354,6 +482,13 @@ void CheckEncounters() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckSurvivor
+  功    能：验证生存者的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckSurvivor() {
   Run run({Hunter()});
   const auto survivor = CardId(CardPool::Silent, 4);
@@ -388,6 +523,13 @@ void CheckSurvivor() {
   throw std::runtime_error("完整初始牌组没有抽到生存者");
 }
 
+/***************************************************************************
+  函数名称：CheckRoninPrep
+  功    能：验证浪人准备的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Ronin、run.Start。
+ ***************************************************************************/
 void CheckRoninPrep() {
   const auto prep = CardId(CardPool::Ronin, 4);
   for (bool upgraded : {false, true}) {
@@ -441,12 +583,26 @@ void CheckRoninPrep() {
   }
 }
 
+/***************************************************************************
+  函数名称：Stacks
+  功    能：查询指定状态的层数。
+  输入参数：entity：参与本次结算的实体；id：状态类型编号。
+  返 回 值：该状态的层数。
+  说    明：供冒险内容相关用例使用。
+ ***************************************************************************/
 int Stacks(const CombatantView& entity, StatusTypeId id) {
   for (const auto& status : entity.statuses)
     if (status.type == id) return status.stacks;
   return 0;
 }
 
+/***************************************************************************
+  函数名称：CheckRoninCombat
+  功    能：验证浪人战斗的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckRoninCombat() {
   // 小牌组保证首轮技能链到手；实战只经命令结算，不给内部状态或敌人手工加层。
   auto attacker = Ronin();
@@ -531,6 +687,13 @@ void CheckRoninCombat() {
         "本人敌方攻击失血才清专注；队友完全格挡后受毒伤仍保留专注");
 }
 
+/***************************************************************************
+  函数名称：CheckDarkShackles
+  功    能：验证黑暗枷锁的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、CardId、Check。
+ ***************************************************************************/
 void CheckDarkShackles() {
   for (bool upgraded : {false, true}) {
     auto hero = Warrior();
@@ -573,6 +736,13 @@ void CheckDarkShackles() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckMerchantCards
+  功    能：验证商人卡牌的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Warrior、run.Start。
+ ***************************************************************************/
 void CheckMerchantCards() {
   for (const bool wave : {true, false}) {
     DeckEntry entry{CardId(CardPool::Event, wave ? 11 : 21), false};
@@ -606,6 +776,13 @@ void CheckMerchantCards() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckBossAndNextBattle
+  功    能：验证首领与下一项战斗的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BossReady、Warrior、Check。
+ ***************************************************************************/
 void CheckBossAndNextBattle() {
   Run run({BossReady(Warrior())});
   FirstPick random;
@@ -656,6 +833,13 @@ void CheckBossAndNextBattle() {
         "下一战丢牌、重置生命或复用旧奖励");
 }
 
+/***************************************************************************
+  函数名称：CheckSeatRewards
+  功    能：验证席位奖励的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Hunter、run.Start。
+ ***************************************************************************/
 void CheckSeatRewards() {
   FirstPick random;
   Run run({Warrior(), Hunter()});
@@ -683,6 +867,13 @@ void CheckSeatRewards() {
         "领取与跳过后的永久牌组不符");
 }
 
+/***************************************************************************
+  函数名称：CheckShortfall
+  功    能：验证缺额的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Hunter、run.Start。
+ ***************************************************************************/
 void CheckShortfall() {
   Run run({Warrior(), Hunter()});
   FirstPick rng;
@@ -724,6 +915,13 @@ void CheckShortfall() {
         "跳过奖励改变了猎手牌组");
 }
 
+/***************************************************************************
+  函数名称：ChosenEvent
+  功    能：取得已选事件。
+  输入参数：id：事件编号；players：参与本局的玩家列表；stage：当前章节，默认为 1。
+  返 回 值：事件与房间进度。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 EventRun ChosenEvent(EventId id, const std::vector<EventPlayer>& players,
                      int stage = 1) {
   StageMap map;
@@ -750,6 +948,14 @@ EventRun ChosenEvent(EventId id, const std::vector<EventPlayer>& players,
   throw std::runtime_error("未找到事件测试种子");
 }
 
+/***************************************************************************
+  函数名称：CheckSpecifiedRetry
+  功    能：验证指定重试的行为。
+  输入参数：run：所属的执行；events：当前事件房间的流程状态；group：当前处理的组号；
+            canceled：战斗场次参数；retry：重试。
+  返 回 值：无。
+  说    明：处理过程中调用 run.game.players、ResolveEncounter、MobHpMultiplier。
+ ***************************************************************************/
 void CheckSpecifiedRetry(Run& run, EventRun& events, EncounterGroup group,
                          BattleId canceled, BattleId retry) {
   const auto seats = run.game.players();
@@ -813,6 +1019,13 @@ void CheckSpecifiedRetry(Run& run, EventRun& events, EncounterGroup group,
   start(retry);
 }
 
+/***************************************************************************
+  函数名称：CheckSpecifiedBattles
+  功    能：验证指定战斗的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Hunter、seat.permanentDeck.assign。
+ ***************************************************************************/
 void CheckSpecifiedBattles() {
   constexpr EventId local[] = {EventId::Y02, EventId::Z02, EventId::D02};
   for (bool duo : {false, true}) {
@@ -856,6 +1069,13 @@ void CheckSpecifiedBattles() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckEventBattles
+  功    能：验证事件战斗的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、ChosenEvent、Check。
+ ***************************************************************************/
 void CheckEventBattles() {
   const auto hero = Warrior();
   EventPlayer player{
@@ -930,6 +1150,13 @@ void CheckEventBattles() {
         "指定战斗失败不能领奖");
 }
 
+/***************************************************************************
+  函数名称：CheckFailurePaths
+  功    能：验证失败路径的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、loss.Start、Check。
+ ***************************************************************************/
 void CheckFailurePaths() {
   FirstPick random;
   Run loss({Warrior()});
@@ -1001,6 +1228,13 @@ void CheckFailurePaths() {
         "宽松模式只从实装猎手稀有牌中抽取，不得跨池、越界或额外耗随机数");
 }
 
+/***************************************************************************
+  函数名称：CheckHunterBossReward
+  功    能：验证猎手首领奖励的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 PlayableRewardCards、Check、BossReady。
+ ***************************************************************************/
 void CheckHunterBossReward() {
   const auto pool =
       PlayableRewardCards(CardPool::Silent, false, Rarity::Rare, false);
@@ -1047,6 +1281,13 @@ void CheckHunterBossReward() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行冒险内容相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckSetup();

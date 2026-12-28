@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：EnemyGoldTests.cpp
+  功    能：验证敌人金币相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 EnemyGold、AdventureRun、StatusIds 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <iostream>
 #include <limits>
@@ -21,10 +28,24 @@ constexpr auto defend = CardId(CardPool::Ironclad, 2);
 constexpr auto heavy = CardId(CardPool::Ironclad, 202);
 constexpr AdventureBalance loot{15, 15, 35, 35, 0};
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Map
+  功    能：获取地图信息。
+  输入参数：无。
+  返 回 值：本章地图及房间连接关系。
+  说    明：以 map 为依据。
+ ***************************************************************************/
 StageMap Map() {
   StageMap map;
   map.stage = w08.stage;
@@ -32,6 +53,13 @@ StageMap Map() {
   return map;
 }
 
+/***************************************************************************
+  函数名称：MapSeed
+  功    能：取得地图种子。
+  输入参数：无。
+  返 回 值：地图种子。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 std::uint64_t MapSeed() {
   for (std::uint64_t seed = 0; seed < 128; ++seed) {
     StageEncounters rooms(Map(), seed);
@@ -42,6 +70,13 @@ std::uint64_t MapSeed() {
   throw std::runtime_error("未生成窃金鼠测试遭遇");
 }
 
+/***************************************************************************
+  函数名称：Seat
+  功    能：获取席位信息。
+  输入参数：owner：玩家身份；gold：金币；hp：当前生命值，默认为 80。
+  返 回 值：冒险席位。
+  说    明：处理过程中调用 FindCharacterInfo。
+ ***************************************************************************/
 AdventureSeat Seat(PlayerId owner, int gold, int hp = 80) {
   AncientResult start{ancient::C01,
                       {{defend, true},
@@ -55,6 +90,13 @@ AdventureSeat Seat(PlayerId owner, int gold, int hp = 80) {
   return {owner, kIroncladCharacter, start};
 }
 
+/***************************************************************************
+  函数名称：Start
+  功    能：启动当前测试场景。
+  输入参数：run：所属的冒险会话；id：本次战斗的场次编号，默认为 first。
+  返 回 值：无。
+  说    明：处理过程中调用 run.StartBattle、Check、run.StartedSetup。
+ ***************************************************************************/
 void Start(AdventureRun& run, BattleId id = first) {
   const auto result = run.StartBattle(id, 99);
   Check(!result.error && !result.update.stopped && result.update.frame,
@@ -71,6 +113,13 @@ void Start(AdventureRun& run, BattleId id = first) {
   }
 }
 
+/***************************************************************************
+  函数名称：Escaped
+  功    能：逃跑损失。
+  输入参数：enemy：当前敌人。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：供敌人金币相关用例使用。
+ ***************************************************************************/
 bool Escaped(const EnemyView& enemy) {
   return enemy.combatant.hp == 0 &&
          std::any_of(enemy.combatant.statuses.begin(),
@@ -79,6 +128,13 @@ bool Escaped(const EnemyView& enemy) {
                      });
 }
 
+/***************************************************************************
+  函数名称：DiedIn
+  功    能：死亡中的。
+  输入参数：frame：当前状态帧；target：实体编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：供敌人金币相关用例使用。
+ ***************************************************************************/
 bool DiedIn(const BattleFrame& frame, EntityId target) {
   return std::any_of(
       frame.events.begin(), frame.events.end(), [=](const auto& entry) {
@@ -87,10 +143,22 @@ bool DiedIn(const BattleFrame& frame, EntityId target) {
       });
 }
 
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的序列。
+  说    明：通过 Send、Play、Guard 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   AdventureRun& run;
   std::map<PlayerId, ClientSequence> sequences;
 
+  /***************************************************************************
+    函数名称：Send
+    功    能：发送测试消息。
+    输入参数：owner：玩家身份；cmd：战斗命令参数；replay：是否回放，默认为 false。
+    返 回 值：战斗帧。
+    说    明：处理过程中调用 run.Snapshot、run.Submit、Check。
+   ***************************************************************************/
   BattleFrame Send(PlayerId owner, BattleCommand cmd, bool replay = false) {
     const auto n = ++sequences[owner];
     const CommandEnvelope request{run.Snapshot().stamp, owner, CommandId{n}, n,
@@ -108,11 +176,25 @@ struct Fight {
     return std::move(*update.frame);
   }
 
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：owner：玩家身份；card：卡牌控件；targets：按选择顺序提供的目标集合，默认为 {}。
+    返 回 值：战斗帧。
+    说    明：处理过程中调用 Send。
+   ***************************************************************************/
   BattleFrame Play(PlayerId owner, const CardView& card,
                    std::vector<EntityId> targets = {}) {
     return Send(owner, PlayCardCommand{card.id, std::move(targets)});
   }
 
+  /***************************************************************************
+    函数名称：Guard
+    功    能：保护。
+    输入参数：owner：玩家身份。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Guard(PlayerId owner) {
     const auto snapshot = run.Snapshot();
     for (const auto& seat : snapshot.players) {
@@ -126,6 +208,13 @@ struct Fight {
     throw std::runtime_error("测试牌组没有防御");
   }
 
+  /***************************************************************************
+    函数名称：EndRound
+    功    能：计算战斗帧中的结束轮次。
+    输入参数：无。
+    返 回 值：战斗帧。
+    说    明：处理过程中调用 run.Snapshot、Send。
+   ***************************************************************************/
   BattleFrame EndRound() {
     BattleFrame frame;
     for (const auto& seat : run.Snapshot().players) {
@@ -135,6 +224,13 @@ struct Fight {
     return frame;
   }
 
+  /***************************************************************************
+    函数名称：BlockBite
+    功    能：格挡撕咬。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 run.Snapshot、Check、Guard。
+   ***************************************************************************/
   void BlockBite() {
     const auto snapshot = run.Snapshot();
     const auto& thief = snapshot.enemies.front();
@@ -159,6 +255,13 @@ struct Fight {
     Check(bitten == living, "窃金鼠未依次撕咬所有存活席位各一次");
   }
 
+  /***************************************************************************
+    函数名称：Hit
+    功    能：获取命中信息。
+    输入参数：target：实体编号。
+    返 回 值：战斗帧，未取得结果时为空。
+    说    明：处理过程中调用 run.Snapshot、Play。
+   ***************************************************************************/
   std::optional<BattleFrame> Hit(EntityId target) {
     const auto snapshot = run.Snapshot();
     for (const auto& seat : snapshot.players) {
@@ -172,6 +275,13 @@ struct Fight {
     return std::nullopt;
   }
 
+  /***************************************************************************
+    函数名称：Win
+    功    能：胜利。
+    输入参数：无。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Win() {
     for (int turn = 0; turn < 20; ++turn) {
       const auto s = run.Snapshot();
@@ -187,6 +297,13 @@ struct Fight {
   }
 };
 
+/***************************************************************************
+  函数名称：CheckLedger
+  功    能：验证台账的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 gold.AddSeat、Check、gold.Steal。
+ ***************************************************************************/
 void CheckLedger() {
   EnemyGold gold;
   const EntityId thief{1}, other{2};
@@ -210,6 +327,13 @@ void CheckLedger() {
         "逃走的净损失不正确或逃走后仍能返还");
 }
 
+/***************************************************************************
+  函数名称：CheckLastEnemyEscapes
+  功    能：验证上一次敌人逃跑的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 NewPlayer、FindMonster、Check。
+ ***************************************************************************/
 void CheckLastEnemyEscapes() {
   BattleSystem core(BattleContent());
   auto seat = std::get<PlayerSetup>(NewPlayer(a, kIroncladCharacter));
@@ -235,6 +359,13 @@ void CheckLastEnemyEscapes() {
         "最后一名敌人逃走未正常锁胜，或净损失没有按场次和原席位隔离");
 }
 
+/***************************************************************************
+  函数名称：CheckKillRefundsLiveBalance
+  功    能：验证击杀返还存活平衡参数的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 FindMonster、core.start、Check。
+ ***************************************************************************/
 void CheckKillRefundsLiveBalance() {
   // 两个窃贼分开托管：花光余额后击杀甲，乙下一口只能偷到甲真实归还的金币。
   BattleSystem core(BattleContent());
@@ -264,6 +395,13 @@ void CheckKillRefundsLiveBalance() {
         "真实击杀未将托管金额即时退回本人局内可用余额");
 }
 
+/***************************************************************************
+  函数名称：CheckGuardReactsToKill
+  功    能：验证保护响应转为击杀的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Seat、Map、MapSeed。
+ ***************************************************************************/
 void CheckGuardReactsToKill() {
   AdventureRun run({Seat(a, 4)}, Map(), MapSeed(), {}, loot);
   Check(run.Enter(0).has_value(), "护巢鼠测试未入房");
@@ -289,6 +427,13 @@ void CheckGuardReactsToKill() {
         "替换后的狂躁未真实加给护巢鼠 2 力量");
 }
 
+/***************************************************************************
+  函数名称：CheckDuo
+  功    能：验证双人的行为。
+  输入参数：escape：是否逃跑。
+  返 回 值：无。
+  说    明：处理过程中调用 Seat、Map、MapSeed。
+ ***************************************************************************/
 void CheckDuo(bool escape) {
   AdventureRun run({Seat(a, 99), Seat(b, 4)}, Map(), MapSeed(), {}, loot);
   Check(run.Enter(0).has_value(), "双人未入房");
@@ -332,6 +477,13 @@ void CheckDuo(bool escape) {
         "双人失窃、击杀归还、全挡偷取或普通战利品错误");
 }
 
+/***************************************************************************
+  函数名称：CheckCancelAndRestore
+  功    能：验证取消与恢复的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Seat、Map、MapSeed。
+ ***************************************************************************/
 void CheckCancelAndRestore() {
   AdventureRun run({Seat(a, 16)}, Map(), MapSeed(), {}, loot);
   Check(run.Enter(0).has_value(), "取消测试未入房");
@@ -360,6 +512,13 @@ void CheckCancelAndRestore() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckDebugAndLootOrder
+  功    能：验证调试与战利品顺序的行为。
+  输入参数：startGold：开始金币；added：新增；expected：预期结果。
+  返 回 值：无。
+  说    明：处理过程中调用 Seat、Map、MapSeed。
+ ***************************************************************************/
 void CheckDebugAndLootOrder(int startGold, int added, int expected) {
   AdventureRun run({Seat(a, startGold)}, Map(), MapSeed(), {}, loot);
   Check(run.Enter(0).has_value(), "调试金币测试未入房");
@@ -374,6 +533,13 @@ void CheckDebugAndLootOrder(int startGold, int added, int expected) {
         "局内增量未入账或扣款未先于饱和奖励");
 }
 
+/***************************************************************************
+  函数名称：CheckDefeat
+  功    能：验证战败的行为。
+  输入参数：escape：是否逃跑。
+  返 回 值：无。
+  说    明：处理过程中调用 Seat、Map、MapSeed。
+ ***************************************************************************/
 void CheckDefeat(bool escape) {
   AdventureRun run({Seat(a, 99, 20)}, Map(), MapSeed(), {}, loot);
   Check(run.Enter(0).has_value(), "失败结算测试未入房");
@@ -389,6 +555,13 @@ void CheckDefeat(bool escape) {
         "失败终局应只扣已逃的净损失、不发普通奖励");
 }
 
+/***************************************************************************
+  函数名称：CheckBattleTest
+  功    能：验证战斗测试的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Seat、Map、Check。
+ ***************************************************************************/
 void CheckBattleTest() {
   AdventureRun run({Seat(a, 99)}, Map(), 0, {}, loot, AdventureMode::BattleTest,
                    w08);
@@ -406,6 +579,13 @@ void CheckBattleTest() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行敌人金币相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckLedger();

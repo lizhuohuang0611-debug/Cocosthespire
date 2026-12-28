@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：AdventureRunTests.cpp
+  功    能：验证冒险会话相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 AdventureRun、AdventureSave、Dragon 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <iostream>
 #include <limits>
@@ -18,17 +25,43 @@ constexpr BattleId first{101}, next{102};
 const AdventureSeat warrior{a, kIroncladCharacter};
 const AdventureSeat hunter{b, kSilentCharacter};
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  类型名称：FirstPick
+  功    能：组织首个选择的均匀索引。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct FirstPick final : DecisionRandom {
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：以 0 为依据。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     Check(count > 0, "奖励候选为空");
     return 0;
   }
 };
 
+/***************************************************************************
+  函数名称：Route
+  功    能：获取路线信息。
+  输入参数：stage：当前章节；types：允许的类型。
+  返 回 值：本章地图及房间连接关系。
+  说    明：供冒险会话相关用例使用。
+ ***************************************************************************/
 StageMap Route(int stage, std::initializer_list<RoomType> types) {
   StageMap map;
   map.stage = stage;
@@ -41,6 +74,13 @@ StageMap Route(int stage, std::initializer_list<RoomType> types) {
   return map;
 }
 
+/***************************************************************************
+  函数名称：Except
+  功    能：获取除外信息。
+  输入参数：id：事件编号。
+  返 回 值：集合事件编号。
+  说    明：处理过程中调用 EventCatalog。
+ ***************************************************************************/
 std::set<EventId> Except(EventId id) {
   std::set<EventId> seen;
   for (const auto& entry : EventCatalog())
@@ -48,6 +88,13 @@ std::set<EventId> Except(EventId id) {
   return seen;
 }
 
+/***************************************************************************
+  函数名称：EventSeed
+  功    能：取得事件种子。
+  输入参数：map：当前章节地图。
+  返 回 值：事件种子。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 std::uint64_t EventSeed(const StageMap& map) {
   for (std::uint64_t seed = 0; seed < 64; ++seed) {
     StageEncounters rooms(map, seed);
@@ -56,6 +103,14 @@ std::uint64_t EventSeed(const StageMap& map) {
   throw std::runtime_error("找不到正文测试种子");
 }
 
+/***************************************************************************
+  函数名称：Play
+  功    能：在测试战斗中打出指定卡牌。
+  输入参数：run：所属的冒险会话；attack：是否当前攻击，默认为 true；
+            firstSeatSequence：首个席位序号，默认为 0。
+  返 回 值：当前发布状态的快照副本。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 BattleSnapshot Play(AdventureRun& run, bool attack = true,
                     ClientSequence firstSeatSequence = 0) {
   std::map<PlayerId, ClientSequence> seq{{a, firstSeatSequence}};
@@ -92,6 +147,13 @@ BattleSnapshot Play(AdventureRun& run, bool attack = true,
   throw std::runtime_error("超出战斗轮次预算");
 }
 
+/***************************************************************************
+  函数名称：CheckStage
+  功    能：验证章节的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Route、Check。
+ ***************************************************************************/
 void CheckStage() {
   // 验证战斗的写回，不把普通初始构筑能否战胜新版 Boss 作为结算前提。
   AncientResult start{
@@ -135,6 +197,13 @@ void CheckStage() {
         "回满生命或奖励牌未带入新阶段");
 }
 
+/***************************************************************************
+  函数名称：CheckResourcesAndReentry
+  功    能：验证资源与再次进入的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、EventSeed、Except。
+ ***************************************************************************/
 void CheckResourcesAndReentry() {
   const auto route = Route(1, {RoomType::Shop, RoomType::Event,
                                RoomType::Campfire, RoomType::Monster});
@@ -159,6 +228,13 @@ void CheckResourcesAndReentry() {
         "删牌、升级、取消重试未保持局外记录");
 }
 
+/***************************************************************************
+  函数名称：CheckEventChoices
+  功    能：验证事件选择的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、EventSeed、Except。
+ ***************************************************************************/
 void CheckEventChoices() {
   const auto route =
       Route(1, {RoomType::Shop, RoomType::Event, RoomType::Monster});
@@ -199,6 +275,14 @@ void CheckEventChoices() {
   }
 }
 
+/***************************************************************************
+  函数名称：StartEventWithRetry
+  功    能：开始事件带有重试。
+  输入参数：run：所属的冒险会话；canceled：战斗场次参数；retry：重试；seed：用于复现随机序列的种子；
+            specified：指定，默认为 std::nullopt。
+  返 回 值：无。
+  说    明：处理过程中调用 run.Resources、run.Rooms、start。
+ ***************************************************************************/
 void StartEventWithRetry(
     AdventureRun& run, BattleId canceled, BattleId retry, std::uint64_t seed,
     std::optional<EncounterGroup> specified = std::nullopt) {
@@ -275,6 +359,13 @@ void StartEventWithRetry(
   Check(start(retry) == original, "事件重试改变了实际阵容或敌人首轮生命");
 }
 
+/***************************************************************************
+  函数名称：CheckEventFight
+  功    能：验证事件战斗的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、StarterDeck、EventSeed。
+ ***************************************************************************/
 void CheckEventFight() {
   const auto route =
       Route(1, {RoomType::Shop, RoomType::Event, RoomType::Monster});
@@ -308,6 +399,13 @@ void CheckEventFight() {
         "战后治疗被奖励提交覆盖或未带入下一战");
 }
 
+/***************************************************************************
+  函数名称：CheckRelicRooms
+  功    能：验证遗物房间的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、StarterDeck、Check。
+ ***************************************************************************/
 void CheckRelicRooms() {
   const auto path =
       Route(1, {RoomType::Chest, RoomType::Shop, RoomType::Chest});
@@ -351,6 +449,13 @@ void CheckRelicRooms() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckShopPurchases
+  功    能：验证商店购买的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 StarterDeck、RareRelic、CardId。
+ ***************************************************************************/
 void CheckShopPurchases() {
   // 古钱币提供 300 金币；没有这个拾取效果就不够在同店购买两件商品。
   AncientResult start{ancient::A02, StarterDeck(CardPool::Ironclad), 38, 80};
@@ -421,6 +526,13 @@ void CheckShopPurchases() {
   Check(tested.size() == 4, "未覆盖所有已接入商店专属遗物");
 }
 
+/***************************************************************************
+  函数名称：CheckEliteRelic
+  功    能：验证精英遗物的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、CommonRelic、Route。
+ ***************************************************************************/
 void CheckEliteRelic() {
   // 奖励顺序测试仍走正式精英战；使用合法的攻击构筑验证胜利后的流程。
   AncientResult start{
@@ -450,6 +562,13 @@ void CheckEliteRelic() {
         "精英奖励未正确发放");
 }
 
+/***************************************************************************
+  函数名称：CheckArenaRelic
+  功    能：验证竞技场遗物的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckArenaRelic() {
   const auto path =
       Route(1, {RoomType::Campfire, RoomType::Campfire, RoomType::Campfire,
@@ -498,6 +617,13 @@ void CheckArenaRelic() {
   throw std::runtime_error("未命中地下擂台");
 }
 
+/***************************************************************************
+  函数名称：CheckEventRelicFights
+  功    能：验证事件遗物战斗的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、CardId、EventSeed。
+ ***************************************************************************/
 void CheckEventRelicFights() {
   constexpr EventId ids[]{EventId::Y02, EventId::Z02, EventId::D02};
   constexpr RelicDefinitionId relics[]{RelicDefinitionId{4002},
@@ -539,6 +665,13 @@ void CheckEventRelicFights() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckDeferredHealing
+  功    能：验证延迟治疗的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、EventSeed、Except。
+ ***************************************************************************/
 void CheckDeferredHealing() {
   const auto end = Route(1, {RoomType::Campfire, RoomType::Event});
   AdventureRun terminal({warrior}, end, EventSeed(end), Except(EventId::T12));
@@ -576,6 +709,13 @@ void CheckDeferredHealing() {
         "寄存柜通过正式结算治疗16生命且不得重复");
 }
 
+/***************************************************************************
+  函数名称：CheckCurseEvent
+  功    能：验证诅咒事件的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckCurseEvent() {
   const auto curse = CardId(CardPool::Special, 8);
   const auto bellCurse = CardId(CardPool::Special, 7);
@@ -640,6 +780,13 @@ void CheckCurseEvent() {
   throw std::runtime_error("未找到可领取诅咒钥匙的固定种子");
 }
 
+/***************************************************************************
+  函数名称：CheckCallingBell
+  功    能：验证呼唤铃铛的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckCallingBell() {
   constexpr auto bell = GeneralBossRelicId(11);
   constexpr auto curse = CardId(CardPool::Special, 7);
@@ -794,6 +941,13 @@ void CheckCallingBell() {
   throw std::runtime_error("未找到可领取召唤铃铛的种子");
 }
 
+/***************************************************************************
+  函数名称：CheckPersonalTrades
+  功    能：验证个人交易的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、StarterDeck、EventSeed。
+ ***************************************************************************/
 void CheckPersonalTrades() {
   const auto route =
       Route(1, {RoomType::Campfire, RoomType::Event, RoomType::Shop});
@@ -846,6 +1000,13 @@ void CheckPersonalTrades() {
         "交出的锚不应继续提供首回合格挡");
 }
 
+/***************************************************************************
+  函数名称：CheckShopRemovalAndSavings
+  功    能：验证商店移除与节省的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、StarterDeck、CommonRelic。
+ ***************************************************************************/
 void CheckShopRemovalAndSavings() {
   const auto route = Route(1, {RoomType::Shop, RoomType::Shop, RoomType::Shop});
   AncientResult discount{ancient::C05, StarterDeck(CardPool::Ironclad), 80, 80};
@@ -872,6 +1033,13 @@ void CheckShopRemovalAndSavings() {
         "首次消费未停止储蓄或跨店计价串位");
 }
 
+/***************************************************************************
+  函数名称：CheckCardAcquisition
+  功    能：验证牌获取的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、CommonRelic、UncommonRelic。
+ ***************************************************************************/
 void CheckCardAcquisition() {
   FirstPick random;
   const auto route = Route(1, {RoomType::Monster, RoomType::Monster});
@@ -917,6 +1085,13 @@ void CheckCardAcquisition() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckMerchant
+  功    能：验证商人的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、EventSeed、Except。
+ ***************************************************************************/
 void CheckMerchant() {
   const auto path =
       Route(1, {RoomType::Shop, RoomType::Event, RoomType::Campfire,
@@ -944,6 +1119,13 @@ void CheckMerchant() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckPotionSupply
+  功    能：验证药水补给的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Route、run.Resources。
+ ***************************************************************************/
 void CheckPotionSupply() {
   AncientResult kit{
       ancient::C08,
@@ -979,6 +1161,13 @@ void CheckPotionSupply() {
         "跨图库存与新补给未分开");
 }
 
+/***************************************************************************
+  函数名称：CheckPotionPermanentSettlement
+  功    能：验证药水永久结算的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Route、Check。
+ ***************************************************************************/
 void CheckPotionPermanentSettlement() {
   AncientResult start{
       ancient::C01,
@@ -1017,6 +1206,13 @@ void CheckPotionPermanentSettlement() {
         "实际终局应只提交一次果汁成长和消费");
 }
 
+/***************************************************************************
+  函数名称：CheckSameOpeningHand
+  功    能：验证相同开场手牌的行为。
+  输入参数：previous：上一；retried：战斗快照参数。
+  返 回 值：无。
+  说    明：处理过程中调用 Check。
+ ***************************************************************************/
 void CheckSameOpeningHand(const BattleSnapshot& previous,
                           const BattleSnapshot& retried) {
   const auto& before = previous.players[0].hand;
@@ -1030,6 +1226,13 @@ void CheckSameOpeningHand(const BattleSnapshot& previous,
         "固定种子重试改变了首手");
 }
 
+/***************************************************************************
+  函数名称：CheckMonsterTestMode
+  功    能：验证怪物测试模式的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、MonsterEncounters、Route。
+ ***************************************************************************/
 void CheckMonsterTestMode() {
   Check(MonsterEncounters().size() == 33, "普通与精英遭遇目录数量错误");
   for (const auto& entry : MonsterEncounters()) {
@@ -1103,6 +1306,13 @@ void CheckMonsterTestMode() {
         "试炼胜利不得结算正式战利品、奖励卡或存档");
 }
 
+/***************************************************************************
+  函数名称：CheckBossTestMode
+  功    能：验证首领测试模式的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 StageBosses、Route、Check。
+ ***************************************************************************/
 void CheckBossTestMode() {
   for (const auto& boss : StageBosses()) {
     auto route = Route(boss.stage, {RoomType::Boss});
@@ -1132,6 +1342,13 @@ void CheckBossTestMode() {
         "试炼终局不应写回生命或正式奖励");
 }
 
+/***************************************************************************
+  函数名称：CheckLoss
+  功    能：验证损失的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、Check、run.Enter。
+ ***************************************************************************/
 void CheckLoss() {
   AdventureRun run({warrior}, Route(1, {RoomType::Boss}), 42);
   Check(run.Enter(0) && run.StartBattle(first, 42).update.frame &&
@@ -1146,6 +1363,13 @@ void CheckLoss() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行冒险会话相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckStage();

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：BattleRelicTests.cpp
+  功    能：验证战斗遗物相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 RuntimeEffectSystem、BattleContent、Monsters 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <iostream>
 #include <map>
@@ -25,10 +32,24 @@ constexpr DeckEntry kStrike{CardId(CardPool::Ironclad, 1), false};
 constexpr DeckEntry kStrikePlus{kStrike.definition, true};
 constexpr DeckEntry kDefend{CardId(CardPool::Ironclad, 2), false};
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Warrior
+  功    能：获取战士信息。
+  输入参数：id：玩家身份；relics：遗物；card：牌组条目，默认为 kStrike。
+  返 回 值：玩家入场配置。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 PlayerSetup Warrior(PlayerId id, std::vector<RelicDefinitionId> relics,
                     DeckEntry card = kStrike) {
   return {id,
@@ -39,11 +60,23 @@ PlayerSetup Warrior(PlayerId id, std::vector<RelicDefinitionId> relics,
           std::move(relics)};
 }
 
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的核心、序列、状态。
+  说    明：通过 Submit、Next 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   BattleSystem core{BattleContent()};
   std::map<PlayerId, ClientSequence> sequences;
   BattleSnapshot state{};
 
+  /***************************************************************************
+    函数名称：Fight
+    功    能：初始化 Fight 对象，接收玩家、遭遇。
+    输入参数：players：参与本局的玩家列表；encounter：遭遇配置，默认为 StageBoss::Taotie。
+    返 回 值：无。
+    说    明：处理过程中调用 BossDefinition、Check、core.start。
+   ***************************************************************************/
   explicit Fight(std::vector<PlayerSetup> players,
                  StageBoss encounter = StageBoss::Taotie) {
     const auto* boss = BossDefinition(encounter, players.size());
@@ -56,6 +89,13 @@ struct Fight {
     Check(state.stamp.round == 1, "首轮编号错误");
   }
 
+  /***************************************************************************
+    函数名称：Submit
+    功    能：向被测接口提交操作。
+    输入参数：player：玩家身份；command：待提交的战斗操作。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Submit(PlayerId player, BattleCommand command) {
     const auto seq = ++sequences[player];
     const auto update = core.submit(
@@ -74,6 +114,13 @@ struct Fight {
     state = update.frame->snapshot;
   }
 
+  /***************************************************************************
+    函数名称：Next
+    功    能：推进测试中的下一步。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit、Check。
+   ***************************************************************************/
   void Next() {
     const auto round = state.stamp.round;
     // 单人场次也可能只绑定第二席位；以本次快照为准，不能假定玩家编号从 1 开始。
@@ -84,6 +131,13 @@ struct Fight {
   }
 };
 
+/***************************************************************************
+  函数名称：Strength
+  功    能：获取力量信息。
+  输入参数：player：玩家席位标识。
+  返 回 值：力量。
+  说    明：供战斗遗物相关用例使用。
+ ***************************************************************************/
 int Strength(const PlayerView& player) {
   for (const auto& status : player.combatant.statuses) {
     if (status.type == kStrengthStatus) return status.stacks;
@@ -91,6 +145,13 @@ int Strength(const PlayerView& player) {
   return 0;
 }
 
+/***************************************************************************
+  函数名称：RegistryAndOpening
+  功    能：注册表与开场。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BattleContent、Check、FindBattleRelic。
+ ***************************************************************************/
 void RegistryAndOpening() {
   const auto& registry = BattleContent();
   Check(!FindBattleRelic(kSnakeRing) && registry.findRelic(kSnakeRing) &&
@@ -121,6 +182,13 @@ void RegistryAndOpening() {
         "准备背包应与蛇之戒指独立叠加");
 }
 
+/***************************************************************************
+  函数名称：EnemyStatusHooks
+  功    能：敌人状态钩子。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BossRelicId、NewPlayer、GeneralBossRelicId。
+ ***************************************************************************/
 void EnemyStatusHooks() {
   const auto banner = BossRelicId(StageBoss::Minotaur, 2);
   auto hunter = std::get<PlayerSetup>(NewPlayer(kSecond, kSilentCharacter));
@@ -164,6 +232,13 @@ void EnemyStatusHooks() {
         "开战施加群体状态不应放开其他钩子或非法状态");
 }
 
+/***************************************************************************
+  函数名称：EmptyDraw
+  功    能：空抽牌。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、RareRelic、CardId。
+ ***************************************************************************/
 void EmptyDraw() {
   auto player = Warrior(kFirst, {RareRelic(1)});
   player.permanentDeck = {{CardId(CardPool::Colorless, 12), false}};
@@ -184,7 +259,19 @@ void EmptyDraw() {
   Check(full.state.players[0].hand.size() == 4, "仍有手牌不能触发陀螺");
 }
 
+/***************************************************************************
+  函数名称：RoundBlock
+  功    能：轮次格挡。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CommonRelic、UncommonRelic、RareRelic。
+ ***************************************************************************/
 void RoundBlock() {
+  /***************************************************************************
+    类型名称：Case
+    功    能：保存用例相关的编号、轮次、数值。
+    说    明：包含 id、round、amount 字段。
+   ***************************************************************************/
   struct Case {
     RelicDefinitionId id;
     unsigned round;
@@ -204,6 +291,13 @@ void RoundBlock() {
   }
 }
 
+/***************************************************************************
+  函数名称：BossEnergyAndDraw
+  功    能：首领能量与抽牌。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、BossRelicId、Check。
+ ***************************************************************************/
 void BossEnergyAndDraw() {
   Fight robe({Warrior(kFirst, {}),
               Warrior(kSecond, {BossRelicId(StageBoss::Angel, 3)})});
@@ -262,6 +356,13 @@ void BossEnergyAndDraw() {
         "第二轮钟舌加抽和心脏回能应同时生效");
 }
 
+/***************************************************************************
+  函数名称：MindsEye
+  功    能：心智眼睛。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 NewPlayer、first.permanentDeck.assign、CardId。
+ ***************************************************************************/
 void MindsEye() {
   auto first = std::get<PlayerSetup>(NewPlayer(kFirst, kRoninCharacter));
   auto second = std::get<PlayerSetup>(NewPlayer(kSecond, kRoninCharacter));
@@ -290,6 +391,13 @@ void MindsEye() {
         "分别挡住咀嚼的三段后双方都触发心眼");
 }
 
+/***************************************************************************
+  函数名称：RampartThreshold
+  功    能：壁垒阈值。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BossRelicId、Warrior、UncommonRelic。
+ ***************************************************************************/
 void RampartThreshold() {
   const auto rampart = BossRelicId(StageBoss::Giant, 1);
   auto low = Warrior(kFirst, {UncommonRelic(2), rampart});
@@ -319,6 +427,13 @@ void RampartThreshold() {
         "吞食后余盾 6 只加 1 点，上一轮回能不能残留");
 }
 
+/***************************************************************************
+  函数名称：GiantPillow
+  功    能：巨人枕头。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BossRelicId、CardId、Warrior。
+ ***************************************************************************/
 void GiantPillow() {
   const auto pillow = BossRelicId(StageBoss::Giant, 3);
   const DeckEntry freeHit{CardId(CardPool::Colorless, 27), false};
@@ -344,6 +459,13 @@ void GiantPillow() {
         "新一轮出牌计数归零，双方未出牌均应获得枕石格挡");
 }
 
+/***************************************************************************
+  函数名称：TurnEnding
+  功    能：回合结束。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、CommonRelic、RareRelic。
+ ***************************************************************************/
 void TurnEnding() {
   // 饕餮首轮对每人造成 10 点伤害。先装奥利哈钢，仍应先按清手前剩余的 4 张牌给盾。
   Fight f({Warrior(kFirst, {CommonRelic(9), RareRelic(10)}, kStrikePlus),
@@ -377,6 +499,13 @@ void TurnEnding() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行战斗遗物相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     RegistryAndOpening();

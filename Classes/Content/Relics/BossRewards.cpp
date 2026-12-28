@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：BossRewards.cpp
+  功    能：实现组织首领遗物奖励和牌组调整选项。
+  调用关系：RelicInfo、AdventureContent、AdventureResources 引用本文件的实现，
+            主要使用 CardRewards 中的声明。
+  说    明：对应 BossRewards.h 的接口，文件内辅助逻辑服务于组织首领遗物奖励和牌组调整选项。
+ ***************************************************************************/
 #include "Content/Relics/BossRewards.h"
 
 #include <algorithm>
@@ -10,15 +17,36 @@ namespace {
 using battle::RelicDefinitionId;
 constexpr auto kStamp = BossRelicId(StageBoss::Mirror, 3);
 
+/***************************************************************************
+  函数名称：Exclusive
+  功    能：构造独占首领遗物条目。
+  输入参数：boss：当前首领；slot：目标槽位的索引；name：标识对象的名称。
+  返 回 值：首领遗物信息。
+  说    明：处理过程中调用 BossRelicId。
+ ***************************************************************************/
 constexpr BossRelicInfo Exclusive(StageBoss boss, std::uint8_t slot,
                                   std::string_view name) {
   return {BossRelicId(boss, slot), name, BossRelicPool::Exclusive, boss};
 }
+/***************************************************************************
+  函数名称：General
+  功    能：构造通用首领遗物条目。
+  输入参数：number：池内编号；name：标识对象的名称。
+  返 回 值：首领遗物信息。
+  说    明：处理过程中调用 GeneralBossRelicId。
+ ***************************************************************************/
 constexpr BossRelicInfo General(std::uint8_t number, std::string_view name) {
   const auto pool = number <= 11 ? BossRelicPool::Costly : BossRelicPool::Free;
   return {GeneralBossRelicId(number), name, pool, std::nullopt};
 }
 
+/***************************************************************************
+  函数名称：Contains
+  功    能：包含。
+  输入参数：range：范围；id：待定位的编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：用于游戏内容中的组织首领遗物奖励和牌组调整选项。
+ ***************************************************************************/
 template <class Range, class Id>
 bool Contains(const Range& range, Id id) {
   return std::find(range.begin(), range.end(), id) != range.end();
@@ -26,6 +54,13 @@ bool Contains(const Range& range, Id id) {
 
 constexpr std::size_t kDeckLimit = 4096;
 
+/***************************************************************************
+  函数名称：IsStampFormAllowed
+  功    能：判断是否状态标记卡牌形态允许。
+  输入参数：entry：当前记录。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 FindCardInfo、card->CanPlayForm、locked。
+ ***************************************************************************/
 bool IsStampFormAllowed(battle::DeckEntry entry) {
   const auto* card = FindCardInfo(entry.definition);
   if (!card || !card->CanPlayForm(entry.upgraded) ||
@@ -40,6 +75,13 @@ bool IsStampFormAllowed(battle::DeckEntry entry) {
          (!entry.upgraded || !locked(*card->playable->upgraded));
 }
 
+/***************************************************************************
+  函数名称：CollectStampSlots
+  功    能：收集状态标记槽位。
+  输入参数：deck：玩家永久牌组。
+  返 回 值：首领状态标记目标列表。
+  说    明：处理过程中调用 BossStampForm。
+ ***************************************************************************/
 std::vector<BossStampTarget> CollectStampSlots(
     const std::vector<battle::DeckEntry>& deck) {
   std::vector<BossStampTarget> slots;
@@ -51,6 +93,13 @@ std::vector<BossStampTarget> CollectStampSlots(
 }
 
 // 存档沿用定义白名单，只从首领奖励期间锁定的牌组恢复已发下标。
+/***************************************************************************
+  函数名称：RestoreStampSlots
+  功    能：恢复状态标记槽位。
+  输入参数：offer：本次展示的奖励候选；deck：玩家永久牌组。
+  返 回 值：首领状态标记目标列表。
+  说    明：处理过程中调用 CollectStampSlots。
+ ***************************************************************************/
 std::vector<BossStampTarget> RestoreStampSlots(
     const BossRelicOffer& offer, const std::vector<battle::DeckEntry>& deck) {
   auto slots = CollectStampSlots(deck);
@@ -63,6 +112,13 @@ std::vector<BossStampTarget> RestoreStampSlots(
   return slots;
 }
 
+/***************************************************************************
+  函数名称：IssuedStampForm
+  功    能：取得已发放状态标记卡牌形态。
+  输入参数：offer：本次展示的奖励候选；deck：玩家永久牌组；index：目标索引。
+  返 回 值：牌组条目，未取得结果时为空。
+  说    明：处理过程中调用 offer.stampSlots->begin、offer.stampSlots->end、BossStampForm。
+ ***************************************************************************/
 std::optional<battle::DeckEntry> IssuedStampForm(
     const BossRelicOffer& offer, const std::vector<battle::DeckEntry>& deck,
     std::size_t index) {
@@ -84,12 +140,24 @@ std::optional<battle::DeckEntry> IssuedStampForm(
   return BossStampForm(entry);
 }
 
+/***************************************************************************
+  类型名称：DeckTargets
+  功    能：保存牌组目标集合相关的可编辑、是否有打击或防御、状态标记。
+  说    明：包含 editable、hasStrikeOrDefend、stamp 字段。
+ ***************************************************************************/
 struct DeckTargets {
   std::size_t editable = 0;
   bool hasStrikeOrDefend = false;
   std::vector<BossStampTarget> stamp;
 };
 
+/***************************************************************************
+  函数名称：InspectDeck
+  功    能：取得检查牌组。
+  输入参数：deck：玩家永久牌组。
+  返 回 值：牌组目标集合。
+  说    明：处理过程中调用 FindCardInfo、CardId、CollectStampSlots。
+ ***************************************************************************/
 DeckTargets InspectDeck(const std::vector<battle::DeckEntry>& deck) {
   DeckTargets result;
   for (const auto& entry : deck) {
@@ -110,6 +178,13 @@ DeckTargets InspectDeck(const std::vector<battle::DeckEntry>& deck) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：Eligible
+  功    能：符合条件。
+  输入参数：id：遗物定义编号；stage：当前章节；deck：玩家永久牌组。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 GeneralBossRelicId。
+ ***************************************************************************/
 bool Eligible(RelicDefinitionId id, std::uint8_t stage,
               const DeckTargets& deck) {
   switch (id) {
@@ -133,6 +208,13 @@ bool Eligible(RelicDefinitionId id, std::uint8_t stage,
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：BossStampForm
+  功    能：取得首领状态标记卡牌形态。
+  输入参数：entry：当前记录。
+  返 回 值：牌组条目，未取得结果时为空。
+  说    明：处理过程中调用 IsStampFormAllowed、CardId、NextCardUpgrade。
+ ***************************************************************************/
 std::optional<battle::DeckEntry> BossStampForm(battle::DeckEntry entry) {
   if (!IsStampFormAllowed(entry)) return std::nullopt;
   // T21 的满阶仍用独立定义及普通形态，而不是虚构一个升级布尔形态。
@@ -143,6 +225,13 @@ std::optional<battle::DeckEntry> BossStampForm(battle::DeckEntry entry) {
   return next && IsStampFormAllowed(*next) ? next : std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：BossRelicOffer::ValidStampSlots
+  功    能：检查状态标记槽位是否合法。
+  输入参数：deck：玩家永久牌组。
+  返 回 值：数量列表。
+  说    明：处理过程中调用 IssuedStampForm。
+ ***************************************************************************/
 std::vector<std::size_t> BossRelicOffer::ValidStampSlots(
     const std::vector<battle::DeckEntry>& deck) const {
   std::vector<std::size_t> result;
@@ -153,6 +242,13 @@ std::vector<std::size_t> BossRelicOffer::ValidStampSlots(
   return result;
 }
 
+/***************************************************************************
+  函数名称：BossRelicCatalog
+  功    能：取得首领遗物目录。
+  输入参数：无。
+  返 回 值：array首领遗物信息36的引用。
+  说    明：处理过程中调用 Exclusive、General。
+ ***************************************************************************/
 const std::array<BossRelicInfo, 36>& BossRelicCatalog() {
   static constexpr std::array<BossRelicInfo, 36> catalog = {
       Exclusive(StageBoss::Taotie, 1, "赤铁臼"),
@@ -184,6 +280,13 @@ const std::array<BossRelicInfo, 36>& BossRelicCatalog() {
   return catalog;
 }
 
+/***************************************************************************
+  函数名称：FindBossRelicInfo
+  功    能：查找首领遗物信息。
+  输入参数：id：遗物定义编号。
+  返 回 值：首领遗物信息指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 BossRelicCatalog。
+ ***************************************************************************/
 const BossRelicInfo* FindBossRelicInfo(RelicDefinitionId id) {
   for (const auto& entry : BossRelicCatalog()) {
     if (entry.id == id) return &entry;
@@ -191,6 +294,13 @@ const BossRelicInfo* FindBossRelicInfo(RelicDefinitionId id) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：BossRewards::StageIndex
+  功    能：取得章节索引。
+  输入参数：boss：当前首领。
+  返 回 值：数量，未取得结果时为空。
+  说    明：处理过程中调用 StageBosses。
+ ***************************************************************************/
 std::optional<std::size_t> BossRewards::StageIndex(StageBoss boss) const {
   for (const auto& info : StageBosses()) {
     if (info.boss != boss) continue;
@@ -204,6 +314,13 @@ std::optional<std::size_t> BossRewards::StageIndex(StageBoss boss) const {
   return std::nullopt;  // 最终巨龙和未知编号均不结算。
 }
 
+/***************************************************************************
+  函数名称：BossRewards::Preview
+  功    能：查询首领奖励的预览信息。
+  输入参数：boss：当前首领。
+  返 回 值：首领奖励预览，未取得结果时为空。
+  说    明：处理过程中调用 StageIndex、GeneralBossRelicId。
+ ***************************************************************************/
 std::optional<BossRewardPreview> BossRewards::Preview(StageBoss boss) const {
   const auto index = StageIndex(boss);
   if (!index) return std::nullopt;
@@ -217,6 +334,14 @@ std::optional<BossRewardPreview> BossRewards::Preview(StageBoss boss) const {
   return result;
 }
 
+/***************************************************************************
+  函数名称：BossRewards::OpenCards
+  功    能：计算首领牌候选奖励中的打开卡牌。
+  输入参数：boss：当前首领；character：角色定义编号；multiplayer：是否为联机模式；
+            random：用于候选抽取的随机源。
+  返 回 值：首领牌候选奖励指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 StageIndex、Preview、SampleDistinct。
+ ***************************************************************************/
 const BossCardOffer* BossRewards::OpenCards(StageBoss boss, CardPool character,
                                             bool multiplayer,
                                             battle::DecisionRandom& random) {
@@ -236,6 +361,13 @@ const BossCardOffer* BossRewards::OpenCards(StageBoss boss, CardPool character,
   return &*record;
 }
 
+/***************************************************************************
+  函数名称：BossRewards::ResolveCards
+  功    能：结算卡牌。
+  输入参数：boss：当前首领；index：目标索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 StageIndex、FindCardInfo、card->CanPlayForm。
+ ***************************************************************************/
 bool BossRewards::ResolveCards(StageBoss boss,
                                std::optional<std::size_t> index) {
   const auto stage = StageIndex(boss);
@@ -254,12 +386,26 @@ bool BossRewards::ResolveCards(StageBoss boss,
   return true;
 }
 
+/***************************************************************************
+  函数名称：BossRewards::Issued
+  功    能：取得已发放。
+  输入参数：boss：当前首领。
+  返 回 值：首领遗物候选指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 StageIndex。
+ ***************************************************************************/
 const BossRelicOffer* BossRewards::Issued(StageBoss boss) const {
   const auto index = StageIndex(boss);
   if (!index || !history_[*index]) return nullptr;
   return &*history_[*index];
 }
 
+/***************************************************************************
+  函数名称：BossRewards::HasSeen
+  功    能：检查是否存在已见过。
+  输入参数：id：遗物定义编号。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 Contains。
+ ***************************************************************************/
 bool BossRewards::HasSeen(RelicDefinitionId id) const {
   for (const auto& offer : history_) {
     if (offer && Contains(offer->relics, id)) return true;
@@ -267,6 +413,13 @@ bool BossRewards::HasSeen(RelicDefinitionId id) const {
   return false;
 }
 
+/***************************************************************************
+  函数名称：BossRewards::Open
+  功    能：为当前首领战生成遗物候选。
+  输入参数：boss：当前首领；deck：玩家永久牌组；random：用于候选抽取的随机源；unavailable：不可用。
+  返 回 值：借用奖励候选指针，无法开放时返回 nullptr。
+  说    明：根据首领、牌组及不可用遗物限制生成选项。
+ ***************************************************************************/
 const BossRelicOffer* BossRewards::Open(
     StageBoss boss, const std::vector<battle::DeckEntry>& deck,
     battle::DecisionRandom& random,
@@ -315,6 +468,13 @@ const BossRelicOffer* BossRewards::Open(
   return &*record;
 }
 
+/***************************************************************************
+  函数名称：BossRewards::Choose
+  功    能：确认首领遗物及目标牌。
+  输入参数：boss：当前首领；relic：遗物；deck：玩家永久牌组；stampTarget：状态标记目标。
+  返 回 值：选择结果，选项无效时为空。
+  说    明：检查候选及相关牌组目标。
+ ***************************************************************************/
 std::optional<BossRelicChoice> BossRewards::Choose(
     StageBoss boss, RelicDefinitionId relic,
     const std::vector<battle::DeckEntry>& deck,

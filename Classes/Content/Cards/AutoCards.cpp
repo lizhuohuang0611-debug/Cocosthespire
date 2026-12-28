@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：AutoCards.cpp
+  功    能：实现配置自动打出类卡牌的触发条件和效果。
+  调用关系：由游戏内容模块编译，主要使用 AdvancedCards、Definitions 中的声明。
+  说    明：本文件属于游戏内容模块，负责配置自动打出类卡牌的触发条件和效果。
+ ***************************************************************************/
 #include "Content/Cards/AdvancedCards.h"
 
 #include <map>
@@ -15,26 +21,64 @@ using battle::CardTiming;
 using battle::CardTriggerSpec;
 using std::to_string;
 
+/***************************************************************************
+  函数名称：I
+  功    能：将局部编号转换为战士卡池中的定义编号。
+  输入参数：number：池内编号。
+  返 回 值：对应的卡牌定义编号。
+  说    明：使用 CardId 拼接卡池和局部编号。
+ ***************************************************************************/
 constexpr CardDefinitionId I(std::uint16_t number) {
   return CardId(CardPool::Ironclad, number);
 }
+/***************************************************************************
+  函数名称：S
+  功    能：将局部编号转换为猎手卡池中的定义编号。
+  输入参数：number：池内编号。
+  返 回 值：对应的卡牌定义编号。
+  说    明：使用 CardId 拼接卡池和局部编号。
+ ***************************************************************************/
 constexpr CardDefinitionId S(std::uint16_t number) {
   return CardId(CardPool::Silent, number);
 }
 constexpr auto kNostalgia = CardId(CardPool::Colorless, 65);
 constexpr char kSlyChoice[] = "选1张手中的技能牌，使其本回合获得奇巧";
 
+/***************************************************************************
+  函数名称：Trigger
+  功    能：构造触发器的效果规格。
+  输入参数：timing：触发时机；response：触发后的响应方式；amount：本次数值变化量，默认为 1。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec Trigger(CardTiming timing, CardResponse response,
                             int amount = 1) {
   return {TargetBinding::Actor, CardTriggerSpec{timing, response, amount}};
 }
 
+/***************************************************************************
+  类型名称：Entry
+  功    能：保存条目相关的卡牌形态、文本。
+  说    明：包含 form、text 字段。
+ ***************************************************************************/
 struct Entry {
   CardForm form;
   std::string text;
 };
+/***************************************************************************
+  类型名称：Forms
+  功    能：为形态定义类型别名。
+  说    明：对应 std::map<CardDefinitionId, Entry>，用于游戏内容中的形态。
+ ***************************************************************************/
 using Forms = std::map<CardDefinitionId, Entry>;
 
+/***************************************************************************
+  函数名称：BuildForms
+  功    能：计算形态中的构造形态。
+  输入参数：up：是否使用升级形态。
+  返 回 值：形态。
+  说    明：处理过程中调用 Self、HitAll、add。
+ ***************************************************************************/
 Forms BuildForms(bool up) {
   Forms forms;
   const auto add = [&](CardDefinitionId id, CardForm form, std::string text) {
@@ -106,6 +150,13 @@ Forms BuildForms(bool up) {
   return forms;
 }
 
+/***************************************************************************
+  函数名称：ByLevel
+  功    能：取得按等级。
+  输入参数：up：是否使用升级形态。
+  返 回 值：形态的引用。
+  说    明：处理过程中调用 BuildForms。
+ ***************************************************************************/
 const Forms& ByLevel(bool up) {
   static const Forms base = BuildForms(false);
   static const Forms plus = BuildForms(true);
@@ -113,6 +164,13 @@ const Forms& ByLevel(bool up) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：RegisterAutoCards
+  功    能：登记自动卡牌的卡牌定义。
+  输入参数：entries：待登记的条目。
+  返 回 值：无。
+  说    明：处理过程中调用 ByLevel、priced。
+ ***************************************************************************/
 void RegisterAutoCards(std::vector<CardInfo>& entries) {
   // 只从完整目录元数据构造白名单，包括其他卡组和本批次尚未填入形态的技能。
   std::vector<CardDefinitionId> skills;
@@ -135,12 +193,26 @@ void RegisterAutoCards(std::vector<CardInfo>& entries) {
   }
 }
 
+/***************************************************************************
+  函数名称：DescribeAutoCards
+  功    能：生成自动卡牌的说明文本。
+  输入参数：id：卡牌定义编号；upgraded：是否使用升级形态。
+  返 回 值：用于界面展示的中文说明。
+  说    明：处理过程中调用 ByLevel。
+ ***************************************************************************/
 std::string DescribeAutoCards(CardDefinitionId id, bool upgraded) {
   const auto& forms = ByLevel(upgraded);
   const auto it = forms.find(id);
   return it == forms.end() ? std::string{} : it->second.text;
 }
 
+/***************************************************************************
+  函数名称：AutoCardsChoice
+  功    能：取得自动卡牌选择。
+  输入参数：id：卡牌定义编号；未命名参数：标志；index：目标索引。
+  返 回 值：自动卡牌选择对应的文本。
+  说    明：处理过程中调用 S。
+ ***************************************************************************/
 std::string AutoCardsChoice(CardDefinitionId id, bool, std::size_t index) {
   return id == S(220) && index == 0 ? kSlyChoice : "";
 }

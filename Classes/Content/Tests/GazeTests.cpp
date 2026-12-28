@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：GazeTests.cpp
+  功    能：验证Gaze相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 RuntimeEffectSystem、BattleContent、CardRewards 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -26,10 +33,24 @@ constexpr auto kEye = BossRelicId(StageBoss::Medusa, 1);
 constexpr auto kBell = BossRelicId(StageBoss::Giant, 2);
 constexpr PlayerId kA{1}, kB{2};
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：CheckGenerationGate
+  功    能：验证生成条件的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 FindCardInfo、BattleContent、Check。
+ ***************************************************************************/
 void CheckGenerationGate() {
   const auto* card = FindCardInfo(kTemptation);
   const auto* def = BattleContent().findCard(kTemptation);
@@ -92,24 +113,52 @@ void CheckGenerationGate() {
   }
 }
 
+/***************************************************************************
+  函数名称：Stacks
+  功    能：查询指定状态的层数。
+  输入参数：player：玩家席位标识；type：状态类型编号，默认为 kPetrifyStatus。
+  返 回 值：该状态的层数。
+  说    明：供Gaze相关用例使用。
+ ***************************************************************************/
 int Stacks(const PlayerView& player, StatusTypeId type = kPetrifyStatus) {
   for (const auto& status : player.combatant.statuses)
     if (status.type == type) return status.stacks;
   return 0;
 }
 
+/***************************************************************************
+  函数名称：Temptations
+  功    能：获取诱惑信息。
+  输入参数：cards：参与处理的卡牌集合。
+  返 回 值：诱惑。
+  说    明：供Gaze相关用例使用。
+ ***************************************************************************/
 int Temptations(const std::vector<CardView>& cards) {
   return static_cast<int>(std::count_if(
       cards.begin(), cards.end(),
       [](const auto& card) { return card.definition == kTemptation; }));
 }
 
+/***************************************************************************
+  函数名称：HasCard
+  功    能：检查是否存在牌。
+  输入参数：cards：参与处理的卡牌集合；id：卡牌实例编号。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：供Gaze相关用例使用。
+ ***************************************************************************/
 bool HasCard(const std::vector<CardView>& cards, CardInstanceId id) {
   return std::any_of(cards.begin(), cards.end(),
                      [id](const auto& card) { return card.id == id; });
 }
 
 // 使用正式注册表和战斗命令。长回归提高生命上限，不预置诱惑、石化或牌堆顺序。
+/***************************************************************************
+  函数名称：Hero
+  功    能：获取角色信息。
+  输入参数：id：玩家身份；relics：遗物；filler：卡牌定义编号参数，默认为 kStrike。
+  返 回 值：玩家入场配置。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 PlayerSetup Hero(PlayerId id, std::vector<RelicDefinitionId> relics,
                  CardDefinitionId filler = kStrike) {
   return {id,
@@ -120,11 +169,23 @@ PlayerSetup Hero(PlayerId id, std::vector<RelicDefinitionId> relics,
           std::move(relics)};
 }
 
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的核心、状态帧。
+  说    明：通过 Seat、Drawn、Send 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   BattleSystem core{BattleContent()};
   BattleFrame frame{};
   ClientSequence sequences[2]{};
 
+  /***************************************************************************
+    函数名称：Fight
+    功    能：初始化 Fight 对象，接收玩家。
+    输入参数：players：参与本局的玩家列表。
+    返 回 值：无。
+    说    明：处理过程中调用 BossLineup、Check、core.start。
+   ***************************************************************************/
   explicit Fight(std::vector<PlayerSetup> players) {
     const auto lineup = BossLineup(StageBoss::Taotie, players.size());
     Check(!lineup.empty(), "缺少战斗目标");
@@ -134,9 +195,23 @@ struct Fight {
     frame = std::move(*start.update.frame);
   }
 
+  /***************************************************************************
+    函数名称：Seat
+    功    能：获取席位信息。
+    输入参数：seat：当前席位，默认为 0。
+    返 回 值：玩家视图的引用。
+    说    明：以 frame.snapshot.players.at(seat) 为依据。
+   ***************************************************************************/
   const PlayerView& Seat(std::size_t seat = 0) const {
     return frame.snapshot.players.at(seat);
   }
+  /***************************************************************************
+    函数名称：Drawn
+    功    能：已抽到的牌。
+    输入参数：seat：当前席位，默认为 0。
+    返 回 值：已抽到的牌。
+    说    明：处理过程中调用 Seat。
+   ***************************************************************************/
   int Drawn(std::size_t seat = 0) const {
     int count = 0;
     for (const auto& event : frame.events) {
@@ -145,6 +220,13 @@ struct Fight {
     }
     return count;
   }
+  /***************************************************************************
+    函数名称：Send
+    功    能：发送测试消息。
+    输入参数：seat：当前席位；command：待提交的战斗操作。
+    返 回 值：无。
+    说    明：处理过程中调用 Seat、core.submit、Check。
+   ***************************************************************************/
   void Send(std::size_t seat, BattleCommand command) {
     const auto player = Seat(seat).player;
     const auto n = ++sequences[seat];
@@ -155,6 +237,13 @@ struct Fight {
           "诱惑或跨轮战斗命令结算失败");
     frame = std::move(*update.frame);
   }
+  /***************************************************************************
+    函数名称：Next
+    功    能：推进测试中的下一步。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Send、Check。
+   ***************************************************************************/
   void Next() {
     const auto round = frame.snapshot.stamp.round;
     for (std::size_t i = 0; i < frame.snapshot.players.size(); ++i)
@@ -163,6 +252,13 @@ struct Fight {
   }
 };
 
+/***************************************************************************
+  函数名称：CheckRounds
+  功    能：验证轮次的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Hero、player.permanentDeck.resize。
+ ***************************************************************************/
 void CheckRounds() {
   // R222 抽到时回 1 能量，借此验证诱惑确实经过实抽触发器。加长牌堆隔离洗回与新发牌。
   constexpr auto rhythm = CardId(CardPool::Ronin, 222);
@@ -255,6 +351,13 @@ void CheckRounds() {
         "新战斗应重新触发蛇瞳，不能继承旧战斗牌或石化");
 }
 
+/***************************************************************************
+  函数名称：CheckLimits
+  功    能：验证限制的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Hero、Check、dry.Drawn。
+ ***************************************************************************/
 void CheckLimits() {
   auto empty = Hero(kA, {kEye});
   empty.permanentDeck.clear();
@@ -307,6 +410,13 @@ void CheckLimits() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckRelicOrder
+  功    能：验证遗物顺序的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Hero、Check。
+ ***************************************************************************/
 void CheckRelicOrder() {
   // 让第 4 轮从 4 张保留牌（含首轮诱惑）开始，正常抽至 9 张，验证最后一格归属。
   constexpr auto filler = CardId(CardPool::Colorless, 46);  // 心神不宁
@@ -357,6 +467,13 @@ void CheckRelicOrder() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行Gaze相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckGenerationGate();

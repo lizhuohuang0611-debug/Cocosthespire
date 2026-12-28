@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：CampaignTests.cpp
+  功    能：验证Campaign相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 AdventureRun、AdventureSave、Dragon 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <iostream>
 #include <map>
@@ -17,17 +24,43 @@ constexpr PlayerId a{1}, b{2};
 constexpr BattleId first{1}, second{2}, third{3};
 const AdventureSeat warrior{a, kIroncladCharacter};
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  类型名称：FirstPick
+  功    能：组织首个选择的均匀索引。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct FirstPick final : DecisionRandom {
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：n：32 位无符号整数参数。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：以 0 为依据。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t n) override {
     Check(n > 0, "空候选不应抽取");
     return 0;
   }
 };
 
+/***************************************************************************
+  函数名称：Map
+  功    能：获取地图信息。
+  输入参数：stage：当前章节；types：允许的类型；boss：当前首领，默认为 StageBoss::Taotie。
+  返 回 值：本章地图及房间连接关系。
+  说    明：供Campaign相关用例使用。
+ ***************************************************************************/
 StageMap Map(int stage, std::initializer_list<RoomType> types,
              StageBoss boss = StageBoss::Taotie) {
   StageMap map;
@@ -42,6 +75,13 @@ StageMap Map(int stage, std::initializer_list<RoomType> types,
 }
 
 // 压测构筑仅为稳定复现交易、奖励和转阶段；每一击都由正式的打击+结算。
+/***************************************************************************
+  函数名称：Fixture
+  功    能：取得测试环境。
+  输入参数：player：玩家身份；hp：当前生命值，默认为 600。
+  返 回 值：冒险席位。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 AdventureSeat Fixture(PlayerId player, int hp = 600) {
   AncientResult initial{
       ancient::C01,
@@ -51,6 +91,13 @@ AdventureSeat Fixture(PlayerId player, int hp = 600) {
   return {player, kIroncladCharacter, initial};
 }
 
+/***************************************************************************
+  函数名称：Win
+  功    能：胜利。
+  输入参数：run：所属的冒险会话。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void Win(AdventureRun& run) {
   std::map<PlayerId, ClientSequence> seq;
   for (int i = 0; i < 500; ++i) {
@@ -87,6 +134,13 @@ void Win(AdventureRun& run) {
   throw std::runtime_error("战斗步数超限");
 }
 
+/***************************************************************************
+  函数名称：Skip
+  功    能：跳过。
+  输入参数：run：所属的冒险会话；battle：战斗场次；player：玩家身份。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、run.OpenCards、run.ChooseCard。
+ ***************************************************************************/
 void Skip(AdventureRun& run, BattleId battle, PlayerId player) {
   FirstPick random;
   Check(run.OpenCards(battle, player, random) &&
@@ -95,6 +149,13 @@ void Skip(AdventureRun& run, BattleId battle, PlayerId player) {
         "战后选牌重复确认");
 }
 
+/***************************************************************************
+  函数名称：CheckTransactions
+  功    能：验证交易的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Fixture、Map、Check。
+ ***************************************************************************/
 void CheckTransactions() {
   AdventureRun run({Fixture(a, 510), Fixture(b)},
                    Map(1, {RoomType::Shop, RoomType::Monster}), 97);
@@ -137,6 +198,13 @@ void CheckTransactions() {
         "离店仍可购买");
 }
 
+/***************************************************************************
+  函数名称：CheckFullPotionPurchase
+  功    能：验证已满药水购买的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Fixture、Map、Check。
+ ***************************************************************************/
 void CheckFullPotionPurchase() {
   auto seat = Fixture(a, 510);
   seat.ancient->potionRequest = Rarity::Common;
@@ -160,6 +228,13 @@ void CheckFullPotionPurchase() {
         "腾位后未能成功购买");
 }
 
+/***************************************************************************
+  函数名称：CheckChaosRefillCheckpoint
+  功    能：验证混沌补充检查点的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Fixture、Map、Check。
+ ***************************************************************************/
 void CheckChaosRefillCheckpoint() {
   auto seat = Fixture(a);
   seat.ancient->potionRequest = Rarity::Rare;
@@ -182,6 +257,13 @@ void CheckChaosRefillCheckpoint() {
         "混沌补给结果或随机位置未随存档保存");
 }
 
+/***************************************************************************
+  函数名称：CheckCauldron
+  功    能：验证大锅的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckCauldron() {
   for (unsigned seed = 0; seed < 60; ++seed) {
     auto seat = Fixture(a, 510);
@@ -216,6 +298,13 @@ void CheckCauldron() {
   throw std::runtime_error("缺少大锅货架样本");
 }
 
+/***************************************************************************
+  函数名称：CheckBossGate
+  功    能：验证首领条件的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Map、Fixture、Check。
+ ***************************************************************************/
 void CheckBossGate() {
   const auto map = Map(1, {RoomType::Boss});
   AdventureRun run({Fixture(a), Fixture(b)}, map, 292);
@@ -260,6 +349,13 @@ void CheckBossGate() {
         "黑曜胃石未按本人普通战跳过触发");
 }
 
+/***************************************************************************
+  函数名称：CheckEventRetry
+  功    能：验证事件重试的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckEventRetry() {
   const auto map = Map(1, {RoomType::Shop, RoomType::Event, RoomType::Monster,
                            RoomType::Monster});
@@ -301,6 +397,13 @@ void CheckEventRetry() {
   throw std::runtime_error("测试种子未覆盖磨具摊");
 }
 
+/***************************************************************************
+  函数名称：CheckMirrorAndPrices
+  功    能：验证镜像与价格的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckMirrorAndPrices() {
   auto seat = Fixture(a);
   const auto strike = CardId(CardPool::Ironclad, 1);
@@ -402,6 +505,13 @@ void CheckMirrorAndPrices() {
   throw std::runtime_error("缺少会员货架样本");
 }
 
+/***************************************************************************
+  函数名称：CheckFinalEvents
+  功    能：验证最终事件的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 EventCatalog、GenerateStageMap、Check。
+ ***************************************************************************/
 void CheckFinalEvents() {
   for (const auto id :
        {EventId::F01, EventId::F02, EventId::F03, EventId::F04, EventId::F05}) {
@@ -492,6 +602,13 @@ void CheckFinalEvents() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckDragonDefeat
+  功    能：验证巨龙战败的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 GenerateStageMap、Check、run.Enter。
+ ***************************************************************************/
 void CheckDragonDefeat() {
   AdventureRun run({warrior}, GenerateStageMap(4, 7).value(), 7);
   Check(run.Enter(1) && run.Camp(a, CampAction::Rest) && run.Enter(3) &&
@@ -510,6 +627,13 @@ void CheckDragonDefeat() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行Campaign相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckTransactions();

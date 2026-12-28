@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：Theme.cpp
+  功    能：实现提供界面颜色、文字和控件样式。
+  调用关系：BattleScene、BossTestScene、CardLibraryScene 引用本文件的实现，
+            主要使用 Art、MusicManager、Constants 中的声明。
+  说    明：对应 Theme.h 的接口，文件内辅助逻辑服务于提供界面颜色、文字和控件样式。
+ ***************************************************************************/
 #include "UI/Theme.h"
 #include "UI/Art.h"
 
@@ -12,6 +19,13 @@ namespace cocosthespire {
 namespace theme {
 namespace {
 
+/***************************************************************************
+  函数名称：IsVisibleInTree
+  功    能：判断是否可见中的树。
+  输入参数：node：当前章节的房间编号。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 current->getParent、current->isVisible。
+ ***************************************************************************/
 bool IsVisibleInTree(const Node* node) {
   for (const Node* current = node; current != nullptr;
        current = current->getParent()) {
@@ -44,18 +58,39 @@ const Color4F kPanelFill(0.068f, 0.054f, 0.065f, 0.98f);
 const Color4F kPanelBorder(0.46f, 0.35f, 0.23f, 0.86f);
 const Color4F kPanelFillLight(0.124f, 0.096f, 0.098f, 0.98f);
 
+/***************************************************************************
+  函数名称：SetLabelColor
+  功    能：设置标签颜色。
+  输入参数：label：待更新的标签；color：显示颜色。
+  返 回 值：无。
+  说    明：处理过程中调用 label->setTextColor、Color4B。
+ ***************************************************************************/
 void SetLabelColor(Label* label, const Color3B& color) {
   if (label != nullptr) {
     label->setTextColor(Color4B(color.r, color.g, color.b, 255));
   }
 }
 
+/***************************************************************************
+  函数名称：FitLabelToBox
+  功    能：将标签缩放到给定矩形范围内。
+  输入参数：label：待更新的标签；width：宽度；height：高度。
+  返 回 值：无。
+  说    明：根据可用宽度和高度调整显示比例。
+ ***************************************************************************/
 void FitLabelToBox(Label* label, float width, float height) {
   const auto size = label->getContentSize();
   label->setScale(std::min({1.f, width / std::max(1.f, size.width),
                             height / std::max(1.f, size.height)}));
 }
 
+/***************************************************************************
+  函数名称：MakeCardLabel
+  功    能：构造牌标签。
+  输入参数：text：待处理的文本；size：本次处理的大小；color：显示颜色。
+  返 回 值：标签指针。
+  说    明：处理过程中调用 Label::createWithTTF、Label::createWithSystemFont、SetLabelColor。
+ ***************************************************************************/
 Label* MakeCardLabel(const std::string& text, float size,
                      const Color3B& color) {
   auto* label = Label::createWithTTF(text, kCardFont, size);
@@ -66,6 +101,13 @@ Label* MakeCardLabel(const std::string& text, float size,
   return label;
 }
 
+/***************************************************************************
+  函数名称：MakeLabel
+  功    能：计算标签中的构造标签。
+  输入参数：text：待处理的文本；size：本次处理的大小；color：显示颜色。
+  返 回 值：标签指针。
+  说    明：处理过程中调用 Label::createWithTTF、MakeCardLabel、SetLabelColor。
+ ***************************************************************************/
 Label* MakeLabel(const std::string& text, float size, const Color3B& color) {
   auto* label = Label::createWithTTF(text, kFontName, size);
   if (!label) return MakeCardLabel(text, size, color);
@@ -74,6 +116,13 @@ Label* MakeLabel(const std::string& text, float size, const Color3B& color) {
   return label;
 }
 
+/***************************************************************************
+  函数名称：MakeWrappedLabel
+  功    能：构造换行标签。
+  输入参数：text：待处理的文本；size：本次处理的大小；width：宽度；color：显示颜色。
+  返 回 值：标签指针。
+  说    明：处理过程中调用 Label::createWithTTF、Size、Label::createWithSystemFont。
+ ***************************************************************************/
 Label* MakeWrappedLabel(const std::string& text, float size, float width,
                         const Color3B& color) {
   auto* label = Label::createWithTTF(text, kFontName, size, Size(width, 0),
@@ -90,10 +139,24 @@ Label* MakeWrappedLabel(const std::string& text, float size, float width,
   return label;
 }
 
+/***************************************************************************
+  函数名称：ToColor4F
+  功    能：转为颜色4F。
+  输入参数：color：显示颜色；alpha：数值参数。
+  返 回 值：颜色4F。
+  说    明：处理过程中调用 Color4F。
+ ***************************************************************************/
 Color4F ToColor4F(const Color3B& color, float alpha) {
   return Color4F(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f, alpha);
 }
 
+/***************************************************************************
+  函数名称：LerpColor
+  功    能：取得插值颜色。
+  输入参数：a：颜色3B参数 a；b：颜色3B参数 b；t：数值参数。
+  返 回 值：颜色3B。
+  说    明：处理过程中调用 Color3B。
+ ***************************************************************************/
 Color3B LerpColor(const Color3B& a, const Color3B& b, float t) {
   t = std::max(0.0f, std::min(1.0f, t));
   return Color3B(static_cast<GLubyte>(a.r + (b.r - a.r) * t),
@@ -101,6 +164,13 @@ Color3B LerpColor(const Color3B& a, const Color3B& b, float t) {
                  static_cast<GLubyte>(a.b + (b.b - a.b) * t));
 }
 
+/***************************************************************************
+  函数名称：FillRoundRect
+  功    能：填充轮次矩形。
+  输入参数：node：当前章节的房间编号；rect：目标矩形；radius：半径；color：显示颜色。
+  返 回 值：无。
+  说    明：处理过程中调用 node->drawSolidRect、Vec2、rect.getMaxX。
+ ***************************************************************************/
 void FillRoundRect(DrawNode* node, const Rect& rect, float radius,
                    const Color4F& color) {
   const float max_radius = std::min(rect.size.width, rect.size.height) * 0.5f;
@@ -124,6 +194,13 @@ void FillRoundRect(DrawNode* node, const Rect& rect, float radius,
                         radius, 0, 18, color);
 }
 
+/***************************************************************************
+  函数名称：StrokeRoundRect
+  功    能：描边轮次矩形。
+  输入参数：node：当前章节的房间编号；rect：目标矩形；radius：半径；color：显示颜色；width：宽度。
+  返 回 值：无。
+  说    明：处理过程中调用 node->drawRect、Vec2、rect.getMaxX。
+ ***************************************************************************/
 void StrokeRoundRect(DrawNode* node, const Rect& rect, float radius,
                      const Color4F& color, float width) {
   const float max_radius = std::min(rect.size.width, rect.size.height) * 0.5f;
@@ -150,6 +227,14 @@ void StrokeRoundRect(DrawNode* node, const Rect& rect, float radius,
   node->drawSegment(p7, p0, width, color);
 }
 
+/***************************************************************************
+  函数名称：DrawPanel
+  功    能：抽牌面板。
+  输入参数：node：当前章节的房间编号；rect：目标矩形；radius：半径；fill：填充颜色；
+            border：颜色4F参数。
+  返 回 值：无。
+  说    明：处理过程中调用 FillRoundRect。
+ ***************************************************************************/
 void DrawPanel(DrawNode* node, const Rect& rect, float radius,
                const Color4F& fill, const Color4F& border) {
   FillRoundRect(node, rect, radius, border);
@@ -158,6 +243,13 @@ void DrawPanel(DrawNode* node, const Rect& rect, float radius,
   FillRoundRect(node, inner, radius - 1.5f, fill);
 }
 
+/***************************************************************************
+  函数名称：CardColor
+  功    能：取得牌颜色。
+  输入参数：type：要处理的类别。
+  返 回 值：颜色3B。
+  说    明：处理过程中调用 Color3B。
+ ***************************************************************************/
 Color3B CardColor(CardType type) {
   switch (type) {
     case CardType::kAttack:
@@ -174,6 +266,13 @@ Color3B CardColor(CardType type) {
   return Color3B(60, 64, 76);
 }
 
+/***************************************************************************
+  函数名称：CardRarityColor
+  功    能：取得牌稀有度颜色。
+  输入参数：rarity：稀有度。
+  返 回 值：颜色3B。
+  说    明：处理过程中调用 Color3B。
+ ***************************************************************************/
 Color3B CardRarityColor(CardRarity rarity) {
   switch (rarity) {
     case CardRarity::kBasic:
@@ -192,10 +291,24 @@ Color3B CardRarityColor(CardRarity rarity) {
   return kOutline;
 }
 
+/***************************************************************************
+  函数名称：AddBackground
+  功    能：添加后台。
+  输入参数：parent：容纳控件的父节点。
+  返 回 值：无。
+  说    明：处理过程中调用 art::Background。
+ ***************************************************************************/
 void AddBackground(Node* parent) { art::Background(parent, "arena", 127); }
 
 }  // namespace theme
 
+/***************************************************************************
+  函数名称：FlatButton::Create
+  功    能：创建扁平按钮。
+  输入参数：text：待处理的文本；size：本次处理的大小；on_click：点击时调用的回调。
+  返 回 值：创建的扁平按钮节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 FlatButton* FlatButton::Create(const std::string& text, const Size& size,
                                const std::function<void()>& on_click) {
   auto* button = new (std::nothrow) FlatButton();
@@ -207,6 +320,13 @@ FlatButton* FlatButton::Create(const std::string& text, const Size& size,
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FlatButton::Init
+  功    能：初始化扁平按钮的界面节点和交互状态。
+  输入参数：text：待处理的文本；size：本次处理的大小；on_click：点击时调用的回调。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：处理过程中调用 Node::init、setContentSize、setAnchorPoint。
+ ***************************************************************************/
 bool FlatButton::Init(const std::string& text, const Size& size,
                       const std::function<void()>& on_click) {
   if (!Node::init()) {
@@ -227,6 +347,13 @@ bool FlatButton::Init(const std::string& text, const Size& size,
   return true;
 }
 
+/***************************************************************************
+  函数名称：FlatButton::SetText
+  功    能：设置文本。
+  输入参数：text：待处理的文本。
+  返 回 值：无。
+  说    明：处理过程中调用 label_->setString、Redraw。
+ ***************************************************************************/
 void FlatButton::SetText(const std::string& text) {
   if (label_ != nullptr) {
     label_->setString(text);
@@ -234,6 +361,13 @@ void FlatButton::SetText(const std::string& text) {
   }
 }
 
+/***************************************************************************
+  函数名称：FlatButton::SetEnabled
+  功    能：设置启用。
+  输入参数：enabled：是否启用。
+  返 回 值：无。
+  说    明：处理过程中调用 Redraw。
+ ***************************************************************************/
 void FlatButton::SetEnabled(bool enabled) {
   enabled_ = enabled;
   if (!enabled) {
@@ -243,11 +377,25 @@ void FlatButton::SetEnabled(bool enabled) {
   Redraw();
 }
 
+/***************************************************************************
+  函数名称：FlatButton::SetAccent
+  功    能：设置强调。
+  输入参数：accent：是否强调。
+  返 回 值：无。
+  说    明：处理过程中调用 Redraw。
+ ***************************************************************************/
 void FlatButton::SetAccent(bool accent) {
   accent_ = accent;
   Redraw();
 }
 
+/***************************************************************************
+  函数名称：FlatButton::SetGothicMenuStyle
+  功    能：设置哥特式菜单样式。
+  输入参数：caption：字符串参数。
+  返 回 值：无。
+  说    明：处理过程中调用 getContentSize、art::Tile、background_->removeFromParent。
+ ***************************************************************************/
 void FlatButton::SetGothicMenuStyle(const std::string& caption) {
   if (gothic_menu_) return;
   gothic_menu_ = true;
@@ -276,6 +424,13 @@ void FlatButton::SetGothicMenuStyle(const std::string& caption) {
   Redraw();
 }
 
+/***************************************************************************
+  函数名称：FlatButton::SetFontSize
+  功    能：设置字体尺寸。
+  输入参数：size：本次处理的大小。
+  返 回 值：无。
+  说    明：处理过程中调用 label_->setTTFConfig、TTFConfig、Redraw。
+ ***************************************************************************/
 void FlatButton::SetFontSize(float size) {
   font_size_ = size;
   if (label_ != nullptr) {
@@ -285,6 +440,13 @@ void FlatButton::SetFontSize(float size) {
   }
 }
 
+/***************************************************************************
+  函数名称：FlatButton::Redraw
+  功    能：重新绘制扁平按钮。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 getContentSize、background_->stopAllActions、Color3B。
+ ***************************************************************************/
 void FlatButton::Redraw() {
   if (background_ == nullptr) {
     return;
@@ -338,11 +500,25 @@ void FlatButton::Redraw() {
   label_->setPosition(0, pressed_ ? -2.0f : 0.0f);
 }
 
+/***************************************************************************
+  函数名称：FlatButton::HitTest
+  功    能：命中测试。
+  输入参数：world_point：世界坐标系中的位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 theme::IsVisibleInTree、local_rect_.containsPoint、convertToNodeSpace。
+ ***************************************************************************/
 bool FlatButton::HitTest(const Vec2& world_point) const {
   return theme::IsVisibleInTree(this) &&
          local_rect_.containsPoint(convertToNodeSpace(world_point));
 }
 
+/***************************************************************************
+  函数名称：FlatButton::onEnter
+  功    能：进入场景树时处理扁平按钮的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 Cocos2d-x 在节点进入场景树时调用。
+ ***************************************************************************/
 void FlatButton::onEnter() {
   Node::onEnter();
   auto* dispatcher = Director::getInstance()->getEventDispatcher();
@@ -401,6 +577,13 @@ void FlatButton::onEnter() {
   dispatcher->addEventListenerWithSceneGraphPriority(mouse_listener_, this);
 }
 
+/***************************************************************************
+  函数名称：FlatButton::onExit
+  功    能：离开场景树时处理扁平按钮的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 Cocos2d-x 在节点退出场景树时调用。
+ ***************************************************************************/
 void FlatButton::onExit() {
   auto* dispatcher = Director::getInstance()->getEventDispatcher();
   if (touch_listener_ != nullptr) {
@@ -414,6 +597,13 @@ void FlatButton::onExit() {
   Node::onExit();
 }
 
+/***************************************************************************
+  函数名称：CreateMusicToggleButton
+  功    能：创建音乐切换按钮。
+  输入参数：parent：容纳控件的父节点；position：目标位置；size：本次处理的大小。
+  返 回 值：创建的音乐切换按钮节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 FlatButton* CreateMusicToggleButton(Node* parent, const Vec2& position,
                                     const Size& size) {
   auto* button = FlatButton::Create("", size, nullptr);

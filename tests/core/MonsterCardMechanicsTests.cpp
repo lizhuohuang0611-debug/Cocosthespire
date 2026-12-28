@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：MonsterCardMechanicsTests.cpp
+  功    能：验证怪物牌Mechanics相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 ActionExecutor、DamageAction、DrawCardsAction 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <iostream>
 #include <iterator>
@@ -24,15 +31,34 @@ using namespace cts::battle;
 namespace f = cts::test::event_fixture;
 constexpr EntityId kActor{101}, kAlly{102}, kEnemy{201};
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：condition：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  类型名称：Game
+  功    能：保存游戏相关的注册表、状态、执行器。
+  说    明：通过 Add、Card、Events 提供相关操作。
+ ***************************************************************************/
 struct Game {
   f::Registry registry;
   BattleState state;
   ActionExecutor executor{state};
 
+  /***************************************************************************
+    函数名称：Game
+    功    能：初始化 Game 对象，接收机制、双人。
+    输入参数：mechanic：需要判断的特殊机制；duo：是否双人，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 state.events.Enable、addPlayer。
+   ***************************************************************************/
   explicit Game(MonsterMechanic mechanic, bool duo = false) {
     state.stamp = {f::kBattle, 1, 0};
     state.phase = BattlePhase::PlayerAction;
@@ -54,6 +80,14 @@ struct Game {
     enemy.hp = enemy.maxHp = 300;
   }
 
+  /***************************************************************************
+    函数名称：Add
+    功    能：向游戏添加卡牌实例编号列表。
+    输入参数：zone：指定的牌区；owner：玩家身份，默认为 f::kA；definition：卡牌定义编号，
+              默认为 f::kStrike。
+    返 回 值：对应的卡牌实例编号。
+    说    明：由 Game 提供，使用当前实例的状态。
+   ***************************************************************************/
   CardInstanceId Add(std::vector<CardInstanceId>& zone, PlayerId owner = f::kA,
                      CardDefinitionId definition = f::kStrike) {
     const auto id = CardInstanceId{state.nextCardInstanceId++};
@@ -62,6 +96,13 @@ struct Game {
     return id;
   }
 
+  /***************************************************************************
+    函数名称：Card
+    功    能：获取牌信息。
+    输入参数：id：卡牌实例编号。
+    返 回 值：卡牌实例的引用。
+    说    明：处理过程中调用 Require。
+   ***************************************************************************/
   CardInstance& Card(CardInstanceId id) {
     const auto it =
         std::find_if(state.cardInstances.begin(), state.cardInstances.end(),
@@ -70,6 +111,13 @@ struct Game {
     return *it;
   }
 
+  /***************************************************************************
+    函数名称：Events
+    功    能：获取事件信息。
+    输入参数：无。
+    返 回 值：事件列表。
+    说    明：处理过程中调用 state.events.BuildBatch。
+   ***************************************************************************/
   template <class Event>
   std::vector<Event> Events() const {
     std::vector<Event> found;
@@ -80,6 +128,13 @@ struct Game {
     return found;
   }
 
+  /***************************************************************************
+    函数名称：Run
+    功    能：验证怪物牌Mechanics的行为。
+    输入参数：action：待执行的行为，按值移交所有权。
+    返 回 值：无。
+    说    明：处理过程中调用 Require、executor.runUntilBlocked、executor.lastFault。
+   ***************************************************************************/
   void Run(std::unique_ptr<GameAction> action) {
     executor.begin(std::move(action));
     Require(executor.runUntilBlocked() == ExecutorState::Idle &&
@@ -87,6 +142,13 @@ struct Game {
             "Expected successful action chain");
   }
 
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：id：卡牌实例编号；targets：按选择顺序提供的目标集合。
+    返 回 值：出牌是否结算、等待选择、被拒绝或发生故障。
+    说    明：处理过程中调用 PlayCardSystem::TryPlay、registry.findCard、Card。
+   ***************************************************************************/
   PlayCardResult Play(CardInstanceId id, std::vector<EntityId> targets) {
     return PlayCardSystem::TryPlay(executor, f::kA, id,
                                    *registry.findCard(Card(id).definition),
@@ -94,6 +156,13 @@ struct Game {
   }
 };
 
+/***************************************************************************
+  函数名称：CheckShatter
+  功    能：验证碎裂的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 build、DrawSystem::ShuffleInitialDeck、Require。
+ ***************************************************************************/
 void CheckShatter() {
   Game game(MonsterMechanic::Shatter, true);
   Game baseline(MonsterMechanic::None, true);
@@ -233,6 +302,13 @@ void CheckShatter() {
       "An empty discard cannot trigger Shatter or another reshuffle event");
 }
 
+/***************************************************************************
+  函数名称：CheckInfection
+  功    能：验证感染的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Add、game.Card、Require。
+ ***************************************************************************/
 void CheckInfection() {
   Game game(MonsterMechanic::Infection, true);
   auto& player = game.state.players[0];
@@ -303,6 +379,13 @@ void CheckInfection() {
       "Selected movement commits the same leaving-hand cleanup without a play penalty");
 }
 
+/***************************************************************************
+  函数名称：CheckEdgeAndFatalInfection
+  功    能：验证边与致命感染的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 guarded.Add、guarded.Card、Require。
+ ***************************************************************************/
 void CheckEdgeAndFatalInfection() {
   Game guarded(MonsterMechanic::None);
   auto& player = guarded.state.players.front();
@@ -338,6 +421,13 @@ void CheckEdgeAndFatalInfection() {
       "Lethal infection cuts the original effect and replay without ending the survivor's fight");
 }
 
+/***************************************************************************
+  函数名称：CheckPublicInfection
+  功    能：验证公开感染的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 f::Setup、battle.start、Require。
+ ***************************************************************************/
 void CheckPublicInfection() {
   f::Registry registry;
   registry.enemy.monster = MonsterMechanic::Infection;
@@ -413,6 +503,13 @@ void CheckPublicInfection() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行怪物牌Mechanics相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckShatter();

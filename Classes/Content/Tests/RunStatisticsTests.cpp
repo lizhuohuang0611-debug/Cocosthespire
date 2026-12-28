@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：RunStatisticsTests.cpp
+  功    能：验证整局冒险统计相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 AdventureRun、AdventureSave 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -18,10 +24,24 @@ const auto kBloodletting = CardId(CardPool::Ironclad, 216);
 const auto kPoison = CardId(CardPool::Silent, 114);
 const auto kBlock = CardId(CardPool::Silent, 115);
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Route
+  功    能：获取路线信息。
+  输入参数：stage：当前章节；types：允许的类型。
+  返 回 值：本章地图及房间连接关系。
+  说    明：供整局冒险统计相关用例使用。
+ ***************************************************************************/
 StageMap Route(int stage, std::initializer_list<RoomType> types) {
   StageMap map;
   map.stage = stage;
@@ -34,12 +54,26 @@ StageMap Route(int stage, std::initializer_list<RoomType> types) {
   return map;
 }
 
+/***************************************************************************
+  函数名称：Warrior
+  功    能：获取战士信息。
+  输入参数：deck：玩家永久牌组；hp：当前生命值，默认为 80；maxHp：生命上限，默认为 80。
+  返 回 值：冒险席位。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 AdventureSeat Warrior(std::vector<DeckEntry> deck, int hp = 80,
                       int maxHp = 80) {
   return {kWarrior, kIroncladCharacter,
           AncientResult{ancient::C01, std::move(deck), hp, maxHp}};
 }
 
+/***************************************************************************
+  函数名称：Enemy
+  功    能：获取敌人信息。
+  输入参数：snapshot：已发布的战斗状态快照。
+  返 回 值：对应的战斗实体编号。
+  说    明：处理过程中调用 Check。
+ ***************************************************************************/
 EntityId Enemy(const BattleSnapshot& snapshot) {
   const auto enemy =
       std::max_element(snapshot.enemies.begin(), snapshot.enemies.end(),
@@ -51,6 +85,14 @@ EntityId Enemy(const BattleSnapshot& snapshot) {
   return enemy->combatant.id;
 }
 
+/***************************************************************************
+  函数名称：Play
+  功    能：在测试战斗中打出指定卡牌。
+  输入参数：run：所属的冒险会话；player：玩家身份；n：客户端序号参数；face：牌面；
+            targets：按选择顺序提供的目标集合，默认为 {}。
+  返 回 值：命令及其序号。
+  说    明：处理过程中调用 run.Snapshot、Check。
+ ***************************************************************************/
 CommandEnvelope Play(const AdventureRun& run, PlayerId player, ClientSequence n,
                      DeckEntry face, std::vector<EntityId> targets = {}) {
   const auto s = run.Snapshot();
@@ -67,6 +109,13 @@ CommandEnvelope Play(const AdventureRun& run, PlayerId player, ClientSequence n,
           PlayCardCommand{card->id, std::move(targets)}};
 }
 
+/***************************************************************************
+  函数名称：Submit
+  功    能：向被测接口提交操作。
+  输入参数：run：所属的冒险会话；command：待提交的战斗操作。
+  返 回 值：战斗帧。
+  说    明：处理过程中调用 run.Submit、Check。
+ ***************************************************************************/
 BattleFrame Submit(AdventureRun& run, const CommandEnvelope& command) {
   auto update = run.Submit(command.claimedPlayer, command);
   Check(update.frame && !update.stopped && !update.results.empty() &&
@@ -75,11 +124,25 @@ BattleFrame Submit(AdventureRun& run, const CommandEnvelope& command) {
   return std::move(*update.frame);
 }
 
+/***************************************************************************
+  函数名称：EndTurn
+  功    能：计算战斗帧中的结束回合。
+  输入参数：run：所属的冒险会话；player：玩家身份；n：客户端序号参数。
+  返 回 值：战斗帧。
+  说    明：处理过程中调用 Submit、run.Snapshot。
+ ***************************************************************************/
 BattleFrame EndTurn(AdventureRun& run, PlayerId player, ClientSequence n) {
   return Submit(
       run, {run.Snapshot().stamp, player, CommandId{n}, n, EndTurnCommand{}});
 }
 
+/***************************************************************************
+  函数名称：Plays
+  功    能：计算64 位无符号整数中的出牌。
+  输入参数：seat：当前席位；face：牌面。
+  返 回 值：出牌。
+  说    明：供整局冒险统计相关用例使用。
+ ***************************************************************************/
 std::uint64_t Plays(const SeatStatistics& seat, DeckEntry face) {
   for (const auto& usage : seat.cards) {
     if (usage.card.definition == face.definition &&
@@ -89,6 +152,13 @@ std::uint64_t Plays(const SeatStatistics& seat, DeckEntry face) {
   return 0;
 }
 
+/***************************************************************************
+  函数名称：CheckLiveEventsAndRollback
+  功    能：验证存活事件与回滚的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Route、run.Statistics。
+ ***************************************************************************/
 void CheckLiveEventsAndRollback() {
   auto warrior = Warrior({{kReplay, true},
                           {kStrike, false},
@@ -217,6 +287,13 @@ void CheckLiveEventsAndRollback() {
       "legacy restore must create a fresh partial identity with current decks");
 }
 
+/***************************************************************************
+  函数名称：CheckAttackAssists
+  功    能：验证攻击协助的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Route、Warrior。
+ ***************************************************************************/
 void CheckAttackAssists() {
   const auto blaze = CardId(CardPool::Ironclad, 402);
   const auto blind = CardId(CardPool::Colorless, 20);
@@ -326,6 +403,13 @@ void CheckAttackAssists() {
   }
 }
 
+/***************************************************************************
+  函数名称：PlaySoloToEnd
+  功    能：出牌单人转为结束。
+  输入参数：run：所属的冒险会话；attack：是否当前攻击；attackCard：攻击牌，默认为 kStrike。
+  返 回 值：当前发布状态的快照副本。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 BattleSnapshot PlaySoloToEnd(AdventureRun& run, bool attack,
                              CardDefinitionId attackCard = kStrike) {
   for (ClientSequence n = 1; n <= 300; ++n) {
@@ -346,13 +430,32 @@ BattleSnapshot PlaySoloToEnd(AdventureRun& run, bool attack,
   throw std::runtime_error("battle did not terminate");
 }
 
+/***************************************************************************
+  类型名称：FirstPick
+  功    能：组织首个选择的均匀索引。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct FirstPick : DecisionRandom {
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：以 0 为依据。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     Check(count != 0, "empty reward choice");
     return 0;
   }
 };
 
+/***************************************************************************
+  函数名称：CheckSettlementAndDeck
+  功    能：验证结算与牌组的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Route、Check。
+ ***************************************************************************/
 void CheckSettlementAndDeck() {
   const auto hero = Warrior(std::vector<DeckEntry>(10, {kStrike, true}));
   AdventureRun run({hero}, Route(1, {RoomType::Monster, RoomType::Monster}), 7);
@@ -412,39 +515,98 @@ void CheckSettlementAndDeck() {
         "Statistics must return an independent copy");
 }
 
+/***************************************************************************
+  类型名称：CapturedAttempt
+  功    能：保存已捕获尝试相关的begins、上一次待处理、上一次胜负。
+  说    明：包含 begins、lastPending、lastOutcome 字段。
+ ***************************************************************************/
 struct CapturedAttempt {
   int begins = 0, frames = 0, completed = 0, abandoned = 0, aborted = 0;
   bool lastPending = false;
   std::optional<BattleOutcome> lastOutcome;
 };
 
+/***************************************************************************
+  类型名称：ProbeCapture
+  功    能：组织探针捕获的开始、观察。
+  说    明：继承 ReplayCapture，实现 Begin、Observe、Complete。
+ ***************************************************************************/
 class ProbeCapture final : public ReplayCapture {
  public:
+  /***************************************************************************
+    函数名称：ProbeCapture
+    功    能：初始化 ProbeCapture 对象，接收结果。
+    输入参数：result：上一步的处理结果，通过引用传入。
+    返 回 值：无。
+    说    明：由 ProbeCapture 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit ProbeCapture(CapturedAttempt& result) : result_(result) {}
+  /***************************************************************************
+    函数名称：Begin
+    功    能：初始化当前测试场景。
+    输入参数：未命名参数：字符串对象；未命名参数：战斗统计对象；未命名参数：入场配置对象。
+    返 回 值：无。
+    说    明：覆写基类的 Begin 接口。
+   ***************************************************************************/
   void Begin(const std::string&, const FightStatistics&,
              const BattleSetup&) noexcept override {
     ++result_.begins;
   }
+  /***************************************************************************
+    函数名称：Observe
+    功    能：记录测试接收到的战斗更新。
+    输入参数：frame：当前状态帧；未命名参数：命令及其序号。
+    返 回 值：无。
+    说    明：覆写基类的 Observe 接口。
+   ***************************************************************************/
   void Observe(const BattleFrame& frame,
                const CommandEnvelope*) noexcept override {
     ++result_.frames;
     result_.lastPending = frame.snapshot.pendingChoice.has_value();
     result_.lastOutcome = frame.snapshot.outcome;
   }
+  /***************************************************************************
+    函数名称：Complete
+    功    能：结束测试记录并返回结果。
+    输入参数：未命名参数：胜负结果。
+    返 回 值：完成。
+    说    明：以 77 为依据。
+   ***************************************************************************/
   std::uint64_t Complete(BattleOutcome) noexcept override {
     ++result_.completed;
     return 77;
   }
+  /***************************************************************************
+    函数名称：CompleteAbandoned
+    功    能：取得完成已放弃。
+    输入参数：无。
+    返 回 值：完成已放弃。
+    说    明：以 88 为依据。
+   ***************************************************************************/
   std::uint64_t CompleteAbandoned() noexcept override {
     ++result_.abandoned;
     return 88;
   }
+  /***************************************************************************
+    函数名称：Abort
+    功    能：中止当前测试记录。
+    输入参数：无。
+    返 回 值：无。
+    说    明：覆写基类的 Abort 接口。
+   ***************************************************************************/
   void Abort() noexcept override { ++result_.aborted; }
 
  private:
   CapturedAttempt& result_;
 };
 
+/***************************************************************************
+  函数名称：CheckAbandonment
+  功    能：验证Abandonment的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Warrior、Route。
+ ***************************************************************************/
 void CheckAbandonment() {
   const auto grit = CardId(CardPool::Ironclad, 120);
   const auto hero = Warrior(
@@ -546,6 +708,13 @@ void CheckAbandonment() {
         "map abandonment must not create a fight");
 }
 
+/***************************************************************************
+  函数名称：CheckAbandonmentAfterVictory
+  功    能：验证Abandonment之后胜利的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、Route、run.SetReplayCapture。
+ ***************************************************************************/
 void CheckAbandonmentAfterVictory() {
   const auto hero = Warrior(std::vector<DeckEntry>(10, {kStrike, true}));
   const auto map = Route(1, {RoomType::Monster});
@@ -578,6 +747,13 @@ void CheckAbandonmentAfterVictory() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckOutcomesAndAssistance
+  功    能：验证结果与协助的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Route、Check、loss.Enter。
+ ***************************************************************************/
 void CheckOutcomesAndAssistance() {
   const AdventureSeat hero{kWarrior, kIroncladCharacter};
   const auto bossMap = Route(1, {RoomType::Boss});
@@ -644,6 +820,13 @@ void CheckOutcomesAndAssistance() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行整局冒险统计相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckLiveEventsAndRollback();

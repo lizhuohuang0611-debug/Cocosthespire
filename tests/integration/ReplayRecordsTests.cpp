@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：ReplayRecordsTests.cpp
+  功    能：验证回放记录相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 BattleContent、CardCatalog、Characters 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -35,6 +42,11 @@ namespace content = cts::content;
 namespace net = cts::network;
 namespace wire = cts::protocol;
 namespace records = cts::records;
+/***************************************************************************
+  类型名称：Bytes
+  功    能：为字节定义类型别名。
+  说    明：对应 std::vector<std::uint8_t>，用于测试中的字节。
+ ***************************************************************************/
 using Bytes = std::vector<std::uint8_t>;
 
 constexpr battle::PlayerId kHost{1}, kGuest{2};
@@ -53,12 +65,31 @@ constexpr auto kEnergy =
     static_cast<battle::PotionDefinitionId>(content::PotionId::EnergyPotion);
 constexpr char kRun[] = "replay-fixture";
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：condition：本次检查是否通过；detail：详情。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool condition, const char* detail) {
   if (!condition) throw std::runtime_error(detail);
 }
 
+/***************************************************************************
+  类型名称：TempDirectory
+  功    能：保存临时目录相关的路径。
+  说    明：包含 path 字段。
+ ***************************************************************************/
 struct TempDirectory {
   fs::path path;
+  /***************************************************************************
+    函数名称：TempDirectory
+    功    能：初始化 TempDirectory 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   TempDirectory() {
     const auto time =
         std::chrono::steady_clock::now().time_since_epoch().count();
@@ -73,6 +104,13 @@ struct TempDirectory {
     }
     throw std::runtime_error("failed to reserve a new isolated test directory");
   }
+  /***************************************************************************
+    函数名称：~TempDirectory
+    功    能：结束 TempDirectory 对象的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 records::FlushReplayWrites、fs::remove_all。
+   ***************************************************************************/
   ~TempDirectory() {
     records::FlushReplayWrites();
     std::error_code ignored;
@@ -80,29 +118,77 @@ struct TempDirectory {
   }
 };
 
+/***************************************************************************
+  类型名称：Registry
+  功    能：保存注册表相关的角色、敌人。
+  说    明：继承 content::CardRegistry, public battle::IEnemyPolicy，
+            实现 findCharacter、findEnemy、findEnemyPolicy。
+ ***************************************************************************/
 class Registry final : public content::CardRegistry,
                        public battle::IEnemyPolicy {
  public:
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findCharacter 接口。
+   ***************************************************************************/
   const battle::CharacterDefinition* findCharacter(
       battle::CharacterDefinitionId id) const override {
     return id == hero_.id ? &hero_ : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const battle::EnemyDefinition* findEnemy(
       battle::EnemyDefinitionId id) const override {
     return id == enemy_.id ? &enemy_ : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findEnemyPolicy 接口。
+   ***************************************************************************/
   const battle::IEnemyPolicy* findEnemyPolicy(
       battle::EnemyPolicyId id) const override {
     return id == kPolicy ? this : nullptr;
   }
+  /***************************************************************************
+    函数名称：plan
+    功    能：根据当前战斗信息生成敌人行动计划。
+    输入参数：未命名参数：用于规划的只读敌方决策视图；未命名参数：由核心提供的随机源。
+    返 回 值：包含招式和目标的敌方计划。
+    说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
+   ***************************************************************************/
   battle::EnemyPlan plan(const battle::EnemyDecisionView&,
                          battle::DecisionRandom&) const override {
     return {};
   }
+  /***************************************************************************
+    函数名称：findPotion
+    功    能：按定义编号查找药水。
+    输入参数：id：药水定义编号。
+    返 回 值：指向对应药水的借用指针，未找到时返回 nullptr。
+    说    明：以 content::FindPotionBattleDefinition(id) 为依据。
+   ***************************************************************************/
   const battle::PotionDefinition* findPotion(
       battle::PotionDefinitionId id) const override {
     return content::FindPotionBattleDefinition(id);
   }
+  /***************************************************************************
+    函数名称：canHoldPotion
+    功    能：判断能否持有药水。
+    输入参数：未命名参数：角色定义编号；id：药水定义编号。
+    返 回 值：条件成立时为 true，否则为 false。
+    说    明：以 findPotion(id) != nullptr 为依据，返回值随当前状态变化。
+   ***************************************************************************/
   bool canHoldPotion(battle::CharacterDefinitionId,
                      battle::PotionDefinitionId id) const override {
     return findPotion(id) != nullptr;
@@ -113,11 +199,21 @@ class Registry final : public content::CardRegistry,
   const battle::EnemyDefinition enemy_{kEnemy, 20, kPolicy};
 };
 
+/***************************************************************************
+  类型名称：Beat
+  功    能：保存击败相关的状态帧、命令封装。
+  说    明：包含 frame、envelope 字段。
+ ***************************************************************************/
 struct Beat {
   battle::BattleFrame frame;
   std::optional<battle::CommandEnvelope> envelope;
 };
 
+/***************************************************************************
+  类型名称：BattleFixture
+  功    能：保存战斗测试环境相关的入场配置、战斗、beats。
+  说    明：通过 core、Feed 提供相关操作。
+ ***************************************************************************/
 struct BattleFixture {
   battle::BattleSetup setup{};
   content::FightStatistics fight{};
@@ -126,6 +222,14 @@ struct BattleFixture {
               ready = 0, cancel = 0, guestPotion = 0;
   std::size_t ownPotionExplicit = 0, ownPotionImplicit = 0;
 
+  /***************************************************************************
+    函数名称：BattleFixture
+    功    能：初始化 BattleFixture 对象，接收双人、放弃位于房主选择。
+    输入参数：duo：是否双人，默认为 true；abandonAtHostChoice：是否放弃位于房主选择，
+              默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 core.start、Check、submit。
+   ***************************************************************************/
   explicit BattleFixture(bool duo = true, bool abandonAtHostChoice = false) {
     setup.battle = kBattle;
     setup.seed = 0x10db26feac921743ull;
@@ -234,6 +338,13 @@ struct BattleFixture {
           "fixture did not reach victory");
   }
 
+  /***************************************************************************
+    函数名称：Feed
+    功    能：供给。
+    输入参数：recorder：录制器；runId：本局冒险编号，默认为 kRun。
+    返 回 值：无。
+    说    明：处理过程中调用 recorder.Begin、recorder.Observe。
+   ***************************************************************************/
   void Feed(content::ReplayCapture& recorder,
             const std::string& runId = kRun) const {
     recorder.Begin(runId, fight, setup);
@@ -242,6 +353,14 @@ struct BattleFixture {
   }
 };
 
+/***************************************************************************
+  函数名称：Capture
+  功    能：获取捕获信息。
+  输入参数：root：本轮执行的根行为；fixture：本次用例构造的测试环境；limits：数据大小及数量限制，默认为 {}；
+            runId：本局冒险编号，默认为 kRun。
+  返 回 值：捕获。
+  说    明：处理过程中调用 records::MakeReplayRecorder、fixture.Feed、recorder->Complete。
+ ***************************************************************************/
 std::uint64_t Capture(const fs::path& root, const BattleFixture& fixture,
                       records::ReplayLimits limits = {},
                       const std::string& runId = kRun) {
@@ -250,6 +369,13 @@ std::uint64_t Capture(const fs::path& root, const BattleFixture& fixture,
   return recorder->Complete(battle::BattleOutcome::Victory);
 }
 
+/***************************************************************************
+  函数名称：PublishedFile
+  功    能：取得已发布文件。
+  输入参数：root：本轮执行的根行为。
+  返 回 值：fs路径。
+  说    明：处理过程中调用 fs::directory_iterator、entry.path、Check。
+ ***************************************************************************/
 fs::path PublishedFile(const fs::path& root) {
   fs::path result;
   for (const auto& entry : fs::directory_iterator(root)) {
@@ -264,6 +390,13 @@ fs::path PublishedFile(const fs::path& root) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：RoundTrip
+  功    能：轮次行程。
+  输入参数：root：本轮执行的根行为；source：操作来源。
+  返 回 值：无。
+  说    明：处理过程中调用 Capture、Check、records::FlushReplayWrites。
+ ***************************************************************************/
 void RoundTrip(const fs::path& root, const BattleFixture& source) {
   auto fixture = source;
   // 用真实命令覆盖手牌、出牌、移动、选择、结束行动和伤害。为最终帧补充隐藏变化，确保短遭遇也能验证不同归属的私有通知。
@@ -429,6 +562,13 @@ void RoundTrip(const fs::path& root, const BattleFixture& source) {
         "non-play commands received an action marker");
 }
 
+/***************************************************************************
+  函数名称：ReadBytes
+  功    能：计算字节中的读取字节。
+  输入参数：path：目标文件路径。
+  返 回 值：字节。
+  说    明：处理过程中调用 Check、in.good、Bytes。
+ ***************************************************************************/
 Bytes ReadBytes(const fs::path& path) {
   std::ifstream in(path, std::ios::binary);
   Check(in.good(), "test could not open replay file");
@@ -436,6 +576,13 @@ Bytes ReadBytes(const fs::path& path) {
                std::istreambuf_iterator<char>());
 }
 
+/***************************************************************************
+  函数名称：WriteBytes
+  功    能：写入字节。
+  输入参数：path：目标文件路径；bytes：待处理的字节序列。
+  返 回 值：无。
+  说    明：处理过程中调用 out.write、out.close、Check。
+ ***************************************************************************/
 void WriteBytes(const fs::path& path, const Bytes& bytes) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out.write(reinterpret_cast<const char*>(bytes.data()),
@@ -444,6 +591,13 @@ void WriteBytes(const fs::path& path, const Bytes& bytes) {
   Check(out.good(), "test could not write replay file");
 }
 
+/***************************************************************************
+  函数名称：Read32
+  功    能：计算32 位无符号整数中的读取32。
+  输入参数：bytes：待处理的字节序列；at：目标位置。
+  返 回 值：读取32。
+  说    明：供回放记录相关用例使用。
+ ***************************************************************************/
 std::uint32_t Read32(const Bytes& bytes, std::size_t at) {
   std::uint32_t value = 0;
   for (unsigned i = 0; i < 4; ++i)
@@ -451,11 +605,25 @@ std::uint32_t Read32(const Bytes& bytes, std::size_t at) {
   return value;
 }
 
+/***************************************************************************
+  函数名称：Write32
+  功    能：写入32。
+  输入参数：bytes：待处理的字节序列；at：目标位置；value：待处理的值。
+  返 回 值：无。
+  说    明：供回放记录相关用例使用。
+ ***************************************************************************/
 void Write32(Bytes& bytes, std::size_t at, std::uint32_t value) {
   for (unsigned i = 0; i < 4; ++i)
     bytes.at(at + i) = static_cast<std::uint8_t>(value >> (8 * i));
 }
 
+/***************************************************************************
+  函数名称：Rechecksum
+  功    能：重算校验值。
+  输入参数：bytes：待处理的字节序列。
+  返 回 值：无。
+  说    明：处理过程中调用 Write32。
+ ***************************************************************************/
 void Rechecksum(Bytes& bytes) {
   std::uint32_t crc = ~std::uint32_t{0};
   for (std::size_t i = 0; i < bytes.size() - 4; ++i) {
@@ -466,6 +634,13 @@ void Rechecksum(Bytes& bytes) {
   Write32(bytes, bytes.size() - 4, ~crc);
 }
 
+/***************************************************************************
+  函数名称：FirstStep
+  功    能：取得首个步骤。
+  输入参数：bytes：待处理的字节序列。
+  返 回 值：首个步骤。
+  说    明：处理过程中调用 skipString。
+ ***************************************************************************/
 std::size_t FirstStep(const Bytes& bytes) {
   std::size_t pos = 16;
   const auto skipString = [&] { pos += 4 + Read32(bytes, pos); };
@@ -487,10 +662,22 @@ std::size_t FirstStep(const Bytes& bytes) {
   return pos + (bytes.at(8) == 3 ? 1 : 0) + 4;
 }
 
+/***************************************************************************
+  类型名称：StepLayout
+  功    能：保存步骤布局相关的marker位于。
+  说    明：包含 markerAt 字段。
+ ***************************************************************************/
 struct StepLayout {
   std::size_t markerAt, lengthAt, next;
 };
 
+/***************************************************************************
+  函数名称：V2Step
+  功    能：取得V2步骤。
+  输入参数：bytes：待处理的字节序列；start：开始；seats：参战席位数。
+  返 回 值：步骤布局。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 StepLayout V2Step(const Bytes& bytes, std::size_t start, std::size_t seats) {
   const auto markerAt = start + 4 + Read32(bytes, start);
   auto after = markerAt + 1;
@@ -510,6 +697,13 @@ StepLayout V2Step(const Bytes& bytes, std::size_t start, std::size_t seats) {
   return {markerAt, lengthAt, lengthAt + 4 + Read32(bytes, lengthAt)};
 }
 
+/***************************************************************************
+  函数名称：LegacyFile
+  功    能：旧版文件。
+  输入参数：root：本轮执行的根行为；fixture：本次用例构造的测试环境。
+  返 回 值：无。
+  说    明：处理过程中调用 Capture、Check、records::FlushReplayWrites。
+ ***************************************************************************/
 void LegacyFile(const fs::path& root, const BattleFixture& fixture) {
   const auto attempt = Capture(root, fixture);
   Check(attempt != 0, "legacy conversion fixture did not queue");
@@ -556,6 +750,13 @@ void LegacyFile(const fs::path& root, const BattleFixture& fixture) {
   }
 }
 
+/***************************************************************************
+  函数名称：Abandoned
+  功    能：已放弃。
+  输入参数：root：本轮执行的根行为；finished：完成。
+  返 回 值：无。
+  说    明：处理过程中调用 records::MakeReplayRecorder、recorder->Begin、Check。
+ ***************************************************************************/
 void Abandoned(const fs::path& root, const BattleFixture& finished) {
   const BattleFixture stopped(true, true);
   const auto abandonedRoot = root / "abandoned";
@@ -695,6 +896,13 @@ void Abandoned(const fs::path& root, const BattleFixture& finished) {
         "a recording with just the real opening frame could not be sealed");
 }
 
+/***************************************************************************
+  函数名称：BadFiles
+  功    能：错误文件。
+  输入参数：root：本轮执行的根行为；fixture：本次用例构造的测试环境。
+  返 回 值：无。
+  说    明：处理过程中调用 Capture、Check、records::FlushReplayWrites。
+ ***************************************************************************/
 void BadFiles(const fs::path& root, const BattleFixture& fixture) {
   const auto attempt = Capture(root, fixture);
   Check(attempt != 0, "file corruption fixture did not queue");
@@ -833,6 +1041,13 @@ void BadFiles(const fs::path& root, const BattleFixture& fixture) {
         "valid fixture not restored after malformed inputs");
 }
 
+/***************************************************************************
+  函数名称：UnknownActions
+  功    能：未知行为。
+  输入参数：root：本轮执行的根行为；fixture：本次用例构造的测试环境。
+  返 回 值：无。
+  说    明：处理过程中调用 Capture、records::FlushReplayWrites、records::LoadReplay。
+ ***************************************************************************/
 void UnknownActions(const fs::path& root, BattleFixture fixture) {
   // 保留真实帧，传入观察器无法核实细节的命令。
   auto& play = std::get<battle::PlayCardCommand>(
@@ -862,6 +1077,13 @@ void UnknownActions(const fs::path& root, BattleFixture fixture) {
         "unconfirmed explicit slot fell back to an unrelated matching slot");
 }
 
+/***************************************************************************
+  函数名称：IncompleteAndLimits
+  功    能：未完成与限制。
+  输入参数：root：本轮执行的根行为；fixture：本次用例构造的测试环境。
+  返 回 值：无。
+  说    明：处理过程中调用 records::MakeReplayRecorder、recorder->Begin、recorder->Observe。
+ ***************************************************************************/
 void IncompleteAndLimits(const fs::path& root, const BattleFixture& fixture) {
   auto recorder = records::MakeReplayRecorder(root / "capture");
   recorder->Begin(kRun, fixture.fight, fixture.setup);
@@ -957,6 +1179,13 @@ void IncompleteAndLimits(const fs::path& root, const BattleFixture& fixture) {
         "write failure was reported as a complete replay");
 }
 
+/***************************************************************************
+  函数名称：Solo
+  功    能：单人。
+  输入参数：root：本轮执行的根行为。
+  返 回 值：无。
+  说    明：处理过程中调用 records::MakeReplayRecorder、fixture.Feed、recorder->Complete。
+ ***************************************************************************/
 void Solo(const fs::path& root) {
   const BattleFixture fixture(false);
   auto recorder = records::MakeReplayRecorder(root);
@@ -971,6 +1200,13 @@ void Solo(const fs::path& root) {
           loaded.record->steps[0].handCounts.size() == 1,
       "solo replay failed or lost its queued job when recorder was destroyed");
 }
+/***************************************************************************
+  函数名称：OfficialElite
+  功    能：正式精英。
+  输入参数：root：本轮执行的根行为。
+  返 回 值：无。
+  说    明：处理过程中调用 content::ResolveEncounter、Check、lineup->size。
+ ***************************************************************************/
 void OfficialElite(const fs::path& root) {
   const auto lineup =
       content::ResolveEncounter({content::EncounterPool::Elite, 1, 1}, 1);
@@ -1065,6 +1301,13 @@ void OfficialElite(const fs::path& root) {
       "official automatic play events were not retained");
 }
 
+/***************************************************************************
+  函数名称：WriteOnExit
+  功    能：写入处理退出。
+  输入参数：root：本轮执行的根行为。
+  返 回 值：写入处理退出。
+  说    明：处理过程中调用 Capture、Check、key.close。
+ ***************************************************************************/
 int WriteOnExit(const fs::path& root) {
   const BattleFixture fixture(false);
   const auto attempt = Capture(root, fixture);
@@ -1076,6 +1319,13 @@ int WriteOnExit(const fs::path& root) {
   return 0;  // 不主动刷新回放写入，验证进程退出时工作线程会清空队列。
 }
 
+/***************************************************************************
+  函数名称：DrainOnExit
+  功    能：排空处理退出。
+  输入参数：root：本轮执行的根行为；executable：fs路径参数。
+  返 回 值：无。
+  说    明：处理过程中调用 fs::create_directory、root.native、Check。
+ ***************************************************************************/
 void DrainOnExit(const fs::path& root, const fs::path& executable) {
   fs::create_directory(root);
 #ifdef _WIN32
@@ -1106,6 +1356,13 @@ void DrainOnExit(const fs::path& root, const fs::path& executable) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行回放记录相关的测试用例。
+  输入参数：argc：命令行参数个数；argv：命令行参数列表。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main(int argc, char** argv) {
   try {
     if (argc == 3 && std::string(argv[1]) == "--write-on-exit")

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：CardDescriptions.cpp
+  功    能：实现生成卡牌、选项及状态的中文说明。
+  调用关系：BattleFacadeAdapter、GameSession、AdvancedCardsTests 引用本文件的实现，
+            主要使用 AdvancedCards、Definitions 中的声明。
+  说    明：对应 CardDescriptions.h 的接口，文件内辅助逻辑服务于生成卡牌、选项及状态的中文说明。
+ ***************************************************************************/
 #include "Content/CardDescriptions.h"
 
 #include <cstdint>
@@ -15,6 +22,11 @@ using namespace cts::battle;
 using cards::Rule;
 using std::to_string;
 
+/***************************************************************************
+  类型名称：StatusText
+  功    能：保存状态文本相关的编号、使用Points。
+  说    明：包含 id、usesPoints 字段。
+ ***************************************************************************/
 struct StatusText {
   StatusTypeId id;
   const char* name;
@@ -22,7 +34,19 @@ struct StatusText {
   bool usesPoints;
 };
 
+/***************************************************************************
+  类型名称：Ability
+  功    能：为能力定义类型别名。
+  说    明：对应 PlayerAbility，用于游戏内容中的能力。
+ ***************************************************************************/
 using Ability = PlayerAbility;
+/***************************************************************************
+  函数名称：PlayerText
+  功    能：计算状态文本中的玩家文本。
+  输入参数：id：待定位的能力；name：卡牌的显示名称；explanation：文本参数。
+  返 回 值：状态文本。
+  说    明：处理过程中调用 PlayerAbilityId。
+ ***************************************************************************/
 constexpr StatusText PlayerText(Ability id, const char* name,
                                 const char* explanation) {
   return {PlayerAbilityId(id), name, explanation, false};
@@ -437,6 +461,13 @@ constexpr StatusText kStatuses[] = {
      "巨龙第二阶段", "已进入第二条生命，不再获得贪婪的回合末收益。", false},
 };
 
+/***************************************************************************
+  函数名称：FindStatus
+  功    能：计算状态文本中的查找状态。
+  输入参数：id：状态类型编号。
+  返 回 值：状态文本指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 IsPlayerAbilityStatus、BasePlayerAbilityId。
+ ***************************************************************************/
 const StatusText* FindStatus(StatusTypeId id) {
   if (IsPlayerAbilityStatus(id)) {
     const auto base = BasePlayerAbilityId(id);
@@ -450,6 +481,13 @@ const StatusText* FindStatus(StatusTypeId id) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FindForm
+  功    能：查找卡牌形态。
+  输入参数：id：卡牌定义编号；upgraded：是否使用升级形态。
+  返 回 值：对应形态的费用和效果配置指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 FindCardInfo、card->CanPlayForm。
+ ***************************************************************************/
 const CardForm* FindForm(CardDefinitionId id, bool upgraded) {
   const auto* card = FindCardInfo(id);
   if (!card || !card->CanPlayForm(upgraded)) return nullptr;
@@ -457,6 +495,13 @@ const CardForm* FindForm(CardDefinitionId id, bool upgraded) {
 }
 
 // 只合并相邻、同目标且数值相同的段数。不能把单体后接群攻写成两次单体。
+/***************************************************************************
+  函数名称：PrimitiveAt
+  功    能：取得基础位于。
+  输入参数：form：卡牌当前形态；index：目标索引；binding：绑定。
+  返 回 值：T指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 template <typename T>
 const T* PrimitiveAt(const CardForm& form, std::size_t index,
                      TargetBinding binding) {
@@ -466,6 +511,13 @@ const T* PrimitiveAt(const CardForm& form, std::size_t index,
                                           : nullptr;
 }
 
+/***************************************************************************
+  函数名称：ZoneName
+  功    能：取得牌区名称。
+  输入参数：domain：允许选择的目标范围。
+  返 回 值：牌区名称对应的文本。
+  说    明：用于游戏内容中的生成卡牌、选项及状态的中文说明。
+ ***************************************************************************/
 std::string ZoneName(TargetDomain domain) {
   switch (domain) {
     case TargetDomain::OwnHand:
@@ -484,6 +536,13 @@ std::string ZoneName(TargetDomain domain) {
 }
 
 // 白名单是定义集合，并非本次可选的实例列表；不要从恰好出现的几张牌猜筛选条件。
+/***************************************************************************
+  函数名称：FilterName
+  功    能：取得筛选名称。
+  输入参数：allowed：允许。
+  返 回 值：筛选名称对应的文本。
+  说    明：处理过程中调用 allowed->empty、FindCardInfo。
+ ***************************************************************************/
 std::string FilterName(
     const std::optional<std::vector<CardDefinitionId>>& allowed) {
   if (!allowed) return "牌";
@@ -506,6 +565,13 @@ std::string FilterName(
   return "符合条件的牌";
 }
 
+/***************************************************************************
+  函数名称：PickText
+  功    能：取得选择文本。
+  输入参数：rule：限制候选和选择数量的规则；kind：本次操作的类别。
+  返 回 值：选择文本对应的文本。
+  说    明：处理过程中调用 ZoneName。
+ ***************************************************************************/
 std::string PickText(const TargetRule& rule, const std::string& kind) {
   const auto zone = ZoneName(rule.domain);
   if (zone.empty() || kind.empty()) return {};
@@ -519,6 +585,13 @@ std::string PickText(const TargetRule& rule, const std::string& kind) {
   return "从" + zone + "选" + count + "张" + kind;
 }
 
+/***************************************************************************
+  函数名称：MoveText
+  功    能：计算字符串中的移动文本。
+  输入参数：destination：移动后的目标牌区；generated：是否生成，默认为 false。
+  返 回 值：移动文本对应的文本。
+  说    明：用于游戏内容中的生成卡牌、选项及状态的中文说明。
+ ***************************************************************************/
 std::string MoveText(CardZone destination, bool generated = false) {
   switch (destination) {
     case CardZone::Discard:
@@ -534,12 +607,26 @@ std::string MoveText(CardZone destination, bool generated = false) {
   }
 }
 
+/***************************************************************************
+  函数名称：CardName
+  功    能：取得牌名称。
+  输入参数：entry：当前记录。
+  返 回 值：牌名称对应的文本。
+  说    明：处理过程中调用 FindCardInfo、card->CanPlayForm。
+ ***************************************************************************/
 std::string CardName(CardGenerationEntry entry) {
   const auto* card = FindCardInfo(entry.definition);
   if (!card || !card->CanPlayForm(entry.upgraded)) return {};
   return "【" + std::string(card->name) + (entry.upgraded ? "+】" : "】");
 }
 
+/***************************************************************************
+  函数名称：ChoiceText
+  功    能：取得选择文本。
+  输入参数：form：卡牌当前形态；index：目标索引；live：存活，默认为 nullptr。
+  返 回 值：选择文本对应的文本。
+  说    明：处理过程中调用 PickText、FilterName、MoveText。
+ ***************************************************************************/
 std::string ChoiceText(const CardForm& form, std::size_t index,
                        const TargetRule* live = nullptr) {
   const auto* request =
@@ -554,6 +641,13 @@ std::string ChoiceText(const CardForm& form, std::size_t index,
   return action.empty() ? std::string{} : pick + action;
 }
 
+/***************************************************************************
+  函数名称：AutomaticText
+  功    能：取得自动文本。
+  输入参数：spec：待解释的效果规格；transform：变换。
+  返 回 值：自动文本对应的文本。
+  说    明：处理过程中调用 ZoneName、FilterName、CardName。
+ ***************************************************************************/
 std::string AutomaticText(const AutomaticCardSelectionSpec& spec,
                           const TransformSelectedCardsSpec* transform) {
   const auto source = ZoneName(spec.domain);
@@ -581,6 +675,13 @@ std::string AutomaticText(const AutomaticCardSelectionSpec& spec,
   return random + "将" + cards + action;
 }
 
+/***************************************************************************
+  函数名称：GenerateText
+  功    能：计算字符串中的生成文本。
+  输入参数：spec：待解释的效果规格；target：效果作用的目标。
+  返 回 值：生成文本对应的文本。
+  说    明：处理过程中调用 CardName、FindCardInfo、card->CanPlayForm。
+ ***************************************************************************/
 std::string GenerateText(const GenerateCardsSpec& spec, TargetBinding target) {
   if (spec.pool.empty()) return {};
   std::string name;
@@ -604,6 +705,13 @@ std::string GenerateText(const GenerateCardsSpec& spec, TargetBinding target) {
          (spec.destination == CardZone::Hand ? "" : "，") + action;
 }
 
+/***************************************************************************
+  函数名称：TargetName
+  功    能：取得目标名称。
+  输入参数：target：效果作用的目标。
+  返 回 值：目标名称对应的文本。
+  说    明：用于游戏内容中的生成卡牌、选项及状态的中文说明。
+ ***************************************************************************/
 std::string TargetName(TargetBinding target) {
   switch (target) {
     case TargetBinding::Actor:
@@ -625,6 +733,13 @@ std::string TargetName(TargetBinding target) {
   }
 }
 
+/***************************************************************************
+  函数名称：StatusChange
+  功    能：取得状态变化。
+  输入参数：change：本次变化；target：效果作用的目标。
+  返 回 值：状态变化对应的文本。
+  说    明：处理过程中调用 FindStatus、TargetName。
+ ***************************************************************************/
 std::string StatusChange(const ApplyStatusSpec& change, TargetBinding target) {
   const auto* status = FindStatus(change.status);
   const auto who = TargetName(target);
@@ -646,6 +761,13 @@ std::string StatusChange(const ApplyStatusSpec& change, TargetBinding target) {
 }
 
 // index 在返回前移到这句话消耗的最后一项；选择与移牌是一组，不拆成两条文案。
+/***************************************************************************
+  函数名称：DescribePrimitive
+  功    能：生成基础的说明文本。
+  输入参数：form：卡牌当前形态；index：目标索引；spec：待解释的效果规格。
+  返 回 值：用于界面展示的中文说明。
+  说    明：处理过程中调用 TargetName、StatusChange、FindStatus。
+ ***************************************************************************/
 std::string DescribePrimitive(const CardForm& form, std::size_t& index,
                               const PrimitiveEffectSpec& spec) {
   const auto& effect = spec.effect;
@@ -773,6 +895,13 @@ std::string DescribePrimitive(const CardForm& form, std::size_t& index,
 }
 
 // 动态规则只描述条件和参数，不用空战斗视图求值，否则条件效果会显示为零或消失。
+/***************************************************************************
+  函数名称：DescribeRule
+  功    能：生成规则的说明文本。
+  输入参数：spec：待解释的效果规格。
+  返 回 值：用于界面展示的中文说明。
+  说    明：处理过程中调用 MoveText、CardName、CardId。
+ ***************************************************************************/
 std::string DescribeRule(const CustomEffectSpec& spec) {
   const auto rule = static_cast<Rule>(spec.rule);
   const auto& args = spec.arguments;
@@ -888,11 +1017,25 @@ std::string DescribeRule(const CustomEffectSpec& spec) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：StatusName
+  功    能：取得状态名称。
+  输入参数：id：状态类型编号。
+  返 回 值：状态名称对应的文本。
+  说    明：处理过程中调用 FindStatus。
+ ***************************************************************************/
 std::string StatusName(battle::StatusTypeId id) {
   const auto* status = FindStatus(id);
   return status ? status->name : "未知状态";
 }
 
+/***************************************************************************
+  函数名称：DescribeStatus
+  功    能：生成状态的说明文本。
+  输入参数：id：状态类型编号。
+  返 回 值：用于界面展示的中文说明。
+  说    明：处理过程中调用 FindStatus、text.replace。
+ ***************************************************************************/
 std::string DescribeStatus(battle::StatusTypeId id) {
   const auto* status = FindStatus(id);
   std::string text = status ? status->explanation : "未知状态";
@@ -901,6 +1044,13 @@ std::string DescribeStatus(battle::StatusTypeId id) {
   return text;
 }
 
+/***************************************************************************
+  函数名称：DescribeStatus
+  功    能：生成状态的说明文本。
+  输入参数：id：状态类型编号；amount：本次数值变化量；remainingTurns：剩余回合。
+  返 回 值：用于界面展示的中文说明。
+  说    明：处理过程中调用 FindStatus、text.replace、IsPlayerAbilityStatus。
+ ***************************************************************************/
 std::string DescribeStatus(battle::StatusTypeId id, int amount,
                            std::optional<std::uint32_t> remainingTurns) {
   const auto* status = FindStatus(id);
@@ -926,6 +1076,13 @@ std::string DescribeStatus(battle::StatusTypeId id, int amount,
   return text;
 }
 
+/***************************************************************************
+  函数名称：PlayerAbilityBadgeAmount
+  功    能：玩家能力徽章数值。
+  输入参数：id：状态类型编号；amount：本次数值变化量。
+  返 回 值：玩家能力徽章数值对应的文本。
+  说    明：处理过程中调用 IsPlayerAbilityStatus、FindStatus、BasePlayerAbilityId。
+ ***************************************************************************/
 std::string PlayerAbilityBadgeAmount(battle::StatusTypeId id, int amount) {
   const auto* status = IsPlayerAbilityStatus(id) ? FindStatus(id) : nullptr;
   if (!status ||
@@ -939,10 +1096,24 @@ std::string PlayerAbilityBadgeAmount(battle::StatusTypeId id, int amount) {
               : "");
 }
 
+/***************************************************************************
+  函数名称：DescribeCardChoice
+  功    能：生成牌选择的说明文本。
+  输入参数：rule：限制候选和选择数量的规则。
+  返 回 值：用于界面展示的中文说明。
+  说    明：处理过程中调用 PickText。
+ ***************************************************************************/
 std::string DescribeCardChoice(const battle::TargetRule& rule) {
   return PickText(rule, "牌");
 }
 
+/***************************************************************************
+  函数名称：DescribeCardChoice
+  功    能：生成牌选择的说明文本。
+  输入参数：id：卡牌定义编号；upgraded：是否使用升级形态；choiceIndex：选择索引；live：存活。
+  返 回 值：用于界面展示的中文说明。
+  说    明：处理过程中调用 FindForm、cards::AdvancedChoice、ChoiceText。
+ ***************************************************************************/
 std::string DescribeCardChoice(battle::CardDefinitionId id, bool upgraded,
                                std::size_t choiceIndex,
                                const battle::TargetRule* live) {
@@ -993,6 +1164,13 @@ std::string DescribeCardChoice(battle::CardDefinitionId id, bool upgraded,
   return advanced;
 }
 
+/***************************************************************************
+  函数名称：DescribeCard
+  功    能：生成牌的说明文本。
+  输入参数：id：卡牌定义编号；upgraded：是否使用升级形态。
+  返 回 值：用于界面展示的中文说明。
+  说    明：处理过程中调用 FindForm、FindCardInfo、CardId。
+ ***************************************************************************/
 std::string DescribeCard(battle::CardDefinitionId id, bool upgraded) {
   const auto* form = FindForm(id, upgraded);
   if (!form) {

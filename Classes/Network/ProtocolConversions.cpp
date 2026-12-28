@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：ProtocolConversions.cpp
+  功    能：实现转换网络消息值和核心战斗契约类型。
+  调用关系：在房主核心适配器和客户端之间转换入场信息、命令、回执与状态帧。
+  说    明：按字段逐项转换，列表保留顺序，枚举通过对应的分支映射。
+ ***************************************************************************/
 #include "Network/ProtocolConversions.h"
 
 #include <type_traits>
@@ -8,6 +14,13 @@ namespace cts::network {
 
 namespace {
 
+/***************************************************************************
+  函数名称：ConvertList
+  功    能：逐项转换列表中的对象。
+  输入参数：source：按原顺序提供的源对象列表；convert：将单个源对象转换成目标对象的回调。
+  返 回 值：按原顺序排列的目标类型列表。
+  说    明：按源列表大小预留空间，逐个调用转换回调。
+ ***************************************************************************/
 template <typename Source, typename Target, typename Convert>
 std::vector<Target> ConvertList(const std::vector<Source>& source,
                                 Convert convert) {
@@ -19,6 +32,13 @@ std::vector<Target> ConvertList(const std::vector<Source>& source,
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattleCommandState
+  功    能：将协议侧的命令状态转换为核心类型。
+  输入参数：value：待转换的命令状态。
+  返 回 值：转换后的命令状态。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CommandState ToBattleCommandState(protocol::CommandState value) {
   switch (value) {
     case protocol::CommandState::Rejected:
@@ -33,6 +53,13 @@ cts::battle::CommandState ToBattleCommandState(protocol::CommandState value) {
   return cts::battle::CommandState::Rejected;
 }
 
+/***************************************************************************
+  函数名称：ToBattleCommandError
+  功    能：将协议侧的命令错误码转换为核心类型。
+  输入参数：value：待转换的命令错误码。
+  返 回 值：转换后的命令错误码。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CommandError ToBattleCommandError(protocol::CommandError value) {
   switch (value) {
     case protocol::CommandError::None:
@@ -75,6 +102,13 @@ cts::battle::CommandError ToBattleCommandError(protocol::CommandError value) {
   return cts::battle::CommandError::None;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的选择项转换为协议类型。
+  输入参数：option：选项下标。
+  返 回 值：转换后的选择项。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::ChoiceOption ToProtocol(
     const std::variant<cts::battle::EntityId, cts::battle::CardInstanceId>&
         option) {
@@ -85,6 +119,13 @@ protocol::ChoiceOption ToProtocol(
       cts::network::ToProtocol(std::get<cts::battle::CardInstanceId>(option))};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的variant实体编号牌实例编号转换为核心类型。
+  输入参数：option：选项下标。
+  返 回 值：转换后的variant实体编号牌实例编号。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 std::variant<cts::battle::EntityId, cts::battle::CardInstanceId> ToBattle(
     const protocol::ChoiceOption& option) {
   if (const auto* entity = std::get_if<protocol::EntityId>(&option)) {
@@ -98,82 +139,257 @@ std::variant<cts::battle::EntityId, cts::battle::CardInstanceId> ToBattle(
 }  // namespace
 
 // ---------- 强类型 ID ----------
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的战斗场次转换为协议类型。
+  输入参数：value：待转换的战斗场次。
+  返 回 值：转换后的战斗场次。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleId ToProtocol(cts::battle::BattleId value) {
   return protocol::BattleId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的战斗场次转换为核心类型。
+  输入参数：value：待转换的战斗场次。
+  返 回 值：转换后的战斗场次。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleId ToBattle(protocol::BattleId value) {
   return cts::battle::BattleId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的玩家身份转换为协议类型。
+  输入参数：value：待转换的玩家身份。
+  返 回 值：转换后的玩家身份。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::PlayerId ToProtocol(cts::battle::PlayerId value) {
   return protocol::PlayerId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的玩家身份转换为核心类型。
+  输入参数：value：待转换的玩家身份。
+  返 回 值：转换后的玩家身份。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::PlayerId ToBattle(protocol::PlayerId value) {
   return cts::battle::PlayerId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的实体编号转换为协议类型。
+  输入参数：value：待转换的实体编号。
+  返 回 值：转换后的实体编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::EntityId ToProtocol(cts::battle::EntityId value) {
   return protocol::EntityId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的实体编号转换为核心类型。
+  输入参数：value：待转换的实体编号。
+  返 回 值：转换后的实体编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::EntityId ToBattle(protocol::EntityId value) {
   return cts::battle::EntityId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的卡牌实例编号转换为协议类型。
+  输入参数：value：待转换的卡牌实例编号。
+  返 回 值：转换后的卡牌实例编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CardInstanceId ToProtocol(cts::battle::CardInstanceId value) {
   return protocol::CardInstanceId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的卡牌实例编号转换为核心类型。
+  输入参数：value：待转换的卡牌实例编号。
+  返 回 值：转换后的卡牌实例编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CardInstanceId ToBattle(protocol::CardInstanceId value) {
   return cts::battle::CardInstanceId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的命令编号转换为协议类型。
+  输入参数：value：待转换的命令编号。
+  返 回 值：转换后的命令编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CommandId ToProtocol(cts::battle::CommandId value) {
   return protocol::CommandId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的命令编号转换为核心类型。
+  输入参数：value：待转换的命令编号。
+  返 回 值：转换后的命令编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CommandId ToBattle(protocol::CommandId value) {
   return cts::battle::CommandId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的选择请求编号转换为协议类型。
+  输入参数：value：待转换的选择请求编号。
+  返 回 值：转换后的选择请求编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::ChoiceRequestId ToProtocol(cts::battle::ChoiceRequestId value) {
   return protocol::ChoiceRequestId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的选择请求编号转换为核心类型。
+  输入参数：value：待转换的选择请求编号。
+  返 回 值：转换后的选择请求编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::ChoiceRequestId ToBattle(protocol::ChoiceRequestId value) {
   return cts::battle::ChoiceRequestId{static_cast<std::uint64_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的卡牌定义编号转换为协议类型。
+  输入参数：value：待转换的卡牌定义编号。
+  返 回 值：转换后的卡牌定义编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CardDefinitionId ToProtocol(cts::battle::CardDefinitionId value) {
   return protocol::CardDefinitionId{static_cast<std::uint32_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的卡牌定义编号转换为核心类型。
+  输入参数：value：待转换的卡牌定义编号。
+  返 回 值：转换后的卡牌定义编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CardDefinitionId ToBattle(protocol::CardDefinitionId value) {
   return cts::battle::CardDefinitionId{static_cast<std::uint32_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的药水定义编号转换为协议类型。
+  输入参数：value：待转换的药水定义编号。
+  返 回 值：转换后的药水定义编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::PotionDefinitionId ToProtocol(cts::battle::PotionDefinitionId value) {
   return protocol::PotionDefinitionId{static_cast<std::uint32_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的药水定义编号转换为核心类型。
+  输入参数：value：待转换的药水定义编号。
+  返 回 值：转换后的药水定义编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::PotionDefinitionId ToBattle(protocol::PotionDefinitionId value) {
   return cts::battle::PotionDefinitionId{static_cast<std::uint32_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的角色定义编号转换为协议类型。
+  输入参数：value：待转换的角色定义编号。
+  返 回 值：转换后的角色定义编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CharacterDefinitionId ToProtocol(
     cts::battle::CharacterDefinitionId value) {
   return protocol::CharacterDefinitionId{static_cast<std::uint32_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的角色定义编号转换为核心类型。
+  输入参数：value：待转换的角色定义编号。
+  返 回 值：转换后的角色定义编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CharacterDefinitionId ToBattle(
     protocol::CharacterDefinitionId value) {
   return cts::battle::CharacterDefinitionId{static_cast<std::uint32_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的敌人定义编号转换为协议类型。
+  输入参数：value：待转换的敌人定义编号。
+  返 回 值：转换后的敌人定义编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::EnemyDefinitionId ToProtocol(cts::battle::EnemyDefinitionId value) {
   return protocol::EnemyDefinitionId{static_cast<std::uint32_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的敌人定义编号转换为核心类型。
+  输入参数：value：待转换的敌人定义编号。
+  返 回 值：转换后的敌人定义编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::EnemyDefinitionId ToBattle(protocol::EnemyDefinitionId value) {
   return cts::battle::EnemyDefinitionId{static_cast<std::uint32_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的遗物定义编号转换为协议类型。
+  输入参数：value：待转换的遗物定义编号。
+  返 回 值：转换后的遗物定义编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::RelicDefinitionId ToProtocol(cts::battle::RelicDefinitionId value) {
   return protocol::RelicDefinitionId{static_cast<std::uint32_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的遗物定义编号转换为核心类型。
+  输入参数：value：待转换的遗物定义编号。
+  返 回 值：转换后的遗物定义编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::RelicDefinitionId ToBattle(protocol::RelicDefinitionId value) {
   return cts::battle::RelicDefinitionId{static_cast<std::uint32_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的状态类型编号转换为协议类型。
+  输入参数：value：待转换的状态类型编号。
+  返 回 值：转换后的状态类型编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::StatusTypeId ToProtocol(cts::battle::StatusTypeId value) {
   return protocol::StatusTypeId{static_cast<std::uint32_t>(value)};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的状态类型编号转换为核心类型。
+  输入参数：value：待转换的状态类型编号。
+  返 回 值：转换后的状态类型编号。
+  说    明：按编号转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::StatusTypeId ToBattle(protocol::StatusTypeId value) {
   return cts::battle::StatusTypeId{static_cast<std::uint32_t>(value)};
 }
 
 // ---------- 枚举 ----------
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的战斗阶段转换为协议类型。
+  输入参数：value：待转换的战斗阶段。
+  返 回 值：转换后的战斗阶段。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattlePhase ToProtocol(cts::battle::BattlePhase value) {
   switch (value) {
     case cts::battle::BattlePhase::Initialization:
@@ -196,6 +412,13 @@ protocol::BattlePhase ToProtocol(cts::battle::BattlePhase value) {
   return protocol::BattlePhase::Initialization;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的战斗阶段转换为核心类型。
+  输入参数：value：待转换的战斗阶段。
+  返 回 值：转换后的战斗阶段。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattlePhase ToBattle(protocol::BattlePhase value) {
   switch (value) {
     case protocol::BattlePhase::Initialization:
@@ -218,6 +441,13 @@ cts::battle::BattlePhase ToBattle(protocol::BattlePhase value) {
   return cts::battle::BattlePhase::Initialization;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的胜负结果转换为协议类型。
+  输入参数：value：待转换的胜负结果。
+  返 回 值：转换后的胜负结果。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleOutcome ToProtocol(cts::battle::BattleOutcome value) {
   switch (value) {
     case cts::battle::BattleOutcome::Victory:
@@ -228,6 +458,13 @@ protocol::BattleOutcome ToProtocol(cts::battle::BattleOutcome value) {
   return protocol::BattleOutcome::Victory;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的胜负结果转换为核心类型。
+  输入参数：value：待转换的胜负结果。
+  返 回 值：转换后的胜负结果。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleOutcome ToBattle(protocol::BattleOutcome value) {
   switch (value) {
     case protocol::BattleOutcome::Victory:
@@ -238,6 +475,13 @@ cts::battle::BattleOutcome ToBattle(protocol::BattleOutcome value) {
   return cts::battle::BattleOutcome::Victory;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的牌区转换为协议类型。
+  输入参数：value：待转换的牌区。
+  返 回 值：转换后的牌区。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CardZone ToProtocol(cts::battle::CardZone value) {
   switch (value) {
     case cts::battle::CardZone::Draw:
@@ -254,6 +498,13 @@ protocol::CardZone ToProtocol(cts::battle::CardZone value) {
   return protocol::CardZone::Draw;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的牌区转换为核心类型。
+  输入参数：value：待转换的牌区。
+  返 回 值：转换后的牌区。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CardZone ToBattle(protocol::CardZone value) {
   switch (value) {
     case protocol::CardZone::Draw:
@@ -270,6 +521,13 @@ cts::battle::CardZone ToBattle(protocol::CardZone value) {
   return cts::battle::CardZone::Draw;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的伤害类别转换为协议类型。
+  输入参数：value：待转换的伤害类别。
+  返 回 值：转换后的伤害类别。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::DamageKind ToProtocol(cts::battle::DamageKind value) {
   switch (value) {
     case cts::battle::DamageKind::Attack:
@@ -288,6 +546,13 @@ protocol::DamageKind ToProtocol(cts::battle::DamageKind value) {
   return protocol::DamageKind::Attack;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的伤害类别转换为核心类型。
+  输入参数：value：待转换的伤害类别。
+  返 回 值：转换后的伤害类别。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::DamageKind ToBattle(protocol::DamageKind value) {
   switch (value) {
     case protocol::DamageKind::Attack:
@@ -306,6 +571,13 @@ cts::battle::DamageKind ToBattle(protocol::DamageKind value) {
   return cts::battle::DamageKind::Attack;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的目标范围转换为协议类型。
+  输入参数：value：待转换的目标范围。
+  返 回 值：转换后的目标范围。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::TargetDomain ToProtocol(cts::battle::TargetDomain value) {
   switch (value) {
     case cts::battle::TargetDomain::None:
@@ -332,6 +604,13 @@ protocol::TargetDomain ToProtocol(cts::battle::TargetDomain value) {
   return protocol::TargetDomain::None;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的目标范围转换为核心类型。
+  输入参数：value：待转换的目标范围。
+  返 回 值：转换后的目标范围。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::TargetDomain ToBattle(protocol::TargetDomain value) {
   switch (value) {
     case protocol::TargetDomain::None:
@@ -358,6 +637,13 @@ cts::battle::TargetDomain ToBattle(protocol::TargetDomain value) {
   return cts::battle::TargetDomain::None;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的意图类别转换为协议类型。
+  输入参数：value：待转换的意图类别。
+  返 回 值：转换后的意图类别。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::IntentKind ToProtocol(cts::battle::IntentKind value) {
   switch (value) {
     case cts::battle::IntentKind::Attack:
@@ -372,6 +658,13 @@ protocol::IntentKind ToProtocol(cts::battle::IntentKind value) {
   return protocol::IntentKind::Attack;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的意图类别转换为核心类型。
+  输入参数：value：待转换的意图类别。
+  返 回 值：转换后的意图类别。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::IntentKind ToBattle(protocol::IntentKind value) {
   switch (value) {
     case protocol::IntentKind::Attack:
@@ -386,6 +679,13 @@ cts::battle::IntentKind ToBattle(protocol::IntentKind value) {
   return cts::battle::IntentKind::Attack;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的命令状态转换为协议类型。
+  输入参数：value：待转换的命令状态。
+  返 回 值：转换后的命令状态。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CommandState ToProtocol(cts::battle::CommandState value) {
   switch (value) {
     case cts::battle::CommandState::Rejected:
@@ -400,6 +700,13 @@ protocol::CommandState ToProtocol(cts::battle::CommandState value) {
   return protocol::CommandState::Rejected;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的命令错误码转换为协议类型。
+  输入参数：value：待转换的命令错误码。
+  返 回 值：转换后的命令错误码。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CommandError ToProtocol(cts::battle::CommandError value) {
   switch (value) {
     case cts::battle::CommandError::None:
@@ -442,6 +749,13 @@ protocol::CommandError ToProtocol(cts::battle::CommandError value) {
   return protocol::CommandError::None;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的战斗停止原因转换为协议类型。
+  输入参数：value：待转换的战斗停止原因。
+  返 回 值：转换后的战斗停止原因。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleStopReason ToProtocol(cts::battle::BattleStopReason value) {
   switch (value) {
     case cts::battle::BattleStopReason::RoomAborted:
@@ -452,6 +766,13 @@ protocol::BattleStopReason ToProtocol(cts::battle::BattleStopReason value) {
   return protocol::BattleStopReason::InternalFault;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的战斗停止原因转换为核心类型。
+  输入参数：value：待转换的战斗停止原因。
+  返 回 值：转换后的战斗停止原因。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleStopReason ToBattle(protocol::BattleStopReason value) {
   switch (value) {
     case protocol::BattleStopReason::RoomAborted:
@@ -462,6 +783,13 @@ cts::battle::BattleStopReason ToBattle(protocol::BattleStopReason value) {
   return cts::battle::BattleStopReason::InternalFault;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的入场配置错误转换为协议类型。
+  输入参数：value：待转换的入场配置错误。
+  返 回 值：转换后的入场配置错误。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::SetupError ToProtocol(cts::battle::SetupError value) {
   switch (value) {
     case cts::battle::SetupError::InvalidParticipants:
@@ -477,6 +805,13 @@ protocol::SetupError ToProtocol(cts::battle::SetupError value) {
 }
 
 // ---------- 视图与快照 ----------
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的战斗标记转换为协议类型。
+  输入参数：value：待转换的战斗标记。
+  返 回 值：转换后的战斗标记。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleViewStamp ToProtocol(
     const cts::battle::BattleViewStamp& value) {
   protocol::BattleViewStamp result;
@@ -486,6 +821,13 @@ protocol::BattleViewStamp ToProtocol(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的战斗标记转换为核心类型。
+  输入参数：value：待转换的战斗标记。
+  返 回 值：转换后的战斗标记。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleViewStamp ToBattle(const protocol::BattleViewStamp& value) {
   cts::battle::BattleViewStamp result;
   result.battle = ToBattle(value.battle);
@@ -494,6 +836,13 @@ cts::battle::BattleViewStamp ToBattle(const protocol::BattleViewStamp& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的状态视图转换为协议类型。
+  输入参数：value：待转换的状态视图。
+  返 回 值：转换后的状态视图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::StatusView ToProtocol(const cts::battle::StatusView& value) {
   protocol::StatusView result;
   result.type = ToProtocol(value.type);
@@ -502,6 +851,13 @@ protocol::StatusView ToProtocol(const cts::battle::StatusView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的状态视图转换为核心类型。
+  输入参数：value：待转换的状态视图。
+  返 回 值：转换后的状态视图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::StatusView ToBattle(const protocol::StatusView& value) {
   cts::battle::StatusView result;
   result.type = ToBattle(value.type);
@@ -510,6 +866,13 @@ cts::battle::StatusView ToBattle(const protocol::StatusView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的参战实体视图转换为协议类型。
+  输入参数：value：待转换的参战实体视图。
+  返 回 值：转换后的参战实体视图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CombatantView ToProtocol(const cts::battle::CombatantView& value) {
   protocol::CombatantView result;
   result.id = ToProtocol(value.id);
@@ -523,6 +886,13 @@ protocol::CombatantView ToProtocol(const cts::battle::CombatantView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的参战实体视图转换为核心类型。
+  输入参数：value：待转换的参战实体视图。
+  返 回 值：转换后的参战实体视图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CombatantView ToBattle(const protocol::CombatantView& value) {
   cts::battle::CombatantView result;
   result.id = ToBattle(value.id);
@@ -536,6 +906,13 @@ cts::battle::CombatantView ToBattle(const protocol::CombatantView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的卡牌控件转换为协议类型。
+  输入参数：value：待转换的卡牌控件。
+  返 回 值：转换后的卡牌控件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CardView ToProtocol(const cts::battle::CardView& value) {
   protocol::CardView result;
   result.id = ToProtocol(value.id);
@@ -549,6 +926,13 @@ protocol::CardView ToProtocol(const cts::battle::CardView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的卡牌控件转换为核心类型。
+  输入参数：value：待转换的卡牌控件。
+  返 回 值：转换后的卡牌控件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CardView ToBattle(const protocol::CardView& value) {
   cts::battle::CardView result;
   result.id = ToBattle(value.id);
@@ -562,6 +946,13 @@ cts::battle::CardView ToBattle(const protocol::CardView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的目标规则转换为协议类型。
+  输入参数：value：待转换的目标规则。
+  返 回 值：转换后的目标规则。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::TargetRule ToProtocol(const cts::battle::TargetRule& value) {
   protocol::TargetRule result;
   result.domain = ToProtocol(value.domain);
@@ -570,6 +961,13 @@ protocol::TargetRule ToProtocol(const cts::battle::TargetRule& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的目标规则转换为核心类型。
+  输入参数：value：待转换的目标规则。
+  返 回 值：转换后的目标规则。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::TargetRule ToBattle(const protocol::TargetRule& value) {
   cts::battle::TargetRule result;
   result.domain = ToBattle(value.domain);
@@ -578,6 +976,13 @@ cts::battle::TargetRule ToBattle(const protocol::TargetRule& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的意图预览转换为协议类型。
+  输入参数：value：待转换的意图预览。
+  返 回 值：转换后的意图预览。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::IntentPreview ToProtocol(const cts::battle::IntentPreview& value) {
   protocol::IntentPreview result;
   result.kind = ToProtocol(value.kind);
@@ -589,6 +994,13 @@ protocol::IntentPreview ToProtocol(const cts::battle::IntentPreview& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的意图预览转换为核心类型。
+  输入参数：value：待转换的意图预览。
+  返 回 值：转换后的意图预览。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::IntentPreview ToBattle(const protocol::IntentPreview& value) {
   cts::battle::IntentPreview result;
   result.kind = ToBattle(value.kind);
@@ -600,6 +1012,13 @@ cts::battle::IntentPreview ToBattle(const protocol::IntentPreview& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的敌人意图转换为协议类型。
+  输入参数：value：待转换的敌人意图。
+  返 回 值：转换后的敌人意图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::EnemyIntent ToProtocol(const cts::battle::EnemyIntent& value) {
   protocol::EnemyIntent result;
   result.moveId = value.moveId;
@@ -612,6 +1031,13 @@ protocol::EnemyIntent ToProtocol(const cts::battle::EnemyIntent& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的敌人意图转换为核心类型。
+  输入参数：value：待转换的敌人意图。
+  返 回 值：转换后的敌人意图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::EnemyIntent ToBattle(const protocol::EnemyIntent& value) {
   cts::battle::EnemyIntent result;
   result.moveId = value.moveId;
@@ -624,6 +1050,13 @@ cts::battle::EnemyIntent ToBattle(const protocol::EnemyIntent& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的牌堆计数转换为协议类型。
+  输入参数：value：待转换的牌堆计数。
+  返 回 值：转换后的牌堆计数。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::PileCounts ToProtocol(const cts::battle::PileCounts& value) {
   protocol::PileCounts result;
   result.draw = value.draw;
@@ -632,6 +1065,13 @@ protocol::PileCounts ToProtocol(const cts::battle::PileCounts& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的牌堆计数转换为核心类型。
+  输入参数：value：待转换的牌堆计数。
+  返 回 值：转换后的牌堆计数。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::PileCounts ToBattle(const protocol::PileCounts& value) {
   cts::battle::PileCounts result;
   result.draw = value.draw;
@@ -640,6 +1080,13 @@ cts::battle::PileCounts ToBattle(const protocol::PileCounts& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的选择视图转换为协议类型。
+  输入参数：value：待转换的选择视图。
+  返 回 值：转换后的选择视图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::ChoiceView ToProtocol(const cts::battle::ChoiceView& value) {
   protocol::ChoiceView result;
   result.request = ToProtocol(value.request);
@@ -654,6 +1101,13 @@ protocol::ChoiceView ToProtocol(const cts::battle::ChoiceView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的选择视图转换为核心类型。
+  输入参数：value：待转换的选择视图。
+  返 回 值：转换后的选择视图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::ChoiceView ToBattle(const protocol::ChoiceView& value) {
   cts::battle::ChoiceView result;
   result.request = ToBattle(value.request);
@@ -668,6 +1122,13 @@ cts::battle::ChoiceView ToBattle(const protocol::ChoiceView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的玩家视图转换为协议类型。
+  输入参数：value：待转换的玩家视图。
+  返 回 值：转换后的玩家视图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::PlayerView ToProtocol(const cts::battle::PlayerView& value) {
   protocol::PlayerView result;
   result.player = ToProtocol(value.player);
@@ -687,6 +1148,13 @@ protocol::PlayerView ToProtocol(const cts::battle::PlayerView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的玩家视图转换为核心类型。
+  输入参数：value：待转换的玩家视图。
+  返 回 值：转换后的玩家视图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::PlayerView ToBattle(const protocol::PlayerView& value) {
   cts::battle::PlayerView result;
   result.player = ToBattle(value.player);
@@ -706,6 +1174,13 @@ cts::battle::PlayerView ToBattle(const protocol::PlayerView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的敌人视图转换为协议类型。
+  输入参数：value：待转换的敌人视图。
+  返 回 值：转换后的敌人视图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::EnemyView ToProtocol(const cts::battle::EnemyView& value) {
   protocol::EnemyView result;
   result.phase = value.phase;
@@ -716,6 +1191,13 @@ protocol::EnemyView ToProtocol(const cts::battle::EnemyView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的敌人视图转换为核心类型。
+  输入参数：value：待转换的敌人视图。
+  返 回 值：转换后的敌人视图。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::EnemyView ToBattle(const protocol::EnemyView& value) {
   cts::battle::EnemyView result;
   result.phase = value.phase;
@@ -726,6 +1208,13 @@ cts::battle::EnemyView ToBattle(const protocol::EnemyView& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的战斗快照转换为协议类型。
+  输入参数：value：待转换的战斗快照。
+  返 回 值：转换后的战斗快照。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleSnapshot ToProtocol(const cts::battle::BattleSnapshot& value) {
   protocol::BattleSnapshot result;
   result.stamp = ToProtocol(value.stamp);
@@ -748,6 +1237,13 @@ protocol::BattleSnapshot ToProtocol(const cts::battle::BattleSnapshot& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的战斗快照转换为核心类型。
+  输入参数：value：待转换的战斗快照。
+  返 回 值：转换后的战斗快照。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleSnapshot ToBattle(const protocol::BattleSnapshot& value) {
   cts::battle::BattleSnapshot result;
   result.stamp = ToBattle(value.stamp);
@@ -771,6 +1267,13 @@ cts::battle::BattleSnapshot ToBattle(const protocol::BattleSnapshot& value) {
 }
 
 // ---------- 命令与回执 ----------
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的出牌牌命令转换为协议类型。
+  输入参数：value：待转换的出牌牌命令。
+  返 回 值：转换后的出牌牌命令。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::PlayCardCommand ToProtocol(
     const cts::battle::PlayCardCommand& value) {
   protocol::PlayCardCommand result;
@@ -780,6 +1283,13 @@ protocol::PlayCardCommand ToProtocol(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的出牌牌命令转换为核心类型。
+  输入参数：value：待转换的出牌牌命令。
+  返 回 值：转换后的出牌牌命令。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::PlayCardCommand ToBattle(const protocol::PlayCardCommand& value) {
   cts::battle::PlayCardCommand result;
   result.card = ToBattle(value.card);
@@ -788,6 +1298,13 @@ cts::battle::PlayCardCommand ToBattle(const protocol::PlayCardCommand& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的选择目标命令转换为协议类型。
+  输入参数：value：待转换的选择目标命令。
+  返 回 值：转换后的选择目标命令。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::ChooseTargetCommand ToProtocol(
     const cts::battle::ChooseTargetCommand& value) {
   protocol::ChooseTargetCommand result;
@@ -797,6 +1314,13 @@ protocol::ChooseTargetCommand ToProtocol(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的选择目标命令转换为核心类型。
+  输入参数：value：待转换的选择目标命令。
+  返 回 值：转换后的选择目标命令。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::ChooseTargetCommand ToBattle(
     const protocol::ChooseTargetCommand& value) {
   cts::battle::ChooseTargetCommand result;
@@ -806,6 +1330,13 @@ cts::battle::ChooseTargetCommand ToBattle(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的选择卡牌命令转换为协议类型。
+  输入参数：value：待转换的选择卡牌命令。
+  返 回 值：转换后的选择卡牌命令。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::ChooseCardsCommand ToProtocol(
     const cts::battle::ChooseCardsCommand& value) {
   protocol::ChooseCardsCommand result;
@@ -817,6 +1348,13 @@ protocol::ChooseCardsCommand ToProtocol(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的选择卡牌命令转换为核心类型。
+  输入参数：value：待转换的选择卡牌命令。
+  返 回 值：转换后的选择卡牌命令。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::ChooseCardsCommand ToBattle(
     const protocol::ChooseCardsCommand& value) {
   cts::battle::ChooseCardsCommand result;
@@ -828,6 +1366,13 @@ cts::battle::ChooseCardsCommand ToBattle(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的使用药水命令转换为协议类型。
+  输入参数：value：待转换的使用药水命令。
+  返 回 值：转换后的使用药水命令。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::UsePotionCommand ToProtocol(
     const cts::battle::UsePotionCommand& value) {
   protocol::UsePotionCommand result;
@@ -838,6 +1383,13 @@ protocol::UsePotionCommand ToProtocol(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的使用药水命令转换为核心类型。
+  输入参数：value：待转换的使用药水命令。
+  返 回 值：转换后的使用药水命令。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::UsePotionCommand ToBattle(
     const protocol::UsePotionCommand& value) {
   cts::battle::UsePotionCommand result;
@@ -848,9 +1400,21 @@ cts::battle::UsePotionCommand ToBattle(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的战斗命令转换为协议类型。
+  输入参数：value：待转换的战斗命令。
+  返 回 值：转换后的战斗命令。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleCommand ToProtocol(const cts::battle::BattleCommand& value) {
   return std::visit(
       [](const auto& command) -> protocol::BattleCommand {
+        /***************************************************************************
+          类型名称：T
+          功    能：为T定义类型别名。
+          说    明：对应 std::decay_t<decltype(command)>，用于联机中的T。
+         ***************************************************************************/
         using T = std::decay_t<decltype(command)>;
         if constexpr (std::is_same_v<T, cts::battle::PlayCardCommand>) {
           return ToProtocol(command);
@@ -873,9 +1437,21 @@ protocol::BattleCommand ToProtocol(const cts::battle::BattleCommand& value) {
       value);
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的战斗命令转换为核心类型。
+  输入参数：value：待转换的战斗命令。
+  返 回 值：转换后的战斗命令。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleCommand ToBattle(const protocol::BattleCommand& value) {
   return std::visit(
       [](const auto& command) -> cts::battle::BattleCommand {
+        /***************************************************************************
+          类型名称：T
+          功    能：为T定义类型别名。
+          说    明：对应 std::decay_t<decltype(command)>，用于联机中的T。
+         ***************************************************************************/
         using T = std::decay_t<decltype(command)>;
         if constexpr (std::is_same_v<T, protocol::PlayCardCommand>) {
           return ToBattle(command);
@@ -897,6 +1473,13 @@ cts::battle::BattleCommand ToBattle(const protocol::BattleCommand& value) {
       value);
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的命令及其序号转换为协议类型。
+  输入参数：value：待转换的命令及其序号。
+  返 回 值：转换后的命令及其序号。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CommandEnvelope ToProtocol(
     const cts::battle::CommandEnvelope& value) {
   protocol::CommandEnvelope result;
@@ -908,6 +1491,13 @@ protocol::CommandEnvelope ToProtocol(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的命令及其序号转换为核心类型。
+  输入参数：value：待转换的命令及其序号。
+  返 回 值：转换后的命令及其序号。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CommandEnvelope ToBattle(const protocol::CommandEnvelope& value) {
   cts::battle::CommandEnvelope result;
   result.observed = ToBattle(value.observed);
@@ -918,6 +1508,13 @@ cts::battle::CommandEnvelope ToBattle(const protocol::CommandEnvelope& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的命令键转换为协议类型。
+  输入参数：value：待转换的命令键。
+  返 回 值：转换后的命令键。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CommandKey ToProtocol(const cts::battle::CommandKey& value) {
   protocol::CommandKey result;
   result.battle = ToProtocol(value.battle);
@@ -926,6 +1523,13 @@ protocol::CommandKey ToProtocol(const cts::battle::CommandKey& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的命令键转换为核心类型。
+  输入参数：value：待转换的命令键。
+  返 回 值：转换后的命令键。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CommandKey ToBattle(const protocol::CommandKey& value) {
   cts::battle::CommandKey result;
   result.battle = ToBattle(value.battle);
@@ -934,6 +1538,13 @@ cts::battle::CommandKey ToBattle(const protocol::CommandKey& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的命令回执转换为协议类型。
+  输入参数：value：待转换的命令回执。
+  返 回 值：转换后的命令回执。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CommandResult ToProtocol(const cts::battle::CommandResult& value) {
   protocol::CommandResult result;
   result.key = ToProtocol(value.key);
@@ -950,6 +1561,13 @@ protocol::CommandResult ToProtocol(const cts::battle::CommandResult& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的命令回执转换为核心类型。
+  输入参数：value：待转换的命令回执。
+  返 回 值：转换后的命令回执。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CommandResult ToBattle(const protocol::CommandResult& value) {
   cts::battle::CommandResult result;
   result.key = ToBattle(value.key);
@@ -964,6 +1582,13 @@ cts::battle::CommandResult ToBattle(const protocol::CommandResult& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：BuildResolution
+  功    能：计算可选战斗结算中的构造结算。
+  输入参数：snapshot：已发布的战斗状态快照。
+  返 回 值：战斗结算，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<protocol::BattleResolution> BuildResolution(
     const protocol::BattleSnapshot& snapshot) {
   if (!snapshot.outcome.has_value()) {
@@ -983,6 +1608,13 @@ std::optional<protocol::BattleResolution> BuildResolution(
   return resolution;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的战斗更新转换为协议类型。
+  输入参数：value：待转换的战斗更新。
+  返 回 值：转换后的战斗更新。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleUpdate ToProtocol(const cts::battle::BattleUpdate& value) {
   protocol::BattleUpdate result;
   result.results.reserve(value.results.size());
@@ -999,6 +1631,13 @@ protocol::BattleUpdate ToProtocol(const cts::battle::BattleUpdate& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的战斗更新转换为核心类型。
+  输入参数：value：待转换的战斗更新。
+  返 回 值：转换后的战斗更新。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleUpdate ToBattle(const protocol::BattleUpdate& value) {
   cts::battle::BattleUpdate result;
   result.results.reserve(value.results.size());
@@ -1015,49 +1654,112 @@ cts::battle::BattleUpdate ToBattle(const protocol::BattleUpdate& value) {
 }
 
 // ---------- 事件 ----------
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的牌已打出的牌事件转换为协议类型。
+  输入参数：value：待转换的牌已打出的牌事件。
+  返 回 值：转换后的牌已打出的牌事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CardPlayedEvent ToProtocol(
     const cts::battle::CardPlayedEvent& value) {
   return protocol::CardPlayedEvent{ToProtocol(value.player),
                                    ToProtocol(value.card)};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的牌已打出的牌事件转换为核心类型。
+  输入参数：value：待转换的牌已打出的牌事件。
+  返 回 值：转换后的牌已打出的牌事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CardPlayedEvent ToBattle(const protocol::CardPlayedEvent& value) {
   return cts::battle::CardPlayedEvent{ToBattle(value.player),
                                       ToBattle(value.card)};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的牌已抽到的牌事件转换为协议类型。
+  输入参数：value：待转换的牌已抽到的牌事件。
+  返 回 值：转换后的牌已抽到的牌事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CardDrawnEvent ToProtocol(const cts::battle::CardDrawnEvent& value) {
   return protocol::CardDrawnEvent{ToProtocol(value.player),
                                   ToProtocol(value.card)};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的牌已抽到的牌事件转换为核心类型。
+  输入参数：value：待转换的牌已抽到的牌事件。
+  返 回 值：转换后的牌已抽到的牌事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CardDrawnEvent ToBattle(const protocol::CardDrawnEvent& value) {
   return cts::battle::CardDrawnEvent{ToBattle(value.player),
                                      ToBattle(value.card)};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的牌移动事件转换为协议类型。
+  输入参数：value：待转换的牌移动事件。
+  返 回 值：转换后的牌移动事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CardMovedEvent ToProtocol(const cts::battle::CardMovedEvent& value) {
   return protocol::CardMovedEvent{ToProtocol(value.player),
                                   ToProtocol(value.card),
                                   ToProtocol(value.from), ToProtocol(value.to)};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的牌移动事件转换为核心类型。
+  输入参数：value：待转换的牌移动事件。
+  返 回 值：转换后的牌移动事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CardMovedEvent ToBattle(const protocol::CardMovedEvent& value) {
   return cts::battle::CardMovedEvent{ToBattle(value.player),
                                      ToBattle(value.card), ToBattle(value.from),
                                      ToBattle(value.to)};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的牌堆重洗事件转换为协议类型。
+  输入参数：value：待转换的牌堆重洗事件。
+  返 回 值：转换后的牌堆重洗事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::PileReshuffledEvent ToProtocol(
     const cts::battle::PileReshuffledEvent& value) {
   return protocol::PileReshuffledEvent{ToProtocol(value.player), value.count};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的牌堆重洗事件转换为核心类型。
+  输入参数：value：待转换的牌堆重洗事件。
+  返 回 值：转换后的牌堆重洗事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::PileReshuffledEvent ToBattle(
     const protocol::PileReshuffledEvent& value) {
   return cts::battle::PileReshuffledEvent{ToBattle(value.player), value.count};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的伤害已应用事件转换为协议类型。
+  输入参数：value：待转换的伤害已应用事件。
+  返 回 值：转换后的伤害已应用事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::DamageAppliedEvent ToProtocol(
     const cts::battle::DamageAppliedEvent& value) {
   protocol::DamageAppliedEvent result;
@@ -1071,6 +1773,13 @@ protocol::DamageAppliedEvent ToProtocol(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的伤害已应用事件转换为核心类型。
+  输入参数：value：待转换的伤害已应用事件。
+  返 回 值：转换后的伤害已应用事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::DamageAppliedEvent ToBattle(
     const protocol::DamageAppliedEvent& value) {
   cts::battle::DamageAppliedEvent result;
@@ -1084,18 +1793,39 @@ cts::battle::DamageAppliedEvent ToBattle(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的状态变化事件转换为协议类型。
+  输入参数：value：待转换的状态变化事件。
+  返 回 值：转换后的状态变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::StatusChangedEvent ToProtocol(
     const cts::battle::StatusChangedEvent& value) {
   return protocol::StatusChangedEvent{ToProtocol(value.target),
                                       ToProtocol(value.status), value.stacks};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的状态变化事件转换为核心类型。
+  输入参数：value：待转换的状态变化事件。
+  返 回 值：转换后的状态变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::StatusChangedEvent ToBattle(
     const protocol::StatusChangedEvent& value) {
   return cts::battle::StatusChangedEvent{ToBattle(value.target),
                                          ToBattle(value.status), value.stacks};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的敌人意图变化事件转换为协议类型。
+  输入参数：value：待转换的敌人意图变化事件。
+  返 回 值：转换后的敌人意图变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::EnemyIntentChangedEvent ToProtocol(
     const cts::battle::EnemyIntentChangedEvent& value) {
   protocol::EnemyIntentChangedEvent result;
@@ -1106,6 +1836,13 @@ protocol::EnemyIntentChangedEvent ToProtocol(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的敌人意图变化事件转换为核心类型。
+  输入参数：value：待转换的敌人意图变化事件。
+  返 回 值：转换后的敌人意图变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::EnemyIntentChangedEvent ToBattle(
     const protocol::EnemyIntentChangedEvent& value) {
   cts::battle::EnemyIntentChangedEvent result;
@@ -1116,102 +1853,249 @@ cts::battle::EnemyIntentChangedEvent ToBattle(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的敌人死亡事件转换为协议类型。
+  输入参数：value：待转换的敌人死亡事件。
+  返 回 值：转换后的敌人死亡事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::EnemyDiedEvent ToProtocol(const cts::battle::EnemyDiedEvent& value) {
   return protocol::EnemyDiedEvent{ToProtocol(value.enemy)};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的敌人死亡事件转换为核心类型。
+  输入参数：value：待转换的敌人死亡事件。
+  返 回 值：转换后的敌人死亡事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::EnemyDiedEvent ToBattle(const protocol::EnemyDiedEvent& value) {
   return cts::battle::EnemyDiedEvent{ToBattle(value.enemy)};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的准备状态变化事件转换为协议类型。
+  输入参数：value：待转换的准备状态变化事件。
+  返 回 值：转换后的准备状态变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::ReadyChangedEvent ToProtocol(
     const cts::battle::ReadyChangedEvent& value) {
   return protocol::ReadyChangedEvent{ToProtocol(value.player), value.ready};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的准备状态变化事件转换为核心类型。
+  输入参数：value：待转换的准备状态变化事件。
+  返 回 值：转换后的准备状态变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::ReadyChangedEvent ToBattle(
     const protocol::ReadyChangedEvent& value) {
   return cts::battle::ReadyChangedEvent{ToBattle(value.player), value.ready};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的阶段变化事件转换为协议类型。
+  输入参数：value：待转换的阶段变化事件。
+  返 回 值：转换后的阶段变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::PhaseChangedEvent ToProtocol(
     const cts::battle::PhaseChangedEvent& value) {
   return protocol::PhaseChangedEvent{ToProtocol(value.phase), value.round};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的阶段变化事件转换为核心类型。
+  输入参数：value：待转换的阶段变化事件。
+  返 回 值：转换后的阶段变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::PhaseChangedEvent ToBattle(
     const protocol::PhaseChangedEvent& value) {
   return cts::battle::PhaseChangedEvent{ToBattle(value.phase), value.round};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的选择请求事件转换为协议类型。
+  输入参数：value：待转换的选择请求事件。
+  返 回 值：转换后的选择请求事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::ChoiceRequestedEvent ToProtocol(
     const cts::battle::ChoiceRequestedEvent& value) {
   return protocol::ChoiceRequestedEvent{ToProtocol(value.choice)};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的选择请求事件转换为核心类型。
+  输入参数：value：待转换的选择请求事件。
+  返 回 值：转换后的选择请求事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::ChoiceRequestedEvent ToBattle(
     const protocol::ChoiceRequestedEvent& value) {
   return cts::battle::ChoiceRequestedEvent{ToBattle(value.choice)};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的玩家死亡事件转换为协议类型。
+  输入参数：value：待转换的玩家死亡事件。
+  返 回 值：转换后的玩家死亡事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::PlayerDiedEvent ToProtocol(
     const cts::battle::PlayerDiedEvent& value) {
   return protocol::PlayerDiedEvent{ToProtocol(value.player)};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的玩家死亡事件转换为核心类型。
+  输入参数：value：待转换的玩家死亡事件。
+  返 回 值：转换后的玩家死亡事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::PlayerDiedEvent ToBattle(const protocol::PlayerDiedEvent& value) {
   return cts::battle::PlayerDiedEvent{ToBattle(value.player)};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的玩家复活事件转换为协议类型。
+  输入参数：value：待转换的玩家复活事件。
+  返 回 值：转换后的玩家复活事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::PlayerRevivedEvent ToProtocol(
     const cts::battle::PlayerRevivedEvent& value) {
   return protocol::PlayerRevivedEvent{ToProtocol(value.player), value.hp,
                                       value.maxHp};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的玩家复活事件转换为核心类型。
+  输入参数：value：待转换的玩家复活事件。
+  返 回 值：转换后的玩家复活事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::PlayerRevivedEvent ToBattle(
     const protocol::PlayerRevivedEvent& value) {
   return cts::battle::PlayerRevivedEvent{ToBattle(value.player), value.hp,
                                          value.maxHp};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的战斗结束事件转换为协议类型。
+  输入参数：value：待转换的战斗结束事件。
+  返 回 值：转换后的战斗结束事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleEndedEvent ToProtocol(
     const cts::battle::BattleEndedEvent& value) {
   return protocol::BattleEndedEvent{ToProtocol(value.outcome)};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的战斗结束事件转换为核心类型。
+  输入参数：value：待转换的战斗结束事件。
+  返 回 值：转换后的战斗结束事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleEndedEvent ToBattle(
     const protocol::BattleEndedEvent& value) {
   return cts::battle::BattleEndedEvent{ToBattle(value.outcome)};
 }
 
 // P6：只做值转换，不重新结算资源。
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的能量获得事件转换为协议类型。
+  输入参数：value：待转换的能量获得事件。
+  返 回 值：转换后的能量获得事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::EnergyGainedEvent ToProtocol(
     const cts::battle::EnergyGainedEvent& value) {
   return {ToProtocol(value.player), value.amount};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的能量获得事件转换为核心类型。
+  输入参数：value：待转换的能量获得事件。
+  返 回 值：转换后的能量获得事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::EnergyGainedEvent ToBattle(
     const protocol::EnergyGainedEvent& value) {
   return {ToBattle(value.player), value.amount};
 }
 
 // P6：只做值转换，不重新结算资源。
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的生命值治疗事件转换为协议类型。
+  输入参数：value：待转换的生命值治疗事件。
+  返 回 值：转换后的生命值治疗事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::HpHealedEvent ToProtocol(const cts::battle::HpHealedEvent& value) {
   return {ToProtocol(value.player), value.amount};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的生命值治疗事件转换为核心类型。
+  输入参数：value：待转换的生命值治疗事件。
+  返 回 值：转换后的生命值治疗事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::HpHealedEvent ToBattle(const protocol::HpHealedEvent& value) {
   return {ToBattle(value.player), value.amount};
 }
 
 // G4：同场转阶段只转换事实，不重新触发胜利。
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的敌人阶段变化事件转换为协议类型。
+  输入参数：value：待转换的敌人阶段变化事件。
+  返 回 值：转换后的敌人阶段变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::EnemyPhaseChangedEvent ToProtocol(
     const cts::battle::EnemyPhaseChangedEvent& value) {
   return {ToProtocol(value.enemy), value.phase, value.hp, value.maxHp};
 }
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的敌人阶段变化事件转换为核心类型。
+  输入参数：value：待转换的敌人阶段变化事件。
+  返 回 值：转换后的敌人阶段变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::EnemyPhaseChangedEvent ToBattle(
     const protocol::EnemyPhaseChangedEvent& value) {
   return {ToBattle(value.enemy), value.phase, value.hp, value.maxHp};
 }
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的牌变化事件转换为协议类型。
+  输入参数：value：待转换的牌变化事件。
+  返 回 值：转换后的牌变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::CardChangedEvent ToProtocol(
     const cts::battle::CardChangedEvent& value) {
   return {ToProtocol(value.player),
@@ -1221,6 +2105,13 @@ protocol::CardChangedEvent ToProtocol(
                          : std::nullopt};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的牌变化事件转换为核心类型。
+  输入参数：value：待转换的牌变化事件。
+  返 回 值：转换后的牌变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::CardChangedEvent ToBattle(
     const protocol::CardChangedEvent& value) {
   return {
@@ -1230,6 +2121,13 @@ cts::battle::CardChangedEvent ToBattle(
       value.previous ? std::optional{ToBattle(*value.previous)} : std::nullopt};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的私有牌变化事件转换为协议类型。
+  输入参数：value：待转换的私有牌变化事件。
+  返 回 值：转换后的私有牌变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 static protocol::PrivateCardChangeEvent ToProtocol(
     const cts::battle::PrivateCardChangeEvent& value) {
   protocol::PrivateCardChangeEvent result;
@@ -1241,6 +2139,13 @@ static protocol::PrivateCardChangeEvent ToProtocol(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的私有牌变化事件转换为核心类型。
+  输入参数：value：待转换的私有牌变化事件。
+  返 回 值：转换后的私有牌变化事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 static cts::battle::PrivateCardChangeEvent ToBattle(
     const protocol::PrivateCardChangeEvent& value) {
   cts::battle::PrivateCardChangeEvent result;
@@ -1252,20 +2157,46 @@ static cts::battle::PrivateCardChangeEvent ToBattle(
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的队友攻击协助事件转换为协议类型。
+  输入参数：value：待转换的队友攻击协助事件。
+  返 回 值：转换后的队友攻击协助事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::AllyAttackAssistEvent ToProtocol(
     const cts::battle::AllyAttackAssistEvent& value) {
   return {ToProtocol(value.player), value.prevented, value.bonus};
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的队友攻击协助事件转换为核心类型。
+  输入参数：value：待转换的队友攻击协助事件。
+  返 回 值：转换后的队友攻击协助事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::AllyAttackAssistEvent ToBattle(
     const protocol::AllyAttackAssistEvent& value) {
   return {ToBattle(value.player), value.prevented, value.bonus};
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的战斗事件数据转换为协议类型。
+  输入参数：value：待转换的战斗事件数据。
+  返 回 值：转换后的战斗事件数据。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleEventData ToProtocol(
     const cts::battle::BattleEventData& value) {
   return std::visit(
       [](const auto& event) -> protocol::BattleEventData {
+        /***************************************************************************
+          类型名称：T
+          功    能：为T定义类型别名。
+          说    明：对应 std::decay_t<decltype(event)>，用于联机中的T。
+         ***************************************************************************/
         using T = std::decay_t<decltype(event)>;
         if constexpr (std::is_same_v<T, cts::battle::CardPlayedEvent>) {
           return ToProtocol(event);
@@ -1317,9 +2248,21 @@ protocol::BattleEventData ToProtocol(
       value);
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的战斗事件数据转换为核心类型。
+  输入参数：value：待转换的战斗事件数据。
+  返 回 值：转换后的战斗事件数据。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleEventData ToBattle(const protocol::BattleEventData& value) {
   return std::visit(
       [](const auto& event) -> cts::battle::BattleEventData {
+        /***************************************************************************
+          类型名称：T
+          功    能：为T定义类型别名。
+          说    明：对应 std::decay_t<decltype(event)>，用于联机中的T。
+         ***************************************************************************/
         using T = std::decay_t<decltype(event)>;
         if constexpr (std::is_same_v<T, protocol::CardPlayedEvent>) {
           return ToBattle(event);
@@ -1365,6 +2308,13 @@ cts::battle::BattleEventData ToBattle(const protocol::BattleEventData& value) {
       value);
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的战斗事件转换为协议类型。
+  输入参数：value：待转换的战斗事件。
+  返 回 值：转换后的战斗事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleEvent ToProtocol(const cts::battle::BattleEvent& value) {
   protocol::BattleEvent result;
   result.battle = ToProtocol(value.battle);
@@ -1374,6 +2324,13 @@ protocol::BattleEvent ToProtocol(const cts::battle::BattleEvent& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的战斗事件转换为核心类型。
+  输入参数：value：待转换的战斗事件。
+  返 回 值：转换后的战斗事件。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleEvent ToBattle(const protocol::BattleEvent& value) {
   cts::battle::BattleEvent result;
   result.battle = ToBattle(value.battle);
@@ -1383,6 +2340,13 @@ cts::battle::BattleEvent ToBattle(const protocol::BattleEvent& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的战斗帧转换为协议类型。
+  输入参数：value：待转换的战斗帧。
+  返 回 值：转换后的战斗帧。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleFrame ToProtocol(const cts::battle::BattleFrame& value) {
   protocol::BattleFrame result;
   result.snapshot = ToProtocol(value.snapshot);
@@ -1393,6 +2357,13 @@ protocol::BattleFrame ToProtocol(const cts::battle::BattleFrame& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的战斗帧转换为核心类型。
+  输入参数：value：待转换的战斗帧。
+  返 回 值：转换后的战斗帧。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleFrame ToBattle(const protocol::BattleFrame& value) {
   cts::battle::BattleFrame result;
   result.snapshot = ToBattle(value.snapshot);
@@ -1404,6 +2375,13 @@ cts::battle::BattleFrame ToBattle(const protocol::BattleFrame& value) {
 }
 
 // ---------- 入场配置 ----------
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的牌组条目转换为协议类型。
+  输入参数：value：待转换的牌组条目。
+  返 回 值：转换后的牌组条目。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::DeckEntry ToProtocol(const cts::battle::DeckEntry& value) {
   protocol::DeckEntry result;
   result.definition = ToProtocol(value.definition);
@@ -1411,6 +2389,13 @@ protocol::DeckEntry ToProtocol(const cts::battle::DeckEntry& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的牌组条目转换为核心类型。
+  输入参数：value：待转换的牌组条目。
+  返 回 值：转换后的牌组条目。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::DeckEntry ToBattle(const protocol::DeckEntry& value) {
   cts::battle::DeckEntry result;
   result.definition = ToBattle(value.definition);
@@ -1418,6 +2403,13 @@ cts::battle::DeckEntry ToBattle(const protocol::DeckEntry& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的玩家入场配置转换为协议类型。
+  输入参数：value：待转换的玩家入场配置。
+  返 回 值：转换后的玩家入场配置。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::PlayerSetup ToProtocol(const cts::battle::PlayerSetup& value) {
   protocol::PlayerSetup result;
   result.player = ToProtocol(value.player);
@@ -1435,6 +2427,13 @@ protocol::PlayerSetup ToProtocol(const cts::battle::PlayerSetup& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的玩家入场配置转换为核心类型。
+  输入参数：value：待转换的玩家入场配置。
+  返 回 值：转换后的玩家入场配置。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::PlayerSetup ToBattle(const protocol::PlayerSetup& value) {
   cts::battle::PlayerSetup result;
   result.player = ToBattle(value.player);
@@ -1452,6 +2451,13 @@ cts::battle::PlayerSetup ToBattle(const protocol::PlayerSetup& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToProtocol
+  功    能：将核心侧的入场配置转换为协议类型。
+  输入参数：value：待转换的入场配置。
+  返 回 值：转换后的入场配置。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 protocol::BattleSetup ToProtocol(const cts::battle::BattleSetup& value) {
   protocol::BattleSetup result;
   result.battle = ToProtocol(value.battle);
@@ -1467,6 +2473,13 @@ protocol::BattleSetup ToProtocol(const cts::battle::BattleSetup& value) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：ToBattle
+  功    能：将协议侧的入场配置转换为核心类型。
+  输入参数：value：待转换的入场配置。
+  返 回 值：转换后的入场配置。
+  说    明：按对应字段和枚举语义转换，保留原值的业务含义。
+ ***************************************************************************/
 cts::battle::BattleSetup ToBattle(const protocol::BattleSetup& value) {
   cts::battle::BattleSetup result;
   result.battle = ToBattle(value.battle);

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：AncientRelics.cpp
+  功    能：实现组织先古遗物候选、预览和选择确认。
+  调用关系：RelicInfo、RelicPool、AncientPlayableTests 引用本文件的实现，
+            主要使用 CardRewards、RelicRegistry、RelicPool 中的声明。
+  说    明：对应 AncientRelics.h 的接口，文件内辅助逻辑服务于组织先古遗物候选、预览和选择确认。
+ ***************************************************************************/
 #include "Content/Relics/AncientRelics.h"
 
 #include <algorithm>
@@ -16,6 +23,13 @@ using battle::DecisionRandom;
 using battle::DeckEntry;
 using battle::RelicDefinitionId;
 
+/***************************************************************************
+  函数名称：AncientPools
+  功    能：取得先古遗物候选池。
+  输入参数：无。
+  返 回 值：array先古遗物候选池3的引用。
+  说    明：用于游戏内容中的组织先古遗物候选、预览和选择确认。
+ ***************************************************************************/
 const std::array<AncientPool, 3>& AncientPools() {
   static constexpr std::array<AncientPool, 3> pools = {
       AncientPool{{
@@ -55,6 +69,13 @@ const std::array<AncientPool, 3>& AncientPools() {
 
 namespace {
 
+/***************************************************************************
+  函数名称：Roll
+  功    能：取得随机抽取。
+  输入参数：random：用于候选抽取的随机源；count：本次处理的数量。
+  返 回 值：数量，未取得结果时为空。
+  说    明：处理过程中调用 random.uniformIndex。
+ ***************************************************************************/
 std::optional<std::size_t> Roll(DecisionRandom& random, std::size_t count) {
   if (!count || count > std::numeric_limits<std::uint32_t>::max())
     return std::nullopt;
@@ -63,6 +84,13 @@ std::optional<std::size_t> Roll(DecisionRandom& random, std::size_t count) {
   return index;
 }
 
+/***************************************************************************
+  函数名称：ValidRegularPool
+  功    能：检查常规候选池是否合法。
+  输入参数：regular：常规候选。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 LookupRelic。
+ ***************************************************************************/
 bool ValidRegularPool(const std::vector<RegularRelicCandidate>& regular) {
   std::set<RelicDefinitionId> ids;
   for (const auto& item : regular) {
@@ -82,11 +110,26 @@ bool ValidRegularPool(const std::vector<RegularRelicCandidate>& regular) {
   return !regular.empty();
 }
 
+/***************************************************************************
+  函数名称：Playable
+  功    能：可执行。
+  输入参数：entry：当前记录。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 card && card->CanPlayForm(entry.upgraded) 为依据，
+            返回值随当前状态变化。
+ ***************************************************************************/
 bool Playable(DeckEntry entry) {
   const auto* card = FindCardInfo(entry.definition);
   return card && card->CanPlayForm(entry.upgraded);
 }
 
+/***************************************************************************
+  函数名称：FilterForms
+  功    能：取得筛选形态。
+  输入参数：cards：参与处理的卡牌集合；playable：是否具有可执行定义。
+  返 回 值：牌组条目列表。
+  说    明：用于游戏内容中的组织先古遗物候选、预览和选择确认。
+ ***************************************************************************/
 std::vector<DeckEntry> FilterForms(std::vector<DeckEntry> cards,
                                    bool playable) {
   if (playable) {
@@ -97,6 +140,14 @@ std::vector<DeckEntry> FilterForms(std::vector<DeckEntry> cards,
   return cards;
 }
 
+/***************************************************************************
+  函数名称：PreviewPool
+  功    能：取得预览候选池。
+  输入参数：id：遗物定义编号；character：角色定义编号；multiplayer：是否为联机模式；
+            playable：是否具有可执行定义。
+  返 回 值：牌组条目列表。
+  说    明：处理过程中调用 FilterForms、RewardCards、PlayableRewardCards。
+ ***************************************************************************/
 std::vector<DeckEntry> PreviewPool(RelicDefinitionId id, CardPool character,
                                    bool multiplayer, bool playable) {
   if (id == A03)
@@ -112,15 +163,37 @@ std::vector<DeckEntry> PreviewPool(RelicDefinitionId id, CardPool character,
   return cards;
 }
 
+/***************************************************************************
+  函数名称：FixedGift
+  功    能：取得固定礼物。
+  输入参数：id：遗物定义编号。
+  返 回 值：对应的永久牌组条目。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 DeckEntry FixedGift(RelicDefinitionId id) {
   return {CardId(CardPool::Colorless, id == A07 ? 53 : 52), false};
 }
 
+/***************************************************************************
+  函数名称：StrikeOrDefend
+  功    能：打击或防御。
+  输入参数：entry：当前记录；character：角色定义编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 bool StrikeOrDefend(DeckEntry entry, CardPool character) {
   return entry.definition == CardId(character, 1) ||
          entry.definition == CardId(character, 2);
 }
 
+/***************************************************************************
+  函数名称：Unavailable
+  功    能：取得不可用。
+  输入参数：character：角色定义编号；multiplayer：是否为联机模式；starters：初始牌；
+            hasRegular：是否有常规。
+  返 回 值：集合遗物定义编号。
+  说    明：处理过程中调用 PreviewPool、Playable、FixedGift。
+ ***************************************************************************/
 std::set<RelicDefinitionId> Unavailable(CardPool character, bool multiplayer,
                                         const std::vector<DeckEntry>& starters,
                                         bool hasRegular) {
@@ -150,6 +223,15 @@ std::set<RelicDefinitionId> Unavailable(CardPool character, bool multiplayer,
   return excluded;
 }
 
+/***************************************************************************
+  函数名称：AdjustStarters
+  功    能：调整初始牌。
+  输入参数：result：上一步的处理结果，通过引用传入；indices：数量列表参数；character：角色定义编号；
+            multiplayer：是否为联机模式；playable：是否具有可执行定义；
+            random：用于候选抽取的随机源。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 FilterForms、TransformCandidates、Roll。
+ ***************************************************************************/
 bool AdjustStarters(AncientResult& result,
                     const std::vector<std::size_t>& indices, CardPool character,
                     bool multiplayer, bool playable, DecisionRandom& random) {
@@ -186,12 +268,26 @@ bool AdjustStarters(AncientResult& result,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：AncientOffer::AncientOffer
+  功    能：初始化 AncientOffer 对象，接收角色、联机、可执行。
+  输入参数：character：角色定义编号；multiplayer：是否为联机模式；playable：是否具有可执行定义。
+  返 回 值：无。
+  说    明：由 AncientOffer 提供，使用当前实例的状态。
+ ***************************************************************************/
 AncientOffer::AncientOffer(CardPool character, bool multiplayer, bool playable)
     : character_(character),
       multiplayer_(multiplayer),
       playable_(playable),
       starters_(StarterDeck(character)) {}
 
+/***************************************************************************
+  函数名称：AncientOffer::DrawPlayable
+  功    能：抽牌可执行。
+  输入参数：character：角色定义编号；multiplayer：是否为联机模式；random：用于候选抽取的随机源。
+  返 回 值：先古遗物候选奖励，未取得结果时为空。
+  说    明：处理过程中调用 offer.Prepare。
+ ***************************************************************************/
 std::optional<AncientOffer> AncientOffer::DrawPlayable(CardPool character,
                                                        bool multiplayer,
                                                        DecisionRandom& random) {
@@ -206,6 +302,14 @@ std::optional<AncientOffer> AncientOffer::DrawPlayable(CardPool character,
   return offer;
 }
 
+/***************************************************************************
+  函数名称：AncientOffer::Draw
+  功    能：抽取先古遗物及关联候选。
+  输入参数：character：角色定义编号；multiplayer：是否为联机模式；random：用于候选抽取的随机源；
+            regular：常规候选。
+  返 回 值：先古选择预览，无法生成时为空。
+  说    明：结合角色、联机模式和常规遗物候选进行抽取。
+ ***************************************************************************/
 std::optional<AncientOffer> AncientOffer::Draw(
     CardPool character, bool multiplayer, DecisionRandom& random,
     const std::vector<RegularRelicCandidate>& regular) {
@@ -215,6 +319,13 @@ std::optional<AncientOffer> AncientOffer::Draw(
   return offer;
 }
 
+/***************************************************************************
+  函数名称：AncientOffer::Prepare
+  功    能：准备。
+  输入参数：random：用于候选抽取的随机源；regular：常规候选。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Unavailable、AncientPools、Roll。
+ ***************************************************************************/
 bool AncientOffer::Prepare(DecisionRandom& random,
                            const std::vector<RegularRelicCandidate>& regular) {
   const auto excluded = playable_ ? Unavailable(character_, multiplayer_,
@@ -264,6 +375,13 @@ bool AncientOffer::Prepare(DecisionRandom& random,
   return true;
 }
 
+/***************************************************************************
+  函数名称：AncientOffer::CanConfirm
+  功    能：判断能否确认。
+  输入参数：choice：本次选择；hp：当前生命值；maxHp：生命上限。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 preview_.CanSkipGroups。
+ ***************************************************************************/
 bool AncientOffer::CanConfirm(const AncientChoice& choice, int hp,
                               int maxHp) const {
   const auto id = choice.id;
@@ -293,6 +411,13 @@ bool AncientOffer::CanConfirm(const AncientChoice& choice, int hp,
   return true;
 }
 
+/***************************************************************************
+  函数名称：AncientOffer::Confirm
+  功    能：根据预览确认先古遗物选择。
+  输入参数：choice：本次选择；hp：当前生命值；maxHp：生命上限；random：用于候选抽取的随机源。
+  返 回 值：可应用的选择结果，条件不符时为空。
+  说    明：按选择内容、生命值及上限校验代价。
+ ***************************************************************************/
 std::optional<AncientResult> AncientOffer::Confirm(const AncientChoice& choice,
                                                    int hp, int maxHp,
                                                    DecisionRandom& random) {
@@ -334,10 +459,24 @@ std::optional<AncientResult> AncientOffer::Confirm(const AncientChoice& choice,
   return result;
 }
 
+/***************************************************************************
+  函数名称：AncientResult::HasPlayableDeck
+  功    能：检查是否存在可执行牌组。
+  输入参数：无。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：由 AncientResult 提供，使用当前实例的状态。
+ ***************************************************************************/
 bool AncientResult::HasPlayableDeck() const {
   return std::all_of(deck.begin(), deck.end(), Playable);
 }
 
+/***************************************************************************
+  函数名称：AncientEventBonus
+  功    能：取得先古遗物事件加成。
+  输入参数：id：遗物定义编号；event：当前事件。
+  返 回 值：先古遗物加成。
+  说    明：用于游戏内容中的组织先古遗物候选、预览和选择确认。
+ ***************************************************************************/
 AncientBonus AncientEventBonus(RelicDefinitionId id, AncientEvent event) {
   if (id == C02 && event == AncientEvent::EliteVictory) return {50, 0};
   if (id == C04 && event == AncientEvent::RegularChest) return {35, 0};
@@ -345,6 +484,13 @@ AncientBonus AncientEventBonus(RelicDefinitionId id, AncientEvent event) {
   return {};  // 正常掉落、休息回血等仍按原节点规则计算。
 }
 
+/***************************************************************************
+  函数名称：AncientRemovalPrice
+  功    能：取得先古遗物移除价格。
+  输入参数：id：遗物定义编号；priorPurchases：prior购买。
+  返 回 值：数值，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<int> AncientRemovalPrice(RelicDefinitionId id,
                                        int priorPurchases) {
   const int base = id == C05 ? 25 : 75;
@@ -355,6 +501,13 @@ std::optional<int> AncientRemovalPrice(RelicDefinitionId id,
   return base + 25 * priorPurchases;
 }
 
+/***************************************************************************
+  函数名称：AncientMapPotion
+  功    能：取得先古遗物地图药水。
+  输入参数：id：遗物定义编号；mapNumber：地图编号；firstEntry：是否首个条目。
+  返 回 值：稀有度，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<Rarity> AncientMapPotion(RelicDefinitionId id, int mapNumber,
                                        bool firstEntry) {
   if (id == C08 && firstEntry && mapNumber >= 1 && mapNumber <= 3)
@@ -362,6 +515,13 @@ std::optional<Rarity> AncientMapPotion(RelicDefinitionId id, int mapNumber,
   return std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：DrawC03Chest
+  功    能：抽牌C03宝箱。
+  输入参数：regular：常规候选；random：用于候选抽取的随机源。
+  返 回 值：array遗物定义编号2，未取得结果时为空。
+  说    明：处理过程中调用 ValidRegularPool、DrawRegularRelic。
+ ***************************************************************************/
 std::optional<std::array<RelicDefinitionId, 2>> DrawC03Chest(
     const std::vector<RegularRelicCandidate>& regular, DecisionRandom& random) {
   if (!regular.empty() && !ValidRegularPool(regular)) return std::nullopt;
@@ -384,6 +544,13 @@ std::optional<std::array<RelicDefinitionId, 2>> DrawC03Chest(
   return shown;
 }
 
+/***************************************************************************
+  函数名称：PrepareAncientReward
+  功    能：准备先古遗物奖励。
+  输入参数：id：遗物定义编号；event：当前事件；pending：是否当前等待的选择请求；cards：参与处理的卡牌集合。
+  返 回 值：先古遗物牌奖励。
+  说    明：处理过程中调用 FindCardInfo。
+ ***************************************************************************/
 AncientCardReward PrepareAncientReward(RelicDefinitionId id, AncientEvent event,
                                        bool pending,
                                        std::vector<DeckEntry> cards) {

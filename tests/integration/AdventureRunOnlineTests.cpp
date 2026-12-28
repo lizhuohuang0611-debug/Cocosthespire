@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：AdventureRunOnlineTests.cpp
-  功    能：验证 B 的 AdventureRun 作为联机房主唯一权威记录。
-  调用关系：独立 CTest 目标 cts_adventure_online_tests；真实 TCP 回环、真实内容。
-  说    明：覆盖权威开战装配、访客断线后的入口恢复、新场次与原命令失效、
-            真实终局写回和选牌奖励，以及 v8 药水同步；不创建第二份访客战斗。
+  功    能：验证冒险执行联机相关的行为和边界条件。
+  调用关系：独立CTest目标cts_adventure_online_tests；真实TCP回环、真实内容。
+  说    明：覆盖权威开战装配、访客断线后的入口恢复、新场次与原命令失效、真实终局写回和选牌奖励，以及v8药水同步；
+            不创建第二份访客战斗。
  ***************************************************************************/
 #include <algorithm>
 #include <chrono>
@@ -38,10 +38,24 @@ constexpr battle::PlayerId kHost{1};
 constexpr battle::PlayerId kGuest{2};
 constexpr protocol::RoomId kRoom{701};
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：condition：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：MonsterRoute
+  功    能：取得怪物路线。
+  输入参数：无。
+  返 回 值：本章地图及房间连接关系。
+  说    明：供冒险执行联机相关用例使用。
+ ***************************************************************************/
 content::StageMap MonsterRoute() {
   content::StageMap map;
   map.stage = 1;
@@ -50,6 +64,13 @@ content::StageMap MonsterRoute() {
   return map;
 }
 
+/***************************************************************************
+  函数名称：MakeRun
+  功    能：计算冒险会话对象中的构造执行。
+  输入参数：无。
+  返 回 值：由调用方独占的冒险会话对象。
+  说    明：处理过程中调用 MonsterRoute、Require、run->Enter。
+ ***************************************************************************/
 std::unique_ptr<content::AdventureRun> MakeRun() {
   auto run = std::make_unique<content::AdventureRun>(
       std::vector<content::AdventureSeat>{
@@ -60,14 +81,33 @@ std::unique_ptr<content::AdventureRun> MakeRun() {
   return run;
 }
 
+/***************************************************************************
+  类型名称：FirstPick
+  功    能：组织首个选择的均匀索引。
+  说    明：继承 battle::DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 class FirstPick final : public battle::DecisionRandom {
  public:
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：以 0 为依据。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     Require(count > 0, "Reward pool empty");
     return 0;
   }
 };
 
+/***************************************************************************
+  函数名称：FindPlayer
+  功    能：计算玩家视图中的查找玩家。
+  输入参数：snapshot：已发布的战斗状态快照；player：玩家身份。
+  返 回 值：玩家视图。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 battle::PlayerView FindPlayer(const battle::BattleSnapshot& snapshot,
                               battle::PlayerId player) {
   for (const auto& view : snapshot.players) {
@@ -76,6 +116,13 @@ battle::PlayerView FindPlayer(const battle::BattleSnapshot& snapshot,
   throw std::runtime_error("Missing player in snapshot");
 }
 
+/***************************************************************************
+  函数名称：SameSnapshot
+  功    能：比较两个快照是否一致。
+  输入参数：a：第一个比较对象；b：第二个比较对象。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：供冒险执行联机相关用例使用。
+ ***************************************************************************/
 bool SameSnapshot(const battle::BattleSnapshot& a,
                   const battle::BattleSnapshot& b) {
   return a.stamp.battle == b.stamp.battle &&
@@ -94,6 +141,13 @@ bool SameSnapshot(const battle::BattleSnapshot& a,
 }
 
 // 旧协议即使携带合法加入数据，也应在分配席位前拒绝。
+/***************************************************************************
+  函数名称：CheckPreviousVersionJoinRejected
+  功    能：验证上一版本加入被拒绝的行为。
+  输入参数：host：房主。
+  返 回 值：无。
+  说    明：处理过程中调用 network::TcpSocket::Connect、host.Port、Require。
+ ***************************************************************************/
 void CheckPreviousVersionJoinRejected(network::HostSession& host) {
   constexpr auto previousVersion = protocol::kProtocolVersion - 1;
   std::string error;
@@ -126,8 +180,20 @@ void CheckPreviousVersionJoinRejected(network::HostSession& host) {
           "previous-version guest was not rejected before joining");
 }
 
+/***************************************************************************
+  类型名称：OnlineRunPair
+  功    能：保存联机执行配对相关的房主Api、房主、房主客户端。
+  说    明：通过 ConnectGuest、Start、Synced 提供相关操作。
+ ***************************************************************************/
 class OnlineRunPair {
  public:
+  /***************************************************************************
+    函数名称：OnlineRunPair
+    功    能：初始化 OnlineRunPair 对象，接收执行、检查原版本。
+    输入参数：run：所属的冒险会话；checkOldVersion：是否检查原版本，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 network::TcpSocket::Listen、Require、listener.IsValid。
+   ***************************************************************************/
   explicit OnlineRunPair(content::AdventureRun& run,
                          bool checkOldVersion = false)
       : run_(run), hostApi_(run, protocol::RunId{1}) {
@@ -142,6 +208,13 @@ class OnlineRunPair {
     ConnectGuest("Guest");
   }
 
+  /***************************************************************************
+    函数名称：ConnectGuest
+    功    能：连接访客。
+    输入参数：name：标识对象的名称。
+    返 回 值：无。
+    说    明：处理过程中调用 host_->Port、guest_->SetCredential、Require。
+   ***************************************************************************/
   void ConnectGuest(const std::string& name) {
     guest_ = std::make_unique<network::GuestBattleClient>(
         "127.0.0.1", host_->Port(), kRoom, name);
@@ -167,6 +240,13 @@ class OnlineRunPair {
     });
   }
 
+  /***************************************************************************
+    函数名称：Start
+    功    能：开始。
+    输入参数：battle：战斗场次；seed：用于复现随机序列的种子。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 hostApi_.StartRoomBattle、Pump、Require。
+   ***************************************************************************/
   bool Start(protocol::BattleId battle, std::uint64_t seed) {
     if (!hostApi_.StartRoomBattle(*host_, battle, seed)) return false;
     Pump([&] { return Synced(network::ToBattle(battle)); });
@@ -176,6 +256,13 @@ class OnlineRunPair {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：Synced
+    功    能：已同步。
+    输入参数：battle：战斗场次。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 hostClient_->latestSnapshot、guest_->latestSnapshot、SameSnapshot。
+   ***************************************************************************/
   bool Synced(battle::BattleId battle) const {
     const auto a = hostClient_->latestSnapshot();
     const auto b = guest_->latestSnapshot();
@@ -183,6 +270,13 @@ class OnlineRunPair {
            a->stamp.version == b->stamp.version && SameSnapshot(*a, *b);
   }
 
+  /***************************************************************************
+    函数名称：Snapshot
+    功    能：获取测试中的状态快照。
+    输入参数：无。
+    返 回 值：当前发布状态的快照副本。
+    说    明：处理过程中调用 hostClient_->latestSnapshot、guest_->latestSnapshot、Require。
+   ***************************************************************************/
   battle::BattleSnapshot Snapshot() const {
     const auto a = hostClient_->latestSnapshot();
     const auto b = guest_->latestSnapshot();
@@ -190,6 +284,13 @@ class OnlineRunPair {
     return *a;
   }
 
+  /***************************************************************************
+    函数名称：Pump
+    功    能：推进测试连接的消息收发。
+    输入参数：done：是否已经完成。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   template <typename Predicate>
   void Pump(Predicate done) {
     const auto deadline =
@@ -212,6 +313,13 @@ class OnlineRunPair {
     throw std::runtime_error("Timed out waiting for TCP synchronization");
   }
 
+  /***************************************************************************
+    函数名称：Submit
+    功    能：提交。
+    输入参数：player：玩家身份；stamp：观察到的战斗标记；command：待提交的战斗操作。
+    返 回 值：true。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   bool Submit(battle::PlayerId player, battle::BattleViewStamp stamp,
               battle::BattleCommand command) {
     const auto before = Snapshot();
@@ -241,6 +349,13 @@ class OnlineRunPair {
     throw std::runtime_error("Timed out waiting for command result");
   }
 
+  /***************************************************************************
+    函数名称：FinishBattle
+    功    能：结束战斗。
+    输入参数：无。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void FinishBattle() {
     for (int step = 0; step < 400; ++step) {
       const auto snap = Snapshot();
@@ -280,6 +395,13 @@ class OnlineRunPair {
   std::vector<battle::BattleUpdate> guestUpdates_;
 };
 
+/***************************************************************************
+  函数名称：CheckAuthorityRestoreAndStaleCommands
+  功    能：验证权威恢复与过期命令的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 MakeRun、run.Checkpoint、Require。
+ ***************************************************************************/
 void CheckAuthorityRestoreAndStaleCommands() {
   auto ownedRun = MakeRun();
   auto& run = *ownedRun;
@@ -432,6 +554,13 @@ void CheckAuthorityRestoreAndStaleCommands() {
       << "[PASS] AdventureRun host: authoritative setup, disconnect restore and stale command\n";
 }
 
+/***************************************************************************
+  函数名称：CheckPotionsOverTcp
+  功    能：验证药水结束TCP的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 content::StarterDeck、MonsterRoute、take。
+ ***************************************************************************/
 void CheckPotionsOverTcp() {
   using content::PotionId;
   constexpr auto blood =
@@ -568,6 +697,13 @@ void CheckPotionsOverTcp() {
       << "[PASS] AdventureRun host: previous-version rejected, potion authority, restore and settlement\n";
 }
 
+/***************************************************************************
+  函数名称：CheckTerminalFinishAndRewards
+  功    能：验证终局结束与奖励的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 MakeRun、run.Resources、Require。
+ ***************************************************************************/
 void CheckTerminalFinishAndRewards() {
   auto ownedRun = MakeRun();
   auto& run = *ownedRun;
@@ -610,6 +746,13 @@ void CheckTerminalFinishAndRewards() {
       << "[PASS] AdventureRun host: real terminal settlement and both seats rewards\n";
 }
 
+/***************************************************************************
+  函数名称：CheckThiefAfterReconnect
+  功    能：验证偷取者之后重连的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 MonsterRoute、Require、encounters.Enter。
+ ***************************************************************************/
 void CheckThiefAfterReconnect() {
   auto map = MonsterRoute();
   map.stage = 2;
@@ -704,6 +847,13 @@ void CheckThiefAfterReconnect() {
       << "[PASS] AdventureRun host: W08 escape, disconnect restore and one-time settlement\n";
 }
 
+/***************************************************************************
+  函数名称：SameMap
+  功    能：比较两个地图是否一致。
+  输入参数：map：当前章节地图；expected：预期结果。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：处理过程中调用 protocol::EncodeMessage。
+ ***************************************************************************/
 bool SameMap(const std::optional<protocol::BattleMapView>& map,
              const protocol::BattleMapView& expected) {
   return map &&
@@ -712,6 +862,13 @@ bool SameMap(const std::optional<protocol::BattleMapView>& map,
                  protocol::StartBattleMessage{{}, expected});
 }
 
+/***************************************************************************
+  函数名称：CheckBattleMapOverTcp
+  功    能：验证战斗地图结束TCP的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、network::ProjectBattleMap、candidate->Enter。
+ ***************************************************************************/
 void CheckBattleMapOverTcp() {
   // 查找能将预设事件节点揭示为真实怪物战斗的种子。
   std::unique_ptr<content::AdventureRun> run;
@@ -791,6 +948,13 @@ void CheckBattleMapOverTcp() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行冒险执行联机相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   bool ok = true;
   try {

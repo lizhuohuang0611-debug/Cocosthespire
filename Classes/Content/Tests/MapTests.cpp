@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：MapTests.cpp
+  功    能：验证地图相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 Encounters、StageMap 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -14,12 +20,31 @@
 
 namespace {
 using namespace cts::content;
+/***************************************************************************
+  类型名称：Edges
+  功    能：为边定义类型别名。
+  说    明：对应 std::set<std::pair<MapNodeId, MapNodeId>>，用于测试中的边。
+ ***************************************************************************/
 using Edges = std::set<std::pair<MapNodeId, MapNodeId>>;
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：SameMap
+  功    能：比较两个地图是否一致。
+  输入参数：a：第一个比较对象；b：第二个比较对象。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool SameMap(const StageMap& a, const StageMap& b) {
   if (a.stage != b.stage || a.boss != b.boss ||
       a.nodes.size() != b.nodes.size() || a.mainPaths != b.mainPaths ||
@@ -35,6 +60,13 @@ bool SameMap(const StageMap& a, const StageMap& b) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：CheckPaths
+  功    能：验证路径的行为。
+  输入参数：map：当前章节地图；edges：边。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、append、branch。
+ ***************************************************************************/
 void CheckPaths(const StageMap& map, const Edges& edges) {
   Require(map.mainPaths.size() == 3 && map.extraBranches.size() <= 4,
           "主路或额外分支数量错误");
@@ -74,6 +106,13 @@ void CheckPaths(const StageMap& map, const Edges& edges) {
           "路径记录与实际图不一致");
 }
 
+/***************************************************************************
+  函数名称：CheckQuotas
+  功    能：验证配额的行为。
+  输入参数：counts：计数。
+  返 回 值：无。
+  说    明：处理过程中调用 Require。
+ ***************************************************************************/
 void CheckQuotas(std::array<int, 4> counts) {
   // 成图应恰好多一个可选火堆、少一个普通怪物；换回后检查原配额。
   Require(counts[3] > 0, "缺少额外可选火堆");
@@ -94,6 +133,13 @@ void CheckQuotas(std::array<int, 4> counts) {
   Require(smallestBonus >= largestSkipped, "未按最大余数补齐配额");
 }
 
+/***************************************************************************
+  函数名称：CheckRegular
+  功    能：验证常规的行为。
+  输入参数：map：当前章节地图。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckRegular(const StageMap& map) {
   const auto& nodes = map.nodes;
   std::set<std::pair<int, int>> positions;
@@ -200,6 +246,13 @@ void CheckRegular(const StageMap& map) {
   CheckPaths(map, edges);
 }
 
+/***************************************************************************
+  函数名称：CheckMaps
+  功    能：验证地图的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckMaps() {
   Require(!GenerateStageMap(0, 0) && !GenerateStageMap(5, 0), "非法阶段未拒绝");
   const auto final = GenerateStageMap(4, 0).value();
@@ -268,6 +321,13 @@ void CheckMaps() {
           "种子未覆盖候选 Boss 或两种分支");
 }
 
+/***************************************************************************
+  函数名称：SameRoom
+  功    能：比较两个房间是否一致。
+  输入参数：a：第一个比较对象；b：第二个比较对象。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool SameRoom(const RoomResult& a, const RoomResult& b) {
   if (a.type != b.type || a.outcome != b.outcome ||
       a.encounter.has_value() != b.encounter.has_value())
@@ -277,6 +337,13 @@ bool SameRoom(const RoomResult& a, const RoomResult& b) {
                           a.encounter->group == b.encounter->group);
 }
 
+/***************************************************************************
+  函数名称：CheckTraversal
+  功    能：验证遍历的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 GenerateStageMap、Require、rooms.Enter。
+ ***************************************************************************/
 void CheckTraversal() {
   for (int seed = 0; seed < 32; ++seed) {
     const auto map = GenerateStageMap(2, seed).value();
@@ -320,6 +387,13 @@ void CheckTraversal() {
 }
 
 // 单独测试遭遇判定，以便抽完多个周期，不依赖实际路线恰好经过这些类型。
+/***************************************************************************
+  函数名称：CheckPools
+  功    能：验证候选池的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 rooms.DrawRoom、Require、rooms.NormalBattles。
+ ***************************************************************************/
 void CheckPools() {
   EncounterPools rooms(2, 42);
   std::set<int> elite;
@@ -361,6 +435,13 @@ void CheckPools() {
           "切换地图未重置保护或组别");
 }
 
+/***************************************************************************
+  函数名称：CheckQuestionChance
+  功    能：验证问号房概率的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、pools.QuestionBattleChance、pools.DrawRoom。
+ ***************************************************************************/
 void CheckQuestionChance() {
   // 第一阶段此种子的前两次揭示恰为 90、60，分别命中商店和升至 30% 后的战斗下界。
   EncounterPools pools(1, 9588);
@@ -404,6 +485,13 @@ void CheckQuestionChance() {
           "问号战斗重复计数或新图未重置概率");
 }
 
+/***************************************************************************
+  函数名称：CheckQuestionOutcomes
+  功    能：验证问号房结果的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、saved.ResolveEvent、saved.Enter。
+ ***************************************************************************/
 void CheckQuestionOutcomes() {
   StageMap map;
   map.stage = 1;
@@ -483,6 +571,13 @@ void CheckQuestionOutcomes() {
           "选项普通战斗未按当前楼层和累计场次抽强怪");
 }
 
+/***************************************************************************
+  函数名称：CheckEventsAndStrength
+  功    能：验证事件与力量的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckEventsAndStrength() {
   StageMap map;
   map.stage = 1;
@@ -560,6 +655,13 @@ void CheckEventsAndStrength() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行地图相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckMaps();

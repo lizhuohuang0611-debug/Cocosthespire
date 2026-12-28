@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：CardReceipt.h
+  功    能：声明用于组织卡牌奖励领取和显示记录的接口和数据类型。
+  调用关系：CharacterSelectScene、MapScene、OnlineMapScene 引用本文件的声明，
+            主要使用 Constants、CardView、Theme 中的声明。
+  说    明：使用 Constants、CardView 定义的类型表达界面控件数据。
+ ***************************************************************************/
 #ifndef COCOSTHESPIRE_UI_CARD_RECEIPT_H_
 #define COCOSTHESPIRE_UI_CARD_RECEIPT_H_
 
@@ -16,6 +23,11 @@
 
 namespace cocosthespire {
 
+/***************************************************************************
+  类型名称：CardReceiptEntry
+  功    能：保存牌回执条目相关的已提交、上一。
+  说    明：包含 committed、previous 字段。
+ ***************************************************************************/
 struct CardReceiptEntry {
   CardData committed;
   std::optional<CardData> previous;
@@ -23,6 +35,15 @@ struct CardReceiptEntry {
 
 namespace card_receipt_detail {
 
+/***************************************************************************
+  函数名称：ShowPage
+  功    能：计算cocos2d节点中的显示页面。
+  输入参数：parent：容纳控件的父节点；entries：待登记的条目；count：本次处理的数量；title：标题文本；
+            on_closed：关闭后调用的回调；page_label：页面标签，默认为 {}；
+            on_previous：处理上一，默认为 {}；on_next：处理下一项，默认为 {}。
+  返 回 值：cocos2d节点指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 Node::create、DrawNode::create、veil->drawSolidRect。
+ ***************************************************************************/
 inline cocos2d::Node* ShowPage(cocos2d::Node* parent,
                                const CardReceiptEntry* entries,
                                std::size_t count, const std::string& title,
@@ -117,6 +138,11 @@ inline cocos2d::Node* ShowPage(cocos2d::Node* parent,
   return receipt;
 }
 
+/***************************************************************************
+  类型名称：Batch
+  功    能：保存批次相关的标题、条目、处理关闭。
+  说    明：包含 title、entries、on_closed、page_size 字段。
+ ***************************************************************************/
 struct Batch {
   cocos2d::Node* parent;
   std::string title;
@@ -125,6 +151,13 @@ struct Batch {
   std::size_t page_size;
 };
 
+/***************************************************************************
+  函数名称：OpenBatchPage
+  功    能：打开批次页面。
+  输入参数：batch：批次；page：当前页号。
+  返 回 值：无。
+  说    明：处理过程中调用 ShowPage、batch->on_closed。
+ ***************************************************************************/
 inline void OpenBatchPage(const std::shared_ptr<const Batch>& batch,
                           std::size_t page) {
   const std::size_t pages =
@@ -152,6 +185,14 @@ inline void OpenBatchPage(const std::shared_ptr<const Batch>& batch,
 }  // namespace card_receipt_detail
 
 // 展示最终写入永久牌组的形态，可能与最初候选不同。
+/***************************************************************************
+  函数名称：ShowCardReceipt
+  功    能：显示牌回执。
+  输入参数：parent：容纳控件的父节点；committed：已提交；title：标题文本；
+            on_closed：关闭后调用的回调；previous：上一，默认为 nullptr。
+  返 回 值：cocos2d节点指针。
+  说    明：处理过程中调用 card_receipt_detail::ShowPage。
+ ***************************************************************************/
 inline cocos2d::Node* ShowCardReceipt(cocos2d::Node* parent,
                                       const CardData& committed,
                                       const char* title,
@@ -163,6 +204,14 @@ inline cocos2d::Node* ShowCardReceipt(cocos2d::Node* parent,
   return card_receipt_detail::ShowPage(parent, &entry, 1, title, on_closed);
 }
 
+/***************************************************************************
+  函数名称：ShowCardReceipts
+  功    能：显示牌回执。
+  输入参数：parent：容纳控件的父节点；entries：待登记的条目；title：标题文本；
+            on_closed：关闭后调用的回调。
+  返 回 值：无。
+  说    明：处理过程中调用 on_closed、card_receipt_detail::OpenBatchPage。
+ ***************************************************************************/
 inline void ShowCardReceipts(cocos2d::Node* parent,
                              std::vector<CardReceiptEntry> entries,
                              std::string title,

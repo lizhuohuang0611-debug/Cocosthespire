@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：StageBossTests.cpp
+  功    能：验证章节首领相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 AdventureContent、BattleContent、EventBenefits 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -22,6 +29,13 @@ using namespace cts::battle;
 using namespace cts::content;
 
 constexpr PlayerId kA{40}, kB{10};
+/***************************************************************************
+  函数名称：Ironclad
+  功    能：获取战士信息。
+  输入参数：n：卡池内的局部编号。
+  返 回 值：自动。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 constexpr auto Ironclad(std::uint16_t n) {
   return CardId(CardPool::Ironclad, n);
 }
@@ -31,14 +45,35 @@ constexpr auto kBreakthrough = Ironclad(103);
 constexpr auto kBarricade = Ironclad(318);
 constexpr auto kTemptation = CardId(CardPool::Special, 6);
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：value：是否待编码的布尔值；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool value, const char* message) {
   if (!value) throw std::runtime_error(message);
 }
 
 // 只附加用于精确阈值的牌。不伪造敌人策略、命令、伤害、状态或生命值。
+/***************************************************************************
+  函数名称：Hit
+  功    能：获取命中信息。
+  输入参数：damage：本次伤害。
+  返 回 值：自动。
+  说    明：供章节首领相关用例使用。
+ ***************************************************************************/
 constexpr auto Hit(int damage) {
   return CardDefinitionId{900000u + static_cast<unsigned>(damage)};
 }
+/***************************************************************************
+  函数名称：Block
+  功    能：获取格挡信息。
+  输入参数：amount：本次数值变化量。
+  返 回 值：自动。
+  说    明：供章节首领相关用例使用。
+ ***************************************************************************/
 constexpr auto Block(int amount) {
   return CardDefinitionId{901000u + static_cast<unsigned>(amount)};
 }
@@ -46,6 +81,14 @@ constexpr CardDefinitionId kDirectTen{902000}, kArea15{902001}, kWeaken{902002},
     kAutoPlay{902003};
 constexpr CardDefinitionId kNapDebuffs{902004}, kFocusAndFrail{902005};
 
+/***************************************************************************
+  函数名称：FixtureCard
+  功    能：取得测试环境牌。
+  输入参数：id：卡牌定义编号；kind：本次操作的类别；targets：按选择顺序提供的目标集合；
+            effects：按声明顺序排列的效果。
+  返 回 值：包含费用、目标规则和效果的卡牌定义。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 CardDefinition FixtureCard(CardDefinitionId id, CardClass kind,
                            TargetRule targets,
                            std::vector<EffectSpec> effects) {
@@ -56,8 +99,20 @@ CardDefinition FixtureCard(CardDefinitionId id, CardClass kind,
   return {id, "Fixture", std::move(form), std::nullopt};
 }
 
+/***************************************************************************
+  类型名称：ThresholdRegistry
+  功    能：组织阈值注册表的查找牌、查找角色。
+  说    明：继承 ContentRegistry，实现 findCard、findCharacter、findRelic。
+ ***************************************************************************/
 struct ThresholdRegistry : ContentRegistry {
   const ContentRegistry& real = BattleContent();
+  /***************************************************************************
+    函数名称：findCard
+    功    能：按定义编号查找牌。
+    输入参数：id：卡牌定义编号。
+    返 回 值：指向对应牌的借用指针，未找到时返回 nullptr。
+    说    明：处理过程中调用 real.findCard。
+   ***************************************************************************/
   const CardDefinition* findCard(CardDefinitionId id) const override {
     static const auto cards = [] {
       constexpr TargetRule enemy{TargetDomain::LivingEnemies, 1, 1};
@@ -116,45 +171,117 @@ struct ThresholdRegistry : ContentRegistry {
       if (card.id == id) return &card;
     return real.findCard(id);
   }
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：以 real.findCharacter(id) 为依据。
+   ***************************************************************************/
   const CharacterDefinition* findCharacter(
       CharacterDefinitionId id) const override {
     return real.findCharacter(id);
   }
+  /***************************************************************************
+    函数名称：findRelic
+    功    能：按定义编号查找遗物。
+    输入参数：id：遗物定义编号。
+    返 回 值：指向对应遗物的借用指针，未找到时返回 nullptr。
+    说    明：以 real.findRelic(id) 为依据。
+   ***************************************************************************/
   const RelicDefinition* findRelic(RelicDefinitionId id) const override {
     return real.findRelic(id);
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
     return real.findEnemy(id);
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：以 real.findEnemyPolicy(id) 为依据。
+   ***************************************************************************/
   const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId id) const override {
     return real.findEnemyPolicy(id);
   }
+  /***************************************************************************
+    函数名称：findRule
+    功    能：按定义编号查找规则。
+    输入参数：id：待定位的内容规则编号。
+    返 回 值：指向对应规则的借用指针，未找到时返回 nullptr。
+    说    明：以 real.findRule(id) 为依据。
+   ***************************************************************************/
   const IContentRule* findRule(ContentRuleId id) const override {
     return real.findRule(id);
   }
+  /***************************************************************************
+    函数名称：findPotion
+    功    能：按定义编号查找药水。
+    输入参数：id：药水定义编号。
+    返 回 值：指向对应药水的借用指针，未找到时返回 nullptr。
+    说    明：以 real.findPotion(id) 为依据。
+   ***************************************************************************/
   const PotionDefinition* findPotion(PotionDefinitionId id) const override {
     return real.findPotion(id);
   }
 };
 const ThresholdRegistry kThresholds;
 
+/***************************************************************************
+  函数名称：Hero
+  功    能：获取角色信息。
+  输入参数：player：玩家身份，默认为 kA；deck：玩家永久牌组，默认为 {}；hero：角色节点，
+            默认为 kIroncladCharacter；relics：遗物，默认为 {}；hp：当前生命值，
+            默认为 400。
+  返 回 值：玩家入场配置。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 PlayerSetup Hero(PlayerId player = kA, std::vector<DeckEntry> deck = {},
                  CharacterDefinitionId hero = kIroncladCharacter,
                  std::vector<RelicDefinitionId> relics = {}, int hp = 400) {
   return {player, hero, hp, hp, std::move(deck), std::move(relics)};
 }
 
+/***************************************************************************
+  函数名称：Stacks
+  功    能：查询指定状态的层数。
+  输入参数：combatant：参战实体；status：状态效果。
+  返 回 值：该状态的层数。
+  说    明：供章节首领相关用例使用。
+ ***************************************************************************/
 int Stacks(const CombatantView& combatant, StatusTypeId status) {
   for (const auto& item : combatant.statuses)
     if (item.type == status) return item.stacks;
   return 0;
 }
 
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的核心、状态帧。
+  说    明：通过 game、adventure、Enemy 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   BattleSystem core;
   BattleFrame frame;
   ClientSequence seq[2]{};
 
+  /***************************************************************************
+    函数名称：Fight
+    功    能：初始化 Fight 对象，接收首领、席位、注册表。
+    输入参数：boss：当前首领；seats：各席位的角色和初始资源，默认为 {Hero()}；
+              registry：供查找定义和规则的内容注册表，默认为 BattleContent()；
+              seed：用于复现随机序列的种子，默认为 7。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   explicit Fight(StageBoss boss, std::vector<PlayerSetup> seats = {Hero()},
                  const ContentRegistry& registry = BattleContent(),
                  std::uint64_t seed = 7)
@@ -175,19 +302,75 @@ struct Fight {
     frame = std::move(*result.update.frame);
   }
 
+  /***************************************************************************
+    函数名称：Enemy
+    功    能：获取敌人信息。
+    输入参数：slot：目标槽位的索引，默认为 0。
+    返 回 值：敌人视图的引用。
+    说    明：以 frame.snapshot.enemies.at(slot) 为依据。
+   ***************************************************************************/
   const EnemyView& Enemy(std::size_t slot = 0) const {
     return frame.snapshot.enemies.at(slot);
   }
+  /***************************************************************************
+    函数名称：Player
+    功    能：计算玩家视图中的玩家。
+    输入参数：seat：当前席位，默认为 0。
+    返 回 值：玩家视图的引用。
+    说    明：以 frame.snapshot.players.at(seat) 为依据。
+   ***************************************************************************/
   const PlayerView& Player(std::size_t seat = 0) const {
     return frame.snapshot.players.at(seat);
   }
+  /***************************************************************************
+    函数名称：Id
+    功    能：获取编号信息。
+    输入参数：slot：目标槽位的索引，默认为 0。
+    返 回 值：对应的战斗实体编号。
+    说    明：以 Enemy(slot).combatant.id 为依据。
+   ***************************************************************************/
   EntityId Id(std::size_t slot = 0) const { return Enemy(slot).combatant.id; }
+  /***************************************************************************
+    函数名称：Hp
+    功    能：取得生命值。
+    输入参数：seat：当前席位，默认为 0。
+    返 回 值：生命值。
+    说    明：以 Player(seat).combatant.hp 为依据。
+   ***************************************************************************/
   int Hp(std::size_t seat = 0) const { return Player(seat).combatant.hp; }
+  /***************************************************************************
+    函数名称：EnemyHp
+    功    能：取得敌人生命值。
+    输入参数：slot：目标槽位的索引，默认为 0。
+    返 回 值：敌人生命值。
+    说    明：以 Enemy(slot).combatant.hp 为依据。
+   ***************************************************************************/
   int EnemyHp(std::size_t slot = 0) const { return Enemy(slot).combatant.hp; }
+  /***************************************************************************
+    函数名称：Shield
+    功    能：获取护盾信息。
+    输入参数：slot：目标槽位的索引，默认为 0。
+    返 回 值：护盾。
+    说    明：以 Enemy(slot).combatant.block 为依据。
+   ***************************************************************************/
   int Shield(std::size_t slot = 0) const { return Enemy(slot).combatant.block; }
+  /***************************************************************************
+    函数名称：Status
+    功    能：获取状态信息。
+    输入参数：status：状态效果；slot：目标槽位的索引，默认为 0。
+    返 回 值：状态。
+    说    明：处理过程中调用 Stacks、Enemy。
+   ***************************************************************************/
   int Status(StatusTypeId status, std::size_t slot = 0) const {
     return Stacks(Enemy(slot).combatant, status);
   }
+  /***************************************************************************
+    函数名称：Move
+    功    能：移动测试对象。
+    输入参数：expected：预期结果；slot：目标槽位的索引，默认为 0。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Move(std::uint32_t expected, std::size_t slot = 0) const {
     const auto& intent = Enemy(slot).intent;
     if (!intent || intent->moveId != expected) {
@@ -197,6 +380,14 @@ struct Fight {
           " 实际 " + std::to_string(intent ? intent->moveId : 0));
     }
   }
+  /***************************************************************************
+    函数名称：Previews
+    功    能：预览。
+    输入参数：kind：本次操作的类别；amount：本次数值变化量；status：状态效果，
+              默认为 std::nullopt。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 Enemy。
+   ***************************************************************************/
   bool Previews(IntentKind kind, int amount,
                 std::optional<StatusTypeId> status = std::nullopt) const {
     const auto& previews = Enemy().intent->previews;
@@ -206,6 +397,13 @@ struct Fight {
                  preview.status == status;
         });
   }
+  /***************************************************************************
+    函数名称：Segments
+    功    能：获取分段信息。
+    输入参数：无。
+    返 回 值：分段。
+    说    明：处理过程中调用 Enemy。
+   ***************************************************************************/
   int Segments() const {
     int count = 0;
     for (const auto& preview : Enemy().intent->previews) {
@@ -213,6 +411,13 @@ struct Fight {
     }
     return count;
   }
+  /***************************************************************************
+    函数名称：Events
+    功    能：获取事件信息。
+    输入参数：accept：接收。
+    返 回 值：事件。
+    说    明：处理过程中调用 accept。
+   ***************************************************************************/
   template <class Event, class Predicate>
   int Events(Predicate accept) const {
     int count = 0;
@@ -223,10 +428,25 @@ struct Fight {
     }
     return count;
   }
+  /***************************************************************************
+    函数名称：Drawn
+    功    能：已抽到的牌。
+    输入参数：seat：当前席位，默认为 0。
+    返 回 值：已抽到的牌。
+    说    明：由 Fight 提供，使用当前实例的状态。
+   ***************************************************************************/
   int Drawn(std::size_t seat = 0) const {
     return Events<CardDrawnEvent>(
         [&](const auto& e) { return e.player == Player(seat).player; });
   }
+  /***************************************************************************
+    函数名称：Send
+    功    能：发送测试消息。
+    输入参数：seat：当前席位；command：待提交的战斗操作；expected：预期结果，
+              默认为 CommandError::None。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Send(std::size_t seat, BattleCommand command,
             CommandError expected = CommandError::None) {
     const auto player = Player(seat).player;
@@ -247,6 +467,14 @@ struct Fight {
     }
     if (result.frame) frame = std::move(*result.frame);
   }
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：def：定义；targets：按选择顺序提供的目标集合，默认为 {}；seat：当前席位，默认为 0；
+              expected：预期结果，默认为 CommandError::None。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Play(CardDefinitionId def, std::vector<EntityId> targets = {},
             std::size_t seat = 0, CommandError expected = CommandError::None) {
     const auto& hand = Player(seat).hand;
@@ -258,11 +486,25 @@ struct Fight {
                                std::to_string(static_cast<unsigned>(def)));
     Send(seat, PlayCardCommand{card->id, std::move(targets)}, expected);
   }
+  /***************************************************************************
+    函数名称：Potion
+    功    能：药水。
+    输入参数：potion：药水；targets：按选择顺序提供的目标集合，默认为 {}；seat：当前席位，默认为 0。
+    返 回 值：无。
+    说    明：处理过程中调用 Send。
+   ***************************************************************************/
   void Potion(PotionId potion, std::vector<EntityId> targets = {},
               std::size_t seat = 0) {
     Send(seat, UsePotionCommand{static_cast<PotionDefinitionId>(potion),
                                 std::move(targets)});
   }
+  /***************************************************************************
+    函数名称：Next
+    功    能：推进测试中的下一步。
+    输入参数：无。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Next() {
     const auto round = frame.snapshot.stamp.round;
     for (std::size_t i = 0; i < frame.snapshot.players.size(); ++i) {
@@ -273,6 +515,13 @@ struct Fight {
   }
 };
 
+/***************************************************************************
+  函数名称：CatalogAndOpening
+  功    能：目录与开场。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BattleContent、StageBosses、Check。
+ ***************************************************************************/
 void CatalogAndOpening() {
   constexpr std::array solo{140, 135, 210, 195, 285, 270};
   constexpr std::array legacyDuo{252, 243, 378, 351, 513, 486};
@@ -381,6 +630,13 @@ void CatalogAndOpening() {
         "迟鸣钟舌后续额外抽牌错误");
 }
 
+/***************************************************************************
+  函数名称：Taotie
+  功    能：饕餮。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Hero、Hit、Check。
+ ***************************************************************************/
 void Taotie() {
   for (int killed = 0; killed < 4; ++killed) {
     Fight f(StageBoss::Taotie, {Hero(kA, {{kBreakthrough, true}, {Hit(20)}})},
@@ -434,6 +690,13 @@ void Taotie() {
   }
 }
 
+/***************************************************************************
+  函数名称：Medusa
+  功    能：美杜莎。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BattleContent、FindCardInfo、Check。
+ ***************************************************************************/
 void Medusa() {
   const auto* card = BattleContent().findCard(kTemptation);
   const auto* info = FindCardInfo(kTemptation);
@@ -517,6 +780,13 @@ void Medusa() {
         "蜕皮只清除虚弱与易伤，保留中毒，且不再攻击");
 }
 
+/***************************************************************************
+  函数名称：Giant
+  功    能：巨人。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Hero、Hit、Check。
+ ***************************************************************************/
 void Giant() {
   for (bool early : {false, true}) {
     Fight f(StageBoss::Giant, {Hero(kA, {{Hit(60)}, {Hit(1)}})}, kThresholds);
@@ -646,6 +916,13 @@ void Giant() {
   }
 }
 
+/***************************************************************************
+  函数名称：Mirror
+  功    能：镜像。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 noCards.Potion、noCards.Move、noCards.Next。
+ ***************************************************************************/
 void Mirror() {
   Fight noCards(StageBoss::Mirror);
   noCards.Potion(PotionId::BloodPotion);
@@ -703,6 +980,13 @@ void Mirror() {
   autoPlay.Move(405);
 }
 
+/***************************************************************************
+  函数名称：Minotaur
+  功    能：牛头怪。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Hero、deck、f.Next。
+ ***************************************************************************/
 void Minotaur() {
   for (int block : {0, 20, 21}) {
     const auto deck = [](int amount) {
@@ -766,6 +1050,13 @@ void Minotaur() {
         "退场席位不应重复累积伤害或怒气");
 }
 
+/***************************************************************************
+  函数名称：Angel
+  功    能：天使。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Hero、Hit、guards.Move。
+ ***************************************************************************/
 void Angel() {
   Fight guards(StageBoss::Angel, {Hero(kA, {{kArea15}, {Hit(33)}})},
                kThresholds);
@@ -889,9 +1180,21 @@ void Angel() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行章节首领相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   const char* scenario = "";
   try {
+    /***************************************************************************
+      类型名称：Test
+      功    能：为测试定义类型别名。
+      说    明：对应 std::pair<const char*, void (*)()>，用于测试中的测试。
+     ***************************************************************************/
     using Test = std::pair<const char*, void (*)()>;
     for (const auto& [name, run] :
          std::array<Test, 7>{{{"注册与开场", CatalogAndOpening},

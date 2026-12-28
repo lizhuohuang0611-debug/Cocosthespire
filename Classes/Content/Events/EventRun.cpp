@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：EventRun.cpp
+  功    能：实现管理事件房间的选择、战斗、重试及结算阶段。
+  调用关系：AdventureContent、AdventureResources、AdventureSave 引用本文件的实现，
+            主要使用 Monsters 中的声明。
+  说    明：对应 EventRun.h 的接口，文件内辅助逻辑服务于管理事件房间的选择、战斗、重试及结算阶段。
+ ***************************************************************************/
 #include "Content/Events/EventRun.h"
 
 #include <algorithm>
@@ -6,19 +13,46 @@
 
 namespace cts::content {
 namespace {
+/***************************************************************************
+  类型名称：Id
+  功    能：为编号定义类型别名。
+  说    明：对应 EventId，用于游戏内容中的编号。
+ ***************************************************************************/
 using Id = EventId;
 
+/***************************************************************************
+  函数名称：NormalFight
+  功    能：常规战斗。
+  输入参数：id：待定位的编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：用于游戏内容中的管理事件房间的选择、战斗、重试及结算阶段。
+ ***************************************************************************/
 bool NormalFight(Id id) {
   return id == Id::T06 || id == Id::T22 || id == Id::Y05 || id == Id::Z06 ||
          id == Id::D05;
 }
 
 // 即便组表缺失也必须等到胜利，不能把开战失败的选项当成普通事件直接领奖。
+/***************************************************************************
+  函数名称：SpecifiedFight
+  功    能：指定战斗。
+  输入参数：id：待定位的编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：用于游戏内容中的管理事件房间的选择、战斗、重试及结算阶段。
+ ***************************************************************************/
 bool SpecifiedFight(Id id) {
   return id == Id::T23 || id == Id::Y02 || id == Id::Z02 || id == Id::D02;
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：EventRun::EventRun
+  功    能：初始化 EventRun 对象，接收地图、种子、已见过。
+  输入参数：map：当前章节地图；seed：用于复现随机序列的种子；seen：已见过的条目；
+            playableOnly：是否可执行仅。
+  返 回 值：无。
+  说    明：由 EventRun 提供，使用当前实例的状态。
+ ***************************************************************************/
 EventRun::EventRun(StageMap map, std::uint64_t seed, std::set<EventId> seen,
                    bool playableOnly)
     : rooms_(std::move(map), seed),
@@ -26,20 +60,48 @@ EventRun::EventRun(StageMap map, std::uint64_t seed, std::set<EventId> seen,
       seen_(std::move(seen)),
       playableOnly_(playableOnly) {}
 
+/***************************************************************************
+  函数名称：EventRun::Visited
+  功    能：取得已访问。
+  输入参数：node：当前章节的房间编号。
+  返 回 值：事件房间指针。
+  说    明：由 EventRun 提供，使用当前实例的状态。
+ ***************************************************************************/
 const EventRoom* EventRun::Visited(MapNodeId node) const {
   const auto it = events_.find(node);
   return it == events_.end() ? nullptr : &it->second;
 }
 
+/***************************************************************************
+  函数名称：EventRun::Receipt
+  功    能：查询指定房间的事件结算记录。
+  输入参数：node：当前章节的房间编号。
+  返 回 值：对应的事件回执。
+  说    明：通过地图节点编号关联房间和结果。
+ ***************************************************************************/
 const EventResult* EventRun::Receipt(MapNodeId node) const {
   const auto it = receipts_.find(node);
   return it == receipts_.end() ? nullptr : &it->second;
 }
 
+/***************************************************************************
+  函数名称：EventRun::Current
+  功    能：获取事件房间。
+  输入参数：无。
+  返 回 值：事件房间指针。
+  说    明：处理过程中调用 rooms_.Current、Visited。
+ ***************************************************************************/
 const EventRoom* EventRun::Current() const {
   return rooms_.Current() ? Visited(*rooms_.Current()) : nullptr;
 }
 
+/***************************************************************************
+  函数名称：EventRun::SamePlayers
+  功    能：比较两个玩家是否一致。
+  输入参数：players：参与本局的玩家列表。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool EventRun::SamePlayers(const std::vector<EventPlayer>& players) const {
   if (players.empty() || players.size() > 2 ||
       (players.size() == 2 && players[0].player == players[1].player))
@@ -55,11 +117,26 @@ bool EventRun::SamePlayers(const std::vector<EventPlayer>& players) const {
   return true;
 }
 
+/***************************************************************************
+  函数名称：EventRun::Enter
+  功    能：按当前玩家和节点进入房间。
+  输入参数：node：当前章节的房间编号；players：参与本局的玩家列表。
+  返 回 值：房间结果，玩家或节点不符合要求时为空。
+  说    明：重复请求当前房间时返回已有记录。
+ ***************************************************************************/
 std::optional<RoomResult> EventRun::Enter(
     MapNodeId node, const std::vector<EventPlayer>& players) {
   return Enter(node, players, std::nullopt);
 }
 
+/***************************************************************************
+  函数名称：EventRun::Enter
+  功    能：按当前玩家和节点进入房间。
+  输入参数：node：当前章节的房间编号；players：参与本局的玩家列表；fixedEncounter：固定遭遇；
+            fixedEvent：预先指定的事件。
+  返 回 值：房间结果，玩家或节点不符合要求时为空。
+  说    明：重复请求当前房间时返回已有记录。
+ ***************************************************************************/
 std::optional<RoomResult> EventRun::Enter(
     MapNodeId node, const std::vector<EventPlayer>& players,
     std::optional<EncounterGroup> fixedEncounter,
@@ -109,6 +186,13 @@ std::optional<RoomResult> EventRun::Enter(
   return result;
 }
 
+/***************************************************************************
+  函数名称：EventRun::CanChoose
+  功    能：判断能否选择。
+  输入参数：voter：玩家身份参数；option：选项下标；players：参与本局的玩家列表。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 Current、SamePlayers、FindEvent。
+ ***************************************************************************/
 bool EventRun::CanChoose(battle::PlayerId voter, std::size_t option,
                          const std::vector<EventPlayer>& players) const {
   const auto* room = Current();
@@ -133,6 +217,13 @@ bool EventRun::CanChoose(battle::PlayerId voter, std::size_t option,
   return ValidOption(*room, option, players);
 }
 
+/***************************************************************************
+  函数名称：EventRun::CanChoose
+  功    能：判断能否选择。
+  输入参数：option：选项下标；players：参与本局的玩家列表。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 Current、FindEvent、CanChoose。
+ ***************************************************************************/
 bool EventRun::CanChoose(std::size_t option,
                          const std::vector<EventPlayer>& players) const {
   const auto* room = Current();
@@ -143,6 +234,13 @@ bool EventRun::CanChoose(std::size_t option,
   return CanChoose(players.front().player, option, players);
 }
 
+/***************************************************************************
+  函数名称：EventRun::Choose
+  功    能：选择。
+  输入参数：voter：玩家身份参数；option：选项下标；players：参与本局的玩家列表。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 CanChoose、rooms_.Current、FindEvent。
+ ***************************************************************************/
 bool EventRun::Choose(battle::PlayerId voter, std::size_t option,
                       const std::vector<EventPlayer>& players) {
   if (!CanChoose(voter, option, players)) return false;
@@ -189,6 +287,13 @@ bool EventRun::Choose(battle::PlayerId voter, std::size_t option,
   return true;
 }
 
+/***************************************************************************
+  函数名称：EventRun::BeginBattle
+  功    能：计算可选事件战斗中的开始战斗。
+  输入参数：id：本次战斗的场次编号。
+  返 回 值：事件战斗，未取得结果时为空。
+  说    明：处理过程中调用 Current、NormalFight、FindEventEncounter。
+ ***************************************************************************/
 std::optional<EventFight> EventRun::BeginBattle(battle::BattleId id) {
   const auto* current = Current();
   if (!current || current->phase != EventPhase::Chosen ||
@@ -216,6 +321,13 @@ std::optional<EventFight> EventRun::BeginBattle(battle::BattleId id) {
   return fight;
 }
 
+/***************************************************************************
+  函数名称：EventRun::RetryBattle
+  功    能：重试战斗。
+  输入参数：id：本次战斗的场次编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Current、rooms_.Current。
+ ***************************************************************************/
 bool EventRun::RetryBattle(battle::BattleId id) {
   if (!Current() || Current()->phase != EventPhase::Battle ||
       Current()->battle != id)
@@ -226,6 +338,13 @@ bool EventRun::RetryBattle(battle::BattleId id) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：EventRun::EndBattle
+  功    能：结束战斗。
+  输入参数：id：本次战斗的场次编号；outcome：战斗胜负；round：当前轮次。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Current、rooms_.Current。
+ ***************************************************************************/
 bool EventRun::EndBattle(battle::BattleId id, battle::BattleOutcome outcome,
                          std::uint32_t round) {
   if (!Current() || Current()->phase != EventPhase::Battle ||
@@ -248,6 +367,13 @@ bool EventRun::EndBattle(battle::BattleId id, battle::BattleOutcome outcome,
   return true;
 }
 
+/***************************************************************************
+  函数名称：EventRun::Settle
+  功    能：结算事件选项并生成各玩家的变化。
+  输入参数：players：参与本局的玩家列表；targets：按选择顺序提供的目标集合；tradeIns：本次交易交出的遗物。
+  返 回 值：事件结算结果，无有效房间或条件不符时为空。
+  说    明：校验玩家身份，区分个人交易和共享选择。
+ ***************************************************************************/
 std::optional<EventResult> EventRun::Settle(
     const std::vector<EventPlayer>& players, const EventTargets& targets,
     const EventRelicTargets& tradeIns) {
