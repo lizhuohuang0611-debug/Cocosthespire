@@ -24,8 +24,8 @@ namespace cocosthespire::art {
 inline int CardSlot(const CardViewData& card) {
   /***************************************************************************
     类型名称：Entry
-    功    能：保存条目相关的定义、槽位、名称。
-    说    明：包含 definition、slot、name 字段。
+    功    能：描述一项美术资源的索引。
+    说    明：通过定义编号和资源槽位定位相应名称。
    ***************************************************************************/
   struct Entry {
     std::uint32_t definition;

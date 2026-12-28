@@ -40,8 +40,8 @@ enum class RelicFamily {
 enum class RelicSupport { CatalogOnly, Partial, Adventure, Battle };
 /***************************************************************************
   类型名称：RelicRecord
-  功    能：保存遗物记录相关的编号、错误码、名称。
-  说    明：包含 id、code、name、family、character 等字段。
+  功    能：描述注册表中的遗物条目。
+  说    明：按系列和角色组织定义，支持标记说明可用范围。
  ***************************************************************************/
 struct RelicRecord {
   battle::RelicDefinitionId id;

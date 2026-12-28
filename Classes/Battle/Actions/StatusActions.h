@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：StatusActions.h
-  功    能：声明用于执行状态施加、中毒伤害及限时状态衰减的接口和数据类型。
+  功    能：执行状态施加、中毒伤害及限时状态衰减。
   调用关系：EffectResolver、TurnManager创建；ActionExecutor推进。
   说    明：所有动作保存ID、数值，不缓存实体指针。
  ***************************************************************************/
@@ -56,10 +56,10 @@ class ApplyStatusAction final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：计算步骤结果中的施加状态。
+    功    能：按状态叠加规则施加效果。
     输入参数：context：权威战斗；input：首次执行标记、选择结果或跳过标记。
     返 回 值：完成、取消或故障。
-    说    明：保存来源、目标、类型和新增层数；实际修改由StatusSystem完成。
+    说    明：将状态系统的处理结果转为行为结果。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput& input) override;
 
@@ -123,20 +123,20 @@ class PoisonTickAction final : public GameAction {
   enum class Trigger { Natural, Extra };
   /***************************************************************************
     函数名称：PoisonTickAction
-    功    能：初始化 PoisonTickAction 对象，接收目标、触发器。
+    功    能：保存中毒结算目标和触发时机。
     输入参数：target：实体编号；trigger：触发器，默认为 Trigger::Natural。
     返 回 值：无。
-    说    明：由 PoisonTickAction 实现，调用方按当前会话状态调用。
+    说    明：实际毒伤按执行时生效的层数计算。
    ***************************************************************************/
   explicit PoisonTickAction(EntityId target,
                             Trigger trigger = Trigger::Natural);
 
   /***************************************************************************
     函数名称：advance
-    功    能：实体行动起点的中毒结算。
+    功    能：结算中毒伤害并安排减层。
     输入参数：context：权威战斗；input：首次执行标记、选择结果或跳过标记。
     返 回 值：完成、取消或故障。
-    说    明：按当前毒层登记PoisonDamageAction，再登记存活者减一层。
+    说    明：自然触发和额外触发共用结算流程，沉睡期间仅自然结算减层。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput& input) override;
 
@@ -165,10 +165,10 @@ class DecayTimedStatusesAction final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：实体行动结束时持续型状态衰减。
+    功    能：衰减行动结束时的限时状态。
     输入参数：context：权威战斗；input：首次执行标记、选择结果或跳过标记。
     返 回 值：完成、取消或故障。
-    说    明：虚弱、易伤分别减一层；力量和中毒不在这里衰减。
+    说    明：虚弱与易伤各减一层，跳过已死亡实体。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput& input) override;
 

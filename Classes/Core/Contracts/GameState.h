@@ -53,10 +53,9 @@ class GameState {
   /***************************************************************************
     函数名称：beginBattle
     功    能：生成唯一BattleId的可信配置并记录正在进行的场次。
-    输入参数：battle：战斗场次；seed：用于复现随机序列的种子；encounter：遭遇配置；
-              enemyHitsAllPlayers：是否让敌方攻击面向所有玩家，默认为 false。
-    返 回 值：可选BattleSetup；非法场次、全灭后或活跃战斗时为空。
-    说    明：调用者随后执行core.start；开场失败须调用cancelBattle。
+    输入参数：battle：新场次；seed：随机种子；encounter：敌人定义列表；enemyHitsAllPlayers：兼容参数，当前忽略。
+    返 回 值：成功时返回配置；场次已用、仍有活跃战斗、任一玩家已死亡或遭遇无效时为空。
+    说    明：成功后调用 core.start，开场失败须调用 cancelBattle。敌方攻击规则按席位数确定。
    ***************************************************************************/
   std::optional<BattleSetup> beginBattle(
       BattleId battle, std::uint64_t seed,
@@ -71,13 +70,12 @@ class GameState {
     说    明：永久牌组和遗物不会被战斗中死亡、弃置或消耗修改。
    ***************************************************************************/
   bool applyTerminal(const BattleSnapshot& snapshot);
-  // 可信结算方声明各席可用的奖励组数，组号从 0 开始；未列出的席位无奖励。
   /***************************************************************************
     函数名称：applyTerminal
-    功    能：应用终局。
-    输入参数：snapshot：已发布的战斗状态快照；cardRewardGroups：牌奖励分组。
-    返 回 值：操作成功时为 true，否则为 false。
-    说    明：查询 GameState 当前保存的数据。
+    功    能：提交终局并登记各席位的奖励权限。
+    输入参数：snapshot：可信房主的终局快照；cardRewardGroups：各席位获准领取的正整数组数。
+    返 回 值：成功提交时为 true，重复提交或数据非法时为 false。
+    说    明：只有胜利可授权奖励，未列出的席位无奖励。
    ***************************************************************************/
   bool applyTerminal(const BattleSnapshot& snapshot,
                      const std::map<PlayerId, std::size_t>& cardRewardGroups);
@@ -96,7 +94,7 @@ class GameState {
     功    能：对最近一次胜利的指定席位应用一次可信奖励选择。
     输入参数：battle：战斗场次；player：玩家身份；offers：可信应用生成的候选；selected：下标或跳过。
     返 回 值：成功登记选择为true。
-    说    明：候选生成属于C/B；不允许网络端自行提供offers。每个已授权的奖励组至多一次；旧入口对应第0组，
+    说    明：候选由可信应用提供，网络端不能自行提交。每个已授权的奖励组至多一次；旧入口对应第0组，
               新战斗使旧奖励失效。
    ***************************************************************************/
   bool chooseCardReward(BattleId battle, PlayerId player,
@@ -104,11 +102,10 @@ class GameState {
                         std::optional<std::size_t> selected);
   /***************************************************************************
     函数名称：chooseCardReward
-    功    能：选择牌奖励。
-    输入参数：battle：战斗场次；player：玩家身份；group：当前处理的组号；offers：当前提供的奖励候选；
-              selected：已选中的条目。
-    返 回 值：操作成功时为 true，否则为 false。
-    说    明：查询 GameState 当前保存的数据。
+    功    能：处理指定奖励组的选牌或跳过请求。
+    输入参数：battle：胜利场次；player：领取者；group：从零开始的组号；offers：可信候选；selected：所选下标，空值表示跳过。
+    返 回 值：登记成功时为 true，组号、授权或选择无效时为 false。
+    说    明：每组仅能处理一次，开始新战斗后旧奖励失效。
    ***************************************************************************/
   bool chooseCardReward(BattleId battle, PlayerId player, std::size_t group,
                         const std::vector<DeckEntry>& offers,

@@ -136,16 +136,16 @@ class AdventureRunBattleCore final : public IBattleCore {
 /***************************************************************************
   类型名称：AdventureRunHost
   功    能：将房主冒险的房间操作接入联机会话。
-  说    明：通过 StartRoomBattle、RestartRoomBattle、MakeRestoreFactory 提供相关操作。
+  说    明：房间开战和重试共用冒险进度，通过检查点支持恢复。
  ***************************************************************************/
 class AdventureRunHost {
  public:
   /***************************************************************************
     函数名称：AdventureRunHost
-    功    能：初始化 AdventureRunHost 对象，接收执行、执行编号。
+    功    能：将房主冒险的房间操作接入联机会话。
     输入参数：run：所属的冒险会话；runId：本局冒险编号，默认为 protocol::RunId{1}。
     返 回 值：无。
-    说    明：由 AdventureRunHost 实现，调用方按当前会话状态调用。
+    说    明：房间开战和重试共用冒险进度，通过检查点支持恢复。
    ***************************************************************************/
   AdventureRunHost(cts::content::AdventureRun& run,
                    protocol::RunId runId = protocol::RunId{1});

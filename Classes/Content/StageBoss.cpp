@@ -406,8 +406,8 @@ std::string_view BossEnemyName(battle::EnemyDefinitionId id) {
 const battle::IEnemyPolicy* FindBossPolicy(battle::EnemyPolicyId id) {
   /***************************************************************************
     类型名称：Entry
-    功    能：保存条目相关的编号、策略。
-    说    明：包含 id、policy 字段。
+    功    能：关联首领策略编号和策略实现。
+    说    明：按编号查找对应的招式规划器。
    ***************************************************************************/
   struct Entry {
     EnemyPolicyId id;

@@ -517,8 +517,8 @@ void CheckSettlementAndDeck() {
 
 /***************************************************************************
   类型名称：CapturedAttempt
-  功    能：保存已捕获尝试相关的begins、上一次待处理、上一次胜负。
-  说    明：包含 begins、lastPending、lastOutcome 字段。
+  功    能：记录战报测试捕获的冒险事件。
+  说    明：累计各阶段回调次数，保留最近的结果供核对。
  ***************************************************************************/
 struct CapturedAttempt {
   int begins = 0, frames = 0, completed = 0, abandoned = 0, aborted = 0;

@@ -906,8 +906,8 @@ class GameSession {
 
   /***************************************************************************
     类型名称：RoomEntrySnapshot
-    功    能：保存房间条目快照相关的检查点、节点、下一项战斗编号。
-    说    明：包含 checkpoint、node、next_battle_id、cards_played、damage_dealt 等字段。
+    功    能：记录进入房间时的会话进度。
+    说    明：与房间检查点一起保留地图位置、下一场战斗编号和累计统计。
    ***************************************************************************/
   struct RoomEntrySnapshot {
     cts::content::AdventureCheckpoint checkpoint;

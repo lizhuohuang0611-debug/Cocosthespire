@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：BossMechanics.cpp
-  功    能：实现处理首领转阶段、矿石和巨龙贪婪等专属规则。
+  功    能：处理首领转阶段、矿石和巨龙贪婪等专属规则。
   调用关系：PlayCardAction、BattleLifecycle、BattleSystem 引用本文件的实现，
             主要使用 ActionContext、GainBlockAction、DamageResolver 中的声明。
-  说    明：对应 BossMechanics.h 的接口，文件内辅助逻辑服务于处理首领转阶段、矿石和巨龙贪婪等专属规则。
+  说    明：按首领机制分派反应，行动前重新核对受影响的席位。
  ***************************************************************************/
 #include "Battle/Systems/BossMechanics.h"
 
@@ -24,10 +24,10 @@ namespace {
 
 /***************************************************************************
   函数名称：IsGreed
-  功    能：判断是否贪婪。
+  功    能：判断巨龙是否处于贪婪阶段。
   输入参数：enemy：敌人状态。
-  返 回 值：条件成立时为 true，否则为 false。
-  说    明：处理过程中调用 enemy.isAlive。
+  返 回 值：满足条件时为 true。
+  说    明：只检查存活的第一阶段巨龙。
  ***************************************************************************/
 bool IsGreed(const EnemyState& enemy) {
   return enemy.mechanic == BossMechanic::Dragon && enemy.isAlive() &&
@@ -36,11 +36,11 @@ bool IsGreed(const EnemyState& enemy) {
 
 /***************************************************************************
   函数名称：AddSelfStatus
-  功    能：添加自身状态。
+  功    能：为首领施加自身状态。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入；type：状态类型编号；
             amount：本次数值变化量。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 StatusSystem::Apply。
+  返 回 值：状态系统未报告故障时为 true。
+  说    明：来源与目标均为该首领。
  ***************************************************************************/
 bool AddSelfStatus(BattleState& state, EnemyState& enemy, StatusTypeId type,
                    int amount) {
@@ -50,10 +50,10 @@ bool AddSelfStatus(BattleState& state, EnemyState& enemy, StatusTypeId type,
 
 /***************************************************************************
   函数名称：IsPlayerTurn
-  功    能：判断是否玩家回合。
+  功    能：判断是否处于玩家回合。
   输入参数：phase：当前战斗阶段。
-  返 回 值：条件成立时为 true，否则为 false。
-  说    明：用于战斗规则中的处理首领转阶段、矿石和巨龙贪婪等专属规则。
+  返 回 值：处于任一阶段时为 true。
+  说    明：包含玩家行动和回合结束结算。
  ***************************************************************************/
 bool IsPlayerTurn(BattlePhase phase) {
   return phase == BattlePhase::PlayerAction ||
@@ -62,10 +62,10 @@ bool IsPlayerTurn(BattlePhase phase) {
 
 /***************************************************************************
   函数名称：PreparingRound
-  功    能：准备轮次。
+  功    能：判断是否正在准备新轮次。
   输入参数：phase：当前战斗阶段。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：用于战斗规则中的处理首领转阶段、矿石和巨龙贪婪等专属规则。
+  返 回 值：处于上述阶段时为 true。
+  说    明：初始化和下一轮准备期间暂缓意图刷新。
  ***************************************************************************/
 bool PreparingRound(BattlePhase phase) {
   return phase == BattlePhase::Initialization ||
@@ -74,26 +74,26 @@ bool PreparingRound(BattlePhase phase) {
 
 /***************************************************************************
   类型名称：DragonHandGuardAction
-  功    能：封装巨龙手牌保护所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存持有者。
+  功    能：处理巨龙机制提供的手牌防护。
+  说    明：在轮末手牌伤害前检查保护次数。
  ***************************************************************************/
 class DragonHandGuardAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：DragonHandGuardAction
-    功    能：初始化 DragonHandGuardAction 对象，接收持有者。
+    功    能：保存保护对象的席位编号。
     输入参数：owner：玩家身份。
     返 回 值：无。
-    说    明：由 DragonHandGuardAction 提供，使用当前实例的状态。
+    说    明：执行时再检查存活状态和剩余次数。
    ***************************************************************************/
   explicit DragonHandGuardAction(PlayerId owner) : owner_(owner) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进巨龙手牌保护的当前步骤。
+    功    能：处理巨龙造成的轮末手牌伤害保护。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、state.findPlayer、player->isAlive。
+    返 回 值：完成或状态故障。
+    说    明：重新检查持有者存活状态和剩余保护次数。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -120,10 +120,10 @@ class DragonHandGuardAction final : public GameAction {
 
 /***************************************************************************
   函数名称：IsOre
-  功    能：判断是否矿石。
+  功    能：判断首领机制是否代表矿石随从。
   输入参数：mechanic：需要判断的特殊机制。
-  返 回 值：条件成立时为 true，否则为 false。
-  说    明：用于战斗规则中的处理首领转阶段、矿石和巨龙贪婪等专属规则。
+  返 回 值：属于两类矿石之一时为 true。
+  说    明：赤铁矿与黑曜石共用退场规则。
  ***************************************************************************/
 bool IsOre(BossMechanic mechanic) {
   return mechanic == BossMechanic::Hematite ||
@@ -132,10 +132,10 @@ bool IsOre(BossMechanic mechanic) {
 
 /***************************************************************************
   函数名称：RetireOre
-  功    能：退场矿石。
+  功    能：清理退场矿石的战斗状态。
   输入参数：state：战斗状态，通过引用传入；ore：矿石。
   返 回 值：无。
-  说    明：用于战斗规则中的处理首领转阶段、矿石和巨龙贪婪等专属规则。
+  说    明：清除生命、格挡、状态及玩家对该矿石的标记。
  ***************************************************************************/
 void RetireOre(BattleState& state, EnemyState& ore) {
   ore.hp = ore.block = 0;
@@ -156,10 +156,10 @@ void RetireOre(BattleState& state, EnemyState& ore) {
 
 /***************************************************************************
   函数名称：Initialize
-  功    能：初始化。
+  功    能：绑定敌人策略并初始化首领机制。
   输入参数：state：战斗状态，通过引用传入；config：本次操作的配置。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 IsOre、enemy.isAlive、AddSelfStatus。
+  返 回 值：完成策略绑定和初始状态装配时为 true。
+  说    明：按入场配置关联实体、策略与随从，装配初始状态和玩家能力。
  ***************************************************************************/
 bool Initialize(BattleState& state, const TurnConfig& config) {
   for (auto& enemy : state.enemies) {
@@ -224,10 +224,10 @@ bool Initialize(BattleState& state, const TurnConfig& config) {
 
 /***************************************************************************
   函数名称：AfterDamage
-  功    能：之后伤害。
+  功    能：处理实际失血引起的首领反应。
   输入参数：state：战斗状态，通过引用传入；request：本次请求；result：上一步的处理结果。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 state.findEnemy、enemy->isAlive、StatusSystem::Stacks。
+  返 回 值：反应处理成功或无需反应时为 true，状态或意图刷新失败时为 false。
+  说    明：记录攻击命中，处理巨人苏醒和天使王冠的轮内失血阈值。
  ***************************************************************************/
 bool AfterDamage(BattleState& state, const DamageRequest& request,
                  const DamageResult& result) {
@@ -274,10 +274,10 @@ bool AfterDamage(BattleState& state, const DamageRequest& request,
 
 /***************************************************************************
   函数名称：AfterEnemyDeath
-  功    能：之后敌人死亡。
+  功    能：处理首领或矿石死亡后的联动。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 IsOre、RetireOre、state.events.Record。
+  返 回 值：随从清理和必要的意图更新成功时为 true。
+  说    明：首领死亡时清理关联随从，矿石死亡时按需刷新存活首领的意图。
  ***************************************************************************/
 bool AfterEnemyDeath(BattleState& state, EnemyState& enemy) {
   if (enemy.mechanic == BossMechanic::Angel ||
@@ -311,10 +311,10 @@ bool AfterEnemyDeath(BattleState& state, EnemyState& enemy) {
 
 /***************************************************************************
   函数名称：RecordCardPlay
-  功    能：记录牌出牌。
+  功    能：记录镜像首领观察到的出牌类型。
   输入参数：state：战斗状态，通过引用传入；type：卡牌类别。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 PreparingRound、IsPlayerTurn、enemy.isAlive。
+  返 回 值：记录完成或无需记录时为 true，刷新失败时为 false。
+  说    明：准备轮次时仅记录，玩家回合内按需刷新意图。
  ***************************************************************************/
 bool RecordCardPlay(BattleState& state, CardClass type) {
   if (!state.stamp.round) return true;
@@ -337,10 +337,10 @@ bool RecordCardPlay(BattleState& state, CardClass type) {
 
 /***************************************************************************
   函数名称：BeginRound
-  功    能：开始轮次。
+  功    能：重置首领的轮内状态。
   输入参数：state：战斗状态，通过引用传入。
   返 回 值：无。
-  说    明：用于战斗规则中的处理首领转阶段、矿石和巨龙贪婪等专属规则。
+  说    明：解除巨龙转阶段保护，清零王冠失血计数并更新镜像记录。
  ***************************************************************************/
 void BeginRound(BattleState& state) {
   for (auto& enemy : state.enemies) {
@@ -354,10 +354,10 @@ void BeginRound(BattleState& state) {
 
 /***************************************************************************
   函数名称：SettleDragonGreed
-  功    能：结算巨龙贪婪。
+  功    能：计算巨龙贪婪收益并施加力量。
   输入参数：state：战斗状态，通过引用传入。
-  返 回 值：数值，未取得结果时为空。
-  说    明：处理过程中调用 player.isAlive、ScaleEnemyValue、IsGreed。
+  返 回 值：待登记的格挡量，无贪婪巨龙时为零，参数或结算异常时为空。
+  说    明：按存活玩家剩余能量和手牌张数分别计算力量与格挡，格挡再按敌方倍率缩放。
  ***************************************************************************/
 std::optional<int> SettleDragonGreed(BattleState& state) {
   if (std::none_of(state.enemies.begin(), state.enemies.end(), IsGreed))
@@ -386,10 +386,10 @@ std::optional<int> SettleDragonGreed(BattleState& state) {
 
 /***************************************************************************
   函数名称：QueueDragonGreedBlock
-  功    能：队列巨龙贪婪格挡。
+  功    能：登记巨龙的贪婪格挡。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；enemy：敌人状态；block：格挡值。
   返 回 值：无。
-  说    明：处理过程中调用 IsGreed、context.scheduleFollowUp。
+  说    明：仅对仍在贪婪阶段的巨龙登记正值格挡。
  ***************************************************************************/
 void QueueDragonGreedBlock(ActionContext& context, const EnemyState& enemy,
                            int block) {
@@ -400,10 +400,10 @@ void QueueDragonGreedBlock(ActionContext& context, const EnemyState& enemy,
 
 /***************************************************************************
   函数名称：BeforeMove
-  功    能：之前移动。
+  功    能：处理巨龙招式执行前的护盾。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；enemy：敌人状态。
   返 回 值：无。
-  说    明：处理过程中调用 context.state、player.isAlive、context.scheduleFollowUp。
+  说    明：按实际受击目标和招式阶段检查玩家的专属防护。
  ***************************************************************************/
 void BeforeMove(ActionContext& context, const EnemyState& enemy) {
   if (enemy.mechanic != BossMechanic::Dragon) return;
@@ -428,10 +428,10 @@ void BeforeMove(ActionContext& context, const EnemyState& enemy) {
 
 /***************************************************************************
   函数名称：BeforeHandDamage
-  功    能：之前手牌伤害。
+  功    能：安排轮末手牌伤害的防护。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；owner：玩家身份。
   返 回 值：无。
-  说    明：处理过程中调用 context.state、context.scheduleFollowUp。
+  说    明：仅在对应席位仍有保护次数时追加行为。
  ***************************************************************************/
 void BeforeHandDamage(ActionContext& context, PlayerId owner) {
   const auto* player = context.state().findPlayer(owner);

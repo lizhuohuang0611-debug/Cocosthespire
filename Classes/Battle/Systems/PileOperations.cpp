@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：PileOperations.cpp
-  功    能：实现将牌堆操作规格转换为战斗行为。
+  功    能：将牌堆操作规格转换为战斗行为。
   调用关系：CardTriggers、RuntimeEffectSystem、PileCardsTests 引用本文件的实现，
             主要使用 ActionContext、ChoiceActions、BattleLifecycle 中的声明。
-  说    明：对应 PileOperations.h 的接口，文件内辅助逻辑服务于将牌堆操作规格转换为战斗行为。
+  说    明：牌区操作以实例编号为依据，选牌和移牌按当前状态校验。
  ***************************************************************************/
 #include "Battle/Systems/PileOperations.h"
 
@@ -26,24 +26,24 @@ namespace cts::battle {
 namespace {
 /***************************************************************************
   类型名称：Op
-  功    能：为操作定义类型别名。
-  说    明：对应 PileOperation，用于战斗规则中的操作。
+  功    能：简写牌堆操作类型。
+  说    明：用于区分选牌、移牌和生成规则。
  ***************************************************************************/
 using Op = PileOperation;
 /***************************************************************************
   类型名称：Ids
-  功    能：为编号集合定义类型别名。
-  说    明：对应 std::vector<CardInstanceId>，用于战斗规则中的编号集合。
+  功    能：简写实例编号列表类型。
+  说    明：保持候选顺序，供抽样和移牌使用。
  ***************************************************************************/
 using Ids = std::vector<CardInstanceId>;
 
 // 定义池使用稳定 ID 顺序。只验证引用，不递归展开候选的效果（天选也能取回天选）。
 /***************************************************************************
   函数名称：Valid
-  功    能：检查是否合法。
+  功    能：校验牌堆操作规格。
   输入参数：spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
   返 回 值：检查通过时为 true，否则为 false。
-  说    明：处理过程中调用 ids->begin、ids->end、registry.findCard。
+  说    明：按操作检查候选定义、联机列表和数量约束。
  ***************************************************************************/
 bool Valid(const PileOperationSpec& spec, const ContentRegistry& registry) {
   const bool generate = spec.operation == Op::GenerateAttack;
@@ -92,10 +92,10 @@ bool Valid(const PileOperationSpec& spec, const ContentRegistry& registry) {
 // 只打乱候选副本的前 count 项，不改变实际牌堆；同定义的不同 ID 各占一个位置。
 /***************************************************************************
   函数名称：Sample
-  功    能：采样编号集合。
+  功    能：从实例列表中无放回抽样。
   输入参数：ids：待处理的标识集合；random：用于候选抽取的随机源；count：本次处理的数量。
   返 回 值：无。
-  说    明：处理过程中调用 card_detail::RandomIndex、ids.resize。
+  说    明：逐次随机交换候选，抽取数量不超过列表长度。
  ***************************************************************************/
 void Sample(Ids& ids, std::mt19937_64& random, std::size_t count) {
   count = std::min(count, ids.size());
@@ -108,10 +108,10 @@ void Sample(Ids& ids, std::mt19937_64& random, std::size_t count) {
 
 /***************************************************************************
   函数名称：SelectedHand
-  功    能：选中手牌。
+  功    能：判断最近一次选择是否仅选中手牌。
   输入参数：player：玩家状态。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：用于战斗规则中的将牌堆操作规格转换为战斗行为。
+  返 回 值：存在符合条件的选择时为 true。
+  说    明：要求来源为手牌且未指定移牌去向。
  ***************************************************************************/
 bool SelectedHand(const PlayerState& player) {
   return player.lastSelection &&
@@ -121,11 +121,11 @@ bool SelectedHand(const PlayerState& player) {
 
 /***************************************************************************
   函数名称：Bottom
-  功    能：底部。
+  功    能：将选中的牌放入抽牌堆底。
   输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入；
             registry：供查找定义和规则的内容注册表。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 SelectedHand、CardCostSystem::Modify、CardPileSystem::Move。
+  返 回 值：费用调整和移牌均成功时为 true。
+  说    明：先设置下次出牌免费，再按选择顺序移牌，原牌堆抽完后先抽到首张所选牌。
  ***************************************************************************/
 bool Bottom(BattleState& state, PlayerState& player,
             const ContentRegistry& registry) {
@@ -150,11 +150,11 @@ bool Bottom(BattleState& state, PlayerState& player,
 
 /***************************************************************************
   函数名称：Fetch
-  功    能：读取。
+  功    能：从抽牌堆或弃牌堆提取指定类型的牌。
   输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入；spec：待解释的效果规格；
             registry：供查找定义和规则的内容注册表。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 pile.rbegin、pile.rend、ChoiceSourceCard。
+  返 回 值：移牌成功或无符合条件的实例时为 true。
+  说    明：按操作筛选定义和牌型，返回攻击牌时另行处理费用修改。
  ***************************************************************************/
 bool Fetch(BattleState& state, PlayerState& player,
            const PileOperationSpec& spec, const ContentRegistry& registry) {
@@ -213,10 +213,10 @@ bool Fetch(BattleState& state, PlayerState& player,
 // 两种复制都只保留定义和本场升级，不固化仅本轮升级，也不继承费用、重放等修饰。
 /***************************************************************************
   函数名称：Snapshot
-  功    能：快照卡牌实例。
+  功    能：保存实例的定义和升级形态。
   输入参数：card：卡牌实例。
   返 回 值：牌生成条目。
-  说    明：用于战斗规则中的将牌堆操作规格转换为战斗行为。
+  说    明：复制时排除只在当前轮生效的升级。
  ***************************************************************************/
 CardGenerationEntry Snapshot(const CardInstance& card) {
   return {card.definition, card.upgraded && !card.upgradeTurn};
@@ -224,11 +224,11 @@ CardGenerationEntry Snapshot(const CardInstance& card) {
 
 /***************************************************************************
   函数名称：Generate
-  功    能：生成。
+  功    能：生成堆顶副本或攻击牌。
   输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入；spec：待解释的效果规格；
             registry：供查找定义和规则的内容注册表。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 ChoiceSourceCard、CardPileSystem::IsDeckBound、Snapshot。
+  返 回 值：生成成功或无需生成时为 true。
+  说    明：堆顶为空或实例绑定时跳过复制，生成攻击牌时按人数选择候选。
  ***************************************************************************/
 bool Generate(BattleState& state, PlayerState& player,
               const PileOperationSpec& spec, const ContentRegistry& registry) {
@@ -253,8 +253,8 @@ bool Generate(BattleState& state, PlayerState& player,
   // 创建实例时同时将修正写入公开的卡牌视图。
   /***************************************************************************
     类型名称：Modifier
-    功    能：为修正定义类型别名。
-    说    明：对应 CardMutationSystem::GeneratedModifier，用于战斗规则中的修正。
+    功    能：简写新生成卡牌的修正类型。
+    说    明：用于指定新实例附带的额外标记。
    ***************************************************************************/
   using Modifier = CardMutationSystem::GeneratedModifier;
   return CardMutationSystem::Generate(
@@ -265,17 +265,17 @@ bool Generate(BattleState& state, PlayerState& player,
 
 /***************************************************************************
   类型名称：PileAction
-  功    能：封装牌堆所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存施放者、规格。
+  功    能：执行一项可信牌堆操作。
+  说    明：按当前牌区及历史记录筛选实例。
  ***************************************************************************/
 class PileAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：PileAction
-    功    能：初始化 PileAction 对象，接收施放者、规格、注册表。
+    功    能：保存行动者和操作规格。
     输入参数：actor：发起效果的实体编号；spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
     返 回 值：无。
-    说    明：由 PileAction 提供，使用当前实例的状态。
+    说    明：借用内容库，执行时校验具体实例。
    ***************************************************************************/
   PileAction(EntityId actor, const PileOperationSpec& spec,
              const ContentRegistry& registry)
@@ -283,10 +283,10 @@ class PileAction final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进牌堆的当前步骤。
+    功    能：执行当前牌堆操作。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+    返 回 值：完成、取消或故障。
+    说    明：校验行动者，再按操作分派抽样、延迟复制、生成或移牌。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -376,10 +376,10 @@ class PileAction final : public GameAction {
 
 /***************************************************************************
   函数名称：MakePileOperation
-  功    能：构造牌堆操作。
+  功    能：创建牌堆操作行为。
   输入参数：actor：发起效果的实体编号；spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
-  返 回 值：由调用方独占的战斗行为对象，无法构造时返回 nullptr。
-  说    明：处理过程中调用 Valid。
+  返 回 值：合法时返回拥有行为的指针，否则返回 nullptr。
+  说    明：构造前校验静态规格，执行时再检查实际牌区。
  ***************************************************************************/
 std::unique_ptr<GameAction> MakePileOperation(EntityId actor,
                                               const PileOperationSpec& spec,

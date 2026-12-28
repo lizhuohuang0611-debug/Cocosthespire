@@ -26,8 +26,8 @@ enum class StatusResult { Changed, Skipped, Fault };
 
 /***************************************************************************
   类型名称：AttackAid
-  功    能：保存攻击支援相关的玩家、prevented。
-  说    明：包含 player、prevented 字段。
+  功    能：记录队友对一次攻击的贡献。
+  说    明：按攻击方向区分额外伤害与减免量，计算时尚未应用格挡。
  ***************************************************************************/
 struct AttackAid {
   PlayerId player;
@@ -43,10 +43,10 @@ class StatusSystem {
  public:
   /***************************************************************************
     函数名称：IsSupported
-    功    能：判断是否支持指定状态类型。
+    功    能：判断状态类型是否受核心支持。
     输入参数：type：状态ID。
     返 回 值：是否支持。
-    说    明：查询 StatusSystem 当前保存的数据。
+    说    明：用于区分可结算的状态与仅供展示的编号。
    ***************************************************************************/
   static bool IsSupported(StatusTypeId type);
 
@@ -92,10 +92,10 @@ class StatusSystem {
   // 用于伤害等实际效果；普通 Stacks 仍返回层数，供显示、施加和衰减使用。
   /***************************************************************************
     函数名称：EffectiveStacks
-    功    能：取得生效层数。
+    功    能：查询实际生效的状态层数。
     输入参数：state：战斗状态；target：实体编号；type：状态类型编号。
     返 回 值：32 位有符号整数，未取得结果时为空。
-    说    明：由 StatusSystem 实现，调用方按返回结果处理后续流程。
+    说    明：沉睡期间按来源处理被暂停的负面效果。
    ***************************************************************************/
   static std::optional<std::int32_t> EffectiveStacks(const BattleState& state,
                                                      EntityId target,
@@ -124,13 +124,12 @@ class StatusSystem {
   static StatusResult Decay(BattleState& state, EntityId target,
                             StatusTypeId type);
 
-  // 巨龙转阶段时清除负面效果，不消耗人工制品。
   /***************************************************************************
     函数名称：CleanseDragon
-    功    能：取得净化巨龙。
+    功    能：清除巨龙转阶段时的减益。
     输入参数：state：战斗状态，通过引用传入；target：实体编号。
     返 回 值：状态结果。
-    说    明：由 StatusSystem 实现，调用方按返回结果处理后续流程。
+    说    明：直接清理受影响的记录和贡献，不消耗人工制品。
    ***************************************************************************/
   static StatusResult CleanseDragon(BattleState& state, EntityId target);
 
@@ -148,16 +147,13 @@ class StatusSystem {
                                                   std::int32_t base,
                                                   int focus_multiplier = 1);
 
-  // 计算格挡前另一席位对本次攻击的边际贡献。
-  // 敌人攻击队友时，合计首层有效虚弱和负力量。
-  // 队友攻击敌人时计算正力量，无变化则返回 nullopt。
   /***************************************************************************
     函数名称：TeammateAttackAid
-    功    能：取得队友攻击支援。
+    功    能：计算队友对格挡前攻击的贡献。
     输入参数：state：战斗状态；actor：发起效果的实体编号；target：实体编号；base：修正前的基础值；
               focus_multiplier：专注的修正倍率。
-    返 回 值：攻击支援，未取得结果时为空。
-    说    明：由 StatusSystem 实现，调用方按返回结果处理后续流程。
+    返 回 值：存在有效贡献时返回协助记录，否则为空。
+    说    明：对比包含和排除队友状态的伤害，区分增伤与减免。
    ***************************************************************************/
   static std::optional<AttackAid> TeammateAttackAid(const BattleState& state,
                                                     EntityId actor,

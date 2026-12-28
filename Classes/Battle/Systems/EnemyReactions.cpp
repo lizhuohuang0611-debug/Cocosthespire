@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：EnemyReactions.cpp
-  功    能：实现处理敌方受击、死亡、出牌和行动前后的反应。
+  功    能：处理敌方受击、死亡、出牌和行动前后的反应。
   调用关系：PlayCardAction、BattleLifecycle、BattleSystem 引用本文件的实现，
             主要使用 DamageResolver、EnemyPlanning、StatusSystem 中的声明。
-  说    明：对应 EnemyReactions.h 的接口，文件内辅助逻辑服务于处理敌方受击、死亡、出牌和行动前后的反应。
+  说    明：轮内计数在新轮开始时清零，跨轮记录供下一次决策读取。
  ***************************************************************************/
 #include "Battle/Systems/EnemyReactions.h"
 
@@ -21,18 +21,18 @@ namespace cts::battle::EnemyReactions {
 namespace {
 /***************************************************************************
   类型名称：Rule
-  功    能：为规则定义类型别名。
-  说    明：对应 MonsterMechanic，用于战斗规则中的规则。
+  功    能：简写普通敌人机制类型。
+  说    明：用于区分反应规则和计划刷新条件。
  ***************************************************************************/
 using Rule = MonsterMechanic;
 
 /***************************************************************************
   函数名称：Add
-  功    能：添加。
+  功    能：为敌人施加自身状态。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入；status：状态效果；
             stacks：本次涉及的状态层数。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 StatusSystem::Apply。
+  返 回 值：施加状态未发生故障时为 true。
+  说    明：敌人同时作为来源和目标，状态系统报告故障时返回 false。
  ***************************************************************************/
 bool Add(BattleState& state, EnemyState& enemy, StatusTypeId status,
          int stacks) {
@@ -42,10 +42,10 @@ bool Add(BattleState& state, EnemyState& enemy, StatusTypeId status,
 
 /***************************************************************************
   函数名称：Wake
-  功    能：唤醒。
+  功    能：唤醒休眠敌人。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 enemy.isAlive、StatusSystem::Remove。
+  返 回 值：已唤醒或无需唤醒时为 true，状态移除失败时为 false。
+  说    明：只处理仍存活且尚未唤醒的敌人，记录唤醒并移除休眠状态。
  ***************************************************************************/
 bool Wake(BattleState& state, EnemyState& enemy) {
   if (!enemy.isAlive() || enemy.monsterAwakened) return true;
@@ -60,10 +60,10 @@ constexpr unsigned kHearingThreshold = 3;
 
 /***************************************************************************
   函数名称：Listening
-  功    能：监听。
+  功    能：判断听觉敌人是否仍能响应本轮出牌。
   输入参数：state：战斗状态；enemy：敌人状态。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 enemy.isAlive、StatusSystem::Stacks。
+  返 回 值：仍能响应出牌时为 true。
+  说    明：检查存活、机制、行动轮次及听觉状态。
  ***************************************************************************/
 bool Listening(const BattleState& state, const EnemyState& enemy) {
   return enemy.isAlive() && enemy.monster == Rule::Hearing &&
@@ -74,10 +74,10 @@ bool Listening(const BattleState& state, const EnemyState& enemy) {
 
 /***************************************************************************
   函数名称：HeardThirdCard
-  功    能：听到第三牌。
+  功    能：判断是否有玩家达到听觉出牌阈值。
   输入参数：state：战斗状态。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：用于战斗规则中的处理敌方受击、死亡、出牌和行动前后的反应。
+  返 回 值：至少一名玩家达到阈值时为 true。
+  说    明：逐席检查本轮计数，队友的出牌次数不合并。
  ***************************************************************************/
 bool HeardThirdCard(const BattleState& state) {
   return std::any_of(
@@ -88,10 +88,10 @@ bool HeardThirdCard(const BattleState& state) {
 
 /***************************************************************************
   函数名称：ChampionThreshold
-  功    能：取得冠军阈值。
+  功    能：计算冠军的下一生命阈值。
   输入参数：enemy：敌人状态。
   返 回 值：冠军阈值。
-  说    明：用于战斗规则中的处理敌方受击、死亡、出牌和行动前后的反应。
+  说    明：按已跨越的阈值数取最大生命的四分之三、二分之一或四分之一，向上取整。
  ***************************************************************************/
 int ChampionThreshold(const EnemyState& enemy) {
   return static_cast<int>(
@@ -103,11 +103,11 @@ int ChampionThreshold(const EnemyState& enemy) {
 
 /***************************************************************************
   函数名称：OpeningHp
-  功    能：开场生命值。
+  功    能：计算敌人的入场生命值。
   输入参数：definition：内容库中的定义；seed：用于复现随机序列的种子；slot：目标槽位的索引；
             playerCount：参与人数；multiplier：以十分之一为单位的倍率分子。
   返 回 值：开场生命值。
-  说    明：处理过程中调用 ScaleEnemyValue、definition.soloMaxHp.value_or、random。
+  说    明：蝙蝠和感染随从用种子与站位独立抽取基础值，其他敌人按定义及倍率处理。
  ***************************************************************************/
 int OpeningHp(const EnemyDefinition& definition, std::uint64_t seed,
               std::size_t slot, std::size_t playerCount, int multiplier) {
@@ -137,10 +137,10 @@ int OpeningHp(const EnemyDefinition& definition, std::uint64_t seed,
 
 /***************************************************************************
   函数名称：LimitHpLoss
-  功    能：取得上限生命值损失。
+  功    能：限制冠军单次生命损失。
   输入参数：enemy：敌人状态；hpLoss：生命值损失。
   返 回 值：上限生命值损失。
-  说    明：处理过程中调用 ChampionThreshold。
+  说    明：待处理阈值期间阻止继续失血，跨过全部阈值后恢复普通结算。
  ***************************************************************************/
 int LimitHpLoss(const EnemyState& enemy, int hpLoss) {
   if (enemy.monster != Rule::Champion) return hpLoss;
@@ -151,10 +151,10 @@ int LimitHpLoss(const EnemyState& enemy, int hpLoss) {
 
 /***************************************************************************
   函数名称：BeginRound
-  功    能：开始轮次。
+  功    能：重置普通敌人的轮内反应记录。
   输入参数：state：战斗状态，通过引用传入。
   返 回 值：无。
-  说    明：用于战斗规则中的处理敌方受击、死亡、出牌和行动前后的反应。
+  说    明：清空全队出牌历史和逐席听觉计数，并重置受击统计及清盾前记录。
  ***************************************************************************/
 void BeginRound(BattleState& state) {
   state.monsterPlayedThisRound.clear();
@@ -168,10 +168,10 @@ void BeginRound(BattleState& state) {
 
 /***************************************************************************
   函数名称：BaseEnergy
-  功    能：取得基础值能量。
+  功    能：按摆钟敌人的存活状态调整基础能量。
   输入参数：state：战斗状态；base：修正前的基础值。
   返 回 值：基础值能量。
-  说    明：用于战斗规则中的处理敌方受击、死亡、出牌和行动前后的反应。
+  说    明：从第 2 轮起每三轮依次减少一、减少一、增加一，结果限制在有效范围内。
  ***************************************************************************/
 int BaseEnergy(const BattleState& state, int base) {
   if (state.stamp.round < 2 || std::none_of(
@@ -188,10 +188,10 @@ int BaseEnergy(const BattleState& state, int base) {
 
 /***************************************************************************
   函数名称：RecordCardPlay
-  功    能：记录牌出牌。
+  功    能：登记普通敌人关注的出牌记录。
   输入参数：state：战斗状态，通过引用传入；card：卡牌实例编号。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 hasLiving、HeardThirdCard、state.findPlayer。
+  返 回 值：记录及必要的敌方反应成功时为 true。
+  说    明：模仿机制按全队顺序记录，听觉机制按席位独立计数。
  ***************************************************************************/
 bool RecordCardPlay(BattleState& state, CardInstanceId card) {
   const auto hasLiving = [&](Rule rule) {
@@ -244,10 +244,10 @@ bool RecordCardPlay(BattleState& state, CardInstanceId card) {
 
 /***************************************************************************
   函数名称：MirrorLeader
-  功    能：取得镜像首领。
+  功    能：定位镜像敌人对应的剑士。
   输入参数：state：战斗状态；mirror：镜像。
   返 回 值：敌人状态指针，未找到时返回 nullptr。
-  说    明：遇到不满足条件的输入时提前返回 nullptr。
+  说    明：按站位查找镜像之前最近的剑士，返回值借用敌人容器。
  ***************************************************************************/
 const EnemyState* MirrorLeader(const BattleState& state,
                                const EnemyState& mirror) {
@@ -264,7 +264,7 @@ const EnemyState* MirrorLeader(const BattleState& state,
   功    能：收集敌人决策所需的当前战斗信息。
   输入参数：state：战斗状态；enemy：敌人状态。
   返 回 值：怪物事实。
-  说    明：处理过程中调用 HeardThirdCard、EnemyBaseValue、enemy.monsterShieldBeforeClear.value_or。
+  说    明：按敌人机制提取出牌、受击和同伴行动记录，供策略读取。
  ***************************************************************************/
 MonsterFacts Facts(const BattleState& state, const EnemyState& enemy) {
   MonsterFacts facts;
@@ -303,10 +303,10 @@ MonsterFacts Facts(const BattleState& state, const EnemyState& enemy) {
 
 /***************************************************************************
   函数名称：ReplansOnBoardChange
-  功    能：重新规划处理战局变化。
+  功    能：判断普通敌人是否需要随战局变化重新规划。
   输入参数：rule：限制候选和选择数量的规则。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：遇到不满足条件的输入时提前返回 false。
+  返 回 值：机制要求随战局变化重新规划时为 true。
+  说    明：按机制类型筛选，实际刷新仍需检查行动状态。
  ***************************************************************************/
 bool ReplansOnBoardChange(Rule rule) {
   switch (rule) {
@@ -331,10 +331,10 @@ bool ReplansOnBoardChange(Rule rule) {
 
 /***************************************************************************
   函数名称：RefreshLiving
-  功    能：刷新存活。
+  功    能：刷新受战局变化影响的存活敌人。
   输入参数：state：战斗状态，通过引用传入。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 enemy.isAlive、ReplansOnBoardChange、EnemyPlanning::RefreshMonster。
+  返 回 值：所有必要的刷新均成功时为 true。
+  说    明：按站位检查需要重新规划的机制，任一刷新失败即返回 false。
  ***************************************************************************/
 bool RefreshLiving(BattleState& state) {
   for (auto& enemy : state.enemies) {
@@ -347,10 +347,10 @@ bool RefreshLiving(BattleState& state) {
 
 /***************************************************************************
   函数名称：AfterDamage
-  功    能：之后伤害。
+  功    能：处理普通敌人的受击和命中反应。
   输入参数：state：战斗状态，通过引用传入；request：本次请求；hit：本次命中。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 state.findEnemy、source->isAlive、ScaleEnemyValue。
+  返 回 值：命中反应处理完成或无需处理时为 true。
+  说    明：跳过未结算的命中，按实际失血更新攻击记录及阈值状态。
  ***************************************************************************/
 bool AfterDamage(BattleState& state, const DamageRequest& request,
                  const DamageResult& hit) {
@@ -401,10 +401,10 @@ bool AfterDamage(BattleState& state, const DamageRequest& request,
 
 /***************************************************************************
   函数名称：AfterEnemyDeath
-  功    能：之后敌人死亡。
+  功    能：处理普通敌人死亡后的联动。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 Wake、RefreshLiving。
+  返 回 值：唤醒和刷新等必要处理均成功时为 true。
+  说    明：钟死亡时检查首位休眠敌人，随后刷新受影响的存活敌人。
  ***************************************************************************/
 bool AfterEnemyDeath(BattleState& state, const EnemyState& enemy) {
   if (enemy.monster == Rule::Bell && !state.enemies.empty() &&
@@ -416,10 +416,10 @@ bool AfterEnemyDeath(BattleState& state, const EnemyState& enemy) {
 
 /***************************************************************************
   函数名称：BeforeMove
-  功    能：之前移动。
+  功    能：更新普通敌人行动前的状态。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入；plan：待执行的计划。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 Add、StatusSystem::Remove。
+  返 回 值：行动前状态更新成功时为 true。
+  说    明：记录本轮已行动，按招式类型初始化命中记录。
  ***************************************************************************/
 bool BeforeMove(BattleState& state, EnemyState& enemy, const EnemyPlan& plan) {
   const auto move = plan.moveId % 10;
@@ -438,10 +438,10 @@ bool BeforeMove(BattleState& state, EnemyState& enemy, const EnemyPlan& plan) {
 
 /***************************************************************************
   函数名称：AfterMove
-  功    能：之后移动。
-  输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入；id：待定位的32 位无符号整数。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 Wake、RefreshLiving。
+  功    能：更新普通敌人招式结束后的记录。
+  输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入；id：实际执行的招式编号。
+  返 回 值：招式记录及后续反应处理成功时为 true。
+  说    明：登记上次实际行动轮次，按反射招式更新反伤量。
  ***************************************************************************/
 bool AfterMove(BattleState& state, EnemyState& enemy, std::uint32_t id) {
   const auto move = id % 10;

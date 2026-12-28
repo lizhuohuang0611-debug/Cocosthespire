@@ -1,8 +1,8 @@
 ﻿/***************************************************************************
   文件名称：LocalBattleClient.h
-  功    能：声明用于为单机席位封装战斗命令并缓存待消费的更新的接口和数据类型。
+  功    能：封装单机席位的战斗命令并缓存待消费的更新。
   调用关系：应用装配角色和入场记录后start；C通过IBattleClient操作。
-  说    明：仅用于一个本地席位；联机本地与远程路由仍由D负责。
+  说    明：单机客户端只处理绑定席位的操作，联机路由由网络层处理。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_LOCAL_BATTLE_CLIENT_H_
 #define COCOSTHESPIRE_CLASSES_CORE_CONTRACTS_LOCAL_BATTLE_CLIENT_H_

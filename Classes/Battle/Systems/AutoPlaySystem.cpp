@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：AutoPlaySystem.cpp
-  功    能：实现根据触发条件选择卡牌并安排自动打出。
+  功    能：根据触发条件选择卡牌并安排自动打出。
   调用关系：CardTriggers、RuntimeEffectSystem、TurnManager 引用本文件的实现，
             主要使用 ActionContext、BattleLifecycle、CardCostSystem 中的声明。
-  说    明：对应 AutoPlaySystem.h 的接口，文件内辅助逻辑服务于根据触发条件选择卡牌并安排自动打出。
+  说    明：自动出牌从实际牌区读取实例，结算时使用当前目标和牌面。
  ***************************************************************************/
 #include "Battle/Systems/AutoPlaySystem.h"
 
@@ -26,10 +26,10 @@ namespace {
 
 /***************************************************************************
   函数名称：Owner
-  功    能：取得持有者。
+  功    能：按实体编号查找玩家席位。
   输入参数：state：战斗状态，通过引用传入；actor：发起效果的实体编号。
   返 回 值：玩家状态指针，未找到时返回 nullptr。
-  说    明：遇到不满足条件的输入时提前返回 nullptr。
+  说    明：重复匹配视为无效，返回值借用当前玩家容器。
  ***************************************************************************/
 PlayerState* Owner(BattleState& state, EntityId actor) {
   PlayerState* owner = nullptr;
@@ -44,8 +44,8 @@ PlayerState* Owner(BattleState& state, EntityId actor) {
 // 只在本步筛选时读取当前形态。后续行为只保存 ID，不借用实例表或牌堆中的地址。
 /***************************************************************************
   类型名称：Face
-  功    能：标识牌面这一分支。
-  说    明：通过类型区分不同的处理路径。
+  功    能：关联实例、静态定义和当前形态。
+  说    明：三个引用均为借用，实例表变化后须重新读取。
  ***************************************************************************/
 struct Face {
   CardInstance& instance;
@@ -55,10 +55,10 @@ struct Face {
 
 /***************************************************************************
   函数名称：Read
-  功    能：获取可选牌面。
+  功    能：读取指定玩家的卡牌形态。
   输入参数：state：战斗状态，通过引用传入；owner：玩家身份；id：卡牌实例编号。
   返 回 值：牌面，未取得结果时为空。
-  说    明：处理过程中调用 state.content->findCard。
+  说    明：检查实例归属和定义，按升级标记选择牌面。
  ***************************************************************************/
 std::optional<Face> Read(BattleState& state, PlayerId owner,
                          CardInstanceId id) {
@@ -77,18 +77,18 @@ std::optional<Face> Read(BattleState& state, PlayerId owner,
 // 不在通知时预备整批牌：上一张的重放、选牌、洗牌和归宿都可能改变下一张的执行条件。
 /***************************************************************************
   类型名称：PlayInstance
-  功    能：封装出牌实例所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存持有者、牌、来源。
+  功    能：将指定实例交给自动出牌流程。
+  说    明：执行时按来源牌区和目标重新校验。
  ***************************************************************************/
 class PlayInstance final : public GameAction {
  public:
   /***************************************************************************
     函数名称：PlayInstance
-    功    能：初始化 PlayInstance 对象，接收持有者、牌、来源。
+    功    能：保存自动出牌的实例和来源。
     输入参数：owner：玩家身份；card：卡牌实例编号；source：牌区；target：效果作用的目标，
               默认为 std::nullopt。
     返 回 值：无。
-    说    明：由 PlayInstance 提供，使用当前实例的状态。
+    说    明：指定目标时沿用该绑定，否则由自动出牌流程选择。
    ***************************************************************************/
   PlayInstance(PlayerId owner, CardInstanceId card, CardZone source,
                std::optional<EntityId> target = std::nullopt)
@@ -96,10 +96,10 @@ class PlayInstance final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进出牌实例的当前步骤。
+    功    能：安排指定实例自动打出。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、PlayCardSystem::QueueAutomatic。
+    返 回 值：完成、取消当前链或内部故障。
+    说    明：使用当前战斗的内容库，缺失时报告效果故障。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     const auto* registry = context.state().content;
@@ -117,17 +117,17 @@ class PlayInstance final : public GameAction {
 
 /***************************************************************************
   类型名称：PlayExhausted
-  功    能：封装出牌已消耗所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存施放者、小刀目标、升级。
+  功    能：处理消耗区中的自动出牌。
+  说    明：按小刀目标或轮末触发条件筛选实例。
  ***************************************************************************/
 class PlayExhausted final : public GameAction {
  public:
   /***************************************************************************
     函数名称：PlayExhausted
-    功    能：初始化 PlayExhausted 对象，接收施放者、小刀目标、升级。
+    功    能：保存消耗区出牌参数。
     输入参数：actor：发起效果的实体编号；shiv_target：小刀目标；upgrade：是否采用升级效果。
     返 回 值：无。
-    说    明：由 PlayExhausted 提供，使用当前实例的状态。
+    说    明：提供小刀目标时按小刀规则处理，否则使用轮末规则。
    ***************************************************************************/
   PlayExhausted(EntityId actor, std::optional<EntityId> shiv_target,
                 bool upgrade)
@@ -135,10 +135,10 @@ class PlayExhausted final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进出牌已消耗的当前步骤。
+    功    能：筛选并打出消耗区中的卡牌。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、Owner。
+    返 回 值：完成、取消或故障。
+    说    明：按小刀目标或轮末标记筛选，必要时先升级实例。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -179,18 +179,18 @@ class PlayExhausted final : public GameAction {
 
 /***************************************************************************
   类型名称：AutoPlayAction
-  功    能：封装自动出牌所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存施放者、剩余、使用X值。
+  功    能：逐次自动打出抽牌堆顶的牌。
+  说    明：按剩余次数安排后续行为，牌堆不足时尝试洗牌。
  ***************************************************************************/
 class AutoPlayAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：AutoPlayAction
-    功    能：初始化 AutoPlayAction 对象，接收施放者、数量、使用X值。
+    功    能：保存自动出牌次数和费用规则。
     输入参数：actor：发起效果的实体编号；count：本次处理的数量；use_x：是否使用X值；exhaust：是否消耗；
               registry：供查找定义和规则的内容注册表。
     返 回 值：无。
-    说    明：由 AutoPlayAction 提供，使用当前实例的状态。
+    说    明：借用内容库，按规格决定是否读取 X 值及强制消耗。
    ***************************************************************************/
   AutoPlayAction(EntityId actor, std::uint64_t count, bool use_x, bool exhaust,
                  const ContentRegistry& registry)
@@ -202,10 +202,10 @@ class AutoPlayAction final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进自动出牌的当前步骤。
+    功    能：推进一次自动出牌。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、Owner。
+    返 回 值：完成、取消或故障。
+    说    明：按需读取 X 值，抽牌堆耗尽时尝试洗牌，仍有次数时安排下一步。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -259,7 +259,7 @@ class AutoPlayAction final : public GameAction {
   功    能：构造自动出牌行为。
   输入参数：actor：发起效果的实体编号；spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
   返 回 值：由调用方独占的战斗行为对象。
-  说    明：用于战斗规则中的根据触发条件选择卡牌并安排自动打出。
+  说    明：按固定张数或 X 值决定次数，保留结算后消耗选项。
  ***************************************************************************/
 std::unique_ptr<GameAction> MakeAutoPlayAction(
     EntityId actor, AutoPlaySpec spec, const ContentRegistry& registry) {
@@ -269,10 +269,10 @@ std::unique_ptr<GameAction> MakeAutoPlayAction(
 
 /***************************************************************************
   函数名称：QueueSly
-  功    能：队列狡猾。
+  功    能：安排被弃置的奇巧牌自动打出。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；actor：发起效果的实体编号；card：卡牌实例编号。
   返 回 值：无。
-  说    明：处理过程中调用 context.state、Owner、owner->isAlive。
+  说    明：检查当前牌面及实例的本场和本轮标记。
  ***************************************************************************/
 void QueueSly(ActionContext& context, EntityId actor, CardInstanceId card) {
   auto& state = context.state();
@@ -288,10 +288,10 @@ void QueueSly(ActionContext& context, EntityId actor, CardInstanceId card) {
 
 /***************************************************************************
   函数名称：QueueDrawnStrike
-  功    能：队列已抽到的牌打击。
+  功    能：安排刚抽到的打击牌自动打出。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；actor：发起效果的实体编号；card：卡牌实例编号。
   返 回 值：无。
-  说    明：处理过程中调用 context.state、Owner、owner->isAlive。
+  说    明：要求玩家存活且已启用自动打击，按牌面标签识别。
  ***************************************************************************/
 void QueueDrawnStrike(ActionContext& context, EntityId actor,
                       CardInstanceId card) {
@@ -307,10 +307,10 @@ void QueueDrawnStrike(ActionContext& context, EntityId actor,
 
 /***************************************************************************
   函数名称：QueueExhaustedAtEnd
-  功    能：队列已消耗位于结束。
+  功    能：安排轮末从消耗区自动出牌。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；actor：发起效果的实体编号。
   返 回 值：无。
-  说    明：处理过程中调用 context.state、context.scheduleFollowUp。
+  说    明：只处理带轮末自动打出标记的实例。
  ***************************************************************************/
 void QueueExhaustedAtEnd(ActionContext& context, EntityId actor) {
   if (context.state().content) {
@@ -321,10 +321,10 @@ void QueueExhaustedAtEnd(ActionContext& context, EntityId actor) {
 
 /***************************************************************************
   函数名称：QueueRandomAttack
-  功    能：队列随机攻击。
+  功    能：随机安排一张攻击牌自动打出。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；actor：发起效果的实体编号。
   返 回 值：无。
-  说    明：处理过程中调用 context.state、Owner、owner->isAlive。
+  说    明：从符合条件的实例中用持有者的效果随机流抽取，无候选时跳过。
  ***************************************************************************/
 void QueueRandomAttack(ActionContext& context, EntityId actor) {
   auto& state = context.state();
@@ -345,11 +345,11 @@ void QueueRandomAttack(ActionContext& context, EntityId actor) {
 
 /***************************************************************************
   函数名称：QueueExhaustedShivs
-  功    能：队列已消耗小刀。
+  功    能：安排消耗区中的小刀攻击目标。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；actor：发起效果的实体编号；target：实体编号；
             upgrade：是否采用升级效果。
   返 回 值：无。
-  说    明：处理过程中调用 context.scheduleFollowUp。
+  说    明：按要求先升级可升级的小刀，执行时重新检查目标保护状态。
  ***************************************************************************/
 void QueueExhaustedShivs(ActionContext& context, EntityId actor,
                          EntityId target, bool upgrade) {

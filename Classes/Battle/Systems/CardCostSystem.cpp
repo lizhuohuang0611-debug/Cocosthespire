@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：CardCostSystem.cpp
-  功    能：实现计算牌面费用和实际支付额，管理费用修正及回合清理。
+  功    能：计算牌面费用和实际支付额，管理费用修正及回合清理。
   调用关系：PlayCardAction、AdvancedAttack、AutoPlaySystem 引用本文件的实现，
             主要使用 CardPileSystem、BattleLifecycle、BattleState 中的声明。
   说    明：对应 CardCostSystem.h 的接口，文件内辅助逻辑服务于计算牌面费用和实际支付额，
@@ -25,10 +25,10 @@ namespace {
 // 已消耗的牌可能被取回，阵亡席位的牌区也会清空；只按实际消耗历史计数。
 /***************************************************************************
   函数名称：TeamExhausted
-  功    能：取得队伍已消耗。
+  功    能：统计全队本场消耗的卡牌数量。
   输入参数：state：战斗状态。
   返 回 值：队伍已消耗。
-  说    明：用于战斗规则中的计算牌面费用和实际支付额，管理费用修正及回合清理。
+  说    明：累加各席位的战斗记录，达到计数上限时饱和。
  ***************************************************************************/
 std::uint64_t TeamExhausted(const BattleState& state) {
   std::uint64_t total = 0;
@@ -42,10 +42,10 @@ std::uint64_t TeamExhausted(const BattleState& state) {
 // 手牌、抽牌堆按牌区顺序采样，已选择或抽到的实例即使移动了也按原 ID 寻找。
 /***************************************************************************
   函数名称：TargetIds
-  功    能：目标编号集合。
+  功    能：提取待修改实例的编号。
   输入参数：player：玩家状态；set：集合；ids：待处理的标识集合。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：遇到不满足条件的输入时提前返回 false。
+  返 回 值：候选集合有效时为 true，集合不支持或超出容量时为 false。
+  说    明：按手牌、抽牌堆、结算区或历史记录取候选，检查集合大小。
  ***************************************************************************/
 bool TargetIds(const PlayerState& player, CardSet set,
                std::vector<CardInstanceId>& ids) {
@@ -79,11 +79,11 @@ bool TargetIds(const PlayerState& player, CardSet set,
 // 先核对所有来源实例的唯一归属和牌区，再过滤。大抽牌堆不逐张扫描整个战斗。
 /***************************************************************************
   函数名称：Collect
-  功    能：收集。
+  功    能：收集满足修改条件的实例。
   输入参数：state：战斗状态，通过引用传入；player：玩家状态；spec：待解释的效果规格；
             registry：供查找定义和规则的内容注册表；targets：按选择顺序提供的目标集合。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 TargetIds、entries.emplace、ids.resize。
+  返 回 值：完成收集或无候选时为 true，归属或实例校验失败时为 false。
+  说    明：验证实例唯一归属和牌区位置，再按形态及修改规则筛选。
  ***************************************************************************/
 bool Collect(BattleState& state, const PlayerState& player,
              const ModifyCardsSpec& spec, const ContentRegistry& registry,
@@ -93,8 +93,8 @@ bool Collect(BattleState& state, const PlayerState& player,
   if (ids.empty()) return true;
   /***************************************************************************
     类型名称：Entry
-    功    能：保存条目相关的located。
-    说    明：包含 located 字段。
+    功    能：暂存候选实例的定位结果。
+    说    明：分别记录实例表匹配和牌区定位，便于发现重复或缺失。
    ***************************************************************************/
   struct Entry {
     CardInstance* card = nullptr;
@@ -164,10 +164,10 @@ bool Collect(BattleState& state, const PlayerState& player,
 // 本场标记覆盖同名的本轮标记；重复赋予本轮标记不缩短已有期限。
 /***************************************************************************
   函数名称：Grant
-  功    能：赋予标志。
+  功    能：设置实例标记及其期限。
   输入参数：active：是否活跃；turnOnly：是否回合仅；duration：效果持续时间。
   返 回 值：无。
-  说    明：用于战斗规则中的计算牌面费用和实际支付额，管理费用修正及回合清理。
+  说    明：本轮效果不能缩短已有的整场标记。
  ***************************************************************************/
 void Grant(bool& active, bool& turnOnly, ChangeDuration duration) {
   if (!active || duration == ChangeDuration::Battle) {
@@ -178,10 +178,10 @@ void Grant(bool& active, bool& turnOnly, ChangeDuration duration) {
 
 /***************************************************************************
   函数名称：Apply
-  功    能：应用。
+  功    能：修改单个暂存实例。
   输入参数：card：卡牌实例；spec：待解释的效果规格；history：历史；team_exhausted：队伍已消耗。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 Grant。
+  返 回 值：修改成功时为 true，数值或修改条件非法时为 false。
+  说    明：按变化种类更新标记、费用记录或重放次数。
  ***************************************************************************/
 bool Apply(CardInstance& card, const ModifyCardsSpec& spec,
            const EffectHistory& history, std::uint64_t team_exhausted) {
@@ -218,10 +218,10 @@ bool Apply(CardInstance& card, const ModifyCardsSpec& spec,
 
 /***************************************************************************
   函数名称：Expire
-  功    能：到期卡牌实例。
+  功    能：移除指定期限的费用变化。
   输入参数：card：卡牌实例；duration：效果持续时间。
   返 回 值：无。
-  说    明：用于战斗规则中的计算牌面费用和实际支付额，管理费用修正及回合清理。
+  说    明：保留其他期限的修改及其相对顺序。
  ***************************************************************************/
 void Expire(CardInstance& card, ChangeDuration duration) {
   auto& changes = card.costChanges;
@@ -295,7 +295,7 @@ int CardCostSystem::Quote(const PlayerState& player, const CardInstance& card,
   功    能：将卡牌实例和费用转换为显示视图。
   输入参数：card：卡牌实例；form：卡牌当前形态；cost：本次所需的费用。
   返 回 值：包含实例编号、升级状态、费用及临时关键词的卡面。
-  说    明：将实例新增的虚无、消耗、保留和狡猾标记与基础形态分开。
+  说    明：将实例新增的虚无、消耗、保留和奇巧标记与基础形态分开。
  ***************************************************************************/
 CardView CardCostSystem::Project(const CardInstance& card, const CardForm& form,
                                  int cost) {
@@ -324,10 +324,10 @@ void CardCostSystem::Paid(CardInstance& card) {
 
 /***************************************************************************
   函数名称：CardCostSystem::Retained
-  功    能：保留。
+  功    能：判断卡牌是否应在轮末保留。
   输入参数：card：卡牌实例；form：卡牌当前形态。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：以 card.retainTurn || form.retain 为依据，返回值随当前状态变化。
+  返 回 值：任一标记生效时为 true。
+  说    明：检查本轮实例标记和当前形态的保留属性。
  ***************************************************************************/
 bool CardCostSystem::Retained(const CardInstance& card, const CardForm& form) {
   return card.retainTurn || form.retain;
@@ -335,11 +335,10 @@ bool CardCostSystem::Retained(const CardInstance& card, const CardForm& form) {
 
 /***************************************************************************
   函数名称：CardCostSystem::Ethereal
-  功    能：虚无。
+  功    能：判断卡牌是否受虚无规则影响。
   输入参数：card：卡牌实例；form：卡牌当前形态。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：以 !form.deckBound && (card.ethereal || form.ethereal) 为依据，
-            返回值随当前状态变化。
+  返 回 值：未绑定且实例或形态带虚无标记时为 true。
+  说    明：牌组绑定形态排除在外。
  ***************************************************************************/
 bool CardCostSystem::Ethereal(const CardInstance& card, const CardForm& form) {
   return !form.deckBound && (card.ethereal || form.ethereal);
@@ -347,10 +346,10 @@ bool CardCostSystem::Ethereal(const CardInstance& card, const CardForm& form) {
 
 /***************************************************************************
   函数名称：CardCostSystem::EndRound
-  功    能：结束轮次。
+  功    能：清理指定席位的轮内卡牌修正。
   输入参数：state：战斗状态，通过引用传入；owner：玩家身份。
   返 回 值：无。
-  说    明：处理过程中调用 Expire。
+  说    明：只撤销本轮赋予的形态和关键词，并移除到期费用修改。
  ***************************************************************************/
 void CardCostSystem::EndRound(BattleState& state, PlayerId owner) {
   for (auto& card : state.cardInstances) {
@@ -370,10 +369,10 @@ void CardCostSystem::EndRound(BattleState& state, PlayerId owner) {
 
 /***************************************************************************
   函数名称：CardCostSystem::Valid
-  功    能：检查牌费用系统是否合法。
+  功    能：校验卡牌修改规格。
   输入参数：spec：待解释的效果规格。
-  返 回 值：检查通过时为 true，否则为 false。
-  说    明：遇到不满足条件的输入时提前返回 false。
+  返 回 值：支持该组合时为 true。
+  说    明：检查目标集合、修改类型、期限和数值的合法组合。
  ***************************************************************************/
 bool CardCostSystem::Valid(const ModifyCardsSpec& spec) {
   switch (spec.set) {
@@ -415,11 +414,11 @@ bool CardCostSystem::Valid(const ModifyCardsSpec& spec) {
 
 /***************************************************************************
   函数名称：CardCostSystem::Modify
-  功    能：修改。
+  功    能：修改行动者的目标卡牌实例。
   输入参数：state：战斗状态，通过引用传入；actor：发起效果的实体编号；spec：待解释的效果规格；
             registry：供查找定义和规则的内容注册表。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 Valid、BattleLifecycle::IsClosed、seat.isAlive。
+  返 回 值：处理成功或无候选时为 true，校验或修改失败时为 false。
+  说    明：暂存命中实例及随机流，全部校验并冻结历史后统一提交。
  ***************************************************************************/
 bool CardCostSystem::Modify(BattleState& state, EntityId actor,
                             const ModifyCardsSpec& spec,
@@ -436,7 +435,6 @@ bool CardCostSystem::Modify(BattleState& state, EntityId actor,
   if (!Collect(state, *player, spec, registry, targets)) return false;
   if (targets.empty()) return true;
 
-  // 只暂存命中的实例和效果随机流。任一实例越界或读取失败，整批不提交。
   auto random = player->effectRandom;
   if (spec.set == CardSet::RandomPositiveHand ||
       spec.set == CardSet::RandomDrawNoReplay) {

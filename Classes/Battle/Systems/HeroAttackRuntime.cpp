@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：HeroAttackRuntime.cpp
-  功    能：实现定位正在结算的攻击牌并构造消耗行为。
+  功    能：定位正在结算的攻击牌并构造消耗行为。
   调用关系：AdvancedAttack 引用本文件的实现，
             主要使用 ActionContext、AdvancedAttack、BattleLifecycle 中的声明。
-  说    明：对应 HeroAttackRuntime.h 的接口，文件内辅助逻辑服务于定位正在结算的攻击牌并构造消耗行为。
+  说    明：只在攻击实例位于结算区栈顶时读取或累积该实例的增伤。
  ***************************************************************************/
 #include "Battle/Systems/HeroAttackRuntime.h"
 
@@ -25,10 +25,10 @@ namespace {
 
 /***************************************************************************
   函数名称：Owner
-  功    能：取得持有者。
+  功    能：按行动者实体编号查找玩家。
   输入参数：state：战斗状态，通过引用传入；actor：发起效果的实体编号。
   返 回 值：玩家状态指针，未找到时返回 nullptr。
-  说    明：遇到不满足条件的输入时提前返回 nullptr。
+  说    明：返回值借用玩家容器，未命中时为空指针。
  ***************************************************************************/
 PlayerState* Owner(BattleState& state, EntityId actor) {
   for (auto& player : state.players)
@@ -38,10 +38,10 @@ PlayerState* Owner(BattleState& state, EntityId actor) {
 
 /***************************************************************************
   函数名称：OwnedInstance
-  功    能：取得持有的实例。
+  功    能：按实例编号查找指定玩家的牌。
   输入参数：state：战斗状态，通过引用传入；owner：玩家身份；id：卡牌实例编号。
   返 回 值：卡牌实例指针。
-  说    明：用于战斗规则中的定位正在结算的攻击牌并构造消耗行为。
+  说    明：先定位实例，再校验归属。
  ***************************************************************************/
 CardInstance* OwnedInstance(BattleState& state, PlayerId owner,
                             CardInstanceId id) {
@@ -54,10 +54,10 @@ CardInstance* OwnedInstance(BattleState& state, PlayerId owner,
 
 /***************************************************************************
   函数名称：FirstStaticAttack
-  功    能：取得首个静态攻击。
+  功    能：读取牌面首个攻击效果的基础伤害。
   输入参数：form：卡牌当前形态。
-  返 回 值：首个静态攻击。
-  说    明：用于战斗规则中的定位正在结算的攻击牌并构造消耗行为。
+  返 回 值：首个攻击的基础伤害，无匹配时为零。
+  说    明：按效果顺序查找直接攻击或多段攻击，忽略其他规格。
  ***************************************************************************/
 int FirstStaticAttack(const CardForm& form) {
   for (const auto& spec : form.effects) {
@@ -83,26 +83,26 @@ constexpr ActionFault Fault() { return {ActionFaultCode::StateInvariant}; }
 
 /***************************************************************************
   类型名称：ConsumeAfterHits
-  功    能：封装消耗之后命中所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存施放者。
+  功    能：在攻击命中后消耗手牌。
+  说    明：按选中牌的基础伤害增加当前实例的累计增伤。
  ***************************************************************************/
 class ConsumeAfterHits final : public GameAction {
  public:
   /***************************************************************************
     函数名称：ConsumeAfterHits
-    功    能：初始化 ConsumeAfterHits 对象，接收施放者。
+    功    能：保存待处理的攻击者。
     输入参数：actor：发起效果的实体编号。
     返 回 值：无。
-    说    明：由 ConsumeAfterHits 提供，使用当前实例的状态。
+    说    明：结算时读取当前手牌和正在执行的实例。
    ***************************************************************************/
   explicit ConsumeAfterHits(EntityId actor) : actor_(actor) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进消耗之后命中的当前步骤。
+    功    能：在命中后消耗一张攻击牌并累积伤害。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、Owner。
+    返 回 值：完成、取消或故障。
+    说    明：随机选择手牌候选，成功移至消耗区后更新当前实例增伤和随机流。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -115,8 +115,8 @@ class ConsumeAfterHits final : public GameAction {
 
     /***************************************************************************
       类型名称：Candidate
-      功    能：保存候选相关的编号、伤害。
-      说    明：包含 id、damage 字段。
+      功    能：记录可消耗的攻击牌及其基础伤害。
+      说    明：按实例编号区分同名牌，伤害取首个静态攻击效果。
      ***************************************************************************/
     struct Candidate {
       CardInstanceId id;
@@ -158,27 +158,27 @@ class ConsumeAfterHits final : public GameAction {
 
 /***************************************************************************
   类型名称：ConsumeAttack
-  功    能：封装消耗攻击所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存施放者、伤害。
+  功    能：执行可累积伤害的攻击牌。
+  说    明：命中后安排消耗其他攻击牌的行为。
  ***************************************************************************/
 class ConsumeAttack final : public GameAction {
  public:
   /***************************************************************************
     函数名称：ConsumeAttack
-    功    能：初始化 ConsumeAttack 对象，接收施放者、目标、伤害。
+    功    能：保存攻击者、目标和基础伤害。
     输入参数：actor：发起效果的实体编号；target：实体编号；damage：本次伤害。
     返 回 值：无。
-    说    明：由 ConsumeAttack 提供，使用当前实例的状态。
+    说    明：实例的累计增伤在实际执行时读取。
    ***************************************************************************/
   ConsumeAttack(EntityId actor, EntityId target, int damage)
       : actor_(actor), target_(target), damage_(damage) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进消耗攻击的当前步骤。
+    功    能：执行带累计增伤的攻击。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、Owner。
+    返 回 值：完成、取消或故障。
+    说    明：校验目标和结算实例，再按当前增伤构造命中行为。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -211,10 +211,10 @@ class ConsumeAttack final : public GameAction {
 
 /***************************************************************************
   函数名称：ResolvingAttackInstance
-  功    能：取得正在结算的攻击实例。
+  功    能：查找正在结算的攻击牌实例。
   输入参数：state：战斗状态，通过引用传入；owner：玩家状态。
-  返 回 值：卡牌实例指针，未找到时返回 nullptr。
-  说    明：处理过程中调用 OwnedInstance。
+  返 回 值：借用的实例指针，条件不符时返回 nullptr。
+  说    明：须同时匹配出牌类别、当前编号和结算区栈顶。
  ***************************************************************************/
 CardInstance* ResolvingAttackInstance(BattleState& state,
                                       const PlayerState& owner) {
@@ -227,10 +227,10 @@ CardInstance* ResolvingAttackInstance(BattleState& state,
 
 /***************************************************************************
   函数名称：MakeConsumeAttack
-  功    能：构造消耗攻击。
+  功    能：构造消耗攻击牌的行为。
   输入参数：actor：发起效果的实体编号；target：实体编号；damage：本次伤害。
   返 回 值：由调用方独占的战斗行为对象。
-  说    明：用于战斗规则中的定位正在结算的攻击牌并构造消耗行为。
+  说    明：执行时读取当前攻击实例的累计增伤，并在命中后处理消耗。
  ***************************************************************************/
 std::unique_ptr<GameAction> MakeConsumeAttack(EntityId actor, EntityId target,
                                               int damage) {

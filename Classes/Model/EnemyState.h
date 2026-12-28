@@ -48,6 +48,7 @@ struct EnemyState {
   // 只有配置了第二生命的敌人可转阶段；始终使用原实体 ID。
   std::optional<std::int32_t> secondPhaseHp;
   std::uint32_t phase = 1;
+  // 转阶段后等待强制开场行动，实际执行时才清除。
   bool phaseOpeningPending = false;
   // 独立于 W1 和存活状态，下一轮开始时失效。
   bool dragonTransitionGuard = false;
@@ -63,6 +64,7 @@ struct EnemyState {
   }
 
   BossMechanic mechanic = BossMechanic::None;
+  // 借用内容库的首领策略，随本场战斗使用；随从通过实体编号关联首领。
   const IEnemyPolicy* bossPolicy = nullptr;
   std::optional<EntityId> bossParent;
   std::uint32_t lastExecutedMove = 0;
@@ -73,10 +75,14 @@ struct EnemyState {
 
   MonsterMechanic monster = MonsterMechanic::None;
   const IEnemyPolicy* monsterPolicy = nullptr;
+  // 行动轮次用于判断本轮是否已行动，招式轮次供其他敌人读取上轮行为。
   std::uint32_t monsterActionRound = 0;
   std::uint32_t monsterLastMoveRound = 0;
+  // 上次攻击是否命中，尚无记录时为空。
   std::optional<bool> monsterPreviousHit;
+  // 清除格挡前的数值供敌方反应读取，轮初重置。
   std::optional<int> monsterShieldBeforeClear;
+  // 本轮受击次数和单次最大攻击失血量按轮清零，反伤值在招式执行时更新。
   int monsterFuryHits = 0;
   int monsterMaxAttackLoss = 0;
   int monsterReflection = 0;
@@ -85,6 +91,7 @@ struct EnemyState {
   bool monsterEnraged = false;
   bool monsterAwakened = false;
   bool monsterEscaped = false;
+  // 假死、引爆等死亡机制的进度随实体保存，跨伤害批次保留。
   EnemyDefeatState defeat;
 };
 

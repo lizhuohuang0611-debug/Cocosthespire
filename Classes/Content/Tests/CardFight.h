@@ -169,8 +169,8 @@ inline Deck OrderedDeck(Deck order, const Deck& rest) {
 
 /***************************************************************************
   类型名称：Fight
-  功    能：保存战斗相关的注册表、战斗、状态帧。
-  说    明：通过 Player、Hero、Enemy 提供相关操作。
+  功    能：封装卡牌测试使用的战斗环境。
+  说    明：同一环境持有内容库和战斗实例，按命令序号推进并读取最新战斗帧。
  ***************************************************************************/
 struct Fight {
   Registry registry;
@@ -180,13 +180,13 @@ struct Fight {
 
   /***************************************************************************
     函数名称：Fight
-    功    能：初始化 Fight 对象，接收手牌、休息、能量。
+    功    能：封装卡牌测试使用的战斗环境。
     输入参数：hand：当前手牌；rest：休息，默认为 {}；energy：能量，默认为 10；enemies：敌人，
               默认为 1；actions：待执行的行为序列，默认为 {}；enemyHp：敌人生命值，
               默认为 500；hp：当前生命值，默认为 100；secondPhaseHp：第二阶段生命值，
               默认为 0；monster：怪物，默认为 MonsterMechanic::None。
     返 回 值：无。
-    说    明：处理过程中调用 battle.start、OrderedDeck、Check。
+    说    明：同一环境持有内容库和战斗实例，按命令序号推进并读取最新战斗帧。
    ***************************************************************************/
   Fight(const Deck& hand, const Deck& rest = {}, int energy = 10,
         std::size_t enemies = 1, std::vector<EffectSpec> actions = {},

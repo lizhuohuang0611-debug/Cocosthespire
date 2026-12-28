@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：EnemyCards.cpp
-  功    能：实现处理敌方机制引起的卡牌感染和洗牌反应。
+  功    能：处理敌方机制引起的卡牌感染和洗牌反应。
   调用关系：PlayCardAction、DrawSystem、TurnManager 引用本文件的实现，
             主要使用 ActionContext、DamageAction、BattleLifecycle 中的声明。
-  说    明：对应 EnemyCards.h 的接口，文件内辅助逻辑服务于处理敌方机制引起的卡牌感染和洗牌反应。
+  说    明：感染在离手前记录相邻实例，碎裂反应在洗牌时处理。
  ***************************************************************************/
 #include "Battle/Systems/EnemyCards.h"
 
@@ -27,10 +27,10 @@ namespace {
 
 /***************************************************************************
   函数名称：Shatters
-  功    能：碎裂。
+  功    能：判断敌人能否触发碎裂反应。
   输入参数：enemy：敌人状态。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 enemy.isAlive。
+  返 回 值：存活且机制为碎裂时为 true。
+  说    明：已死亡的碎裂敌人不参与洗牌反应。
  ***************************************************************************/
 bool Shatters(const EnemyState& enemy) {
   return enemy.isAlive() && enemy.monster == MonsterMechanic::Shatter;
@@ -39,10 +39,10 @@ bool Shatters(const EnemyState& enemy) {
 // 哈希查找只用于校验，快照保留实际手牌和牌堆顺序。
 /***************************************************************************
   函数名称：CopySnapshot
-  功    能：复制快照。
+  功    能：复制指定玩家的牌区快照。
   输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 remaining.emplace、card_detail::RandomIndex。
+  返 回 值：快照复制成功时为 true，容量或实例校验失败时为 false。
+  说    明：校验容量和归属，再为手牌、抽牌堆和弃牌堆中的实例生成副本。
  ***************************************************************************/
 bool CopySnapshot(BattleState& state, PlayerState& player) {
   const auto& piles = player.piles;
@@ -115,10 +115,10 @@ bool CopySnapshot(BattleState& state, PlayerState& player) {
 
 /***************************************************************************
   函数名称：FindCard
-  功    能：计算自动中的查找牌。
+  功    能：按所有者和编号查找实例。
   输入参数：state：状态的当前状态，通过引用传入；owner：玩家身份；id：卡牌实例编号。
   返 回 值：自动。
-  说    明：遇到不满足条件的输入时提前返回 nullptr。
+  说    明：归属不符或编号重复时返回空指针。
  ***************************************************************************/
 template <class State>
 auto FindCard(State& state, PlayerId owner, CardInstanceId id)
@@ -134,26 +134,26 @@ auto FindCard(State& state, PlayerId owner, CardInstanceId id)
 
 /***************************************************************************
   类型名称：InfectHandAction
-  功    能：封装感染手牌所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存玩家。
+  功    能：处理常规抽牌后的感染。
+  说    明：仅在存在对应存活敌人时选择手牌。
  ***************************************************************************/
 class InfectHandAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：InfectHandAction
-    功    能：初始化 InfectHandAction 对象，接收玩家。
+    功    能：保存待处理的席位。
     输入参数：player：玩家身份。
     返 回 值：无。
-    说    明：由 InfectHandAction 提供，使用当前实例的状态。
+    说    明：执行时从该席位的当前手牌取候选。
    ***************************************************************************/
   explicit InfectHandAction(PlayerId player) : player_(player) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进感染手牌的当前步骤。
+    功    能：为玩家手牌添加感染。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+    返 回 值：完成、取消或故障。
+    说    明：优先选择未感染的牌，最多选两张，全部校验后增加感染层数。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -210,27 +210,27 @@ class InfectHandAction final : public GameAction {
 
 /***************************************************************************
   类型名称：InfectionPlayAction
-  功    能：封装感染出牌所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存玩家、感染。
+  功    能：处理感染牌出牌时的传播。
+  说    明：使用离手前记录的相邻实例定位目标。
  ***************************************************************************/
 class InfectionPlayAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：InfectionPlayAction
-    功    能：初始化 InfectionPlayAction 对象，接收玩家、感染。
+    功    能：保存感染记录和持有者。
     输入参数：player：玩家身份；infection：感染效果。
     返 回 值：无。
-    说    明：由 InfectionPlayAction 提供，使用当前实例的状态。
+    说    明：出牌后根据原层数和相邻实例结算。
    ***************************************************************************/
   InfectionPlayAction(PlayerId player, HandInfection infection)
       : player_(player), infection_(infection) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进感染出牌的当前步骤。
+    功    能：处理感染牌打出后的传播与伤害。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；input：首次执行标记、选择结果或跳过标记。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、state.findPlayer、player->isAlive。
+    返 回 值：完成、取消或故障。
+    说    明：以离手前记录的相邻实例为目标，校验后增加感染并结算伤害。
    ***************************************************************************/
   StepResult advance(ActionContext& context,
                      const ResumeInput& input) override {
@@ -271,10 +271,10 @@ class InfectionPlayAction final : public GameAction {
 
 /***************************************************************************
   函数名称：HasShatter
-  功    能：检查是否存在碎裂。
+  功    能：判断场上是否有存活的碎裂敌人。
   输入参数：state：战斗状态。
-  返 回 值：检查通过时为 true，否则为 false。
-  说    明：用于战斗规则中的处理敌方机制引起的卡牌感染和洗牌反应。
+  返 回 值：至少有一名时为 true。
+  说    明：据此选择是否需要在临时状态中处理洗牌。
  ***************************************************************************/
 bool HasShatter(const BattleState& state) {
   return std::any_of(state.enemies.begin(), state.enemies.end(), Shatters);
@@ -282,10 +282,10 @@ bool HasShatter(const BattleState& state) {
 
 /***************************************************************************
   函数名称：CardPileShuffled
-  功    能：牌牌堆洗牌。
+  功    能：处理洗牌后的碎裂反应。
   输入参数：staged：暂存的结算数据；player：玩家状态，通过引用传入。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 Shatters、StatusSystem::Apply、CopySnapshot。
+  返 回 值：状态施加及复制均成功时为 true，否则为 false。
+  说    明：先为存活的碎裂敌人施加状态，再复制指定玩家的牌区快照。
  ***************************************************************************/
 bool CardPileShuffled(BattleState& staged, PlayerState& player) {
   for (const auto& enemy : staged.enemies) {
@@ -302,10 +302,10 @@ bool CardPileShuffled(BattleState& staged, PlayerState& player) {
 
 /***************************************************************************
   函数名称：AfterNormalDraw
-  功    能：取得之后常规抽牌。
+  功    能：构造常规抽牌后的感染行为。
   输入参数：player：玩家身份。
   返 回 值：由调用方独占的战斗行为对象。
-  说    明：以 std::make_unique<InfectHandAction>(player) 为依据。
+  说    明：执行时按玩家手牌和敌人存活情况筛选目标。
  ***************************************************************************/
 std::unique_ptr<GameAction> AfterNormalDraw(PlayerId player) {
   return std::make_unique<InfectHandAction>(player);
@@ -313,10 +313,10 @@ std::unique_ptr<GameAction> AfterNormalDraw(PlayerId player) {
 
 /***************************************************************************
   函数名称：CaptureInfection
-  功    能：取得捕获感染。
+  功    能：记录离手前的感染层数和相邻实例。
   输入参数：state：战斗状态；player：玩家状态；handIndex：手牌索引。
-  返 回 值：手牌感染。
-  说    明：处理过程中调用 FindCard。
+  返 回 值：感染记录，未感染时层数为零，索引或实例非法时为负。
+  说    明：使用原手牌位置定位相邻牌，离手后牌区顺序可能改变。
  ***************************************************************************/
 HandInfection CaptureInfection(const BattleState& state,
                                const PlayerState& player,
@@ -334,10 +334,10 @@ HandInfection CaptureInfection(const BattleState& state,
 
 /***************************************************************************
   函数名称：ScheduleInfection
-  功    能：安排感染。
+  功    能：登记感染牌的出牌反应。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；player：玩家身份；infection：感染效果。
   返 回 值：无。
-  说    明：处理过程中调用 context.scheduleFollowUp。
+  说    明：层数为零时跳过，其他情况交由行为校验并结算。
  ***************************************************************************/
 void ScheduleInfection(ActionContext& context, PlayerId player,
                        HandInfection infection) {

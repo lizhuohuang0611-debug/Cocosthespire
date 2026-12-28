@@ -123,8 +123,8 @@ class AdventureBattleView final : public IBattleViewClient {
   mutable std::unordered_map<std::uint32_t, CardData> upgraded_card_cache_;
   /***************************************************************************
     类型名称：EnemyInfo
-    功    能：保存敌人信息相关的名称、是否为首领。
-    说    明：包含 name、is_boss 字段。
+    功    能：描述冒险战斗中敌人的展示身份。
+    说    明：名称用于标识敌人，首领标记区分特殊遭遇。
    ***************************************************************************/
   struct EnemyInfo {
     std::string name;

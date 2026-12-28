@@ -1,7 +1,7 @@
 ﻿/***************************************************************************
   文件名称：GameState.cpp
-  功    能：实现管理玩家入场配置、终局写回与选牌奖励。
-  调用关系：GameState公共接口；应用从BattleSystem取得真实终局。
+  功    能：校验入场配置，写回终局生命值并处理选牌奖励。
+  调用关系：应用层通过 GameState 提交房主发布的终局快照。
   说    明：仅持有永久记录，不依赖内部BattleState或战斗实例ID。
  ***************************************************************************/
 #include "Core/Contracts/GameState.h"
@@ -15,9 +15,9 @@ namespace {
 /***************************************************************************
   函数名称：ValidCard
   功    能：校验永久牌组条目引用的定义与升级形态。
-  输入参数：content：提供可信定义和规则的内容库；entry：当前记录。
-  返 回 值：有效为true。
-  说    明：不创建战斗实例。
+  输入参数：content：可信定义库；entry：待校验的永久牌组条目。
+  返 回 值：定义和形态有效且允许进入永久牌组时为 true。
+  说    明：按实际形态检查战斗专用标记，升级条目必须有对应形态。
  ***************************************************************************/
 bool ValidCard(const ContentRegistry& content, const DeckEntry& entry) {
   const auto* card = content.findCard(entry.definition);
@@ -32,7 +32,7 @@ bool ValidCard(const ContentRegistry& content, const DeckEntry& entry) {
   功    能：校验并持有可信永久冒险记录。
   输入参数：content：提供可信定义和规则的内容库；players：参与本局的玩家列表。
   返 回 值：无。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  说    明：校验一至两名玩家的身份、生命值、牌组和遗物，任一非法项均抛出 std::invalid_argument。
  ***************************************************************************/
 GameState::GameState(const ContentRegistry& content,
                      std::vector<PlayerSetup> players)
@@ -62,9 +62,9 @@ GameState::GameState(const ContentRegistry& content,
 /***************************************************************************
   函数名称：GameState::beginBattle
   功    能：生成入场配置并锁定场次。
-  输入参数：battle：战斗场次；seed：用于复现随机序列的种子；encounter：遭遇配置；未命名参数：标志。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  输入参数：battle：新场次；seed：随机种子；encounter：敌人定义列表；enemyHitsAllPlayers：兼容参数，当前忽略。
+  返 回 值：成功时返回入场配置；场次、玩家或遭遇校验失败时为空。
+  说    明：入场成功后登记已用场次并清除旧奖励，按席位数设置敌方攻击规则。
  ***************************************************************************/
 std::optional<BattleSetup> GameState::beginBattle(
     BattleId battle, std::uint64_t seed,
@@ -93,8 +93,8 @@ std::optional<BattleSetup> GameState::beginBattle(
   函数名称：GameState::applyTerminal
   功    能：一次性提交权威终局数据。
   输入参数：snapshot：已发布的战斗状态快照。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  返 回 值：终局通过校验并写回时为 true。
+  说    明：胜利时为每个席位登记一组奖励，失败时传入空奖励表。
  ***************************************************************************/
 bool GameState::applyTerminal(const BattleSnapshot& snapshot) {
   std::map<PlayerId, std::size_t> groups;
@@ -106,10 +106,10 @@ bool GameState::applyTerminal(const BattleSnapshot& snapshot) {
 
 /***************************************************************************
   函数名称：GameState::applyTerminal
-  功    能：应用终局。
-  输入参数：snapshot：已发布的战斗状态快照；cardRewardGroups：牌奖励分组。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：遇到不满足条件的输入时提前返回 false。
+  功    能：校验终局和奖励授权，写回生命值。
+  输入参数：snapshot：权威终局快照；cardRewardGroups：各席位获准领取的奖励组数。
+  返 回 值：写回成功时为 true，场次不符或终局数据非法时为 false。
+  说    明：先在副本中核对席位顺序和生命值，全部通过后交换记录并解除场次锁定。
  ***************************************************************************/
 bool GameState::applyTerminal(
     const BattleSnapshot& snapshot,
@@ -155,8 +155,8 @@ bool GameState::applyTerminal(
   函数名称：GameState::cancelBattle
   功    能：取消本场，保留战斗前记录。
   输入参数：battle：战斗场次。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  返 回 值：匹配并取消当前场次时为 true，否则为 false。
+  说    明：清除活跃场次，已用编号仍保留。
  ***************************************************************************/
 bool GameState::cancelBattle(BattleId battle) {
   if (!active_ || *active_ != battle) return false;
@@ -167,9 +167,9 @@ bool GameState::cancelBattle(BattleId battle) {
 /***************************************************************************
   函数名称：GameState::chooseCardReward
   功    能：验证并提交一次奖励选择。
-  输入参数：battle：战斗场次；player：玩家身份；offers：当前提供的奖励候选；selected：已选中的条目。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  输入参数：battle：胜利场次；player：领取者；offers：可信候选；selected：从零开始的下标，空值表示跳过。
+  返 回 值：成功登记领取或跳过时为 true。
+  说    明：转交分组入口处理第 0 组。
  ***************************************************************************/
 bool GameState::chooseCardReward(BattleId battle, PlayerId player,
                                  const std::vector<DeckEntry>& offers,
@@ -179,11 +179,10 @@ bool GameState::chooseCardReward(BattleId battle, PlayerId player,
 
 /***************************************************************************
   函数名称：GameState::chooseCardReward
-  功    能：选择牌奖励。
-  输入参数：battle：战斗场次；player：玩家身份；group：当前处理的组号；offers：当前提供的奖励候选；
-            selected：已选中的条目。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 ValidCard。
+  功    能：处理指定席位的一组卡牌奖励。
+  输入参数：battle：胜利场次；player：领取者；group：从零开始的组号；offers：可信候选；selected：所选下标，空值表示跳过。
+  返 回 值：成功登记时为 true，授权或选择无效时为 false。
+  说    明：校验授权、重复领取和牌组容量后更新副本，跳过也会消耗该组。
  ***************************************************************************/
 bool GameState::chooseCardReward(BattleId battle, PlayerId player,
                                  std::size_t group,
@@ -214,8 +213,8 @@ bool GameState::chooseCardReward(BattleId battle, PlayerId player,
   函数名称：GameState::players
   功    能：返回永久状态值副本。
   输入参数：无。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  返 回 值：当前永久冒险记录。
+  说    明：按值复制各席位记录，调用者可独立修改副本。
  ***************************************************************************/
 std::vector<PlayerSetup> GameState::players() const { return players_; }
 }  // namespace cts::battle

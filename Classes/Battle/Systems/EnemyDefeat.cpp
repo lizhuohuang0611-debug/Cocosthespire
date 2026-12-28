@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：EnemyDefeat.cpp
-  功    能：实现处理假死、不死、复仇及连锁爆炸的结算顺序。
+  功    能：处理假死、不死、复仇及连锁爆炸的结算顺序。
   调用关系：DamageAction、GroupEffectAction、AdvancedAttack 引用本文件的实现，
             主要使用 ActionContext、ActionExecutor、DamageAction 中的声明。
-  说    明：对应 EnemyDefeat.h 的接口，文件内辅助逻辑服务于处理假死、不死、复仇及连锁爆炸的结算顺序。
+  说    明：批次内允许连锁爆炸追加目标，最外层结束时统一判定胜负。
  ***************************************************************************/
 #include "Battle/Systems/EnemyDefeat.h"
 
@@ -25,14 +25,14 @@ namespace {
 
 /***************************************************************************
   类型名称：Monster
-  功    能：为怪物定义类型别名。
-  说    明：对应 MonsterMechanic，用于战斗规则中的怪物。
+  功    能：简写普通敌人的机制类型。
+  说    明：按敌人机制分派死亡和复活规则。
  ***************************************************************************/
 using Monster = MonsterMechanic;
 /***************************************************************************
   类型名称：Zero
-  功    能：为归零定义类型别名。
-  说    明：对应 EnemyDefeat::ZeroResult，用于战斗规则中的归零。
+  功    能：简写生命归零的处理结果。
+  说    明：区分真实死亡、机制接管和内部故障。
  ***************************************************************************/
 using Zero = EnemyDefeat::ZeroResult;
 constexpr std::uint32_t kLastRound = std::numeric_limits<std::uint32_t>::max();
@@ -48,10 +48,10 @@ ActionFault Fault() { return {ActionFaultCode::StateInvariant}; }
 
 /***************************************************************************
   函数名称：ClearIntent
-  功    能：清空意图。
+  功    能：清除敌人计划和公开意图。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入。
   返 回 值：无。
-  说    明：处理过程中调用 state.events.Record。
+  说    明：仅在原有意图存在时发布清空事件。
  ***************************************************************************/
 void ClearIntent(BattleState& state, EnemyState& enemy) {
   enemy.plannedMove.reset();
@@ -62,19 +62,19 @@ void ClearIntent(BattleState& state, EnemyState& enemy) {
 
 /***************************************************************************
   类型名称：Retirement
-  功    能：区分退场的取值。
-  说    明：取值包括 Death、Disarmed、Escaped。
+  功    能：区分敌人的退场原因。
+  说    明：死亡、解除武装和逃脱分别影响退场记录。
  ***************************************************************************/
 enum class Retirement { Death, Disarmed, Escaped };
 
 // 只由无直接伤害来源的退场调用。普通伤害的真死亡事件由 BattleLifecycle 登记。
 /***************************************************************************
   函数名称：Retire
-  功    能：退场战斗状态。
+  功    能：将敌人标记为退场。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入；reason：触发处理的原因，
             默认为 Retirement::Death。
   返 回 值：无。
-  说    明：处理过程中调用 state.events.Record、ClearIntent。
+  说    明：已退场的实体直接跳过，首次处理清除生命、格挡、计时和意图。
  ***************************************************************************/
 void Retire(BattleState& state, EnemyState& enemy,
             Retirement reason = Retirement::Death) {
@@ -97,10 +97,10 @@ void Retire(BattleState& state, EnemyState& enemy,
 
 /***************************************************************************
   函数名称：DisarmBarrels
-  功    能：解除武装火药桶。
+  功    能：解除仍存活的火药桶。
   输入参数：state：战斗状态，通过引用传入。
   返 回 值：无。
-  说    明：处理过程中调用 barrel.isAlive、Retire。
+  说    明：遍历敌方实体，以解除武装原因退场。
  ***************************************************************************/
 void DisarmBarrels(BattleState& state) {
   for (auto& barrel : state.enemies) {
@@ -111,10 +111,10 @@ void DisarmBarrels(BattleState& state) {
 
 /***************************************************************************
   函数名称：HasStanding
-  功    能：检查是否存在存活。
+  功    能：检查指定机制是否仍有存活敌人。
   输入参数：state：战斗状态；monster：怪物。
-  返 回 值：检查通过时为 true，否则为 false。
-  说    明：用于战斗规则中的处理假死、不死、复仇及连锁爆炸的结算顺序。
+  返 回 值：至少一名符合条件时为 true。
+  说    明：按机制和存活状态筛选。
  ***************************************************************************/
 bool HasStanding(const BattleState& state, Monster monster) {
   return std::any_of(state.enemies.begin(), state.enemies.end(),
@@ -125,10 +125,10 @@ bool HasStanding(const BattleState& state, Monster monster) {
 
 /***************************************************************************
   函数名称：HasOtherStanding
-  功    能：检查是否存在其他存活。
+  功    能：检查倒下者之外是否仍有存活敌人。
   输入参数：state：战斗状态；fallen：敌人状态参数。
-  返 回 值：检查通过时为 true，否则为 false。
-  说    明：用于战斗规则中的处理假死、不死、复仇及连锁爆炸的结算顺序。
+  返 回 值：存在其他存活敌人时为 true。
+  说    明：按实体编号排除当前目标。
  ***************************************************************************/
 bool HasOtherStanding(const BattleState& state, const EnemyState& fallen) {
   return std::any_of(state.enemies.begin(), state.enemies.end(),
@@ -139,10 +139,10 @@ bool HasOtherStanding(const BattleState& state, const EnemyState& fallen) {
 
 /***************************************************************************
   函数名称：SettleRevenge
-  功    能：结算复仇。
+  功    能：处理生命链接敌人的待结算复仇。
   输入参数：state：战斗状态，通过引用传入。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 ally.isAlive、StatusSystem::Apply。
+  返 回 值：全部待处理复仇已结算时为 true，状态施加失败时为 false。
+  说    明：按倒下者的待处理标记查找仍存活的同伴并施加状态。
  ***************************************************************************/
 bool SettleRevenge(BattleState& state) {
   for (auto& fallen : state.enemies) {
@@ -162,10 +162,10 @@ bool SettleRevenge(BattleState& state) {
 
 /***************************************************************************
   函数名称：SettleBatch
-  功    能：计算步骤结果中的结算批次。
+  功    能：完成最外层死亡批次。
   输入参数：state：战斗状态，通过引用传入。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 SettleRevenge、Fault、BattleLifecycle::CheckOutcome。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：先结算复仇，再消费施放者死亡标记并判定胜负。
  ***************************************************************************/
 StepResult SettleBatch(BattleState& state) {
   if (!SettleRevenge(state)) return Fault();
@@ -175,10 +175,10 @@ StepResult SettleBatch(BattleState& state) {
 
 /***************************************************************************
   函数名称：Revive
-  功    能：处理敌人的复活状态。
+  功    能：恢复等待复活的敌人。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 enemy.isAlive、Fault、ScaleEnemyValue。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：存活或已退场时报告故障，生命链接敌人按缩放规则恢复生命。
  ***************************************************************************/
 StepResult Revive(BattleState& state, EnemyState& enemy) {
   if (enemy.isAlive() || enemy.defeat.retired) return Fault();
@@ -220,17 +220,17 @@ StepResult Revive(BattleState& state, EnemyState& enemy) {
 // 炸死出牌者时，先执行存活队友已登记的受击响应，再取消剩余牌效果。
 /***************************************************************************
   类型名称：CancelDeadActor
-  功    能：封装取消死亡施放者所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，通过上下文访问当前战斗。
+  功    能：终止已死亡施放者的行为链。
+  说    明：由执行器处理剩余计划的取消收尾。
  ***************************************************************************/
 class CancelDeadActor final : public GameAction {
  public:
   /***************************************************************************
     函数名称：advance
-    功    能：推进取消死亡施放者的当前步骤。
+    功    能：取消死亡施放者的剩余行为。
     输入参数：未命名的行为上下文：本步不访问战斗状态；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：覆写基类的 advance 接口。
+    返 回 值：取消当前行为链。
+    说    明：由执行器清理当前链并执行已登记的收尾。
    ***************************************************************************/
   StepResult advance(ActionContext&, const ResumeInput&) override {
     return StepCancelChain{};
@@ -240,17 +240,17 @@ class CancelDeadActor final : public GameAction {
 // 同一批的状态清理有取消收尾；非终局取消也不能把延迟判定带到下一根链。
 /***************************************************************************
   类型名称：FinishBatch
-  功    能：封装结束批次所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，通过上下文访问当前战斗。
+  功    能：处理死亡批次的退出和收尾。
+  说    明：正常完成和取消均释放一层批次深度。
  ***************************************************************************/
 class FinishBatch final : public ActionFinalizer {
  public:
   /***************************************************************************
     函数名称：advance
-    功    能：推进结束批次的当前步骤。
+    功    能：退出一层死亡批次。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、Fault、SettleBatch。
+    返 回 值：完成、取消或故障。
+    说    明：只在深度归零时统一结算，深度已为零时报告故障。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -261,10 +261,10 @@ class FinishBatch final : public ActionFinalizer {
 
   /***************************************************************************
     函数名称：cancel
-    功    能：计算取消结果中的取消。
+    功    能：取消行为时退出当前死亡批次。
     输入参数：state：战斗状态，通过引用传入。
     返 回 值：取消结果。
-    说    明：处理过程中调用 BattleLifecycle::IsClosed、SettleRevenge、BattleLifecycle::CheckOutcome。
+    说    明：最外层取消且战斗仍开放时补做复仇和终局检查。
    ***************************************************************************/
   CancelResult cancel(BattleState& state) override {
     if (state.defeatBatch.depth == 0) return CancelResult::Fault;
@@ -281,10 +281,10 @@ class FinishBatch final : public ActionFinalizer {
 
 /***************************************************************************
   函数名称：EnemyDefeat::Initialize
-  功    能：初始化。
+  功    能：初始化敌人的假死次数和引爆轮次。
   输入参数：state：战斗状态，通过引用传入。
-  返 回 值：true。
-  说    明：处理过程中调用 state.enemyDecisionRandom。
+  返 回 值：完成初始化后返回 true。
+  说    明：两只火药桶随机分配第 3、5 轮，优先使用私有种子，缺省时推进敌人决策流。
  ***************************************************************************/
 bool EnemyDefeat::Initialize(BattleState& state) {
   std::vector<EnemyState*> barrels;
@@ -317,10 +317,10 @@ bool EnemyDefeat::WillGhoulFeign(const BattleState& state,
 
 /***************************************************************************
   函数名称：EnemyDefeat::IsTrueKill
-  功    能：判断是否真实击杀。
+  功    能：判断生命归零是否属于真实击杀。
   输入参数：state：战斗状态；enemy：敌人状态。
-  返 回 值：条件成立时为 true，否则为 false。
-  说    明：处理过程中调用 WillGhoulFeign。
+  返 回 值：两种特殊情况均不成立时为 true。
+  说    明：生命链接和仍可假死的食尸鬼由特殊机制接管。
  ***************************************************************************/
 bool EnemyDefeat::IsTrueKill(const BattleState& state,
                              const EnemyState& enemy) {
@@ -329,10 +329,10 @@ bool EnemyDefeat::IsTrueKill(const BattleState& state,
 
 /***************************************************************************
   函数名称：EnemyDefeat::IsFeigning
-  功    能：判断是否假死。
+  功    能：判断敌人是否处于假死状态。
   输入参数：enemy：敌人状态。
-  返 回 值：条件成立时为 true，否则为 false。
-  说    明：处理过程中调用 enemy.isAlive。
+  返 回 值：满足假死条件时为 true。
+  说    明：要求生命归零且尚未退场，食尸鬼还须已登记苏醒轮次。
  ***************************************************************************/
 bool EnemyDefeat::IsFeigning(const EnemyState& enemy) {
   return !enemy.isAlive() && !enemy.defeat.retired &&
@@ -343,10 +343,10 @@ bool EnemyDefeat::IsFeigning(const EnemyState& enemy) {
 
 /***************************************************************************
   函数名称：EnemyDefeat::UndyingRemaining
-  功    能：取得不死剩余。
+  功    能：查询食尸鬼的剩余不死次数。
   输入参数：enemy：敌人状态。
-  返 回 值：不死剩余。
-  说    明：由 EnemyDefeat 提供，使用当前实例的状态。
+  返 回 值：剩余次数，不适用时为零。
+  说    明：已退场或其他机制的敌人不再提供次数。
  ***************************************************************************/
 int EnemyDefeat::UndyingRemaining(const EnemyState& enemy) {
   return enemy.monster == Monster::FeignDeath && !enemy.defeat.retired
@@ -356,10 +356,10 @@ int EnemyDefeat::UndyingRemaining(const EnemyState& enemy) {
 
 /***************************************************************************
   函数名称：EnemyDefeat::RetirePendingGhouls
-  功    能：退场待处理食尸鬼。
+  功    能：清理仍在假死的食尸鬼。
   输入参数：state：战斗状态，通过引用传入。
   返 回 值：无。
-  说    明：处理过程中调用 IsFeigning、Retire。
+  说    明：在胜利判定前统一退场，阻止后续复活。
  ***************************************************************************/
 void EnemyDefeat::RetirePendingGhouls(BattleState& state) {
   for (auto& enemy : state.enemies) {
@@ -370,10 +370,10 @@ void EnemyDefeat::RetirePendingGhouls(BattleState& state) {
 
 /***************************************************************************
   函数名称：EnemyDefeat::OnZero
-  功    能：处理归零时的回调。
+  功    能：分派敌人生命归零时的特殊规则。
   输入参数：state：战斗状态，通过引用传入；request：本次请求。
-  返 回 值：敌人战败归零结果。
-  说    明：处理过程中调用 state.findEnemy、minion.isAlive、EnemyReactions::MirrorLeader。
+  返 回 值：真实死亡、机制已接管或内部故障。
+  说    明：按机制登记爆炸、解除武装、随从退场、假死或生命链接处理。
  ***************************************************************************/
 EnemyDefeat::ZeroResult EnemyDefeat::OnZero(BattleState& state,
                                             const DamageRequest& request) {
@@ -446,10 +446,10 @@ EnemyDefeat::ZeroResult EnemyDefeat::OnZero(BattleState& state,
 
 /***************************************************************************
   函数名称：EnemyDefeat::AfterHit
-  功    能：之后命中。
+  功    能：处理桶怪爆炸命中后的特殊反应。
   输入参数：state：战斗状态，通过引用传入；request：本次请求；hit：本次命中。
   返 回 值：无。
-  说    明：处理过程中调用 state.findEnemy。
+  说    明：仅处理爆炸造成实际失血且目标存活的命中。
  ***************************************************************************/
 void EnemyDefeat::AfterHit(BattleState& state, const DamageRequest& request,
                            const DamageResult& hit) {
@@ -464,10 +464,10 @@ void EnemyDefeat::AfterHit(BattleState& state, const DamageRequest& request,
 
 /***************************************************************************
   函数名称：EnemyDefeat::DefersOutcome
-  功    能：延迟胜负。
+  功    能：判断是否应延迟胜负判定。
   输入参数：state：战斗状态。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：由 EnemyDefeat 提供，使用当前实例的状态。
+  返 回 值：需要延迟时为 true。
+  说    明：批次未结束、存在待引爆目标或正在处理爆炸和解除武装时延迟。
  ***************************************************************************/
 bool EnemyDefeat::DefersOutcome(const BattleState& state) {
   const auto& batch = state.defeatBatch;
@@ -477,10 +477,10 @@ bool EnemyDefeat::DefersOutcome(const BattleState& state) {
 
 /***************************************************************************
   函数名称：EnemyDefeat::DeferOutcome
-  功    能：延迟胜负。
+  功    能：记录批次中的施放者死亡情况。
   输入参数：state：战斗状态，通过引用传入；actorDied：是否施放者死亡。
   返 回 值：无。
-  说    明：由 EnemyDefeat 提供，使用当前实例的状态。
+  说    明：累计死亡标记，供最外层结算读取。
  ***************************************************************************/
 void EnemyDefeat::DeferOutcome(BattleState& state, bool actorDied) {
   state.defeatBatch.actorDied = state.defeatBatch.actorDied || actorDied;
@@ -488,10 +488,10 @@ void EnemyDefeat::DeferOutcome(BattleState& state, bool actorDied) {
 
 /***************************************************************************
   函数名称：EnemyDefeat::ResolveExplosion
-  功    能：计算步骤结果中的结算爆炸。
+  功    能：逐个结算待引爆的火药桶。
   输入参数：context：当前行为访问状态及登记后续效果的上下文。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 context.state、state.findEnemy、barrel->isAlive。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：按当前存活实体建立目标列表，逐次确认目标状态，允许连锁爆炸追加到队列。
  ***************************************************************************/
 StepResult EnemyDefeat::ResolveExplosion(ActionContext& context) {
   auto& state = context.state();
@@ -539,10 +539,10 @@ StepResult EnemyDefeat::ResolveExplosion(ActionContext& context) {
 
 /***************************************************************************
   函数名称：EnemyDefeat::AfterDamage
-  功    能：取得之后伤害。
+  功    能：处理伤害后的爆炸、解除武装及死亡判定。
   输入参数：context：当前行为访问状态及登记后续效果的上下文。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 context.state、ResolveExplosion、DisarmBarrels。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：优先结算连锁爆炸，嵌套批次将统一结算留给最外层。
  ***************************************************************************/
 StepResult EnemyDefeat::AfterDamage(ActionContext& context) {
   auto& state = context.state();
@@ -569,10 +569,10 @@ StepResult EnemyDefeat::AfterDamage(ActionContext& context) {
 
 /***************************************************************************
   函数名称：EnemyDefeat::NeedsBatch
-  功    能：需要批次。
+  功    能：判断是否需要合并死亡结算。
   输入参数：state：战斗状态。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 HasStanding。
+  返 回 值：需要批次时为 true。
+  说    明：只要仍有存活的生命链接敌人就需要批次。
  ***************************************************************************/
 bool EnemyDefeat::NeedsBatch(const BattleState& state) {
   return HasStanding(state, Monster::LifeLink);
@@ -580,10 +580,10 @@ bool EnemyDefeat::NeedsBatch(const BattleState& state) {
 
 /***************************************************************************
   函数名称：EnemyDefeat::ScheduleBatch
-  功    能：安排批次。
+  功    能：登记一组行为及必要的死亡收尾。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；actions：待执行的行为序列，按值移交所有权。
   返 回 值：无。
-  说    明：处理过程中调用 NeedsBatch、context.state、context.scheduleFollowUp。
+  说    明：非空计划需要批次时增加深度，并在最后追加批次收尾行为。
  ***************************************************************************/
 void EnemyDefeat::ScheduleBatch(
     ActionContext& context, std::vector<std::unique_ptr<GameAction>> actions) {
@@ -595,10 +595,10 @@ void EnemyDefeat::ScheduleBatch(
 
 /***************************************************************************
   函数名称：EnemyDefeat::BeginPhase
-  功    能：计算步骤结果中的开始阶段。
+  功    能：处理敌方阶段开始时的苏醒和引爆。
   输入参数：context：当前行为访问状态及登记后续效果的上下文。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、IsFeigning。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：按当前轮次复活到期的食尸鬼并引爆到期的桶怪。
  ***************************************************************************/
 StepResult EnemyDefeat::BeginPhase(ActionContext& context) {
   auto& state = context.state();
@@ -627,10 +627,10 @@ StepResult EnemyDefeat::BeginPhase(ActionContext& context) {
 
 /***************************************************************************
   函数名称：EnemyDefeat::BeginAction
-  功    能：计算步骤结果中的开始行为。
+  功    能：处理单个敌人行动前的特殊状态。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；id：实体编号。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findEnemy。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：跳过已退场实体，按轮次检查生命链接复活和食尸鬼的行动限制。
  ***************************************************************************/
 StepResult EnemyDefeat::BeginAction(ActionContext& context, EntityId id) {
   auto& state = context.state();

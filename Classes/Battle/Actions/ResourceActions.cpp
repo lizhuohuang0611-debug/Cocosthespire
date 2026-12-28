@@ -1,6 +1,6 @@
 ﻿/***************************************************************************
   文件名称：ResourceActions.cpp
-  功    能：实现处理能量、治疗、移除状态与常规抽牌数调整。
+  功    能：处理能量、治疗、移除状态与常规抽牌数调整。
   调用关系：GroupEffectAction、StatusActions、CardTriggers 引用本文件的实现，
             主要使用 ActionContext、BattleLifecycle、StatusSystem 中的声明。
   说    明：所有行为先校验后写入；不直接推进回合或执行器。

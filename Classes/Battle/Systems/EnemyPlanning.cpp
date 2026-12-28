@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：EnemyPlanning.cpp
-  功    能：实现生成敌方计划及公开意图，执行已确认的招式。
+  功    能：生成敌方计划及公开意图，执行已确认的招式。
   调用关系：轮初和出牌后刷新；敌人毒伤结算后执行。
-  说    明：对应 EnemyPlanning.h 的接口，文件内辅助逻辑服务于生成敌方计划及公开意图，执行已确认的招式。
+  说    明：只在合法计划通过验证后提交决策随机流和公开意图。
  ***************************************************************************/
 #include "Battle/Systems/EnemyPlanning.h"
 
@@ -31,17 +31,17 @@ namespace cts::battle {
 namespace {
 /***************************************************************************
   类型名称：RandomAdapter
-  功    能：将本场独立RNG包装成B可用的有限随机接口。
-  说    明：拒绝count=0；拒绝采样避免取模偏差，单候选不消耗随机数。
+  功    能：适配敌人策略的随机数接口。
+  说    明：规划时使用暂存引擎，验证通过后才提交随机状态。
  ***************************************************************************/
 class RandomAdapter final : public DecisionRandom {
  public:
   /***************************************************************************
     函数名称：RandomAdapter
-    功    能：初始化 RandomAdapter 对象，接收引擎。
+    功    能：借用敌人决策随机引擎。
     输入参数：engine：生成随机数的引擎。
     返 回 值：无。
-    说    明：由 RandomAdapter 提供，使用当前实例的状态。
+    说    明：策略通过适配器推进暂存的随机流。
    ***************************************************************************/
   explicit RandomAdapter(std::mt19937_64& engine) : engine_(engine) {}
   /***************************************************************************
@@ -148,23 +148,23 @@ const EnemyTurnConfig* FindConfig(const TurnConfig& config, EntityId enemy) {
 
 /***************************************************************************
   函数名称：ValidOperation
-  功    能：在任何效果执行前验证整份敌人计划。
+  功    能：校验敌方特殊操作的参数。
   输入参数：state：战斗状态；enemy：敌人状态；binding：绑定；op：操作。
   返 回 值：支持且参数合法时true。
-  说    明：处理过程中调用 ValidGeneration、state.content->findCard。
+  说    明：按操作类别检查数值、牌面定义及策略约束，拒绝非法配置。
  ***************************************************************************/
 bool ValidOperation(const BattleState& state, const EnemyState& enemy,
                     TargetBinding binding, const EnemyOperationSpec& op) {
   /***************************************************************************
     类型名称：Op
-    功    能：为操作定义类型别名。
-    说    明：对应 EnemyOperation，用于战斗规则中的操作。
+    功    能：简写敌人特殊操作类型。
+    说    明：用于区分操作的参数约束和执行路径。
    ***************************************************************************/
   using Op = EnemyOperation;
   /***************************************************************************
     类型名称：Boss
-    功    能：为首领定义类型别名。
-    说    明：对应 BossMechanic，用于战斗规则中的首领。
+    功    能：简写首领机制类型。
+    说    明：用于检查特殊操作是否与当前首领匹配。
    ***************************************************************************/
   using Boss = BossMechanic;
   if (op.amount < 0) return false;
@@ -220,10 +220,10 @@ bool ValidOperation(const BattleState& state, const EnemyState& enemy,
 
 /***************************************************************************
   函数名称：ValidPlan
-  功    能：检查计划是否合法。
+  功    能：预检整份敌人计划。
   输入参数：state：战斗状态；enemy：敌人状态；plan：待执行的计划。
   返 回 值：检查通过时为 true，否则为 false。
-  说    明：处理过程中调用 StatusSystem::CanApply、ValidOperation。
+  说    明：校验目标策略、支援和全部效果，避免执行部分非法计划。
  ***************************************************************************/
 bool ValidPlan(const BattleState& state, const EnemyState& enemy,
                const EnemyPlan& plan) {
@@ -288,10 +288,10 @@ bool ValidPlan(const BattleState& state, const EnemyState& enemy,
 // 新计划在发布或执行前统一规范化一次。
 /***************************************************************************
   函数名称：ScaleDefenses
-  功    能：缩放比例防御。
+  功    能：缩放敌方计划中的防御数值。
   输入参数：plan：待执行的计划；multiplier：以十分之一为单位的倍率分子。
   返 回 值：无。
-  说    明：处理过程中调用 ScaleEnemyValue。
+  说    明：按本场倍率处理支援与格挡效果，跳过已缩放的金属化数值。
  ***************************************************************************/
 void ScaleDefenses(EnemyPlan& plan, int multiplier) {
   if (multiplier == kEnemyScalingDenominator) return;
@@ -316,10 +316,10 @@ void ScaleDefenses(EnemyPlan& plan, int multiplier) {
 
 /***************************************************************************
   函数名称：NeedsTargets
-  功    能：判断计划是否含目标绑定效果。
+  功    能：检查计划是否需要意图目标。
   输入参数：plan：已验证计划。
-  返 回 值：是否需要玩家目标。
-  说    明：纯防御等不消耗目标随机数。
+  返 回 值：包含绑定到意图目标的效果时为 true。
+  说    明：纯防御等无需指定目标的计划不消耗选目标的随机数。
  ***************************************************************************/
 bool NeedsTargets(const EnemyPlan& plan) {
   return std::any_of(plan.effects.begin(), plan.effects.end(),
@@ -331,10 +331,10 @@ bool NeedsTargets(const EnemyPlan& plan) {
 
 /***************************************************************************
   函数名称：PlanHasAttack
-  功    能：按目标策略选择当前存活席位。
+  功    能：判断敌人计划是否包含攻击伤害。
   输入参数：plan：待执行的计划。
-  返 回 值：固定顺序的实体ID列表，可为空。
-  说    明：Fixed取首个合法目标；Specified取全部合法偏好；AllLiving取所有存活席位。
+  返 回 值：至少一项效果为攻击伤害时返回 true。
+  说    明：联机全体攻击规则据此决定是否扩展目标范围。
  ***************************************************************************/
 bool PlanHasAttack(const EnemyPlan& plan) {
   return std::any_of(plan.effects.begin(), plan.effects.end(),
@@ -346,10 +346,10 @@ bool PlanHasAttack(const EnemyPlan& plan) {
 
 /***************************************************************************
   函数名称：TargetsAllLiving
-  功    能：目标集合全部存活。
+  功    能：判断招式是否面向全部存活玩家。
   输入参数：state：战斗状态；plan：待执行的计划。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 PlanHasAttack。
+  返 回 值：策略指定全体或联机规则生效时为 true。
+  说    明：联机全体攻击规则仅扩展含攻击的计划。
  ***************************************************************************/
 bool TargetsAllLiving(const BattleState& state, const EnemyPlan& plan) {
   return plan.targetPolicy == EnemyTargetPolicy::AllLiving ||
@@ -358,10 +358,10 @@ bool TargetsAllLiving(const BattleState& state, const EnemyPlan& plan) {
 
 /***************************************************************************
   函数名称：LivingTargets
-  功    能：取得存活目标集合。
+  功    能：收集存活玩家的实体编号。
   输入参数：state：战斗状态。
   返 回 值：实体编号列表。
-  说    明：处理过程中调用 player.isAlive。
+  说    明：按席位顺序生成目标列表。
  ***************************************************************************/
 std::vector<EntityId> LivingTargets(const BattleState& state) {
   std::vector<EntityId> targets;
@@ -372,10 +372,10 @@ std::vector<EntityId> LivingTargets(const BattleState& state) {
 
 /***************************************************************************
   函数名称：ChooseTargets
-  功    能：回应当前等待中的实体选择。
+  功    能：按计划和当前存活情况选择目标。
   输入参数：state：战斗状态；plan：待执行的计划；random：用于候选抽取的随机源。
-  返 回 值：本次操作反馈。
-  说    明：按界面目标身份提交选择请求。
+  返 回 值：目标实体编号列表，无合法目标或无需目标时为空。
+  说    明：随机策略使用决策随机流，最低生命策略按席位顺序处理并列，指定目标须仍存活。
  ***************************************************************************/
 std::vector<EntityId> ChooseTargets(const BattleState& state,
                                     const EnemyPlan& plan,
@@ -415,11 +415,11 @@ std::vector<EntityId> ChooseTargets(const BattleState& state,
 
 /***************************************************************************
   函数名称：MakeIntent
-  功    能：从已验证计划生成可展示的基础效果预览。
+  功    能：从已验证的计划生成公开意图。
   输入参数：view：待补充的公开视图；mechanic：需要判断的特殊机制；plan：待执行的计划；
             targets：按选择顺序提供的目标集合。
   返 回 值：展示给玩家的敌方行动意图。
-  说    明：每条效果一项预览；无目标的目标效果不展示为实际攻击。
+  说    明：无目标时省略依赖目标的效果。特殊操作可展开为多条提示，支援另行追加。
  ***************************************************************************/
 EnemyIntent MakeIntent(const EnemyDecisionView& view, BossMechanic mechanic,
                        const EnemyPlan& plan, std::vector<EntityId> targets) {
@@ -446,8 +446,8 @@ EnemyIntent MakeIntent(const EnemyDecisionView& view, BossMechanic mechanic,
                    std::get_if<EnemyOperationSpec>(&primitive.effect)) {
       /***************************************************************************
         类型名称：Op
-        功    能：为操作定义类型别名。
-        说    明：对应 EnemyOperation，用于战斗规则中的操作。
+        功    能：简写敌人特殊操作类型。
+        说    明：用于区分操作的参数约束和执行路径。
        ***************************************************************************/
       using Op = EnemyOperation;
       switch (op->operation) {
@@ -510,11 +510,11 @@ EnemyIntent MakeIntent(const EnemyDecisionView& view, BossMechanic mechanic,
 
 /***************************************************************************
   函数名称：RefreshOne
-  功    能：规划一个敌人，或保留已有合法计划与目标。
+  功    能：刷新单个敌人的计划和公开意图。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入；policy：策略；
-            reason：触发处理的原因；force：是否标志参数，默认为 false。
-  返 回 值：成功true；非法计划或策略异常false。
-  说    明：只有轮初、新计划或目标失效才调用B的plan；不在每次出牌重抽随机目标。
+            reason：触发处理的原因；force：是否强制重新规划，默认为 false。
+  返 回 值：刷新或复用成功时为 true，计划无效时为 false。
+  说    明：已有合法计划时尽量复用目标，重新规划通过校验后才提交随机流。
  ***************************************************************************/
 bool RefreshOne(BattleState& state, EnemyState& enemy,
                 const IEnemyPolicy& policy, DecisionReason reason,
@@ -609,17 +609,17 @@ bool RefreshOne(BattleState& state, EnemyState& enemy,
 
 /***************************************************************************
   类型名称：ExecuteEnemyOperation
-  功    能：封装执行敌人操作所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存施放者、规格。
+  功    能：执行敌人计划中的特殊操作。
+  说    明：在实际行动时重新检查来源和目标。
  ***************************************************************************/
 class ExecuteEnemyOperation final : public GameAction {
  public:
   /***************************************************************************
     函数名称：ExecuteEnemyOperation
-    功    能：初始化 ExecuteEnemyOperation 对象，接收施放者、目标、规格。
+    功    能：保存敌人操作的来源、目标和规格。
     输入参数：actor：发起效果的实体编号；target：实体编号；spec：待解释的效果规格。
     返 回 值：无。
-    说    明：由 ExecuteEnemyOperation 提供，使用当前实例的状态。
+    说    明：将规格留给执行阶段解释。
    ***************************************************************************/
   ExecuteEnemyOperation(EntityId actor, EntityId target,
                         EnemyOperationSpec spec)
@@ -627,10 +627,10 @@ class ExecuteEnemyOperation final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进执行敌人操作的当前步骤。
+    功    能：执行一项敌人特殊操作。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findEnemy。
+    返 回 值：完成、取消或故障。
+    说    明：重新检查施放者和战斗状态，再分派相应操作。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -657,8 +657,8 @@ class ExecuteEnemyOperation final : public GameAction {
     };
     /***************************************************************************
       类型名称：Op
-      功    能：为操作定义类型别名。
-      说    明：对应 EnemyOperation，用于战斗规则中的操作。
+      功    能：简写敌人特殊操作类型。
+      说    明：用于区分操作的参数约束和执行路径。
      ***************************************************************************/
     using Op = EnemyOperation;
     switch (spec_.operation) {
@@ -795,7 +795,7 @@ class ExecuteEnemyOperation final : public GameAction {
   功    能：将已验证的敌人计划展开成有序的基础行为。
   输入参数：enemy：敌人状态；actions：输出行为列表。
   返 回 值：无。
-  说    明：用于战斗规则中的生成敌方计划及公开意图，执行已确认的招式。
+  说    明：按计划顺序将基础效果展开为行为，后续由执行器逐项推进。
  ***************************************************************************/
 void AppendEffects(const EnemyState& enemy,
                    std::vector<std::unique_ptr<GameAction>>& actions) {
@@ -857,7 +857,7 @@ void AppendEffects(const EnemyState& enemy,
   功    能：按固定站位刷新所有正式策略敌人。
   输入参数：state：战斗状态，通过引用传入；config：本次操作的配置；reason：触发处理的原因。
   返 回 值：所有刷新成功为true。
-  说    明：处理过程中调用 FindConfig、enemy.isAlive、state.events.Record。
+  说    明：按实体编号匹配配置，对死亡敌人清除旧意图。
  ***************************************************************************/
 bool EnemyPlanning::Refresh(BattleState& state, const TurnConfig& config,
                             DecisionReason reason) {
@@ -885,10 +885,10 @@ bool EnemyPlanning::Refresh(BattleState& state, const TurnConfig& config,
 
 /***************************************************************************
   函数名称：EnemyPlanning::RefreshMonster
-  功    能：刷新怪物。
+  功    能：按当前战况刷新普通敌人的计划。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 enemy.isAlive、RefreshOne。
+  返 回 值：刷新成功或无需刷新时为 true，计划无效时为 false。
+  说    明：已行动、无策略或尚未公开意图的敌人跳过刷新。
  ***************************************************************************/
 bool EnemyPlanning::RefreshMonster(BattleState& state, EnemyState& enemy) {
   if (!enemy.monsterPolicy || !enemy.isAlive() || !enemy.intent ||
@@ -903,10 +903,10 @@ bool EnemyPlanning::RefreshMonster(BattleState& state, EnemyState& enemy) {
 
 /***************************************************************************
   函数名称：EnemyPlanning::RefreshBoss
-  功    能：刷新首领。
+  功    能：按战局变化更新首领计划。
   输入参数：state：战斗状态，通过引用传入；enemy：敌人状态，通过引用传入。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 RefreshOne。
+  返 回 值：刷新成功或无需刷新时为 true，计划无效时为 false。
+  说    明：未进入首轮或无首领策略时直接结束。
  ***************************************************************************/
 bool EnemyPlanning::RefreshBoss(BattleState& state, EnemyState& enemy) {
   if (!enemy.bossPolicy || !state.stamp.round) return true;
@@ -916,10 +916,10 @@ bool EnemyPlanning::RefreshBoss(BattleState& state, EnemyState& enemy) {
 
 /***************************************************************************
   函数名称：RefreshEnemyPlansAction::RefreshEnemyPlansAction
-  功    能：初始化 RefreshEnemyPlansAction 对象，接收配置、原因。
+  功    能：保存计划刷新条件。
   输入参数：config：本次操作的配置；reason：触发处理的原因。
   返 回 值：无。
-  说    明：由 RefreshEnemyPlansAction 提供，使用当前实例的状态。
+  说    明：共享回合配置并记录决策原因。
  ***************************************************************************/
 RefreshEnemyPlansAction::RefreshEnemyPlansAction(
     std::shared_ptr<const TurnConfig> config, DecisionReason reason)
@@ -927,10 +927,10 @@ RefreshEnemyPlansAction::RefreshEnemyPlansAction(
 
 /***************************************************************************
   函数名称：RefreshEnemyPlansAction::advance
-  功    能：推进刷新敌人计划的当前步骤。
+  功    能：刷新敌人行动计划。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、EnemyPlanning::Refresh。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：终局时取消，缺失配置或刷新失败时报告故障。
  ***************************************************************************/
 StepResult RefreshEnemyPlansAction::advance(ActionContext& context,
                                             const ResumeInput&) {
@@ -944,10 +944,10 @@ StepResult RefreshEnemyPlansAction::advance(ActionContext& context,
 
 /***************************************************************************
   函数名称：ExecuteEnemyPlanAction::ExecuteEnemyPlanAction
-  功    能：初始化 ExecuteEnemyPlanAction 对象，接收敌人、配置。
+  功    能：保存待行动的敌人编号。
   输入参数：enemy：实体编号；config：本次操作的配置。
   返 回 值：无。
-  说    明：由 ExecuteEnemyPlanAction 提供，使用当前实例的状态。
+  说    明：共享回合配置，执行时读取该敌人的当前计划。
  ***************************************************************************/
 ExecuteEnemyPlanAction::ExecuteEnemyPlanAction(
     EntityId enemy, std::shared_ptr<const TurnConfig> config)
@@ -956,26 +956,26 @@ ExecuteEnemyPlanAction::ExecuteEnemyPlanAction(
 namespace {
 /***************************************************************************
   类型名称：FinishMonsterMove
-  功    能：封装结束怪物移动所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存实体、移动。
+  功    能：登记普通敌人招式的收尾。
+  说    明：在所属行为全部执行后更新行动记录。
  ***************************************************************************/
 class FinishMonsterMove final : public GameAction {
  public:
   /***************************************************************************
     函数名称：FinishMonsterMove
-    功    能：初始化 FinishMonsterMove 对象，接收实体、移动。
+    功    能：保存实际行动的敌人和招式编号。
     输入参数：entity：参与本次结算的实体；move：移动。
     返 回 值：无。
-    说    明：由 FinishMonsterMove 提供，使用当前实例的状态。
+    说    明：使用已执行的招式更新记录，避免读取后续意图。
    ***************************************************************************/
   FinishMonsterMove(EntityId entity, std::uint32_t move)
       : entity_(entity), move_(move) {}
   /***************************************************************************
     函数名称：advance
-    功    能：推进结束怪物移动的当前步骤。
+    功    能：完成普通敌人招式的收尾。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、state.findEnemy、EnemyReactions::AfterMove。
+    返 回 值：完成或状态故障。
+    说    明：按实际执行的招式编号更新行动后记录。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -993,10 +993,10 @@ class FinishMonsterMove final : public GameAction {
 
 /***************************************************************************
   函数名称：ExecuteEnemyPlanAction::advance
-  功    能：推进执行敌人计划的当前步骤。
+  功    能：执行已确认的敌人计划。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findEnemy。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：先展开效果和支援，再处理行动前反应，登记实际招式和收尾行为。
  ***************************************************************************/
 StepResult ExecuteEnemyPlanAction::advance(ActionContext& context,
                                            const ResumeInput&) {
@@ -1042,7 +1042,7 @@ StepResult ExecuteEnemyPlanAction::advance(ActionContext& context,
       !EnemyReactions::BeforeMove(state, *enemy, *enemy->plannedMove))
     return ActionFault{ActionFaultCode::StateInvariant};
   BossMechanics::BeforeMove(context, *enemy);
-  // 强制开场行动由 B 在 phaseOpeningPending=true 时返回；实际执行才消费。
+  // 强制开场行动由策略在 phaseOpeningPending=true 时返回；实际执行才消费。
   enemy->phaseOpeningPending = false;
   enemy->lastExecutedMove = enemy->plannedMove->moveId;
   enemy->attackHpLostThisMove = false;

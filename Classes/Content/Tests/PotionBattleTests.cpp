@@ -61,8 +61,8 @@ int StatusStacks(const CombatantView& combatant, StatusTypeId type) {
 
 /***************************************************************************
   类型名称：Battle
-  功    能：保存战斗相关的核心、玩家、下一项编号。
-  说    明：通过 Start、Submit、Self 提供相关操作。
+  功    能：维护药水测试所需的战斗进度。
+  说    明：以指定席位提交操作，逐次分配命令编号。
  ***************************************************************************/
 struct Battle {
   BattleSystem core{BattleContent()};

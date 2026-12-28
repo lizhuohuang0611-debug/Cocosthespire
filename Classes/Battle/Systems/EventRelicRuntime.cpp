@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：EventRelicRuntime.cpp
-  功    能：实现维护事件遗物的战斗内计数及触发效果。
+  功    能：维护事件遗物的战斗内计数及触发效果。
   调用关系：StatusActions、TurnManager、PlayerState 引用本文件的实现，
             主要使用 ActionContext、GainBlockAction、BattleLifecycle 中的声明。
-  说    明：对应 EventRelicRuntime.h 的接口，文件内辅助逻辑服务于维护事件遗物的战斗内计数及触发效果。
+  说    明：遗物计数由各席位独立维护，出牌相关效果按执行序号区分重放。
  ***************************************************************************/
 #include "Battle/Systems/EventRelicRuntime.h"
 
@@ -40,11 +40,10 @@ enum Relic : std::uint8_t {
 
 /***************************************************************************
   函数名称：Has
-  功    能：检查是否存在。
+  功    能：判断玩家是否持有指定事件遗物。
   输入参数：player：玩家状态；relic：遗物。
-  返 回 值：检查通过时为 true，否则为 false。
-  说    明：以 (player.eventRelics.owned & relic) != 0 为依据，
-            返回值随当前状态变化。
+  返 回 值：已持有时为 true。
+  说    明：用遗物对应的位标记检查持有记录。
  ***************************************************************************/
 bool Has(const PlayerState& player, Relic relic) {
   return (player.eventRelics.owned & relic) != 0;
@@ -52,10 +51,10 @@ bool Has(const PlayerState& player, Relic relic) {
 
 /***************************************************************************
   函数名称：Owner
-  功    能：取得持有者。
+  功    能：按实体编号查找遗物持有者。
   输入参数：state：战斗状态，通过引用传入；actor：发起效果的实体编号。
   返 回 值：玩家状态指针。
-  说    明：用于战斗规则中的维护事件遗物的战斗内计数及触发效果。
+  说    明：匹配玩家实体，返回值借用当前席位容器。
  ***************************************************************************/
 PlayerState* Owner(BattleState& state, EntityId actor) {
   const auto it = std::find_if(
@@ -69,7 +68,7 @@ PlayerState* Owner(BattleState& state, EntityId actor) {
   功    能：查找指定席位的卡牌实例。
   输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号。
   返 回 值：卡牌实例指针。
-  说    明：用于战斗规则中的维护事件遗物的战斗内计数及触发效果。
+  说    明：同时匹配席位和实例编号，查找结果借用实例表。
  ***************************************************************************/
 const CardInstance* Instance(const BattleState& state, PlayerId owner,
                              CardInstanceId id) {
@@ -84,10 +83,10 @@ const CardInstance* Instance(const BattleState& state, PlayerId owner,
 // 卡池高 16 位 / 局部编号低 16 位。只认战士、猎手、浪人的基础定义，升级沿用同一 ID。
 /***************************************************************************
   函数名称：IsStarter
-  功    能：判断是否初始。
+  功    能：判断定义是否为指定初始牌。
   输入参数：id：卡牌定义编号；number：池内编号。
   返 回 值：条件成立时为 true，否则为 false。
-  说    明：用于战斗规则中的维护事件遗物的战斗内计数及触发效果。
+  说    明：高位标识前三个角色牌池，低十六位匹配牌号。
  ***************************************************************************/
 bool IsStarter(CardDefinitionId id, std::uint32_t number) {
   const auto value = static_cast<std::uint32_t>(id);
@@ -97,10 +96,10 @@ bool IsStarter(CardDefinitionId id, std::uint32_t number) {
 
 /***************************************************************************
   函数名称：IsStatusCard
-  功    能：判断是否状态牌。
+  功    能：判断定义是否属于遗物识别的状态牌。
   输入参数：id：卡牌定义编号。
   返 回 值：条件成立时为 true，否则为 false。
-  说    明：用于战斗规则中的维护事件遗物的战斗内计数及触发效果。
+  说    明：按三种受支持的状态牌编号匹配。
  ***************************************************************************/
 bool IsStatusCard(CardDefinitionId id) {
   // 特殊池 #4～6 是熔化金属、灼伤、诱惑；#1～3 是其他牌，#7 起是诅咒。
@@ -111,10 +110,10 @@ bool IsStatusCard(CardDefinitionId id) {
 
 /***************************************************************************
   函数名称：Block
-  功    能：格挡。
+  功    能：登记遗物提供的格挡。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；owner：实体编号；amount：本次数值变化量。
   返 回 值：无。
-  说    明：处理过程中调用 context.scheduleFollowUp。
+  说    明：追加格挡行为，实际数值由执行器结算。
  ***************************************************************************/
 void Block(ActionContext& context, EntityId owner, int amount) {
   context.scheduleFollowUp(std::make_unique<GainBlockAction>(owner, amount));
@@ -123,26 +122,26 @@ void Block(ActionContext& context, EntityId owner, int amount) {
 // 走现有选牌会话但不改写 lastSelection：洗牌可嵌套在一张正在使用选择结果的牌中。
 /***************************************************************************
   类型名称：ChooseRelicCard
-  功    能：封装选择遗物牌所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存持有者、规则、洗牌。
+  功    能：处理事件遗物的选牌请求。
+  说    明：按遗物类型限制手牌或本次洗入的候选。
  ***************************************************************************/
 class ChooseRelicCard final : public GameAction {
  public:
   /***************************************************************************
     函数名称：ChooseRelicCard
-    功    能：初始化 ChooseRelicCard 对象，接收持有者。
+    功    能：保存慢针选牌的席位。
     输入参数：owner：玩家身份。
     返 回 值：无。
-    说    明：由 ChooseRelicCard 提供，使用当前实例的状态。
+    说    明：允许从本人手牌中选零张或一张。
    ***************************************************************************/
   explicit ChooseRelicCard(PlayerId owner)
       : owner_(owner), rule_{TargetDomain::OwnHand, 0, 1} {}
   /***************************************************************************
     函数名称：ChooseRelicCard
-    功    能：初始化 ChooseRelicCard 对象，接收持有者、洗牌。
+    功    能：保存灯笼选牌的席位和洗牌记录。
     输入参数：owner：玩家身份；shuffled：是否发生洗牌。
     返 回 值：无。
-    说    明：由 ChooseRelicCard 提供，使用当前实例的状态。
+    说    明：候选限于本次洗入的抽牌堆实例。
    ***************************************************************************/
   ChooseRelicCard(PlayerId owner, std::vector<CardInstanceId> shuffled)
       : owner_(owner),
@@ -153,10 +152,10 @@ class ChooseRelicCard final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进选择遗物牌的当前步骤。
+    功    能：处理遗物选牌及恢复输入。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；input：首次执行标记、选择结果或跳过标记。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+    返 回 值：完成、等待选择、取消当前链或内部故障。
+    说    明：限制候选范围，回复时核对席位、来源和所选实例。
    ***************************************************************************/
   StepResult advance(ActionContext& context,
                      const ResumeInput& input) override {
@@ -210,10 +209,10 @@ class ChooseRelicCard final : public GameAction {
  private:
   /***************************************************************************
     函数名称：BadContinuation
-    功    能：取得错误续执行。
+    功    能：构造恢复输入错误。
     输入参数：无。
     返 回 值：内部故障及其原因。
-    说    明：由 ChooseRelicCard 提供，调用时无需实例。
+    说    明：选择答复与原请求不符时交给执行器处理。
    ***************************************************************************/
   static ActionFault BadContinuation() {
     return {ActionFaultCode::InvalidContinuation};
@@ -227,27 +226,27 @@ class ChooseRelicCard final : public GameAction {
 
 /***************************************************************************
   类型名称：FinishGearAttack
-  功    能：封装结束齿轮攻击所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存持有者、执行。
+  功    能：处理齿轮遗物的攻击收尾。
+  说    明：按本次执行序号核对攻击段数。
  ***************************************************************************/
 class FinishGearAttack final : public GameAction {
  public:
   /***************************************************************************
     函数名称：FinishGearAttack
-    功    能：初始化 FinishGearAttack 对象，接收持有者、执行。
+    功    能：保存持有者与本次攻击序号。
     输入参数：owner：玩家身份；execution：执行。
     返 回 值：无。
-    说    明：由 FinishGearAttack 提供，使用当前实例的状态。
+    说    明：独立追踪重放和嵌套出牌。
    ***************************************************************************/
   FinishGearAttack(PlayerId owner, std::uint64_t execution)
       : owner_(owner), execution_(execution) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进结束齿轮攻击的当前步骤。
+    功    能：结算齿轮遗物的攻击响应。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+    返 回 值：完成、取消或故障。
+    说    明：按执行序号取出分段计数，恰好两段且本轮未触发时生效。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -279,10 +278,10 @@ class FinishGearAttack final : public GameAction {
 
 /***************************************************************************
   函数名称：Install
-  功    能：安装事件遗物状态。
+  功    能：登记事件遗物的持有状态。
   输入参数：relics：遗物；id：遗物定义编号。
   返 回 值：无。
-  说    明：用于战斗规则中的维护事件遗物的战斗内计数及触发效果。
+  说    明：按遗物编号设置对应标记，后续由各战斗时机触发。
  ***************************************************************************/
 void Install(EventRelicState& relics, RelicDefinitionId id) {
   switch (static_cast<std::uint32_t>(id)) {
@@ -314,10 +313,10 @@ void Install(EventRelicState& relics, RelicDefinitionId id) {
 
 /***************************************************************************
   函数名称：QueueAfterReshuffle
-  功    能：队列之后重洗。
+  功    能：安排洗牌后的灯笼选牌。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；owner：玩家身份；shuffled：是否发生洗牌。
   返 回 值：无。
-  说    明：处理过程中调用 context.state、player->isAlive、Has。
+  说    明：要求持有者存活且尚未使用灯笼，候选限于本次洗入的牌。
  ***************************************************************************/
 void QueueAfterReshuffle(ActionContext& context, PlayerId owner,
                          const std::vector<CardInstanceId>& shuffled) {
@@ -332,11 +331,11 @@ void QueueAfterReshuffle(ActionContext& context, PlayerId owner,
 
 /***************************************************************************
   函数名称：OnEnergyPaid
-  功    能：处理能量已支付时的回调。
+  功    能：检查支付能量后的羽饰防护。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；player：玩家状态，通过引用传入；
             before：变化前的数据；after：变化后的数据。
   返 回 值：无。
-  说    明：处理过程中调用 Has、Block。
+  说    明：能量从正值降至零时触发一次格挡。
  ***************************************************************************/
 void OnEnergyPaid(ActionContext& context, PlayerState& player, int before,
                   int after) {
@@ -349,11 +348,11 @@ void OnEnergyPaid(ActionContext& context, PlayerState& player, int before,
 
 /***************************************************************************
   函数名称：OnCardExecutionStarted
-  功    能：处理牌执行开始时的回调。
+  功    能：更新出牌开始时的遗物状态。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；player：玩家状态，通过引用传入；
             card：卡牌实例编号；kind：本次操作的类别。
   返 回 值：无。
-  说    明：处理过程中调用 Has、Instance、context.state。
+  说    明：为下一次攻击绑定盐晶加成，并按初始牌类型推进交替记录。
  ***************************************************************************/
 void OnCardExecutionStarted(ActionContext& context, PlayerState& player,
                             CardInstanceId card, CardClass kind) {
@@ -379,10 +378,10 @@ void OnCardExecutionStarted(ActionContext& context, PlayerState& player,
 
 /***************************************************************************
   函数名称：QueueCardExecutionFinished
-  功    能：队列牌执行完成。
+  功    能：登记齿轮遗物的攻击收尾。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；player：玩家状态；kind：本次操作的类别。
   返 回 值：无。
-  说    明：处理过程中调用 Has、context.state、context.scheduleFollowUp。
+  说    明：按执行序号统计攻击段数，每轮最多触发一次。
  ***************************************************************************/
 void QueueCardExecutionFinished(ActionContext& context,
                                 const PlayerState& player, CardClass kind) {
@@ -396,11 +395,11 @@ void QueueCardExecutionFinished(ActionContext& context,
 
 /***************************************************************************
   函数名称：CardAttackDamage
-  功    能：取得牌攻击伤害。
+  功    能：处理攻击牌的遗物伤害修正。
   输入参数：state：战斗状态，通过引用传入；actor：发起效果的实体编号；target：实体编号；
             amount：本次数值变化量。
   返 回 值：牌攻击伤害。
-  说    明：处理过程中调用 Owner、player->isAlive、Has。
+  说    明：仅对有效攻击实例和存活敌人计数，按执行序号应用盐晶加成。
  ***************************************************************************/
 int CardAttackDamage(BattleState& state, EntityId actor, EntityId target,
                      int amount) {
@@ -436,10 +435,10 @@ int CardAttackDamage(BattleState& state, EntityId actor, EntityId target,
 
 /***************************************************************************
   函数名称：OnDamageResolved
-  功    能：处理伤害结算完成时的回调。
+  功    能：检查完全格挡后的盐晶触发条件。
   输入参数：state：战斗状态，通过引用传入；request：本次请求；result：上一步的处理结果。
   返 回 值：无。
-  说    明：处理过程中调用 Owner、player->isAlive、Has。
+  说    明：仅正值攻击全部被格挡且未损失生命时检查持有者。
  ***************************************************************************/
 void OnDamageResolved(BattleState& state, const DamageRequest& request,
                       const DamageResult& result) {
@@ -457,10 +456,10 @@ void OnDamageResolved(BattleState& state, const DamageRequest& request,
 
 /***************************************************************************
   函数名称：QueueEndTurn
-  功    能：队列结束回合。
+  功    能：安排第 2 轮结束时的慢针选牌。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；owner：玩家身份。
   返 回 值：无。
-  说    明：处理过程中调用 context.state、state.findPlayer、player->isAlive。
+  说    明：仅为符合条件的存活持有者登记选牌行为。
  ***************************************************************************/
 void QueueEndTurn(ActionContext& context, PlayerId owner) {
   auto& state = context.state();
@@ -476,11 +475,10 @@ void QueueEndTurn(ActionContext& context, PlayerId owner) {
 
 /***************************************************************************
   函数名称：RetainsForCleanup
-  功    能：保留对应清理。
+  功    能：判断选中的牌是否在轮末保留。
   输入参数：player：玩家状态；card：卡牌实例编号；round：当前轮次。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：以 round == 2 && player.eventRelics.slowNeedleCard == card 为依据，
-            返回值随当前状态变化。
+  返 回 值：满足保留条件时为 true。
+  说    明：仅第 2 轮保留慢针选中的实例。
  ***************************************************************************/
 bool RetainsForCleanup(const PlayerState& player, CardInstanceId card,
                        std::uint32_t round) {
@@ -489,10 +487,10 @@ bool RetainsForCleanup(const PlayerState& player, CardInstanceId card,
 
 /***************************************************************************
   函数名称：OnTurnStarting
-  功    能：处理回合开始时的回调。
+  功    能：处理慢针选中卡牌的费用变化。
   输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入；cards：参与处理的卡牌集合。
   返 回 值：无。
-  说    明：处理过程中调用 FindBattleCard。
+  说    明：第 3 轮读取并清除所选编号，仍在手牌且允许固定费用时追加修正。
  ***************************************************************************/
 void OnTurnStarting(BattleState& state, PlayerState& player,
                     const std::vector<CardDefinition>& cards) {
@@ -518,10 +516,10 @@ void OnTurnStarting(BattleState& state, PlayerState& player,
 
 /***************************************************************************
   函数名称：OnActiveExhaust
-  功    能：处理活跃消耗时的回调。
+  功    能：处理主动消耗状态牌后的遗物格挡。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；actor：发起效果的实体编号；card：卡牌实例编号。
   返 回 值：无。
-  说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、Owner。
+  说    明：敌方行动和终局不触发，同一轮仅首次符合条件的消耗生效。
  ***************************************************************************/
 void OnActiveExhaust(ActionContext& context, EntityId actor,
                      CardInstanceId card) {

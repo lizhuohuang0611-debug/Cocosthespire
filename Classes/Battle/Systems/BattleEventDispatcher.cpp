@@ -1,6 +1,6 @@
 ﻿/***************************************************************************
   文件名称：BattleEventDispatcher.cpp
-  功    能：实现记录战斗变化，按发布批次整理卡牌与选择事件。
+  功    能：记录战斗变化，按发布批次整理卡牌与选择事件。
   调用关系：各系统调用Record；房主在合法结算点BuildBatch、CommitBatch。
   说    明：不会从命令前后快照反推事件。
  ***************************************************************************/
@@ -45,10 +45,10 @@ CardView ReadCard(const BattleState& state, const ContentRegistry& content,
 
 /***************************************************************************
   函数名称：ReadCard
-  功    能：读取牌战斗状态。
+  功    能：读取指定实例的公开牌面。
   输入参数：state：战斗状态；content：提供可信定义和规则的内容库；owner：玩家身份；id：卡牌实例编号。
   返 回 值：供界面读取的卡牌视图。
-  说    明：处理过程中调用 ReadCard。
+  说    明：按实例编号定位卡牌，再根据持有者和内容库生成值视图。
  ***************************************************************************/
 CardView ReadCard(const BattleState& state, const ContentRegistry& content,
                   PlayerId owner, CardInstanceId id) {
@@ -65,7 +65,7 @@ CardView ReadCard(const BattleState& state, const ContentRegistry& content,
   功    能：绑定本场内容库。
   输入参数：content：提供可信定义和规则的内容库。
   返 回 值：无。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  说    明：重复启用抛出 std::logic_error，成功后借用内容库。
  ***************************************************************************/
 void BattleEventDispatcher::Enable(const ContentRegistry& content) {
   if (content_) throw std::logic_error("Event dispatcher already enabled");
@@ -77,7 +77,7 @@ void BattleEventDispatcher::Enable(const ContentRegistry& content) {
   功    能：收集已生效值事件。
   输入参数：data：待处理的数据。
   返 回 值：无。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  说    明：启用后将事件移入待发缓冲，发布时才分配序号。
  ***************************************************************************/
 void BattleEventDispatcher::Record(BattleEventData data) {
   if (content_) pending_.push_back({std::move(data)});
@@ -97,11 +97,11 @@ void BattleEventDispatcher::RecordCardChange(CardChangedEvent data,
 
 /***************************************************************************
   函数名称：BattleEventDispatcher::RecordCardMove
-  功    能：按牌区生成唯一对应事件。
+  功    能：记录卡牌在牌区之间的移动。
   输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号；from：起始位置；to：目标位置；
             draw_event：是否记录抽牌事件。
   返 回 值：无。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  说    明：手牌进入结算区由出牌事件单独记录，抽牌按实际移动生成事件。
  ***************************************************************************/
 void BattleEventDispatcher::RecordCardMove(const BattleState& state,
                                            PlayerId owner, CardInstanceId id,
@@ -119,10 +119,10 @@ void BattleEventDispatcher::RecordCardMove(const BattleState& state,
 
 /***************************************************************************
   函数名称：BattleEventDispatcher::RecordChoiceRequested
-  功    能：在实际扣费后记录出牌。
+  功    能：记录选择请求并补齐卡牌候选视图。
   输入参数：state：战斗状态；choice：本次选择。
   返 回 值：无。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  说    明：生成候选直接发布，实例候选较多时先建索引，再按请求顺序填充。
  ***************************************************************************/
 void BattleEventDispatcher::RecordChoiceRequested(const BattleState& state,
                                                   ChoiceView choice) {
@@ -158,10 +158,10 @@ void BattleEventDispatcher::RecordChoiceRequested(const BattleState& state,
 
 /***************************************************************************
   函数名称：BattleEventDispatcher::RecordCardPlayed
-  功    能：记录牌已打出的牌。
+  功    能：记录实际出牌及支付费用。
   输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号；cost：本次所需的费用。
   返 回 值：无。
-  说    明：处理过程中调用 ReadCard、Record。
+  说    明：以实付费用覆盖牌面报价，重放时记录零费用。
  ***************************************************************************/
 void BattleEventDispatcher::RecordCardPlayed(const BattleState& state,
                                              PlayerId owner, CardInstanceId id,
@@ -174,10 +174,10 @@ void BattleEventDispatcher::RecordCardPlayed(const BattleState& state,
 
 /***************************************************************************
   函数名称：BattleEventDispatcher::FinalizeCardChanges
-  功    能：完成牌变化。
+  功    能：按最终牌区整理卡牌变化。
   输入参数：state：战斗状态。
   返 回 值：无。
-  说    明：处理过程中调用 index、Record。
+  说    明：移除失效事件，汇总隐藏牌面并过滤可能泄露身份的同帧移动及抽牌记录。
  ***************************************************************************/
 void BattleEventDispatcher::FinalizeCardChanges(const BattleState& state) {
   if (std::none_of(pending_.begin(), pending_.end(), [](const auto& event) {
@@ -265,8 +265,8 @@ void BattleEventDispatcher::FinalizeCardChanges(const BattleState& state) {
   函数名称：BattleEventDispatcher::BuildBatch
   功    能：构造可发布的连续事件批次。
   输入参数：stamp：观察到的战斗标记。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  返 回 值：带场次、版本和序号的事件列表。
+  说    明：先检查序号溢出，再从上次发布序号之后连续编号，保留原缓冲。
  ***************************************************************************/
 std::vector<BattleEvent> BattleEventDispatcher::BuildBatch(
     BattleViewStamp stamp) const {
@@ -288,7 +288,7 @@ std::vector<BattleEvent> BattleEventDispatcher::BuildBatch(
   功    能：提交事件序号并清空待发数据。
   输入参数：无。
   返 回 值：无。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  说    明：按待发事件数推进最后发布序号，再清空缓冲。
  ***************************************************************************/
 void BattleEventDispatcher::CommitBatch() noexcept {
   // BuildBatch 已验证边界；两次调用之间不得再追加事件。
@@ -301,7 +301,7 @@ void BattleEventDispatcher::CommitBatch() noexcept {
   功    能：丢弃未发布事件。
   输入参数：无。
   返 回 值：无。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  说    明：只清除待发事件，保留最后发布序号。
  ***************************************************************************/
 void BattleEventDispatcher::Discard() noexcept { pending_.clear(); }
 
@@ -309,8 +309,8 @@ void BattleEventDispatcher::Discard() noexcept { pending_.clear(); }
   函数名称：SameIntent
   功    能：逐字段比较公开意图。
   输入参数：a：第一个比较对象；b：第二个比较对象。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  返 回 值：两者均为空或所有公开字段相同时为 true。
+  说    明：先比较空值和招式，再逐项核对目标及预览。
  ***************************************************************************/
 bool SameIntent(const std::optional<EnemyIntent>& a,
                 const std::optional<EnemyIntent>& b) {
