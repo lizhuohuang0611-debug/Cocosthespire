@@ -4,7 +4,6 @@
   调用关系：HandLayout、图鉴及其他卡牌展示界面向控件传入 CardViewData。
   说    明：独立保存牌面和交互状态，布局和目标选择由外部处理。
  ***************************************************************************/
-// 一张手牌：只负责画自己和播放自身反馈
 #ifndef COCOSTHESPIRE_UI_CARD_VIEW_H_
 #define COCOSTHESPIRE_UI_CARD_VIEW_H_
 
@@ -75,7 +74,6 @@ class CardView : public cocos2d::Node {
    ***************************************************************************/
   void SetBasePosition(const cocos2d::Vec2& position, float rotation,
                        bool animated);
-  /// 从当前所在位置飞入手牌；delay 用于多张牌依次出现。
   /***************************************************************************
     函数名称：PlayDrawAnimation
     功    能：播放卡牌飞入手牌的动画。

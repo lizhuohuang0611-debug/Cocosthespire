@@ -390,8 +390,8 @@ std::optional<cts::content::AdventureCheckpoint> AdventureRunHost::Checkpoint()
   函数名称：AdventureRunHost::Run
   功    能：访问房主维护的冒险对象。
   输入参数：无。
-  返 回 值：房主冒险对象的借用引用。
-  说    明：直接访问成员 run_。
+  返 回 值：房主冒险对象的可写引用。
+  说    明：借用外部冒险对象，调用方应在其存活期间使用。
  ***************************************************************************/
 cts::content::AdventureRun& AdventureRunHost::Run() { return run_; }
 
@@ -399,8 +399,8 @@ cts::content::AdventureRun& AdventureRunHost::Run() { return run_; }
   函数名称：AdventureRunHost::Run
   功    能：访问房主维护的冒险对象。
   输入参数：无。
-  返 回 值：房主冒险对象的借用引用。
-  说    明：直接访问成员 run_。
+  返 回 值：房主冒险对象的只读引用。
+  说    明：借用外部冒险对象，调用方应在其存活期间使用。
  ***************************************************************************/
 const cts::content::AdventureRun& AdventureRunHost::Run() const { return run_; }
 

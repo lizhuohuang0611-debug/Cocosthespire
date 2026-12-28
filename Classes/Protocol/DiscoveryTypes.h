@@ -26,19 +26,17 @@ inline constexpr std::uint8_t kDiscoveryMaxPlayers = 2;
 inline constexpr std::size_t kDiscoveryQueryBytes = 15;
 inline constexpr std::size_t kDiscoveryReplyFixedBytes = 37;
 
-// 发现报文类型：Query 为客机广播查询，Reply 为房主单播响应。
 /***************************************************************************
   类型名称：DiscoveryMessageType
-  功    能：区分发现消息类型的取值。
-  说    明：取值包括 Query、Reply。
+  功    能：区分发现查询和房主响应。
+  说    明：Query 用于访客广播查询，Reply 用于房主单播响应。
  ***************************************************************************/
 enum class DiscoveryMessageType : std::uint8_t { Query = 1, Reply = 2 };
 
-// 发现层房间阶段：不发布 Closed，关闭房间直接停止回应。
 /***************************************************************************
   类型名称：DiscoveryRoomPhase
-  功    能：区分发现房间阶段的取值。
-  说    明：取值包括 Lobby、Starting、InBattle。
+  功    能：描述发现协议中可公开的房间阶段。
+  说    明：关闭房间后停止回应查询，不发布 Closed 状态。
  ***************************************************************************/
 enum class DiscoveryRoomPhase : std::uint8_t {
   Lobby = 0,
@@ -46,11 +44,10 @@ enum class DiscoveryRoomPhase : std::uint8_t {
   InBattle = 2
 };
 
-// 解码结果：Ok 成功，其余值表示被拒绝的具体原因。
 /***************************************************************************
   类型名称：DiscoveryDecodeStatus
-  功    能：区分发现解码状态的取值。
-  说    明：取值包括 Ok、TooShort、TooLong、InvalidMagic、UnsupportedVersion 等。
+  功    能：区分发现报文的解码结果。
+  说    明：Ok 表示成功，其余值表示具体拒绝原因。
  ***************************************************************************/
 enum class DiscoveryDecodeStatus {
   Ok,
@@ -64,21 +61,19 @@ enum class DiscoveryDecodeStatus {
   InvalidUtf8
 };
 
-// 查询报文：queryId 非零，房主响应时原样回显。
 /***************************************************************************
   类型名称：DiscoveryQuery
-  功    能：保存发现查询相关的查询编号。
-  说    明：包含 queryId 字段。
+  功    能：保存房间发现查询编号。
+  说    明：queryId 必须非零，房主在响应中原样返回。
  ***************************************************************************/
 struct DiscoveryQuery {
   std::uint64_t queryId = 0;
 };
 
-// 响应报文：房间号、TCP 端口、实时人数、阶段与 UTF-8 展示名称。
 /***************************************************************************
   类型名称：DiscoveryReply
-  功    能：保存发现答复相关的查询编号、房间编号、TCP端口。
-  说    明：包含 queryId、roomId、tcpPort、playerCount、maxPlayers 等字段。
+  功    能：保存房间号、TCP 端口、实时人数、阶段和显示名称。
+  说    明：展示名称使用 UTF-8 编码。
  ***************************************************************************/
 struct DiscoveryReply {
   std::uint64_t queryId = 0;
@@ -94,11 +89,10 @@ struct DiscoveryReply {
   std::uint64_t runId = 0;
 };
 
-// 解码后的通用报文容器，按 type 区分有效字段。
 /***************************************************************************
   类型名称：DiscoveryPacket
-  功    能：保存发现数据包相关的类型、查询、答复。
-  说    明：包含 type、query、reply 字段。
+  功    能：表示解码后的房间发现报文。
+  说    明：根据 type 选择对应的查询或响应字段。
  ***************************************************************************/
 struct DiscoveryPacket {
   DiscoveryMessageType type = DiscoveryMessageType::Query;

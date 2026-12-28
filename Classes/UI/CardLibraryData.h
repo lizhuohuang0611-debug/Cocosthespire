@@ -1,11 +1,9 @@
 /***************************************************************************
   文件名称：CardLibraryData.h
-  功    能：声明用于整理图鉴分类、筛选条件和显示信息的接口和数据类型。
-  调用关系：CardLibraryScene、CustomDeckBuilder、CardLibraryTests 引用本文件的声明，
-            主要使用 CardCatalog 中的声明。
-  说    明：具体实现位于 CardLibraryData.cpp，调用方通过本文件使用界面控件接口。
+  功    能：声明卡牌图鉴的分类、筛选、排序和计数接口。
+  调用关系：图鉴场景从 CardCatalog 读取条目，按界面条件组织展示数据。
+  说    明：只读取目录，筛选和排序不改变战斗数据。
  ***************************************************************************/
-// 卡牌图鉴的只读数据适配：分类、筛选、排序和计数，不修改目录或战斗数据。
 #ifndef COCOSTHESPIRE_UI_CARD_LIBRARY_DATA_H_
 #define COCOSTHESPIRE_UI_CARD_LIBRARY_DATA_H_
 

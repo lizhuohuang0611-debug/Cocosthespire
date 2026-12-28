@@ -29,13 +29,12 @@ enum class EnemyScalingProfile {
 };
 inline constexpr int kEnemyScalingDenominator = 10;
 
-// 返回以十分之一为单位的分子，入场配置或席位数无效时返回零。
 /***************************************************************************
   函数名称：EnemyScalingMultiplier
   功    能：按章节和席位数选择敌方数值倍率。
   输入参数：profile：按章节和敌人种类划分的缩放档位；seats：参战席位数。
-  返 回 值：以十分之一为单位的倍率分子，配置无效时为零。
-  说    明：单人使用原值，双人按档位选择不同倍率。
+  返 回 值：以十分之一为单位的倍率分子，档位或席位数无效时为零。
+  说    明：单人使用原值，双人按档位选择倍率。
  ***************************************************************************/
 constexpr int EnemyScalingMultiplier(EnemyScalingProfile profile,
                                      std::size_t seats) {
@@ -54,7 +53,6 @@ constexpr int EnemyScalingMultiplier(EnemyScalingProfile profile,
   return 0;
 }
 
-// 防御值非负。先用宽类型相乘，最后统一向上取整。
 /***************************************************************************
   函数名称：ScaleEnemyValue
   功    能：按指定倍率放大敌方非负数值。
@@ -71,7 +69,6 @@ constexpr int ScaleEnemyValue(int base, int multiplier) {
   return static_cast<int>(scaled);
 }
 
-// 缩放后的剩余量至多贡献其还原后的整数部分。
 /***************************************************************************
   函数名称：EnemyBaseValue
   功    能：将缩放后的剩余数值折算为基础值。
@@ -84,7 +81,6 @@ constexpr int EnemyBaseValue(int amount, int multiplier) {
                           kEnemyScalingDenominator / multiplier);
 }
 
-// 定义战斗各阶段的名称，由 TurnManager 推进阶段。
 /***************************************************************************
   类型名称：BattlePhase
   功    能：标识初始化、玩家行动、回合结算、敌方行动及终局等阶段。
@@ -101,7 +97,6 @@ enum class BattlePhase {
   Defeat
 };
 
-// 表示战斗结果，而不是战斗阶段或尚未产生结果的状态。
 /***************************************************************************
   类型名称：BattleOutcome
   功    能：区分胜利与失败。
@@ -109,9 +104,6 @@ enum class BattlePhase {
  ***************************************************************************/
 enum class BattleOutcome { Victory, Defeat };
 
-// 伤害类别，用于区分不同的伤害结算规则。
-// DamageAction 保存该类型，DamageResolver 根据类型决定
-// 伤害是否需要经过格挡吸收。
 /***************************************************************************
   类型名称：DamageKind
   功    能：区分攻击、中毒、生命消耗、非攻击伤害、生命流失和反击。
@@ -126,7 +118,6 @@ enum class DamageKind {
   Retaliation  // 反击，可格挡；不当作普通攻击。
 };
 
-// 标识客户端所观察到的战斗及已发布的状态版本。
 /***************************************************************************
   类型名称：BattleViewStamp
   功    能：标识客户端所见的战斗、轮次和发布版本。

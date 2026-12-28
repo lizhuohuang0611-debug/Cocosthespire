@@ -1,11 +1,9 @@
 ﻿/***************************************************************************
-  文件名称：main.cpp
-  功    能：创建 Windows 应用对象并启动游戏主循环。
-  调用关系：Windows 入口创建 AppDelegate，调用 cocos2d::Application::run。
-  说    明：使用 WIN32_LEAN_AND_MEAN 避免旧 Winsock 声明冲突。
- ***************************************************************************/
-// 防止 Windows 头文件自动引入旧版 Winsock 网络接口，
-// 避免与 Cocos2d-x 使用的 Winsock 2 发生声明冲突。
+     文件名称：main.cpp
+     功    能：创建 Windows 应用对象并启动游戏主循环。
+     调用关系：Windows 入口创建 AppDelegate，调用 cocos2d::Application::run。
+     说    明：使用 WIN32_LEAN_AND_MEAN 避免旧版 Winsock 与 Winsock 2 的声明冲突。
+    ***************************************************************************/
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -15,8 +13,6 @@
 #include "App/AppDelegate.h"
 #include "cocos2d.h"
 
-// Windows 平台的游戏程序入口。
-// 创建应用对象，并启动 Cocos2d-x 的主循环。
 /***************************************************************************
   函数名称：wWinMain
   功    能：创建游戏应用并运行 Cocos2d-x 主循环。

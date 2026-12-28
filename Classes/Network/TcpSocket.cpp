@@ -109,10 +109,10 @@ bool SetNonBlocking(NativeSocket socket) {
 
 /***************************************************************************
   函数名称：SetNoDelay
-  功    能：设置无延迟。
+  功    能：设置 TCP_NODELAY，减少小消息的发送延迟。
   输入参数：socket：本次连接使用的套接字。
   返 回 值：无。
-  说    明：处理过程中调用 setsockopt。
+  说    明：Windows 通过 Winsock 设置套接字选项。
  ***************************************************************************/
 void SetNoDelay(NativeSocket socket) {
   int enabled = 1;
@@ -196,10 +196,10 @@ bool SetNonBlocking(NativeSocket socket) {
 
 /***************************************************************************
   函数名称：SetNoDelay
-  功    能：设置无延迟。
+  功    能：设置 TCP_NODELAY，减少小消息的发送延迟。
   输入参数：socket：本次连接使用的套接字。
   返 回 值：无。
-  说    明：处理过程中调用 setsockopt。
+  说    明：使用 POSIX 套接字选项，Android 另行配置连接探测。
  ***************************************************************************/
 void SetNoDelay(NativeSocket socket) {
   int enabled = 1;

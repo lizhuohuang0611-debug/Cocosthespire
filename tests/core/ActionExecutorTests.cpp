@@ -5,10 +5,6 @@
             主要使用 ActionExecutor、ActionContext、BattleState 中的声明。
   说    明：通过构造测试输入并核对结果检查测试用例。
  ***************************************************************************/
-// 文件职责：验证行为执行器的运行顺序、状态修改和故障停止。
-// 调用关系：TestMain.cpp 调用 runActionExecutorTests()；这里构造
-// 测试专用 GameAction 子类并交给执行器，检查实际结果是否符合预期。
-
 #include "Battle/Actions/ActionExecutor.h"
 
 #include <memory>

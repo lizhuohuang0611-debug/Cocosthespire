@@ -1312,7 +1312,7 @@ EnemyPhaseChangedEvent ReadEnemyPhaseChangedEvent(BinaryReader& reader) {
   功    能：按协议字段顺序编码牌组条目。
   输入参数：writer：用于追加编码结果的写入器；value：待编码的牌组条目。
   返 回 值：无。
-  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+  说    明：供卡牌变化事件编解码调用，定义位于战斗帧处理逻辑之后。
  ***************************************************************************/
 void Write(BinaryWriter& writer, const DeckEntry& value);
 /***************************************************************************
@@ -1320,7 +1320,7 @@ void Write(BinaryWriter& writer, const DeckEntry& value);
   功    能：从载荷中解码牌组条目。
   输入参数：reader：从当前游标读取字节的读取器。
   返 回 值：对应的永久牌组条目。
-  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+  说    明：供卡牌变化事件编解码调用，定义位于战斗帧处理逻辑之后。
  ***************************************************************************/
 DeckEntry ReadDeckEntry(BinaryReader& reader);
 
@@ -1621,7 +1621,7 @@ BattleFrame ReadBattleFrame(BinaryReader& reader) {
   功    能：按协议字段顺序编码牌组条目。
   输入参数：writer：用于追加编码结果的写入器；value：待编码的牌组条目。
   返 回 值：无。
-  说    明：将编码结果追加到 writer，读取端须采用相同的字段次序。
+  说    明：先处理卡牌定义编号，再处理升级标记。
  ***************************************************************************/
 void Write(BinaryWriter& writer, const DeckEntry& value) {
   WriteId(writer, value.definition);
@@ -1633,7 +1633,7 @@ void Write(BinaryWriter& writer, const DeckEntry& value) {
   功    能：从载荷中解码牌组条目。
   输入参数：reader：从当前游标读取字节的读取器。
   返 回 值：对应的永久牌组条目。
-  说    明：按写入顺序读取字段，调用方通过 reader.Ok() 检查解码状态。
+  说    明：先处理卡牌定义编号，再处理升级标记。
  ***************************************************************************/
 DeckEntry ReadDeckEntry(BinaryReader& reader) {
   DeckEntry value;

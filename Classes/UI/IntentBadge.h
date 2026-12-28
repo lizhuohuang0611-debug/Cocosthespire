@@ -5,7 +5,6 @@
             主要使用 BattleViewState 中的声明。
   说    明：具体实现位于 IntentBadge.cpp，调用方通过本文件使用界面控件接口。
  ***************************************************************************/
-// 敌人意图徽章
 #ifndef COCOSTHESPIRE_UI_INTENT_BADGE_H_
 #define COCOSTHESPIRE_UI_INTENT_BADGE_H_
 

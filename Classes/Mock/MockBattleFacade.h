@@ -5,7 +5,6 @@
             主要使用 IBattleFacade、MockContent 中的声明。
   说    明：具体实现位于 MockBattleFacade.cpp，调用方通过本文件使用模拟实现接口。
  ***************************************************************************/
-// 原型用假后端：按契约实现 IBattleFacade，正式版由 A 的 BattleSystem 替换
 #ifndef COCOSTHESPIRE_MOCK_MOCK_BATTLE_FACADE_H_
 #define COCOSTHESPIRE_MOCK_MOCK_BATTLE_FACADE_H_
 
@@ -59,13 +58,12 @@ class MockBattleFacade : public IBattleFacade {
     说    明：覆写基类的 EndTurn 接口。
    ***************************************************************************/
   PlayResult EndTurn() override;
-  // 原型 Mock 不产生中途选择，仅实现接口。
   /***************************************************************************
     函数名称：ChooseCards
-    功    能：回应当前等待中的卡牌选择。
-    输入参数：未命名参数：数值列表对象。
-    返 回 值：本次操作反馈。
-    说    明：使用实例编号区分同一定义的多张牌。
+    功    能：处理模拟战斗的选牌请求。
+    输入参数：未命名参数：卡牌实例编号列表，模拟实现不读取。
+    返 回 值：返回 kInvalidTarget 和无待选提示。
+    说    明：模拟实现不产生中途选择。
    ***************************************************************************/
   PlayResult ChooseCards(const std::vector<int>&) override {
     return PlayResult::Fail(PlayCardError::kInvalidTarget,
@@ -73,10 +71,10 @@ class MockBattleFacade : public IBattleFacade {
   }
   /***************************************************************************
     函数名称：ChooseTargets
-    功    能：回应当前等待中的实体选择。
-    输入参数：未命名参数：数值列表对象。
-    返 回 值：本次操作反馈。
-    说    明：按界面目标身份提交选择请求。
+    功    能：处理模拟战斗的目标选择请求。
+    输入参数：未命名参数：目标实体编号列表，模拟实现不读取。
+    返 回 值：返回 kInvalidTarget 和无待选提示。
+    说    明：模拟实现不产生中途选择。
    ***************************************************************************/
   PlayResult ChooseTargets(const std::vector<int>&) override {
     return PlayResult::Fail(PlayCardError::kInvalidTarget,

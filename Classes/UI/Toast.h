@@ -4,7 +4,6 @@
   调用关系：BattleScene、BossTestScene、CharacterSelectScene 引用本文件的声明。
   说    明：具体实现位于 Toast.cpp，调用方通过本文件使用界面控件接口。
  ***************************************************************************/
-// 轻提示：非法操作 / 状态变化
 #ifndef COCOSTHESPIRE_UI_TOAST_H_
 #define COCOSTHESPIRE_UI_TOAST_H_
 

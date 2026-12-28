@@ -4,7 +4,6 @@
   调用关系：BattleScene 引用本文件的声明。
   说    明：具体实现位于 BattleLogView.cpp，调用方通过本文件使用界面控件接口。
  ***************************************************************************/
-// 战斗日志抽屉
 #ifndef COCOSTHESPIRE_UI_BATTLE_LOG_VIEW_H_
 #define COCOSTHESPIRE_UI_BATTLE_LOG_VIEW_H_
 

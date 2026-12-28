@@ -5,7 +5,6 @@
             主要使用 ActionExecutor、AutoPlaySystem、DrawSystem 中的声明。
   说    明：通过构造测试输入并核对结果检查测试用例。
  ***************************************************************************/
-// 真实执行器和核心牌效的独立回归，不依赖 B 的卡牌目录。
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
