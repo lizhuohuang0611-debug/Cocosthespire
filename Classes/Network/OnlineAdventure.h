@@ -82,8 +82,8 @@ enum class OnlineAdventureActionType : std::uint8_t {
 
 /***************************************************************************
   类型名称：OnlineAdventureAction
-  功    能：封装联机冒险的执行步骤。
-  说    明：包含 type、arg、arg2、requestId、targets 等字段。
+  功    能：表示客户端提交的冒险操作。
+  说    明：操作类别决定参数和目标的含义，编号关联本次请求。
  ***************************************************************************/
 struct OnlineAdventureAction {
   OnlineAdventureActionType type = OnlineAdventureActionType::MapVote;
@@ -102,8 +102,8 @@ struct OnlineAdventureAction {
 
 /***************************************************************************
   类型名称：OnlineCardRef
-  功    能：保存联机牌引用相关的定义、升级。
-  说    明：包含 definition、upgraded 字段。
+  功    能：标识联机冒险中的卡牌形态。
+  说    明：通过定义和升级标记描述牌面，供局外选择使用。
  ***************************************************************************/
 struct OnlineCardRef {
   std::uint32_t definition = 0;
@@ -112,8 +112,8 @@ struct OnlineCardRef {
 
 /***************************************************************************
   类型名称：OnlineRelicChoiceView
-  功    能：提供联机遗物选择的读取视图。
-  说    明：包含 id、price、taken 字段。
+  功    能：展示联机遗物选择中的一个候选。
+  说    明：价格和已取标记供客户端展示，实际领取由房主处理。
  ***************************************************************************/
 struct OnlineRelicChoiceView {
   std::uint64_t id = 0;
@@ -123,8 +123,8 @@ struct OnlineRelicChoiceView {
 
 /***************************************************************************
   类型名称：OnlineShopCardView
-  功    能：提供联机商店牌的读取视图。
-  说    明：包含 card、price、sold 字段。
+  功    能：展示联机商店的卡牌商品。
+  说    明：按当前牌面和售价展示商品，售出后保留槽位状态。
  ***************************************************************************/
 struct OnlineShopCardView {
   OnlineCardRef card;
@@ -134,8 +134,8 @@ struct OnlineShopCardView {
 
 /***************************************************************************
   类型名称：OnlineShopPotionView
-  功    能：提供联机商店药水的读取视图。
-  说    明：包含 potion、price、sold 字段。
+  功    能：展示联机商店的药水商品。
+  说    明：通过药水编号定位商品，售价和售出状态随房主更新。
  ***************************************************************************/
 struct OnlineShopPotionView {
   std::uint32_t potion = 0;
@@ -145,8 +145,8 @@ struct OnlineShopPotionView {
 
 /***************************************************************************
   类型名称：OnlineAncientChoiceView
-  功    能：提供联机先古遗物选择的读取视图。
-  说    明：包含 id、name、effect、hpCost、maxHpCost 等字段。
+  功    能：展示可选择的先古遗物。
+  说    明：同时提供遗物效果、生命代价和初始牌要求，供选择前核对。
  ***************************************************************************/
 struct OnlineAncientChoiceView {
   std::uint64_t id = 0;
@@ -171,8 +171,8 @@ enum class OnlineCardNoticeSource : std::uint8_t {
 
 /***************************************************************************
   类型名称：OnlineEventCardNotice
-  功    能：保存联机事件牌提示相关的牌、上一、来源。
-  说    明：包含 card、previous、source 字段。
+  功    能：通知事件造成的牌面变化。
+  说    明：按来源标明变化原因，必要时附上原牌面。
  ***************************************************************************/
 struct OnlineEventCardNotice {
   OnlineCardRef card;
@@ -191,8 +191,8 @@ using OnlineCardNoticeHistory =
 
 /***************************************************************************
   类型名称：OnlinePlayerAdventureView
-  功    能：提供联机玩家冒险的读取视图。
-  说    明：包含 player、hp、maxHp、gold、deckSize 等字段。
+  功    能：展示一个玩家的联机冒险进度。
+  说    明：按席位提供生命、金币和牌组张数等信息，供界面同步资源。
  ***************************************************************************/
 struct OnlinePlayerAdventureView {
   std::uint64_t player = 0;
@@ -246,8 +246,8 @@ struct OnlinePlayerAdventureView {
 
 /***************************************************************************
   类型名称：OnlineMapNodeView
-  功    能：提供联机地图节点的读取视图。
-  说    明：包含 id、floor、column、type、next 等字段。
+  功    能：描述联机地图中的一个房间。
+  说    明：通过节点编号关联后继路线，楼层与列号用于定位。
  ***************************************************************************/
 struct OnlineMapNodeView {
   int id = 0;
@@ -260,8 +260,8 @@ struct OnlineMapNodeView {
 
 /***************************************************************************
   类型名称：OnlineAdventureView
-  功    能：提供联机冒险的读取视图。
-  说    明：包含 revision、phase、stage、floor、current 等字段。
+  功    能：展示房主发布的冒险状态。
+  说    明：修订号区分更新顺序，当前阶段及地图位置决定可显示的操作。
  ***************************************************************************/
 struct OnlineAdventureView {
   std::uint64_t revision = 0;
@@ -326,8 +326,8 @@ bool DecodeOnlineAdventureView(const std::vector<std::uint8_t>& bytes,
 // 房主多人存档所需的冒险进度快照；checkpoint 为 Content/AdventureSave 的字节输出。
 /***************************************************************************
   类型名称：OnlineAdventureSavePoint
-  功    能：保存联机冒险存档位置相关的位于房间条目、完成、存档阶段。
-  说    明：包含 atRoomEntry、completed、savePhase、roomType、battleSeed 等字段。
+  功    能：描述联机冒险的存档位置。
+  说    明：区分房间入口和完成状态，保留恢复所需的阶段和遭遇信息。
  ***************************************************************************/
 struct OnlineAdventureSavePoint {
   bool atRoomEntry = false;
@@ -345,17 +345,17 @@ struct OnlineAdventureSavePoint {
 
 /***************************************************************************
   类型名称：OnlineAdventureFlow
-  功    能：保存联机冒险流程相关的种子、修订号、战斗状态帧。
-  说    明：通过 Initialize、Apply、CompleteRouteDraw 提供相关操作。
+  功    能：管理房主侧的联机冒险流程。
+  说    明：按冒险操作推进修订号，战斗结束或开场失败时更新房间进度。
  ***************************************************************************/
 class OnlineAdventureFlow {
  public:
   /***************************************************************************
     函数名称：OnlineAdventureFlow
-    功    能：初始化 OnlineAdventureFlow 对象，接收执行、种子。
+    功    能：管理房主侧的联机冒险流程。
     输入参数：run：所属的冒险会话；seed：用于复现随机序列的种子。
     返 回 值：无。
-    说    明：由 OnlineAdventureFlow 实现，调用方按当前会话状态调用。
+    说    明：按冒险操作推进修订号，战斗结束或开场失败时更新房间进度。
    ***************************************************************************/
   OnlineAdventureFlow(cts::content::AdventureRun& run, std::uint64_t seed);
 

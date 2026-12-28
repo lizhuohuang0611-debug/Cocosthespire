@@ -28,7 +28,7 @@ enum class AdventureResult { Victory, Defeat, Abandoned };
 /***************************************************************************
   类型名称：SceneRouter
   功    能：统一创建和切换游戏场景。
-  说    明：通过 GoToMainMenu、GoToCardLibrary、GoToCharacterSelect 提供相关操作。
+  说    明：菜单、角色选择、地图和战斗入口在切换时传递对应会话。
  ***************************************************************************/
 class SceneRouter {
  public:

@@ -35,8 +35,8 @@ inline constexpr battle::RelicDefinitionId kSnakeRingReplacement{5};
 // 设计资料与能交给 core 的定义分开。永久牌组可能在开战前已经调整。
 /***************************************************************************
   类型名称：CharacterInfo
-  功    能：保存角色信息相关的编号、候选池、名称。
-  说    明：包含 id、pool、name、starterRelic、relicName 等字段。
+  功    能：描述角色的开局配置。
+  说    明：角色编号关联牌池和初始遗物，起始金币用于初始化冒险资源。
  ***************************************************************************/
 struct CharacterInfo {
   battle::CharacterDefinitionId id;

@@ -92,8 +92,8 @@ enum class EventDecision { Solo, Together, Vote, Individual };
 
 /***************************************************************************
   类型名称：EventInfo
-  功    能：保存事件信息相关的编号、名称、决策。
-  说    明：包含 id、name、decision、options 字段。
+  功    能：描述事件及其可用选项。
+  说    明：决策规则决定如何处理各席位的选项。
  ***************************************************************************/
 struct EventInfo {
   EventId id;
@@ -142,8 +142,8 @@ const MonsterEncounter* FindEventEncounter(EventId id, int stage,
 
 /***************************************************************************
   类型名称：EventPlayer
-  功    能：保存玩家冒险数据相关的玩家、生命值、最大生命值。
-  说    明：包含 player、hp、maxHp、gold、character 等字段。
+  功    能：提供事件结算需要的玩家数据。
+  说    明：按席位记录角色、当前生命上限和金币，供选项条件检查。
  ***************************************************************************/
 struct EventPlayer {
   battle::PlayerId player{};
@@ -232,8 +232,8 @@ bool CanUpgradeEventCard(const battle::DeckEntry& entry);
 enum class EventDeckTargetMode { None, Required, Optional };
 /***************************************************************************
   类型名称：EventTargetRule
-  功    能：保存事件目标规则相关的牌组、最小数量、最大数量。
-  说    明：包含 deck、minCount、maxCount、relicTrade 字段。
+  功    能：限制事件选项可提交的目标。
+  说    明：牌组范围和数量上下限约束选牌，遗物交易另行标记。
  ***************************************************************************/
 struct EventTargetRule {
   EventDeckTargetMode deck = EventDeckTargetMode::None;
@@ -267,8 +267,8 @@ std::vector<std::size_t> LegalEventDeckTargets(EventId id, std::size_t option,
 
 /***************************************************************************
   类型名称：EventRelicInfo
-  功    能：保存事件遗物信息相关的编号、名称、来源。
-  说    明：包含 id、name、source 字段。
+  功    能：标识事件提供的遗物。
+  说    明：来源用于关联提供该遗物的事件，名称用于展示。
  ***************************************************************************/
 struct EventRelicInfo {
   battle::RelicDefinitionId id;

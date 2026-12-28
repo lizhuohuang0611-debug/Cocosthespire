@@ -67,8 +67,8 @@ enum class PotionId : std::uint32_t {
 
 /***************************************************************************
   类型名称：PotionInfo
-  功    能：保存药水信息相关的编号、名称、角色。
-  说    明：通过 CanUseOutsideBattle、CanUseInBattle 提供相关操作。
+  功    能：描述药水的使用条件和效果。
+  说    明：区分战斗内效果与局外治疗，按角色和稀有度组织候选。
  ***************************************************************************/
 struct PotionInfo {
   PotionId id;
@@ -167,18 +167,18 @@ enum class PotionResult { Added, Replaced, Full, Blocked, Invalid };
 // 每人一份，由上层传入实际容量和禁得状态，并校验是否处于允许用药的战斗外时机。
 /***************************************************************************
   类型名称：PotionInventory
-  功    能：保存药水库存相关的能否获得药水、角色、容量。
-  说    明：通过 full、capacity、ExpandTo 提供相关操作。
+  功    能：管理一个席位的药水库存。
+  说    明：依据当前容量和获取权限判断能否添加，扩容后保留现有药水。
  ***************************************************************************/
 class PotionInventory {
  public:
   friend struct SaveLoadAccess;
   /***************************************************************************
     函数名称：PotionInventory
-    功    能：初始化 PotionInventory 对象，接收角色、容量。
+    功    能：管理一个席位的药水库存。
     输入参数：character：角色定义编号；capacity：缓冲区容量，默认为 3。
     返 回 值：无。
-    说    明：由 PotionInventory 提供，使用当前实例的状态。
+    说    明：依据当前容量和获取权限判断能否添加，扩容后保留现有药水。
    ***************************************************************************/
   explicit PotionInventory(CardPool character, std::size_t capacity = 3)
       : character_(character), capacity_(capacity) {}

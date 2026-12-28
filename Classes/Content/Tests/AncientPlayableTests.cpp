@@ -109,8 +109,8 @@ Cards Published(const Cards& design, bool upgraded = false) {
 std::size_t CheckPreviews(CardPool hero, bool multi, const Cards& deck) {
   /***************************************************************************
     类型名称：Option
-    功    能：保存选项相关的编号、卡牌。
-    说    明：包含 id、cards 字段。
+    功    能：描述先古遗物的可选方案。
+    说    明：将遗物编号和候选卡牌配对以检查可用牌组。
    ***************************************************************************/
   struct Option {
     RelicDefinitionId id;

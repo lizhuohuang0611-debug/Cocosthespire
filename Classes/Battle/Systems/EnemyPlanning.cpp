@@ -415,11 +415,11 @@ std::vector<EntityId> ChooseTargets(const BattleState& state,
 
 /***************************************************************************
   函数名称：MakeIntent
-  功    能：从已验证计划生成可展示的基础效果预览。
+  功    能：从已验证的计划生成公开意图。
   输入参数：view：待补充的公开视图；mechanic：需要判断的特殊机制；plan：待执行的计划；
             targets：按选择顺序提供的目标集合。
   返 回 值：展示给玩家的敌方行动意图。
-  说    明：每条效果一项预览；无目标的目标效果不展示为实际攻击。
+  说    明：无目标时省略依赖目标的效果。特殊操作可展开为多条提示，支援另行追加。
  ***************************************************************************/
 EnemyIntent MakeIntent(const EnemyDecisionView& view, BossMechanic mechanic,
                        const EnemyPlan& plan, std::vector<EntityId> targets) {

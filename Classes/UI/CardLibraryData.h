@@ -25,8 +25,8 @@ enum class CardLibraryTab { All = 0, Ironclad, Silent, Ronin, Public };
 
 /***************************************************************************
   类型名称：CardLibraryFilter
-  功    能：保存牌图鉴筛选相关的类别、稀有度、联机仅。
-  说    明：包含 kind、rarity、multiplayer_only、query 字段。
+  功    能：指定卡牌图鉴的筛选条件。
+  说    明：组合类别、稀有度、联机限制和搜索词筛选可见卡牌。
  ***************************************************************************/
 struct CardLibraryFilter {
   std::optional<cts::content::CardKind> kind;
