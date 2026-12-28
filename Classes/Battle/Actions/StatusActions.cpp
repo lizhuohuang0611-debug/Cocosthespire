@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：StatusActions.cpp
-  功    能：实现执行状态施加、中毒伤害及限时状态衰减。
+  功    能：执行状态施加、中毒伤害及限时状态衰减。
   调用关系：由ActionExecutor推进；调用StatusSystem和已有DamageAction。
   说    明：中毒只在行动起点触发；原伤害规则负责格挡、死亡与胜负。
  ***************************************************************************/
@@ -52,8 +52,8 @@ StepResult Result(StatusResult result) {
   函数名称：ExtraPoisonTicks
   功    能：取得额外中毒结算次数。
   输入参数：state：战斗状态；target：实体编号。
-  返 回 值：额外中毒结算次数。
-  说    明：处理过程中调用 state.findEnemy、player.isAlive。
+  返 回 值：额外结算次数，非敌人目标为零。
+  说    明：仅对敌人累计全部存活玩家提供的额外次数。
  ***************************************************************************/
 std::int64_t ExtraPoisonTicks(const BattleState& state, EntityId target) {
   std::int64_t extra = 0;
@@ -69,26 +69,26 @@ constexpr int kPoisonDecayPerHit = 1;
 // 轮末的其他行为可能先改变层数，不能在 TurnManager 登记计划时提前取值。
 /***************************************************************************
   类型名称：PlatingAction
-  功    能：封装金属化所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存目标。
+  功    能：处理金属化提供的格挡。
+  说    明：按当前层数登记格挡和减层行为。
  ***************************************************************************/
 class PlatingAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：PlatingAction
-    功    能：初始化 PlatingAction 对象，接收目标。
+    功    能：保存待结算金属化的实体编号。
     输入参数：target：实体编号。
     返 回 值：无。
-    说    明：由 PlatingAction 提供，使用当前实例的状态。
+    说    明：层数在实际执行时读取。
    ***************************************************************************/
   explicit PlatingAction(EntityId target) : target_(target) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进金属化的当前步骤。
+    功    能：结算本次金属化。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、StatusSystem::Stacks。
+    返 回 值：完成、终局取消或状态读取故障。
+    说    明：正层数时先安排等量格挡，再移除一层。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -111,10 +111,10 @@ class PlatingAction final : public GameAction {
 
 /***************************************************************************
   函数名称：PreviewPoisonDamage
-  功    能：取得预览中毒伤害。
+  功    能：预估本次中毒造成的生命损失。
   输入参数：state：战斗状态；target：实体编号。
-  返 回 值：预览中毒伤害。
-  说    明：处理过程中调用 BattleLifecycle::IsClosed、StatusSystem::EffectiveStacks、state.findEnemy。
+  返 回 值：预计总失血量，终局或无有效中毒时为零。
+  说    明：在临时状态中逐次模拟，目标死亡、无实际失血或次数耗尽时停止。
  ***************************************************************************/
 int PreviewPoisonDamage(const BattleState& state, EntityId target) {
   if (BattleLifecycle::IsClosed(state)) return 0;
@@ -156,10 +156,10 @@ int PreviewPoisonDamage(const BattleState& state, EntityId target) {
 
 /***************************************************************************
   函数名称：QueuePlating
-  功    能：队列金属化。
+  功    能：登记金属化结算行为。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；target：实体编号。
   返 回 值：无。
-  说    明：处理过程中调用 context.scheduleFollowUp。
+  说    明：将行为追加到本步后续计划，等待执行器推进。
  ***************************************************************************/
 void QueuePlating(ActionContext& context, EntityId target) {
   context.scheduleFollowUp(std::make_unique<PlatingAction>(target));

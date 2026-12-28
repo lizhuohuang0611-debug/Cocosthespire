@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：DamageAction.cpp
-  功    能：实现按伤害请求逐次结算命中、触发反应和死亡处理。
+  功    能：按伤害请求逐次结算命中、触发反应和死亡处理。
   调用关系：执行器调用advance；本文件调用DamageResolver与BattleLifecycle。
   说    明：伤害规则负责数值，生命周期规则负责取消普通后续行为。
  ***************************************************************************/
@@ -45,10 +45,10 @@ StepResult DamageAction::advance(ActionContext& context, const ResumeInput&) {
 // 爆炸由已归零的桶触发，但数值、死亡处理与牌触发器仍走同一条路径。
 /***************************************************************************
   函数名称：DamageAction::ResolveHit
-  功    能：计算步骤结果中的结算命中。
+  功    能：结算一次命中并登记后续响应。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；request：本次请求。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 BattleLifecycle::IsClosed、context.state、DamageResolver::Resolve。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：先处理实际伤害和死亡，成功命中后按失血量、来源和目标安排触发器。
  ***************************************************************************/
 StepResult DamageAction::ResolveHit(ActionContext& context,
                                     const DamageRequest& request) {
@@ -98,7 +98,7 @@ StepResult DamageAction::ResolveHit(ActionContext& context,
     if (request.kind != DamageKind::Attack || !request.source ||
         request.source == state.defeatBatch.explosionSource)
       continue;
-    // 玩家/队友的逐段攻击响应不由炸药桶击中其他敌人触发。
+    // 桶怪爆炸击中其他敌人时，跳过玩家及队友的逐段攻击响应。
     // 涂毒和调制只认实际穿盾。转阶段后仍是同一实体。
     const auto* enemy = state.findEnemy(request.target);
     if (enemy && request.source != p.entity &&

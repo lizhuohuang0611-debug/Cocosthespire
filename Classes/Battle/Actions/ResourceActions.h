@@ -1,6 +1,6 @@
 ﻿/***************************************************************************
   文件名称：ResourceActions.h
-  功    能：声明用于处理能量、治疗、移除状态与常规抽牌数调整的接口和数据类型。
+  功    能：处理能量、治疗、移除状态与常规抽牌数调整。
   调用关系：EffectResolver创建，ActionExecutor推进；TurnManager消费抽牌修正。
   说    明：所有写入在权威战斗线程发生；不依赖B、C或D。
  ***************************************************************************/
@@ -24,10 +24,10 @@ class GainEnergyAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：GainEnergyAction
-    功    能：初始化 GainEnergyAction 对象，接收目标、数值。
+    功    能：保存回能目标和增量。
     输入参数：target：实体编号；amount：本次数值变化量。
     返 回 值：无。
-    说    明：由 GainEnergyAction 提供，使用当前实例的状态。
+    说    明：执行时检查能量上限。
    ***************************************************************************/
   GainEnergyAction(EntityId target, std::int32_t amount)
       : target_(target), amount_(amount) {}
@@ -36,7 +36,7 @@ class GainEnergyAction final : public GameAction {
     功    能：在存活目标上应用实际回能并登记事件。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
     返 回 值：完成、取消或故障。
-    说    明：覆写基类的 advance 接口。
+    说    明：目标死亡或增量为零时跳过，溢出时报告故障。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override;
 
@@ -54,10 +54,10 @@ class HealAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：HealAction
-    功    能：初始化 HealAction 对象，接收目标、数值。
+    功    能：保存治疗目标和请求量。
     输入参数：target：实体编号；amount：本次数值变化量。
     返 回 值：无。
-    说    明：由 HealAction 提供，使用当前实例的状态。
+    说    明：实际回复量按执行时的生命缺口计算。
    ***************************************************************************/
   HealAction(EntityId target, std::int32_t amount)
       : target_(target), amount_(amount) {}
@@ -66,7 +66,7 @@ class HealAction final : public GameAction {
     功    能：计算实际恢复量并修改当前生命值。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
     返 回 值：完成、取消或故障。
-    说    明：覆写基类的 advance 接口。
+    说    明：仅实际回复生命时登记治疗事件。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override;
 
@@ -84,11 +84,11 @@ class RemoveStatusAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：RemoveStatusAction
-    功    能：初始化 RemoveStatusAction 对象，接收目标、类型、数量。
+    功    能：保存状态移除请求。
     输入参数：target：实体编号；type：状态类型编号；count：本次处理的数量；source：操作来源，
               默认为 std::nullopt。
     返 回 值：无。
-    说    明：由 RemoveStatusAction 提供，使用当前实例的状态。
+    说    明：来源用于判断是否受敌人转阶段保护限制。
    ***************************************************************************/
   RemoveStatusAction(EntityId target, StatusTypeId type,
                      std::optional<std::uint32_t> count,
@@ -99,7 +99,7 @@ class RemoveStatusAction final : public GameAction {
     功    能：执行指定状态清除或减层。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
     返 回 值：完成、取消或故障。
-    说    明：覆写基类的 advance 接口。
+    说    明：受转阶段保护的敌人忽略来自其他实体的清除。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override;
 
@@ -119,10 +119,10 @@ class AdjustNormalDrawAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：AdjustNormalDrawAction
-    功    能：初始化 AdjustNormalDrawAction 对象，接收目标、变化量。
+    功    能：保存常规抽牌数修正。
     输入参数：target：实体编号；delta：变化量。
     返 回 值：无。
-    说    明：由 AdjustNormalDrawAction 提供，使用当前实例的状态。
+    说    明：在轮初抽牌请求生效期间执行。
    ***************************************************************************/
   AdjustNormalDrawAction(EntityId target, std::int32_t delta)
       : target_(target), delta_(delta) {}
@@ -131,7 +131,7 @@ class AdjustNormalDrawAction final : public GameAction {
     功    能：修改已初始化的常规补牌数量。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
     返 回 值：完成、取消或故障。
-    说    明：覆写基类的 advance 接口。
+    说    明：需已有待处理的常规抽牌请求，修正量允许为负。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override;
 
