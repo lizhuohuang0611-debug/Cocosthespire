@@ -18,7 +18,7 @@ namespace cocosthespire {
 /***************************************************************************
   类型名称：TutorialRunContext
   功    能：保存教程场景共享的会话及进度。
-  说    明：包含 session、controller、exiting 字段。
+  说    明：场景切换时沿用同一教学控制器，退出标记用于协调离开流程。
  ***************************************************************************/
 struct TutorialRunContext {
   std::unique_ptr<GameSession> session;

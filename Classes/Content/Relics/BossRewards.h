@@ -53,8 +53,8 @@ constexpr battle::RelicDefinitionId GeneralBossRelicId(std::uint8_t number) {
 enum class BossRelicPool { Costly, Free, Exclusive };
 /***************************************************************************
   类型名称：BossRelicInfo
-  功    能：保存首领遗物信息相关的编号、名称、候选池。
-  说    明：包含 id、name、pool、boss 字段。
+  功    能：描述首领遗物及其来源。
+  说    明：所属牌池和首领决定该遗物的候选范围。
  ***************************************************************************/
 struct BossRelicInfo {
   battle::RelicDefinitionId id;
@@ -81,8 +81,8 @@ const BossRelicInfo* FindBossRelicInfo(battle::RelicDefinitionId id);
 
 /***************************************************************************
   类型名称：BossRewardPreview
-  功    能：保存首领奖励预览相关的金币、稀有牌选择、能否跳过牌。
-  说    明：包含 gold、rareCardChoices、canSkipCard、healToFull 字段。
+  功    能：展示击败首领后的奖励条件。
+  说    明：列出金币和稀有牌选择数量，另行标明能否跳过及是否回满生命。
  ***************************************************************************/
 struct BossRewardPreview {
   int gold = 50;
@@ -93,8 +93,8 @@ struct BossRewardPreview {
 
 /***************************************************************************
   类型名称：BossCardOffer
-  功    能：保存首领牌候选奖励相关的首领、选择、结算完成。
-  说    明：包含 boss、choices、resolved、selected 字段。
+  功    能：保存首领战后的选牌进度。
+  说    明：按首领关联本次候选，结算标记区分待选择与已处理。
  ***************************************************************************/
 struct BossCardOffer {
   StageBoss boss;
@@ -105,8 +105,8 @@ struct BossCardOffer {
 
 /***************************************************************************
   类型名称：BossStampTarget
-  功    能：保存首领状态标记目标相关的索引、原始。
-  说    明：包含 index、original 字段。
+  功    能：定位首领奖励作用的牌组条目。
+  说    明：同时保留原位置和牌面，便于提交时核对目标。
  ***************************************************************************/
 struct BossStampTarget {
   std::size_t index;
@@ -115,8 +115,8 @@ struct BossStampTarget {
 
 /***************************************************************************
   类型名称：BossRelicOffer
-  功    能：保存首领遗物候选相关的首领、遗物、状态标记目标集合。
-  说    明：通过 ValidStampSlots 提供相关操作。
+  功    能：保存首领遗物候选及其附加选择。
+  说    明：选定遗物后按可用目标检查牌组槽位。
  ***************************************************************************/
 struct BossRelicOffer {
   StageBoss boss;
@@ -149,8 +149,8 @@ std::optional<battle::DeckEntry> BossStampForm(battle::DeckEntry entry);
 
 /***************************************************************************
   类型名称：BossRelicChoice
-  功    能：保存首领遗物选择相关的遗物、升级复制。
-  说    明：包含 relic、upgradedCopy 字段。
+  功    能：记录玩家提交的首领遗物选择。
+  说    明：遗物编号和升级副本选项共同决定结算内容。
  ***************************************************************************/
 struct BossRelicChoice {
   battle::RelicDefinitionId relic;
@@ -162,7 +162,7 @@ struct BossRelicChoice {
 /***************************************************************************
   类型名称：BossRewards
   功    能：组织首领遗物奖励和牌组调整选项。
-  说    明：通过 Preview、OpenCards、ResolveCards 提供相关操作。
+  说    明：按首领生成奖励预览，分别处理选牌和遗物选择。
  ***************************************************************************/
 class BossRewards {
  public:

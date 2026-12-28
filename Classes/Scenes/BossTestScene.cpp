@@ -162,8 +162,8 @@ class BossTestLayer : public Layer {
 
   /***************************************************************************
     类型名称：EncounterOption
-    功    能：保存遭遇选项相关的遭遇、提示。
-    说    明：包含 encounter、hint 字段。
+    功    能：关联首领测试的遭遇选项和界面控件。
+    说    明：按所选遭遇更新按钮和提示。
    ***************************************************************************/
   struct EncounterOption {
     cts::content::BattleEncounter encounter;

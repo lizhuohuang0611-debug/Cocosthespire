@@ -21,8 +21,8 @@ inline constexpr int kCustomDeckLimit = 50;
 
 /***************************************************************************
   类型名称：BossTestConfig
-  功    能：描述独立首领测试模式的入场配置。
-  说    明：包含 encounter、character、seed、practice、custom 等字段。
+  功    能：配置独立首领测试的开场条件。
+  说    明：指定遭遇、角色与种子，练习标记和自定义配置控制入场方式。
  ***************************************************************************/
 struct BossTestConfig {
   cts::content::BattleEncounter encounter =

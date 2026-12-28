@@ -585,8 +585,8 @@ OnlinePlayerAdventureView ReadPlayerView(cts::protocol::BinaryReader& reader) {
 
 /***************************************************************************
   类型名称：EventDeckPrompt
-  功    能：保存事件牌组提示相关的选项、规则。
-  说    明：包含 option、rule 字段。
+  功    能：描述事件选牌请求。
+  说    明：按选项定位目标规则，约束可选择的牌组条目。
  ***************************************************************************/
 struct EventDeckPrompt {
   int option = -1;

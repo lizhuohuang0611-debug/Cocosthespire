@@ -35,8 +35,8 @@ enum class RoomError {
 
 /***************************************************************************
   类型名称：JoinOutcome
-  功    能：保存加入胜负相关的已接受、已恢复、原因。
-  说    明：包含 accepted、resumed、reason 字段。
+  功    能：记录访客加入房间的结果。
+  说    明：区分首次加入和恢复原席位，拒绝时提供原因。
  ***************************************************************************/
 struct JoinOutcome {
   bool accepted = false;
@@ -47,18 +47,18 @@ struct JoinOutcome {
 /***************************************************************************
   类型名称：RoomStateMachine
   功    能：管理席位加入、准备、开战和离开时的房间状态。
-  说    明：通过 JoinGuest、ReserveGuest、RestoreGuest 提供相关操作。
+  说    明：访客断线后可保留原席位，重连时核对凭证。
  ***************************************************************************/
 class RoomStateMachine {
  public:
   /***************************************************************************
     函数名称：RoomStateMachine
-    功    能：初始化 RoomStateMachine 对象，接收房间、房主名称、房主玩家。
+    功    能：管理席位加入、准备、开战和离开时的房间状态。
     输入参数：room：房间标识；hostName：房主显示名称；hostPlayer：房主玩家，
               默认为 protocol::kHostPlayer；guestPlayer：访客玩家，
               默认为 protocol::kGuestPlayer。
     返 回 值：无。
-    说    明：查询 RoomStateMachine 当前保存的数据。
+    说    明：访客断线后可保留原席位，重连时核对凭证。
    ***************************************************************************/
   RoomStateMachine(protocol::RoomId room, const std::string& hostName,
                    protocol::PlayerId hostPlayer = protocol::kHostPlayer,

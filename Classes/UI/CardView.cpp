@@ -75,8 +75,8 @@ void FitLabel(Label* label, float width, float height) {
 
 /***************************************************************************
   类型名称：NumberReplacement
-  功    能：保存编号替代项相关的开始、长度、文本。
-  说    明：包含 start、length、text、color 字段。
+  功    能：描述牌面文本中的数值替换。
+  说    明：原文本位置和长度定位替换范围，新文字与颜色用于渲染。
  ***************************************************************************/
 struct NumberReplacement {
   std::size_t start = 0;
