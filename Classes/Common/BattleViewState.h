@@ -5,7 +5,6 @@
             主要使用 GameTypes 中的声明。
   说    明：使用 GameTypes 定义的类型表达应用公共层数据。
  ***************************************************************************/
-// 战斗的只读快照与事件
 #ifndef COCOSTHESPIRE_FRAMEWORK_BATTLE_VIEW_STATE_H_
 #define COCOSTHESPIRE_FRAMEWORK_BATTLE_VIEW_STATE_H_
 

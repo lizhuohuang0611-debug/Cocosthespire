@@ -983,7 +983,6 @@ void BattleFacadeAdapter::Poll() {
  ***************************************************************************/
 std::uint64_t BattleFacadeAdapter::Revision() const { return revision_; }
 
-// 只有新出牌或新的等待请求才能推进提示；GetState、翻页、重发和拒绝不消耗步骤。
 /***************************************************************************
   函数名称：BattleFacadeAdapter::TrackChoice
   功    能：跟踪卡牌选择来源和当前请求。

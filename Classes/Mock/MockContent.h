@@ -4,7 +4,6 @@
   调用关系：MockBattleFacade 引用本文件的声明，主要使用 GameTypes 中的声明。
   说    明：具体实现位于 MockContent.cpp，调用方通过本文件使用模拟实现接口。
  ***************************************************************************/
-// 模拟战斗使用的内容表。
 #ifndef COCOSTHESPIRE_MOCK_MOCK_CONTENT_H_
 #define COCOSTHESPIRE_MOCK_MOCK_CONTENT_H_
 

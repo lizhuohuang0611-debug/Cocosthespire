@@ -4,10 +4,6 @@
   调用关系：由测试目标编译，通过用例调用被测接口，主要使用 ActionQueue、TestSupport 中的声明。
   说    明：通过构造测试输入并核对结果检查测试用例。
  ***************************************************************************/
-// 文件职责：测试 FIFO、智能指针所有权、对象析构及非法入队处理。
-// 调用关系：TestMain.cpp 调用 runActionQueueTests()；测试用行为只验证
-// 队列，不实现任何正式游戏规则。
-
 #include "Battle/Actions/ActionQueue.h"
 
 #include <memory>

@@ -76,13 +76,12 @@ class BattleEventDispatcher {
   void RecordCardPlayed(const BattleState& state, PlayerId owner,
                         CardInstanceId id, int cost);
 
-  // 编号前保留公开变化，汇总需要隐藏的结果。
   /***************************************************************************
     函数名称：FinalizeCardChanges
-    功    能：完成牌变化。
+    功    能：整理本批次的卡牌变化。
     输入参数：state：战斗状态。
     返 回 值：无。
-    说    明：由 BattleEventDispatcher 实现，调用方按当前会话状态调用。
+    说    明：在分配事件序号前保留公开变化，汇总需要隐藏的结果。
    ***************************************************************************/
   void FinalizeCardChanges(const BattleState& state);
 

@@ -4,7 +4,6 @@
   调用关系：场景工厂创建战斗图层，图层使用 IBattleFacade 查询状态并提交操作。
   说    明：手牌、敌人和状态栏由场景组织，结算由实际战斗客户端处理。
  ***************************************************************************/
-// 战斗界面：组装 HUD、把手势翻译成命令、按事件播动画
 #ifndef COCOSTHESPIRE_SCENES_BATTLE_SCENE_H_
 #define COCOSTHESPIRE_SCENES_BATTLE_SCENE_H_
 

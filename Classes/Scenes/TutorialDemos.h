@@ -1,10 +1,9 @@
 /***************************************************************************
   文件名称：TutorialDemos.h
-  功    能：提供教程演示的界面入口。
-  调用关系：MainMenuScene、TutorialCombatDemo、TutorialRouteDemo 引用本文件的声明。
-  说    明：定义游戏场景使用的教程Demos数据。
+  功    能：提供教程中的战斗和地图演示入口。
+  调用关系：教程界面创建演示节点，演示逻辑使用独立的图层和控件。
+  说    明：演示不创建冒险或战斗状态。
  ***************************************************************************/
-// 新手教程的独立演示，不创建冒险或战斗状态。
 #ifndef COCOSTHESPIRE_SCENES_TUTORIAL_DEMOS_H_
 #define COCOSTHESPIRE_SCENES_TUTORIAL_DEMOS_H_
 

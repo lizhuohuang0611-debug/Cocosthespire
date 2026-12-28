@@ -5,11 +5,6 @@
             主要使用 DamageResolver、ActionContext、ActionExecutor 中的声明。
   说    明：通过构造测试输入并核对结果检查测试用例。
  ***************************************************************************/
-// 文件职责：验证伤害规则及真实 DamageAction 与执行器的协作。
-// 调用关系：TestMain.cpp 调用 runDamageTests()；前半部分直接调用
-// DamageResolver 检查计算结果，后半部分通过 ActionExecutor 执行行为。
-// 本文件只属于 cts_core_tests，不会被编译进正式游戏的 Core 静态库。
-
 #include "Battle/Systems/DamageResolver.h"
 
 #include <limits>

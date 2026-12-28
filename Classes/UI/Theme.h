@@ -5,7 +5,6 @@
             主要使用 GameTypes 中的声明。
   说    明：具体实现位于 Theme.cpp，调用方通过本文件使用界面控件接口。
  ***************************************************************************/
-// 统一视觉规范：配色、字体、圆角绘制、按钮、背景
 #ifndef COCOSTHESPIRE_UI_THEME_H_
 #define COCOSTHESPIRE_UI_THEME_H_
 

@@ -4,7 +4,6 @@
   调用关系：BattleScene、MapScene、RewardScene 引用本文件的声明。
   说    明：具体实现位于 HealthBar.cpp，调用方通过本文件使用界面控件接口。
  ***************************************************************************/
-// 血条 + 护盾徽章
 #ifndef COCOSTHESPIRE_UI_HEALTH_BAR_H_
 #define COCOSTHESPIRE_UI_HEALTH_BAR_H_
 

@@ -4,7 +4,6 @@
   调用关系：BattleScene、TutorialCombatDemo 引用本文件的声明。
   说    明：具体实现位于 EnergyOrb.cpp，调用方通过本文件使用界面控件接口。
  ***************************************************************************/
-// 能量球
 #ifndef COCOSTHESPIRE_UI_ENERGY_ORB_H_
 #define COCOSTHESPIRE_UI_ENERGY_ORB_H_
 
