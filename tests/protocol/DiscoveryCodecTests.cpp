@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：DiscoveryCodecTests.cpp
+  功    能：验证发现编解码相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 DiscoveryCodec、DiscoveryTypes、TestSupport 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -13,21 +20,49 @@ namespace {
 
 using namespace cts::protocol;
 
+/***************************************************************************
+  函数名称：AppendU16
+  功    能：追加U16。
+  输入参数：bytes：待处理的字节序列；value：接收解码结果的16 位无符号整数。
+  返 回 值：无。
+  说    明：供发现编解码相关用例使用。
+ ***************************************************************************/
 void AppendU16(std::vector<std::uint8_t>& bytes, std::uint16_t value) {
   bytes.push_back(static_cast<std::uint8_t>(value & 0xFFu));
   bytes.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFFu));
 }
 
+/***************************************************************************
+  函数名称：AppendU64
+  功    能：追加U64。
+  输入参数：bytes：待处理的字节序列；value：接收解码结果的64 位无符号整数。
+  返 回 值：无。
+  说    明：供发现编解码相关用例使用。
+ ***************************************************************************/
 void AppendU64(std::vector<std::uint8_t>& bytes, std::uint64_t value) {
   for (int i = 0; i < 8; ++i) {
     bytes.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFu));
   }
 }
 
+/***************************************************************************
+  函数名称：AppendText
+  功    能：追加文本。
+  输入参数：bytes：待处理的字节序列；text：待处理的文本。
+  返 回 值：无。
+  说    明：供发现编解码相关用例使用。
+ ***************************************************************************/
 void AppendText(std::vector<std::uint8_t>& bytes, const std::string& text) {
   bytes.insert(bytes.end(), text.begin(), text.end());
 }
 
+/***************************************************************************
+  函数名称：QueryBytes
+  功    能：取得查询字节。
+  输入参数：queryId：发现请求的查询编号。
+  返 回 值：字节列表。
+  说    明：处理过程中调用 AppendText、AppendU16、AppendU64。
+ ***************************************************************************/
 std::vector<std::uint8_t> QueryBytes(std::uint64_t queryId) {
   std::vector<std::uint8_t> bytes;
   AppendText(bytes, "CTSD");
@@ -37,6 +72,15 @@ std::vector<std::uint8_t> QueryBytes(std::uint64_t queryId) {
   return bytes;
 }
 
+/***************************************************************************
+  函数名称：ReplyBytes
+  功    能：取得答复字节。
+  输入参数：queryId：发现请求的查询编号；roomId：当前房间编号；tcpPort：TCP端口；
+            playerCount：参与人数；maxPlayers：最大玩家；phase：当前战斗阶段；
+            roomName：房间名称；hostName：房主显示名称。
+  返 回 值：字节列表。
+  说    明：处理过程中调用 AppendText、AppendU16、AppendU64。
+ ***************************************************************************/
 std::vector<std::uint8_t> ReplyBytes(
     std::uint64_t queryId, std::uint64_t roomId, std::uint16_t tcpPort,
     std::uint8_t playerCount, std::uint8_t maxPlayers, std::uint8_t phase,
@@ -60,12 +104,26 @@ std::vector<std::uint8_t> ReplyBytes(
   return bytes;
 }
 
+/***************************************************************************
+  函数名称：Decode
+  功    能：计算发现解码状态中的解码。
+  输入参数：bytes：待处理的字节序列；out：接收发现数据包的输出位置，通过引用传入。
+  返 回 值：发现解码状态。
+  说    明：处理过程中调用 DecodeDiscoveryPacket。
+ ***************************************************************************/
 DiscoveryDecodeStatus Decode(const std::vector<std::uint8_t>& bytes,
                              DiscoveryPacket& out) {
   return DecodeDiscoveryPacket(bytes.empty() ? nullptr : bytes.data(),
                                bytes.size(), out);
 }
 
+/***************************************************************************
+  函数名称：ValidReply
+  功    能：检查答复是否合法。
+  输入参数：无。
+  返 回 值：发现答复。
+  说    明：供发现编解码相关用例使用。
+ ***************************************************************************/
 DiscoveryReply ValidReply() {
   DiscoveryReply reply;
   reply.queryId = 0x0102030405060708ULL;
@@ -79,6 +137,13 @@ DiscoveryReply ValidReply() {
   return reply;
 }
 
+/***************************************************************************
+  函数名称：TestQueryLayoutAndRoundTrip
+  功    能：验证查询布局与轮次行程的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Check、EncodeDiscoveryQuery、DecodeDiscoveryPacket。
+ ***************************************************************************/
 bool TestQueryLayoutAndRoundTrip() {
   bool ok = true;
   DiscoveryQuery query;
@@ -102,6 +167,13 @@ bool TestQueryLayoutAndRoundTrip() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：TestReplyLayoutAndRoundTrip
+  功    能：验证答复布局与轮次行程的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ValidReply、Check、EncodeDiscoveryReply。
+ ***************************************************************************/
 bool TestReplyLayoutAndRoundTrip() {
   bool ok = true;
   DiscoveryReply reply = ValidReply();
@@ -155,6 +227,13 @@ bool TestReplyLayoutAndRoundTrip() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：TestUtf8AndNameLimits
+  功    能：验证UTF8与名称限制的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Check、IsValidDiscoveryName、ValidReply。
+ ***************************************************************************/
 bool TestUtf8AndNameLimits() {
   bool ok = true;
   const std::string chinese =
@@ -221,6 +300,13 @@ bool TestUtf8AndNameLimits() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：TestEncodeFieldValidation
+  功    能：验证编码字段校验的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Check、EncodeDiscoveryQuery、ValidReply。
+ ***************************************************************************/
 bool TestEncodeFieldValidation() {
   bool ok = true;
   std::vector<std::uint8_t> bytes;
@@ -265,6 +351,13 @@ bool TestEncodeFieldValidation() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：TestDecodeStructuralErrors
+  功    能：验证解码结构错误的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Check、DecodeDiscoveryPacket、Decode。
+ ***************************************************************************/
 bool TestDecodeStructuralErrors() {
   bool ok = true;
   DiscoveryPacket packet;
@@ -359,6 +452,13 @@ bool TestDecodeStructuralErrors() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：TestDecodeFieldAndUtf8Errors
+  功    能：验证解码字段与UTF8错误的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Check、Decode、ReplyBytes。
+ ***************************************************************************/
 bool TestDecodeFieldAndUtf8Errors() {
   bool ok = true;
   DiscoveryPacket packet;
@@ -401,6 +501,13 @@ bool TestDecodeFieldAndUtf8Errors() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RunDiscoveryCodecTests
+  功    能：执行发现编解码测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 TestQueryLayoutAndRoundTrip、TestReplyLayoutAndRoundTrip、TestUtf8AndNameLimits。
+ ***************************************************************************/
 bool RunDiscoveryCodecTests() {
   bool ok = true;
   ok = TestQueryLayoutAndRoundTrip() && ok;

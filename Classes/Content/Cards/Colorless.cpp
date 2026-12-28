@@ -1,16 +1,43 @@
+/***************************************************************************
+  文件名称：Colorless.cpp
+  功    能：实现登记无色牌及其特殊操作。
+  调用关系：由游戏内容模块编译，主要使用 Definitions、CardPiles 中的声明。
+  说    明：本文件属于游戏内容模块，负责登记无色牌及其特殊操作。
+ ***************************************************************************/
 #include "Content/Cards/Definitions.h"
 #include "Model/CardPiles.h"
 
 namespace cts::content::cards {
 namespace {
+/***************************************************************************
+  类型名称：Op
+  功    能：为操作定义类型别名。
+  说    明：对应 battle::ColorlessOperation，用于游戏内容中的操作。
+ ***************************************************************************/
 using Op = battle::ColorlessOperation;
 
+/***************************************************************************
+  函数名称：ColorlessEffect
+  功    能：构造无色牌效果的效果规格。
+  输入参数：operation：操作；amount：本次数值变化量，默认为 0；upgraded：是否使用升级形态，
+            默认为 false。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec ColorlessEffect(Op operation, int amount = 0,
                                     bool upgraded = false) {
   return {TargetBinding::Actor,
           battle::ColorlessOperationSpec{operation, amount, upgraded}};
 }
 
+/***************************************************************************
+  函数名称：ColorlessTrigger
+  功    能：构造无色牌触发器的效果规格。
+  输入参数：timing：触发时机；response：触发后的响应方式；filter：筛选，
+            默认为 battle::CardClass::Other。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec ColorlessTrigger(
     battle::CardTiming timing, battle::CardResponse response,
     battle::CardClass filter = battle::CardClass::Other) {
@@ -19,6 +46,13 @@ PrimitiveEffectSpec ColorlessTrigger(
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：Colorless
+  功    能：登记无色牌的卡牌条目。
+  输入参数：cards：参与处理的卡牌集合。
+  返 回 值：无。
+  说    明：处理过程中调用 cards.Add、Exhaust、Enemy。
+ ***************************************************************************/
 void Colorless(Pool cards) {
   // 沿用文档 Cxxx 编号；移除和暂停的 24 项不进目录。
   cards.Add(1, "黑暗镣铐", Skill, Uncommon,

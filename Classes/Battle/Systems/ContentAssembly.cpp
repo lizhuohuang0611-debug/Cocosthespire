@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：ContentAssembly.cpp
-  功    能：实现内容查询、校验、角色与遗物钩子登记及策略装配。
+  功    能：实现校验内容引用，装配玩家、敌人及开场战斗数据。
   调用关系：可信开战装配层在建堆后、首轮之前调用。
-  说    明：拒绝尚未支持的卡牌效果；没有对 BattleState 的写入。
+  说    明：拒绝尚未支持的卡牌效果；没有对BattleState的写入。
  ***************************************************************************/
 #include "Battle/Systems/ContentAssembly.h"
 
@@ -21,8 +21,8 @@ namespace {
 /***************************************************************************
   函数名称：Unique
   功    能：按成员键查找唯一绑定。
-  输入参数：items：绑定列表；key：键；member：成员指针。
-  返 回 值：唯一匹配的地址，否则 nullptr。
+  输入参数：items：绑定列表；key：查找条目使用的键；未命名参数：键。
+  返 回 值：唯一匹配的地址，否则nullptr。
   说    明：只在本次组装内读取。
  ***************************************************************************/
 template <typename T, typename Key>
@@ -42,9 +42,9 @@ const T* Unique(const std::vector<T>& items, Key key, Key T::* member) {
 /***************************************************************************
   函数名称：ValidForm
   功    能：预检查卡牌费用、目标规则与已支持的基础效果。
-  输入参数：form：普通或升级形态。
-  返 回 值：支持则 true。
-  说    明：占位 ID 仅用于解析器形状检查；不创建真实状态、不执行行为。
+  输入参数：form：普通或升级形态；registry：供查找定义和规则的内容注册表。
+  返 回 值：支持则true。
+  说    明：占位ID仅用于解析器形状检查；不创建真实状态、不执行行为。
  ***************************************************************************/
 bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
   // 只接受核心已知的条件；不在装配时判断尚未开始的牌堆状态。
@@ -89,9 +89,9 @@ bool ValidForm(const CardForm& form, const ContentRegistry& registry) {
 /***************************************************************************
   函数名称：ContentAssembly::ValidateCardDefinition
   功    能：复用正式开场的形态检查，验证新登记的卡牌定义。
-  输入参数：definition、registry。
-  返 回 值：普通形态及存在的升级形态全部合法为 true。
-  说    明：只做解析预检，不改变 RNG、资源或行为队列。
+  输入参数：definition：卡牌定义；registry：供查找定义和规则的内容注册表。
+  返 回 值：普通形态及存在的升级形态全部合法为true。
+  说    明：只做解析预检，不改变RNG、资源或行为队列。
  ***************************************************************************/
 bool ContentAssembly::ValidateCardDefinition(const CardDefinition& definition,
                                              const ContentRegistry& registry) {
@@ -101,9 +101,10 @@ bool ContentAssembly::ValidateCardDefinition(const CardDefinition& definition,
 
 /***************************************************************************
   函数名称：ContentAssembly::Build
-  功    能：在正式开场前将内容定义组装为 TurnConfig。
-  输入参数：state、registry、席位和敌人绑定、种子。
-  返 回 值：完整配置或 nullopt。
+  功    能：在正式开场前将内容定义组装为TurnConfig。
+  输入参数：state：战斗状态；registry：供查找定义和规则的内容注册表；seats：各席位的角色和初始资源；
+            enemies：敌人；seed：用于复现随机序列的种子。
+  返 回 值：完整配置或nullopt。
   说    明：按权威席位顺序注册角色钩子，再按遗物输入顺序注册。
  ***************************************************************************/
 std::optional<TurnConfig> ContentAssembly::Build(

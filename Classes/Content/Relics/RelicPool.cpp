@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：RelicPool.cpp
+  功    能：实现根据已展示记录和房间条件筛选遗物候选。
+  调用关系：AdventureResources、AdventureSave、EventCatalog 引用本文件的实现，
+            主要使用 BattleRelics、BossRewards 中的声明。
+  说    明：对应 RelicPool.h 的接口，文件内辅助逻辑服务于根据已展示记录和房间条件筛选遗物候选。
+ ***************************************************************************/
 #include "Content/Relics/RelicPool.h"
 
 #include <algorithm>
@@ -12,6 +19,13 @@ namespace {
 using battle::DecisionRandom;
 using battle::RelicDefinitionId;
 
+/***************************************************************************
+  函数名称：Eligible
+  功    能：符合条件。
+  输入参数：item：物品；c：遗物上下文参数。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 CommonRelic、RareRelic、ShopRelic。
+ ***************************************************************************/
 bool Eligible(const RelicInfo& item, const RelicContext& c) {
   if (item.character && item.character != c.character) return false;
   switch (item.id) {
@@ -64,6 +78,13 @@ bool Eligible(const RelicInfo& item, const RelicContext& c) {
   }
 }
 
+/***************************************************************************
+  函数名称：Tier
+  功    能：按稀有度确定遗物档位。
+  输入参数：rarity：稀有度。
+  返 回 值：档位。
+  说    明：用于游戏内容中的根据已展示记录和房间条件筛选遗物候选。
+ ***************************************************************************/
 int Tier(Rarity rarity) {
   switch (rarity) {
     case Rarity::Common:
@@ -77,6 +98,13 @@ int Tier(Rarity rarity) {
   }
 }
 
+/***************************************************************************
+  函数名称：Price
+  功    能：计算遗物的交易价格。
+  输入参数：id：遗物定义编号；random：用于候选抽取的随机源。
+  返 回 值：数值，未取得结果时为空。
+  说    明：处理过程中调用 FindRelicInfo、Tier、random.uniformIndex。
+ ***************************************************************************/
 std::optional<int> Price(RelicDefinitionId id, DecisionRandom& random) {
   if (id == kRelicPlaceholder) return 150;
   const auto* info = FindRelicInfo(id);
@@ -91,6 +119,13 @@ std::optional<int> Price(RelicDefinitionId id, DecisionRandom& random) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：HasRelicEffect
+  功    能：检查是否存在遗物效果。
+  输入参数：id：遗物定义编号。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 FindRelicInfo、FindBattleRelic、RareRelic。
+ ***************************************************************************/
 bool HasRelicEffect(RelicDefinitionId id) {
   // 专属首领遗物在独立的奖励系统中，不属于此处的常规/商店来源。
   if (!FindRelicInfo(id)) return false;
@@ -129,6 +164,13 @@ bool HasRelicEffect(RelicDefinitionId id) {
   }
 }
 
+/***************************************************************************
+  函数名称：CanCopyRelicDeckCard
+  功    能：判断能否复制遗物牌组牌。
+  输入参数：entry：当前记录。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 FindCardInfo、card->CanPlayForm。
+ ***************************************************************************/
 bool CanCopyRelicDeckCard(const battle::DeckEntry& entry) {
   const auto* card = FindCardInfo(entry.definition);
   if (!card || !card->CanPlayForm(entry.upgraded)) return false;
@@ -136,6 +178,13 @@ bool CanCopyRelicDeckCard(const battle::DeckEntry& entry) {
   return !def.base.deckBound && (!entry.upgraded || !def.upgraded->deckBound);
 }
 
+/***************************************************************************
+  函数名称：CanTradeInRelic
+  功    能：判断能否交易中的遗物。
+  输入参数：id：遗物定义编号。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 CommonRelic。
+ ***************************************************************************/
 bool CanTradeInRelic(RelicDefinitionId id) {
   switch (id) {
     case CommonRelic(1):
@@ -152,6 +201,13 @@ bool CanTradeInRelic(RelicDefinitionId id) {
   }
 }
 
+/***************************************************************************
+  函数名称：ShopPrice
+  功    能：取得商店价格。
+  输入参数：price：价格；membership：是否归属；halfPriceCard：是否half价格牌。
+  返 回 值：商店价格。
+  说    明：用于游戏内容中的根据已展示记录和房间条件筛选遗物候选。
+ ***************************************************************************/
 int ShopPrice(int price, bool membership, bool halfPriceCard) {
   if (price <= 0) return 0;
   const int divisor = (membership ? 2 : 1) * (halfPriceCard ? 2 : 1);
@@ -160,14 +216,35 @@ int ShopPrice(int price, bool membership, bool halfPriceCard) {
   return std::max(1, static_cast<int>(rounded));
 }
 
+/***************************************************************************
+  函数名称：RelicSlot::Price
+  功    能：计算遗物的交易价格。
+  输入参数：membership：是否归属。
+  返 回 值：价格。
+  说    明：处理过程中调用 ShopPrice。
+ ***************************************************************************/
 int RelicSlot::Price(bool membership) const {
   return ShopPrice(price, membership);
 }
 
+/***************************************************************************
+  函数名称：RelicPool::MarkShown
+  功    能：标记已显示。
+  输入参数：id：遗物定义编号。
+  返 回 值：无。
+  说    明：由 RelicPool 提供，使用当前实例的状态。
+ ***************************************************************************/
 void RelicPool::MarkShown(RelicDefinitionId id) {
   if (id != kRelicPlaceholder) seen_.insert(id);
 }
 
+/***************************************************************************
+  函数名称：RelicPool::Candidates
+  功    能：筛选当前条件下可用的候选项。
+  输入参数：context：本次操作的上下文；source：操作来源；scope：范围。
+  返 回 值：常规遗物候选列表。
+  说    明：处理过程中调用 RelicCatalog、unavailable、Eligible。
+ ***************************************************************************/
 std::vector<RegularRelicCandidate> RelicPool::Candidates(
     const RelicContext& context, RelicSource source, RelicScope scope) const {
   std::vector<RegularRelicCandidate> result;
@@ -193,6 +270,13 @@ std::vector<RegularRelicCandidate> RelicPool::Candidates(
   return result;
 }
 
+/***************************************************************************
+  函数名称：RelicPool::HasUncommon
+  功    能：检查是否存在罕见。
+  输入参数：context：本次操作的上下文。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 Candidates。
+ ***************************************************************************/
 bool RelicPool::HasUncommon(const RelicContext& context) const {
   const auto pool = Candidates(context, RelicSource::Regular);
   return std::any_of(pool.begin(), pool.end(), [](const auto& entry) {
@@ -200,6 +284,13 @@ bool RelicPool::HasUncommon(const RelicContext& context) const {
   });
 }
 
+/***************************************************************************
+  函数名称：DrawRegularRelic
+  功    能：抽牌常规遗物。
+  输入参数：room：房间标识；candidates：候选；random：用于候选抽取的随机源。
+  返 回 值：遗物定义编号，未取得结果时为空。
+  说    明：处理过程中调用 Tier、random.uniformIndex。
+ ***************************************************************************/
 std::optional<RelicDefinitionId> DrawRegularRelic(
     RelicRoom room, const std::vector<RegularRelicCandidate>& candidates,
     DecisionRandom& random) {
@@ -253,6 +344,13 @@ std::optional<RelicDefinitionId> DrawRegularRelic(
   return std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：RelicPool::Draw
+  功    能：按房间来源和候选范围抽取遗物。
+  输入参数：room：房间标识；context：本次操作的上下文；random：用于候选抽取的随机源；scope：范围。
+  返 回 值：遗物候选，无法生成时为空。
+  说    明：依据房间和玩家资源过滤可用遗物。
+ ***************************************************************************/
 std::optional<RelicOffer> RelicPool::Draw(RelicRoom room,
                                           const RelicContext& context,
                                           DecisionRandom& random,

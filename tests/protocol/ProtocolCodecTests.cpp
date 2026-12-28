@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：ProtocolCodecTests.cpp
+  功    能：验证协议编解码相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 BinaryReader、BinaryWriter、Codec 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -14,6 +21,13 @@ namespace {
 
 using namespace cts::protocol;
 
+/***************************************************************************
+  函数名称：MakeSnapshot
+  功    能：计算战斗快照中的构造快照。
+  输入参数：无。
+  返 回 值：当前发布状态的快照副本。
+  说    明：供协议编解码相关用例使用。
+ ***************************************************************************/
 BattleSnapshot MakeSnapshot() {
   BattleSnapshot snapshot;
   snapshot.stamp.battle = BattleId{7};
@@ -86,6 +100,13 @@ BattleSnapshot MakeSnapshot() {
   return snapshot;
 }
 
+/***************************************************************************
+  函数名称：MakeFrame
+  功    能：构造状态帧。
+  输入参数：无。
+  返 回 值：战斗帧。
+  说    明：处理过程中调用 MakeSnapshot。
+ ***************************************************************************/
 BattleFrame MakeFrame() {
   BattleFrame frame;
   frame.snapshot = MakeSnapshot();
@@ -167,6 +188,13 @@ BattleFrame MakeFrame() {
   return frame;
 }
 
+/***************************************************************************
+  函数名称：MakeSetup
+  功    能：构造入场配置。
+  输入参数：无。
+  返 回 值：入场配置。
+  说    明：供协议编解码相关用例使用。
+ ***************************************************************************/
 BattleSetup MakeSetup() {
   BattleSetup setup;
   setup.battle = BattleId{7};
@@ -189,6 +217,13 @@ BattleSetup MakeSetup() {
   return setup;
 }
 
+/***************************************************************************
+  函数名称：MakeRoomState
+  功    能：构造房间状态。
+  输入参数：无。
+  返 回 值：房间状态。
+  说    明：供协议编解码相关用例使用。
+ ***************************************************************************/
 RoomState MakeRoomState() {
   RoomState state;
   state.room = 99;
@@ -199,6 +234,13 @@ RoomState MakeRoomState() {
   return state;
 }
 
+/***************************************************************************
+  函数名称：MakeEnvelope
+  功    能：构造命令封装。
+  输入参数：command：待提交的战斗操作；id：待定位的命令编号；sequence：消息序号。
+  返 回 值：命令及其序号。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 CommandEnvelope MakeEnvelope(BattleCommand command, CommandId id,
                              ClientSequence sequence) {
   CommandEnvelope envelope;
@@ -212,6 +254,13 @@ CommandEnvelope MakeEnvelope(BattleCommand command, CommandId id,
   return envelope;
 }
 
+/***************************************************************************
+  函数名称：RoundTrips
+  功    能：轮次行程。
+  输入参数：message：用于定位测试用例的提示文本；name：标识对象的名称。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 EncodeMessage、decoder.Append、decoder.Next。
+ ***************************************************************************/
 bool RoundTrips(const Message& message, const std::string& name) {
   std::vector<std::uint8_t> bytes = EncodeMessage(message);
   FrameDecoder decoder;
@@ -238,6 +287,13 @@ bool RoundTrips(const Message& message, const std::string& name) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RunProtocolCodecTests
+  功    能：执行协议编解码测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 MakeFrame、MakeSnapshot、MakeSetup。
+ ***************************************************************************/
 bool RunProtocolCodecTests() {
   bool passed = true;
 

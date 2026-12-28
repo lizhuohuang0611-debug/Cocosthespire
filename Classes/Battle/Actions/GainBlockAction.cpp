@@ -1,7 +1,7 @@
 /***************************************************************************
   文件名称：GainBlockAction.cpp
-  功    能：执行具体格挡变化。
-  调用关系：ActionExecutor 调用 GainBlockAction::advance。
+  功    能：实现根据目标和效果参数结算格挡。
+  调用关系：ActionExecutor调用GainBlockAction::advance。
   说    明：状态修改发生在执行器内；敌人和玩家使用同一格挡规则。
  ***************************************************************************/
 
@@ -21,9 +21,9 @@ namespace cts::battle {
 /***************************************************************************
   函数名称：GainBlockAction::GainBlockAction
   功    能：初始化行为参数。
-  输入参数：target：目标；amount：格挡量。
+  输入参数：target：实体编号；amount：本次数值变化量；card_modifier：是否应用卡牌修正。
   返 回 值：无。
-  说    明：ID 和数值按值保存。
+  说    明：ID和数值按值保存。
  ***************************************************************************/
 GainBlockAction::GainBlockAction(EntityId target, std::int32_t amount,
                                  bool card_modifier)
@@ -32,9 +32,9 @@ GainBlockAction::GainBlockAction(EntityId target, std::int32_t amount,
 /***************************************************************************
   函数名称：GainBlockAction::advance
   功    能：找到唯一目标，检查数值后增加格挡。
-  输入参数：context：执行上下文；恢复输入不用。
+  输入参数：context：执行上下文；未命名的恢复输入：本步不读取选择结果。
   返 回 值：完成、取消或故障。
-  说    明：通过 int 指针指向原始 block 字段，不保存跨行为引用。
+  说    明：通过int指针指向原始block字段，不保存跨行为引用。
  ***************************************************************************/
 StepResult GainBlockAction::advance(ActionContext& context,
                                     const ResumeInput&) {

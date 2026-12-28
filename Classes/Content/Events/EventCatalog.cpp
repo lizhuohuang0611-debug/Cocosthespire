@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：EventCatalog.cpp
+  功    能：实现维护事件选项、出现条件和目标限制。
+  调用关系：RelicInfo、TutorialScenario、EventRun 引用本文件的实现，
+            主要使用 CardRewards、Monsters、RelicPool 中的声明。
+  说    明：对应 EventCatalog.h 的接口，文件内辅助逻辑服务于维护事件选项、出现条件和目标限制。
+ ***************************************************************************/
 #include "Content/Events/EventCatalog.h"
 
 #include <algorithm>
@@ -11,6 +18,13 @@ namespace cts::content {
 using battle::DeckEntry;
 using battle::RelicDefinitionId;
 
+/***************************************************************************
+  函数名称：FindEventEncounter
+  功    能：查找事件遭遇。
+  输入参数：id：事件编号；stage：当前章节；rematch：是否重赛。
+  返 回 值：怪物遭遇指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 FindMonsterEncounter。
+ ***************************************************************************/
 const MonsterEncounter* FindEventEncounter(EventId id, int stage,
                                            bool rematch) {
   if (stage < 1 || stage > 3) return nullptr;
@@ -27,12 +41,26 @@ const MonsterEncounter* FindEventEncounter(EventId id, int stage,
   return FindMonsterEncounter({EncounterPool::Weak, stage, 3});  // W03/W07/W11
 }
 
+/***************************************************************************
+  函数名称：ArenaOptions
+  功    能：取得竞技场选项。
+  输入参数：rematch：是否重赛。
+  返 回 值：array字符串视图2。
+  说    明：用于游戏内容中的维护事件选项、出现条件和目标限制。
+ ***************************************************************************/
 std::array<std::string_view, 2> ArenaOptions(bool rematch) {
   if (rematch)
     return {"收手：每人获得 45 金币。", "加赛：获胜后每人获得 1 件罕见遗物。"};
   return {"登台：获胜后可领 45 金币或选择加赛。", "离开。"};
 }
 
+/***************************************************************************
+  函数名称：EventCatalog
+  功    能：取得事件目录。
+  输入参数：无。
+  返 回 值：事件信息列表的引用。
+  说    明：处理过程中调用 ArenaOptions。
+ ***************************************************************************/
 const std::vector<EventInfo>& EventCatalog() {
   constexpr auto Solo = EventDecision::Solo;
   constexpr auto Together = EventDecision::Together;
@@ -304,6 +332,13 @@ const std::vector<EventInfo>& EventCatalog() {
   return events;
 }
 
+/***************************************************************************
+  函数名称：FindEvent
+  功    能：计算事件信息中的查找事件。
+  输入参数：id：事件编号。
+  返 回 值：事件信息指针。
+  说    明：处理过程中调用 EventCatalog。
+ ***************************************************************************/
 const EventInfo* FindEvent(EventId id) {
   const auto& events = EventCatalog();
   const auto it = std::find_if(events.begin(), events.end(),
@@ -311,6 +346,13 @@ const EventInfo* FindEvent(EventId id) {
   return it == events.end() ? nullptr : &*it;
 }
 
+/***************************************************************************
+  函数名称：EventRelics
+  功    能：取得事件遗物。
+  输入参数：无。
+  返 回 值：array事件遗物信息9的引用。
+  说    明：用于游戏内容中的维护事件选项、出现条件和目标限制。
+ ***************************************************************************/
 const std::array<EventRelicInfo, 9>& EventRelics() {
   static constexpr std::array<EventRelicInfo, 9> relics{{
       {RelicDefinitionId{4001}, "回照灯", EventId::Y01},
@@ -326,6 +368,13 @@ const std::array<EventRelicInfo, 9>& EventRelics() {
   return relics;
 }
 
+/***************************************************************************
+  函数名称：FindEventRelic
+  功    能：查找事件遗物。
+  输入参数：id：遗物定义编号。
+  返 回 值：事件遗物信息指针。
+  说    明：处理过程中调用 EventRelics。
+ ***************************************************************************/
 const EventRelicInfo* FindEventRelic(RelicDefinitionId id) {
   const auto& relics = EventRelics();
   const auto it = std::find_if(relics.begin(), relics.end(),
@@ -333,6 +382,13 @@ const EventRelicInfo* FindEventRelic(RelicDefinitionId id) {
   return it == relics.end() ? nullptr : &*it;
 }
 
+/***************************************************************************
+  函数名称：EventSalePrice
+  功    能：取得事件出售价格。
+  输入参数：player：玩家冒险数据；entry：当前记录；duo：是否双人。
+  返 回 值：事件出售价格。
+  说    明：处理过程中调用 FindCardInfo、card->IsCharacterReward、card->CanPlayForm。
+ ***************************************************************************/
 int EventSalePrice(const EventPlayer& player, const DeckEntry& entry,
                    bool duo) {
   const auto* card = FindCardInfo(entry.definition);
@@ -346,6 +402,13 @@ int EventSalePrice(const EventPlayer& player, const DeckEntry& entry,
   return player.gold <= std::numeric_limits<int>::max() - value ? value : 0;
 }
 
+/***************************************************************************
+  函数名称：CanTrade
+  功    能：判断能否交易。
+  输入参数：id：事件编号；option：选项下标；player：玩家冒险数据；duo：是否双人。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 FindEvent。
+ ***************************************************************************/
 bool CanTrade(EventId id, std::size_t option, const EventPlayer& player,
               bool duo) {
   const auto* event = FindEvent(id);
@@ -377,12 +440,26 @@ bool CanTrade(EventId id, std::size_t option, const EventPlayer& player,
 
 namespace {
 
+/***************************************************************************
+  函数名称：IsPermanentCard
+  功    能：判断是否永久牌。
+  输入参数：card：卡牌目录条目。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：用于游戏内容中的维护事件选项、出现条件和目标限制。
+ ***************************************************************************/
 bool IsPermanentCard(const CardInfo& card) {
   if (card.pool == CardPool::Event) return true;
   return card.pool != CardPool::Special && card.rarity != Rarity::Special &&
          card.kind != CardKind::Status && card.kind != CardKind::Curse;
 }
 
+/***************************************************************************
+  函数名称：MeetsRequirement
+  功    能：满足要求。
+  输入参数：id：事件编号；player：玩家冒险数据。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：用于游戏内容中的维护事件选项、出现条件和目标限制。
+ ***************************************************************************/
 bool MeetsRequirement(EventId id, const EventPlayer& player) {
   const auto& deck = player.deck;
   switch (id) {
@@ -438,6 +515,13 @@ bool MeetsRequirement(EventId id, const EventPlayer& player) {
   }
 }
 
+/***************************************************************************
+  函数名称：Eligible
+  功    能：符合条件。
+  输入参数：event：当前事件；stage：当前章节；floor：地图楼层；players：参与本局的玩家列表。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 CanTrade。
+ ***************************************************************************/
 bool Eligible(const EventInfo& event, int stage, int floor,
               const std::vector<EventPlayer>& players) {
   if (players.empty() || players.size() > 2 ||
@@ -467,12 +551,26 @@ bool Eligible(const EventInfo& event, int stage, int floor,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：EligibleEvent
+  功    能：符合条件事件。
+  输入参数：id：事件编号；stage：当前章节；floor：地图楼层；players：参与本局的玩家列表。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 FindEvent、Eligible。
+ ***************************************************************************/
 bool EligibleEvent(EventId id, int stage, int floor,
                    const std::vector<EventPlayer>& players) {
   const auto* event = FindEvent(id);
   return event && Eligible(*event, stage, floor, players);
 }
 
+/***************************************************************************
+  函数名称：EventCandidates
+  功    能：取得事件候选。
+  输入参数：stage：当前章节；floor：地图楼层；players：参与本局的玩家列表；seen：已见过的条目。
+  返 回 值：事件编号列表。
+  说    明：处理过程中调用 EventCatalog、Eligible。
+ ***************************************************************************/
 std::vector<EventId> EventCandidates(int stage, int floor,
                                      const std::vector<EventPlayer>& players,
                                      const std::set<EventId>& seen) {
@@ -484,6 +582,13 @@ std::vector<EventId> EventCandidates(int stage, int floor,
   return result;
 }
 
+/***************************************************************************
+  函数名称：CanRemoveEventCard
+  功    能：判断能否移除事件牌。
+  输入参数：entry：当前记录。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 FindCardInfo、CardId、IsPermanentCard。
+ ***************************************************************************/
 bool CanRemoveEventCard(const DeckEntry& entry) {
   const auto* card = FindCardInfo(entry.definition);
   if (!card) return false;
@@ -493,6 +598,13 @@ bool CanRemoveEventCard(const DeckEntry& entry) {
   return IsPermanentCard(*card);
 }
 
+/***************************************************************************
+  函数名称：CanUpgradeEventCard
+  功    能：判断能否升级事件牌。
+  输入参数：entry：当前记录。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 FindCardInfo、NextCardUpgrade、IsPermanentCard。
+ ***************************************************************************/
 bool CanUpgradeEventCard(const DeckEntry& entry) {
   const auto* card = FindCardInfo(entry.definition);
   if (card && card->pool == CardPool::Event)

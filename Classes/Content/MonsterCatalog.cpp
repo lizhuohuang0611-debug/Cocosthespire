@@ -1,6 +1,8 @@
 /***************************************************************************
-  三阶段普通、精英敌人。组号、定义编号、招式编号各自独立；同名实例不复制定义。
-  招式使用局部编号，构造时加上怪物前缀。多段攻击逐段交给核心修正和结算。
+  文件名称：MonsterCatalog.cpp
+  功    能：登记各章节的普通敌人、精英敌人及遭遇组合。
+  调用关系：怪物查询和遭遇装配使用目录中的定义及招式。
+  说    明：组号、定义编号和招式编号各自独立，多段攻击逐段交给核心结算。
  ***************************************************************************/
 #include "Content/Monsters.h"
 
@@ -11,6 +13,11 @@ namespace cts::content {
 namespace {
 using namespace enemy;
 using namespace battle;
+/***************************************************************************
+  类型名称：Ability
+  功    能：为能力定义类型别名。
+  说    明：对应 MonsterAbility，用于游戏内容中的能力。
+ ***************************************************************************/
 using Ability = MonsterAbility;
 constexpr auto First = MonsterSupport::First;
 constexpr auto Second = MonsterSupport::Second;
@@ -19,6 +26,13 @@ constexpr auto Weak = EncounterPool::Weak;
 constexpr auto Strong = EncounterPool::Strong;
 constexpr auto Elite = EncounterPool::Elite;
 
+/***************************************************************************
+  函数名称：Burn
+  功    能：获取灼伤信息。
+  输入参数：zone：指定的牌区。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 PrimitiveEffectSpec Burn(CardZone zone) {
   return {TargetBinding::IntentTargets,
           EnemyOperationSpec{EnemyOperation::GiveCards,
@@ -27,15 +41,36 @@ PrimitiveEffectSpec Burn(CardZone zone) {
                              {},
                              zone}};
 }
+/***************************************************************************
+  函数名称：StealGold
+  功    能：取得偷取金币。
+  输入参数：无。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：用于游戏内容中的登记怪物行动、能力及遭遇组合。
+ ***************************************************************************/
 PrimitiveEffectSpec StealGold() {
   return {TargetBinding::IntentTargets,
           EnemyOperationSpec{EnemyOperation::StealGold, 15}};
 }
+/***************************************************************************
+  函数名称：Artifact
+  功    能：取得人工制品。
+  输入参数：amount：本次数值变化量。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：用于游戏内容中的登记怪物行动、能力及遭遇组合。
+ ***************************************************************************/
 PrimitiveEffectSpec Artifact(int amount) {
   return {TargetBinding::Actor, ApplyStatusSpec{kArtifactStatus, amount}};
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：Monsters
+  功    能：读取怪物目录。
+  输入参数：无。
+  返 回 值：包含怪物属性和招式的目录。
+  说    明：按怪物定义编号定位相应配置。
+ ***************************************************************************/
 const std::vector<MonsterInfo>& Monsters() {
   static const std::vector<MonsterInfo> monsters = {
       // 矿洞 W01～W04。
@@ -511,6 +546,13 @@ const std::vector<MonsterInfo>& Monsters() {
   return monsters;
 }
 
+/***************************************************************************
+  函数名称：MonsterEncounters
+  功    能：取得怪物遭遇。
+  输入参数：无。
+  返 回 值：怪物遭遇列表的引用。
+  说    明：用于游戏内容中的登记怪物行动、能力及遭遇组合。
+ ***************************************************************************/
 const std::vector<MonsterEncounter>& MonsterEncounters() {
   static const std::vector<MonsterEncounter> groups = {
       {{Weak, 1, 1}, "矿道猎犬", {101}, "W01"},

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：ArtCatalog.h
+  功    能：维护插画资源和游戏对象的映射。
+  调用关系：MapScene、OnlineMapScene、RewardScene 引用本文件的声明，
+            主要使用 Art 中的声明。
+  说    明：使用 Art 定义的类型表达界面控件数据。
+ ***************************************************************************/
 #pragma once
 
 #include <algorithm>
@@ -7,7 +14,19 @@
 
 namespace cocosthespire::art {
 
+/***************************************************************************
+  函数名称：CardSlot
+  功    能：取得牌槽位。
+  输入参数：card：卡面数据。
+  返 回 值：牌槽位。
+  说    明：用于界面控件中的维护插画资源和游戏对象的映射。
+ ***************************************************************************/
 inline int CardSlot(const CardViewData& card) {
+  /***************************************************************************
+    类型名称：Entry
+    功    能：保存条目相关的定义、槽位、名称。
+    说    明：包含 definition、slot、name 字段。
+   ***************************************************************************/
   struct Entry {
     std::uint32_t definition;
     int slot;
@@ -341,6 +360,13 @@ inline int CardSlot(const CardViewData& card) {
   return -1;
 }
 
+/***************************************************************************
+  函数名称：EnemySlot
+  功    能：取得敌人槽位。
+  输入参数：name：标识对象的名称；boss：是否当前首领。
+  返 回 值：敌人槽位。
+  说    明：用于界面控件中的维护插画资源和游戏对象的映射。
+ ***************************************************************************/
 inline int EnemySlot(std::string_view name, bool boss) {
   static constexpr std::string_view names[] = {
       "矿道猎犬",    "废弃凿岩机",      "锹甲虫",        "酸囊虫",
@@ -363,6 +389,13 @@ inline int EnemySlot(std::string_view name, bool boss) {
   return boss ? 51 : 0;
 }
 
+/***************************************************************************
+  函数名称：Flask
+  功    能：创建指定药水的图标。
+  输入参数：parent：容纳控件的父节点；name：标识对象的名称；size：本次处理的大小。
+  返 回 值：药瓶精灵指针。
+  说    明：按药水名称选择对应素材。
+ ***************************************************************************/
 inline cocos2d::Sprite* Flask(cocos2d::Node* parent, std::string_view name,
                               float size) {
   static constexpr std::string_view names[] = {
@@ -381,6 +414,13 @@ inline cocos2d::Sprite* Flask(cocos2d::Node* parent, std::string_view name,
               size, size, 2);
 }
 
+/***************************************************************************
+  函数名称：Relic
+  功    能：遗物。
+  输入参数：parent：容纳控件的父节点；name：标识对象的名称；size：本次处理的大小。
+  返 回 值：无。
+  说    明：处理过程中调用 Icon、Tile。
+ ***************************************************************************/
 inline void Relic(cocos2d::Node* parent, std::string_view name, float size) {
   static constexpr std::string_view names[] = {
       "燃烧之血",     "蛇之戒指", "心眼",           "锚",

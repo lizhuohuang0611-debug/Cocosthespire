@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：HandLayout.cpp
+  功    能：实现排列手牌并处理悬停、拖动和目标选择。
+  调用关系：BattleScene 引用本文件的实现，主要使用 Constants、BattleArt、Theme 中的声明。
+  说    明：对应 HandLayout.h 的接口，文件内辅助逻辑服务于排列手牌并处理悬停、拖动和目标选择。
+ ***************************************************************************/
 #include "UI/HandLayout.h"
 
 #include <algorithm>
@@ -23,6 +29,13 @@ constexpr float kDragThreshold = 8.0f;
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：HandLayout::Create
+  功    能：创建手牌布局。
+  输入参数：无。
+  返 回 值：创建的手牌布局节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 HandLayout* HandLayout::Create() {
   auto* layout = new (std::nothrow) HandLayout();
   if (layout != nullptr && layout->Init()) {
@@ -33,6 +46,13 @@ HandLayout* HandLayout::Create() {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：HandLayout::Init
+  功    能：初始化手牌布局的界面节点和交互状态。
+  输入参数：无。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：处理过程中调用 Node::init、setContentSize、Size。
+ ***************************************************************************/
 bool HandLayout::Init() {
   if (!Node::init()) {
     return false;
@@ -44,14 +64,35 @@ bool HandLayout::Init() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：HandLayout::SetCards
+  功    能：根据新的卡面列表更新手牌。
+  输入参数：cards：参与处理的卡牌集合。
+  返 回 值：无。
+  说    明：复用匹配的卡牌节点，按需补入新牌。
+ ***************************************************************************/
 void HandLayout::SetCards(const std::vector<CardViewData>& cards) {
   Reconcile(cards, true);
 }
 
+/***************************************************************************
+  函数名称：HandLayout::DiscardToHand
+  功    能：移除已不在新手牌列表中的卡牌。
+  输入参数：cards：参与处理的卡牌集合。
+  返 回 值：无。
+  说    明：只播放离手效果，不在本步添加新牌。
+ ***************************************************************************/
 void HandLayout::DiscardToHand(const std::vector<CardViewData>& cards) {
   Reconcile(cards, false);
 }
 
+/***************************************************************************
+  函数名称：HandLayout::Reconcile
+  功    能：将当前手牌节点与新快照对齐。
+  输入参数：cards：参与处理的卡牌集合；add_missing：是否补入快照中新出现的卡牌。
+  返 回 值：无。
+  说    明：按实例编号匹配已有节点，保留当前手势并按需创建新牌。
+ ***************************************************************************/
 void HandLayout::Reconcile(const std::vector<CardViewData>& cards,
                            bool add_missing) {
   // 按实例匹配手牌。新快照可在所持牌之前增删卡牌，或更新伤害和费用，同时保留当前手势。
@@ -133,6 +174,13 @@ void HandLayout::Reconcile(const std::vector<CardViewData>& cards,
   }
 }
 
+/***************************************************************************
+  函数名称：HandLayout::Layout
+  功    能：计算手牌中每张牌的基础布局。
+  输入参数：animated：是否使用动画过渡；appearing：需要播放飞入动画的卡牌节点。
+  返 回 值：无。
+  说    明：使用 HandPose 确定位置和旋转，对新牌安排错开的飞入动画。
+ ***************************************************************************/
 void HandLayout::Layout(bool animated,
                         const std::vector<CardView*>& appearing) {
   const int count = static_cast<int>(cards_.size());
@@ -158,6 +206,13 @@ void HandLayout::Layout(bool animated,
   }
 }
 
+/***************************************************************************
+  函数名称：HandLayout::IsPointOverCard
+  功    能：判断是否位置结束牌。
+  输入参数：card：卡牌控件；point：当前处理位置。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 card->getPosition、card->getScale、rect.containsPoint。
+ ***************************************************************************/
 bool HandLayout::IsPointOverCard(const CardView* card,
                                  const Vec2& point) const {
   if (card == nullptr) {
@@ -171,6 +226,13 @@ bool HandLayout::IsPointOverCard(const CardView* card,
   return rect.containsPoint(point);
 }
 
+/***************************************************************************
+  函数名称：HandLayout::HitTestCard
+  功    能：取得命中测试牌。
+  输入参数：point：当前处理位置。
+  返 回 值：命中测试牌。
+  说    明：处理过程中调用 IsPointOverCard。
+ ***************************************************************************/
 int HandLayout::HitTestCard(const Vec2& point) const {
   for (int i = static_cast<int>(cards_.size()) - 1; i >= 0; --i) {
     if (IsPointOverCard(cards_[i], point)) {
@@ -180,6 +242,13 @@ int HandLayout::HitTestCard(const Vec2& point) const {
   return -1;
 }
 
+/***************************************************************************
+  函数名称：HandLayout::UpdateHover
+  功    能：更新悬停。
+  输入参数：point：当前处理位置。
+  返 回 值：无。
+  说    明：处理过程中调用 HitTestCard。
+ ***************************************************************************/
 void HandLayout::UpdateHover(const Vec2& point) {
   if (dragging_ || !interaction_enabled_) {
     return;
@@ -198,6 +267,13 @@ void HandLayout::UpdateHover(const Vec2& point) {
   }
 }
 
+/***************************************************************************
+  函数名称：HandLayout::ClearHover
+  功    能：清空悬停。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 HandLayout 提供，使用当前实例的状态。
+ ***************************************************************************/
 void HandLayout::ClearHover() {
   if (hovered_index_ >= 0 && hovered_index_ < static_cast<int>(cards_.size())) {
     cards_[hovered_index_]->SetHovered(false);
@@ -206,6 +282,13 @@ void HandLayout::ClearHover() {
   hovered_index_ = -1;
 }
 
+/***************************************************************************
+  函数名称：HandLayout::SetInteractionEnabled
+  功    能：设置是否允许手牌交互。
+  输入参数：enabled：是否启用。
+  返 回 值：无。
+  说    明：禁用时取消手势并清理悬停状态。
+ ***************************************************************************/
 void HandLayout::SetInteractionEnabled(bool enabled) {
   interaction_enabled_ = enabled;
   if (!enabled) {
@@ -214,6 +297,13 @@ void HandLayout::SetInteractionEnabled(bool enabled) {
   }
 }
 
+/***************************************************************************
+  函数名称：HandLayout::SetPlayerTurn
+  功    能：设置玩家回合。
+  输入参数：player_turn：是否处于玩家行动阶段。
+  返 回 值：无。
+  说    明：处理过程中调用 CancelGesture、card->SetDimmed。
+ ***************************************************************************/
 void HandLayout::SetPlayerTurn(bool player_turn) {
   player_turn_ = player_turn;
   if (!player_turn) CancelGesture();
@@ -222,6 +312,13 @@ void HandLayout::SetPlayerTurn(bool player_turn) {
   }
 }
 
+/***************************************************************************
+  函数名称：HandLayout::RemoveCardAnimated
+  功    能：移除牌动画。
+  输入参数：instance_id：卡牌实例编号；discard_position：弃牌位置。
+  返 回 值：无。
+  说    明：处理过程中调用 CancelGesture、ClearHover、card->PlayToDiscard。
+ ***************************************************************************/
 void HandLayout::RemoveCardAnimated(int instance_id,
                                     const Vec2& discard_position) {
   const auto found = std::find_if(
@@ -241,6 +338,13 @@ void HandLayout::RemoveCardAnimated(int instance_id,
   Layout(true);
 }
 
+/***************************************************************************
+  函数名称：HandLayout::RejectCard
+  功    能：对未获准打出的卡牌播放反馈。
+  输入参数：instance_id：卡牌实例编号。
+  返 回 值：无。
+  说    明：按实例编号定位并恢复基础姿态，跳过仍在按住的卡牌。
+ ***************************************************************************/
 void HandLayout::RejectCard(int instance_id) {
   for (int i = 0; i < static_cast<int>(cards_.size()); ++i) {
     if (i != pressed_index_ && cards_[i]->data().instance_id == instance_id) {
@@ -253,6 +357,13 @@ void HandLayout::RejectCard(int instance_id) {
   }
 }
 
+/***************************************************************************
+  函数名称：HandLayout::CancelGesture
+  功    能：取消手势。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 card->SetDragging、card->SetTargeting、card->SetAttackPreview。
+ ***************************************************************************/
 void HandLayout::CancelGesture() {
   if (dragging_index_ >= 0 &&
       dragging_index_ < static_cast<int>(cards_.size())) {
@@ -271,6 +382,13 @@ void HandLayout::CancelGesture() {
   ClearAim();
 }
 
+/***************************************************************************
+  函数名称：HandLayout::UpdateDrag
+  功    能：更新拖动。
+  输入参数：point：当前处理位置；refresh_preview：是否刷新预览。
+  返 回 值：无。
+  说    明：处理过程中调用 card->data、IsPointOverCard、card->SetTargeting。
+ ***************************************************************************/
 void HandLayout::UpdateDrag(const Vec2& point, bool refresh_preview) {
   drag_position_ = point;
   CardView* card = cards_[dragging_index_];
@@ -298,6 +416,13 @@ void HandLayout::UpdateDrag(const Vec2& point, bool refresh_preview) {
   }
 }
 
+/***************************************************************************
+  函数名称：HandLayout::UpdateAttackPreview
+  功    能：更新攻击预览。
+  输入参数：card：卡牌控件；enemy_id：界面敌人编号；force：是否标志参数。
+  返 回 值：无。
+  说    明：处理过程中调用 card->SetAttackPreview、card->data、attack_preview_。
+ ***************************************************************************/
 void HandLayout::UpdateAttackPreview(CardView* card, int enemy_id, bool force) {
   if (!force && preview_enemy_id_ == enemy_id) return;
   preview_enemy_id_ = enemy_id;
@@ -307,6 +432,13 @@ void HandLayout::UpdateAttackPreview(CardView* card, int enemy_id, bool force) {
           : std::nullopt);
 }
 
+/***************************************************************************
+  函数名称：HandLayout::DrawAim
+  功    能：抽牌目标。
+  输入参数：from：起始位置；to：目标位置；valid：是否有效。
+  返 回 值：无。
+  说    明：处理过程中调用 aim_layer_->clear、theme::ToColor4F、Color3B。
+ ***************************************************************************/
 void HandLayout::DrawAim(const Vec2& from, const Vec2& to, bool valid) {
   if (aim_layer_ == nullptr) {
     return;
@@ -342,12 +474,26 @@ void HandLayout::DrawAim(const Vec2& from, const Vec2& to, bool valid) {
   aim_layer_->drawPolygon(head, 3, color, 0.0f, color);
 }
 
+/***************************************************************************
+  函数名称：HandLayout::ClearAim
+  功    能：清空目标。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 aim_layer_->clear。
+ ***************************************************************************/
 void HandLayout::ClearAim() {
   if (aim_layer_ != nullptr) {
     aim_layer_->clear();
   }
 }
 
+/***************************************************************************
+  函数名称：HandLayout::onEnter
+  功    能：进入场景树时处理手牌布局的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 Cocos2d-x 在节点进入场景树时调用。
+ ***************************************************************************/
 void HandLayout::onEnter() {
   Node::onEnter();
   auto* dispatcher = Director::getInstance()->getEventDispatcher();
@@ -429,6 +575,13 @@ void HandLayout::onEnter() {
   dispatcher->addEventListenerWithSceneGraphPriority(mouse_listener_, this);
 }
 
+/***************************************************************************
+  函数名称：HandLayout::onExit
+  功    能：离开场景树时处理手牌布局的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 Cocos2d-x 在节点退出场景树时调用。
+ ***************************************************************************/
 void HandLayout::onExit() {
   CancelGesture();
   auto* dispatcher = Director::getInstance()->getEventDispatcher();

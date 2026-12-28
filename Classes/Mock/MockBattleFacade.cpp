@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：MockBattleFacade.cpp
+  功    能：实现模拟界面使用的战斗操作及状态反馈。
+  调用关系：MockBattleClient 引用本文件的实现。
+  说    明：对应 MockBattleFacade.h 的接口，文件内辅助逻辑服务于模拟界面使用的战斗操作及状态反馈。
+ ***************************************************************************/
 #include "Mock/MockBattleFacade.h"
 
 #include <algorithm>
@@ -11,6 +17,14 @@ constexpr int kHandLimit = 10;
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：MockBattleFacade::MockBattleFacade
+  功    能：初始化 MockBattleFacade 对象，接收牌组、节点类型、玩家生命值。
+  输入参数：deck：玩家永久牌组；node_type：地图节点类型；player_hp：玩家当前生命值；
+            player_max_hp：玩家生命上限。
+  返 回 值：无。
+  说    明：处理过程中调用 mock::BuildEncounter、PushLog、StartPlayerTurn。
+ ***************************************************************************/
 MockBattleFacade::MockBattleFacade(const std::vector<CardData>& deck,
                                    NodeType node_type, int player_hp,
                                    int player_max_hp) {
@@ -34,6 +48,14 @@ MockBattleFacade::MockBattleFacade(const std::vector<CardData>& deck,
   RefreshIntents();
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::PushEvent
+  功    能：压入事件。
+  输入参数：type：要处理的类别；source：操作来源；target：效果作用的目标；value：待处理的值；
+            text：待处理的文本。
+  返 回 值：无。
+  说    明：由 MockBattleFacade 提供，使用当前实例的状态。
+ ***************************************************************************/
 void MockBattleFacade::PushEvent(BattleEventType type, int source, int target,
                                  int value, const std::string& text) {
   BattleEvent event;
@@ -45,10 +67,24 @@ void MockBattleFacade::PushEvent(BattleEventType type, int source, int target,
   events_.push_back(event);
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::PushLog
+  功    能：压入日志。
+  输入参数：text：待处理的文本。
+  返 回 值：无。
+  说    明：处理过程中调用 PushEvent。
+ ***************************************************************************/
 void MockBattleFacade::PushLog(const std::string& text) {
   PushEvent(BattleEventType::kLog, -1, -1, 0, text);
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::AddStatus
+  功    能：添加状态。
+  输入参数：statuses：状态列表；type：要处理的类别；amount：本次数值变化量。
+  返 回 值：无。
+  说    明：在不满足处理条件时提前返回。
+ ***************************************************************************/
 void MockBattleFacade::AddStatus(std::vector<StatusStack>& statuses,
                                  StatusType type, int amount) {
   for (auto& stack : statuses) {
@@ -60,6 +96,13 @@ void MockBattleFacade::AddStatus(std::vector<StatusStack>& statuses,
   statuses.push_back(StatusStack{type, amount});
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::StatusAmount
+  功    能：取得状态数值。
+  输入参数：statuses：状态列表；type：要处理的类别。
+  返 回 值：状态数值。
+  说    明：按容器中的顺序逐项处理。
+ ***************************************************************************/
 int MockBattleFacade::StatusAmount(const std::vector<StatusStack>& statuses,
                                    StatusType type) const {
   for (const auto& stack : statuses) {
@@ -70,6 +113,13 @@ int MockBattleFacade::StatusAmount(const std::vector<StatusStack>& statuses,
   return 0;
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::DecayStatuses
+  功    能：衰减状态。
+  输入参数：statuses：状态列表。
+  返 回 值：无。
+  说    明：按容器中的顺序逐项处理。
+ ***************************************************************************/
 void MockBattleFacade::DecayStatuses(std::vector<StatusStack>& statuses) {
   for (auto& stack : statuses) {
     if ((stack.type == StatusType::kVulnerable ||
@@ -80,6 +130,13 @@ void MockBattleFacade::DecayStatuses(std::vector<StatusStack>& statuses) {
   }
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::ShuffleDiscardIntoDraw
+  功    能：洗牌弃牌写入抽牌。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 PushEvent。
+ ***************************************************************************/
 void MockBattleFacade::ShuffleDiscardIntoDraw() {
   if (discard_pile_.empty()) {
     return;
@@ -94,6 +151,13 @@ void MockBattleFacade::ShuffleDiscardIntoDraw() {
             static_cast<int>(draw_pile_.size()), "弃牌堆洗入抽牌堆。");
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::DrawCards
+  功    能：抽牌卡牌。
+  输入参数：count：本次处理的数量。
+  返 回 值：无。
+  说    明：处理过程中调用 ShuffleDiscardIntoDraw、draw_pile_.pop_back、PushEvent。
+ ***************************************************************************/
 void MockBattleFacade::DrawCards(int count) {
   for (int i = 0; i < count; ++i) {
     if (static_cast<int>(hand_.size()) >= kHandLimit) {
@@ -111,6 +175,13 @@ void MockBattleFacade::DrawCards(int count) {
   }
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::StartPlayerTurn
+  功    能：开始玩家回合。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 TickPoison、DrawCards、PushEvent。
+ ***************************************************************************/
 void MockBattleFacade::StartPlayerTurn() {
   phase_ = TurnPhase::kPlayerTurn;
   player_block_ = 0;
@@ -124,6 +195,13 @@ void MockBattleFacade::StartPlayerTurn() {
   }
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::RefreshIntents
+  功    能：刷新意图。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 StatusAmount。
+ ***************************************************************************/
 void MockBattleFacade::RefreshIntents() {
   for (auto& enemy : enemies_) {
     if (!enemy.alive) {
@@ -149,6 +227,13 @@ void MockBattleFacade::RefreshIntents() {
   }
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::DealDamageToEnemy
+  功    能：造成伤害转为敌人。
+  输入参数：enemy：敌人状态，通过引用传入；amount：本次数值变化量。
+  返 回 值：无。
+  说    明：处理过程中调用 StatusAmount、PushEvent。
+ ***************************************************************************/
 void MockBattleFacade::DealDamageToEnemy(EnemyState& enemy, int amount) {
   if (!enemy.alive) {
     return;
@@ -184,6 +269,13 @@ void MockBattleFacade::DealDamageToEnemy(EnemyState& enemy, int amount) {
   }
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::DealDamageToPlayer
+  功    能：造成伤害转为玩家。
+  输入参数：amount：本次数值变化量。
+  返 回 值：无。
+  说    明：处理过程中调用 StatusAmount、PushEvent。
+ ***************************************************************************/
 void MockBattleFacade::DealDamageToPlayer(int amount) {
   int damage = amount;
   if (StatusAmount(player_statuses_, StatusType::kVulnerable) > 0) {
@@ -209,6 +301,13 @@ void MockBattleFacade::DealDamageToPlayer(int amount) {
   }
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::TickPoison
+  功    能：单次结算中毒。
+  输入参数：statuses：状态列表；owner_id：持有者编号；player_owner：是否玩家持有者。
+  返 回 值：无。
+  说    明：处理过程中调用 PushEvent。
+ ***************************************************************************/
 void MockBattleFacade::TickPoison(std::vector<StatusStack>& statuses,
                                   int owner_id, bool player_owner) {
   for (auto& stack : statuses) {
@@ -241,6 +340,13 @@ void MockBattleFacade::TickPoison(std::vector<StatusStack>& statuses,
   }
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::PlayCard
+  功    能：在模拟战斗中处理手牌操作。
+  输入参数：hand_index：手牌列表中的下标；target_enemy_id：界面中选中的敌人编号。
+  返 回 值：供界面处理的出牌反馈。
+  说    明：处理过程中调用 PlayResult::Fail、PushLog、DealDamageToEnemy。
+ ***************************************************************************/
 PlayResult MockBattleFacade::PlayCard(int hand_index, int target_enemy_id) {
   if (battle_over_) {
     return PlayResult::Fail(PlayCardError::kBattleOver, "战斗已经结束");
@@ -325,6 +431,13 @@ PlayResult MockBattleFacade::PlayCard(int hand_index, int target_enemy_id) {
   return PlayResult::Ok();
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::EndTurn
+  功    能：计算操作反馈中的结束回合。
+  输入参数：无。
+  返 回 值：供界面处理的出牌反馈。
+  说    明：处理过程中调用 PlayResult::Fail、PushEvent、RunEnemyTurn。
+ ***************************************************************************/
 PlayResult MockBattleFacade::EndTurn() {
   if (battle_over_) {
     return PlayResult::Fail(PlayCardError::kBattleOver, "战斗已经结束");
@@ -342,6 +455,13 @@ PlayResult MockBattleFacade::EndTurn() {
   return PlayResult::Ok();
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::RunEnemyTurn
+  功    能：执行敌人回合。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 PushEvent、TickPoison、DealDamageToPlayer。
+ ***************************************************************************/
 void MockBattleFacade::RunEnemyTurn() {
   phase_ = TurnPhase::kEnemyTurn;
   PushEvent(BattleEventType::kTurnEnd, kPlayerId, -1, turn_number_,
@@ -395,6 +515,13 @@ void MockBattleFacade::RunEnemyTurn() {
   RefreshIntents();
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::CheckBattleOver
+  功    能：检查战斗结束。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 PushLog。
+ ***************************************************************************/
 void MockBattleFacade::CheckBattleOver() {
   if (battle_over_) {
     return;
@@ -413,6 +540,13 @@ void MockBattleFacade::CheckBattleOver() {
   }
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::GetState
+  功    能：读取当前战斗的界面状态。
+  输入参数：无。
+  返 回 值：由实现对象持有的只读视图引用。
+  说    明：调用方应在当前客户端有效期间使用，后续更新可能刷新视图。
+ ***************************************************************************/
 const BattleViewState& MockBattleFacade::GetState() const {
   view_ = BattleViewState();
   view_.player.id = kPlayerId;
@@ -466,6 +600,13 @@ const BattleViewState& MockBattleFacade::GetState() const {
   return view_;
 }
 
+/***************************************************************************
+  函数名称：MockBattleFacade::ConsumeEvents
+  功    能：取出待播放的战斗表现事件。
+  输入参数：无。
+  返 回 值：事件列表。
+  说    明：消费后由场景按顺序播放，避免重复播放已取出的事件。
+ ***************************************************************************/
 std::vector<BattleEvent> MockBattleFacade::ConsumeEvents() {
   std::vector<BattleEvent> events;
   events.swap(events_);

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：RealCoreIntegrationTests.cpp
+  功    能：验证实际核心集成相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 BattleFacadeAdapter、StatusIds、EventTestRegistry 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -37,6 +44,13 @@ constexpr std::uint64_t kSeed = 2026;
 constexpr battle::PlayerId kHostSeat{1};
 constexpr battle::PlayerId kGuestSeat{2};
 
+/***************************************************************************
+  函数名称：Deck
+  功    能：获取牌组信息。
+  输入参数：ids：待处理的标识集合。
+  返 回 值：牌组条目列表。
+  说    明：供实际核心集成相关用例使用。
+ ***************************************************************************/
 std::vector<protocol::DeckEntry> Deck(
     std::initializer_list<protocol::CardDefinitionId> ids) {
   std::vector<protocol::DeckEntry> result;
@@ -46,6 +60,13 @@ std::vector<protocol::DeckEntry> Deck(
   return result;
 }
 
+/***************************************************************************
+  函数名称：DeckOf
+  功    能：取得牌组的。
+  输入参数：ids：待处理的标识集合。
+  返 回 值：牌组条目列表。
+  说    明：处理过程中调用 ToProtocol。
+ ***************************************************************************/
 std::vector<protocol::DeckEntry> DeckOf(
     std::initializer_list<battle::CardDefinitionId> ids) {
   std::vector<protocol::DeckEntry> result;
@@ -55,6 +76,13 @@ std::vector<protocol::DeckEntry> DeckOf(
   return result;
 }
 
+/***************************************************************************
+  函数名称：BattleDeck
+  功    能：取得战斗牌组。
+  输入参数：ids：待处理的标识集合。
+  返 回 值：牌组条目列表。
+  说    明：供实际核心集成相关用例使用。
+ ***************************************************************************/
 std::vector<battle::DeckEntry> BattleDeck(
     std::initializer_list<battle::CardDefinitionId> ids) {
   std::vector<battle::DeckEntry> result;
@@ -64,10 +92,24 @@ std::vector<battle::DeckEntry> BattleDeck(
   return result;
 }
 
+/***************************************************************************
+  函数名称：Encounter
+  功    能：获取遭遇信息。
+  输入参数：无。
+  返 回 值：敌人定义编号列表。
+  说    明：供实际核心集成相关用例使用。
+ ***************************************************************************/
 std::vector<protocol::EnemyDefinitionId> Encounter() {
   return {protocol::EnemyDefinitionId{1}};
 }
 
+/***************************************************************************
+  函数名称：FindPlayer
+  功    能：计算玩家视图中的查找玩家。
+  输入参数：snapshot：已发布的战斗状态快照；id：玩家身份。
+  返 回 值：玩家视图指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 const battle::PlayerView* FindPlayer(const battle::BattleSnapshot& snapshot,
                                      battle::PlayerId id) {
   for (const battle::PlayerView& view : snapshot.players) {
@@ -78,6 +120,13 @@ const battle::PlayerView* FindPlayer(const battle::BattleSnapshot& snapshot,
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FindCard
+  功    能：计算卡牌控件中的查找牌。
+  输入参数：snapshot：已发布的战斗状态快照；owner：玩家身份；definition：卡牌定义编号。
+  返 回 值：供界面读取的卡牌视图指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 FindPlayer。
+ ***************************************************************************/
 const battle::CardView* FindCard(const battle::BattleSnapshot& snapshot,
                                  battle::PlayerId owner,
                                  battle::CardDefinitionId definition) {
@@ -93,6 +142,13 @@ const battle::CardView* FindCard(const battle::BattleSnapshot& snapshot,
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：SameStatuses
+  功    能：比较两个状态是否一致。
+  输入参数：left：左侧输入；right：右侧输入。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool SameStatuses(const std::vector<battle::StatusView>& left,
                   const std::vector<battle::StatusView>& right) {
   if (left.size() != right.size()) {
@@ -107,6 +163,13 @@ bool SameStatuses(const std::vector<battle::StatusView>& left,
   return true;
 }
 
+/***************************************************************************
+  函数名称：SameSnapshot
+  功    能：比较两个快照是否一致。
+  输入参数：left：左侧输入；right：右侧输入。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：处理过程中调用 entities、SameStatuses。
+ ***************************************************************************/
 bool SameSnapshot(const battle::BattleSnapshot& left,
                   const battle::BattleSnapshot& right) {
   if (left.stamp.battle != right.stamp.battle ||
@@ -189,6 +252,13 @@ bool SameSnapshot(const battle::BattleSnapshot& left,
   return true;
 }
 
+/***************************************************************************
+  函数名称：CountEvents
+  功    能：取得数量事件。
+  输入参数：updates：待处理的更新列表；fromIndex：来源索引，默认为 0。
+  返 回 值：数量事件。
+  说    明：供实际核心集成相关用例使用。
+ ***************************************************************************/
 template <typename T>
 std::size_t CountEvents(const std::vector<battle::BattleUpdate>& updates,
                         std::size_t fromIndex = 0) {
@@ -206,6 +276,13 @@ std::size_t CountEvents(const std::vector<battle::BattleUpdate>& updates,
   return count;
 }
 
+/***************************************************************************
+  函数名称：FindResult
+  功    能：计算命令回执中的查找结果。
+  输入参数：updates：待处理的更新列表；id：待定位的命令编号；fromIndex：来源索引，默认为 0。
+  返 回 值：命令的受理状态及错误信息指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 const battle::CommandResult* FindResult(
     const std::vector<battle::BattleUpdate>& updates, battle::CommandId id,
     std::size_t fromIndex = 0) {
@@ -219,6 +296,14 @@ const battle::CommandResult* FindResult(
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：HasResultError
+  功    能：检查是否存在结果错误。
+  输入参数：updates：待处理的更新列表；id：待定位的命令编号；error：错误信息的输出位置；
+            fromIndex：来源索引，默认为 0。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 FindResult。
+ ***************************************************************************/
 bool HasResultError(const std::vector<battle::BattleUpdate>& updates,
                     battle::CommandId id, battle::CommandError error,
                     std::size_t fromIndex = 0) {
@@ -226,6 +311,13 @@ bool HasResultError(const std::vector<battle::BattleUpdate>& updates,
   return result != nullptr && result->error == error;
 }
 
+/***************************************************************************
+  函数名称：CollectFrames
+  功    能：计算战斗帧列表中的收集帧。
+  输入参数：updates：待处理的更新列表。
+  返 回 值：战斗帧列表。
+  说    明：供实际核心集成相关用例使用。
+ ***************************************************************************/
 std::vector<battle::BattleFrame> CollectFrames(
     const std::vector<battle::BattleUpdate>& updates) {
   std::vector<battle::BattleFrame> frames;
@@ -237,12 +329,26 @@ std::vector<battle::BattleFrame> CollectFrames(
   return frames;
 }
 
+/***************************************************************************
+  函数名称：EncodeFrame
+  功    能：编码状态帧。
+  输入参数：frame：当前状态帧。
+  返 回 值：字节列表。
+  说    明：处理过程中调用 ToProtocol、protocol::EncodeMessage。
+ ***************************************************************************/
 std::vector<std::uint8_t> EncodeFrame(const battle::BattleFrame& frame) {
   protocol::BattleFrameMessage message;
   message.frame = ToProtocol(frame);
   return protocol::EncodeMessage(protocol::Message{message});
 }
 
+/***************************************************************************
+  函数名称：AppendUpdates
+  功    能：追加更新。
+  输入参数：incoming：入站；target：效果作用的目标。
+  返 回 值：无。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 void AppendUpdates(std::vector<battle::BattleUpdate> incoming,
                    std::vector<battle::BattleUpdate>& target) {
   for (battle::BattleUpdate& update : incoming) {
@@ -250,10 +356,22 @@ void AppendUpdates(std::vector<battle::BattleUpdate> incoming,
   }
 }
 
+/***************************************************************************
+  函数名称：BytesOf
+  功    能：取得字节的。
+  输入参数：bytes：待处理的字节序列。
+  返 回 值：字节的对应的文本。
+  说    明：供实际核心集成相关用例使用。
+ ***************************************************************************/
 std::string BytesOf(const std::vector<std::uint8_t>& bytes) {
   return std::string(bytes.begin(), bytes.end());
 }
 
+/***************************************************************************
+  类型名称：OnlinePair
+  功    能：保存联机配对相关的注册表、房主、房主客户端。
+  说    明：通过 InitAdventure、ConnectGuest、Step 提供相关操作。
+ ***************************************************************************/
 struct OnlinePair {
   Registry registry;
   std::unique_ptr<HostSession> host;
@@ -264,6 +382,13 @@ struct OnlinePair {
   std::vector<battle::BattleUpdate> hostUpdates;
   std::vector<battle::BattleUpdate> guestUpdates;
 
+  /***************************************************************************
+    函数名称：OnlinePair
+    功    能：初始化 OnlinePair 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 TcpSocket::Listen。
+   ***************************************************************************/
   OnlinePair() {
     std::string error;
     TcpSocket listener = TcpSocket::Listen("127.0.0.1", 0, 8, &error);
@@ -273,6 +398,15 @@ struct OnlinePair {
     hostClient = std::make_unique<HostBattleClient>(*host);
   }
 
+  /***************************************************************************
+    函数名称：InitAdventure
+    功    能：初始化冒险。
+    输入参数：hostDeck：房主牌组；guestDeck：访客牌组；hostHp：房主生命值，默认为 50；
+              hostMaxHp：房主最大生命值，默认为 50；guestHp：访客生命值，默认为 50；
+              guestMaxHp：访客最大生命值，默认为 50。
+    返 回 值：无。
+    说    明：用 std::move 转移传入数据，避免复制。
+   ***************************************************************************/
   void InitAdventure(std::vector<battle::DeckEntry> hostDeck,
                      std::vector<battle::DeckEntry> guestDeck, int hostHp = 50,
                      int hostMaxHp = 50, int guestHp = 50,
@@ -287,6 +421,13 @@ struct OnlinePair {
         std::vector<protocol::AdventureRoomId>{});
   }
 
+  /***************************************************************************
+    函数名称：ConnectGuest
+    功    能：连接访客。
+    输入参数：name：标识对象的名称，默认为 "Guest"。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 TcpSocket::Connect、host->Port、socket.IsValid。
+   ***************************************************************************/
   bool ConnectGuest(const std::string& name = "Guest") {
     guest.reset();
     std::string error;
@@ -304,6 +445,13 @@ struct OnlinePair {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：Step
+    功    能：推进当前测试步骤。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 hostClient->Poll、guest->Poll、AppendUpdates。
+   ***************************************************************************/
   void Step() {
     hostClient->Poll();
     if (guest) {
@@ -315,6 +463,13 @@ struct OnlinePair {
     }
   }
 
+  /***************************************************************************
+    函数名称：Pump
+    功    能：轮询。
+    输入参数：done：是否已经完成；timeoutMs：等待上限，单位为毫秒，默认为 4000。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 Step、done。
+   ***************************************************************************/
   template <typename Done>
   bool Pump(Done done, int timeoutMs = 4000) {
     const auto deadline =
@@ -331,6 +486,13 @@ struct OnlinePair {
     }
   }
 
+  /***************************************************************************
+    函数名称：BothSynced
+    功    能：双方已同步。
+    输入参数：id：本次战斗的场次编号。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 hostClient->latestSnapshot、guest->latestSnapshot、ToBattle。
+   ***************************************************************************/
   bool BothSynced(protocol::BattleId id) {
     const std::optional<battle::BattleSnapshot> hostSnap =
         hostClient->latestSnapshot();
@@ -343,6 +505,14 @@ struct OnlinePair {
            SameSnapshot(*hostSnap, *guestSnap);
   }
 
+  /***************************************************************************
+    函数名称：JoinAndStart
+    功    能：加入与开始。
+    输入参数：battleId：战斗编号；room：房间标识，默认为 kFirstRoom；seed：用于复现随机序列的种子，
+              默认为 kSeed。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 ConnectGuest、Pump、guest->Session。
+   ***************************************************************************/
   bool JoinAndStart(protocol::BattleId battleId,
                     protocol::AdventureRoomId room = kFirstRoom,
                     std::uint64_t seed = kSeed) {
@@ -373,17 +543,38 @@ struct OnlinePair {
     return Pump([this, battleId]() { return BothSynced(battleId); });
   }
 
+  /***************************************************************************
+    函数名称：HostSubmit
+    功    能：取得房主提交。
+    输入参数：stamp：观察到的战斗标记；command：待提交的战斗操作。
+    返 回 值：标识本次请求的命令编号。
+    说    明：处理过程中调用 hostClient->submit。
+   ***************************************************************************/
   battle::CommandId HostSubmit(battle::BattleViewStamp stamp,
                                battle::BattleCommand command) {
     return hostClient->submit(stamp, std::move(command));
   }
 
+  /***************************************************************************
+    函数名称：GuestSubmit
+    功    能：取得访客提交。
+    输入参数：stamp：观察到的战斗标记；command：待提交的战斗操作。
+    返 回 值：标识本次请求的命令编号。
+    说    明：处理过程中调用 guest->submit。
+   ***************************************************************************/
   battle::CommandId GuestSubmit(battle::BattleViewStamp stamp,
                                 battle::BattleCommand command) {
     return guest->submit(stamp, std::move(command));
   }
 };
 
+/***************************************************************************
+  函数名称：Test1StartIndependentHands
+  功    能：验证1开始独立手牌的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.JoinAndStart。
+ ***************************************************************************/
 bool Test1StartIndependentHands() {
   bool ok = true;
   OnlinePair pair;
@@ -421,6 +612,13 @@ bool Test1StartIndependentHands() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：TestPrivatePilesAndMixedSeatReceipts
+  功    能：验证私有牌堆与混合席位回执的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.JoinAndStart。
+ ***************************************************************************/
 bool TestPrivatePilesAndMixedSeatReceipts() {
   OnlinePair pair;
   pair.InitAdventure(
@@ -478,25 +676,74 @@ bool TestPrivatePilesAndMixedSeatReceipts() {
          pair.guestUpdates.back().results.size() == 1;
 }
 
+/***************************************************************************
+  类型名称：ScriptedBattleClient
+  功    能：保存预设战斗客户端相关的快照、牌面、命令。
+  说    明：继承 cocosthespire::IBattleViewClient，
+            实现 submit、latestSnapshot、pollUpdates。
+ ***************************************************************************/
 class ScriptedBattleClient final : public cocosthespire::IBattleViewClient {
  public:
+  /***************************************************************************
+    函数名称：submit
+    功    能：计算命令编号中的提交。
+    输入参数：未命名参数：战斗标记；command：待提交的战斗操作。
+    返 回 值：标识本次请求的命令编号。
+    说    明：用 std::move 转移传入数据，避免复制。
+   ***************************************************************************/
   battle::CommandId submit(battle::BattleViewStamp,
                            battle::BattleCommand command) override {
     commands.push_back(std::move(command));
     return battle::CommandId{commands.size()};
   }
+  /***************************************************************************
+    函数名称：latestSnapshot
+    功    能：计算可选战斗快照中的最新快照。
+    输入参数：无。
+    返 回 值：战斗快照，通过 optional 表示结果是否存在。
+    说    明：以 snapshot 为依据。
+   ***************************************************************************/
   std::optional<battle::BattleSnapshot> latestSnapshot() const override {
     return snapshot;
   }
+  /***************************************************************************
+    函数名称：pollUpdates
+    功    能：计算战斗更新列表中的轮询更新。
+    输入参数：无。
+    返 回 值：战斗更新列表。
+    说    明：覆写基类的 pollUpdates 接口。
+   ***************************************************************************/
   std::vector<battle::BattleUpdate> pollUpdates() override {
     return std::exchange(updates, {});
   }
+  /***************************************************************************
+    函数名称：FindCard
+    功    能：计算cocosthespire牌数据中的查找牌。
+    输入参数：未命名参数：卡牌定义编号。
+    返 回 值：供界面显示的卡牌数据指针。
+    说    明：以 &face 为依据。
+   ***************************************************************************/
   const cocosthespire::CardData* FindCard(
       battle::CardDefinitionId) const override {
     return &face;
   }
+  /***************************************************************************
+    函数名称：EnemyName
+    功    能：取得敌人名称。
+    输入参数：未命名参数：实体编号。
+    返 回 值：敌人名称对应的文本。
+    说    明：覆写基类的 EnemyName 接口。
+   ***************************************************************************/
   std::string EnemyName(battle::EntityId) const override { return "Enemy"; }
 
+  /***************************************************************************
+    函数名称：Receipt
+    功    能：回执。
+    输入参数：battleId：战斗编号；player：玩家身份；id：待定位的命令编号；state：命令状态的当前状态；
+              version：当前版本号。
+    返 回 值：无。
+    说    明：用 std::move 转移传入数据，避免复制。
+   ***************************************************************************/
   void Receipt(battle::BattleId battleId, battle::PlayerId player,
                battle::CommandId id, battle::CommandState state,
                battle::BattleVersion version) {
@@ -508,6 +755,13 @@ class ScriptedBattleClient final : public cocosthespire::IBattleViewClient {
     update.results.push_back(result);
     updates.push_back(std::move(update));
   }
+  /***************************************************************************
+    函数名称：Frame
+    功    能：状态帧。
+    输入参数：version：当前版本号；choice：本次选择，默认为 0。
+    返 回 值：无。
+    说    明：用 std::move 转移传入数据，避免复制。
+   ***************************************************************************/
   void Frame(battle::BattleVersion version, std::uint64_t choice = 0) {
     snapshot.stamp.version = version;
     if (choice != 0) {
@@ -529,6 +783,13 @@ class ScriptedBattleClient final : public cocosthespire::IBattleViewClient {
   std::vector<battle::BattleUpdate> updates;
 };
 
+/***************************************************************************
+  函数名称：TestFacadeConfirmsOnlyMatchingTerminalReceiptAndVersion
+  功    能：验证战斗接口确认仅匹配终局回执与版本的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 facade.PlayCard、facade.CombatActionPending、facade.GetState。
+ ***************************************************************************/
 bool TestFacadeConfirmsOnlyMatchingTerminalReceiptAndVersion() {
   auto client = std::make_unique<ScriptedBattleClient>();
   auto* script = client.get();
@@ -596,6 +857,13 @@ bool TestFacadeConfirmsOnlyMatchingTerminalReceiptAndVersion() {
              script->commands.back());
 }
 
+/***************************************************************************
+  函数名称：TestEnemyIntentUsesLocalDamageWithoutTargetLabels
+  功    能：验证敌人意图使用本地伤害缺少目标标签的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 textFor。
+ ***************************************************************************/
 bool TestEnemyIntentUsesLocalDamageWithoutTargetLabels() {
   using namespace battle;
   BattleSnapshot snapshot{};
@@ -623,6 +891,13 @@ bool TestEnemyIntentUsesLocalDamageWithoutTargetLabels() {
   return textFor(kHostSeat) == "攻击 8×2" && textFor(kGuestSeat) == "攻击 12×2";
 }
 
+/***************************************************************************
+  函数名称：TestGuardedDragonKeepsHudButCannotBeAimed
+  功    能：验证受保护巨龙保留状态栏But无法Be瞄准的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 dragon.intent.emplace、facade.GetState、facade.PreviewAttackDamage。
+ ***************************************************************************/
 bool TestGuardedDragonKeepsHudButCannotBeAimed() {
   auto client = std::make_unique<ScriptedBattleClient>();
   auto* script = client.get();
@@ -663,6 +938,13 @@ bool TestGuardedDragonKeepsHudButCannotBeAimed() {
          facade.PreviewAttackDamage(1, 90) == 8 && facade.PlayCard(0, 90).ok();
 }
 
+/***************************************************************************
+  函数名称：Test2InterleavedPlays
+  功    能：验证2交错出牌的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.JoinAndStart。
+ ***************************************************************************/
 bool Test2InterleavedPlays() {
   bool ok = true;
   OnlinePair pair;
@@ -735,6 +1017,13 @@ bool Test2InterleavedPlays() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：Test3DuplicateCommand
+  功    能：验证3重复命令的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.JoinAndStart。
+ ***************************************************************************/
 bool Test3DuplicateCommand() {
   bool ok = true;
   OnlinePair pair;
@@ -831,6 +1120,13 @@ bool Test3DuplicateCommand() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：Test4EndTurnAndCancel
+  功    能：验证4结束回合与取消的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.JoinAndStart。
+ ***************************************************************************/
 bool Test4EndTurnAndCancel() {
   bool ok = true;
   OnlinePair pair;
@@ -898,6 +1194,13 @@ bool Test4EndTurnAndCancel() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：Test5ChoiceInvalidAndRecovery
+  功    能：验证5选择无效与恢复的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.JoinAndStart。
+ ***************************************************************************/
 bool Test5ChoiceInvalidAndRecovery() {
   bool ok = true;
   OnlinePair pair;
@@ -1025,6 +1328,13 @@ bool Test5ChoiceInvalidAndRecovery() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：Test6BothEndsConsistent
+  功    能：验证6双方结束一致的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.JoinAndStart。
+ ***************************************************************************/
 bool Test6BothEndsConsistent() {
   bool ok = true;
   OnlinePair pair;
@@ -1103,6 +1413,13 @@ bool Test6BothEndsConsistent() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：Test7DeadTeammateRevival
+  功    能：验证7死亡队友复活的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.JoinAndStart。
+ ***************************************************************************/
 bool Test7DeadTeammateRevival() {
   bool ok = true;
   OnlinePair pair;
@@ -1212,6 +1529,13 @@ bool Test7DeadTeammateRevival() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：Test8DisconnectRestoreAndOldBattle
+  功    能：验证8断线恢复与原战斗的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.JoinAndStart。
+ ***************************************************************************/
 bool Test8DisconnectRestoreAndOldBattle() {
   bool ok = true;
   OnlinePair pair;
@@ -1347,6 +1671,13 @@ bool Test8DisconnectRestoreAndOldBattle() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：Test10UnackedCommandsAndSequences
+  功    能：验证10未确认命令与序列的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.JoinAndStart。
+ ***************************************************************************/
 bool Test10UnackedCommandsAndSequences() {
   bool ok = true;
   OnlinePair pair;
@@ -1463,6 +1794,13 @@ bool Test10UnackedCommandsAndSequences() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RunRealCoreIntegrationTests
+  功    能：执行实际核心集成测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 Check、Test1StartIndependentHands、TestPrivatePilesAndMixedSeatReceipts。
+ ***************************************************************************/
 bool RunRealCoreIntegrationTests() {
   Check(
       Test1StartIndependentHands(),

@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：Silent.cpp
+  功    能：实现构造猎手卡牌和对应的触发规格。
+  调用关系：由游戏内容模块编译，主要使用 Definitions 中的声明。
+  说    明：本文件属于游戏内容模块，负责构造猎手卡牌和对应的触发规格。
+ ***************************************************************************/
 #include "Content/Cards/Definitions.h"
 
 namespace cts::content::cards {
@@ -8,12 +14,26 @@ namespace {
 using battle::CardResponse;
 using battle::CardTiming;
 
+/***************************************************************************
+  函数名称：Trigger
+  功    能：构造触发器的效果规格。
+  输入参数：timing：触发时机；response：触发后的响应方式；amount：本次数值变化量。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec Trigger(CardTiming timing, CardResponse response,
                             int amount) {
   return {TargetBinding::Actor,
           battle::CardTriggerSpec{timing, response, amount}};
 }
 
+/***************************************************************************
+  函数名称：UpMySleeve
+  功    能：构造升级My袖口的卡牌形态。
+  输入参数：shivs：小刀。
+  返 回 值：对应形态的费用和效果配置。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 CardForm UpMySleeve(std::uint32_t shivs) {
   return Self(2, {Shivs(shivs),
                   PrimitiveEffectSpec{TargetBinding::Actor,
@@ -23,12 +43,26 @@ CardForm UpMySleeve(std::uint32_t shivs) {
                                           battle::ChangeDuration::Battle, 1}}});
 }
 
+/***************************************************************************
+  函数名称：BladeOfInk
+  功    能：构造刀刃的墨水的卡牌形态。
+  输入参数：count：本次处理的数量。
+  返 回 值：对应形态的费用和效果配置。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 CardForm BladeOfInk(std::uint32_t count) {
   auto shivs = Shivs(count);
   std::get<battle::GenerateCardsSpec>(shivs.effect).inky = true;
   return Self(1, {std::move(shivs)});
 }
 
+/***************************************************************************
+  函数名称：Sneaky
+  功    能：构造潜行的卡牌形态。
+  输入参数：block：格挡值。
+  返 回 值：对应形态的费用和效果配置。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 CardForm Sneaky(int block) {
   auto form = Self(
       2, {Trigger(CardTiming::AllyAttackSegment, CardResponse::Block, block)});
@@ -36,6 +70,13 @@ CardForm Sneaky(int block) {
   return form;
 }
 
+/***************************************************************************
+  函数名称：WraithForm
+  功    能：构造幽灵卡牌形态的卡牌形态。
+  输入参数：stacks：本次涉及的状态层数。
+  返 回 值：对应形态的费用和效果配置。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 CardForm WraithForm(int stacks) {
   return Self(
       3, {Trigger(CardTiming::Immediate, CardResponse::CardIntangible, stacks),
@@ -43,6 +84,13 @@ CardForm WraithForm(int stacks) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：Silent
+  功    能：登记猎手的卡牌条目。
+  输入参数：cards：参与处理的卡牌集合。
+  返 回 值：无。
+  说    明：处理过程中调用 cards.Add、Enemy、Hit。
+ ***************************************************************************/
 void Silent(Pool cards) {
   cards.Add(1, "打击", Attack, Basic, Enemy(1, {Hit(6)}), Enemy(1, {Hit(9)}));
   cards.Add(2, "防御", Skill, Basic, Self(1, {Block(5)}), Self(1, {Block(8)}));

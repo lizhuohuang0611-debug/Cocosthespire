@@ -1,5 +1,8 @@
 /***************************************************************************
-  规则只读执行时视图，返回基础规格。伤害修正、死亡、抽牌和归堆仍由 core 结算。
+  文件名称：Rules.cpp
+  功    能：根据战斗视图计算特殊卡牌的基础效果规格。
+  调用关系：CardRegistry 提供规则实例，核心读取规则结果并继续结算。
+  说    明：规则读取执行时的状态，伤害修正、死亡、抽牌和归堆由核心处理。
  ***************************************************************************/
 #include "Content/Cards/Definitions.h"
 
@@ -10,6 +13,13 @@ namespace cts::content::cards {
 namespace {
 using namespace cts::battle;
 
+/***************************************************************************
+  函数名称：Find
+  功    能：获取参战实体视图。
+  输入参数：view：待补充的公开视图；id：实体编号。
+  返 回 值：参战实体的公开属性指针。
+  说    明：用于游戏内容中的实现依赖战斗上下文的特殊卡牌效果求值。
+ ***************************************************************************/
 const CombatantView* Find(const EffectReadView& view, EntityId id) {
   const auto it =
       std::find_if(view.combatants.begin(), view.combatants.end(),
@@ -17,6 +27,14 @@ const CombatantView* Find(const EffectReadView& view, EntityId id) {
   return it == view.combatants.end() ? nullptr : &*it;
 }
 
+/***************************************************************************
+  函数名称：Stacks
+  功    能：查询指定状态的层数。
+  输入参数：target：效果作用的目标；type：状态类型编号；includeSuppressed：是否include抑制，
+            默认为 false。
+  返 回 值：该状态的层数。
+  说    明：处理过程中调用 SuppressedBySleep。
+ ***************************************************************************/
 int Stacks(const CombatantView* target, StatusTypeId type,
            bool includeSuppressed = false) {
   if (target && target->hp > 0) {
@@ -35,6 +53,13 @@ int Stacks(const CombatantView* target, StatusTypeId type,
 }
 
 // 出牌已经离手，按定义而非牌名或费用识别其余手牌（包含升级与重复实例）。
+/***************************************************************************
+  函数名称：CountInHand
+  功    能：取得数量中的手牌。
+  输入参数：view：待补充的公开视图；kind：本次操作的类别。
+  返 回 值：数量中的手牌。
+  说    明：用于游戏内容中的实现依赖战斗上下文的特殊卡牌效果求值。
+ ***************************************************************************/
 int CountInHand(const EffectReadView& view, CardKind kind) {
   return static_cast<int>(std::count_if(
       view.ownHand.begin(), view.ownHand.end(), [kind](const auto& card) {
@@ -44,6 +69,13 @@ int CountInHand(const EffectReadView& view, CardKind kind) {
 }
 
 // 以项目卡池的稳定编号标记打击，不从本地化显示名推断。重复副本逐张计数。
+/***************************************************************************
+  函数名称：IsStrike
+  功    能：判断是否打击。
+  输入参数：card：卡牌控件。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 bool IsStrike(const CardView& card) {
   switch (card.definition) {
     case CardId(CardPool::Ironclad, 1):
@@ -69,6 +101,13 @@ bool IsStrike(const CardView& card) {
 }
 
 // 只认本组实际从手牌移向指定牌区的实例；仅选择、零移动不触发奖励。
+/***************************************************************************
+  函数名称：MovedFromHand
+  功    能：移动来源手牌。
+  输入参数：view：待补充的公开视图；destination：移动后的目标牌区。
+  返 回 值：移动来源手牌。
+  说    明：用于游戏内容中的实现依赖战斗上下文的特殊卡牌效果求值。
+ ***************************************************************************/
 std::uint32_t MovedFromHand(const EffectReadView& view, CardZone destination) {
   const auto& selection = view.lastSelection;
   if (!selection || selection->source != CardZone::Hand ||
@@ -78,6 +117,13 @@ std::uint32_t MovedFromHand(const EffectReadView& view, CardZone destination) {
 }
 
 // 统一检查数值范围，超出 int32 时交由核心的负值校验拒绝。
+/***************************************************************************
+  函数名称：Amount
+  功    能：计算用于结算的数值。
+  输入参数：value：待处理的值。
+  返 回 值：数值。
+  说    明：用于游戏内容中的实现依赖战斗上下文的特殊卡牌效果求值。
+ ***************************************************************************/
 int Amount(std::uint64_t value) {
   return value <= std::numeric_limits<std::int32_t>::max()
              ? static_cast<int>(value)
@@ -85,17 +131,50 @@ int Amount(std::uint64_t value) {
 }
 
 // 参数为 [基础值, 每单位增量]。
+/***************************************************************************
+  函数名称：Scaled
+  功    能：计算数值中的缩放后。
+  输入参数：args：32 位有符号整数列表参数；units：单位。
+  返 回 值：缩放后。
+  说    明：用于游戏内容中的实现依赖战斗上下文的特殊卡牌效果求值。
+ ***************************************************************************/
 int Scaled(const std::vector<std::int32_t>& args, std::int64_t units) {
   const auto value = args[0] + args[1] * units;
   if (value > std::numeric_limits<std::int32_t>::max()) return -1;
   return static_cast<int>(std::max<std::int64_t>(value, 0));
 }
 
+/***************************************************************************
+  类型名称：CardRule
+  功    能：保存牌规则相关的规则、arity。
+  说    明：继承 IContentRule，实现 id、evaluate。
+ ***************************************************************************/
 class CardRule final : public IContentRule {
  public:
+  /***************************************************************************
+    函数名称：CardRule
+    功    能：初始化 CardRule 对象，接收规则、arity。
+    输入参数：rule：限制候选和选择数量的规则；arity：数量参数。
+    返 回 值：无。
+    说    明：由 CardRule 提供，使用当前实例的状态。
+   ***************************************************************************/
   CardRule(Rule rule, std::size_t arity) : rule_(rule), arity_(arity) {}
+  /***************************************************************************
+    函数名称：id
+    功    能：读取当前规则或对象的编号。
+    输入参数：无。
+    返 回 值：内容规则编号。
+    说    明：以 static_cast<ContentRuleId>(rule_) 为依据。
+   ***************************************************************************/
   ContentRuleId id() const { return static_cast<ContentRuleId>(rule_); }
 
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -346,10 +425,24 @@ const CardRule kRules[] = {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：HasStrikeTag
+  功    能：检查是否存在打击标记。
+  输入参数：id：卡牌定义编号。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 IsStrike。
+ ***************************************************************************/
 bool HasStrikeTag(CardDefinitionId id) {
   return IsStrike(CardView{CardInstanceId{}, id, false, 0});
 }
 
+/***************************************************************************
+  函数名称：FinalizePools
+  功    能：完成候选池。
+  输入参数：entries：待登记的条目。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Self、publish。
+ ***************************************************************************/
 void FinalizePools(std::vector<CardInfo>& entries) {
   // 目录还在初始化：只读传入的完整元数据，不能回调 FindCardInfo / CardCatalog。
   std::vector<CardDefinitionId> attacks, skills, nonAttacks;
@@ -421,6 +514,13 @@ void FinalizePools(std::vector<CardInfo>& entries) {
 
 namespace cts::content {
 
+/***************************************************************************
+  函数名称：CardRegistry::findRule
+  功    能：按定义编号查找规则。
+  输入参数：id：待定位的内容规则编号。
+  返 回 值：指向对应规则的借用指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 rule.id。
+ ***************************************************************************/
 const battle::IContentRule* CardRegistry::findRule(
     battle::ContentRuleId id) const {
   for (const auto& rule : cards::kRules) {

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：CustomDeckBuilder.cpp
+  功    能：实现组织自定义牌组的编辑与选择。
+  调用关系：BossTestScene 引用本文件的实现，
+            主要使用 BossTestConfig、Constants、GameTypes 中的声明。
+  说    明：对应 CustomDeckBuilder.h 的接口，文件内辅助逻辑服务于组织自定义牌组的编辑与选择。
+ ***************************************************************************/
 #include "UI/CustomDeckBuilder.h"
 
 #include <algorithm>
@@ -38,6 +45,13 @@ const char* const kTypeLabels[] = {"全部", "攻击", "技能",
 const char* const kRarityLabels[] = {"全部", "基础", "普通", "罕见",
                                      "稀有", "先古", "特殊"};
 
+/***************************************************************************
+  函数名称：MakeBuilderCardView
+  功    能：构造构建器牌视图。
+  输入参数：info：目录条目；upgraded：是否使用升级形态。
+  返 回 值：卡面数据。
+  说    明：处理过程中调用 CardLibraryCardIsPending、ToCardViewData、ToCardData。
+ ***************************************************************************/
 CardViewData MakeBuilderCardView(const cts::content::CardInfo& info,
                                  bool upgraded) {
   if (CardLibraryCardIsPending(info)) {
@@ -61,6 +75,13 @@ CardViewData MakeBuilderCardView(const cts::content::CardInfo& info,
   return ToCardViewData(ToCardData(info, upgraded));
 }
 
+/***************************************************************************
+  函数名称：FitLabelWidth
+  功    能：适配标签宽度。
+  输入参数：label：待更新的标签；width：宽度。
+  返 回 值：无。
+  说    明：处理过程中调用 label->setScale、label->getContentSize。
+ ***************************************************************************/
 void FitLabelWidth(Label* label, float width) {
   if (label == nullptr) {
     return;
@@ -72,6 +93,13 @@ void FitLabelWidth(Label* label, float width) {
   }
 }
 
+/***************************************************************************
+  函数名称：CardRect
+  功    能：取得牌矩形。
+  输入参数：card：卡牌控件。
+  返 回 值：矩形。
+  说    明：处理过程中调用 card->getPosition、card->getScale、Rect。
+ ***************************************************************************/
 Rect CardRect(const CardView* card) {
   const Vec2 position = card->getPosition();
   const float scale = card->getScale();
@@ -81,8 +109,20 @@ Rect CardRect(const CardView* card) {
               height);
 }
 
+/***************************************************************************
+  类型名称：CustomDeckBuilder
+  功    能：组织自定义牌组的编辑与选择。
+  说    明：继承 Node，实现 Init、onExit、BuildTopBar。
+ ***************************************************************************/
 class CustomDeckBuilder : public Node {
  public:
+  /***************************************************************************
+    函数名称：CustomDeckBuilder
+    功    能：初始化 CustomDeckBuilder 对象，接收牌组、初始牌组、处理关闭。
+    输入参数：deck：玩家永久牌组；initial_deck：初始牌组；on_close：关闭时调用的回调。
+    返 回 值：无。
+    说    明：由 CustomDeckBuilder 提供，使用当前实例的状态。
+   ***************************************************************************/
   CustomDeckBuilder(std::vector<cts::battle::DeckEntry>& deck,
                     std::vector<cts::battle::DeckEntry> initial_deck,
                     std::function<void()> on_close)
@@ -90,6 +130,13 @@ class CustomDeckBuilder : public Node {
         initial_deck_(std::move(initial_deck)),
         on_close_(std::move(on_close)) {}
 
+  /***************************************************************************
+    函数名称：Init
+    功    能：初始化自定义牌组构建器的界面节点和交互状态。
+    输入参数：无。
+    返 回 值：初始化成功时为 true，否则为 false。
+    说    明：处理过程中调用 Node::init、setContentSize、Size。
+   ***************************************************************************/
   bool Init() {
     if (!Node::init() || deck_ == nullptr) {
       return false;
@@ -128,6 +175,13 @@ class CustomDeckBuilder : public Node {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：onExit
+    功    能：离开场景树时处理自定义牌组构建器的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：由 Cocos2d-x 在节点退出场景树时调用。
+   ***************************************************************************/
   void onExit() override {
     if (keyboard_listener_ != nullptr) {
       _eventDispatcher->removeEventListener(keyboard_listener_);
@@ -141,6 +195,13 @@ class CustomDeckBuilder : public Node {
   }
 
  private:
+  /***************************************************************************
+    函数名称：BuildTopBar
+    功    能：组装堆顶栏区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 theme::MakeLabel、title->enableShadow、Color4B。
+   ***************************************************************************/
   void BuildTopBar() {
     auto* title = theme::MakeLabel("自定义卡组", 28.0f, theme::kGold);
     title->enableShadow(Color4B(0, 0, 0, 180), Size(2, -2));
@@ -160,6 +221,13 @@ class CustomDeckBuilder : public Node {
     addChild(done, 6);
   }
 
+  /***************************************************************************
+    函数名称：BuildTabs
+    功    能：组装标签页区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CardLibraryTabs、CardLibraryTabName、CardLibraryCount。
+   ***************************************************************************/
   void BuildTabs() {
     tab_values_ = CardLibraryTabs();
     const int count = static_cast<int>(tab_values_.size());
@@ -177,6 +245,13 @@ class CustomDeckBuilder : public Node {
     RefreshTabButtons();
   }
 
+  /***************************************************************************
+    函数名称：BuildFilters
+    功    能：组装筛选条件区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 FlatButton::Create、Size、type_button_->SetFontSize。
+   ***************************************************************************/
   void BuildFilters() {
     type_button_ = FlatButton::Create("类型：全部", Size(140, 36),
                                       [this]() { CycleTypeFilter(); });
@@ -210,6 +285,13 @@ class CustomDeckBuilder : public Node {
     RefreshFilterButtons();
   }
 
+  /***************************************************************************
+    函数名称：BuildGrid
+    功    能：组装网格区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CardView::Create、card->setPosition、card->setScale。
+   ***************************************************************************/
   void BuildGrid() {
     for (int slot = 0; slot < kCardPageSize; ++slot) {
       const CardViewData placeholder;
@@ -290,6 +372,13 @@ class CustomDeckBuilder : public Node {
     addChild(next_button_, 6);
   }
 
+  /***************************************************************************
+    函数名称：BuildDeckPanel
+    功    能：组装牌组面板区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 theme::MakeLabel、deck_title_->setPosition、addChild。
+   ***************************************************************************/
   void BuildDeckPanel() {
     deck_title_ = theme::MakeLabel("当前卡组 0 / 50", 20.0f, theme::kGold);
     deck_title_->setPosition(1040.0f, 650.0f);
@@ -349,6 +438,13 @@ class CustomDeckBuilder : public Node {
     addChild(deck_next_, 6);
   }
 
+  /***************************************************************************
+    函数名称：BuildListeners
+    功    能：组装监听器区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 EventListenerKeyboard::create、EventListenerMouse::create。
+   ***************************************************************************/
   void BuildListeners() {
     keyboard_listener_ = EventListenerKeyboard::create();
     keyboard_listener_->onKeyReleased = [this](EventKeyboard::KeyCode key,
@@ -386,6 +482,13 @@ class CustomDeckBuilder : public Node {
                                                              this);
   }
 
+  /***************************************************************************
+    函数名称：RefreshTabButtons
+    功    能：更新标签页按钮的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 button->SetText、CardLibraryTabName、CardLibraryCount。
+   ***************************************************************************/
   void RefreshTabButtons() {
     for (std::size_t i = 0; i < tab_buttons_.size() && i < tab_values_.size();
          ++i) {
@@ -400,6 +503,13 @@ class CustomDeckBuilder : public Node {
     }
   }
 
+  /***************************************************************************
+    函数名称：RefreshFilterButtons
+    功    能：更新筛选按钮的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 type_button_->SetText、type_button_->SetAccent、rarity_button_->SetText。
+   ***************************************************************************/
   void RefreshFilterButtons() {
     if (type_button_ != nullptr) {
       type_button_->SetText(std::string("类型：") +
@@ -421,6 +531,13 @@ class CustomDeckBuilder : public Node {
     }
   }
 
+  /***************************************************************************
+    函数名称：ApplyFilters
+    功    能：应用筛选条件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 RefreshFilterButtons、RebuildFilteredCards。
+   ***************************************************************************/
   void ApplyFilters() {
     filter_ = CardLibraryFilter{};
     if (type_filter_index_ > 0) {
@@ -436,6 +553,13 @@ class CustomDeckBuilder : public Node {
     RebuildFilteredCards();
   }
 
+  /***************************************************************************
+    函数名称：RebuildFilteredCards
+    功    能：重建筛选后的卡牌。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CardLibraryCards、RefreshGrid。
+   ***************************************************************************/
   void RebuildFilteredCards() {
     filtered_cards_ = CardLibraryCards(active_tab_, filter_);
     card_page_count_ = std::max<std::size_t>(
@@ -448,6 +572,13 @@ class CustomDeckBuilder : public Node {
     RefreshGrid();
   }
 
+  /***************************************************************************
+    函数名称：DeckCount
+    功    能：取得牌组数量。
+    输入参数：info：目录条目。
+    返 回 值：牌组数量。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   int DeckCount(const cts::content::CardInfo& info) const {
     int count = 0;
     for (const auto& entry : *deck_) {
@@ -458,6 +589,13 @@ class CustomDeckBuilder : public Node {
     return count;
   }
 
+  /***************************************************************************
+    函数名称：RefreshGrid
+    功    能：更新网格的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 card->setVisible、badge->setVisible、card->SetData。
+   ***************************************************************************/
   void RefreshGrid() {
     const std::size_t start =
         card_page_ * static_cast<std::size_t>(kCardPageSize);
@@ -517,6 +655,13 @@ class CustomDeckBuilder : public Node {
     }
   }
 
+  /***************************************************************************
+    函数名称：RefreshDeckList
+    功    能：更新牌组列表的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 cts::content::FindCardInfo、deck_title_->setString、deck_->size。
+   ***************************************************************************/
   void RefreshDeckList() {
     std::map<std::pair<std::uint32_t, bool>, int> counts;
     for (const auto& entry : *deck_) {
@@ -593,6 +738,13 @@ class CustomDeckBuilder : public Node {
     }
   }
 
+  /***************************************************************************
+    函数名称：SetTab
+    功    能：设置标签页。
+    输入参数：tab：当前标签页。
+    返 回 值：无。
+    说    明：处理过程中调用 RefreshTabButtons、RebuildFilteredCards。
+   ***************************************************************************/
   void SetTab(CardLibraryTab tab) {
     if (active_tab_ == tab) {
       return;
@@ -603,33 +755,75 @@ class CustomDeckBuilder : public Node {
     RebuildFilteredCards();
   }
 
+  /***************************************************************************
+    函数名称：CycleTypeFilter
+    功    能：循环类型筛选。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ApplyFilters。
+   ***************************************************************************/
   void CycleTypeFilter() {
     type_filter_index_ = (type_filter_index_ + 1) % 6;
     ApplyFilters();
   }
 
+  /***************************************************************************
+    函数名称：CycleRarityFilter
+    功    能：循环稀有度筛选。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ApplyFilters。
+   ***************************************************************************/
   void CycleRarityFilter() {
     rarity_filter_index_ = (rarity_filter_index_ + 1) % 7;
     ApplyFilters();
   }
 
+  /***************************************************************************
+    函数名称：ToggleForm
+    功    能：切换卡牌形态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 RefreshFilterButtons、RefreshGrid。
+   ***************************************************************************/
   void ToggleForm() {
     add_upgraded_ = !add_upgraded_;
     RefreshFilterButtons();
     RefreshGrid();
   }
 
+  /***************************************************************************
+    函数名称：ToggleMode
+    功    能：切换模式。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 RefreshFilterButtons。
+   ***************************************************************************/
   void ToggleMode() {
     remove_mode_ = !remove_mode_;
     RefreshFilterButtons();
   }
 
+  /***************************************************************************
+    函数名称：ClearFilters
+    功    能：清空筛选条件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ApplyFilters。
+   ***************************************************************************/
   void ClearFilters() {
     type_filter_index_ = 0;
     rarity_filter_index_ = 0;
     ApplyFilters();
   }
 
+  /***************************************************************************
+    函数名称：ChangeCardPage
+    功    能：变化牌页面。
+    输入参数：delta：变化量。
+    返 回 值：无。
+    说    明：处理过程中调用 RefreshGrid。
+   ***************************************************************************/
   void ChangeCardPage(int delta) {
     if (closing_) {
       return;
@@ -642,6 +836,13 @@ class CustomDeckBuilder : public Node {
     RefreshGrid();
   }
 
+  /***************************************************************************
+    函数名称：ChangeDeckPage
+    功    能：变化牌组页面。
+    输入参数：delta：变化量。
+    返 回 值：无。
+    说    明：处理过程中调用 RefreshDeckList。
+   ***************************************************************************/
   void ChangeDeckPage(int delta) {
     if (closing_) {
       return;
@@ -654,6 +855,13 @@ class CustomDeckBuilder : public Node {
     RefreshDeckList();
   }
 
+  /***************************************************************************
+    函数名称：CardAtSlot
+    功    能：取得牌位于槽位。
+    输入参数：slot：目标槽位的索引。
+    返 回 值：卡牌目录条目指针，未找到时返回 nullptr。
+    说    明：遇到不满足条件的输入时提前返回 nullptr。
+   ***************************************************************************/
   const cts::content::CardInfo* CardAtSlot(int slot) const {
     if (slot < 0) {
       return nullptr;
@@ -667,6 +875,13 @@ class CustomDeckBuilder : public Node {
     return filtered_cards_[index];
   }
 
+  /***************************************************************************
+    函数名称：OnCardClicked
+    功    能：响应牌已点击操作。
+    输入参数：slot：目标槽位的索引。
+    返 回 值：无。
+    说    明：处理过程中调用 CardAtSlot、deck_->begin、deck_->end。
+   ***************************************************************************/
   void OnCardClicked(int slot) {
     const cts::content::CardInfo* info = CardAtSlot(slot);
     if (info == nullptr) {
@@ -706,6 +921,13 @@ class CustomDeckBuilder : public Node {
     RefreshDeckList();
   }
 
+  /***************************************************************************
+    函数名称：RemoveDeckRow
+    功    能：移除牌组行。
+    输入参数：row_index：行索引。
+    返 回 值：无。
+    说    明：处理过程中调用 deck_->begin、deck_->end、deck_->erase。
+   ***************************************************************************/
   void RemoveDeckRow(int row_index) {
     if (row_index < 0) {
       return;
@@ -730,12 +952,26 @@ class CustomDeckBuilder : public Node {
     RefreshDeckList();
   }
 
+  /***************************************************************************
+    函数名称：ClearDeck
+    功    能：清空牌组。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 deck_->clear、RefreshGrid、RefreshDeckList。
+   ***************************************************************************/
   void ClearDeck() {
     deck_->clear();
     RefreshGrid();
     RefreshDeckList();
   }
 
+  /***************************************************************************
+    函数名称：ResetToInitialDeck
+    功    能：重置转为初始牌组。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 deck_->size、deck_->resize、RefreshGrid。
+   ***************************************************************************/
   void ResetToInitialDeck() {
     *deck_ = initial_deck_;
     if (deck_->size() > static_cast<std::size_t>(kCustomDeckLimit)) {
@@ -745,6 +981,13 @@ class CustomDeckBuilder : public Node {
     RefreshDeckList();
   }
 
+  /***************************************************************************
+    函数名称：Close
+    功    能：关闭自定义牌组构建器。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 on_close_、setVisible、runAction。
+   ***************************************************************************/
   void Close() {
     if (closing_) {
       return;
@@ -758,6 +1001,11 @@ class CustomDeckBuilder : public Node {
                                nullptr));
   }
 
+  /***************************************************************************
+    类型名称：DeckRow
+    功    能：保存牌组行相关的条目、数量。
+    说    明：包含 entry、count 字段。
+   ***************************************************************************/
   struct DeckRow {
     cts::battle::DeckEntry entry;
     int count = 0;
@@ -806,6 +1054,13 @@ class CustomDeckBuilder : public Node {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CreateCustomDeckBuilder
+  功    能：创建自定义牌组构建器。
+  输入参数：deck：玩家永久牌组；initial_deck：初始牌组；on_close：关闭时调用的回调。
+  返 回 值：创建的自定义牌组构建器节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Node* CreateCustomDeckBuilder(std::vector<cts::battle::DeckEntry>& deck,
                               std::vector<cts::battle::DeckEntry> initial_deck,
                               std::function<void()> on_close) {

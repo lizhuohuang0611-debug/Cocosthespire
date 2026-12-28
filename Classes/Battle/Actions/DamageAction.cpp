@@ -1,7 +1,7 @@
 /***************************************************************************
   文件名称：DamageAction.cpp
-  功    能：连接伤害结算与死亡、终局规则。
-  调用关系：执行器调用 advance；本文件调用 DamageResolver 与 BattleLifecycle。
+  功    能：实现按伤害请求逐次结算命中、触发反应和死亡处理。
+  调用关系：执行器调用advance；本文件调用DamageResolver与BattleLifecycle。
   说    明：伤害规则负责数值，生命周期规则负责取消普通后续行为。
  ***************************************************************************/
 #include "Battle/Actions/DamageAction.h"
@@ -21,7 +21,7 @@ namespace cts::battle {
 /***************************************************************************
   函数名称：DamageAction::DamageAction
   功    能：保存伤害参数。
-  输入参数：source、target、amount、kind：来源、目标、数值、类别。
+  输入参数：source：操作来源；target：实体编号；amount：本次数值变化量；kind：来源、目标、数值、类别。
   返 回 值：无。
   说    明：构造时不修改状态。
  ***************************************************************************/
@@ -32,7 +32,7 @@ DamageAction::DamageAction(std::optional<EntityId> source, EntityId target,
 /***************************************************************************
   函数名称：DamageAction::advance
   功    能：执行伤害，并处理实际死亡结果。
-  输入参数：context：执行上下文；恢复输入：同步行为不用。
+  输入参数：context：执行上下文；未命名的恢复输入：本步不读取选择结果。
   返 回 值：完成、正常取消或故障。
   说    明：先伤害结算，再死亡与终局检查；不直接操作队列。
  ***************************************************************************/
@@ -43,6 +43,13 @@ StepResult DamageAction::advance(ActionContext& context, const ResumeInput&) {
 }
 
 // 爆炸由已归零的桶触发，但数值、死亡处理与牌触发器仍走同一条路径。
+/***************************************************************************
+  函数名称：DamageAction::ResolveHit
+  功    能：计算步骤结果中的结算命中。
+  输入参数：context：当前行为访问状态及登记后续效果的上下文；request：本次请求。
+  返 回 值：当前步骤的完成、等待、取消或故障结果。
+  说    明：处理过程中调用 BattleLifecycle::IsClosed、context.state、DamageResolver::Resolve。
+ ***************************************************************************/
 StepResult DamageAction::ResolveHit(ActionContext& context,
                                     const DamageRequest& request) {
   // 已锁定终局时禁止任何后续普通伤害。

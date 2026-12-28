@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：RealCoreAdapterTests.cpp
+  功    能：验证实际核心适配器相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 BattleSystem、EventTestRegistry、BattleCoreAdapter 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -29,11 +36,25 @@ namespace battle = cts::battle;
 namespace protocol = cts::protocol;
 using namespace cts::test::event_fixture;
 
+/***************************************************************************
+  函数名称：MakeBattlePlayer
+  功    能：构造战斗玩家。
+  输入参数：id：玩家身份；hp：当前生命值；maxHp：生命上限；deck：玩家永久牌组。
+  返 回 值：玩家入场配置。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 battle::PlayerSetup MakeBattlePlayer(battle::PlayerId id, int hp, int maxHp,
                                      std::vector<battle::DeckEntry> deck) {
   return battle::PlayerSetup{id, kCharacter, hp, maxHp, std::move(deck), {}};
 }
 
+/***************************************************************************
+  函数名称：MakeTwoPlayerSetup
+  功    能：构造双玩家入场配置。
+  输入参数：battleId：战斗编号；hostDeck：房主牌组；guestDeck：访客牌组。
+  返 回 值：入场配置。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 protocol::BattleSetup MakeTwoPlayerSetup(
     protocol::BattleId battleId, std::vector<protocol::DeckEntry> hostDeck,
     std::vector<protocol::DeckEntry> guestDeck) {
@@ -58,6 +79,13 @@ protocol::BattleSetup MakeTwoPlayerSetup(
   return setup;
 }
 
+/***************************************************************************
+  函数名称：SameProtocolSetup
+  功    能：比较两个协议入场配置是否一致。
+  输入参数：a：第一个比较对象；b：第二个比较对象。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool SameProtocolSetup(const protocol::BattleSetup& a,
                        const protocol::BattleSetup& b) {
   if (a.battle != b.battle || a.seed != b.seed || a.encounter != b.encounter ||
@@ -85,6 +113,13 @@ bool SameProtocolSetup(const protocol::BattleSetup& a,
   return true;
 }
 
+/***************************************************************************
+  函数名称：WaitUntil
+  功    能：等待直到。
+  输入参数：done：是否动画完成后调用的回调；timeoutMs：等待上限，单位为毫秒，默认为 3000。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 done。
+ ***************************************************************************/
 bool WaitUntil(std::function<bool()> done, int timeoutMs = 3000) {
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
@@ -97,6 +132,13 @@ bool WaitUntil(std::function<bool()> done, int timeoutMs = 3000) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：AcceptOne
+  功    能：计算TCP套接字中的接收单个。
+  输入参数：listener：监听套接字；timeoutMs：等待上限，单位为毫秒，默认为 3000。
+  返 回 值：TCP套接字。
+  说    明：处理过程中调用 listener.Accept、TcpSocket。
+ ***************************************************************************/
 TcpSocket AcceptOne(TcpSocket& listener, int timeoutMs = 3000) {
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
@@ -110,6 +152,14 @@ TcpSocket AcceptOne(TcpSocket& listener, int timeoutMs = 3000) {
   return TcpSocket();
 }
 
+/***************************************************************************
+  函数名称：CollectMessages
+  功    能：计算协议消息列表中的收集消息。
+  输入参数：connection：访客连接；expected：预期结果；timeoutMs：等待上限，单位为毫秒，
+            默认为 3000。
+  返 回 值：协议消息列表。
+  说    明：处理过程中调用 connection.Poll。
+ ***************************************************************************/
 std::vector<protocol::Message> CollectMessages(FramedConnection& connection,
                                                std::size_t expected,
                                                int timeoutMs = 3000) {
@@ -126,6 +176,14 @@ std::vector<protocol::Message> CollectMessages(FramedConnection& connection,
   return result;
 }
 
+/***************************************************************************
+  函数名称：PollClientUntil
+  功    能：轮询客户端直到。
+  输入参数：client：客户端；done：是否动画完成后调用的回调；timeoutMs：等待上限，单位为毫秒，
+            默认为 3000。
+  返 回 值：无。
+  说    明：处理过程中调用 done、client.Poll。
+ ***************************************************************************/
 void PollClientUntil(ClientSession& client, std::function<bool()> done,
                      int timeoutMs = 3000) {
   const auto deadline =
@@ -138,6 +196,13 @@ void PollClientUntil(ClientSession& client, std::function<bool()> done,
   }
 }
 
+/***************************************************************************
+  函数名称：TestEnumMappings
+  功    能：验证枚举映射的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ToProtocol、ToBattle。
+ ***************************************************************************/
 bool TestEnumMappings() {
   bool ok = true;
   const std::vector<std::pair<battle::BattlePhase, protocol::BattlePhase>>
@@ -220,6 +285,13 @@ bool TestEnumMappings() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：TestSetupAndSnapshotRoundTrip
+  功    能：验证入场配置与快照轮次行程的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 MakeTwoPlayerSetup、SameProtocolSetup、ToProtocol。
+ ***************************************************************************/
 bool TestSetupAndSnapshotRoundTrip() {
   bool ok = true;
   protocol::BattleSetup setup =
@@ -300,6 +372,13 @@ bool TestSetupAndSnapshotRoundTrip() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：TestBattleCoreAdapter
+  功    能：验证战斗核心适配器的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 adapter.Snapshot、adapter.Active、MakeTwoPlayerSetup。
+ ***************************************************************************/
 bool TestBattleCoreAdapter() {
   bool ok = true;
   Registry registry;
@@ -419,6 +498,13 @@ bool TestBattleCoreAdapter() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：TestHostAdventureUnits
+  功    能：验证房主冒险单位的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 MakeBattlePlayer、adventure.Players、adventure.ActiveBattle。
+ ***************************************************************************/
 bool TestHostAdventureUnits() {
   bool ok = true;
   Registry registry;
@@ -456,6 +542,13 @@ bool TestHostAdventureUnits() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：TestBattleSyncTrackerResync
+  功    能：验证战斗同步跟踪器重新同步的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 tracker.ApplyFrame、tracker.LastAppliedEvent、tracker.NeedsResync。
+ ***************************************************************************/
 bool TestBattleSyncTrackerResync() {
   bool ok = true;
   BattleSyncTracker tracker;
@@ -507,6 +600,13 @@ bool TestBattleSyncTrackerResync() {
   return ok;
 }
 
+/***************************************************************************
+  函数名称：TestClientSessionPipelinedSequence
+  功    能：验证客户端会话流水线序号的处理结果。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 TcpSocket::Listen、listener.IsValid、Check。
+ ***************************************************************************/
 bool TestClientSessionPipelinedSequence() {
   bool ok = true;
   std::string error;
@@ -625,6 +725,13 @@ bool TestClientSessionPipelinedSequence() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RunRealCoreAdapterTests
+  功    能：执行实际核心适配器测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 Check、TestEnumMappings、TestSetupAndSnapshotRoundTrip。
+ ***************************************************************************/
 bool RunRealCoreAdapterTests() {
   Check(TestEnumMappings(),
         "real adapter: every enum value maps correctly both ways");

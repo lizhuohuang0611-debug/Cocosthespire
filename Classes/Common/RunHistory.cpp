@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：RunHistory.cpp
+  功    能：实现读取并归档整局战报，重试未写入的结果。
+  调用关系：GameSession、OnlineGame、RunRecap 引用本文件的实现，
+            主要使用 AdventureSave 中的声明。
+  说    明：对应 RunHistory.h 的接口，文件内辅助逻辑服务于读取并归档整局战报，重试未写入的结果。
+ ***************************************************************************/
 #include "Common/RunHistory.h"
 
 #include <algorithm>
@@ -39,12 +46,27 @@ constexpr std::string_view kHistoryMagic = "CTSHIST1";
 constexpr std::uint32_t kMaxEntries = 100;
 std::mutex pendingMutex;
 
+/***************************************************************************
+  类型名称：Record
+  功    能：保存记录相关的统计、字节。
+  说    明：包含 statistics、bytes 字段。
+ ***************************************************************************/
 struct Record {
   RunStatistics statistics;
   std::string bytes;
 };
+/***************************************************************************
+  类型名称：History
+  功    能：为历史定义类型别名。
+  说    明：对应 std::vector<Record>，用于应用公共层中的历史。
+ ***************************************************************************/
 using History = std::vector<Record>;
 
+/***************************************************************************
+  类型名称：HistoryFile
+  功    能：保存历史文件相关的已放弃、mutex、待处理。
+  说    明：包含 abandoned、mutex、pending 字段。
+ ***************************************************************************/
 struct HistoryFile {
   const char* name;
   bool abandoned;
@@ -56,14 +78,33 @@ struct HistoryFile {
 HistoryFile completedHistory{"cts_run_history.dat", false};
 HistoryFile abandonedHistory{"cts_abandoned_history.dat", true};
 
+/***************************************************************************
+  函数名称：FileFor
+  功    能：取得文件对应。
+  输入参数：statistics：本局统计信息。
+  返 回 值：历史文件的引用。
+  说    明：用于应用公共层中的读取并归档整局战报，重试未写入的结果。
+ ***************************************************************************/
 HistoryFile& FileFor(const RunStatistics& statistics) {
   return statistics.abandoned ? abandonedHistory : completedHistory;
 }
 
 // 锁定独立且稳定的锁文件，数据文件每次写入都会更换 inode。
 // 其他进程可能已打开锁文件，因此始终保留它。
+/***************************************************************************
+  类型名称：HistoryWriteLock
+  功    能：保护本机战报写入期间的文件访问。
+  说    明：构造时申请锁，析构时释放平台句柄或文件描述符。
+ ***************************************************************************/
 class HistoryWriteLock {
  public:
+  /***************************************************************************
+    函数名称：HistoryWriteLock
+    功    能：初始化 HistoryWriteLock 对象，接收历史。
+    输入参数：history：历史。
+    返 回 值：无。
+    说    明：处理过程中调用 CreateFileW、GetFileInformationByHandle、CloseHandle。
+   ***************************************************************************/
   explicit HistoryWriteLock(const fs::path& history) {
     auto path = history;
     path += ".lock";
@@ -92,6 +133,13 @@ class HistoryWriteLock {
 #endif
   }
 
+  /***************************************************************************
+    函数名称：~HistoryWriteLock
+    功    能：结束 HistoryWriteLock 对象的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CloseHandle、close。
+   ***************************************************************************/
   ~HistoryWriteLock() {
 #if defined(_WIN32)
     if (*this) CloseHandle(handle_);
@@ -100,6 +148,13 @@ class HistoryWriteLock {
 #endif
   }
 
+  /***************************************************************************
+    函数名称：operator bool
+    功    能：检查是否已取得文件锁。
+    输入参数：无。
+    返 回 值：持有有效锁时为 true，否则为 false。
+    说    明：Windows 检查句柄，其他平台检查文件描述符。
+   ***************************************************************************/
   explicit operator bool() const {
 #if defined(_WIN32)
     return handle_ != INVALID_HANDLE_VALUE;
@@ -108,7 +163,21 @@ class HistoryWriteLock {
 #endif
   }
 
+  /***************************************************************************
+    函数名称：HistoryWriteLock
+    功    能：禁止复制构造 HistoryWriteLock 对象。
+    输入参数：未命名参数：用于声明被禁止的复制操作的同类对象。
+    返 回 值：无。
+    说    明：通过 delete 禁止调用此特殊成员函数。
+   ***************************************************************************/
   HistoryWriteLock(const HistoryWriteLock&) = delete;
+  /***************************************************************************
+    函数名称：operator=
+    功    能：禁止复制赋值 HistoryWriteLock 对象。
+    输入参数：未命名参数：用于声明被禁止的复制操作的同类对象。
+    返 回 值：无，调用在编译期被禁止。
+    说    明：通过 delete 禁止调用此特殊成员函数。
+   ***************************************************************************/
   HistoryWriteLock& operator=(const HistoryWriteLock&) = delete;
 
  private:
@@ -119,12 +188,26 @@ class HistoryWriteLock {
 #endif
 };
 
+/***************************************************************************
+  函数名称：HistoryPath
+  功    能：取得历史路径。
+  输入参数：file：文件路径。
+  返 回 值：fs路径。
+  说    明：处理过程中调用 cocosthespire::SaveFilePath、fs::u8path。
+ ***************************************************************************/
 fs::path HistoryPath(const HistoryFile& file) {
   const auto save = cocosthespire::SaveFilePath();
   if (save.empty()) return {};
   return fs::u8path(save).replace_filename(file.name);
 }
 
+/***************************************************************************
+  函数名称：IsEligible
+  功    能：判断是否符合条件。
+  输入参数：statistics：本局统计信息。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 IsTerminalRun。
+ ***************************************************************************/
 bool IsEligible(const RunStatistics& statistics) {
   return !statistics.id.empty() && !statistics.assisted && !statistics.active &&
          IsTerminalRun(statistics) &&
@@ -134,6 +217,13 @@ bool IsEligible(const RunStatistics& statistics) {
                     statistics.outcome == BattleOutcome::Defeat);
 }
 
+/***************************************************************************
+  函数名称：ReadU32
+  功    能：读取U32。
+  输入参数：in：中的。
+  返 回 值：32 位无符号整数，未取得结果时为空。
+  说    明：处理过程中调用 in.read。
+ ***************************************************************************/
 std::optional<std::uint32_t> ReadU32(std::istream& in) {
   char bytes[4];
   if (!in.read(bytes, sizeof(bytes))) return std::nullopt;
@@ -145,6 +235,13 @@ std::optional<std::uint32_t> ReadU32(std::istream& in) {
   return number;
 }
 
+/***************************************************************************
+  函数名称：WriteU32
+  功    能：写入U32。
+  输入参数：out：接收ostream的输出位置，通过引用传入；number：池内编号。
+  返 回 值：无。
+  说    明：处理过程中调用 out.write。
+ ***************************************************************************/
 void WriteU32(std::ostream& out, std::uint32_t number) {
   char bytes[4];
   for (unsigned i = 0; i < sizeof(bytes); ++i) {
@@ -154,6 +251,13 @@ void WriteU32(std::ostream& out, std::uint32_t number) {
 }
 
 // 文件缺失视为空历史，其他读取错误均阻止替换。
+/***************************************************************************
+  函数名称：ReadHistory
+  功    能：计算可选历史中的读取历史。
+  输入参数：path：目标文件路径；file：文件路径。
+  返 回 值：历史，未取得结果时为空。
+  说    明：处理过程中调用 fs::symlink_status、status.type、fs::is_regular_file。
+ ***************************************************************************/
 std::optional<History> ReadHistory(const fs::path& path,
                                    const HistoryFile& file) {
   std::error_code error;
@@ -194,6 +298,13 @@ std::optional<History> ReadHistory(const fs::path& path,
   return history;
 }
 
+/***************************************************************************
+  函数名称：WriteHistory
+  功    能：计算标志中的写入历史。
+  输入参数：path：目标文件路径；history：历史。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 random、fs::create_directory、out.write。
+ ***************************************************************************/
 bool WriteHistory(const fs::path& path, const History& history) {
   std::error_code error;
   std::random_device random;
@@ -202,9 +313,21 @@ bool WriteHistory(const fs::path& path, const History& history) {
       ".tmp-" + std::to_string(random()) + "-" + std::to_string(random());
   const auto temp = temporaryDirectory / "history";
   if (!fs::create_directory(temporaryDirectory, error)) return false;
+  /***************************************************************************
+    类型名称：Cleanup
+    功    能：标识清理这一分支。
+    说    明：通过类型区分不同的处理路径。
+   ***************************************************************************/
   struct Cleanup {
     const fs::path& directory;
     const fs::path& file;
+    /***************************************************************************
+      函数名称：~Cleanup
+      功    能：结束 Cleanup 对象的生命周期。
+      输入参数：无。
+      返 回 值：无。
+      说    明：处理过程中调用 fs::remove。
+     ***************************************************************************/
     ~Cleanup() {
       std::error_code ignored;
       fs::remove(file, ignored);
@@ -233,7 +356,19 @@ bool WriteHistory(const fs::path& path, const History& history) {
 #endif
 }
 
+/***************************************************************************
+  函数名称：WithoutReplayReferences
+  功    能：取得缺少回放引用。
+  输入参数：statistics：本局统计信息。
+  返 回 值：缺少回放引用对应的文本。
+  说    明：处理过程中调用 EncodeRunStatistics。
+ ***************************************************************************/
 std::string WithoutReplayReferences(const RunStatistics& statistics) {
+  /***************************************************************************
+    类型名称：Encoding
+    功    能：为编码定义类型别名。
+    说    明：对应 cts::content::RunStatisticsEncoding，用于应用公共层中的编码。
+   ***************************************************************************/
   using Encoding = cts::content::RunStatisticsEncoding;
   if (!statistics.abandoned)
     return EncodeRunStatistics(statistics, Encoding::OnlineProjection);
@@ -245,6 +380,13 @@ std::string WithoutReplayReferences(const RunStatistics& statistics) {
 }
 
 // 仅在统计完全一致时导入本地引用。文件内保留首次结果及每场战斗的首个非零引用。
+/***************************************************************************
+  函数名称：MergeReplayReferences
+  功    能：合并回放引用。
+  输入参数：existing：记录参数；incoming：入站；changed：是否变化。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 WithoutReplayReferences、merged.emplace、EncodeRunStatistics。
+ ***************************************************************************/
 bool MergeReplayReferences(Record& existing, const Record& incoming,
                            bool& changed) {
   if (existing.bytes == incoming.bytes) return true;
@@ -271,6 +413,13 @@ bool MergeReplayReferences(Record& existing, const Record& incoming,
   return true;
 }
 
+/***************************************************************************
+  函数名称：PrepareRecord
+  功    能：计算可选记录中的准备记录。
+  输入参数：statistics：本局统计信息。
+  返 回 值：记录，未取得结果时为空。
+  说    明：处理过程中调用 IsEligible、EncodeRunStatistics。
+ ***************************************************************************/
 std::optional<Record> PrepareRecord(const RunStatistics& statistics) {
   if (!IsEligible(statistics)) return std::nullopt;
   auto bytes = EncodeRunStatistics(statistics);
@@ -279,6 +428,13 @@ std::optional<Record> PrepareRecord(const RunStatistics& statistics) {
 }
 
 // 直接写入和重试共用读取、合并与替换流程。
+/***************************************************************************
+  函数名称：StoreRecords
+  功    能：保存记录。
+  输入参数：file：文件路径；first：首个条目；last：上一次。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 HistoryPath、path.parent_path、fs::create_directories。
+ ***************************************************************************/
 bool StoreRecords(HistoryFile& file, const Record* first, const Record* last) {
   const auto path = HistoryPath(file);
   if (path.empty()) return false;
@@ -313,6 +469,13 @@ bool StoreRecords(HistoryFile& file, const Record* first, const Record* last) {
 }
 
 // 调用时持有 pendingMutex。失败后只保留对应文件的待写批次。
+/***************************************************************************
+  函数名称：FlushPendingHistory
+  功    能：刷新待处理历史。
+  输入参数：file：文件路径。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 StoreRecords。
+ ***************************************************************************/
 bool FlushPendingHistory(HistoryFile& file) noexcept {
   auto& pending = file.pending;
   if (pending.empty()) return true;
@@ -326,12 +489,26 @@ bool FlushPendingHistory(HistoryFile& file) noexcept {
   }
 }
 
+/***************************************************************************
+  函数名称：FlushPendingHistory
+  功    能：刷新待处理历史。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 FlushPendingHistory。
+ ***************************************************************************/
 bool FlushPendingHistory() noexcept {
   const bool completed = FlushPendingHistory(completedHistory);
   const bool abandoned = FlushPendingHistory(abandonedHistory);
   return completed && abandoned;
 }
 
+/***************************************************************************
+  函数名称：LoadHistoryFile
+  功    能：读取历史文件。
+  输入参数：file：文件路径。
+  返 回 值：历史。
+  说    明：处理过程中调用 HistoryPath、ReadHistory。
+ ***************************************************************************/
 History LoadHistoryFile(HistoryFile& file) {
   try {
     const auto path = HistoryPath(file);
@@ -349,6 +526,13 @@ History LoadHistoryFile(HistoryFile& file) {
 
 namespace cocosthespire {
 
+/***************************************************************************
+  函数名称：LoadRunHistory
+  功    能：加载本机历史战报。
+  输入参数：无。
+  返 回 值：最多一百条归并后的记录。
+  说    明：跳过不可读文件，同一局优先保留胜负记录。
+ ***************************************************************************/
 std::vector<RunStatistics> LoadRunHistory() {
   try {
     auto completed = LoadHistoryFile(completedHistory);
@@ -384,6 +568,13 @@ std::vector<RunStatistics> LoadRunHistory() {
   }
 }
 
+/***************************************************************************
+  函数名称：StoreRunHistory
+  功    能：写入终局战报。
+  输入参数：statistics：本局统计信息。
+  返 回 值：写入成功时为 true，否则为 false。
+  说    明：重复局号只补齐同一结果的回放引用，失败时不入队。
+ ***************************************************************************/
 bool StoreRunHistory(const RunStatistics& statistics) {
   try {
     const auto record = PrepareRecord(statistics);
@@ -393,6 +584,13 @@ bool StoreRunHistory(const RunStatistics& statistics) {
   }
 }
 
+/***************************************************************************
+  函数名称：ArchiveTerminalRun
+  功    能：归档完成或放弃的冒险。
+  输入参数：statistics：本局统计信息。
+  返 回 值：已记录、已存在或无需记录时为 true。
+  说    明：写入失败时按文件保留待重试结果。
+ ***************************************************************************/
 bool ArchiveTerminalRun(const RunStatistics& statistics) noexcept {
   try {
     auto record = PrepareRecord(statistics);
@@ -423,6 +621,13 @@ bool ArchiveTerminalRun(const RunStatistics& statistics) noexcept {
   }
 }
 
+/***************************************************************************
+  函数名称：RetryPendingRunHistory
+  功    能：尝试写入所有待归档的战报。
+  输入参数：无。
+  返 回 值：全部待处理队列清空时为 true。
+  说    明：仅处理进程内尚未完成的归档。
+ ***************************************************************************/
 bool RetryPendingRunHistory() noexcept {
   try {
     const std::lock_guard<std::mutex> lock(pendingMutex);
@@ -432,6 +637,13 @@ bool RetryPendingRunHistory() noexcept {
   }
 }
 
+/***************************************************************************
+  函数名称：HasPendingRunHistory
+  功    能：检查是否存在待处理执行历史。
+  输入参数：无。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：用于应用公共层中的读取并归档整局战报，重试未写入的结果。
+ ***************************************************************************/
 bool HasPendingRunHistory() noexcept {
   try {
     const std::lock_guard<std::mutex> lock(pendingMutex);

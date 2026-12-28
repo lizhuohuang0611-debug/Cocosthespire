@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：DragonTests.cpp
+  功    能：验证巨龙相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 DrawSystem、BattleContent、Dragon 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <iostream>
 #include <map>
@@ -20,6 +27,11 @@
 namespace {
 using namespace cts::battle;
 using namespace cts::content;
+/***************************************************************************
+  类型名称：Move
+  功    能：为移动定义类型别名。
+  说    明：对应 DragonMove，用于测试中的移动。
+ ***************************************************************************/
 using Move = DragonMove;
 
 constexpr PlayerId kFirst{7}, kSecond{2};
@@ -34,6 +46,13 @@ constexpr auto kFill = CardId(CardPool::Colorless, 68);
 constexpr auto kShackles = CardId(CardPool::Colorless, 1);
 
 // 沿用 BattleSystem 的初始洗牌方式，将一张牌放到已知抽取位置。
+/***************************************************************************
+  函数名称：PlaceInDrawOrder
+  功    能：放置中的抽牌顺序。
+  输入参数：player：玩家入场配置，通过引用传入；seat：当前席位；position：目标位置；entry：当前记录。
+  返 回 值：无。
+  说    明：处理过程中调用 DrawSystem::SeedShuffleRandom、DrawSystem::ShuffleInitialDeck。
+ ***************************************************************************/
 void PlaceInDrawOrder(PlayerSetup& player, std::uint32_t seat,
                       std::size_t position, DeckEntry entry) {
   PlayerState indices;
@@ -46,26 +65,66 @@ void PlaceInDrawOrder(PlayerSetup& player, std::uint32_t seat,
       indices.piles.draw[indices.piles.draw.size() - 1 - position])] = entry;
 }
 
+/***************************************************************************
+  函数名称：CardsInPiles
+  功    能：取得卡牌中的牌堆。
+  输入参数：p：玩家视图参数。
+  返 回 值：卡牌中的牌堆。
+  说    明：供巨龙相关用例使用。
+ ***************************************************************************/
 std::size_t CardsInPiles(const PlayerView& p) {
   return p.hand.size() + p.piles.draw + p.piles.discard + p.piles.exhaust;
 }
 
+/***************************************************************************
+  函数名称：HandCount
+  功    能：取得手牌数量。
+  输入参数：p：玩家视图参数；definition：卡牌定义编号。
+  返 回 值：手牌数量。
+  说    明：供巨龙相关用例使用。
+ ***************************************************************************/
 std::size_t HandCount(const PlayerView& p, CardDefinitionId definition) {
   return static_cast<std::size_t>(std::count_if(
       p.hand.begin(), p.hand.end(),
       [=](const auto& card) { return card.definition == definition; }));
 }
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  类型名称：NoRandom
+  功    能：组织无随机的均匀索引。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct NoRandom final : DecisionRandom {
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：未命名参数：32 位无符号整数。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t) override {
     throw std::runtime_error("巨龙不应消耗决策随机数");
   }
 };
 
+/***************************************************************************
+  函数名称：DefinitionsAndReplanning
+  功    能：定义与重新规划。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 DragonDefinition、Check、FindDragonPolicy。
+ ***************************************************************************/
 void DefinitionsAndReplanning() {
   const auto* solo = DragonDefinition(1);
   const auto* duo = DragonDefinition(2);
@@ -123,17 +182,36 @@ void DefinitionsAndReplanning() {
   }
 }
 
+/***************************************************************************
+  函数名称：Warrior
+  功    能：获取战士信息。
+  输入参数：player：玩家身份；card：牌组条目，默认为 kBreak；hp：当前生命值，默认为 kHp。
+  返 回 值：玩家入场配置。
+  说    明：供巨龙相关用例使用。
+ ***************************************************************************/
 PlayerSetup Warrior(PlayerId player, DeckEntry card = kBreak, int hp = kHp) {
   return {player, kIroncladCharacter, hp, kHp, std::vector<DeckEntry>(5, card),
           {}};
 }
 
 // 仅通过正式开战、出牌与结束回合驱动战斗，不写内部生命或阶段标志。
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的核心、序列、状态帧。
+  说    明：通过 Enemy、Status、Expect 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   BattleSystem core{BattleContent()};
   std::map<PlayerId, ClientSequence> sequences;
   BattleFrame frame{};
 
+  /***************************************************************************
+    函数名称：Fight
+    功    能：初始化 Fight 对象，接收玩家、缩放后。
+    输入参数：players：参与本局的玩家列表；scaled：是否缩放后，默认为 false。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   explicit Fight(std::vector<PlayerSetup> players, bool scaled = false) {
     const auto* dragon = DragonDefinition(players.size());
     Check(dragon != nullptr, "缺少巨龙定义");
@@ -157,10 +235,31 @@ struct Fight {
     Expect(Move::G1);
   }
 
+  /***************************************************************************
+    函数名称：Enemy
+    功    能：获取敌人信息。
+    输入参数：无。
+    返 回 值：敌人视图的引用。
+    说    明：以 frame.snapshot.enemies.at(0) 为依据。
+   ***************************************************************************/
   const EnemyView& Enemy() const { return frame.snapshot.enemies.at(0); }
+  /***************************************************************************
+    函数名称：Status
+    功    能：获取状态信息。
+    输入参数：status：状态效果。
+    返 回 值：状态。
+    说    明：处理过程中调用 enemy::Stacks、Enemy。
+   ***************************************************************************/
   int Status(StatusTypeId status) const {
     return enemy::Stacks(Enemy().combatant, status);
   }
+  /***************************************************************************
+    函数名称：Expect
+    功    能：预期。
+    输入参数：move：移动。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Expect(Move move) const {
     if (!Enemy().intent ||
         Enemy().intent->moveId != static_cast<unsigned>(move)) {
@@ -187,6 +286,14 @@ struct Fight {
             "W1 是硬直动作，不应预告攻击");
     }
   }
+  /***************************************************************************
+    函数名称：Submit
+    功    能：向被测接口提交操作。
+    输入参数：player：玩家身份；command：待提交的战斗操作；expected：预期结果，
+              默认为 CommandState::Resolved。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Submit(PlayerId player, BattleCommand command,
               CommandState expected = CommandState::Resolved) {
     const auto seq = ++sequences[player];
@@ -205,6 +312,13 @@ struct Fight {
     }
     frame = std::move(*update.frame);
   }
+  /***************************************************************************
+    函数名称：RejectTarget
+    功    能：拒绝目标。
+    输入参数：player：玩家身份；command：待提交的战斗操作。
+    返 回 值：无。
+    说    明：处理过程中调用 core.submit、Check。
+   ***************************************************************************/
   void RejectTarget(PlayerId player, BattleCommand command) {
     const auto seq = ++sequences[player];
     const auto update =
@@ -215,6 +329,13 @@ struct Fight {
               update.results.front().error == CommandError::InvalidTarget,
           "受保护的巨龙不得成为目标，且拒绝不能发布资源变更");
   }
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：seat：当前席位；definition：卡牌定义编号；targeted：是否标志参数，默认为 true。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Play(std::size_t seat, CardDefinitionId definition,
             bool targeted = true) {
     const auto& p = frame.snapshot.players.at(seat);
@@ -232,6 +353,14 @@ struct Fight {
                card->id, targeted ? std::vector<EntityId>{Enemy().combatant.id}
                                   : std::vector<EntityId>{}});
   }
+  /***************************************************************************
+    函数名称：PlayUpTo
+    功    能：出牌升级转为。
+    输入参数：seat：当前席位；count：本次处理的数量；definition：卡牌定义编号；
+              targeted：是否标志参数，默认为 true。
+    返 回 值：无。
+    说    明：处理过程中调用 Status、HandCount、Play。
+   ***************************************************************************/
   void PlayUpTo(std::size_t seat, int count, CardDefinitionId definition,
                 bool targeted = true) {
     for (int n = 0; n < count && !frame.snapshot.outcome &&
@@ -241,10 +370,24 @@ struct Fight {
       Play(seat, definition, targeted);
     }
   }
+  /***************************************************************************
+    函数名称：PlayThreeEach
+    功    能：出牌三各。
+    输入参数：definition：卡牌定义编号；targeted：是否标志参数，默认为 true。
+    返 回 值：无。
+    说    明：处理过程中调用 PlayUpTo。
+   ***************************************************************************/
   void PlayThreeEach(CardDefinitionId definition, bool targeted = true) {
     for (std::size_t i = 0; i < frame.snapshot.players.size(); ++i)
       PlayUpTo(i, 3, definition, targeted);
   }
+  /***************************************************************************
+    函数名称：Next
+    功    能：推进测试中的下一步。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit、Check。
+   ***************************************************************************/
   void Next() {
     const auto round = frame.snapshot.stamp.round;
     for (std::size_t i = 0; i < frame.snapshot.players.size(); ++i) {
@@ -253,6 +396,13 @@ struct Fight {
     }
     Check(frame.snapshot.stamp.round == round + 1, "巨龙战未正常推进一轮");
   }
+  /***************************************************************************
+    函数名称：Count
+    功    能：获取数量信息。
+    输入参数：无。
+    返 回 值：数量。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   template <typename Event>
   int Count() const {
     int count = 0;
@@ -263,6 +413,13 @@ struct Fight {
   }
 };
 
+/***************************************************************************
+  函数名称：RepeatAndRetarget
+  功    能：重复与重新选目标。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、CardId、first.permanentDeck.resize。
+ ***************************************************************************/
 void RepeatAndRetarget() {
   auto first = Warrior(kFirst, {CardId(CardPool::Ironclad, 206), false}, 2);
   first.permanentDeck.resize(25, first.permanentDeck.front());
@@ -309,6 +466,13 @@ void RepeatAndRetarget() {
         "G3 应只给存活席位增加两张金币");
 }
 
+/***************************************************************************
+  函数名称：TwoLives
+  功    能：双生命。
+  输入参数：duo：是否双人。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、p.permanentDeck.assign、PlaceInDrawOrder。
+ ***************************************************************************/
 void TwoLives(bool duo) {
   std::vector<PlayerSetup> players{Warrior(kFirst)};
   const PotionDefinitionId fire{
@@ -544,6 +708,13 @@ void TwoLives(bool duo) {
         "第二条生命耗尽才应发生一次真正击杀和胜利");
 }
 
+/***************************************************************************
+  函数名称：CoinConversionAndOverflow
+  功    能：金币转换与溢出。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、warrior.permanentDeck.assign、EventBenefitRelic。
+ ***************************************************************************/
 void CoinConversionAndOverflow() {
   auto warrior = Warrior(kFirst);
   warrior.permanentDeck.assign(35, kBreak);
@@ -657,6 +828,13 @@ void CoinConversionAndOverflow() {
         "虚无清理为 W2 灼伤腾出手牌空间，余能也不再加力");
 }
 
+/***************************************************************************
+  函数名称：BurnOverflow
+  功    能：灼伤溢出。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Warrior、warrior.permanentDeck.assign、keeper.permanentDeck.assign。
+ ***************************************************************************/
 void BurnOverflow() {
   auto warrior = Warrior(kFirst);
   warrior.permanentDeck.assign(65, kBreak);
@@ -697,6 +875,13 @@ void BurnOverflow() {
       "W2 满手时弃牌堆应收到一张灼伤，手牌实例与顺序不变");
 }
 
+/***************************************************************************
+  函数名称：GreedPower
+  功    能：贪婪能力。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Warrior、Check。
+ ***************************************************************************/
 void GreedPower() {
   constexpr auto drawOne = CardId(CardPool::Colorless, 4);
   auto first = Warrior(kFirst);
@@ -746,6 +931,13 @@ void GreedPower() {
         "直接生成到手牌的两张小刀不能按额外抽牌加力");
 }
 
+/***************************************************************************
+  函数名称：PoisonOpening
+  功    能：中毒开场。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、PlaceInDrawOrder、f.PlayUpTo。
+ ***************************************************************************/
 void PoisonOpening() {
   // 开场人工制品挡掉三次毒；G1 仅衰减，直到第五轮才恢复毒伤。
   constexpr auto poison = CardId(CardPool::Silent, 114);
@@ -821,6 +1013,13 @@ void PoisonOpening() {
             enemy::Stacks(player, kVulnerableStatus) == 99,
         "行动前毒伤换阶段必须当次执行 W1，而不是跳过或执行旧意图");
 }
+/***************************************************************************
+  函数名称：ScaledDuoDragon
+  功    能：缩放后双人巨龙。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Warrior、killer.permanentDeck.assign。
+ ***************************************************************************/
 void ScaledDuoDragon() {
   const auto strike = CardId(CardPool::Ironclad, 108);
   auto killer = Warrior(kFirst, {strike, true});
@@ -864,6 +1063,13 @@ void ScaledDuoDragon() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行巨龙相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     DefinitionsAndReplanning();

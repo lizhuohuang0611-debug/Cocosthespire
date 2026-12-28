@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：MockBattleClient.cpp
+  功    能：实现将模拟战斗封装为战斗客户端接口。
+  调用关系：BattleScene 引用本文件的实现，主要使用 StatusIds 中的声明。
+  说    明：对应 MockBattleClient.h 的接口，文件内辅助逻辑服务于将模拟战斗封装为战斗客户端接口。
+ ***************************************************************************/
 #include "Mock/MockBattleClient.h"
 
 #include <algorithm>
@@ -13,15 +19,36 @@ using battle::PlayerId;
 // 原型期约定：玩家实体固定为 1，敌人实体沿用 MockBattleFacade 的 100+ 编号。
 constexpr std::uint64_t kPlayerEntity = 1;
 
+/***************************************************************************
+  函数名称：ToEntityId
+  功    能：转为实体编号。
+  输入参数：mock_id：模拟编号。
+  返 回 值：对应的战斗实体编号。
+  说    明：用于模拟实现中的将模拟战斗封装为战斗客户端接口。
+ ***************************************************************************/
 EntityId ToEntityId(int mock_id) {
   return mock_id == 0 ? EntityId{kPlayerEntity}
                       : EntityId{static_cast<std::uint64_t>(mock_id)};
 }
 
+/***************************************************************************
+  函数名称：FromEntityId
+  功    能：来源实体编号。
+  输入参数：id：实体编号。
+  返 回 值：来源实体编号。
+  说    明：用于模拟实现中的将模拟战斗封装为战斗客户端接口。
+ ***************************************************************************/
 int FromEntityId(EntityId id) {
   return id == EntityId{kPlayerEntity} ? 0 : static_cast<int>(id);
 }
 
+/***************************************************************************
+  函数名称：ToStatusId
+  功    能：转为状态编号。
+  输入参数：type：要处理的类别。
+  返 回 值：状态类型编号。
+  说    明：用于模拟实现中的将模拟战斗封装为战斗客户端接口。
+ ***************************************************************************/
 battle::StatusTypeId ToStatusId(StatusType type) {
   switch (type) {
     case StatusType::kPoison:
@@ -41,6 +68,13 @@ battle::StatusTypeId ToStatusId(StatusType type) {
   return battle::StatusTypeId{0};
 }
 
+/***************************************************************************
+  函数名称：ToIntentKind
+  功    能：转为意图类别。
+  输入参数：kind：本次操作的类别。
+  返 回 值：意图类别。
+  说    明：用于模拟实现中的将模拟战斗封装为战斗客户端接口。
+ ***************************************************************************/
 battle::IntentKind ToIntentKind(IntentKind kind) {
   switch (kind) {
     case IntentKind::kAttack:
@@ -58,6 +92,14 @@ battle::IntentKind ToIntentKind(IntentKind kind) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：MockBattleClient::MockBattleClient
+  功    能：初始化 MockBattleClient 对象，接收节点类型、牌组、玩家生命值。
+  输入参数：node_type：地图节点类型；deck：玩家永久牌组；player_hp：玩家当前生命值；
+            player_max_hp：玩家生命上限。
+  返 回 值：无。
+  说    明：处理过程中调用 RefreshSnapshot。
+ ***************************************************************************/
 MockBattleClient::MockBattleClient(NodeType node_type,
                                    const std::vector<CardData>& deck,
                                    int player_hp, int player_max_hp) {
@@ -66,6 +108,13 @@ MockBattleClient::MockBattleClient(NodeType node_type,
   RefreshSnapshot();
 }
 
+/***************************************************************************
+  函数名称：MockBattleClient::FindCard
+  功    能：从模拟卡牌表中按定义编号查询卡面。
+  输入参数：definition：卡牌定义编号。
+  返 回 值：卡面数据指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 const CardData* MockBattleClient::FindCard(
     battle::CardDefinitionId definition) const {
   const auto index = static_cast<std::size_t>(definition);
@@ -75,11 +124,25 @@ const CardData* MockBattleClient::FindCard(
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：MockBattleClient::EnemyName
+  功    能：取得敌人名称。
+  输入参数：entity：参与本次结算的实体。
+  返 回 值：敌人名称对应的文本。
+  说    明：由 MockBattleClient 提供，使用当前实例的状态。
+ ***************************************************************************/
 std::string MockBattleClient::EnemyName(EntityId entity) const {
   const auto it = enemy_names_.find(static_cast<std::uint64_t>(entity));
   return it == enemy_names_.end() ? std::string("敌人") : it->second;
 }
 
+/***************************************************************************
+  函数名称：MockBattleClient::RefreshSnapshot
+  功    能：刷新快照。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 core_->GetState、ToStatusId、ToEntityId。
+ ***************************************************************************/
 void MockBattleClient::RefreshSnapshot() {
   const BattleViewState& state = core_->GetState();
   hand_cards_.clear();
@@ -161,6 +224,13 @@ void MockBattleClient::RefreshSnapshot() {
   snapshot_ = snapshot;
 }
 
+/***************************************************************************
+  函数名称：MockBattleClient::MakeResult
+  功    能：计算命令回执中的构造结果。
+  输入参数：state：命令状态的当前状态；error：错误信息的输出位置。
+  返 回 值：命令的受理状态及错误信息。
+  说    明：由 MockBattleClient 提供，使用当前实例的状态。
+ ***************************************************************************/
 battle::CommandResult MockBattleClient::MakeResult(battle::CommandState state,
                                                    battle::CommandError error) {
   battle::CommandResult result;
@@ -172,6 +242,13 @@ battle::CommandResult MockBattleClient::MakeResult(battle::CommandState state,
   return result;
 }
 
+/***************************************************************************
+  函数名称：MockBattleClient::submit
+  功    能：按界面所见的战斗版本提交操作。
+  输入参数：observed：发起操作时所见的战斗标记；command：待提交的战斗操作。
+  返 回 值：本次提交的命令编号。
+  说    明：通过 pollUpdates 取得操作对应的回执和状态更新。
+ ***************************************************************************/
 battle::CommandId MockBattleClient::submit(battle::BattleViewStamp observed,
                                            battle::BattleCommand command) {
   (void)observed;
@@ -308,10 +385,24 @@ battle::CommandId MockBattleClient::submit(battle::BattleViewStamp observed,
   return command_id;
 }
 
+/***************************************************************************
+  函数名称：MockBattleClient::latestSnapshot
+  功    能：计算可选战斗快照中的读取快照。
+  输入参数：无。
+  返 回 值：战斗快照，通过 optional 表示结果是否存在。
+  说    明：直接访问成员 snapshot_。
+ ***************************************************************************/
 std::optional<battle::BattleSnapshot> MockBattleClient::latestSnapshot() const {
   return snapshot_;
 }
 
+/***************************************************************************
+  函数名称：MockBattleClient::pollUpdates
+  功    能：计算战斗更新列表中的轮询更新。
+  输入参数：无。
+  返 回 值：战斗更新列表。
+  说    明：以 updates 为依据。
+ ***************************************************************************/
 std::vector<battle::BattleUpdate> MockBattleClient::pollUpdates() {
   std::vector<battle::BattleUpdate> updates;
   updates.swap(pending_);

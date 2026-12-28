@@ -1,4 +1,10 @@
-// 真实执行器和核心牌效的独立回归，不依赖 B 的卡牌目录。
+/***************************************************************************
+  文件名称：AutoPlayTests.cpp
+  功    能：验证自动出牌相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 ActionExecutor、AutoPlaySystem、DrawSystem 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -20,14 +26,35 @@ using namespace cts::battle;
 namespace f = cts::test::event_fixture;
 constexpr EntityId kActor{101}, kEnemy{201};
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：condition：本次检查是否通过；reason：触发处理的原因。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool condition, const char* reason) {
   if (!condition) throw std::runtime_error(reason);
 }
 
+/***************************************************************************
+  函数名称：Self
+  功    能：获取自身信息。
+  输入参数：effect：当前效果。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 PrimitiveEffectSpec Self(PrimitiveEffect effect) {
   return {TargetBinding::Actor, std::move(effect)};
 }
 
+/***************************************************************************
+  函数名称：Attack
+  功    能：获取攻击信息。
+  输入参数：damage：本次伤害。
+  返 回 值：对应形态的费用和效果配置。
+  说    明：供自动出牌相关用例使用。
+ ***************************************************************************/
 CardForm Attack(int damage) {
   CardForm form;
   form.cardClass = CardClass::Attack;
@@ -37,11 +64,23 @@ CardForm Attack(int damage) {
   return form;
 }
 
+/***************************************************************************
+  类型名称：Game
+  功    能：保存游戏相关的注册表、状态、执行器。
+  说    明：通过 Player、Add、Play 提供相关操作。
+ ***************************************************************************/
 struct Game {
   f::Registry registry;
   BattleState state;
   ActionExecutor executor{state};
 
+  /***************************************************************************
+    函数名称：Game
+    功    能：初始化 Game 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 state.events.Enable、DrawSystem::SeedShuffleRandom。
+   ***************************************************************************/
   Game() {
     state.stamp = {f::kBattle, 1, 0};
     state.phase = BattlePhase::PlayerAction;
@@ -58,8 +97,23 @@ struct Game {
     enemy.hp = enemy.maxHp = 100;
   }
 
+  /***************************************************************************
+    函数名称：Player
+    功    能：计算玩家状态中的玩家。
+    输入参数：无。
+    返 回 值：玩家状态的引用。
+    说    明：以 state.players.front() 为依据。
+   ***************************************************************************/
   PlayerState& Player() { return state.players.front(); }
 
+  /***************************************************************************
+    函数名称：Add
+    功    能：向游戏添加卡牌形态。
+    输入参数：form：卡牌当前形态，默认为 {}；zone：指定的牌区，默认为 CardZone::Hand；
+              replay：回放，默认为 0。
+    返 回 值：对应的卡牌实例编号。
+    说    明：处理过程中调用 Player。
+   ***************************************************************************/
   CardInstanceId Add(CardForm form = {}, CardZone zone = CardZone::Hand,
                      int replay = 0) {
     const auto id = CardInstanceId{state.nextCardInstanceId++};
@@ -77,6 +131,14 @@ struct Game {
     return id;
   }
 
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：id：卡牌实例编号；targets：按选择顺序提供的目标集合，默认为 {}；after：变化后的数据，
+              按值移交所有权，默认为 nullptr。
+    返 回 值：出牌是否结算、等待选择、被拒绝或发生故障。
+    说    明：处理过程中调用 Require、PlayCardSystem::TryPlay、registry.findCard。
+   ***************************************************************************/
   PlayCardResult Play(CardInstanceId id, std::vector<EntityId> targets = {},
                       std::unique_ptr<GameAction> after = nullptr) {
     const auto it =
@@ -88,6 +150,13 @@ struct Game {
                                    &registry, std::move(after));
   }
 
+  /***************************************************************************
+    函数名称：Auto
+    功    能：自动。
+    输入参数：spec：待解释的效果规格，默认为 {}。
+    返 回 值：无。
+    说    明：处理过程中调用 MakeAutoPlayAction、Require、executor.runUntilBlocked。
+   ***************************************************************************/
   void Auto(AutoPlaySpec spec = {}) {
     executor.begin(MakeAutoPlayAction(kActor, spec, registry));
     Require(executor.runUntilBlocked() == ExecutorState::Idle &&
@@ -95,6 +164,13 @@ struct Game {
             "auto root must finish in the original executor");
   }
 
+  /***************************************************************************
+    函数名称：Events
+    功    能：获取事件信息。
+    输入参数：无。
+    返 回 值：E列表。
+    说    明：处理过程中调用 state.events.BuildBatch。
+   ***************************************************************************/
   template <class E>
   std::vector<E> Events() const {
     std::vector<E> result;
@@ -105,6 +181,13 @@ struct Game {
     return result;
   }
 
+  /***************************************************************************
+    函数名称：CheckZones
+    功    能：验证牌区的处理结果。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 pile->begin、pile->end、Require。
+   ***************************************************************************/
   void CheckZones() const {
     std::vector<CardInstanceId> ids;
     for (const auto& player : state.players) {
@@ -122,6 +205,13 @@ struct Game {
   }
 };
 
+/***************************************************************************
+  函数名称：PaidReplay
+  功    能：已支付回放。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、Self、game.Add。
+ ***************************************************************************/
 void PaidReplay() {
   Game game;
   auto& p = game.Player();
@@ -163,6 +253,13 @@ void PaidReplay() {
   game.CheckZones();
 }
 
+/***************************************************************************
+  函数名称：FreeAndExhaust
+  功    能：免费与消耗。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、Self、game.Add。
+ ***************************************************************************/
 void FreeAndExhaust() {
   Game game;
   auto& p = game.Player();
@@ -195,6 +292,13 @@ void FreeAndExhaust() {
   game.CheckZones();
 }
 
+/***************************************************************************
+  函数名称：DeadTarget
+  功    能：死亡目标。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、random.discard、game.Add。
+ ***************************************************************************/
 void DeadTarget() {
   Game game;
   auto& p = game.Player();
@@ -222,6 +326,13 @@ void DeadTarget() {
   game.CheckZones();
 }
 
+/***************************************************************************
+  函数名称：AutoChoiceAndParentX
+  功    能：自动选择与父级X值。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、game.Add、Self。
+ ***************************************************************************/
 void AutoChoiceAndParentX() {
   Game game;
   auto& p = game.Player();
@@ -293,6 +404,13 @@ void AutoChoiceAndParentX() {
   game.CheckZones();
 }
 
+/***************************************************************************
+  函数名称：IllegalAttempts
+  功    能：非法尝试。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、game.Add、Attack。
+ ***************************************************************************/
 void IllegalAttempts() {
   Game game;
   auto& p = game.Player();
@@ -329,6 +447,13 @@ void IllegalAttempts() {
   game.CheckZones();
 }
 
+/***************************************************************************
+  函数名称：ShuffleAndFullHand
+  功    能：洗牌与已满手牌。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、game.Add、Self。
+ ***************************************************************************/
 void ShuffleAndFullHand() {
   Game game;
   auto& p = game.Player();
@@ -367,6 +492,13 @@ void ShuffleAndFullHand() {
   game.CheckZones();
 }
 
+/***************************************************************************
+  函数名称：RoundAutoPlay
+  功    能：轮次自动出牌。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、game.Add、Self。
+ ***************************************************************************/
 void RoundAutoPlay() {
   // 首席位洗牌时先检索再自动打出。付血致死只结束本人的子计划，队友仍须完成准备。
   Game game;
@@ -408,6 +540,13 @@ void RoundAutoPlay() {
   game.CheckZones();
 }
 
+/***************************************************************************
+  函数名称：NestedTriggers
+  功    能：嵌套触发器。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、Self、game.Add。
+ ***************************************************************************/
 void NestedTriggers() {
   Game game;
   auto& p = game.Player();
@@ -435,6 +574,13 @@ void NestedTriggers() {
   game.CheckZones();
 }
 
+/***************************************************************************
+  函数名称：PowerAndVictory
+  功    能：能力与胜利。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、Self、game.Add。
+ ***************************************************************************/
 void PowerAndVictory() {
   Game game;
   auto& p = game.Player();
@@ -497,6 +643,13 @@ void PowerAndVictory() {
   after.CheckZones();
 }
 
+/***************************************************************************
+  函数名称：DeathAndEmptyPiles
+  功    能：死亡与空牌堆。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、Self、game.Add。
+ ***************************************************************************/
 void DeathAndEmptyPiles() {
   for (bool coop : {false, true}) {
     Game game;
@@ -529,6 +682,13 @@ void DeathAndEmptyPiles() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行自动出牌相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     PaidReplay();

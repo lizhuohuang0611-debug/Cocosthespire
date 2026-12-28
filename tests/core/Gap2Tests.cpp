@@ -1,8 +1,8 @@
 ﻿/***************************************************************************
   文件名称：Gap2Tests.cpp
-  功    能：验证 P6-G2 新增真实行为与规则。
-  调用关系：CTest 独立控制台测试，链接项目生产 cts_core。
-  说    明：固定数值夹具并非 B 正式内容；失败返回非零，不受 NDEBUG 影响。
+  功    能：检查行为执行与战斗规则的边界情况。
+  调用关系：CTest独立控制台测试，链接项目生产cts_core。
+  说    明：固定数值夹具并非B正式内容；失败返回非零，不受NDEBUG影响。
  ***************************************************************************/
 #include <algorithm>
 #include <iostream>
@@ -26,15 +26,22 @@ using namespace cts::battle;
 constexpr EntityId kActor{101}, kPartner{102}, kEnemy{201}, kEnemy2{202};
 constexpr PlayerId kA{1}, kB{2};
 /***************************************************************************
-  函数名称：Require / MakeState / Run
-  功    能：建立固定双人战斗，推进真实动作并检查结果。
-  输入参数：条件与描述；战斗状态及动作。
-  返 回 值：无 / 战斗状态 / 执行结果。
-  说    明：测试直接构造内部状态，仅公共入口测试另用正式 BattleSystem。
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：condition：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
  ***************************************************************************/
 void Require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
+/***************************************************************************
+  函数名称：MakeState
+  功    能：计算战斗状态中的构造状态。
+  输入参数：无。
+  返 回 值：战斗状态。
+  说    明：供缺口2相关用例使用。
+ ***************************************************************************/
 BattleState MakeState() {
   BattleState s;
   s.stamp = {BattleId{77}, 1, 1};
@@ -56,23 +63,38 @@ BattleState MakeState() {
   s.enemies = {e, f};
   return s;
 }
+/***************************************************************************
+  函数名称：Run
+  功    能：验证缺口2的行为。
+  输入参数：s：战斗状态参数；a：战斗行为对象参数 a，按值移交所有权。
+  返 回 值：执行器状态。
+  说    明：以 executor.runUntilBlocked() 为依据。
+ ***************************************************************************/
 ExecutorState Run(BattleState& s, std::unique_ptr<GameAction> a) {
   ActionExecutor executor(s);
   executor.begin(std::move(a));
   return executor.runUntilBlocked();
 }
 /***************************************************************************
-  函数名称：Apply / ResolveOne / Check
-  功    能：验证临时属性、专注、群攻、随机、选牌和队友目标。
-  输入参数：状态、目标、规格；Check 无。
+  函数名称：Apply
+  功    能：向测试对象应用指定变化。
+  输入参数：s：战斗状态参数；target：实体编号；type：状态类型编号；stacks：本次涉及的状态层数。
   返 回 值：无。
-  说    明：检查实际状态、随机流隔离及真实选择会话；不使用虚构 B 数据。
+  说    明：处理过程中调用 Require、StatusSystem::Apply。
  ***************************************************************************/
 void Apply(BattleState& s, EntityId target, StatusTypeId type, int stacks) {
   Require(StatusSystem::Apply(s, kActor, target, type, stacks) !=
               StatusResult::Fault,
           "apply failed");
 }
+/***************************************************************************
+  函数名称：ResolveOne
+  功    能：结算单个。
+  输入参数：s：战斗状态参数；binding：绑定；effect：当前效果；targets：按选择顺序提供的目标集合，
+            默认为 {}。
+  返 回 值：无。
+  说    明：处理过程中调用 EffectResolver::Resolve、Require、Run。
+ ***************************************************************************/
 void ResolveOne(BattleState& s, TargetBinding binding, PrimitiveEffect effect,
                 std::vector<EntityId> targets = {}) {
   auto resolved = EffectResolver::Resolve(
@@ -85,6 +107,13 @@ void ResolveOne(BattleState& s, TargetBinding binding, PrimitiveEffect effect,
               Run(s, std::move(actions.front())) == ExecutorState::Idle,
           "execution failed");
 }
+/***************************************************************************
+  函数名称：Check
+  功    能：检查行为执行与战斗规则的边界情况。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 MakeState、Apply、Require。
+ ***************************************************************************/
 void Check() {
   auto s = MakeState();
   Apply(s, kActor, kStrengthStatus, 4);
@@ -200,10 +229,10 @@ void Check() {
 }  // namespace
 /***************************************************************************
   函数名称：main
-  功    能：执行本阶段所有测试。
+  功    能：检查行为执行与战斗规则的边界情况。
   输入参数：无。
-  返 回 值：成功 0，失败 1。
-  说    明：打印实际断言失败原因。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
  ***************************************************************************/
 int main() {
   try {

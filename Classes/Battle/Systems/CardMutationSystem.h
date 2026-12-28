@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：CardMutationSystem.h
-  功    能：提供战斗内造牌、复制与原位变牌的可信入口。
-  调用关系：RuntimeEffectSystem 创建行为并调用本模块；TurnManager 与快照读取动态定义。
-  说    明：不修改永久牌组，不接受客户端自行提交的定义 ID。
+  功    能：声明用于生成、复制和变换本场卡牌实例的接口和数据类型。
+  调用关系：RuntimeEffectSystem创建行为并调用本模块；TurnManager与快照读取动态定义。
+  说    明：不修改永久牌组，不接受客户端自行提交的定义ID。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CARD_MUTATION_SYSTEM_H_
 #define COCOSTHESPIRE_CLASSES_BATTLE_SYSTEMS_CARD_MUTATION_SYSTEM_H_
@@ -18,8 +18,8 @@ struct BattleState;
 /***************************************************************************
   函数名称：FindBattleCard
   功    能：从开战定义或本场动态登记的定义中查找。
-  输入参数：state、initial、id：权威状态、开战定义、定义编号。
-  返 回 值：唯一可信定义地址，缺失或重复时 nullptr。
+  输入参数：state：战斗状态；initial：初始状态；id：权威状态、开战定义、定义编号。
+  返 回 值：唯一可信定义地址，缺失或重复时nullptr。
   说    明：仅在当前调用读取，不跨行为保存指针。
  ***************************************************************************/
 const CardDefinition* FindBattleCard(const BattleState& state,
@@ -29,7 +29,7 @@ const CardDefinition* FindBattleCard(const BattleState& state,
 /***************************************************************************
   类型名称：CardMutationSystem
   功    能：统一生成、复制、原位变化的原子批处理。
-  说    明：返回 false 表示内容或内部状态不合法，不提交半批结果。
+  说    明：返回false表示内容或内部状态不合法，不提交半批结果。
  ***************************************************************************/
 class CardMutationSystem {
  public:
@@ -37,23 +37,50 @@ class CardMutationSystem {
   static constexpr std::size_t kMaxInstances = 16384;
 
   /***************************************************************************
-    函数名称：Generate / Copy / Transform
-    功    能：按可信规格修改指定存活玩家的本场实例。
-    输入参数：state、registry、owners/owner、spec。
-    返 回 值：成功（包括空结果）为 true。
-    说    明：造牌使用独立效果随机流；复制新 ID；变化保留原 ID 与位置。
+    类型名称：GeneratedModifier
+    功    能：区分新生成卡牌附带的修正。
+    说    明：支持无修正、本轮免费和打出后消耗。
    ***************************************************************************/
-  // 部分获取规则会在创建实例时附加修正。
   enum class GeneratedModifier { None, FreeThisTurn, ExhaustOnPlay };
+  /***************************************************************************
+    函数名称：Generate
+    功    能：为指定玩家生成整批卡牌实例。
+    输入参数：state：本场战斗状态；registry：内容注册表；owners：接收卡牌的玩家列表；spec：生成规则；
+              modifier：额外修正，默认无修正。
+    返 回 值：整批成功时为 true，合法空结果也算成功。
+    说    明：使用独立的效果随机流，超出容量时拒绝整批。
+   ***************************************************************************/
   static bool Generate(BattleState& state, const ContentRegistry& registry,
                        const std::vector<PlayerId>& owners,
                        const GenerateCardsSpec& spec,
                        GeneratedModifier modifier = GeneratedModifier::None);
+  /***************************************************************************
+    函数名称：Copy
+    功    能：根据指定来源创建卡牌副本。
+    输入参数：state：本场战斗状态；registry：内容注册表；owner：持有者；spec：复制来源与目标牌区等规则。
+    返 回 值：整批成功时为 true，合法空结果也算成功。
+    说    明：每份副本获得独立实例编号，超出容量时拒绝整批。
+   ***************************************************************************/
   static bool Copy(BattleState& state, const ContentRegistry& registry,
                    PlayerId owner, const CopyCardsSpec& spec);
+  /***************************************************************************
+    函数名称：Transform
+    功    能：替换选中实例的定义及升级标记。
+    输入参数：state：本场战斗状态；registry：内容注册表；owner：持有者；spec：用于替换的卡牌定义及形态。
+    返 回 值：整批成功时为 true，合法空结果也算成功。
+    说    明：保留原实例编号及所在位置。
+   ***************************************************************************/
   static bool Transform(BattleState& state, const ContentRegistry& registry,
                         PlayerId owner, const TransformSelectedCardsSpec& spec);
   // 敌方转化指定定义，范围仅手牌、抽牌及弃牌；移出不计消耗。
+  /***************************************************************************
+    函数名称：ReplaceInPiles
+    功    能：替换中的牌堆。
+    输入参数：state：战斗状态，通过引用传入；registry：供查找定义和规则的内容注册表；owner：玩家身份；
+              from：起始位置；to：目标位置；removeFirst：移除首个，默认为 0。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：查询 CardMutationSystem 当前保存的数据。
+   ***************************************************************************/
   static bool ReplaceInPiles(BattleState& state,
                              const ContentRegistry& registry, PlayerId owner,
                              CardDefinitionId from, CardDefinitionId to,
@@ -61,15 +88,29 @@ class CardMutationSystem {
 };
 
 /***************************************************************************
-  函数名称：ValidGeneration / ValidCopy / ValidTransform
+  函数名称：ValidGeneration
   功    能：在出牌解析期验证规格和显式引用的可信定义形态。
-  输入参数：spec、registry（需要时）。
-  返 回 值：合法为 true。
-  说    明：不递归展开造牌目标的效果；实际生成前再校验目标完整形态。
+  输入参数：spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
+  返 回 值：合法为true。
+  说    明：用于战斗规则中的生成、复制和变换本场卡牌实例。
  ***************************************************************************/
 bool ValidGeneration(const GenerateCardsSpec& spec,
                      const ContentRegistry& registry);
+/***************************************************************************
+  函数名称：ValidCopy
+  功    能：验证复制来源、数量和目标牌区。
+  输入参数：spec：待解释的效果规格。
+  返 回 值：合法为true。
+  说    明：用于战斗规则中的生成、复制和变换本场卡牌实例。
+ ***************************************************************************/
 bool ValidCopy(const CopyCardsSpec& spec);
+/***************************************************************************
+  函数名称：ValidTransform
+  功    能：检查变化目标对应的可信定义。
+  输入参数：spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
+  返 回 值：合法为true。
+  说    明：用于战斗规则中的生成、复制和变换本场卡牌实例。
+ ***************************************************************************/
 bool ValidTransform(const TransformSelectedCardsSpec& spec,
                     const ContentRegistry& registry);
 }  // namespace cts::battle

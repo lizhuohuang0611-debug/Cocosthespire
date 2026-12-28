@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：SilentIroncladCardsTests.cpp
+  功    能：验证猎手战士卡牌相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 CardFight、PotionCatalog 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include "Content/Tests/CardFight.h"
 
 #include <array>
@@ -14,6 +20,13 @@ constexpr auto kThrash = I(307), kSleeve = S(228), kSpeedster = S(235),
 constexpr auto kTracking = S(324), kSneaky = S(405), kWraith = S(502);
 constexpr PlayerId kAlly{2};
 
+/***************************************************************************
+  函数名称：Losses
+  功    能：获取损失信息。
+  输入参数：frame：当前状态帧；target：实体编号；kind：本次操作的类别。
+  返 回 值：数值列表。
+  说    明：供猎手战士卡牌相关用例使用。
+ ***************************************************************************/
 std::vector<int> Losses(const BattleFrame& frame, EntityId target,
                         DamageKind kind) {
   std::vector<int> values;
@@ -25,19 +38,45 @@ std::vector<int> Losses(const BattleFrame& frame, EntityId target,
   return values;
 }
 
+/***************************************************************************
+  类型名称：TestRegistry
+  功    能：组织测试注册表的查找药水。
+  说    明：继承 Registry，实现 findPotion。
+ ***************************************************************************/
 struct TestRegistry : Registry {
+  /***************************************************************************
+    函数名称：findPotion
+    功    能：按定义编号查找药水。
+    输入参数：id：药水定义编号。
+    返 回 值：指向对应药水的借用指针，未找到时返回 nullptr。
+    说    明：以 FindPotionBattleDefinition(id) 为依据。
+   ***************************************************************************/
   const PotionDefinition* findPotion(PotionDefinitionId id) const override {
     return FindPotionBattleDefinition(id);
   }
 };
 
 // 仅敌人意图、生命、启动牌序和启动库存是测试配置；牌效、抽牌、费用均走正式命令。
+/***************************************************************************
+  类型名称：Table
+  功    能：保存表相关的注册表、战斗、状态帧。
+  说    明：通过 Seat、Hero、Enemy 提供相关操作。
+ ***************************************************************************/
 struct Table {
   TestRegistry registry;
   BattleSystem battle{registry};
   BattleFrame frame;
   std::array<ClientSequence, 2> sequences{};
 
+  /***************************************************************************
+    函数名称：Table
+    功    能：初始化 Table 对象，接收手牌、休息、队友。
+    输入参数：hand：当前手牌；rest：休息，默认为 {}；ally：队友，默认为 {}；
+              actions：待执行的行为序列，默认为 {}；enemyHp：敌人生命值，默认为 500；
+              potions：药水，默认为 {}；enemies：敌人，默认为 2。
+    返 回 值：无。
+    说    明：处理过程中调用 OrderedDeck、battle.start、Check。
+   ***************************************************************************/
   Table(const Deck& hand, const Deck& rest = {}, const Deck& ally = {},
         std::vector<EffectSpec> actions = {}, int enemyHp = 500,
         std::vector<PotionDefinitionId> potions = {}, std::size_t enemies = 2) {
@@ -61,21 +100,57 @@ struct Table {
     frame = std::move(*start.update.frame);
   }
 
+  /***************************************************************************
+    函数名称：Seat
+    功    能：获取席位信息。
+    输入参数：seat：当前席位，默认为 0。
+    返 回 值：玩家视图的引用。
+    说    明：以 frame.snapshot.players.at(seat) 为依据。
+   ***************************************************************************/
   const PlayerView& Seat(std::size_t seat = 0) const {
     return frame.snapshot.players.at(seat);
   }
+  /***************************************************************************
+    函数名称：Hero
+    功    能：获取角色信息。
+    输入参数：seat：当前席位，默认为 0。
+    返 回 值：参战实体的公开属性的引用。
+    说    明：以 Seat(seat).combatant 为依据。
+   ***************************************************************************/
   const CombatantView& Hero(std::size_t seat = 0) const {
     return Seat(seat).combatant;
   }
+  /***************************************************************************
+    函数名称：Enemy
+    功    能：获取敌人信息。
+    输入参数：i：数量参数，默认为 0。
+    返 回 值：参战实体的公开属性的引用。
+    说    明：以 frame.snapshot.enemies.at(i).combatant 为依据。
+   ***************************************************************************/
   const CombatantView& Enemy(std::size_t i = 0) const {
     return frame.snapshot.enemies.at(i).combatant;
   }
+  /***************************************************************************
+    函数名称：Card
+    功    能：获取牌信息。
+    输入参数：id：卡牌定义编号；seat：当前席位，默认为 0。
+    返 回 值：供界面读取的卡牌视图。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   CardView Card(CardDefinitionId id, std::size_t seat = 0) const {
     for (const auto& card : Seat(seat).hand)
       if (card.definition == id) return card;
     throw std::runtime_error("手牌缺少牌 " +
                              std::to_string(static_cast<unsigned>(id)));
   }
+  /***************************************************************************
+    函数名称：Submit
+    功    能：向被测接口提交操作。
+    输入参数：command：待提交的战斗操作；seat：当前席位，默认为 0；expected：预期结果，
+              默认为 CommandState::Resolved。
+    返 回 值：无。
+    说    明：处理过程中调用 Seat、battle.submit、Check。
+   ***************************************************************************/
   void Submit(BattleCommand command, std::size_t seat = 0,
               CommandState expected = CommandState::Resolved) {
     const auto actor = Seat(seat).player;
@@ -88,6 +163,14 @@ struct Table {
           "正式命令未得到预期回执");
     frame = std::move(*update.frame);
   }
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：definition：卡牌定义编号；target：效果作用的目标，默认为 -1；seat：当前席位，默认为 0；
+              expected：预期结果，默认为 CommandState::Resolved。
+    返 回 值：无。
+    说    明：处理过程中调用 Enemy、Submit、Card。
+   ***************************************************************************/
   void Play(CardDefinitionId definition, int target = -1, std::size_t seat = 0,
             CommandState expected = CommandState::Resolved) {
     std::vector<EntityId> targets;
@@ -96,6 +179,13 @@ struct Table {
     Submit(PlayCardCommand{Card(definition, seat).id, std::move(targets)}, seat,
            expected);
   }
+  /***************************************************************************
+    函数名称：Next
+    功    能：推进测试中的下一步。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit、Check。
+   ***************************************************************************/
   void Next() {
     const auto round = frame.snapshot.stamp.round;
     const auto count = frame.snapshot.players.size();
@@ -104,6 +194,13 @@ struct Table {
   }
 };
 
+/***************************************************************************
+  函数名称：CheckThrash
+  功    能：验证猛击的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 I、game.Card、game.Enemy。
+ ***************************************************************************/
 void CheckThrash(bool up) {
   const int base = up ? 6 : 4;
   Fight game({{kThrash, up}, {I(113), true}, {I(228)}, {I(2)}});
@@ -179,6 +276,13 @@ void CheckThrash(bool up) {
         "纯动态攻击不贡献静态增长");
 }
 
+/***************************************************************************
+  函数名称：CheckSleeve
+  功    能：验证袖口的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Player、Check、game.Submit。
+ ***************************************************************************/
 void CheckSleeve(bool up) {
   Fight game({{kSleeve, up}, {kSleeve, up}});
   const auto played = game.Player().hand[0].id,
@@ -201,6 +305,13 @@ void CheckSleeve(bool up) {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckSpeedster
+  功    能：验证速行者的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 FindCardInfo、Check、info->CanPlayForm。
+ ***************************************************************************/
 void CheckSpeedster(bool up) {
   const auto* info = FindCardInfo(kSpeedster);
   Check(info && info->CanPlayForm(up) &&
@@ -259,6 +370,13 @@ void CheckSpeedster(bool up) {
   Check(team.Enemy().hp == 500, "队友的实际抽牌不能触发速行者");
 }
 
+/***************************************************************************
+  函数名称：CheckInk
+  功    能：验证墨水的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 S、game.Play、game.Player。
+ ***************************************************************************/
 void CheckInk(bool up) {
   Fight game({{kInk, up}, {S(320)}, {kBlade}, {S(310)}}, {}, 10, 2);
   game.Play(kInk);
@@ -312,6 +430,13 @@ void CheckInk(bool up) {
         "复制墨影小刀保留修饰，但必须生成独立实例");
 }
 
+/***************************************************************************
+  函数名称：CheckTracking
+  功    能：验证跟踪的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 S、I、table.Play。
+ ***************************************************************************/
 void CheckTracking(bool up) {
   Table table({{kTracking, up}, {S(109)}, {I(1)}, {I(1)}}, {}, {{I(1)}});
   table.Play(S(109), 0);
@@ -332,6 +457,13 @@ void CheckTracking(bool up) {
         "只有拥有者对虚弱敌人的攻击伤害提高 50% ");
 }
 
+/***************************************************************************
+  函数名称：CheckSneaky
+  功    能：验证潜行的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 I、S、shields.Play。
+ ***************************************************************************/
 void CheckSneaky(bool up) {
   const int block = up ? 2 : 1;
   const PrimitiveEffectSpec armor{TargetBinding::Actor, GainBlockSpec{40}};
@@ -364,6 +496,13 @@ void CheckSneaky(bool up) {
         "击杀段也应向拥有者给盾");
 }
 
+/***************************************************************************
+  函数名称：CheckWraith
+  功    能：验证幽灵的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 I、game.Play、Check。
+ ***************************************************************************/
 void CheckWraith(bool up) {
   const int layers = up ? 3 : 2;
   const auto potion =
@@ -418,6 +557,13 @@ void CheckWraith(bool up) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行猎手战士卡牌相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     for (bool up : {false, true}) {

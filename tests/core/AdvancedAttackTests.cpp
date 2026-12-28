@@ -1,7 +1,9 @@
 /***************************************************************************
   文件名称：AdvancedAttackTests.cpp
-  功    能：验证真实出牌、选择恢复、逐段派生、随机目标与全链步数限制。
-  说    明：独立 main，只连接 cts_core；测试定义不进入正式内容库。
+  功    能：验证高级攻击相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 ActionExecutor、AdvancedAttack、PlayCardSystem 中的声明。
+  说    明：独立main，只连接cts_core；测试定义不进入正式内容库。
  ***************************************************************************/
 #include <cstdint>
 #include <iostream>
@@ -29,10 +31,24 @@ constexpr auto kAll = TargetBinding::AllLivingEnemies;
 constexpr auto kRandom = TargetBinding::RandomLivingEnemy;
 constexpr int kHuge = std::numeric_limits<int>::max();
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；reason：触发处理的原因。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool ok, const char* reason) {
   if (!ok) throw std::runtime_error(reason);
 }
 
+/***************************************************************************
+  函数名称：Battle
+  功    能：获取战斗信息。
+  输入参数：无。
+  返 回 值：战斗状态。
+  说    明：供高级攻击相关用例使用。
+ ***************************************************************************/
 BattleState Battle() {
   BattleState state;
   state.phase = BattlePhase::PlayerAction;
@@ -51,12 +67,26 @@ BattleState Battle() {
   return state;
 }
 
+/***************************************************************************
+  函数名称：Apply
+  功    能：向测试对象应用指定变化。
+  输入参数：state：战斗状态，通过引用传入；id：实体编号；type：状态类型编号；stacks：本次涉及的状态层数。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、StatusSystem::Apply。
+ ***************************************************************************/
 void Apply(BattleState& state, EntityId id, StatusTypeId type, int stacks) {
   Require(StatusSystem::Apply(state, kActor, id, type, stacks) ==
               StatusResult::Changed,
           "status setup");
 }
 
+/***************************************************************************
+  函数名称：Run
+  功    能：验证高级攻击的行为。
+  输入参数：state：战斗状态，通过引用传入；spec：待解释的效果规格；target：实体编号，默认为 kFirst。
+  返 回 值：无。
+  说    明：处理过程中调用 MakeAdvancedAttack、Require、executor.runUntilBlocked。
+ ***************************************************************************/
 void Run(BattleState& state, const PrimitiveEffectSpec& spec,
          EntityId target = kFirst) {
   std::vector<EntityId> targets;
@@ -69,6 +99,13 @@ void Run(BattleState& state, const PrimitiveEffectSpec& spec,
           "action must finish normally");
 }
 
+/***************************************************************************
+  函数名称：CheckPreflight
+  功    能：验证预检的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、ValidAdvancedAttack、MakeAdvancedAttack。
+ ***************************************************************************/
 void CheckPreflight() {
   const RepeatedAttackSpec repeat{RepeatSource::Fixed, 1, 2};
   Require(!ValidAdvancedAttack({TargetBinding::Actor, repeat}) &&
@@ -106,8 +143,21 @@ void CheckPreflight() {
 }
 
 // 真实规则只派生一个规格；128 是规则返回列表的上限，不是攻击次数上限。
+/***************************************************************************
+  类型名称：VolleyRegistry
+  功    能：保存齐射注册表相关的数据。
+  说    明：继承 ContentRegistry, public IContentRule，
+            实现 findCard、findCharacter、findRelic。
+ ***************************************************************************/
 class VolleyRegistry final : public ContentRegistry, public IContentRule {
  public:
+  /***************************************************************************
+    函数名称：VolleyRegistry
+    功    能：初始化 VolleyRegistry 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：由 VolleyRegistry 提供，使用当前实例的状态。
+   ***************************************************************************/
   VolleyRegistry() {
     data_.character.baseEnergy = 128;
     data_.enemy.maxHp = 200;
@@ -117,25 +167,74 @@ class VolleyRegistry final : public ContentRegistry, public IContentRule {
     form.cardClass = CardClass::Attack;
     form.effects = {CustomEffectSpec{ContentRuleId{1}, {}}};
   }
+  /***************************************************************************
+    函数名称：findCard
+    功    能：按定义编号查找牌。
+    输入参数：id：卡牌定义编号。
+    返 回 值：指向对应牌的借用指针，未找到时返回 nullptr。
+    说    明：以 data_.findCard(id) 为依据。
+   ***************************************************************************/
   const CardDefinition* findCard(CardDefinitionId id) const override {
     return data_.findCard(id);
   }
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：以 data_.findCharacter(id) 为依据。
+   ***************************************************************************/
   const CharacterDefinition* findCharacter(
       CharacterDefinitionId id) const override {
     return data_.findCharacter(id);
   }
+  /***************************************************************************
+    函数名称：findRelic
+    功    能：按定义编号查找遗物。
+    输入参数：未命名参数：遗物定义编号。
+    返 回 值：指向对应遗物的借用指针，未找到时返回 nullptr。
+    说    明：以 nullptr 为依据。
+   ***************************************************************************/
   const RelicDefinition* findRelic(RelicDefinitionId) const override {
     return nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
     return data_.findEnemy(id);
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：以 data_.findEnemyPolicy(id) 为依据。
+   ***************************************************************************/
   const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId id) const override {
     return data_.findEnemyPolicy(id);
   }
+  /***************************************************************************
+    函数名称：findRule
+    功    能：按定义编号查找规则。
+    输入参数：id：待定位的内容规则编号。
+    返 回 值：指向对应规则的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findRule 接口。
+   ***************************************************************************/
   const IContentRule* findRule(ContentRuleId id) const override {
     return id == ContentRuleId{1} ? this : nullptr;
   }
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：未命名参数：求值时可读取的战斗信息；未命名参数：32 位有符号整数列表对象。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView&, const std::vector<std::int32_t>&) const override {
     return {{kSingle, RepeatedAttackSpec{RepeatSource::X, 1, 1}}};
@@ -145,6 +244,13 @@ class VolleyRegistry final : public ContentRegistry, public IContentRule {
   f::Registry data_;
 };
 
+/***************************************************************************
+  函数名称：CheckLimits
+  功    能：验证限制的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 core.start、f::Setup、Require。
+ ***************************************************************************/
 void CheckLimits() {
   VolleyRegistry registry;
   BattleSystem core(registry);
@@ -189,6 +295,13 @@ void CheckLimits() {
       "huge history plus extra must not wrap or bypass the original 1024-step chain");
 }
 
+/***************************************************************************
+  函数名称：CheckHistoryAndSelection
+  功    能：验证历史与选择结果的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Battle、Require、PlayCardSystem::TryPlay。
+ ***************************************************************************/
 void CheckHistoryAndSelection() {
   auto state = Battle();
   auto& player = state.players[0];
@@ -237,6 +350,13 @@ void CheckHistoryAndSelection() {
       "one actual pick plus one; next empty selection replaces that result");
 }
 
+/***************************************************************************
+  函数名称：CheckSnapshotAndModifiers
+  功    能：验证快照与修正的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Battle、MakeAdvancedAttack、Apply。
+ ***************************************************************************/
 void CheckSnapshotAndModifiers() {
   auto state = Battle();
   auto action = MakeAdvancedAttack(
@@ -279,6 +399,13 @@ void CheckSnapshotAndModifiers() {
       "filtered sweeps, blocked hit still applies vulnerability before next sweep");
 }
 
+/***************************************************************************
+  函数名称：CheckTargets
+  功    能：验证目标集合的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Battle、Apply、expected。
+ ***************************************************************************/
 void CheckTargets() {
   auto state = Battle();
   auto& owner = state.players[0];
@@ -328,6 +455,13 @@ void CheckTargets() {
       "dead command target gets no status and never redirects remaining hits");
 }
 
+/***************************************************************************
+  函数名称：CheckBlockAndPoison
+  功    能：验证格挡与中毒的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Battle、Apply、state.events.Enable。
+ ***************************************************************************/
 void CheckBlockAndPoison() {
   auto state = Battle();
   state.enemies[0].block = 10;
@@ -360,6 +494,13 @@ void CheckBlockAndPoison() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行高级攻击相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckPreflight();

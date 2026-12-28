@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：P8CardMutationTests.cpp
-  功    能：验收动态卡牌定义、满手分流、复制/变牌、随机流及公开协议。
-  调用关系：独立 CTest 目标，连接生产 Core、Network、Protocol。
-  说    明：测试牌不进入 B 的正式目录；真实房主入口与低层原子批次分别验证。
+  功    能：检查战斗内生成、复制和变换卡牌。
+  调用关系：独立CTest目标，连接生产Core、Network、Protocol。
+  说    明：测试牌不进入B的正式目录；真实房主入口与低层原子批次分别验证。
  ***************************************************************************/
 #include <algorithm>
 #include <iostream>
@@ -33,15 +33,22 @@ constexpr b::CardDefinitionId kRandom{905};
 constexpr b::CardDefinitionId kMissing{999};
 
 /***************************************************************************
-  函数名称：Require / CountEvents
-  功    能：检查真实断言，统计指定公开事件。
-  输入参数：实际条件和说明，或已发布的帧。
-  返 回 值：无或事件数量。
-  说    明：Release 同样执行断言。
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
  ***************************************************************************/
 void Require(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
+/***************************************************************************
+  函数名称：CountEvents
+  功    能：取得数量事件。
+  输入参数：frame：当前状态帧。
+  返 回 值：数量事件。
+  说    明：供P8牌变换相关用例使用。
+ ***************************************************************************/
 template <typename E>
 std::size_t CountEvents(const b::BattleFrame& frame) {
   return static_cast<std::size_t>(std::count_if(
@@ -49,6 +56,13 @@ std::size_t CountEvents(const b::BattleFrame& frame) {
       [](const auto& event) { return std::holds_alternative<E>(event.data); }));
 }
 
+/***************************************************************************
+  函数名称：Changes
+  功    能：计算b牌变化事件列表中的变化。
+  输入参数：events：本次发布的事件列表。
+  返 回 值：b牌变化事件列表。
+  说    明：供P8牌变换相关用例使用。
+ ***************************************************************************/
 std::vector<b::CardChangedEvent> Changes(
     const std::vector<b::BattleEvent>& events) {
   std::vector<b::CardChangedEvent> changes;
@@ -60,11 +74,11 @@ std::vector<b::CardChangedEvent> Changes(
 }
 
 /***************************************************************************
-  函数名称：AddCard / Configure
-  功    能：向测试注册表增加零费牌，并登记可生成但不在初始牌组的定义。
-  输入参数：registry、id、effects。
+  函数名称：AddCard
+  功    能：添加牌。
+  输入参数：registry：供查找定义和规则的内容注册表；id：卡牌定义编号；effects：按声明顺序排列的效果。
   返 回 值：无。
-  说    明：全部定义登记后才启动真实战斗，不在战斗中修改注册表。
+  说    明：用 std::move 转移传入数据，避免复制。
  ***************************************************************************/
 void AddCard(f::Registry& registry, b::CardDefinitionId id,
              std::vector<b::EffectSpec> effects) {
@@ -74,6 +88,13 @@ void AddCard(f::Registry& registry, b::CardDefinitionId id,
   card.upgraded = card.base;
   registry.cards.push_back(std::move(card));
 }
+/***************************************************************************
+  函数名称：Configure
+  功    能：配置f注册表。
+  输入参数：registry：供查找定义和规则的内容注册表。
+  返 回 值：无。
+  说    明：处理过程中调用 AddCard。
+ ***************************************************************************/
 void Configure(f::Registry& registry) {
   registry.enemy.maxHp = 200;
   AddCard(registry, kGenerated,
@@ -109,17 +130,24 @@ void Configure(f::Registry& registry) {
 }
 
 /***************************************************************************
-  函数名称：Start / FindHand / Submit / WireRoundTrip
-  功    能：构造真实房主战斗，查找实例，提交命令并验证协议字节往返。
-  输入参数：真实战斗、可信配置、查询条件或原始帧。
-  返 回 值：实际数据副本。
-  说    明：不直接写入公开战斗内部状态。
+  函数名称：Start
+  功    能：启动当前测试场景。
+  输入参数：core：执行战斗规则的核心对象；setup：本场战斗的入场配置。
+  返 回 值：当前发布状态的快照副本。
+  说    明：处理过程中调用 core.start、Require、core.snapshot。
  ***************************************************************************/
 b::BattleSnapshot Start(b::BattleSystem& core, const b::BattleSetup& setup) {
   const auto start = core.start(setup);
   Require(!start.error && !start.update.stopped && start.update.frame, "start");
   return core.snapshot();
 }
+/***************************************************************************
+  函数名称：FindHand
+  功    能：计算b牌视图中的查找手牌。
+  输入参数：player：玩家席位标识；def：定义。
+  返 回 值：供界面读取的卡牌视图。
+  说    明：处理过程中调用 Require。
+ ***************************************************************************/
 b::CardView FindHand(const b::PlayerView& player, b::CardDefinitionId def) {
   const auto it =
       std::find_if(player.hand.begin(), player.hand.end(),
@@ -127,6 +155,13 @@ b::CardView FindHand(const b::PlayerView& player, b::CardDefinitionId def) {
   Require(it != player.hand.end(), "card missing in hand");
   return *it;
 }
+/***************************************************************************
+  函数名称：Submit
+  功    能：向被测接口提交操作。
+  输入参数：core：执行战斗规则的核心对象；sequence：消息序号；command：待提交的战斗操作。
+  返 回 值：b战斗状态帧。
+  说    明：处理过程中调用 core.snapshot、core.submit、Require。
+ ***************************************************************************/
 b::BattleFrame Submit(b::BattleSystem& core, b::ClientSequence sequence,
                       b::BattleCommand command) {
   const auto snap = core.snapshot();
@@ -138,6 +173,13 @@ b::BattleFrame Submit(b::BattleSystem& core, b::ClientSequence sequence,
           "command must resolve and publish");
   return *update.frame;
 }
+/***************************************************************************
+  函数名称：WireRoundTrip
+  功    能：取得传输轮次行程。
+  输入参数：frame：当前状态帧。
+  返 回 值：b战斗状态帧。
+  说    明：处理过程中调用 p::EncodeMessage、n::ToProtocol、decoder.Append。
+ ***************************************************************************/
 b::BattleFrame WireRoundTrip(const b::BattleFrame& frame) {
   const auto bytes =
       p::EncodeMessage(p::Message{p::BattleFrameMessage{n::ToProtocol(frame)}});
@@ -320,11 +362,11 @@ void CheckTransform() {
 }
 
 /***************************************************************************
-  函数名称：CheckGroupRandom / CheckInvalidSetup
-  功    能：验证多人分别生成、同种子复现及非法显式定义预检。
+  函数名称：CheckGroupRandom
+  功    能：验证分组随机的行为。
   输入参数：无。
   返 回 值：无。
-  说    明：随机池允许重复抽取，但实例 ID 仍全局唯一。
+  说    明：处理过程中调用 Configure、f::Setup、Start。
  ***************************************************************************/
 void CheckGroupRandom() {
   f::Registry registry;
@@ -370,6 +412,13 @@ void CheckGroupRandom() {
     }
   }
 }
+/***************************************************************************
+  函数名称：CheckCommittedVisibility
+  功    能：验证已提交可见性的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Configure、AddCard、select。
+ ***************************************************************************/
 void CheckCommittedVisibility() {
   f::Registry registry;
   Configure(registry);
@@ -453,6 +502,13 @@ void CheckCommittedVisibility() {
           "snapshot acknowledges only the published event batch");
 }
 
+/***************************************************************************
+  函数名称：CheckFaultedCommand
+  功    能：验证故障命令的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Configure、AddCard、Start。
+ ***************************************************************************/
 void CheckFaultedCommand() {
   f::Registry registry;
   Configure(registry);
@@ -474,6 +530,13 @@ void CheckFaultedCommand() {
           "fault cannot publish the earlier acquisition");
 }
 
+/***************************************************************************
+  函数名称：CheckInvalidSetup
+  功    能：验证无效入场配置的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Configure、AddCard、Require。
+ ***************************************************************************/
 void CheckInvalidSetup() {
   f::Registry registry;
   Configure(registry);
@@ -587,6 +650,13 @@ void CheckAtomicBatch() {
           "no generation after victory lock");
 }
 
+/***************************************************************************
+  函数名称：CheckOtherTransformZones
+  功    能：验证其他变换牌区的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Configure、state.events.Enable、Require。
+ ***************************************************************************/
 void CheckOtherTransformZones() {
   f::Registry registry;
   Configure(registry);
@@ -661,10 +731,10 @@ void CheckOtherTransformZones() {
 
 /***************************************************************************
   函数名称：main
-  功    能：执行 P8.2 的真实公开入口及低层不变量测试。
+  功    能：检查战斗内生成、复制和变换卡牌。
   输入参数：无。
-  返 回 值：成功 0，失败 1。
-  说    明：测试异常输出明确原因。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
  ***************************************************************************/
 int main() {
   try {

@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：RealCoreDiscoveryTests.cpp
+  功    能：验证实际核心发现相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 EventTestRegistry、BattleCoreAdapter、HostAdventure 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -34,6 +41,13 @@ constexpr std::uint64_t kSeed = 2026;
 constexpr battle::PlayerId kHostSeat{1};
 constexpr battle::PlayerId kGuestSeat{2};
 
+/***************************************************************************
+  函数名称：BattleDeck
+  功    能：取得战斗牌组。
+  输入参数：ids：待处理的标识集合。
+  返 回 值：牌组条目列表。
+  说    明：供实际核心发现相关用例使用。
+ ***************************************************************************/
 std::vector<battle::DeckEntry> BattleDeck(
     std::initializer_list<battle::CardDefinitionId> ids) {
   std::vector<battle::DeckEntry> result;
@@ -43,10 +57,24 @@ std::vector<battle::DeckEntry> BattleDeck(
   return result;
 }
 
+/***************************************************************************
+  函数名称：Encounter
+  功    能：获取遭遇信息。
+  输入参数：无。
+  返 回 值：敌人定义编号列表。
+  说    明：供实际核心发现相关用例使用。
+ ***************************************************************************/
 std::vector<protocol::EnemyDefinitionId> Encounter() {
   return {protocol::EnemyDefinitionId{1}};
 }
 
+/***************************************************************************
+  函数名称：FindPlayer
+  功    能：计算玩家视图中的查找玩家。
+  输入参数：snapshot：已发布的战斗状态快照；id：玩家身份。
+  返 回 值：玩家视图指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 const battle::PlayerView* FindPlayer(const battle::BattleSnapshot& snapshot,
                                      battle::PlayerId id) {
   for (const battle::PlayerView& view : snapshot.players) {
@@ -57,6 +85,13 @@ const battle::PlayerView* FindPlayer(const battle::BattleSnapshot& snapshot,
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FindCard
+  功    能：计算卡牌控件中的查找牌。
+  输入参数：snapshot：已发布的战斗状态快照；owner：玩家身份；definition：卡牌定义编号。
+  返 回 值：供界面读取的卡牌视图指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 FindPlayer。
+ ***************************************************************************/
 const battle::CardView* FindCard(const battle::BattleSnapshot& snapshot,
                                  battle::PlayerId owner,
                                  battle::CardDefinitionId definition) {
@@ -72,6 +107,13 @@ const battle::CardView* FindCard(const battle::BattleSnapshot& snapshot,
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：SameStatuses
+  功    能：比较两个状态是否一致。
+  输入参数：left：左侧输入；right：右侧输入。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool SameStatuses(const std::vector<battle::StatusView>& left,
                   const std::vector<battle::StatusView>& right) {
   if (left.size() != right.size()) {
@@ -86,6 +128,13 @@ bool SameStatuses(const std::vector<battle::StatusView>& left,
   return true;
 }
 
+/***************************************************************************
+  函数名称：SameSnapshot
+  功    能：比较两个快照是否一致。
+  输入参数：left：左侧输入；right：右侧输入。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：处理过程中调用 SameStatuses。
+ ***************************************************************************/
 bool SameSnapshot(const battle::BattleSnapshot& left,
                   const battle::BattleSnapshot& right) {
   if (left.stamp.battle != right.stamp.battle ||
@@ -161,6 +210,13 @@ bool SameSnapshot(const battle::BattleSnapshot& left,
   return true;
 }
 
+/***************************************************************************
+  函数名称：AppendUpdates
+  功    能：追加更新。
+  输入参数：incoming：入站；target：效果作用的目标。
+  返 回 值：无。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 void AppendUpdates(std::vector<battle::BattleUpdate> incoming,
                    std::vector<battle::BattleUpdate>& target) {
   for (battle::BattleUpdate& update : incoming) {
@@ -168,6 +224,13 @@ void AppendUpdates(std::vector<battle::BattleUpdate> incoming,
   }
 }
 
+/***************************************************************************
+  函数名称：RealHostConfig
+  功    能：取得实际房主配置。
+  输入参数：无。
+  返 回 值：房间发现配置。
+  说    明：供实际核心发现相关用例使用。
+ ***************************************************************************/
 RoomDiscoveryConfig RealHostConfig() {
   RoomDiscoveryConfig config;
   config.bindAddress = "127.0.0.1";
@@ -175,6 +238,13 @@ RoomDiscoveryConfig RealHostConfig() {
   return config;
 }
 
+/***************************************************************************
+  函数名称：RealClientConfig
+  功    能：取得实际客户端配置。
+  输入参数：port：通信端口。
+  返 回 值：房间发现配置。
+  说    明：供实际核心发现相关用例使用。
+ ***************************************************************************/
 RoomDiscoveryConfig RealClientConfig(std::uint16_t port) {
   RoomDiscoveryConfig config;
   config.bindAddress = "127.0.0.1";
@@ -187,6 +257,11 @@ RoomDiscoveryConfig RealClientConfig(std::uint16_t port) {
   return config;
 }
 
+/***************************************************************************
+  类型名称：DiscoveryPair
+  功    能：保存发现配对相关的注册表、房主、房主客户端。
+  说    明：通过 InitAdventure、StartDiscovery、Step 提供相关操作。
+ ***************************************************************************/
 struct DiscoveryPair {
   Registry registry;
   std::unique_ptr<HostSession> host;
@@ -198,6 +273,13 @@ struct DiscoveryPair {
   std::vector<battle::BattleUpdate> hostUpdates;
   std::vector<battle::BattleUpdate> guestUpdates;
 
+  /***************************************************************************
+    函数名称：DiscoveryPair
+    功    能：初始化 DiscoveryPair 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 TcpSocket::Listen。
+   ***************************************************************************/
   DiscoveryPair() {
     std::string error;
     TcpSocket listener = TcpSocket::Listen("127.0.0.1", 0, 8, &error);
@@ -207,6 +289,13 @@ struct DiscoveryPair {
     hostClient = std::make_unique<HostBattleClient>(*host);
   }
 
+  /***************************************************************************
+    函数名称：InitAdventure
+    功    能：初始化冒险。
+    输入参数：hostDeck：房主牌组；guestDeck：访客牌组。
+    返 回 值：无。
+    说    明：用 std::move 转移传入数据，避免复制。
+   ***************************************************************************/
   void InitAdventure(std::vector<battle::DeckEntry> hostDeck,
                      std::vector<battle::DeckEntry> guestDeck) {
     std::vector<battle::PlayerSetup> players;
@@ -219,6 +308,13 @@ struct DiscoveryPair {
         std::vector<protocol::AdventureRoomId>{});
   }
 
+  /***************************************************************************
+    函数名称：StartDiscovery
+    功    能：开始发现。
+    输入参数：无。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 RealHostConfig、discoveryHost->Start、RealClientConfig。
+   ***************************************************************************/
   bool StartDiscovery() {
     discoveryHost = std::make_unique<RoomDiscoveryHost>(RealHostConfig());
     if (!discoveryHost->Start(*host, "Lan Battle")) {
@@ -232,6 +328,13 @@ struct DiscoveryPair {
     return Pump([this]() { return discoveryClient->Rooms().size() == 1; });
   }
 
+  /***************************************************************************
+    函数名称：Step
+    功    能：推进当前测试步骤。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 host->Poll、guest->Poll、discoveryHost->Poll。
+   ***************************************************************************/
   void Step() {
     host->Poll();
     if (guest) {
@@ -250,6 +353,13 @@ struct DiscoveryPair {
     }
   }
 
+  /***************************************************************************
+    函数名称：Pump
+    功    能：轮询。
+    输入参数：done：是否已经完成；timeoutMs：等待上限，单位为毫秒，默认为 4000。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 Step、done。
+   ***************************************************************************/
   template <typename Done>
   bool Pump(Done done, int timeoutMs = 4000) {
     const auto deadline =
@@ -266,6 +376,13 @@ struct DiscoveryPair {
     }
   }
 
+  /***************************************************************************
+    函数名称：BothSynced
+    功    能：双方已同步。
+    输入参数：id：本次战斗的场次编号。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：处理过程中调用 hostClient->latestSnapshot、guest->latestSnapshot、ToBattle。
+   ***************************************************************************/
   bool BothSynced(protocol::BattleId id) {
     const std::optional<battle::BattleSnapshot> hostSnap =
         hostClient->latestSnapshot();
@@ -279,6 +396,13 @@ struct DiscoveryPair {
   }
 };
 
+/***************************************************************************
+  函数名称：TestDiscoverJoinBattleAndDiscoveryStop
+  功    能：验证发现加入战斗与发现停止的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.StartDiscovery。
+ ***************************************************************************/
 void TestDiscoverJoinBattleAndDiscoveryStop() {
   DiscoveryPair pair;
   pair.InitAdventure(BattleDeck({kStrike, kStrike}),
@@ -427,6 +551,13 @@ void TestDiscoverJoinBattleAndDiscoveryStop() {
         "real core: TCP battle remains active with discovery stopped");
 }
 
+/***************************************************************************
+  函数名称：TestFullWrongRoomAndClosedListener
+  功    能：验证已满错误房间与关闭监听端的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 pair.InitAdventure、BattleDeck、pair.StartDiscovery。
+ ***************************************************************************/
 void TestFullWrongRoomAndClosedListener() {
   {
     DiscoveryPair pair;
@@ -513,6 +644,13 @@ void TestFullWrongRoomAndClosedListener() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RunRealCoreDiscoveryTests
+  功    能：执行实际核心发现测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 TestDiscoverJoinBattleAndDiscoveryStop、TestFullWrongRoomAndClosedListener、FinishSuite。
+ ***************************************************************************/
 bool RunRealCoreDiscoveryTests() {
   TestDiscoverJoinBattleAndDiscoveryStop();
   TestFullWrongRoomAndClosedListener();

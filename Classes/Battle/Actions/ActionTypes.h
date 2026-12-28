@@ -1,7 +1,7 @@
 /***************************************************************************
   文件名称：ActionTypes.h
-  功    能：统一行为与执行器返回值。
-  调用关系：GameAction 返回 StepResult；ActionExecutor 依据结果调度。
+  功    能：定义行为执行结果、恢复输入和调度状态。
+  调用关系：GameAction返回StepResult；ActionExecutor依据结果调度。
   说    明：正常取消一条链不等于内部故障。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_ACTIONS_ACTION_TYPES_H_
@@ -14,19 +14,24 @@
 namespace cts::battle {
 
 /***************************************************************************
-  类型名称：ResumeInput
-  功    能：表示恢复输入。
-  说    明：空值表示首次执行；选择结果或跳过标记表示恢复。
+  类型名称：ChoiceSkipped
+  功    能：标记因候选为空或数量不足而跳过的选择。
+  说    明：执行器通过 ResumeInput 传回该标记，不构造玩家答复。
  ***************************************************************************/
-// 空候选或数量不足时，由执行器传入跳过标记，不伪造合法回应。
 struct ChoiceSkipped {};
+/***************************************************************************
+  类型名称：ResumeInput
+  功    能：区分首次执行、玩家答复和跳过选择。
+  说    明：首次执行使用 std::monostate，
+            恢复时传入 ChoiceSelection 或 ChoiceSkipped。
+ ***************************************************************************/
 using ResumeInput =
     std::variant<std::monostate, ChoiceSelection, ChoiceSkipped>;
 
 /***************************************************************************
   类型名称：WaitForChoice
   功    能：请求执行器依据最新状态建立选择会话。
-  说    明：当前对象及计划栈保持原样；请求 ID 由 ChoiceSession 分配。
+  说    明：当前对象及计划栈保持原样；请求ID由ChoiceSession分配。
  ***************************************************************************/
 struct WaitForChoice {
   PlayerId owner{};
@@ -75,7 +80,7 @@ struct ActionFault {
 /***************************************************************************
   类型名称：StepResult
   功    能：统一保存行为结果。
-  说    明：variant 每次只保存一种结果；新增正常取消分支。
+  说    明：variant每次只保存一种结果；新增正常取消分支。
  ***************************************************************************/
 using StepResult =
     std::variant<StepCompleted, ActionFault, StepCancelChain, WaitForChoice>;
@@ -83,7 +88,7 @@ using StepResult =
 /***************************************************************************
   类型名称：ExecutorState
   功    能：表示推进函数返回时的执行状态。
-  说    明：Idle 表示链结束；WaitingForChoice 表示挂起；Stopped 表示故障。
+  说    明：Idle表示链结束；WaitingForChoice表示挂起；Stopped表示故障。
  ***************************************************************************/
 enum class ExecutorState { Idle, Stopped, WaitingForChoice };
 

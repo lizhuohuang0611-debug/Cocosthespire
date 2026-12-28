@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：TutorialCombatDemo.cpp
+  功    能：实现演示教程中的战斗交互。
+  调用关系：由游戏场景模块编译，主要使用 TutorialDemos、CardView、EnergyOrb 中的声明。
+  说    明：本文件属于游戏场景模块，负责演示教程中的战斗交互。
+ ***************************************************************************/
 #include "Scenes/TutorialDemos.h"
 
 #include "UI/CardView.h"
@@ -26,6 +32,14 @@ constexpr int kBlock = 5;
 constexpr int kIncoming = 8;
 constexpr int kHealthLoss = kIncoming - kBlock;
 
+/***************************************************************************
+  函数名称：AddLabel
+  功    能：计算标签中的添加标签。
+  输入参数：parent：容纳控件的父节点；text：待处理的文本；size：本次处理的大小；position：目标位置；
+            color：显示颜色，默认为 theme::kText。
+  返 回 值：标签指针。
+  说    明：处理过程中调用 theme::MakeLabel、label->setPosition、parent->addChild。
+ ***************************************************************************/
 Label* AddLabel(Node* parent, const char* text, float size,
                 const Vec2& position, const Color3B& color = theme::kText) {
   auto* label = theme::MakeLabel(text, size, color);
@@ -34,6 +48,13 @@ Label* AddLabel(Node* parent, const char* text, float size,
   return label;
 }
 
+/***************************************************************************
+  函数名称：AddDrawing
+  功    能：计算抽牌节点中的添加绘制。
+  输入参数：parent：容纳控件的父节点；z：数值参数，默认为 0。
+  返 回 值：抽牌节点指针。
+  说    明：以 drawing 为依据。
+ ***************************************************************************/
 DrawNode* AddDrawing(Node* parent, int z = 0) {
   auto* drawing = DrawNode::create();
   parent->addChild(drawing, z);
@@ -41,6 +62,13 @@ DrawNode* AddDrawing(Node* parent, int z = 0) {
 }
 
 // 清空演示子节点时可能连同行为所属对象一起移除。
+/***************************************************************************
+  函数名称：AddStage
+  功    能：计算节点中的添加章节。
+  输入参数：demo：演示配置。
+  返 回 值：节点指针。
+  说    明：处理过程中调用 Node::create、demo->addChild、AddDrawing。
+ ***************************************************************************/
 Node* AddStage(Node* demo) {
   auto* stage = Node::create();
   demo->addChild(stage);
@@ -49,11 +77,23 @@ Node* AddStage(Node* demo) {
   return stage;
 }
 
+/***************************************************************************
+  类型名称：Hand
+  功    能：组织手牌的出牌。
+  说    明：通过 Play 提供相关操作。
+ ***************************************************************************/
 struct Hand {
   CardView* card;
   EnergyOrb* energy;
   Label* discard_count;
 
+  /***************************************************************************
+    函数名称：Play
+    功    能：出牌手牌的操作。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 energy->SetValue、card->PlayToDiscard。
+   ***************************************************************************/
   void Play() const {
     energy->SetValue(kEnergy - kCardCost, kEnergy, true);
     card->PlayToDiscard(
@@ -62,6 +102,13 @@ struct Hand {
   }
 };
 
+/***************************************************************************
+  函数名称：AddHand
+  功    能：计算手牌中的添加手牌。
+  输入参数：stage：当前章节；data：卡牌的显示数据。
+  返 回 值：手牌。
+  说    明：处理过程中调用 Node::create、slot->setPosition、slot->setScale。
+ ***************************************************************************/
 Hand AddHand(Node* stage, const CardViewData& data) {
   auto* slot = Node::create();
   slot->setPosition(kHand);
@@ -87,12 +134,24 @@ Hand AddHand(Node* stage, const CardViewData& data) {
   return {card, energy, discard};
 }
 
+/***************************************************************************
+  类型名称：Fighter
+  功    能：标识战士这一分支。
+  说    明：通过类型区分不同的处理路径。
+ ***************************************************************************/
 struct Fighter {
   DrawNode* body;
   HealthBar* health;
   Label* name;
 };
 
+/***************************************************************************
+  函数名称：AddFighter
+  功    能：计算战士中的添加战士。
+  输入参数：stage：当前章节；center：中心；dummy：是否标志参数；name：标识对象的名称；hp：当前生命值。
+  返 回 值：战士。
+  说    明：处理过程中调用 AddDrawing、body->setPosition、body->drawSolidCircle。
+ ***************************************************************************/
 Fighter AddFighter(Node* stage, const Vec2& center, bool dummy,
                    const char* name, int hp) {
   const Color3B accent = dummy ? theme::kAttackColor : theme::kSkillColor;
@@ -121,6 +180,13 @@ Fighter AddFighter(Node* stage, const Vec2& center, bool dummy,
   return {body, health, title};
 }
 
+/***************************************************************************
+  函数名称：AddCursor
+  功    能：计算抽牌节点中的添加光标。
+  输入参数：stage：当前章节。
+  返 回 值：抽牌节点指针。
+  说    明：处理过程中调用 AddDrawing、cursor->drawPolygon、cursor->setPosition。
+ ***************************************************************************/
 DrawNode* AddCursor(Node* stage) {
   auto* cursor = AddDrawing(stage, 8);
   const Vec2 pointer[] = {{0, 0}, {2, -22}, {8, -16}, {16, -16}};
@@ -130,10 +196,24 @@ DrawNode* AddCursor(Node* stage) {
   return cursor;
 }
 
+/***************************************************************************
+  函数名称：OnCurve
+  功    能：处理曲线时的回调。
+  输入参数：start：开始；control：控件；tip：列表2参数；t：数值参数。
+  返 回 值：列表2。
+  说    明：处理过程中调用 start.lerp、control.lerp。
+ ***************************************************************************/
 Vec2 OnCurve(const Vec2& start, const Vec2& control, const Vec2& tip, float t) {
   return start.lerp(control, t).lerp(control.lerp(tip, t), t);
 }
 
+/***************************************************************************
+  函数名称：DrawArrow
+  功    能：抽牌箭头。
+  输入参数：drawing：绘制；start：开始；control：控件；tip：列表2参数；color：显示颜色。
+  返 回 值：无。
+  说    明：处理过程中调用 drawing->clear、OnCurve、drawing->drawSegment。
+ ***************************************************************************/
 void DrawArrow(DrawNode* drawing, const Vec2& start, const Vec2& control,
                const Vec2& tip, const Color4F& color) {
   drawing->clear();
@@ -149,6 +229,13 @@ void DrawArrow(DrawNode* drawing, const Vec2& start, const Vec2& control,
   drawing->drawTriangle(tip, base + side * 6.0f, base - side * 6.0f, color);
 }
 
+/***************************************************************************
+  函数名称：FlashHit
+  功    能：闪烁命中。
+  输入参数：stage：当前章节；center：中心；tint：颜色3B参数。
+  返 回 值：无。
+  说    明：处理过程中调用 AddDrawing、flash->setPosition、theme::ToColor4F。
+ ***************************************************************************/
 void FlashHit(Node* stage, const Vec2& center, const Color3B& tint) {
   auto* flash = AddDrawing(stage, 5);
   flash->setPosition(center);
@@ -163,6 +250,13 @@ void FlashHit(Node* stage, const Vec2& center, const Color3B& tint) {
                        RemoveSelf::create(), nullptr));
 }
 
+/***************************************************************************
+  函数名称：Pop
+  功    能：取出节点。
+  输入参数：stage：当前章节；text：待处理的文本；position：目标位置；color：显示颜色。
+  返 回 值：无。
+  说    明：处理过程中调用 AddLabel、label->setLocalZOrder、label->runAction。
+ ***************************************************************************/
 void Pop(Node* stage, const char* text, const Vec2& position,
          const Color3B& color) {
   auto* label = AddLabel(stage, text, 22.0f, position, color);
@@ -174,6 +268,13 @@ void Pop(Node* stage, const char* text, const Vec2& position,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：PlayAttack
+  功    能：出牌攻击。
+  输入参数：demo：演示配置；status：状态效果。
+  返 回 值：无。
+  说    明：处理过程中调用 AddStage、caption->setString、AddHand。
+ ***************************************************************************/
 void PlayAttack(Node* demo, Label* status) {
   if (!demo || !status) return;
   auto* stage = AddStage(demo);
@@ -238,6 +339,13 @@ void PlayAttack(Node* demo, Label* status) {
       nullptr));
 }
 
+/***************************************************************************
+  函数名称：PlayBlock
+  功    能：出牌格挡。
+  输入参数：demo：演示配置；status：状态效果。
+  返 回 值：无。
+  说    明：处理过程中调用 AddStage、caption->setString、AddHand。
+ ***************************************************************************/
 void PlayBlock(Node* demo, Label* status) {
   if (!demo || !status) return;
   auto* stage = AddStage(demo);

@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：EffectResolver.cpp
-  功    能：将基础效果转换为待执行的行为对象。
-  调用关系：PlayCardSystem 在扣费前解析；PlayCardAction 登记效果。
-  说    明：支持单目标攻击、Actor 烧血、Actor 抽牌与 Actor 格挡；其他规格明确拒绝。
+  功    能：实现将静态效果规格转换为有序的运行时行为。
+  调用关系：PlayCardSystem在扣费前解析；PlayCardAction登记效果。
+  说    明：支持单目标攻击、Actor烧血、Actor抽牌与Actor格挡；其他规格明确拒绝。
  ***************************************************************************/
 
 #include "Battle/Systems/EffectResolver.h"
@@ -23,12 +23,14 @@
 namespace cts::battle {
 
 /***************************************************************************
-    函数名称：EffectResolver::Resolve
-    功    能：按声明顺序构造攻击、烧血、抽牌或格挡行为。
-    输入参数：effects：效果规格；actor：施放者；command_targets：命令目标。
-    返 回 值：行为列表或 InvalidEffect。
-    说    明：抽牌绑定 Actor，不要求命令目标为空（攻击兼抽牌卡可以有敌人目标）。
-   ***************************************************************************/
+  函数名称：EffectResolver::Resolve
+  功    能：将效果规格按声明顺序转换为待执行行为。
+  输入参数：effects：效果规格；actor：发起效果的实体编号；command_targets：命令目标；
+            card_modifier：是否应用卡牌修正；card_attack：是否按卡牌攻击处理；
+            actor_status_source：施放者状态的来源实体。
+  返 回 值：拥有行为序列的成功结果或 ActionFault。
+  说    明：按效果类型选择对应行为，处理伤害、格挡、抽牌、状态及资源变化。
+ ***************************************************************************/
 EffectResolution EffectResolver::Resolve(
     const std::vector<EffectSpec>& effects, EntityId actor,
     const std::vector<EntityId>& command_targets, bool card_modifier,

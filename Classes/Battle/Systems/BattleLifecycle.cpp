@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：BattleLifecycle.cpp
-  功    能：伤害后的死亡退场及终局判断。
-  调用关系：DamageAction 调用 AfterDamage；PlayCardSystem 调用 IsClosed。
-  说    明：胜利保留在 VictorySettlement，直到后续正式复活与结算模块完成。
+  功    能：实现依据存活情况判定终局并处理伤害后的战斗阶段。
+  调用关系：DamageAction调用AfterDamage；PlayCardSystem调用IsClosed。
+  说    明：胜利保留在VictorySettlement，直到后续正式复活与结算模块完成。
  ***************************************************************************/
 #include "Battle/Systems/BattleLifecycle.h"
 #include "Battle/Systems/PotionSystem.h"
@@ -25,7 +25,7 @@ namespace {
   功    能：清空死亡玩家的本场牌区及卡牌实例。
   输入参数：state：权威战斗；player：死亡玩家。
   返 回 值：无。
-  说    明：按 owner 删除实例；其他玩家的牌与永久牌组不受影响。
+  说    明：按owner删除实例；其他玩家的牌与永久牌组不受影响。
  ***************************************************************************/
 void ClearDeadPlayer(BattleState& state, PlayerState& player) {
   player.ready = true;
@@ -51,8 +51,8 @@ void ClearDeadPlayer(BattleState& state, PlayerState& player) {
   函数名称：BattleLifecycle::IsClosed
   功    能：检查普通行为是否关闭。
   输入参数：state：只读状态。
-  返 回 值：关闭时 true。
-  说    明：不依赖 UI 或网络。
+  返 回 值：关闭时true。
+  说    明：不依赖UI或网络。
  ***************************************************************************/
 bool BattleLifecycle::IsClosed(const BattleState& state) {
   return state.phase == BattlePhase::VictorySettlement ||
@@ -63,9 +63,9 @@ bool BattleLifecycle::IsClosed(const BattleState& state) {
 /***************************************************************************
   函数名称：BattleLifecycle::AfterDamage
   功    能：根据实际伤害判断新死亡及终局。
-  输入参数：state：原状态；request：本次请求；result：结算结果。
+  输入参数：state：战斗状态，通过引用传入；request：本次请求；result：结算结果。
   返 回 值：继续或取消当前行为链。
-  说    明：胜利锁定时不提前设置最终 outcome；未来由胜利结算完成。
+  说    明：处理过程中调用 AfterSingleDamage。
  ***************************************************************************/
 StepResult BattleLifecycle::AfterDamage(BattleState& state,
                                         const DamageRequest& request,
@@ -82,6 +82,14 @@ StepResult BattleLifecycle::AfterDamage(BattleState& state,
       {0, shared.hp_lost, shared.target_died}, true);
 }
 
+/***************************************************************************
+  函数名称：BattleLifecycle::AfterSingleDamage
+  功    能：处理一次命中引起的实体死亡和击杀归属。
+  输入参数：state：战斗状态，通过引用传入；request：本次请求；result：上一步的处理结果；
+            shared：是否属于共享伤害。
+  返 回 值：本次处理的步骤结果。
+  说    明：先核对敌人的真实死亡条件，再登记击杀并处理战斗事件。
+ ***************************************************************************/
 StepResult BattleLifecycle::AfterSingleDamage(BattleState& state,
                                               const DamageRequest& request,
                                               const DamageResult& result,
@@ -260,6 +268,13 @@ StepResult BattleLifecycle::AfterSingleDamage(BattleState& state,
   return CheckOutcome(state, actor_died);
 }
 
+/***************************************************************************
+  函数名称：BattleLifecycle::CheckOutcome
+  功    能：检查战场是否达到胜利或失败条件。
+  输入参数：state：战斗状态，通过引用传入；actor_died：施放者是否已死亡。
+  返 回 值：当前行为应继续、取消或报告故障的结果。
+  说    明：锁定胜利时清理仍在假死的敌人，避免后续行动改变终局。
+ ***************************************************************************/
 StepResult BattleLifecycle::CheckOutcome(BattleState& state, bool actor_died) {
   if (IsClosed(state)) return StepCancelChain{};
   // 初始化应保证至少一名玩家与一名敌人；空容器不能被当成全灭。

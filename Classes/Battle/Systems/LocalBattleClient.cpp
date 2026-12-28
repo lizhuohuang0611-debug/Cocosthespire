@@ -1,8 +1,8 @@
 ﻿/***************************************************************************
   文件名称：LocalBattleClient.cpp
-  功    能：实现本地单人客户端，自动维护命令和展示队列。
-  调用关系：C 依赖公共 IBattleClient；本文件直接调用房主 BattleSystem。
-  说    明：不复制规则，不调用任何内部 Action，不使用引擎线程。
+  功    能：实现为单机席位封装战斗命令并缓存待消费的更新。
+  调用关系：C依赖公共IBattleClient；本文件直接调用房主BattleSystem。
+  说    明：不复制规则，不调用任何内部Action，不使用引擎线程。
  ***************************************************************************/
 #include "Core/Contracts/LocalBattleClient.h"
 
@@ -13,10 +13,10 @@
 
 namespace cts::battle {
 /***************************************************************************
-  函数名称：LocalBattleClient
+  函数名称：LocalBattleClient::LocalBattleClient
   功    能：绑定可信单机席位。
-  输入参数：见同名头文件声明。
-  返 回 值：见同名头文件声明。
+  输入参数：content：提供可信定义和规则的内容库；player：玩家身份。
+  返 回 值：无。
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
 LocalBattleClient::LocalBattleClient(const ContentRegistry& content,
@@ -24,9 +24,9 @@ LocalBattleClient::LocalBattleClient(const ContentRegistry& content,
     : core_(content), player_(player) {}
 
 /***************************************************************************
-  函数名称：start
+  函数名称：LocalBattleClient::start
   功    能：启动本地战斗并初始化客户端队列。
-  输入参数：见同名头文件声明。
+  输入参数：setup：本场战斗的入场配置。
   返 回 值：见同名头文件声明。
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
@@ -48,11 +48,11 @@ BattleStartResult LocalBattleClient::start(const BattleSetup& setup) {
 }
 
 /***************************************************************************
-  函数名称：submit
-  功    能：生成命令信封并同步推进房主。
-  输入参数：见同名头文件声明。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  函数名称：LocalBattleClient::submit
+  功    能：按界面所见的战斗版本提交操作。
+  输入参数：observed：发起操作时所见的战斗标记；command：待提交的战斗操作。
+  返 回 值：本次提交的命令编号。
+  说    明：通过 pollUpdates 取得操作对应的回执和状态更新。
  ***************************************************************************/
 CommandId LocalBattleClient::submit(BattleViewStamp observed,
                                     BattleCommand command) {
@@ -70,22 +70,22 @@ CommandId LocalBattleClient::submit(BattleViewStamp observed,
 }
 
 /***************************************************************************
-  函数名称：latestSnapshot
-  功    能：复制最新公开快照。
-  输入参数：见同名头文件声明。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  函数名称：LocalBattleClient::latestSnapshot
+  功    能：读取最近一次发布的战斗快照。
+  输入参数：无。
+  返 回 值：最新快照副本，尚无快照时为空。
+  说    明：读取不消费更新队列。
  ***************************************************************************/
 std::optional<BattleSnapshot> LocalBattleClient::latestSnapshot() const {
   return latest_;
 }
 
 /***************************************************************************
-  函数名称：pollUpdates
-  功    能：取走尚未消费的更新。
-  输入参数：见同名头文件声明。
-  返 回 值：见同名头文件声明。
-  说    明：保留既有公共契约，由可信调用方按声明使用。
+  函数名称：LocalBattleClient::pollUpdates
+  功    能：取出尚未消费的战斗更新。
+  输入参数：无。
+  返 回 值：按顺序排列的更新列表。
+  说    明：取出后清空待消费队列。
  ***************************************************************************/
 std::vector<BattleUpdate> LocalBattleClient::pollUpdates() {
   std::vector<BattleUpdate> result;
@@ -94,9 +94,9 @@ std::vector<BattleUpdate> LocalBattleClient::pollUpdates() {
 }
 
 /***************************************************************************
-  函数名称：abort
+  函数名称：LocalBattleClient::abort
   功    能：将中止结果交给展示队列。
-  输入参数：见同名头文件声明。
+  输入参数：battle：战斗场次；reason：触发处理的原因。
   返 回 值：见同名头文件声明。
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
@@ -110,10 +110,10 @@ BattleUpdate LocalBattleClient::abort(BattleId battle,
 }
 
 /***************************************************************************
-  函数名称：AcceptUpdate
+  函数名称：LocalBattleClient::AcceptUpdate
   功    能：更新本地序号、快照与停止状态。
-  输入参数：见同名头文件声明。
-  返 回 值：见同名头文件声明。
+  输入参数：update：本次处理产生的战斗更新。
+  返 回 值：无。
   说    明：保留既有公共契约，由可信调用方按声明使用。
  ***************************************************************************/
 void LocalBattleClient::AcceptUpdate(BattleUpdate update) {

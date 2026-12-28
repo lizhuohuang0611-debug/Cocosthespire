@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：PileCards.cpp
+  功    能：实现配置以牌区移动和牌堆内容为条件的卡牌。
+  调用关系：由游戏内容模块编译，主要使用 AdvancedCards、Definitions、Characters 中的声明。
+  说    明：本文件属于游戏内容模块，负责配置以牌区移动和牌堆内容为条件的卡牌。
+ ***************************************************************************/
 #include "Content/Cards/AdvancedCards.h"
 #include "Content/Cards/Definitions.h"
 
@@ -11,6 +17,11 @@ namespace cts::content::cards {
 namespace {
 using battle::CardDefinitionId;
 using battle::PileOperationSpec;
+/***************************************************************************
+  类型名称：Op
+  功    能：为操作定义类型别名。
+  说    明：对应 battle::PileOperation，用于游戏内容中的操作。
+ ***************************************************************************/
 using Op = battle::PileOperation;
 constexpr auto kPlan = CardId(CardPool::Colorless, 23);
 constexpr auto kViolence = CardId(CardPool::Colorless, 35);
@@ -21,11 +32,39 @@ constexpr auto kBlade = CardId(CardPool::Ironclad, 224);
 constexpr auto kAggression = CardId(CardPool::Ironclad, 317);
 constexpr auto kNightmare = CardId(CardPool::Silent, 312);
 constexpr int kSampleSize = 3, kCopies = 3;
+/***************************************************************************
+  函数名称：AttackCount
+  功    能：取得攻击数量。
+  输入参数：up：是否使用升级形态。
+  返 回 值：攻击数量。
+  说    明：用于游戏内容中的配置以牌区移动和牌堆内容为条件的卡牌。
+ ***************************************************************************/
 constexpr int AttackCount(bool up) { return up ? 4 : 3; }
+/***************************************************************************
+  函数名称：SeekDamage
+  功    能：取得寻找伤害。
+  输入参数：up：是否使用升级形态。
+  返 回 值：寻找伤害。
+  说    明：用于游戏内容中的配置以牌区移动和牌堆内容为条件的卡牌。
+ ***************************************************************************/
 constexpr int SeekDamage(bool up) { return up ? 12 : 9; }
+/***************************************************************************
+  函数名称：ScabbardDamage
+  功    能：取得刀鞘伤害。
+  输入参数：up：是否使用升级形态。
+  返 回 值：刀鞘伤害。
+  说    明：用于游戏内容中的配置以牌区移动和牌堆内容为条件的卡牌。
+ ***************************************************************************/
 constexpr int ScabbardDamage(bool up) { return up ? 16 : 13; }
 
 // 只读已经登记的元数据，不在目录初始化阶段回调 CardCatalog。
+/***************************************************************************
+  函数名称：BladePool
+  功    能：取得刀刃候选池。
+  输入参数：entries：待登记的条目。
+  返 回 值：牌堆操作规格。
+  说    明：处理过程中调用 card.IsCharacterReward、card.CanPlayForm、CardId。
+ ***************************************************************************/
 PileOperationSpec BladePool(const std::vector<CardInfo>& entries) {
   PileOperationSpec spec{Op::GenerateAttack, 1};
   for (const auto& card : entries) {
@@ -42,10 +81,24 @@ PileOperationSpec BladePool(const std::vector<CardInfo>& entries) {
   return spec;
 }
 
+/***************************************************************************
+  函数名称：Pile
+  功    能：构造牌堆的效果规格。
+  输入参数：operation：操作；amount：本次数值变化量，默认为 0。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec Pile(Op operation, int amount = 0) {
   return {TargetBinding::Actor, PileOperationSpec{operation, amount}};
 }
 
+/***************************************************************************
+  函数名称：Build
+  功    能：构造构建的卡牌形态。
+  输入参数：card：卡牌目录条目；up：是否使用升级形态；blade：刀刃。
+  返 回 值：对应形态的费用和效果配置。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 CardForm Build(const CardInfo& card, bool up, const PileOperationSpec& blade) {
   const auto cost = (up ? card.upgradedCost : card.baseCost).value();
   const PrimitiveEffectSpec selectOnly{
@@ -85,9 +138,22 @@ CardForm Build(const CardInfo& card, bool up, const PileOperationSpec& blade) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：ColorlessCandidates
+  功    能：取得无色牌候选。
+  输入参数：source：操作来源；character：角色定义编号；multiplayer：是否为联机模式；
+            original：变换前的原始条目。
+  返 回 值：牌生成条目列表。
+  说    明：处理过程中调用 FindCharacterInfo、FindCardInfo、CardCatalog。
+ ***************************************************************************/
 std::vector<battle::CardGenerationEntry> ColorlessCandidates(
     battle::ColorlessPool source, battle::CharacterDefinitionId character,
     bool multiplayer, CardDefinitionId original) {
+  /***************************************************************************
+    类型名称：Kind
+    功    能：为类别定义类型别名。
+    说    明：对应 battle::ColorlessPool，用于游戏内容中的类别。
+   ***************************************************************************/
   using Kind = battle::ColorlessPool;
   std::vector<battle::CardGenerationEntry> pool;
   const auto* hero = FindCharacterInfo(character);
@@ -141,6 +207,13 @@ std::vector<battle::CardGenerationEntry> ColorlessCandidates(
   return pool;
 }
 
+/***************************************************************************
+  函数名称：RegisterPileCards
+  功    能：登记牌堆卡牌的卡牌定义。
+  输入参数：entries：待登记的条目。
+  返 回 值：无。
+  说    明：处理过程中调用 BladePool、Build。
+ ***************************************************************************/
 void RegisterPileCards(std::vector<CardInfo>& entries) {
   const auto blade = BladePool(entries);
   for (auto& card : entries) {
@@ -155,6 +228,13 @@ void RegisterPileCards(std::vector<CardInfo>& entries) {
   }
 }
 
+/***************************************************************************
+  函数名称：FinalizePileCards
+  功    能：完成牌堆卡牌。
+  输入参数：entries：待登记的条目。
+  返 回 值：无。
+  说    明：处理过程中调用 card.CanPlayForm、Exhaust、Self。
+ ***************************************************************************/
 void FinalizePileCards(std::vector<CardInfo>& entries) {
   // 最后收集真实可用的稀有定义，含依赖类型白名单的牌和天选自身，按实例检索时不去重。
   PileOperationSpec spec{Op::FetchRare};
@@ -174,6 +254,13 @@ void FinalizePileCards(std::vector<CardInfo>& entries) {
   }
 }
 
+/***************************************************************************
+  函数名称：PileCardsChoice
+  功    能：取得牌堆卡牌选择。
+  输入参数：id：卡牌定义编号；upgraded：是否使用升级形态；index：目标索引。
+  返 回 值：牌堆卡牌选择对应的文本。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 std::string PileCardsChoice(CardDefinitionId id, bool upgraded,
                             std::size_t index) {
   if (index != 0) return {};
@@ -194,6 +281,13 @@ std::string PileCardsChoice(CardDefinitionId id, bool upgraded,
   }
 }
 
+/***************************************************************************
+  函数名称：DescribePileCards
+  功    能：生成牌堆卡牌的说明文本。
+  输入参数：id：卡牌定义编号；upgraded：是否使用升级形态。
+  返 回 值：用于界面展示的中文说明。
+  说    明：处理过程中调用 CardId、PileCardsChoice、AttackCount。
+ ***************************************************************************/
 std::string DescribePileCards(CardDefinitionId id, bool upgraded) {
   switch (id) {
     case CardId(CardPool::Colorless, 2):

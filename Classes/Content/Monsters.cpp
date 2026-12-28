@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：Monsters.cpp
+  功    能：实现组织怪物定义、行动选择与战斗阵容。
+  调用关系：BattleFacadeAdapter、AdventureContent、BattleContent 引用本文件的实现，
+            主要使用 CardCatalog、Dragon、EnemyEffects 中的声明。
+  说    明：对应 Monsters.h 的接口，文件内辅助逻辑服务于组织怪物定义、行动选择与战斗阵容。
+ ***************************************************************************/
 #include "Content/Monsters.h"
 
 #include <algorithm>
@@ -12,9 +19,21 @@
 namespace cts::content {
 namespace {
 using namespace cts::battle;
+/***************************************************************************
+  类型名称：Ability
+  功    能：为能力定义类型别名。
+  说    明：对应 MonsterAbility，用于游戏内容中的能力。
+ ***************************************************************************/
 using Ability = MonsterAbility;
 
 // 重复定义均在组末连续排列。按开战站位而非存活者序号取循环，不能因同伴死亡而挪位。
+/***************************************************************************
+  函数名称：Rotation
+  功    能：确定怪物当前应使用的轮换招式。
+  输入参数：monster：怪物；view：待补充的公开视图；slot：目标槽位的索引。
+  返 回 值：轮换。
+  说    明：用于游戏内容中的组织怪物定义、行动选择与战斗阵容。
+ ***************************************************************************/
 unsigned Rotation(const MonsterInfo& monster, const EnemyDecisionView& view,
                   std::size_t slot) {
   const auto count = monster.rotations.size();
@@ -25,6 +44,14 @@ unsigned Rotation(const MonsterInfo& monster, const EnemyDecisionView& view,
   return cycle[(view.round - 1) % cycle.size()];
 }
 
+/***************************************************************************
+  函数名称：SelectMove
+  功    能：计算数值中的选择移动。
+  输入参数：monster：怪物；view：待补充的公开视图；slot：目标槽位的索引；random：用于候选抽取的随机源；
+            facts：事实。
+  返 回 值：选择移动。
+  说    明：处理过程中调用 Rotation、FindCardInfo、facts.awakened.value_or。
+ ***************************************************************************/
 unsigned SelectMove(const MonsterInfo& monster, const EnemyDecisionView& view,
                     std::size_t slot, DecisionRandom& random,
                     const MonsterFacts& facts) {
@@ -120,6 +147,15 @@ unsigned SelectMove(const MonsterInfo& monster, const EnemyDecisionView& view,
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：MonsterInfo::MonsterInfo
+  功    能：初始化 MonsterInfo 对象，接收编号、显示名称、生命值。
+  输入参数：number：池内编号；displayName：玩家显示名称；hp：当前生命值；initial：初始状态；
+            rule：限制候选和选择数量的规则；actions：待执行的行为序列；cycles：循环；
+            duoHp：双人生命值。
+  返 回 值：无。
+  说    明：按容器中的顺序逐项处理。
+ ***************************************************************************/
 MonsterInfo::MonsterInfo(std::uint32_t number, std::string_view displayName,
                          int hp, MonsterOpening initial, MonsterAbility rule,
                          std::vector<MonsterMove> actions,
@@ -148,17 +184,38 @@ MonsterInfo::MonsterInfo(std::uint32_t number, std::string_view displayName,
   for (auto& move : moves) move.id += code * 10;
 }
 
+/***************************************************************************
+  函数名称：MonsterInfo::FindMove
+  功    能：计算怪物移动中的查找移动。
+  输入参数：moveId：移动编号。
+  返 回 值：怪物移动指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 const MonsterMove* MonsterInfo::FindMove(std::uint32_t moveId) const {
   for (const auto& move : moves)
     if (move.id == moveId) return &move;
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：MonsterInfo::plan
+  功    能：根据当前战斗信息生成敌人行动计划。
+  输入参数：view：待补充的公开视图；random：用于候选抽取的随机源。
+  返 回 值：包含招式和目标的敌方计划。
+  说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
+ ***************************************************************************/
 EnemyPlan MonsterInfo::plan(const EnemyDecisionView& view,
                             DecisionRandom& random) const {
   return Decide(view, random, view.monsterFacts.value_or(MonsterFacts{}));
 }
 
+/***************************************************************************
+  函数名称：MonsterInfo::Decide
+  功    能：按决策输入选择怪物招式和目标。
+  输入参数：view：待补充的公开视图；random：用于候选抽取的随机源；facts：事实。
+  返 回 值：敌人的行动计划及目标。
+  说    明：异常分支抛出 std::logic_error、std::overflow_error。
+ ***************************************************************************/
 EnemyPlan MonsterInfo::Decide(const EnemyDecisionView& view,
                               DecisionRandom& random,
                               const MonsterFacts& facts) const {
@@ -222,6 +279,13 @@ EnemyPlan MonsterInfo::Decide(const EnemyDecisionView& view,
   return result;
 }
 
+/***************************************************************************
+  函数名称：FindMonster
+  功    能：计算怪物信息中的查找怪物。
+  输入参数：code：用于区分错误或状态的编号。
+  返 回 值：怪物信息指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 Monsters。
+ ***************************************************************************/
 const MonsterInfo* FindMonster(std::uint32_t code) {
   for (const auto& monster : Monsters()) {
     if (monster.code == code) return &monster;
@@ -229,6 +293,13 @@ const MonsterInfo* FindMonster(std::uint32_t code) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：MonsterForDefinition
+  功    能：取得怪物对应定义。
+  输入参数：id：待定位的敌人定义编号。
+  返 回 值：怪物信息指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 Monsters。
+ ***************************************************************************/
 const MonsterInfo* MonsterForDefinition(EnemyDefinitionId id) {
   for (const auto& monster : Monsters()) {
     if (monster.solo.id == id || monster.duo.id == id) return &monster;
@@ -236,6 +307,13 @@ const MonsterInfo* MonsterForDefinition(EnemyDefinitionId id) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FindMonsterEncounter
+  功    能：查找怪物遭遇。
+  输入参数：group：当前处理的组号。
+  返 回 值：怪物遭遇指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 MonsterEncounters。
+ ***************************************************************************/
 const MonsterEncounter* FindMonsterEncounter(EncounterGroup group) {
   for (const auto& encounter : MonsterEncounters()) {
     const auto& key = encounter.key;
@@ -246,6 +324,13 @@ const MonsterEncounter* FindMonsterEncounter(EncounterGroup group) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：ResolveEncounter
+  功    能：计算可选敌人阵容中的结算遭遇。
+  输入参数：group：当前处理的组号；playerCount：参与人数。
+  返 回 值：敌人阵容，未取得结果时为空。
+  说    明：处理过程中调用 FindMonsterEncounter、FindMonster。
+ ***************************************************************************/
 std::optional<EnemyLineup> ResolveEncounter(EncounterGroup group,
                                             std::size_t playerCount) {
   if (playerCount != 1 && playerCount != 2) return std::nullopt;
@@ -260,6 +345,13 @@ std::optional<EnemyLineup> ResolveEncounter(EncounterGroup group,
   return lineup;
 }
 
+/***************************************************************************
+  函数名称：CurrentEnemies
+  功    能：取得当前敌人。
+  输入参数：rooms：房间进度；playerCount：参与人数。
+  返 回 值：敌人阵容，未取得结果时为空。
+  说    明：处理过程中调用 rooms.Current、rooms.Visited、ResolveEncounter。
+ ***************************************************************************/
 std::optional<EnemyLineup> CurrentEnemies(const StageEncounters& rooms,
                                           std::size_t playerCount) {
   const auto current = rooms.Current();

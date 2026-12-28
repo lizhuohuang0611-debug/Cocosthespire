@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：TutorialRunTests.cpp
+  功    能：验证教程执行相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 AdventureSave、RunHistory、TutorialRunContext 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -54,10 +61,24 @@ constexpr std::array kOffers{CardId(CardPool::Ironclad, 112),
                              CardId(CardPool::Ironclad, 109),
                              CardId(CardPool::Ironclad, 106)};
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Fixture
+  功    能：测试环境。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void Fixture(bool ok, const char* message) {
   if (!ok)
     throw std::runtime_error(
@@ -67,8 +88,20 @@ void Fixture(bool ok, const char* message) {
         message);
 }
 
+/***************************************************************************
+  类型名称：PrivateSaveDirectory
+  功    能：保存私有存档目录相关的路径。
+  说    明：包含 path 字段。
+ ***************************************************************************/
 class PrivateSaveDirectory {
  public:
+  /***************************************************************************
+    函数名称：PrivateSaveDirectory
+    功    能：初始化 PrivateSaveDirectory 对象，接收基础值。
+    输入参数：base：修正前的基础值。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   explicit PrivateSaveDirectory(const fs::path& base)
       : path(base /
              (L"tutorial-save-" + std::to_wstring(GetCurrentProcessId()) +
@@ -82,6 +115,13 @@ class PrivateSaveDirectory {
     }
   }
 
+  /***************************************************************************
+    函数名称：~PrivateSaveDirectory
+    功    能：结束 PrivateSaveDirectory 对象的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 fs::remove_all。
+   ***************************************************************************/
   ~PrivateSaveDirectory() {
     std::error_code ignored;
     fs::remove_all(path, ignored);
@@ -90,6 +130,13 @@ class PrivateSaveDirectory {
   const fs::path path;
 };
 
+/***************************************************************************
+  函数名称：ReadBytes
+  功    能：计算字符串中的读取字节。
+  输入参数：path：目标文件路径。
+  返 回 值：读取字节对应的文本。
+  说    明：处理过程中调用 Check。
+ ***************************************************************************/
 std::string ReadBytes(const fs::path& path) {
   std::ifstream file(path, std::ios::binary);
   Check(static_cast<bool>(file), "could not read private save/history fixture");
@@ -97,12 +144,28 @@ std::string ReadBytes(const fs::path& path) {
           std::istreambuf_iterator<char>()};
 }
 
+/***************************************************************************
+  函数名称：Snapshot
+  功    能：获取测试中的状态快照。
+  输入参数：tutorial：教程上下文。
+  返 回 值：当前发布状态的快照副本。
+  说    明：处理过程中调用 tutorial.session->battle_client、Check。
+ ***************************************************************************/
 BattleSnapshot Snapshot(TutorialRunContext& tutorial) {
   const auto snapshot = tutorial.session->battle_client()->latestSnapshot();
   Check(snapshot.has_value(), "no authoritative battle snapshot");
   return *snapshot;
 }
 
+/***************************************************************************
+  函数名称：Submit
+  功    能：向被测接口提交操作。
+  输入参数：tutorial：教程上下文；command：待提交的战斗操作；state：命令状态的当前状态，
+            默认为 CommandState::Resolved；error：错误信息的输出位置，
+            默认为 CommandError::None。
+  返 回 值：本次产生的命令回执及可选状态帧。
+  说    明：处理过程中调用 tutorial.session->battle_client、client.submit、Snapshot。
+ ***************************************************************************/
 BattleUpdate Submit(TutorialRunContext& tutorial, BattleCommand command,
                     CommandState state = CommandState::Resolved,
                     CommandError error = CommandError::None) {
@@ -120,6 +183,13 @@ BattleUpdate Submit(TutorialRunContext& tutorial, BattleCommand command,
   return std::move(updates.front());
 }
 
+/***************************************************************************
+  函数名称：HasEvent
+  功    能：检查是否存在事件。
+  输入参数：update：本次处理产生的战斗更新；matches：匹配。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：供教程执行相关用例使用。
+ ***************************************************************************/
 template <class Event, class Predicate>
 bool HasEvent(const BattleUpdate& update, Predicate matches) {
   return update.frame &&
@@ -130,6 +200,13 @@ bool HasEvent(const BattleUpdate& update, Predicate matches) {
                      });
 }
 
+/***************************************************************************
+  函数名称：FindCard
+  功    能：计算卡牌实例编号中的查找牌。
+  输入参数：snapshot：已发布的战斗状态快照；definition：卡牌定义编号。
+  返 回 值：对应的卡牌实例编号。
+  说    明：处理过程中调用 Fixture。
+ ***************************************************************************/
 CardInstanceId FindCard(const BattleSnapshot& snapshot,
                         CardDefinitionId definition) {
   const auto& hand = snapshot.players.at(0).hand;
@@ -140,6 +217,13 @@ CardInstanceId FindCard(const BattleSnapshot& snapshot,
   return it->id;
 }
 
+/***************************************************************************
+  函数名称：CheckSaveDisabled
+  功    能：验证存档禁用的行为。
+  输入参数：session：当前会话；path：目标文件路径。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、session.SaveGame、session.SaveRoomEntry。
+ ***************************************************************************/
 void CheckSaveDisabled(GameSession& session, const std::string& path) {
   Check(!session.SaveGame(path) && !session.SaveRoomEntry(path) &&
             !session.SaveCompletedRoom(path) && !session.SaveWonEvent(path) &&
@@ -147,6 +231,13 @@ void CheckSaveDisabled(GameSession& session, const std::string& path) {
         "tutorial accepted an ordinary save/load operation");
 }
 
+/***************************************************************************
+  函数名称：OpenTutorial
+  功    能：计算教程执行上下文中的打开教程。
+  输入参数：savePath：存档路径。
+  返 回 值：教程执行上下文。
+  说    明：处理过程中调用 GameSession::CreateTutorial、Check、GameSession::Get。
+ ***************************************************************************/
 TutorialRunContext OpenTutorial(const std::string& savePath) {
   TutorialRunContext tutorial;
   tutorial.session = GameSession::CreateTutorial(kTutorialSeed);
@@ -243,6 +334,13 @@ TutorialRunContext OpenTutorial(const std::string& savePath) {
   return tutorial;
 }
 
+/***************************************************************************
+  函数名称：PlayAndCheckLesson
+  功    能：出牌与检查教训。
+  输入参数：tutorial：教程上下文；inspectFirst：是否检查首个。
+  返 回 值：无。
+  说    明：处理过程中调用 controller.Acknowledge、Check、controller.Step。
+ ***************************************************************************/
 void PlayAndCheckLesson(TutorialRunContext& tutorial, bool inspectFirst) {
   auto& controller = tutorial.controller;
   controller.Acknowledge();
@@ -342,6 +440,13 @@ void PlayAndCheckLesson(TutorialRunContext& tutorial, bool inspectFirst) {
         "second hand acknowledgement did not unlock the victory lesson");
 }
 
+/***************************************************************************
+  函数名称：WinFight
+  功    能：取得胜利战斗。
+  输入参数：tutorial：教程上下文。
+  返 回 值：本次产生的命令回执及可选状态帧。
+  说    明：处理过程中调用 Check、session.FinishBattle、session.PendingCardRewardGroup。
+ ***************************************************************************/
 BattleUpdate WinFight(TutorialRunContext& tutorial) {
   auto& session = *tutorial.session;
   Check(!session.FinishBattle() && !session.PendingCardRewardGroup(),
@@ -378,6 +483,13 @@ BattleUpdate WinFight(TutorialRunContext& tutorial) {
   return last;
 }
 
+/***************************************************************************
+  函数名称：FinishFightAndReward
+  功    能：结束战斗与奖励。
+  输入参数：tutorial：教程上下文；claim：是否领取；savePath：存档路径。
+  返 回 值：无。
+  说    明：处理过程中调用 controller.IsFinalBattle、WinFight、Check。
+ ***************************************************************************/
 void FinishFightAndReward(TutorialRunContext& tutorial, bool claim,
                           const std::string& savePath) {
   auto& session = *tutorial.session;
@@ -433,6 +545,13 @@ void FinishFightAndReward(TutorialRunContext& tutorial, bool claim,
   CheckSaveDisabled(session, savePath);
 }
 
+/***************************************************************************
+  函数名称：EnterEvent
+  功    能：进入事件。
+  输入参数：tutorial：教程上下文；node：当前章节的房间编号；eventId：事件编号；expected：预期结果。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、controller.TargetNode、session.map。
+ ***************************************************************************/
 void EnterEvent(TutorialRunContext& tutorial, int node, EventId eventId,
                 TutorialStep expected) {
   auto& session = *tutorial.session;
@@ -463,6 +582,13 @@ void EnterEvent(TutorialRunContext& tutorial, int node, EventId eventId,
         "event receipt missing or applied twice");
 }
 
+/***************************************************************************
+  函数名称：EnterFinalFight
+  功    能：进入最终战斗。
+  输入参数：tutorial：教程上下文。
+  返 回 值：无。
+  说    明：处理过程中调用 session.run、session.finished_battle、Snapshot。
+ ***************************************************************************/
 void EnterFinalFight(TutorialRunContext& tutorial) {
   auto& session = *tutorial.session;
   auto& controller = tutorial.controller;
@@ -543,6 +669,13 @@ void EnterFinalFight(TutorialRunContext& tutorial) {
         "event relic did not reach the final battle setup");
 }
 
+/***************************************************************************
+  函数名称：UseTutorialPotion
+  功    能：使用教程药水。
+  输入参数：tutorial：教程上下文。
+  返 回 值：无。
+  说    明：处理过程中调用 Snapshot、controller.SkipHint、Submit。
+ ***************************************************************************/
 void UseTutorialPotion(TutorialRunContext& tutorial) {
   auto& controller = tutorial.controller;
   const auto first = Snapshot(tutorial);
@@ -575,6 +708,13 @@ void UseTutorialPotion(TutorialRunContext& tutorial) {
          CommandError::InvalidChoice);
 }
 
+/***************************************************************************
+  函数名称：LoseBattle
+  功    能：失去战斗。
+  输入参数：tutorial：教程上下文；savePath：存档路径。
+  返 回 值：无。
+  说    明：处理过程中调用 controller.SkipHint、Check、controller.Step。
+ ***************************************************************************/
 void LoseBattle(TutorialRunContext& tutorial, const std::string& savePath) {
   // 先验证跳过操作，再通过真实攻击耗尽首回合能量，确保被拒绝的防御无法完成查看意图后的格挡步骤。
   auto& controller = tutorial.controller;
@@ -613,6 +753,13 @@ void LoseBattle(TutorialRunContext& tutorial, const std::string& savePath) {
   CheckSaveDisabled(*tutorial.session, savePath);
 }
 
+/***************************************************************************
+  函数名称：CheckIsolation
+  功    能：验证隔离的行为。
+  输入参数：directory：存档目录。
+  返 回 值：无。
+  说    明：处理过程中调用 cocosthespire::SaveFilePath、fs::u8path、Check。
+ ***************************************************************************/
 void CheckIsolation(const fs::path& directory) {
   const auto path = cocosthespire::SaveFilePath();
   const auto save = fs::u8path(path);
@@ -710,6 +857,13 @@ void CheckIsolation(const fs::path& directory) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：wmain
+  功    能：获取入口信息。
+  输入参数：argc：命令行参数个数；argv：命令行参数列表。
+  返 回 值：入口。
+  说    明：处理过程中调用 Check、CheckIsolation、error.what。
+ ***************************************************************************/
 int wmain(int argc, wchar_t** argv) {
   try {
     Check(argc == 2, "provide an absolute private test build directory");

@@ -1,8 +1,9 @@
 /***************************************************************************
   文件名称：BattleSystem.cpp
-  功    能：装配战斗、受理命令、发布快照并维护命令生命周期。
-  调用关系：房主统一入口；复用 ContentAssembly、TurnManager、ActionExecutor。
-  说    明：P5B 从真实行为生效点收集事件，在公开边界统一编号发布。
+  功    能：实现受理战斗命令，按席位校验序号并发布快照与事件。
+  调用关系：根据 ContentRegistry 装配 Session，
+            调用 TurnManager 和 ActionExecutor 推进状态。
+  说    明：按席位缓存原命令和回执，重传时核对内容，避免重复结算。
  ***************************************************************************/
 #include "Core/Contracts/BattleSystem.h"
 
@@ -37,8 +38,8 @@ namespace {
   功    能：把每个席位的固有实例稳定移到初始抽牌堆顶。
   输入参数：state：已初始洗牌的战斗；config：已校验的内容定义。
   返 回 值：无。
-  说    明：back() 为堆顶；组内保留原洗牌顺序，不消耗额外 RNG，
-    不创建抽牌事件或改变补牌次数。只由正式开场入口调用一次。
+  说    明：back()为堆顶；组内保留原洗牌顺序，不消耗额外RNG，不创建抽牌事件或改变补牌次数。
+            只由正式开场入口调用一次。
  ***************************************************************************/
 void PrioritizeOpeningCards(BattleState& state, const TurnConfig& config) {
   std::vector<CardInstanceId> innate_ids;
@@ -68,9 +69,9 @@ void PrioritizeOpeningCards(BattleState& state, const TurnConfig& config) {
 /***************************************************************************
   函数名称：SameCommand
   功    能：逐字段比较命令载荷，不以哈希碰撞代替相等。
-  输入参数：a、b：两条命令。
-  返 回 值：完全相同则 true。
-  说    明：选择列表顺序属于载荷；空命令按 variant 类型比较。
+  输入参数：a：第一个比较对象；b：两条命令。
+  返 回 值：完全相同则true。
+  说    明：选择列表顺序属于载荷；空命令按variant类型比较。
  ***************************************************************************/
 bool SameCommand(const BattleCommand& a, const BattleCommand& b) {
   if (a.index() != b.index()) return false;
@@ -97,9 +98,9 @@ bool SameCommand(const BattleCommand& a, const BattleCommand& b) {
 /***************************************************************************
   函数名称：SameEnvelope
   功    能：比较命令重传的完整原始信封。
-  输入参数：a、b：信封。
-  返 回 值：完全相同则 true。
-  说    明：同一个 ID 改动观察版本、序号或载荷均属于冲突。
+  输入参数：a：第一个比较对象；b：第二个比较对象。
+  返 回 值：完全相同则true。
+  说    明：同一个ID改动观察版本、序号或载荷均属于冲突。
  ***************************************************************************/
 bool SameEnvelope(const CommandEnvelope& a, const CommandEnvelope& b) {
   return a.observed.battle == b.observed.battle &&
@@ -114,7 +115,7 @@ bool SameEnvelope(const CommandEnvelope& a, const CommandEnvelope& b) {
   函数名称：Combatant
   功    能：复制玩家或敌人的可公开属性及状态。
   输入参数：entity：原始实体。
-  返 回 值：独立 CombatantView。
+  返 回 值：独立CombatantView。
   说    明：死亡实体保留身份；状态来源、随机流不公开。
  ***************************************************************************/
 template <typename Entity>
@@ -127,12 +128,34 @@ CombatantView Combatant(const Entity& entity) {
   return view;
 }
 
+/***************************************************************************
+  类型名称：Ability
+  功    能：为能力定义类型别名。
+  说    明：对应 PlayerAbility，用于战斗规则中的能力。
+ ***************************************************************************/
 using Ability = PlayerAbility;
+/***************************************************************************
+  类型名称：Timing
+  功    能：为触发时机定义类型别名。
+  说    明：对应 CardTiming，用于战斗规则中的触发时机。
+ ***************************************************************************/
 using Timing = CardTiming;
+/***************************************************************************
+  类型名称：Response
+  功    能：为响应定义类型别名。
+  说    明：对应 CardResponse，用于战斗规则中的响应。
+ ***************************************************************************/
 using Response = CardResponse;
 
 // 依据已登记的触发规格而不是卡名、手牌或已打出事件。不同触发各自展示：
 // 即使数值相同，两次独立伤害/抽牌也不等于一次合并的效果。
+/***************************************************************************
+  函数名称：TriggerAbility
+  功    能：取得触发器能力。
+  输入参数：spec：待解释的效果规格。
+  返 回 值：能力，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<Ability> TriggerAbility(const CardTriggerSpec& spec) {
   const auto when = spec.timing;
   switch (spec.response) {
@@ -269,6 +292,13 @@ std::optional<Ability> TriggerAbility(const CardTriggerSpec& spec) {
   }
 }
 
+/***************************************************************************
+  函数名称：AppendPlayerAbilities
+  功    能：向参战者视图补充玩家当前可见的能力。
+  输入参数：state：战斗状态；player：玩家状态；view：待补充的公开视图。
+  返 回 值：无。
+  说    明：跳过已死亡玩家和已关闭的战斗。
+ ***************************************************************************/
 void AppendPlayerAbilities(const BattleState& state, const PlayerState& player,
                            CombatantView& view) {
   if (!player.isAlive() || BattleLifecycle::IsClosed(state)) return;
@@ -401,13 +431,18 @@ void AppendPlayerAbilities(const BattleState& state, const PlayerState& player,
 }
 
 /***************************************************************************
-  函数名称：HandCard
-  功    能：从实例和已装配的定义生成手牌视图。
-  输入参数：state、cards、id：实例 ID。
-  返 回 值：包含实际升级形态费用的 CardView。
-  说    明：缺失实例或定义是内部不变量损坏，不虚构默认费用。
+  类型名称：CardIndex
+  功    能：按实例编号索引本场卡牌。
+  说    明：映射值借用实例表中的元素，构造视图时使用。
  ***************************************************************************/
 using CardIndex = std::unordered_map<std::uint64_t, const CardInstance*>;
+/***************************************************************************
+  函数名称：IndexCards
+  功    能：以卡牌实例编号建立本场卡牌索引。
+  输入参数：state：战斗状态。
+  返 回 值：实例编号到卡牌地址的映射。
+  说    明：索引借用实例表中的元素，仅在构造视图期间使用。
+ ***************************************************************************/
 CardIndex IndexCards(const BattleState& state) {
   CardIndex index;
   index.reserve(state.cardInstances.size());
@@ -416,6 +451,13 @@ CardIndex IndexCards(const BattleState& state) {
   return index;
 }
 
+/***************************************************************************
+  函数名称：HandCard
+  功    能：根据实例和定义生成一张手牌的公开视图。
+  输入参数：state：战斗状态；cards：参与处理的卡牌集合；index：目标索引；id：卡牌实例编号。
+  返 回 值：包含当前卡面和实例信息的 CardView。
+  说    明：通过实例索引定位卡牌，引用不一致时抛出 logic_error。
+ ***************************************************************************/
 CardView HandCard(const BattleState& state,
                   const std::vector<CardDefinition>& cards,
                   const CardIndex& index, CardInstanceId id) {
@@ -438,7 +480,7 @@ CardView HandCard(const BattleState& state,
 /***************************************************************************
   函数名称：MakeSnapshot
   功    能：在可发布边界构造完整公开快照。
-  输入参数：state、cards、pending：实际选择请求。
+  输入参数：state：战斗状态；cards：参与处理的卡牌集合；pending：实际选择请求。
   返 回 值：值快照。
   说    明：按文档双方手牌公开；仅公开其他牌区数量，不提供牌堆顺序。
  ***************************************************************************/
@@ -552,8 +594,7 @@ BattleSnapshot MakeSnapshot(const BattleState& state,
 /***************************************************************************
   类型名称：FinishVictoryAction
   功    能：执行已锁定的胜利结算，复活死亡席位并写入最终结果。
-  说    明：入场记录按值保存；死亡牌堆无需重建，永久牌组未被战斗修改。
-            P5B 补齐 PlayerRevivedEvent 与 BattleEndedEvent 和冒险交接。
+  说    明：执行器通过 advance 推进该行为，成员保存baseline。
  ***************************************************************************/
 class FinishVictoryAction final : public GameAction {
  public:
@@ -569,10 +610,10 @@ class FinishVictoryAction final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：验证胜利前提并恢复死亡队友的 HP 和入场最大 HP。
-    输入参数：context：权威状态；恢复输入不用。
+    功    能：验证胜利前提并恢复死亡队友的HP和入场最大HP。
+    输入参数：context：权威状态；未命名的恢复输入：本步不读取选择结果。
     返 回 值：完成或内部故障。
-    说    明：仅在 VictorySettlement 执行；不触发普通回合或重建牌堆。
+    说    明：仅在VictorySettlement执行；不触发普通回合或重建牌堆。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -625,25 +666,32 @@ struct DispatchResult {
 };
 
 /***************************************************************************
-  函数名称：Reject / Fault
-  功    能：生成统一拒绝或技术中断结果。
-  输入参数：error：拒绝原因（Fault 无参数）。
-  返 回 值：DispatchResult。
-  说    明：技术中断通过 stopped 上报，不扩充团队既有错误枚举。
+  函数名称：Reject
+  功    能：构造一条拒绝命令的内部结果。
+  输入参数：error：拒绝原因（Fault无参数）。
+  返 回 值：带指定错误码的 Rejected 结果。
+  说    明：拒绝分支不请求发布新帧。
  ***************************************************************************/
 DispatchResult Reject(CommandError error) {
   return {CommandState::Rejected, error, false};
 }
+/***************************************************************************
+  函数名称：Fault
+  功    能：构造内部故障导致的中断结果。
+  输入参数：无。
+  返 回 值：状态为 Interrupted 的分派结果。
+  说    明：调用方据此停止正常结算。
+ ***************************************************************************/
 DispatchResult Fault() {
   return {CommandState::Interrupted, CommandError::None, true};
 }
 
 /***************************************************************************
   函数名称：MapPlay
-  功    能：将真实 PlayCardResult 映射为公共结果。
+  功    能：将真实PlayCardResult映射为公共结果。
   输入参数：result：内部出牌结果。
   返 回 值：统一结果。
-  说    明：错误归属、未知卡统一为 CardNotInHand，不泄露内部定义。
+  说    明：错误归属、未知卡统一为CardNotInHand，不泄露内部定义。
  ***************************************************************************/
 DispatchResult MapPlay(PlayCardResult result) {
   switch (result) {
@@ -688,8 +736,8 @@ DispatchResult MapPlay(PlayCardResult result) {
   函数名称：MapTurn
   功    能：将回合入口结果映射为统一命令回执。
   输入参数：result：内部回合结果。
-  返 回 值：DispatchResult。
-  说    明：Ready 和撤销成功均属于已结算命令。
+  返 回 值：命令分派结果。
+  说    明：Ready和撤销成功均属于已结算命令。
  ***************************************************************************/
 DispatchResult MapTurn(TurnResult result) {
   switch (result) {
@@ -725,14 +773,14 @@ DispatchResult MapTurn(TurnResult result) {
 /***************************************************************************
   类型名称：BattleSystem::Session
   功    能：独占本场状态、执行器、回合管理、内容副本和回执缓存。
-  说    明：Session 固定地址；析构顺序先 turns、后 executor、最后 state。
-            回执按席位分开缓存，等待原命令只保存键，不缓存悬空指针。
+  说    明：Session固定地址；析构顺序先turns、后executor、最后state。回执按席位分开缓存，
+            等待原命令只保存键，不缓存悬空指针。
  ***************************************************************************/
 struct BattleSystem::Session {
   /***************************************************************************
     类型名称：Receipt
     功    能：保留完整原始信封及最近一次回执。
-    说    明：原命令恢复后只更新 latest，不改变用于去重的 original。
+    说    明：原命令恢复后只更新latest，不改变用于去重的original。
    ***************************************************************************/
   struct Receipt {
     CommandEnvelope original;
@@ -741,7 +789,7 @@ struct BattleSystem::Session {
   /***************************************************************************
     类型名称：Seat
     功    能：保存一个认证席位的连续序号和独立去重表。
-    说    明：其他席位可使用同样的 CommandId；一场内不淘汰历史回执。
+    说    明：其他席位可使用同样的CommandId；一场内不淘汰历史回执。
    ***************************************************************************/
   struct Seat {
     ClientSequence next = 1;
@@ -761,9 +809,9 @@ struct BattleSystem::Session {
   /***************************************************************************
     函数名称：Session
     功    能：按正确生命周期顺序建立同一场战斗的所有权。
-    输入参数：initial、config、entry：已校验的开场数据。
+    输入参数：initial：初始状态；config：本次操作的配置；entry：已校验的开场数据。
     返 回 值：无。
-    说    明：固定地址，执行器引用 state，turns 引用 executor。
+    说    明：固定地址，执行器引用state，turns引用executor。
    ***************************************************************************/
   Session(BattleState initial, TurnConfig config,
           std::vector<PlayerSetup> entry)
@@ -779,7 +827,7 @@ struct BattleSystem::Session {
     函数名称：Closed
     功    能：判断是否不再接受新的普通命令。
     输入参数：无。
-    返 回 值：关闭或停止时 true。
+    返 回 值：关闭或停止时true。
     说    明：重传在此检查之前处理。
    ***************************************************************************/
   bool Closed() const { return stopped || BattleLifecycle::IsClosed(state); }
@@ -810,10 +858,10 @@ struct BattleSystem::Session {
 
   /***************************************************************************
     函数名称：FinalizeVictory
-    功    能：将 P1 的胜利锁定推进到正式终局。
+    功    能：完成胜利锁定后的结算。
     输入参数：无。
-    返 回 值：成功为 true。
-    说    明：仅在普通根链及原出牌收尾已经完成后执行。
+    返 回 值：完成时为 true，结算失败时为 false。
+    说    明：在原出牌行为链完成收尾后处理胜利结算。
    ***************************************************************************/
   bool FinalizeVictory() {
     if (state.phase != BattlePhase::VictorySettlement) return true;
@@ -826,9 +874,10 @@ struct BattleSystem::Session {
   /***************************************************************************
     函数名称：Result
     功    能：创建当前命令的基础回执。
-    输入参数：auth、envelope、next：认证玩家、信封、下一序号。
-    返 回 值：默认拒绝回执（未受理无 order）。
-    说    明：身份未核实时 next 为 0。
+    输入参数：auth：房主确认的玩家身份；envelope：包含操作、序号及所见版本的命令；
+              next：认证玩家、信封、下一序号。
+    返 回 值：默认拒绝回执（未受理无order）。
+    说    明：身份未核实时next为0。
    ***************************************************************************/
   CommandResult Result(PlayerId auth, const CommandEnvelope& envelope,
                        ClientSequence next) const {
@@ -844,9 +893,9 @@ struct BattleSystem::Session {
   /***************************************************************************
     函数名称：RefreshWaitingReceipt
     功    能：更新原出牌缓存及本次增量回执。
-    输入参数：result、update：恢复后的最终或继续等待状态。
+    输入参数：result：上一步的处理结果；update：恢复后的最终或继续等待状态。
     返 回 值：无。
-    说    明：原 HostOrder 保持不变；新请求 ID 随第二次等待更新。
+    说    明：原HostOrder保持不变；新请求ID随第二次等待更新。
    ***************************************************************************/
   void RefreshWaitingReceipt(CommandState result, BattleUpdate& update) {
     if (!waiting) return;
@@ -867,7 +916,7 @@ struct BattleSystem::Session {
   /***************************************************************************
     函数名称：Stop
     功    能：停止技术故障或房间中止的战斗。
-    输入参数：reason、update。
+    输入参数：reason：触发处理的原因；update：本次处理产生的战斗更新。
     返 回 值：无。
     说    明：停止内部链并清除等待，不伪造游戏结果。内部故障不发布可能损坏的数据。
    ***************************************************************************/
@@ -890,22 +939,29 @@ struct BattleSystem::Session {
 };
 
 /***************************************************************************
-  函数名称：BattleSystem / ~BattleSystem
-  功    能：初始化内容依赖并管理不透明 Session 的生命周期。
+  函数名称：BattleSystem::BattleSystem
+  功    能：初始化 BattleSystem 对象，接收内容。
   输入参数：content：可信内容库。
   返 回 值：无。
-  说    明：析构放在 cpp 中，确保 Session 类型完整。
+  说    明：由 BattleSystem 提供，使用当前实例的状态。
  ***************************************************************************/
 BattleSystem::BattleSystem(const ContentRegistry& content)
     : content_(content) {}
+/***************************************************************************
+  函数名称：BattleSystem::~BattleSystem
+  功    能：结束 BattleSystem 对象的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由编译器生成默认实现。
+ ***************************************************************************/
 BattleSystem::~BattleSystem() = default;
 
 /***************************************************************************
   函数名称：BattleSystem::start
   功    能：验证并从永久牌组创建真实战斗，发布首个结算点。
   输入参数：setup：房主可信入场数据。
-  返 回 值：SetupError 或初始 BattleUpdate。
-  说    明：无效配置不替换旧战斗；永久牌组为空不自动回退到 starterDeck。
+  返 回 值：SetupError或初始BattleUpdate。
+  说    明：无效配置不替换旧战斗；永久牌组为空不自动回退到starterDeck。
  ***************************************************************************/
 BattleStartResult BattleSystem::start(const BattleSetup& setup) {
   if ((session_ && !session_->Closed()) || setup.players.empty() ||
@@ -1037,7 +1093,7 @@ BattleStartResult BattleSystem::start(const BattleSetup& setup) {
 /***************************************************************************
   函数名称：BattleSystem::submit
   功    能：按房主顺序验证、受理、执行和缓存命令。
-  输入参数：authenticatedPlayer、envelope：认证身份与客户端信封。
+  输入参数：authenticatedPlayer：经房主认证的玩家身份；envelope：认证身份与客户端信封。
   返 回 值：本次回执及可能更新的原等待回执、新帧或停止原因。
   说    明：身份/战斗/冲突/序号拒绝不占号；受理后的规则拒绝占号不升版本。
  ***************************************************************************/
@@ -1194,10 +1250,10 @@ BattleUpdate BattleSystem::submit(PlayerId authenticatedPlayer,
 
 /***************************************************************************
   函数名称：BattleSystem::snapshot
-  功    能：读取最近发布的快照。
+  功    能：取得最近一次发布的战斗快照。
   输入参数：无。
   返 回 值：快照副本。
-  说    明：开场失败或尚无帧时抛出，调用者不能猜测空快照。
+  说    明：没有可用的发布帧时抛出 logic_error。
  ***************************************************************************/
 BattleSnapshot BattleSystem::snapshot() const {
   if (!session_ || !session_->published)
@@ -1205,6 +1261,13 @@ BattleSnapshot BattleSystem::snapshot() const {
   return *session_->published;
 }
 
+/***************************************************************************
+  函数名称：BattleSystem::killReward
+  功    能：查询胜利后指定席位的击杀收益。
+  输入参数：player：玩家身份。
+  返 回 值：该席位累计的收益，未胜利或席位不存在时返回空记录。
+  说    明：读取生命上限、下场能量、抽牌数和额外选牌组。
+ ***************************************************************************/
 KillReward BattleSystem::killReward(PlayerId player) const {
   if (!session_ || !session_->published ||
       session_->published->outcome != BattleOutcome::Victory)
@@ -1215,6 +1278,13 @@ KillReward BattleSystem::killReward(PlayerId player) const {
           seat->extraCardGroups};
 }
 
+/***************************************************************************
+  函数名称：BattleSystem::spentLizardTail
+  功    能：查询玩家在本场是否消耗了蜥蜴尾巴。
+  输入参数：player：玩家身份。
+  返 回 值：已有终局且该席位消耗过遗物时为 true，否则为 false。
+  说    明：仅在已发布的终局之后读取标记。
+ ***************************************************************************/
 bool BattleSystem::spentLizardTail(PlayerId player) const {
   if (!session_ || !session_->published || !session_->published->outcome)
     return false;
@@ -1222,6 +1292,13 @@ bool BattleSystem::spentLizardTail(PlayerId player) const {
   return actor && actor->lizardTailSpent;
 }
 
+/***************************************************************************
+  函数名称：BattleSystem::escapedGold
+  功    能：查询指定场次中敌人逃跑带走的金币。
+  输入参数：battle：战斗场次；player：玩家身份。
+  返 回 值：指定席位的损失额，场次不匹配、未结束或已停止时为零。
+  说    明：从 EnemyGold 读取最终损失。
+ ***************************************************************************/
 int BattleSystem::escapedGold(BattleId battle, PlayerId player) const {
   if (!session_ || session_->stopped || !session_->published ||
       session_->published->stamp.battle != battle ||
@@ -1230,6 +1307,13 @@ int BattleSystem::escapedGold(BattleId battle, PlayerId player) const {
   return session_->state.enemyGold.EscapedLoss(player);
 }
 
+/***************************************************************************
+  函数名称：BattleSystem::debugAddGold
+  功    能：为当前战斗的指定席位增加调试金币。
+  输入参数：battle：战斗场次；player：玩家身份；amount：增减的金币数量。
+  返 回 值：无。
+  说    明：仅在场次匹配且战斗未关闭时调用 EnemyGold::AddGold。
+ ***************************************************************************/
 void BattleSystem::debugAddGold(BattleId battle, PlayerId player, int amount) {
   if (session_ && session_->state.stamp.battle == battle &&
       !session_->Closed()) {
@@ -1237,6 +1321,13 @@ void BattleSystem::debugAddGold(BattleId battle, PlayerId player, int amount) {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleSystem::debugWin
+  功    能：将当前战斗推进到调试胜利结局。
+  输入参数：battle：战斗场次。
+  返 回 值：本次终局更新，场次不匹配或已关闭时返回空更新。
+  说    明：仅处理指定的活跃战斗。
+ ***************************************************************************/
 BattleUpdate BattleSystem::debugWin(BattleId battle) {
   BattleUpdate update;
   if (!session_ || session_->state.stamp.battle != battle || session_->Closed())
@@ -1264,6 +1355,13 @@ BattleUpdate BattleSystem::debugWin(BattleId battle) {
   return update;
 }
 
+/***************************************************************************
+  函数名称：BattleSystem::pileCards
+  功    能：查询指定玩家某一牌区的公开卡面。
+  输入参数：player：玩家身份；zone：指定的牌区。
+  返 回 值：按定义排序的卡牌视图列表，无有效席位或牌区时为空。
+  说    明：先建立实例索引，再查找定义，隐藏抽牌顺序。
+ ***************************************************************************/
 std::vector<CardView> BattleSystem::pileCards(PlayerId player,
                                               CardZone zone) const {
   std::vector<CardView> result;
@@ -1315,7 +1413,7 @@ std::vector<CardView> BattleSystem::pileCards(PlayerId player,
 /***************************************************************************
   函数名称：BattleSystem::abort
   功    能：停止匹配的活跃战斗。
-  输入参数：battle、reason。
+  输入参数：battle：战斗场次；reason：触发处理的原因。
   返 回 值：停止更新及可能中断的命令回执。
   说    明：不能中止另一场或已结束的战斗。
  ***************************************************************************/

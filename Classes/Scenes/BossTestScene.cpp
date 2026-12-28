@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：BossTestScene.cpp
+  功    能：实现组织首领测试配置和结果显示。
+  调用关系：由游戏场景模块编译，主要使用 Scenes、MusicManager、Constants 中的声明。
+  说    明：本文件属于游戏场景模块，负责组织首领测试配置和结果显示。
+ ***************************************************************************/
 #include "Scenes/Scenes.h"
 
 #include <array>
@@ -19,8 +25,20 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
+/***************************************************************************
+  类型名称：BossTestLayer
+  功    能：组织组织首领测试配置和结果显示所需的界面和事件处理。
+  说    明：继承 Cocos2d-x 的 Layer，通过场景树管理子节点。
+ ***************************************************************************/
 class BossTestLayer : public Layer {
  public:
+  /***************************************************************************
+    函数名称：Init
+    功    能：初始化首领测试图层的界面节点和交互状态。
+    输入参数：config：本次操作的配置；result：上一步的处理结果。
+    返 回 值：初始化成功时为 true，否则为 false。
+    说    明：处理过程中调用 Layer::init、theme::AddBackground、MusicManager::Get。
+   ***************************************************************************/
   bool Init(const BossTestConfig& config, BossTestResult result) {
     if (!Layer::init()) return false;
     config_ = config;
@@ -108,6 +126,13 @@ class BossTestLayer : public Layer {
   }
 
  private:
+  /***************************************************************************
+    函数名称：AddLabel
+    功    能：计算标签中的添加标签。
+    输入参数：text：待处理的文本；size：本次处理的大小；position：目标位置；color：显示颜色。
+    返 回 值：标签指针。
+    说    明：处理过程中调用 theme::MakeLabel、label->setPosition、addChild。
+   ***************************************************************************/
   Label* AddLabel(const std::string& text, float size, const Vec2& position,
                   const Color3B& color) {
     auto* label = theme::MakeLabel(text, size, color);
@@ -116,6 +141,14 @@ class BossTestLayer : public Layer {
     return label;
   }
 
+  /***************************************************************************
+    函数名称：AddButton
+    功    能：计算扁平按钮中的添加按钮。
+    输入参数：text：待处理的文本；size：本次处理的大小；position：目标位置；click：点击事件；
+              parent：容纳控件的父节点，默认为 nullptr。
+    返 回 值：扁平按钮指针。
+    说    明：处理过程中调用 FlatButton::Create、button->SetFontSize、button->setPosition。
+   ***************************************************************************/
   FlatButton* AddButton(const std::string& text, const Size& size,
                         const Vec2& position,
                         const std::function<void()>& click,
@@ -127,12 +160,25 @@ class BossTestLayer : public Layer {
     return button;
   }
 
+  /***************************************************************************
+    类型名称：EncounterOption
+    功    能：保存遭遇选项相关的遭遇、提示。
+    说    明：包含 encounter、hint 字段。
+   ***************************************************************************/
   struct EncounterOption {
     cts::content::BattleEncounter encounter;
     FlatButton* button;
     std::string hint;
   };
 
+  /***************************************************************************
+    函数名称：AddEncounter
+    功    能：添加遭遇。
+    输入参数：page：当前页号；encounter：遭遇配置；title：标题文本；hint：提示；
+              size：本次处理的大小；position：目标位置。
+    返 回 值：无。
+    说    明：处理过程中调用 AddButton、button->SetFontSize。
+   ***************************************************************************/
   void AddEncounter(std::size_t page,
                     const cts::content::BattleEncounter& encounter,
                     const std::string& title, std::string hint,
@@ -150,6 +196,13 @@ class BossTestLayer : public Layer {
     options.push_back({encounter, button, std::move(hint)});
   }
 
+  /***************************************************************************
+    函数名称：BuildEncounterPages
+    功    能：组装遭遇分页区域的控件。
+    输入参数：initial：初始状态。
+    返 回 值：无。
+    说    明：处理过程中调用 AddButton、Size、Vec2。
+   ***************************************************************************/
   void BuildEncounterPages(const cts::content::BattleEncounter& initial) {
     using namespace cts::content;
     constexpr std::size_t boss_page = 3;
@@ -226,6 +279,13 @@ class BossTestLayer : public Layer {
                  Size(250, 44), Vec2(640, 414));
   }
 
+  /***************************************************************************
+    函数名称：SelectCustomBuild
+    功    能：选择自定义构建。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 cts::content::FindCharacterInfo、cts::content::StarterDeck、Refresh。
+   ***************************************************************************/
   void SelectCustomBuild() {
     if (!config_.custom) {
       config_.custom = true;
@@ -240,6 +300,13 @@ class BossTestLayer : public Layer {
     Refresh();
   }
 
+  /***************************************************************************
+    函数名称：EditCustomDeck
+    功    能：编辑自定义牌组。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 cts::content::FindCharacterInfo、cts::content::StarterDeck、Refresh。
+   ***************************************************************************/
   void EditCustomDeck() {
     if (!config_.custom) {
       config_.custom = true;
@@ -255,6 +322,13 @@ class BossTestLayer : public Layer {
     OpenDeckBuilder();
   }
 
+  /***************************************************************************
+    函数名称：OpenDeckBuilder
+    功    能：打开牌组构建器。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 cts::content::FindCharacterInfo、seed_->setVisible、CreateCustomDeckBuilder。
+   ***************************************************************************/
   void OpenDeckBuilder() {
     if (builder_ != nullptr) {
       return;
@@ -282,6 +356,13 @@ class BossTestLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：Refresh
+    功    能：更新的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 hint_->setString、cts::content::Characters、original_->SetAccent。
+   ***************************************************************************/
   void Refresh() {
     for (std::size_t page = 0; page < options_.size(); ++page) {
       const bool visible = page == page_;
@@ -324,6 +405,13 @@ class BossTestLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：Start
+    功    能：按当前配置启动首领测试。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Toast::Show、seed_->getText、SceneRouter::GoToBossTestBattle。
+   ***************************************************************************/
   void Start() {
     if (leaving_) return;
     if (config_.custom && config_.custom_deck.empty()) {
@@ -368,6 +456,13 @@ class BossTestLayer : public Layer {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CreateBossTestScene
+  功    能：创建首领测试场景。
+  输入参数：config：本次操作的配置；result：上一步的处理结果。
+  返 回 值：创建的首领测试场景节点指针，失败时返回 nullptr。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateBossTestScene(const BossTestConfig& config,
                            BossTestResult result) {
   auto* layer = new (std::nothrow) BossTestLayer();

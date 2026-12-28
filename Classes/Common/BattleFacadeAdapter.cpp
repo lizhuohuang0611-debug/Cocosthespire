@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：BattleFacadeAdapter.cpp
+  功    能：实现在界面操作、战斗命令和公开快照之间转换。
+  调用关系：通过 IBattleViewClient 提交命令并读取战斗帧，
+            向场景提供 BattleViewState 和表现事件。
+  说    明：本地和联机共用转换逻辑，按场次和命令编号跟踪未确认操作。
+ ***************************************************************************/
 #include "Common/BattleFacadeAdapter.h"
 
 #include <algorithm>
@@ -24,6 +31,13 @@ using battle::CardForm;
 using battle::EntityId;
 using battle::PrimitiveEffectSpec;
 
+/***************************************************************************
+  函数名称：ToCardType
+  功    能：转为牌类型。
+  输入参数：kind：本次操作的类别。
+  返 回 值：牌类型。
+  说    明：用于应用公共层中的在界面操作、战斗命令和公开快照之间转换。
+ ***************************************************************************/
 CardType ToCardType(cts::content::CardKind kind) {
   switch (kind) {
     case cts::content::CardKind::Attack:
@@ -40,6 +54,13 @@ CardType ToCardType(cts::content::CardKind kind) {
   return CardType::kSkill;
 }
 
+/***************************************************************************
+  函数名称：ToCardRarity
+  功    能：转为牌稀有度。
+  输入参数：rarity：稀有度。
+  返 回 值：牌稀有度。
+  说    明：用于应用公共层中的在界面操作、战斗命令和公开快照之间转换。
+ ***************************************************************************/
 CardRarity ToCardRarity(cts::content::Rarity rarity) {
   switch (rarity) {
     case cts::content::Rarity::Basic:
@@ -58,6 +79,13 @@ CardRarity ToCardRarity(cts::content::Rarity rarity) {
   return CardRarity::kCommon;
 }
 
+/***************************************************************************
+  函数名称：DamageOf
+  功    能：取得伤害的。
+  输入参数：form：卡牌当前形态。
+  返 回 值：造成伤害规格。
+  说    明：用于应用公共层中的在界面操作、战斗命令和公开快照之间转换。
+ ***************************************************************************/
 battle::DealDamageSpec DamageOf(const CardForm& form) {
   for (const auto& spec : form.effects) {
     if (const auto* primitive = std::get_if<PrimitiveEffectSpec>(&spec)) {
@@ -70,6 +98,13 @@ battle::DealDamageSpec DamageOf(const CardForm& form) {
   return {};
 }
 
+/***************************************************************************
+  函数名称：BlockOf
+  功    能：取得格挡的。
+  输入参数：form：卡牌当前形态。
+  返 回 值：格挡的。
+  说    明：用于应用公共层中的在界面操作、战斗命令和公开快照之间转换。
+ ***************************************************************************/
 int BlockOf(const CardForm& form) {
   for (const auto& spec : form.effects) {
     if (const auto* primitive = std::get_if<PrimitiveEffectSpec>(&spec)) {
@@ -82,6 +117,13 @@ int BlockOf(const CardForm& form) {
   return 0;
 }
 
+/***************************************************************************
+  函数名称：TargetOf
+  功    能：取得目标的。
+  输入参数：form：卡牌当前形态。
+  返 回 值：目标类型。
+  说    明：用于应用公共层中的在界面操作、战斗命令和公开快照之间转换。
+ ***************************************************************************/
 TargetType TargetOf(const CardForm& form) {
   if (form.playTargets.domain == battle::TargetDomain::LivingEnemies &&
       form.playTargets.maxCount > 0) {
@@ -100,6 +142,13 @@ TargetType TargetOf(const CardForm& form) {
   return TargetType::kNone;
 }
 
+/***************************************************************************
+  函数名称：FromStatusId
+  功    能：来源状态编号。
+  输入参数：id：状态类型编号。
+  返 回 值：状态类型。
+  说    明：处理过程中调用 battle::IsPlayerAbilityStatus。
+ ***************************************************************************/
 StatusType FromStatusId(battle::StatusTypeId id) {
   // 与 A 的 StatusIds.h 对齐：Poison=1, Strength=2, Weak=3, Vulnerable=4。
   switch (static_cast<std::uint32_t>(id)) {
@@ -190,6 +239,13 @@ StatusType FromStatusId(battle::StatusTypeId id) {
   }
 }
 
+/***************************************************************************
+  函数名称：ProjectStatus
+  功    能：取得预估状态。
+  输入参数：status：状态效果；suppressed：是否抑制，默认为 false。
+  返 回 值：状态层数。
+  说    明：处理过程中调用 FromStatusId。
+ ***************************************************************************/
 StatusStack ProjectStatus(const battle::StatusView& status,
                           bool suppressed = false) {
   const auto type = FromStatusId(status.type);
@@ -200,6 +256,13 @@ StatusStack ProjectStatus(const battle::StatusView& status,
           status.remainingTurns};
 }
 
+/***************************************************************************
+  函数名称：FromIntentKind
+  功    能：来源意图类别。
+  输入参数：kind：本次操作的类别。
+  返 回 值：意图类别。
+  说    明：用于应用公共层中的在界面操作、战斗命令和公开快照之间转换。
+ ***************************************************************************/
 IntentKind FromIntentKind(battle::IntentKind kind) {
   switch (kind) {
     case battle::IntentKind::Attack:
@@ -214,6 +277,13 @@ IntentKind FromIntentKind(battle::IntentKind kind) {
   return IntentKind::kUnknown;
 }
 
+/***************************************************************************
+  函数名称：CardLabel
+  功    能：取得牌标签。
+  输入参数：client：客户端；card：卡牌控件。
+  返 回 值：牌标签对应的文本。
+  说    明：处理过程中调用 client.FindCardForm。
+ ***************************************************************************/
 std::string CardLabel(const IBattleViewClient& client,
                       const battle::CardView& card) {
   const CardData* data = client.FindCardForm(card.definition, card.upgraded);
@@ -224,6 +294,13 @@ std::string CardLabel(const IBattleViewClient& client,
 }
 
 // 同一实例可在战斗中变牌或升级。按本帧的定义和形态重新投影，不能缓存实例的旧面值。
+/***************************************************************************
+  函数名称：ProjectCard
+  功    能：取得预估牌。
+  输入参数：client：客户端；card：卡牌控件；owner：操作所属的玩家，默认为 nullptr。
+  返 回 值：卡面数据。
+  说    明：处理过程中调用 client.FindCardForm、ToCardViewData、cts::content::CardId。
+ ***************************************************************************/
 CardViewData ProjectCard(const IBattleViewClient& client,
                          const battle::CardView& card,
                          const battle::PlayerView* owner = nullptr) {
@@ -282,6 +359,13 @@ CardViewData ProjectCard(const IBattleViewClient& client,
   return data;
 }
 
+/***************************************************************************
+  函数名称：StatusStacks
+  功    能：取得状态层数。
+  输入参数：statuses：状态列表；type：状态类型编号。
+  返 回 值：状态层数。
+  说    明：处理过程中调用 battle::SleepStatPreviewStatus、battle::SuppressedBySleep。
+ ***************************************************************************/
 int StatusStacks(const std::vector<battle::StatusView>& statuses,
                  battle::StatusTypeId type) {
   if (const auto projection = battle::SleepStatPreviewStatus(type);
@@ -304,6 +388,13 @@ int StatusStacks(const std::vector<battle::StatusView>& statuses,
   return 0;
 }
 
+/***************************************************************************
+  函数名称：IsTargetable
+  功    能：判断是否可选为目标。
+  输入参数：enemy：当前敌人。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 StatusStacks。
+ ***************************************************************************/
 bool IsTargetable(const battle::EnemyView& enemy) {
   return enemy.combatant.hp > 0 &&
          StatusStacks(enemy.combatant.statuses,
@@ -314,6 +405,14 @@ bool IsTargetable(const battle::EnemyView& enemy) {
              0;
 }
 
+/***************************************************************************
+  函数名称：AttackPreviewAmount
+  功    能：取得攻击预览数值。
+  输入参数：snapshot：已发布的战斗状态快照；enemy：当前敌人；base：修正前的基础值；
+            target_player：目标玩家。
+  返 回 值：攻击预览数值。
+  说    明：处理过程中调用 StatusStacks。
+ ***************************************************************************/
 int AttackPreviewAmount(const battle::BattleSnapshot& snapshot,
                         const battle::EnemyView& enemy, int base,
                         const battle::PlayerView* target_player) {
@@ -348,6 +447,15 @@ int AttackPreviewAmount(const battle::BattleSnapshot& snapshot,
   return static_cast<int>(numerator / denominator);
 }
 
+/***************************************************************************
+  函数名称：PlayerCardAttackPreview
+  功    能：玩家牌攻击预览。
+  输入参数：snapshot：已发布的战斗状态快照；player：玩家席位标识；base：修正前的基础值；
+            target：效果作用的目标；focus_multiplier：专注的修正倍率；
+            aimed_enemy：瞄准敌人，默认为 nullptr。
+  返 回 值：玩家牌攻击预览。
+  说    明：处理过程中调用 StatusStacks、IsTargetable。
+ ***************************************************************************/
 int PlayerCardAttackPreview(const battle::BattleSnapshot& snapshot,
                             const battle::PlayerView& player, int base,
                             TargetType target, int focus_multiplier,
@@ -437,6 +545,13 @@ int PlayerCardAttackPreview(const battle::BattleSnapshot& snapshot,
       numerator / denominator, std::numeric_limits<int>::max()));
 }
 
+/***************************************************************************
+  函数名称：PositionedBaseDamage
+  功    能：取得已定位基础值伤害。
+  输入参数：player：玩家席位标识；card：卡牌控件；data：卡牌的显示数据。
+  返 回 值：已定位基础值伤害。
+  说    明：用于应用公共层中的在界面操作、战斗命令和公开快照之间转换。
+ ***************************************************************************/
 int PositionedBaseDamage(const battle::PlayerView& player,
                          const battle::CardView& card,
                          const CardViewData& data) {
@@ -446,6 +561,13 @@ int PositionedBaseDamage(const battle::PlayerView& player,
              : data.base_damage;
 }
 
+/***************************************************************************
+  函数名称：PlayerCardBlockPreview
+  功    能：玩家牌格挡预览。
+  输入参数：player：玩家席位标识；base：修正前的基础值；type：要处理的类别。
+  返 回 值：玩家牌格挡预览。
+  说    明：处理过程中调用 StatusStacks。
+ ***************************************************************************/
 int PlayerCardBlockPreview(const battle::PlayerView& player, int base,
                            CardType type) {
   if (base <= 0) {
@@ -469,6 +591,13 @@ int PlayerCardBlockPreview(const battle::PlayerView& player, int base,
   return static_cast<int>(block);
 }
 
+/***************************************************************************
+  函数名称：DisplayStatus
+  功    能：取得显示状态。
+  输入参数：id：状态类型编号。
+  返 回 值：显示状态对应的文本。
+  说    明：处理过程中调用 FromStatusId、cts::content::StatusName、ToDisplayName。
+ ***************************************************************************/
 std::string DisplayStatus(battle::StatusTypeId id) {
   const auto type = FromStatusId(id);
   return type == StatusType::kUnknown || type == StatusType::kEnemyAbility ||
@@ -477,6 +606,13 @@ std::string DisplayStatus(battle::StatusTypeId id) {
              : ToDisplayName(type);
 }
 
+/***************************************************************************
+  函数名称：SpecialPreview
+  功    能：取得特殊预览。
+  输入参数：intent：敌方行动意图；preview：预览数据。
+  返 回 值：特殊预览对应的文本。
+  说    明：处理过程中调用 DisplayStatus。
+ ***************************************************************************/
 std::string SpecialPreview(const battle::EnemyIntent& intent,
                            const battle::IntentPreview& preview) {
   if (intent.moveId >= 1000 && preview.status == battle::kStrengthStatus)
@@ -525,6 +661,13 @@ std::string SpecialPreview(const battle::EnemyIntent& intent,
   }
 }
 
+/***************************************************************************
+  函数名称：ProjectIntent
+  功    能：取得预估意图。
+  输入参数：snapshot：已发布的战斗状态快照；enemy：当前敌人；local：本地记录。
+  返 回 值：意图视图。
+  说    明：处理过程中调用 cts::content::FindBossMove、cts::content::FindMonster、monster->FindMove。
+ ***************************************************************************/
 IntentView ProjectIntent(const battle::BattleSnapshot& snapshot,
                          const battle::EnemyView& enemy,
                          const battle::PlayerView& local) {
@@ -632,6 +775,13 @@ IntentView ProjectIntent(const battle::BattleSnapshot& snapshot,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：ToCardData
+  功    能：转为牌数据。
+  输入参数：info：目录条目；upgraded：是否使用升级形态。
+  返 回 值：供界面显示的卡牌数据。
+  说    明：处理过程中调用 ToCardType、ToCardRarity、cts::content::DescribeCard。
+ ***************************************************************************/
 CardData ToCardData(const cts::content::CardInfo& info, bool upgraded) {
   CardData data;
   data.definition_id = static_cast<std::uint32_t>(info.id);
@@ -685,6 +835,13 @@ CardData ToCardData(const cts::content::CardInfo& info, bool upgraded) {
   return data;
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::BattleFacadeAdapter
+  功    能：初始化 BattleFacadeAdapter 对象，接收客户端、本地玩家。
+  输入参数：client：客户端，按值移交所有权；local_player：本地玩家席位。
+  返 回 值：无。
+  说    明：处理过程中调用 client_->pollUpdates、client_->latestSnapshot、TrackChoice。
+ ***************************************************************************/
 BattleFacadeAdapter::BattleFacadeAdapter(
     std::unique_ptr<IBattleViewClient> client, battle::PlayerId local_player)
     : client_(std::move(client)), local_player_(local_player) {
@@ -710,6 +867,13 @@ BattleFacadeAdapter::BattleFacadeAdapter(
   }
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::GetState
+  功    能：读取当前战斗的界面状态。
+  输入参数：无。
+  返 回 值：由实现对象持有的只读视图引用。
+  说    明：从客户端读取最近快照，存在快照时刷新 view_，返回值借用适配器的缓存。
+ ***************************************************************************/
 const BattleViewState& BattleFacadeAdapter::GetState() const {
   if (const auto snapshot = client_->latestSnapshot()) {
     ConvertSnapshot(*snapshot);
@@ -717,6 +881,13 @@ const BattleViewState& BattleFacadeAdapter::GetState() const {
   return view_;
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::LocalPlayer
+  功    能：取得本地玩家。
+  输入参数：snapshot：已发布的战斗状态快照。
+  返 回 值：玩家视图指针。
+  说    明：按容器中的顺序逐项处理。
+ ***************************************************************************/
 const battle::PlayerView* BattleFacadeAdapter::LocalPlayer(
     const battle::BattleSnapshot& snapshot) const {
   for (const auto& player : snapshot.players) {
@@ -727,6 +898,13 @@ const battle::PlayerView* BattleFacadeAdapter::LocalPlayer(
   return snapshot.players.empty() ? nullptr : &snapshot.players.front();
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::ToViewEntity
+  功    能：转为视图实体。
+  输入参数：id：实体编号。
+  返 回 值：转为视图实体。
+  说    明：处理过程中调用 IsAllyEntity。
+ ***************************************************************************/
 int BattleFacadeAdapter::ToViewEntity(EntityId id) const {
   if (id == local_entity_) {
     return 0;
@@ -737,10 +915,24 @@ int BattleFacadeAdapter::ToViewEntity(EntityId id) const {
   return static_cast<int>(id);
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::IsLocalEntity
+  功    能：判断是否本地实体。
+  输入参数：id：实体编号。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：以 id == local_entity_ 为依据，返回值随当前状态变化。
+ ***************************************************************************/
 bool BattleFacadeAdapter::IsLocalEntity(EntityId id) const {
   return id == local_entity_;
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::IsAllyEntity
+  功    能：判断是否队友实体。
+  输入参数：id：实体编号。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool BattleFacadeAdapter::IsAllyEntity(EntityId id) const {
   for (const EntityId ally : ally_entities_) {
     if (ally == id) {
@@ -750,6 +942,13 @@ bool BattleFacadeAdapter::IsAllyEntity(EntityId id) const {
   return false;
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::TargetName
+  功    能：取得目标名称。
+  输入参数：id：实体编号。
+  返 回 值：目标名称对应的文本。
+  说    明：处理过程中调用 IsLocalEntity、IsAllyEntity、client_->EnemyName。
+ ***************************************************************************/
 std::string BattleFacadeAdapter::TargetName(EntityId id) const {
   if (IsLocalEntity(id)) {
     return "你";
@@ -760,6 +959,13 @@ std::string BattleFacadeAdapter::TargetName(EntityId id) const {
   return client_->EnemyName(id);
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::Poll
+  功    能：取出客户端的战斗更新并刷新界面缓存。
+  输入参数：无。
+  返 回 值：无。
+  说    明：收到非空更新时调用 ApplyUpdates 并递增修订号。
+ ***************************************************************************/
 void BattleFacadeAdapter::Poll() {
   std::vector<battle::BattleUpdate> updates = client_->pollUpdates();
   if (!updates.empty()) {
@@ -768,9 +974,22 @@ void BattleFacadeAdapter::Poll() {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::Revision
+  功    能：查询界面更新的修订号。
+  输入参数：无。
+  返 回 值：当前修订号。
+  说    明：由适配器维护，区别于核心发布的战斗版本。
+ ***************************************************************************/
 std::uint64_t BattleFacadeAdapter::Revision() const { return revision_; }
 
-// 只有新出牌或新的等待请求才能推进提示；GetState、翻页、重发和拒绝不消耗步骤。
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::TrackChoice
+  功    能：跟踪卡牌选择来源和当前请求。
+  输入参数：frame：当前状态帧。
+  返 回 值：无。
+  说    明：只因新出牌或新选择请求推进提示，翻页和重发不消耗步骤。
+ ***************************************************************************/
 void BattleFacadeAdapter::TrackChoice(const battle::BattleFrame& frame) {
   const auto& pending = frame.snapshot.pendingChoice;
   if (!pending || !battle::IsCardChoiceDomain(pending->rule.domain)) {
@@ -804,6 +1023,13 @@ void BattleFacadeAdapter::TrackChoice(const battle::BattleFrame& frame) {
   }
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::ConvertSnapshot
+  功    能：转换快照。
+  输入参数：snapshot：已发布的战斗状态快照。
+  返 回 值：无。
+  说    明：处理过程中调用 BattleViewState、LocalPlayer、StatusStacks。
+ ***************************************************************************/
 void BattleFacadeAdapter::ConvertSnapshot(
     const battle::BattleSnapshot& snapshot) const {
   view_ = BattleViewState();
@@ -989,6 +1215,13 @@ void BattleFacadeAdapter::ConvertSnapshot(
   victory_ = view_.victory;
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::AppendBlockDiff
+  功    能：追加格挡差异。
+  输入参数：snapshot：已发布的战斗状态快照。
+  返 回 值：无。
+  说    明：处理过程中调用 LocalPlayer、ToViewEntity。
+ ***************************************************************************/
 void BattleFacadeAdapter::AppendBlockDiff(
     const battle::BattleSnapshot& snapshot) {
   const battle::PlayerView* local = LocalPlayer(snapshot);
@@ -1015,6 +1248,13 @@ void BattleFacadeAdapter::AppendBlockDiff(
   }
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::AppendEvent
+  功    能：追加事件。
+  输入参数：event：当前事件；snapshot：已发布的战斗状态快照。
+  返 回 值：无。
+  说    明：处理过程中调用 ToViewEntity、TargetName、client_->EnemyName。
+ ***************************************************************************/
 void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
                                       const battle::BattleSnapshot& snapshot) {
   if (const auto* damage =
@@ -1203,6 +1443,13 @@ void BattleFacadeAdapter::AppendEvent(const battle::BattleEvent& event,
 }
 
 namespace {
+/***************************************************************************
+  函数名称：PotionFailure
+  功    能：取得药水失败。
+  输入参数：error：错误信息的输出位置。
+  返 回 值：供界面处理的出牌反馈。
+  说    明：处理过程中调用 PlayResult::Fail。
+ ***************************************************************************/
 PlayResult PotionFailure(battle::CommandError error) {
   switch (error) {
     case battle::CommandError::InvalidTarget:
@@ -1230,6 +1477,13 @@ PlayResult PotionFailure(battle::CommandError error) {
                               "这瓶药水现在无法使用");
   }
 }
+/***************************************************************************
+  函数名称：CommandFailure
+  功    能：取得命令失败。
+  输入参数：error：错误信息的输出位置；playing：是否正在播放。
+  返 回 值：供界面处理的出牌反馈。
+  说    明：处理过程中调用 PlayResult::Fail。
+ ***************************************************************************/
 PlayResult CommandFailure(battle::CommandError error, bool playing) {
   switch (error) {
     case battle::CommandError::InsufficientEnergy:
@@ -1263,14 +1517,35 @@ PlayResult CommandFailure(battle::CommandError error, bool playing) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::CombatActionPending
+  功    能：检查是否仍在等待出牌或结束行动的确认。
+  输入参数：无。
+  返 回 值：有待确认操作时为 true，否则为 false。
+  说    明：用于限制新的输入，避免重复提交。
+ ***************************************************************************/
 bool BattleFacadeAdapter::CombatActionPending() const {
   return action_flight_.has_value();
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::ConsumeCombatActionFailure
+  功    能：取出未处理的战斗操作失败信息。
+  输入参数：无。
+  返 回 值：失败反馈，没有记录时为空。
+  说    明：消费后清除缓存，避免同一错误反复提示。
+ ***************************************************************************/
 std::optional<PlayResult> BattleFacadeAdapter::ConsumeCombatActionFailure() {
   return std::exchange(action_failure_, std::nullopt);
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::ApplyUpdates
+  功    能：将战斗回执、快照和事件合入界面状态。
+  输入参数：updates：待处理的更新列表；immediate：即时。
+  返 回 值：无。
+  说    明：战斗场次变化时清理旧事件和待确认操作。
+ ***************************************************************************/
 void BattleFacadeAdapter::ApplyUpdates(
     std::vector<battle::BattleUpdate> updates,
     std::optional<battle::CommandId> immediate) {
@@ -1365,6 +1640,13 @@ void BattleFacadeAdapter::ApplyUpdates(
   }
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::Submit
+  功    能：将界面操作提交给当前战斗客户端。
+  输入参数：command：待提交的战斗操作。
+  返 回 值：本地操作反馈。
+  说    明：先取得最新快照，出牌和结束行动需要跟踪命令回执。
+ ***************************************************************************/
 PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command) {
   const auto snapshot = client_->latestSnapshot();
   if (!snapshot) {
@@ -1430,6 +1712,13 @@ PlayResult BattleFacadeAdapter::Submit(battle::BattleCommand command) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::PlayCard
+  功    能：根据手牌下标和界面目标构造出牌命令。
+  输入参数：hand_index：手牌列表中的下标；target_enemy_id：界面中选中的敌人编号。
+  返 回 值：提交结果或本地校验错误。
+  说    明：从最新快照定位玩家和卡牌实例，再将界面目标转换为战斗实体。
+ ***************************************************************************/
 PlayResult BattleFacadeAdapter::PlayCard(int hand_index, int target_enemy_id) {
   const auto snapshot = client_->latestSnapshot();
   if (!snapshot) {
@@ -1485,10 +1774,24 @@ PlayResult BattleFacadeAdapter::PlayCard(int hand_index, int target_enemy_id) {
   return Submit(std::move(command));
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::EndTurn
+  功    能：向客户端提交结束行动请求。
+  输入参数：无。
+  返 回 值：提交反馈。
+  说    明：通过 Submit 跟踪该操作的回执。
+ ***************************************************************************/
 PlayResult BattleFacadeAdapter::EndTurn() {
   return Submit(battle::EndTurnCommand{});
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::PreviewAttackDamage
+  功    能：查询指定卡牌对敌人的攻击预览。
+  输入参数：card_instance_id：手牌实例编号；enemy_id：界面敌人编号。
+  返 回 值：预览伤害值，无法预览时为空。
+  说    明：只读取卡面和当前状态，不提交命令或扣除目标格挡。
+ ***************************************************************************/
 std::optional<int> BattleFacadeAdapter::PreviewAttackDamage(
     int card_instance_id, int enemy_id) const {
   if (card_instance_id <= 0 || enemy_id <= 0) return std::nullopt;
@@ -1520,6 +1823,14 @@ std::optional<int> BattleFacadeAdapter::PreviewAttackDamage(
                                  data.target, data.focus_multiplier, &*enemy);
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::UsePotion
+  功    能：校验药水栏位和目标并提交用药请求。
+  输入参数：slot：目标槽位的索引；potion_id：药水定义编号；target_id：界面实体编号，零为自身，负一为队友，
+            正数为敌人。
+  返 回 值：提交反馈或校验错误。
+  说    明：上一条用药请求尚未确认时拒绝重复提交。
+ ***************************************************************************/
 PlayResult BattleFacadeAdapter::UsePotion(std::size_t slot, int potion_id,
                                           std::optional<int> target_id) {
   if (pending_potion_use_) {
@@ -1568,6 +1879,13 @@ PlayResult BattleFacadeAdapter::UsePotion(std::size_t slot, int potion_id,
   return Submit(std::move(command));
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::ChooseCards
+  功    能：回应当前等待中的卡牌选择。
+  输入参数：card_instance_ids：选中的卡牌实例编号列表。
+  返 回 值：本次操作反馈。
+  说    明：使用实例编号区分同一定义的多张牌。
+ ***************************************************************************/
 PlayResult BattleFacadeAdapter::ChooseCards(
     const std::vector<int>& card_instance_ids) {
   const auto snapshot = client_->latestSnapshot();
@@ -1587,6 +1905,13 @@ PlayResult BattleFacadeAdapter::ChooseCards(
   return Submit(std::move(command));
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::ChooseTargets
+  功    能：回应当前等待中的实体选择。
+  输入参数：entity_ids：选中的界面实体编号列表。
+  返 回 值：本次操作反馈。
+  说    明：按界面目标身份提交选择请求。
+ ***************************************************************************/
 PlayResult BattleFacadeAdapter::ChooseTargets(
     const std::vector<int>& entity_ids) {
   const auto snapshot = client_->latestSnapshot();
@@ -1612,12 +1937,26 @@ PlayResult BattleFacadeAdapter::ChooseTargets(
   return Submit(std::move(command));
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::ConsumeEvents
+  功    能：取出待播放的战斗表现事件。
+  输入参数：无。
+  返 回 值：事件列表。
+  说    明：消费后由场景按顺序播放，避免重复播放已取出的事件。
+ ***************************************************************************/
 std::vector<BattleEvent> BattleFacadeAdapter::ConsumeEvents() {
   std::vector<BattleEvent> events;
   events.swap(events_);
   return events;
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::GetPileCards
+  功    能：读取指定牌区的可展示卡面。
+  输入参数：pile：目标牌区。
+  返 回 值：卡牌视图列表，没有可展示内容时为空。
+  说    明：隐藏牌堆按定义排序，避免暴露真实顺序。
+ ***************************************************************************/
 std::vector<CardViewData> BattleFacadeAdapter::GetPileCards(
     PileKind pile) const {
   battle::CardZone zone = battle::CardZone::Draw;
@@ -1640,6 +1979,13 @@ std::vector<CardViewData> BattleFacadeAdapter::GetPileCards(
   return result;
 }
 
+/***************************************************************************
+  函数名称：BattleFacadeAdapter::IsOver
+  功    能：判断战斗是否已结束。
+  输入参数：无。
+  返 回 值：战斗结束时为 true，否则为 false。
+  说    明：场景据此停止接收新的战斗输入。
+ ***************************************************************************/
 bool BattleFacadeAdapter::IsOver() const { return over_; }
 
 }  // namespace cocosthespire

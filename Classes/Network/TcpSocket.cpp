@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：TcpSocket.cpp
+  功    能：实现封装跨平台 TCP 监听、连接、读写和关闭。
+  调用关系：MissingColorlessTests、RoninCardRuntimeTests、FramedConnection 引用本文件的实现。
+  说    明：对应 TcpSocket.h 的接口，文件内辅助逻辑服务于封装跨平台 TCP 监听、连接、读写和关闭。
+ ***************************************************************************/
 #include "Network/TcpSocket.h"
 
 #include <algorithm>
@@ -31,9 +37,21 @@ namespace cts::network {
 namespace {
 
 #ifdef _WIN32
+/***************************************************************************
+  类型名称：NativeSocket
+  功    能：为原生套接字定义类型别名。
+  说    明：对应 SOCKET，用于联机中的原生套接字。
+ ***************************************************************************/
 using NativeSocket = SOCKET;
 constexpr NativeSocket kInvalidNative = INVALID_SOCKET;
 
+/***************************************************************************
+  函数名称：EnsureWinsock
+  功    能：确保Winsock。
+  输入参数：error：错误信息的输出位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool EnsureWinsock(std::string* error) {
   static std::once_flag flag;
   static int result = 0;
@@ -50,17 +68,52 @@ bool EnsureWinsock(std::string* error) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：WouldBlockError
+  功    能：需要格挡错误。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 WSAGetLastError() == WSAEWOULDBLOCK 为依据，返回值随当前状态变化。
+ ***************************************************************************/
 bool WouldBlockError() { return WSAGetLastError() == WSAEWOULDBLOCK; }
 
+/***************************************************************************
+  函数名称：LastSocketError
+  功    能：取得上一次套接字错误。
+  输入参数：无。
+  返 回 值：上一次套接字错误。
+  说    明：以 WSAGetLastError() 为依据。
+ ***************************************************************************/
 int LastSocketError() { return WSAGetLastError(); }
 
+/***************************************************************************
+  函数名称：CloseNative
+  功    能：关闭原生。
+  输入参数：socket：本次连接使用的套接字。
+  返 回 值：无。
+  说    明：处理过程中调用 closesocket。
+ ***************************************************************************/
 void CloseNative(NativeSocket socket) { closesocket(socket); }
 
+/***************************************************************************
+  函数名称：SetNonBlocking
+  功    能：设置非阻塞。
+  输入参数：socket：本次连接使用的套接字。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ioctlsocket。
+ ***************************************************************************/
 bool SetNonBlocking(NativeSocket socket) {
   u_long mode = 1;
   return ioctlsocket(socket, FIONBIO, &mode) == 0;
 }
 
+/***************************************************************************
+  函数名称：SetNoDelay
+  功    能：设置 TCP_NODELAY，减少小消息的发送延迟。
+  输入参数：socket：本次连接使用的套接字。
+  返 回 值：无。
+  说    明：Windows 通过 Winsock 设置套接字选项。
+ ***************************************************************************/
 void SetNoDelay(NativeSocket socket) {
   int enabled = 1;
   setsockopt(socket, IPPROTO_TCP, TCP_NODELAY,
@@ -81,17 +134,58 @@ void SetNoDelay(NativeSocket socket) {
 #endif
 }
 #else
+/***************************************************************************
+  类型名称：NativeSocket
+  功    能：为原生套接字定义类型别名。
+  说    明：对应 int，用于联机中的原生套接字。
+ ***************************************************************************/
 using NativeSocket = int;
 constexpr NativeSocket kInvalidNative = -1;
 
+/***************************************************************************
+  函数名称：EnsureWinsock
+  功    能：确保Winsock。
+  输入参数：未命名参数：字符串。
+  返 回 值：true。
+  说    明：以 true 为依据，返回值随当前状态变化。
+ ***************************************************************************/
 bool EnsureWinsock(std::string*) { return true; }
 
+/***************************************************************************
+  函数名称：WouldBlockError
+  功    能：需要格挡错误。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 errno == EWOULDBLOCK || errno == EAGAIN 为依据，
+            返回值随当前状态变化。
+ ***************************************************************************/
 bool WouldBlockError() { return errno == EWOULDBLOCK || errno == EAGAIN; }
 
+/***************************************************************************
+  函数名称：LastSocketError
+  功    能：取得上一次套接字错误。
+  输入参数：无。
+  返 回 值：上一次套接字错误。
+  说    明：以 errno 为依据。
+ ***************************************************************************/
 int LastSocketError() { return errno; }
 
+/***************************************************************************
+  函数名称：CloseNative
+  功    能：关闭原生。
+  输入参数：socket：本次连接使用的套接字。
+  返 回 值：无。
+  说    明：处理过程中调用 close。
+ ***************************************************************************/
 void CloseNative(NativeSocket socket) { close(socket); }
 
+/***************************************************************************
+  函数名称：SetNonBlocking
+  功    能：设置非阻塞。
+  输入参数：socket：本次连接使用的套接字。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 fcntl。
+ ***************************************************************************/
 bool SetNonBlocking(NativeSocket socket) {
   const int flags = fcntl(socket, F_GETFL, 0);
   if (flags < 0) {
@@ -100,6 +194,13 @@ bool SetNonBlocking(NativeSocket socket) {
   return fcntl(socket, F_SETFL, flags | O_NONBLOCK) == 0;
 }
 
+/***************************************************************************
+  函数名称：SetNoDelay
+  功    能：设置 TCP_NODELAY，减少小消息的发送延迟。
+  输入参数：socket：本次连接使用的套接字。
+  返 回 值：无。
+  说    明：使用 POSIX 套接字选项，Android 另行配置连接探测。
+ ***************************************************************************/
 void SetNoDelay(NativeSocket socket) {
   int enabled = 1;
   setsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled));
@@ -116,6 +217,13 @@ void SetNoDelay(NativeSocket socket) {
 }
 #endif
 
+/***************************************************************************
+  函数名称：WaitNativeWritable
+  功    能：等待原生可写。
+  输入参数：socket：本次连接使用的套接字；timeoutMs：等待上限，单位为毫秒。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 FD_ZERO、FD_SET、::select。
+ ***************************************************************************/
 bool WaitNativeWritable(NativeSocket socket, int timeoutMs) {
   fd_set writeSet;
   FD_ZERO(&writeSet);
@@ -131,26 +239,68 @@ bool WaitNativeWritable(NativeSocket socket, int timeoutMs) {
   return rc > 0 && FD_ISSET(socket, &writeSet);
 }
 
+/***************************************************************************
+  函数名称：ErrorMessage
+  功    能：取得错误消息。
+  输入参数：prefix：字符串前缀；code：用于区分错误或状态的编号。
+  返 回 值：错误消息对应的文本。
+  说    明：用于联机中的封装跨平台 TCP 监听、连接、读写和关闭。
+ ***************************************************************************/
 std::string ErrorMessage(const std::string& prefix, int code) {
   return prefix + " (code " + std::to_string(code) + ")";
 }
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：TcpSocket::TcpSocket
+  功    能：初始化 TcpSocket 对象。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由 TcpSocket 提供，使用当前实例的状态。
+ ***************************************************************************/
 TcpSocket::TcpSocket()
     : handle_(static_cast<std::intptr_t>(kInvalidNative)), peerClosed_(false) {}
 
+/***************************************************************************
+  函数名称：TcpSocket::TcpSocket
+  功    能：初始化 TcpSocket 对象，接收处理。
+  输入参数：handle：平台套接字句柄。
+  返 回 值：无。
+  说    明：由 TcpSocket 提供，使用当前实例的状态。
+ ***************************************************************************/
 TcpSocket::TcpSocket(std::intptr_t handle)
     : handle_(handle), peerClosed_(false) {}
 
+/***************************************************************************
+  函数名称：TcpSocket::~TcpSocket
+  功    能：结束 TcpSocket 对象的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Close。
+ ***************************************************************************/
 TcpSocket::~TcpSocket() { Close(); }
 
+/***************************************************************************
+  函数名称：TcpSocket::TcpSocket
+  功    能：初始化 TcpSocket 对象，接收其他。
+  输入参数：other：参与操作的另一个对象，允许移走其内容。
+  返 回 值：无。
+  说    明：由 TcpSocket 提供，使用当前实例的状态。
+ ***************************************************************************/
 TcpSocket::TcpSocket(TcpSocket&& other) noexcept
     : handle_(other.handle_), peerClosed_(other.peerClosed_) {
   other.handle_ = static_cast<std::intptr_t>(kInvalidNative);
   other.peerClosed_ = false;
 }
 
+/***************************************************************************
+  函数名称：TcpSocket::operator=
+  功    能：将右侧对象的状态赋给当前对象。
+  输入参数：other：参与操作的另一个对象，允许移走其内容。
+  返 回 值：当前对象的引用。
+  说    明：处理过程中调用 Close。
+ ***************************************************************************/
 TcpSocket& TcpSocket::operator=(TcpSocket&& other) noexcept {
   if (this != &other) {
     Close();
@@ -162,6 +312,14 @@ TcpSocket& TcpSocket::operator=(TcpSocket&& other) noexcept {
   return *this;
 }
 
+/***************************************************************************
+  函数名称：TcpSocket::Listen
+  功    能：创建绑定指定地址的监听套接字。
+  输入参数：bindAddress：本地绑定地址；port：通信端口；backlog：待接受连接队列的上限；
+            error：错误信息的输出位置。
+  返 回 值：可用的监听套接字，失败时返回无效对象。
+  说    明：端口为零时使用系统分配的端口。
+ ***************************************************************************/
 TcpSocket TcpSocket::Listen(const std::string& bindAddress, std::uint16_t port,
                             int backlog, std::string* error) {
   if (!EnsureWinsock(error)) {
@@ -221,6 +379,13 @@ TcpSocket TcpSocket::Listen(const std::string& bindAddress, std::uint16_t port,
   return TcpSocket(static_cast<std::intptr_t>(socket));
 }
 
+/***************************************************************************
+  函数名称：TcpSocket::Connect
+  功    能：在限定时间内连接远端。
+  输入参数：host：房主；port：通信端口；timeoutMs：等待上限，单位为毫秒；error：错误信息的输出位置。
+  返 回 值：已连接的套接字，失败时返回无效对象。
+  说    明：连接完成后保持非阻塞模式。
+ ***************************************************************************/
 TcpSocket TcpSocket::Connect(const std::string& host, std::uint16_t port,
                              int timeoutMs, std::string* error) {
   if (!EnsureWinsock(error)) {
@@ -321,6 +486,13 @@ TcpSocket TcpSocket::Connect(const std::string& host, std::uint16_t port,
   return connected;
 }
 
+/***************************************************************************
+  函数名称：TcpSocket::Accept
+  功    能：尝试接受一个入站连接。
+  输入参数：out：接收TCP套接字的输出位置，通过引用传入。
+  返 回 值：已接受连接时为 true，没有待处理连接或失败时为 false。
+  说    明：成功时通过 out 交付新套接字。
+ ***************************************************************************/
 bool TcpSocket::Accept(TcpSocket& out) {
   if (!IsValid()) {
     return false;
@@ -341,12 +513,34 @@ bool TcpSocket::Accept(TcpSocket& out) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：TcpSocket::IsValid
+  功    能：判断是否有效。
+  输入参数：无。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：以 handle_ != static_cast<std::intptr_t>(kInvalidNative) 为依据，
+            返回值随当前状态变化。
+ ***************************************************************************/
 bool TcpSocket::IsValid() const {
   return handle_ != static_cast<std::intptr_t>(kInvalidNative);
 }
 
+/***************************************************************************
+  函数名称：TcpSocket::PeerClosed
+  功    能：读取对端关闭。
+  输入参数：无。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：直接访问成员 peerClosed_。
+ ***************************************************************************/
 bool TcpSocket::PeerClosed() const { return peerClosed_; }
 
+/***************************************************************************
+  函数名称：TcpSocket::LocalPort
+  功    能：取得本地端口。
+  输入参数：无。
+  返 回 值：本地端口。
+  说    明：处理过程中调用 IsValid、getsockname、ntohs。
+ ***************************************************************************/
 std::uint16_t TcpSocket::LocalPort() const {
   if (!IsValid()) {
     return 0;
@@ -365,6 +559,13 @@ std::uint16_t TcpSocket::LocalPort() const {
   return ntohs(address.sin_port);
 }
 
+/***************************************************************************
+  函数名称：TcpSocket::Close
+  功    能：关闭TCP套接字的通信资源。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 IsValid、CloseNative。
+ ***************************************************************************/
 void TcpSocket::Close() {
   if (IsValid()) {
     CloseNative(static_cast<NativeSocket>(handle_));
@@ -372,6 +573,14 @@ void TcpSocket::Close() {
   }
 }
 
+/***************************************************************************
+  函数名称：TcpSocket::Send
+  功    能：尝试发送指定缓冲区中的字节。
+  输入参数：data：输入字节缓冲区的起始地址；size：输入数据的字节数；
+            wouldBlock：标记读写是否需要等待的输出参数。
+  返 回 值：实际发送字节数，出错或需等待时为 -1。
+  说    明：通过 wouldBlock 区分暂时不可写与实际错误。
+ ***************************************************************************/
 int TcpSocket::Send(const std::uint8_t* data, std::size_t size,
                     bool* wouldBlock) {
   if (wouldBlock != nullptr) {
@@ -398,6 +607,13 @@ int TcpSocket::Send(const std::uint8_t* data, std::size_t size,
   return sent;
 }
 
+/***************************************************************************
+  函数名称：TcpSocket::Receive
+  功    能：读取当前可用的 TCP 字节。
+  输入参数：buffer：存放字节的缓冲区；capacity：缓冲区容量；wouldBlock：标记读写是否需要等待的输出参数。
+  返 回 值：读取字节数，零表示对端关闭，负一表示错误或需要等待。
+  说    明：通过 wouldBlock 区分暂时不可读和实际错误。
+ ***************************************************************************/
 int TcpSocket::Receive(std::uint8_t* buffer, std::size_t capacity,
                        bool* wouldBlock) {
   if (wouldBlock != nullptr) {
@@ -423,6 +639,13 @@ int TcpSocket::Receive(std::uint8_t* buffer, std::size_t capacity,
   return received;
 }
 
+/***************************************************************************
+  函数名称：TcpSocket::WaitReadable
+  功    能：等待可读。
+  输入参数：timeoutMs：等待上限，单位为毫秒。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 IsValid、FD_ZERO、FD_SET。
+ ***************************************************************************/
 bool TcpSocket::WaitReadable(int timeoutMs) const {
   if (!IsValid()) {
     return false;
@@ -442,6 +665,13 @@ bool TcpSocket::WaitReadable(int timeoutMs) const {
   return rc > 0 && FD_ISSET(static_cast<NativeSocket>(handle_), &readSet);
 }
 
+/***************************************************************************
+  函数名称：TcpSocket::WaitWritable
+  功    能：等待可写。
+  输入参数：timeoutMs：等待上限，单位为毫秒。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 IsValid、FD_ZERO、FD_SET。
+ ***************************************************************************/
 bool TcpSocket::WaitWritable(int timeoutMs) const {
   if (!IsValid()) {
     return false;

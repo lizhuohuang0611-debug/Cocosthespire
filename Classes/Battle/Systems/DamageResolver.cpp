@@ -1,7 +1,9 @@
-// 文件职责：实现伤害规则，包括查找目标、吸收格挡、扣血和死亡判定。
-// 调用关系：DamageAction 调用本文件的 Resolve()，它通过引用修改
-// BattleState 中的真实实体，返回实际结算结果供后续事件系统使用。
-
+/***************************************************************************
+  文件名称：DamageResolver.cpp
+  功    能：实现伤害请求校验、目标查找与生命和格挡结算。
+  调用关系：DamageAction 调用 Resolve，伤害结算读取状态和敌方反应规则。
+  说    明：玩家和敌人共用实际扣血逻辑，结算结果供后续事件及死亡处理使用。
+ ***************************************************************************/
 #include "Battle/Systems/DamageResolver.h"
 
 #include <algorithm>
@@ -14,9 +16,15 @@
 namespace cts::battle {
 namespace {
 
-// 玩家和敌人都拥有 HP、最大 HP 和格挡，因此共享同一个计算函数。
-// hp 和 block 是原对象成员的引用；给它们赋值就会修改真实战斗状态。
-// 这样无需为两个状态结构体引入共同父类，也不需要复制伤害公式。
+/***************************************************************************
+  函数名称：ApplyToTarget
+  功    能：对已定位的玩家或敌人结算伤害。
+  输入参数：hp：当前生命值的引用；max_hp：生命上限；block：当前格挡的引用；request：伤害请求；
+            intangible：是否受无实体保护；state：本场战斗状态；player：玩家目标，默认空；
+            enemy：敌人目标，默认空。
+  返 回 值：实际伤害结果或内部故障。
+  说    明：通过生命和格挡的引用写回真实状态，双方共用伤害公式。
+ ***************************************************************************/
 DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
                                const DamageRequest& request, bool intangible,
                                BattleState& state,
@@ -34,7 +42,7 @@ DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
     return result;
   }
 
-  // 只有普通攻击消耗格挡；中毒与 HP 消耗直接影响生命值。
+  // 普通攻击、非攻击伤害和反击可消耗格挡，延迟结算的专注损失绕过此步骤。
   if (!request.deferredFocusLoss && (request.kind == DamageKind::Attack ||
                                      request.kind == DamageKind::NonAttack ||
                                      request.kind == DamageKind::Retaliation)) {
@@ -79,6 +87,13 @@ DamageResolution ApplyToTarget(int& hp, int max_hp, int& block,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：DamageResolver::Resolve
+  功    能：按伤害类别处理格挡、生命损失及伤害结果。
+  输入参数：state：战斗状态，通过引用传入；request：本次请求。
+  返 回 值：伤害结算。
+  说    明：处理过程中调用 StatusSystem::Stacks、ApplyToTarget。
+ ***************************************************************************/
 DamageResolution DamageResolver::Resolve(BattleState& state,
                                          const DamageRequest& request) {
   // 行为应由已校验的命令或效果产生。负数伤害不是治疗，属于错误效果。

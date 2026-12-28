@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：CardView.cpp
+  功    能：实现绘制单张卡牌并播放交互反馈。
+  调用关系：调用 Cocos2d-x 节点、精灵、富文本和动作接口实现牌面展示。
+  说    明：卡牌移动时同时调整位置、缩放及旋转，弃牌动画结束后移除节点。
+ ***************************************************************************/
 #include "UI/CardView.h"
 
 #include <algorithm>
@@ -15,6 +21,13 @@ USING_NS_CC;
 namespace cocosthespire {
 namespace {
 
+/***************************************************************************
+  函数名称：RarityName
+  功    能：取得稀有度名称。
+  输入参数：rarity：稀有度。
+  返 回 值：稀有度名称对应的文本指针。
+  说    明：用于界面控件中的绘制单张卡牌并播放交互反馈。
+ ***************************************************************************/
 const char* RarityName(CardRarity rarity) {
   switch (rarity) {
     case CardRarity::kBasic:
@@ -33,11 +46,25 @@ const char* RarityName(CardRarity rarity) {
   return "普通";
 }
 
+/***************************************************************************
+  函数名称：TypeAndRarity
+  功    能：取得类型与稀有度。
+  输入参数：data：卡牌的显示数据。
+  返 回 值：类型与稀有度对应的文本。
+  说    明：处理过程中调用 ToDisplayName、RarityName。
+ ***************************************************************************/
 std::string TypeAndRarity(const CardViewData& data) {
   return std::string(ToDisplayName(data.type)) + " · " +
          RarityName(data.rarity);
 }
 
+/***************************************************************************
+  函数名称：FitLabel
+  功    能：适配标签。
+  输入参数：label：待更新的标签；width：宽度；height：高度。
+  返 回 值：无。
+  说    明：处理过程中调用 label->getContentSize、label->setScale。
+ ***************************************************************************/
 void FitLabel(Label* label, float width, float height) {
   const auto size = label->getContentSize();
   float scale = 1.0f;
@@ -46,6 +73,11 @@ void FitLabel(Label* label, float width, float height) {
   label->setScale(scale);
 }
 
+/***************************************************************************
+  类型名称：NumberReplacement
+  功    能：保存编号替代项相关的开始、长度、文本。
+  说    明：包含 start、length、text、color 字段。
+ ***************************************************************************/
 struct NumberReplacement {
   std::size_t start = 0;
   std::size_t length = 0;
@@ -53,10 +85,25 @@ struct NumberReplacement {
   Color3B color;
 };
 
+/***************************************************************************
+  函数名称：NumberColor
+  功    能：取得编号颜色。
+  输入参数：higher：是否标志参数。
+  返 回 值：颜色3B。
+  说    明：处理过程中调用 Color3B。
+ ***************************************************************************/
 Color3B NumberColor(bool higher) {
   return higher ? Color3B(118, 220, 140) : Color3B(240, 110, 110);
 }
 
+/***************************************************************************
+  函数名称：CollectNumberReplacement
+  功    能：收集编号替代项。
+  输入参数：description：描述；base：修正前的基础值；current：当前记录；suffix：文本参数；
+            out：接收编号替代项列表的输出位置，通过引用传入。
+  返 回 值：无。
+  说    明：处理过程中调用 NumberColor。
+ ***************************************************************************/
 void CollectNumberReplacement(const std::string& description, int base,
                               int current, const char* suffix,
                               std::vector<NumberReplacement>& out) {
@@ -81,6 +128,13 @@ void CollectNumberReplacement(const std::string& description, int base,
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CardView::Create
+  功    能：创建单张卡牌节点。
+  输入参数：data：卡牌的显示数据。
+  返 回 值：自动释放的卡牌节点，分配或初始化失败时返回 nullptr。
+  说    明：成功时调用 autorelease，父节点负责后续持有。
+ ***************************************************************************/
 CardView* CardView::Create(const CardViewData& data) {
   auto* view = new (std::nothrow) CardView();
   if (view != nullptr && view->Init(data)) {
@@ -91,6 +145,13 @@ CardView* CardView::Create(const CardViewData& data) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：CardView::Init
+  功    能：初始化卡面与子节点。
+  输入参数：data：卡牌的显示数据。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：先初始化 Node，再建立卡面及文本控件。
+ ***************************************************************************/
 bool CardView::Init(const CardViewData& data) {
   if (!Node::init()) {
     return false;
@@ -157,6 +218,13 @@ bool CardView::Init(const CardViewData& data) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：CardView::SetData
+  功    能：更新当前卡面的显示数据。
+  输入参数：data：卡牌的显示数据。
+  返 回 值：无。
+  说    明：重置查看状态和伤害预览，再更新牌面。
+ ***************************************************************************/
 void CardView::SetData(const CardViewData& data) {
   inspecting_ = false;
   data_ = data;
@@ -167,6 +235,13 @@ void CardView::SetData(const CardViewData& data) {
   Redraw();
 }
 
+/***************************************************************************
+  函数名称：CardView::SetAttackPreview
+  功    能：更新临时攻击伤害预览。
+  输入参数：damage：预览伤害值，空值表示使用原伤害。
+  返 回 值：无。
+  说    明：预览为空时使用原始伤害值，显示值改变时重建说明。
+ ***************************************************************************/
 void CardView::SetAttackPreview(std::optional<int> damage) {
   const int previous = attack_preview_.value_or(data_.damage);
   attack_preview_ = damage;
@@ -175,6 +250,13 @@ void CardView::SetAttackPreview(std::optional<int> damage) {
   }
 }
 
+/***************************************************************************
+  函数名称：CardView::BuildDescriptionText
+  功    能：组装描述文本区域的控件。
+  输入参数：无。
+  返 回 值：无。
+  说    明：先从节点树中移除旧的富文本控件。
+ ***************************************************************************/
 void CardView::BuildDescriptionText() {
   if (description_text_ != nullptr) {
     description_text_->removeFromParent();
@@ -254,6 +336,13 @@ void CardView::BuildDescriptionText() {
   description_text_->setVisible(hovered_ || inspecting_ || targeting_);
 }
 
+/***************************************************************************
+  函数名称：CardView::Redraw
+  功    能：重新绘制卡牌控件。
+  输入参数：无。
+  返 回 值：无。
+  说    明：插画槽位变化时移除旧素材，避免复用错误的图像。
+ ***************************************************************************/
 void CardView::Redraw() {
   const int slot = art::CardSlot(data_);
   if (illustration_ && illustration_->getTag() != slot) {
@@ -321,6 +410,13 @@ void CardView::Redraw() {
   RefreshDetails();
 }
 
+/***************************************************************************
+  函数名称：CardView::RefreshDetails
+  功    能：根据交互状态切换牌面详情。
+  输入参数：无。
+  返 回 值：无。
+  说    明：悬停、查看或瞄准时使用展开布局。
+ ***************************************************************************/
 void CardView::RefreshDetails() {
   const bool details = hovered_ || inspecting_ || targeting_;
   if (nameplate_) {
@@ -347,6 +443,13 @@ void CardView::RefreshDetails() {
                             !data_.unplayable);
 }
 
+/***************************************************************************
+  函数名称：CardView::SetBasePosition
+  功    能：保存手牌布局提供的基础位置和朝向。
+  输入参数：position：目标位置；rotation：旋转角度，单位为度；animated：是否使用动画过渡。
+  返 回 值：无。
+  说    明：拖动或瞄准期间保留交互位置。
+ ***************************************************************************/
 void CardView::SetBasePosition(const Vec2& position, float rotation,
                                bool animated) {
   base_position_ = position;
@@ -356,6 +459,13 @@ void CardView::SetBasePosition(const Vec2& position, float rotation,
   }
 }
 
+/***************************************************************************
+  函数名称：CardView::PlayDrawAnimation
+  功    能：播放卡牌飞入手牌的动画。
+  输入参数：target：动画移动的目标坐标；rotation：旋转角度，单位为度；delay：启动前的延迟时间，单位为秒。
+  返 回 值：无。
+  说    明：位置、缩放和旋转并行变化，拖动或瞄准状态下跳过飞入动画。
+ ***************************************************************************/
 void CardView::PlayDrawAnimation(const Vec2& target, float rotation,
                                  float delay) {
   base_position_ = target;
@@ -377,6 +487,13 @@ void CardView::PlayDrawAnimation(const Vec2& target, float rotation,
   }
 }
 
+/***************************************************************************
+  函数名称：CardView::SetHovered
+  功    能：设置卡牌悬停状态。
+  输入参数：hovered：是否悬停中。
+  返 回 值：无。
+  说    明：状态相同时直接返回。
+ ***************************************************************************/
 void CardView::SetHovered(bool hovered) {
   if (hovered_ == hovered) {
     return;
@@ -391,6 +508,13 @@ void CardView::SetHovered(bool hovered) {
   }
 }
 
+/***************************************************************************
+  函数名称：CardView::SetDragging
+  功    能：设置卡牌拖动状态。
+  输入参数：dragging：是否拖动中。
+  返 回 值：无。
+  说    明：状态相同时直接返回。
+ ***************************************************************************/
 void CardView::SetDragging(bool dragging) {
   if (dragging_ == dragging) {
     return;
@@ -407,6 +531,13 @@ void CardView::SetDragging(bool dragging) {
   }
 }
 
+/***************************************************************************
+  函数名称：CardView::SetTargeting
+  功    能：设置卡牌瞄准状态。
+  输入参数：targeting：是否瞄准。
+  返 回 值：无。
+  说    明：状态相同时直接返回。
+ ***************************************************************************/
 void CardView::SetTargeting(bool targeting) {
   if (targeting_ == targeting) {
     return;
@@ -427,6 +558,13 @@ void CardView::SetTargeting(bool targeting) {
   Redraw();
 }
 
+/***************************************************************************
+  函数名称：CardView::SetDimmed
+  功    能：设置卡牌的变暗标记。
+  输入参数：dimmed：是否变暗。
+  返 回 值：无。
+  说    明：状态相同时直接返回。
+ ***************************************************************************/
 void CardView::SetDimmed(bool dimmed) {
   if (dimmed_ == dimmed) {
     return;
@@ -436,6 +574,13 @@ void CardView::SetDimmed(bool dimmed) {
   Redraw();
 }
 
+/***************************************************************************
+  函数名称：CardView::ApplyTransform
+  功    能：根据当前交互状态更新位置、缩放及角度。
+  输入参数：animated：是否使用动画过渡。
+  返 回 值：无。
+  说    明：瞄准时保留现有变换，悬停时上移并放大。
+ ***************************************************************************/
 void CardView::ApplyTransform(bool animated) {
   if (targeting_) {
     return;
@@ -462,6 +607,13 @@ void CardView::ApplyTransform(bool animated) {
   }
 }
 
+/***************************************************************************
+  函数名称：CardView::ShakeReject
+  功    能：播放出牌被拒绝时的抖动反馈。
+  输入参数：无。
+  返 回 值：无。
+  说    明：停止之前的动作，围绕原位置短距离移动。
+ ***************************************************************************/
 void CardView::ShakeReject() {
   stopAllActions();
   const Vec2 origin = getPosition();
@@ -472,6 +624,13 @@ void CardView::ShakeReject() {
                              MoveTo::create(0.06f, origin), nullptr));
 }
 
+/***************************************************************************
+  函数名称：CardView::PlayToDiscard
+  功    能：播放卡牌移至弃牌堆的动画。
+  输入参数：target：动画移动的目标坐标；done：动画完成后调用的回调；delay：启动前的延迟时间，单位为秒。
+  返 回 值：无。
+  说    明：移动、缩小和淡出并行执行，完成回调在移除节点之前调用。
+ ***************************************************************************/
 void CardView::PlayToDiscard(const Vec2& target,
                              const std::function<void()>& done, float delay) {
   stopAllActions();

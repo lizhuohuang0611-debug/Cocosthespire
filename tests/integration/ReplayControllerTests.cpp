@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：ReplayControllerTests.cpp
+  功    能：验证回放控制器相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 ReplayController 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -13,12 +19,26 @@ using cts::records::ReplayRecord;
 using cts::records::ReplayStep;
 using cocosthespire::ReplayController;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：value：是否待编码的布尔值；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：供回放控制器相关用例使用。
+ ***************************************************************************/
 void Check(bool value, const char* message) {
   if (value) return;
   std::cerr << message << '\n';
   std::exit(1);
 }
 
+/***************************************************************************
+  函数名称：Fixture
+  功    能：取得测试环境。
+  输入参数：无。
+  返 回 值：回放记录。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 ReplayRecord Fixture() {
   ReplayRecord record;
   record.viewer = wire::kHostPlayer;
@@ -49,6 +69,13 @@ ReplayRecord Fixture() {
   return record;
 }
 
+/***************************************************************************
+  函数名称：NavigationAndScope
+  功    能：导航与范围。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、replay.index、replay.playing。
+ ***************************************************************************/
 void NavigationAndScope() {
   ReplayController replay(Fixture());
   Check(replay.count() == 6 && replay.index() == 0 && !replay.playing(),
@@ -81,6 +108,13 @@ void NavigationAndScope() {
   Check(replay.index() == 5, "forward step clamps at the end");
 }
 
+/***************************************************************************
+  函数名称：PlaybackTiming
+  功    能：播放触发时机。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、replay.Tick、replay.Toggle。
+ ***************************************************************************/
 void PlaybackTiming() {
   ReplayController replay(Fixture());
   Check(!replay.Tick(0.25), "paused playback does not advance");
@@ -114,6 +148,13 @@ void PlaybackTiming() {
         "manual step pauses playback");
 }
 
+/***************************************************************************
+  函数名称：MarkedActions
+  功    能：已标记行为。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Fixture、replay.next_action、Check。
+ ***************************************************************************/
 void MarkedActions() {
   auto record = Fixture();
   auto& owner = record.steps[0].frame.snapshot.players.back();
@@ -169,6 +210,13 @@ void MarkedActions() {
         "the terminal frame never previews its own action");
 }
 
+/***************************************************************************
+  函数名称：LegacyFixture
+  功    能：取得旧版测试环境。
+  输入参数：无。
+  返 回 值：回放记录。
+  说    明：处理过程中调用 Fixture。
+ ***************************************************************************/
 ReplayRecord LegacyFixture() {
   auto record = Fixture();
   record.legacy = true;
@@ -180,10 +228,24 @@ ReplayRecord LegacyFixture() {
   return record;
 }
 
+/***************************************************************************
+  函数名称：Played
+  功    能：已打出的牌。
+  输入参数：step：当前步骤；player：玩家身份；card：卡牌控件。
+  返 回 值：无。
+  说    明：供回放控制器相关用例使用。
+ ***************************************************************************/
 void Played(ReplayStep& step, wire::PlayerId player, wire::CardView card) {
   step.frame.events.push_back({{}, 0, 0, wire::CardPlayedEvent{player, card}});
 }
 
+/***************************************************************************
+  函数名称：LegacyActions
+  功    能：旧版行为。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 LegacyFixture、Played、replay.next_action。
+ ***************************************************************************/
 void LegacyActions() {
   auto record = LegacyFixture();
   const auto host = record.viewer;
@@ -261,6 +323,13 @@ void LegacyActions() {
         "a terminal snapshot cannot predict even if a later frame is supplied");
 }
 
+/***************************************************************************
+  函数名称：EmptyAndSingle
+  功    能：空与单个。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 empty.Toggle、empty.Step、Check。
+ ***************************************************************************/
 void EmptyAndSingle() {
   ReplayController empty(ReplayRecord{});
   empty.Toggle();
@@ -280,6 +349,13 @@ void EmptyAndSingle() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行回放控制器相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   NavigationAndScope();
   PlaybackTiming();

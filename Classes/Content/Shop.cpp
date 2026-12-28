@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：Shop.cpp
+  功    能：实现生成商店卡牌、药水及交易记录。
+  调用关系：AdventureResources、AdventureSave、ShopTests 引用本文件的实现，
+            主要使用 CardRewards 中的声明。
+  说    明：对应 Shop.h 的接口，文件内辅助逻辑服务于生成商店卡牌、药水及交易记录。
+ ***************************************************************************/
 #include "Content/Shop.h"
 
 #include <array>
@@ -10,6 +17,11 @@ namespace {
 using battle::DecisionRandom;
 using battle::DeckEntry;
 
+/***************************************************************************
+  类型名称：Tier
+  功    能：保存档位相关的weight、基础值价格、候选池。
+  说    明：包含 weight、basePrice、pool 字段。
+ ***************************************************************************/
 template <class T>
 struct Tier {
   unsigned weight;
@@ -18,6 +30,13 @@ struct Tier {
 };
 
 // 空档不参与随机，剩余品质按原权重比例抽取（例如尚无已发布稀有牌的角色）。
+/***************************************************************************
+  函数名称：RollTier
+  功    能：取得随机抽取档位。
+  输入参数：tiers：array档位T3参数；random：用于候选抽取的随机源。
+  返 回 值：档位T指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 random.uniformIndex。
+ ***************************************************************************/
 template <class T>
 Tier<T>* RollTier(std::array<Tier<T>, 3>& tiers, DecisionRandom& random) {
   unsigned total = 0;
@@ -34,6 +53,13 @@ Tier<T>* RollTier(std::array<Tier<T>, 3>& tiers, DecisionRandom& random) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：DrawOne
+  功    能：计算可选T中的抽牌单个。
+  输入参数：pool：可选条目的候选池；random：用于候选抽取的随机源。
+  返 回 值：T，未取得结果时为空。
+  说    明：处理过程中调用 random.uniformIndex。
+ ***************************************************************************/
 template <class T>
 std::optional<T> DrawOne(std::vector<T>& pool, DecisionRandom& random) {
   if (pool.empty()) return std::nullopt;
@@ -44,6 +70,13 @@ std::optional<T> DrawOne(std::vector<T>& pool, DecisionRandom& random) {
   return item;
 }
 
+/***************************************************************************
+  函数名称：RollPrice
+  功    能：取得随机抽取价格。
+  输入参数：base：修正前的基础值；random：用于候选抽取的随机源。
+  返 回 值：数值，未取得结果时为空。
+  说    明：处理过程中调用 random.uniformIndex。
+ ***************************************************************************/
 std::optional<int> RollPrice(int base, DecisionRandom& random) {
   const int spread = base / 10;
   const auto bound = static_cast<unsigned>(2 * spread + 1);
@@ -54,6 +87,14 @@ std::optional<int> RollPrice(int base, DecisionRandom& random) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：GenerateShop
+  功    能：计算商店库存中的生成商店。
+  输入参数：character：角色定义编号；multiplayer：是否为联机模式；stage：当前章节；
+            random：用于候选抽取的随机源。
+  返 回 值：当前房间商品清单。
+  说    明：处理过程中调用 PlayableRewardCards、RollTier、addCard。
+ ***************************************************************************/
 ShopStock GenerateShop(CardPool character, bool multiplayer, int stage,
                        DecisionRandom& random) {
   if (stage < 1 || stage > 4 ||

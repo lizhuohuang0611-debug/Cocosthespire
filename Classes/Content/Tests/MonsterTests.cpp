@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：MonsterTests.cpp
+  功    能：验证怪物相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 StatusSystem、BattleContent、CardCatalog 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -33,16 +40,37 @@ constexpr auto kAttack = CardId(CardPool::Ironclad, 1);
 constexpr auto kSkill = CardId(CardPool::Ironclad, 2);
 constexpr auto kPower = CardId(CardPool::Ironclad, 230);
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const std::string& message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Monster
+  功    能：获取怪物信息。
+  输入参数：code：用于区分错误或状态的编号。
+  返 回 值：怪物信息的引用。
+  说    明：处理过程中调用 FindMonster、Check。
+ ***************************************************************************/
 const MonsterInfo& Monster(std::uint32_t code) {
   const auto* monster = FindMonster(code);
   Check(monster != nullptr, "未登记怪物 " + std::to_string(code));
   return *monster;
 }
 
+/***************************************************************************
+  函数名称：CheckMove
+  功    能：验证移动的行为。
+  输入参数：move：移动。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、StatusSystem::CanApply。
+ ***************************************************************************/
 void CheckMove(const MonsterMove& move) {
   const auto& support = move.allies;
   Check(!move.name.empty() && (!move.effects.empty() || !move.special.empty() ||
@@ -84,6 +112,13 @@ void CheckMove(const MonsterMove& move) {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckCatalog
+  功    能：验证目录的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BattleContent、Monsters、Check。
+ ***************************************************************************/
 void CheckCatalog() {
   const auto& registry = BattleContent();
   std::set<std::uint32_t> codes, moves;
@@ -159,12 +194,24 @@ void CheckCatalog() {
   }
 }
 
+/***************************************************************************
+  函数名称：Tester
+  功    能：验证er的行为。
+  输入参数：id：玩家身份；deck：玩家永久牌组，默认为 {}；hp：当前生命值，默认为 kHp。
+  返 回 值：玩家入场配置。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 PlayerSetup Tester(PlayerId id, std::vector<DeckEntry> deck = {},
                    int hp = kHp) {
   return {id, kIroncladCharacter, hp, kHp, std::move(deck), {}};
 }
 
 // 所有实战都走正式开战和命令入口，使用快照中的实体和卡牌实例，不约定分配次序。
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的核心、状态、标签。
+  说    明：通过 Player、Enemy、Move 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   BattleSystem core{BattleContent()};
   BattleSnapshot state{};
@@ -172,6 +219,15 @@ struct Fight {
   std::string label;
   std::vector<BattleEvent> events;
 
+  /***************************************************************************
+    函数名称：Fight
+    功    能：初始化 Fight 对象，接收键、席位、种子。
+    输入参数：key：查找条目使用的键；seats：各席位的角色和初始资源，默认为 {Tester(a)}；
+              seed：用于复现随机序列的种子，默认为 13；
+              enemyHitsAllPlayers：是否让敌方攻击面向所有玩家，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 FindMonsterEncounter、ResolveEncounter、Check。
+   ***************************************************************************/
   Fight(EncounterGroup key, std::vector<PlayerSetup> seats = {Tester(a)},
         std::uint64_t seed = 13, bool enemyHitsAllPlayers = false) {
     const auto* group = FindMonsterEncounter(key);
@@ -190,13 +246,34 @@ struct Fight {
           label + "首帧错误");
   }
 
+  /***************************************************************************
+    函数名称：Player
+    功    能：计算参战实体视图中的玩家。
+    输入参数：i：数量参数，默认为 0。
+    返 回 值：参战实体的公开属性的引用。
+    说    明：以 state.players.at(i).combatant 为依据。
+   ***************************************************************************/
   const CombatantView& Player(std::size_t i = 0) const {
     return state.players.at(i).combatant;
   }
+  /***************************************************************************
+    函数名称：Enemy
+    功    能：获取敌人信息。
+    输入参数：i：数量参数，默认为 0。
+    返 回 值：敌人视图的引用。
+    说    明：以 state.enemies.at(i) 为依据。
+   ***************************************************************************/
   const EnemyView& Enemy(std::size_t i = 0) const {
     return state.enemies.at(i);
   }
 
+  /***************************************************************************
+    函数名称：Move
+    功    能：移动测试对象。
+    输入参数：slot：目标槽位的索引；id：待定位的数值；targets：按选择顺序提供的目标集合，默认为 {}。
+    返 回 值：无。
+    说    明：处理过程中调用 Enemy、Check。
+   ***************************************************************************/
   void Move(std::size_t slot, unsigned id,
             std::vector<EntityId> targets = {}) const {
     const auto& intent = Enemy(slot).intent;
@@ -207,6 +284,14 @@ struct Fight {
               " 或目标不符");
   }
 
+  /***************************************************************************
+    函数名称：Submit
+    功    能：向被测接口提交操作。
+    输入参数：seat：当前席位；command：待提交的战斗操作；expected：预期结果，
+              默认为 CommandState::Resolved。
+    返 回 值：无。
+    说    明：处理过程中调用 core.submit、Check。
+   ***************************************************************************/
   void Submit(std::size_t seat, BattleCommand command,
               CommandState expected = CommandState::Resolved) {
     const auto player = state.players.at(seat).player;
@@ -226,6 +311,13 @@ struct Fight {
     }
   }
 
+  /***************************************************************************
+    函数名称：AttackLosses
+    功    能：取得攻击损失。
+    输入参数：target：实体编号。
+    返 回 值：数值列表。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   std::vector<int> AttackLosses(EntityId target) const {
     std::vector<int> losses;
     for (const auto& event : events) {
@@ -237,6 +329,13 @@ struct Fight {
     return losses;
   }
 
+  /***************************************************************************
+    函数名称：PlayCard
+    功    能：出牌牌。
+    输入参数：seat：当前席位；definition：卡牌定义编号；enemy：当前敌人，默认为 {}。
+    返 回 值：无。
+    说    明：处理过程中调用 Check、Submit、Enemy。
+   ***************************************************************************/
   void PlayCard(std::size_t seat, CardDefinitionId definition,
                 std::optional<std::size_t> enemy = {}) {
     const auto& hand = state.players.at(seat).hand;
@@ -250,11 +349,25 @@ struct Fight {
                            : std::vector<EntityId>{}});
   }
 
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：seat：当前席位；enemy：当前敌人。
+    返 回 值：无。
+    说    明：处理过程中调用 Submit、Enemy。
+   ***************************************************************************/
   void Play(std::size_t seat, std::size_t enemy) {
     const auto card = state.players.at(seat).hand.at(0).id;
     Submit(seat, PlayCardCommand{card, {Enemy(enemy).combatant.id}});
   }
 
+  /***************************************************************************
+    函数名称：Next
+    功    能：推进测试中的下一步。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 Player、Submit、Check。
+   ***************************************************************************/
   void Next() {
     const auto round = state.stamp.round;
     for (std::size_t i = 0; i < state.players.size(); ++i) {
@@ -266,6 +379,13 @@ struct Fight {
   }
 };
 
+/***************************************************************************
+  函数名称：ExerciseAllGroups
+  功    能：练习全部分组。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 FindMonsterEncounter、Check、Tester。
+ ***************************************************************************/
 void ExerciseAllGroups() {
   std::set<std::uint32_t> used;
   std::set<std::string_view> tags;
@@ -356,12 +476,26 @@ void ExerciseAllGroups() {
         "遭遇数量不符或存在未使用的怪物");
 }
 
+/***************************************************************************
+  函数名称：Stacks
+  功    能：查询指定状态的层数。
+  输入参数：actor：发起效果的实体编号；status：状态效果。
+  返 回 值：该状态的层数。
+  说    明：供怪物相关用例使用。
+ ***************************************************************************/
 int Stacks(const CombatantView& actor, StatusTypeId status) {
   for (const auto& item : actor.statuses)
     if (item.type == status) return item.stacks;
   return 0;
 }
 
+/***************************************************************************
+  函数名称：CheckOpeningEffects
+  功    能：验证开场效果的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 drill.Next、Check、drill.Enemy。
+ ***************************************************************************/
 void CheckOpeningEffects() {
   Fight drill({Weak, 1, 2});
   drill.Next();
@@ -424,6 +558,13 @@ void CheckOpeningEffects() {
         "W12 再生不能超过最大生命");
 }
 
+/***************************************************************************
+  函数名称：CheckLiveReactions
+  功    能：验证存活反应的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Tester、play、probe.Next。
+ ***************************************************************************/
 void CheckLiveReactions() {
   const auto play = [](Fight& fight, std::size_t seat, CardDefinitionId id,
                        bool targeted = false) {
@@ -474,6 +615,13 @@ void CheckLiveReactions() {
         "S09 反击应按临时力量结算，再清除");
 }
 
+/***************************************************************************
+  函数名称：CheckChampion
+  功    能：验证冠军的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Tester、champion.Player。
+ ***************************************************************************/
 void CheckChampion() {
   constexpr auto quick = CardId(CardPool::Colorless, 27);
   Fight champion({Elite, 3, 1}, {Tester(a, {{kHammer, true}, {quick}})});
@@ -530,6 +678,13 @@ void CheckChampion() {
         "E07 恰好打到血线也必须触发锁血");
 }
 
+/***************************************************************************
+  函数名称：CheckDiscipline
+  功    能：验证纪律的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、Tester、priest.Player。
+ ***************************************************************************/
 void CheckDiscipline() {
   constexpr auto chain = CardId(CardPool::Ironclad, 314);
   constexpr auto multi = CardId(CardPool::Ironclad, 113);
@@ -586,6 +741,13 @@ void CheckDiscipline() {
         "E09 自动打出与另一席手动打出应各增加 2 力量");
 }
 
+/***************************************************************************
+  函数名称：CheckHearing
+  功    能：验证听觉的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Tester、hearing.Player、Check。
+ ***************************************************************************/
 void CheckHearing() {
   constexpr EncounterGroup e01{Elite, 1, 1};
   Fight hearing(e01, {Tester(a, {{kAttack}, {kSkill}, {kSkill}})});
@@ -760,6 +922,13 @@ void CheckHearing() {
         "E01 药水自动打出的牌应按实际执行计数");
 }
 
+/***************************************************************************
+  函数名称：CheckChangedCycles
+  功    能：验证变化循环的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 crab.Next、Check、crab.AttackLosses。
+ ***************************************************************************/
 void CheckChangedCycles() {
   Fight crab({Weak, 2, 1});
   for (const auto& hits :
@@ -881,6 +1050,13 @@ void CheckChangedCycles() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckReflectionProjection
+  功    能：验证反射投影的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Tester、Check、Stacks。
+ ***************************************************************************/
 void CheckReflectionProjection() {
   Fight f({Strong, 2, 3}, {Tester(a, {{kHammer, true}})});
   Check(Stacks(f.Enemy(1).combatant, kMinionViewStatus) == 1 &&
@@ -903,6 +1079,13 @@ void CheckReflectionProjection() {
         "S07 倒影退场后只显示逃离，不应保留爪牙状态或意图");
 }
 
+/***************************************************************************
+  函数名称：CheckRatHealth
+  功    能：验证老鼠生命的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Tester、Check、solo.Enemy。
+ ***************************************************************************/
 void CheckRatHealth() {
   constexpr EncounterGroup key{Elite, 2, 3};
   std::set<int> possible[2];
@@ -939,6 +1122,13 @@ void CheckRatHealth() {
         "E06 同种子重开不应重抽试药鼠生命");
 }
 
+/***************************************************************************
+  函数名称：CheckBats
+  功    能：验证蝙蝠的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Tester、solo.Enemy、Check。
+ ***************************************************************************/
 void CheckBats() {
   constexpr EncounterGroup key{Weak, 1, 4};
   std::set<int> possible[3];
@@ -1018,6 +1208,13 @@ void CheckBats() {
         "W04 同种实体死亡后重排站位或串用力量");
 }
 
+/***************************************************************************
+  函数名称：CheckBeetles
+  功    能：验证甲虫的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Tester、duo.Player、Check。
+ ***************************************************************************/
 void CheckBeetles() {
   constexpr EncounterGroup pair{Weak, 1, 3};
   Fight duo(pair, {Tester(a), Tester(b)});
@@ -1080,6 +1277,13 @@ void CheckBeetles() {
   poison.Move(1, 1043, {poison.Player().id});
 }
 
+/***************************************************************************
+  函数名称：CheckRetarget
+  功    能：验证重新选目标的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Tester、f.Player、f.Move。
+ ***************************************************************************/
 void CheckRetarget() {
   // 第二席被首轮攻击打倒，之后的晶体反冲只能命中第一席。
   Fight f({Elite, 1, 3}, {Tester(a), Tester(b, {}, 2)});
@@ -1095,10 +1299,29 @@ void CheckRetarget() {
 }
 
 // 仅在声明了范围的决策中允许恰好一次抽取。固定招及同轮重选不应碰随机流。
+/***************************************************************************
+  类型名称：Roll
+  功    能：保存随机抽取相关的绑定。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct Roll final : DecisionRandom {
   std::uint32_t bound, value;
+  /***************************************************************************
+    函数名称：Roll
+    功    能：初始化 Roll 对象，接收数量、索引。
+    输入参数：count：本次处理的数量，默认为 0；index：目标索引，默认为 0。
+    返 回 值：无。
+    说    明：由 Roll 提供，使用当前实例的状态。
+   ***************************************************************************/
   Roll(std::uint32_t count = 0, std::uint32_t index = 0)
       : bound(count), value(index) {}
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：以 value 为依据。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     Check(count == bound && value < count, "随机范围错误或重复抽取");
     bound = 0;
@@ -1107,11 +1330,24 @@ struct Roll final : DecisionRandom {
 };
 
 // 按真实编组构造只读视图。只传入已知结算事实，不从玩家剩余生命或核心接入程度推断。
+/***************************************************************************
+  类型名称：Decision
+  功    能：保存决策相关的视图、事实。
+  说    明：通过 Refresh、Next、Plan 提供相关操作。
+ ***************************************************************************/
 struct Decision {
   const MonsterInfo& monster;
   EnemyDecisionView view{};
   MonsterFacts facts{};
 
+  /***************************************************************************
+    函数名称：Decision
+    功    能：初始化 Decision 对象，接收键、槽位、轮次。
+    输入参数：key：查找条目使用的键；slot：目标槽位的索引，默认为 0；round：当前轮次，默认为 1；
+              duo：是否双人，默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 FindMonsterEncounter、Monster。
+   ***************************************************************************/
   Decision(EncounterGroup key, std::size_t slot = 0, unsigned round = 1,
            bool duo = false)
       : monster(Monster(FindMonsterEncounter(key)->lineup.at(slot))) {
@@ -1128,21 +1364,51 @@ struct Decision {
     view.actor = view.enemies.at(slot).id;
   }
 
+  /***************************************************************************
+    函数名称：Refresh
+    功    能：刷新测试对象的状态。
+    输入参数：id：待定位的数值；reason：触发处理的原因，
+              默认为 DecisionReason::BoardChanged。
+    返 回 值：无。
+    说    明：由 Decision 提供，使用当前实例的状态。
+   ***************************************************************************/
   void Refresh(unsigned id,
                DecisionReason reason = DecisionReason::BoardChanged) {
     view.reason = reason;
     view.previous = EnemyIntent{id, {}, {}};
   }
+  /***************************************************************************
+    函数名称：Next
+    功    能：推进测试中的下一步。
+    输入参数：id：待定位的数值。
+    返 回 值：无。
+    说    明：处理过程中调用 Refresh。
+   ***************************************************************************/
   void Next(unsigned id) {
     ++view.round;
     Refresh(id, DecisionReason::RoundPlanning);
     facts = {};
   }
+  /***************************************************************************
+    函数名称：Plan
+    功    能：获取计划信息。
+    输入参数：random：用于候选抽取的随机源，默认为 {}。
+    返 回 值：敌人的行动计划及目标。
+    说    明：以 plan 为依据。
+   ***************************************************************************/
   EnemyPlan Plan(Roll random = {}) const {
     auto plan = monster.Decide(view, random, facts);
     Check(!random.bound, "应抽取随机招式但没有抽取");
     return plan;
   }
+  /***************************************************************************
+    函数名称：Expect
+    功    能：预期。
+    输入参数：id：待定位的数值；attacks：攻击，默认为 {}；block：格挡值，默认为 0；strength：力量，
+              默认为 0。
+    返 回 值：无。
+    说    明：处理过程中调用 Plan、Check。
+   ***************************************************************************/
   void Expect(unsigned id, std::vector<int> attacks = {}, int block = 0,
               int strength = 0) const {
     const auto plan = Plan();
@@ -1168,6 +1434,13 @@ struct Decision {
   }
 };
 
+/***************************************************************************
+  函数名称：CheckSwordAndMirror
+  功    能：验证剑与镜像的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 sword.Plan、Check、sword.Next。
+ ***************************************************************************/
 void CheckSwordAndMirror() {
   constexpr EncounterGroup key{Strong, 2, 3};
   const unsigned expected[] = {2131, 2131, 2132, 2132, 2134};
@@ -1219,6 +1492,13 @@ void CheckSwordAndMirror() {
   mirror.Expect(2143, {10});  // 同轮重选不应改写已确定的复制招式。
 }
 
+/***************************************************************************
+  函数名称：CheckFacts
+  功    能：验证事实的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 drill.Expect、drill.Refresh、drill.Next。
+ ***************************************************************************/
 void CheckFacts() {
   Decision drill({Weak, 1, 2}, 0, 2);
   drill.view.enemies[0].block = 1;
@@ -1341,6 +1621,13 @@ void CheckFacts() {
   priest.Expect(3234, {}, 15, 4);
 }
 
+/***************************************************************************
+  函数名称：CheckCompanions
+  功    能：验证同伴的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 supply.Expect、supply.Refresh、supply.Next。
+ ***************************************************************************/
 void CheckCompanions() {
   Decision supply({Strong, 1, 3}, 1, 2);
   supply.Expect(1142, {4});
@@ -1453,6 +1740,13 @@ void CheckCompanions() {
   trainer.Expect(3134, {}, 10, 3);
 }
 
+/***************************************************************************
+  函数名称：CheckRooms
+  功    能：验证房间的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 GenerateStageMap、Check、CurrentEnemies。
+ ***************************************************************************/
 void CheckRooms() {
   std::set<EncounterPool> seen;
   bool eventFight = false;
@@ -1517,6 +1811,13 @@ void CheckRooms() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行怪物相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckCatalog();

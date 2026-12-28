@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：RoomDiscovery.cpp
+  功    能：实现通过 UDP 查询和发布局域网房间。
+  调用关系：OnlineLobby、DiscoveryTests、RealCoreDiscoveryTests 引用本文件的实现，
+            主要使用 DiscoveryCodec 中的声明。
+  说    明：对应 RoomDiscovery.h 的接口，文件内辅助逻辑服务于通过 UDP 查询和发布局域网房间。
+ ***************************************************************************/
 #include "Network/RoomDiscovery.h"
 
 #include <algorithm>
@@ -19,6 +26,13 @@ constexpr std::size_t kMaxRateSources = 256;
 constexpr std::size_t kMaxSentQueries = 32;
 constexpr std::size_t kReceiveBufferBytes = 2048;
 
+/***************************************************************************
+  函数名称：MakeInitialQueryId
+  功    能：构造初始查询编号。
+  输入参数：无。
+  返 回 值：创建初始查询编号。
+  说    明：处理过程中调用 device。
+ ***************************************************************************/
 std::uint64_t MakeInitialQueryId() {
   std::random_device device;
   std::uint64_t value = (static_cast<std::uint64_t>(device()) << 32) ^
@@ -29,6 +43,13 @@ std::uint64_t MakeInitialQueryId() {
   return value;
 }
 
+/***************************************************************************
+  函数名称：MapRoomPhase
+  功    能：地图房间阶段。
+  输入参数：phase：当前战斗阶段；out：接收发现房间阶段的输出位置，通过引用传入。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool MapRoomPhase(protocol::RoomPhase phase,
                   protocol::DiscoveryRoomPhase& out) {
   switch (phase) {
@@ -46,6 +67,13 @@ bool MapRoomPhase(protocol::RoomPhase phase,
   }
 }
 
+/***************************************************************************
+  函数名称：SanitizeHostName
+  功    能：取得规范化房主名称。
+  输入参数：name：标识对象的名称。
+  返 回 值：规范化房主名称对应的文本。
+  说    明：处理过程中调用 protocol::IsValidDiscoveryName、name.substr。
+ ***************************************************************************/
 std::string SanitizeHostName(const std::string& name) {
   if (protocol::IsValidDiscoveryName(name)) {
     return name;
@@ -61,11 +89,25 @@ std::string SanitizeHostName(const std::string& name) {
   return "Host";
 }
 
+/***************************************************************************
+  函数名称：IsExpired
+  功    能：判断是否过期。
+  输入参数：now：当前时间；since：发现时间位置参数；ttl：生存时间。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：以 now - since > ttl 为依据，返回值随当前状态变化。
+ ***************************************************************************/
 bool IsExpired(DiscoveryTimePoint now, DiscoveryTimePoint since,
                std::chrono::milliseconds ttl) {
   return now - since > ttl;
 }
 
+/***************************************************************************
+  函数名称：IsLoopbackAddress
+  功    能：判断是否回环地址。
+  输入参数：address：对端地址。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：处理过程中调用 address.rfind。
+ ***************************************************************************/
 bool IsLoopbackAddress(const std::string& address) {
   return address.rfind("127.", 0) == 0 || address == "::1" ||
          address == "localhost";
@@ -73,11 +115,25 @@ bool IsLoopbackAddress(const std::string& address) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：DiscoveredRoom::StableKey
+  功    能：取得稳定键。
+  输入参数：无。
+  返 回 值：稳定键对应的文本。
+  说    明：由 DiscoveredRoom 提供，使用当前实例的状态。
+ ***************************************************************************/
 std::string DiscoveredRoom::StableKey() const {
   return hostAddress + ":" + std::to_string(tcpPort) + "/" +
          std::to_string(static_cast<std::uint64_t>(room));
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::RoomDiscoveryHost
+  功    能：初始化 RoomDiscoveryHost 对象，接收配置、时钟。
+  输入参数：config：本次操作的配置；clock：提供当前时间的回调。
+  返 回 值：无。
+  说    明：由 RoomDiscoveryHost 提供，使用当前实例的状态。
+ ***************************************************************************/
 RoomDiscoveryHost::RoomDiscoveryHost(RoomDiscoveryConfig config,
                                      DiscoveryClock clock)
     : config_(std::move(config)), clock_(std::move(clock)) {
@@ -86,16 +142,58 @@ RoomDiscoveryHost::RoomDiscoveryHost(RoomDiscoveryConfig config,
   }
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::~RoomDiscoveryHost
+  功    能：结束 RoomDiscoveryHost 对象的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Stop。
+ ***************************************************************************/
 RoomDiscoveryHost::~RoomDiscoveryHost() { Stop(); }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::Now
+  功    能：取得当前时间。
+  输入参数：无。
+  返 回 值：发现时间位置。
+  说    明：以 clock_() 为依据。
+ ***************************************************************************/
 DiscoveryTimePoint RoomDiscoveryHost::Now() const { return clock_(); }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::Running
+  功    能：读取正在运行。
+  输入参数：无。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：直接访问成员 running_。
+ ***************************************************************************/
 bool RoomDiscoveryHost::Running() const { return running_; }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::Port
+  功    能：查询房间发现端口。
+  输入参数：无。
+  返 回 值：本地 UDP 端口号。
+  说    明：从发现套接字读取实际绑定值。
+ ***************************************************************************/
 std::uint16_t RoomDiscoveryHost::Port() const { return socket_.LocalPort(); }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::LastError
+  功    能：读取上一次错误。
+  输入参数：无。
+  返 回 值：上一次错误对应的文本的引用。
+  说    明：直接访问成员 lastError_。
+ ***************************************************************************/
 const std::string& RoomDiscoveryHost::LastError() const { return lastError_; }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::Start
+  功    能：开始。
+  输入参数：session：当前会话；roomName：房间名称。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 session.Port、protocol::IsValidDiscoveryName、UdpSocket::Bind。
+ ***************************************************************************/
 bool RoomDiscoveryHost::Start(HostSession& session, std::string roomName) {
   if (running_) {
     lastError_ = "discovery host already running";
@@ -126,6 +224,13 @@ bool RoomDiscoveryHost::Start(HostSession& session, std::string roomName) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::Stop
+  功    能：关闭房间发现房主的通信资源。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 socket_.Close。
+ ***************************************************************************/
 void RoomDiscoveryHost::Stop() {
   socket_.Close();
   session_ = nullptr;
@@ -134,6 +239,13 @@ void RoomDiscoveryHost::Stop() {
   running_ = false;
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::PruneRateWindows
+  功    能：清除比率Windows。
+  输入参数：now：当前时间。
+  返 回 值：无。
+  说    明：按容器中的顺序逐项处理。
+ ***************************************************************************/
 void RoomDiscoveryHost::PruneRateWindows(DiscoveryTimePoint now) {
   if (globalWindow_.initialized &&
       now - globalWindow_.windowStart >= config_.rateLimitWindow) {
@@ -151,6 +263,13 @@ void RoomDiscoveryHost::PruneRateWindows(DiscoveryTimePoint now) {
   }
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::AllowReply
+  功    能：允许答复。
+  输入参数：sourceAddress：数据报来源地址；now：当前时间。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 PruneRateWindows、sourceWindows_.emplace。
+ ***************************************************************************/
 bool RoomDiscoveryHost::AllowReply(const std::string& sourceAddress,
                                    DiscoveryTimePoint now) {
   if (!globalWindow_.initialized ||
@@ -189,6 +308,13 @@ bool RoomDiscoveryHost::AllowReply(const std::string& sourceAddress,
   return true;
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::BuildReply
+  功    能：计算标志中的构造答复。
+  输入参数：queryId：发现请求的查询编号；reply：本次答复。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 session_->CurrentRoom、MapRoomPhase、session_->Port。
+ ***************************************************************************/
 bool RoomDiscoveryHost::BuildReply(std::uint64_t queryId,
                                    protocol::DiscoveryReply& reply) const {
   if (session_ == nullptr) {
@@ -227,6 +353,13 @@ bool RoomDiscoveryHost::BuildReply(std::uint64_t queryId,
   return true;
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryHost::Poll
+  功    能：处理当前可读的房间发现查询。
+  输入参数：无。
+  返 回 值：无。
+  说    明：未运行时直接返回，先清理过期的限流记录。
+ ***************************************************************************/
 void RoomDiscoveryHost::Poll() {
   if (!running_) {
     return;
@@ -286,6 +419,13 @@ void RoomDiscoveryHost::Poll() {
   }
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::RoomDiscoveryClient
+  功    能：初始化 RoomDiscoveryClient 对象，接收配置、时钟。
+  输入参数：config：本次操作的配置；clock：提供当前时间的回调。
+  返 回 值：无。
+  说    明：由 RoomDiscoveryClient 提供，使用当前实例的状态。
+ ***************************************************************************/
 RoomDiscoveryClient::RoomDiscoveryClient(RoomDiscoveryConfig config,
                                          DiscoveryClock clock)
     : config_(std::move(config)),
@@ -296,14 +436,49 @@ RoomDiscoveryClient::RoomDiscoveryClient(RoomDiscoveryConfig config,
   }
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::~RoomDiscoveryClient
+  功    能：结束 RoomDiscoveryClient 对象的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Stop。
+ ***************************************************************************/
 RoomDiscoveryClient::~RoomDiscoveryClient() { Stop(); }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::Now
+  功    能：取得当前时间。
+  输入参数：无。
+  返 回 值：发现时间位置。
+  说    明：以 clock_() 为依据。
+ ***************************************************************************/
 DiscoveryTimePoint RoomDiscoveryClient::Now() const { return clock_(); }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::Running
+  功    能：读取正在运行。
+  输入参数：无。
+  返 回 值：条件成立时为 true，否则为 false。
+  说    明：直接访问成员 running_。
+ ***************************************************************************/
 bool RoomDiscoveryClient::Running() const { return running_; }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::LastError
+  功    能：读取上一次错误。
+  输入参数：无。
+  返 回 值：上一次错误对应的文本的引用。
+  说    明：直接访问成员 lastError_。
+ ***************************************************************************/
 const std::string& RoomDiscoveryClient::LastError() const { return lastError_; }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::Start
+  功    能：开始。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 UdpSocket::Bind、socket.IsValid、SendQuery。
+ ***************************************************************************/
 bool RoomDiscoveryClient::Start() {
   if (running_) {
     lastError_ = "discovery client already running";
@@ -328,6 +503,13 @@ bool RoomDiscoveryClient::Start() {
   return true;
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::Stop
+  功    能：关闭房间发现客户端的通信资源。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 socket_.Close。
+ ***************************************************************************/
 void RoomDiscoveryClient::Stop() {
   socket_.Close();
   running_ = false;
@@ -337,12 +519,26 @@ void RoomDiscoveryClient::Stop() {
   hasSentQuery_ = false;
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::Refresh
+  功    能：请求刷新房间列表。
+  输入参数：无。
+  返 回 值：无。
+  说    明：运行中设置刷新标记，由下一次轮询处理。
+ ***************************************************************************/
 void RoomDiscoveryClient::Refresh() {
   if (running_) {
     refreshPending_ = true;
   }
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::PruneSentQueries
+  功    能：清除已发送查询。
+  输入参数：now：当前时间。
+  返 回 值：无。
+  说    明：处理过程中调用 IsExpired。
+ ***************************************************************************/
 void RoomDiscoveryClient::PruneSentQueries(DiscoveryTimePoint now) {
   for (auto iterator = sentQueries_.begin(); iterator != sentQueries_.end();) {
     if (IsExpired(now, iterator->sentAt, config_.queryLifetime)) {
@@ -356,6 +552,13 @@ void RoomDiscoveryClient::PruneSentQueries(DiscoveryTimePoint now) {
   }
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::PruneRooms
+  功    能：清除房间。
+  输入参数：now：当前时间。
+  返 回 值：无。
+  说    明：处理过程中调用 IsExpired。
+ ***************************************************************************/
 void RoomDiscoveryClient::PruneRooms(DiscoveryTimePoint now) {
   for (auto iterator = rooms_.begin(); iterator != rooms_.end();) {
     if (IsExpired(now, iterator->receivedAt, config_.roomTtl)) {
@@ -366,6 +569,13 @@ void RoomDiscoveryClient::PruneRooms(DiscoveryTimePoint now) {
   }
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::SendQuery
+  功    能：发送查询。
+  输入参数：now：当前时间。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 protocol::EncodeDiscoveryQuery、ListIPv4BroadcastAddresses、socket_.SendTo。
+ ***************************************************************************/
 bool RoomDiscoveryClient::SendQuery(DiscoveryTimePoint now) {
   protocol::DiscoveryQuery query;
   query.queryId = nextQueryId_;
@@ -420,6 +630,13 @@ bool RoomDiscoveryClient::SendQuery(DiscoveryTimePoint now) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::HandleReply
+  功    能：处理答复。
+  输入参数：reply：本次答复；sourceAddress：数据报来源地址；queryOrder：查询顺序；now：当前时间。
+  返 回 值：无。
+  说    明：处理过程中调用 IsLoopbackAddress、PruneRooms、__android_log_print。
+ ***************************************************************************/
 void RoomDiscoveryClient::HandleReply(const protocol::DiscoveryReply& reply,
                                       const std::string& sourceAddress,
                                       std::uint64_t queryOrder,
@@ -480,6 +697,13 @@ void RoomDiscoveryClient::HandleReply(const protocol::DiscoveryReply& reply,
   rooms_.push_back(std::move(entry));
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::Poll
+  功    能：推进房间查询和响应处理。
+  输入参数：无。
+  返 回 值：无。
+  说    明：根据刷新标记和自动查询时间处理 UDP 数据报。
+ ***************************************************************************/
 void RoomDiscoveryClient::Poll() {
   if (!running_) {
     return;
@@ -540,6 +764,13 @@ void RoomDiscoveryClient::Poll() {
   PruneRooms(now);
 }
 
+/***************************************************************************
+  函数名称：RoomDiscoveryClient::Rooms
+  功    能：读取仍有效的房间列表。
+  输入参数：无。
+  返 回 值：未过期的候选房间副本。
+  说    明：依据响应接收时间和房间有效期筛选。
+ ***************************************************************************/
 std::vector<DiscoveredRoom> RoomDiscoveryClient::Rooms() const {
   const DiscoveryTimePoint now = Now();
   std::vector<DiscoveredRoom> result;

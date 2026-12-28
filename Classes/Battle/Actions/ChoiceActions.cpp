@@ -1,7 +1,7 @@
 /***************************************************************************
   文件名称：ChoiceActions.cpp
-  功    能：实现一次性选牌恢复与批量移动。
-  调用关系：ActionExecutor 多态推进 RequestChoiceAction 及其子行为。
+  功    能：实现在需要玩家选择时挂起行为并接收恢复输入。
+  调用关系：ActionExecutor多态推进RequestChoiceAction及其子行为。
   说    明：合法回应先验证，再移动；无候选跳过这对效果。
  ***************************************************************************/
 #include "Battle/Actions/ChoiceActions.h"
@@ -20,26 +20,26 @@ namespace {
 /***************************************************************************
   类型名称：MoveChosenCardsAction
   功    能：消费已经验证的选择值，按声明顺序移动手牌。
-  说    明：只由匹配的 RequestChoiceAction 创建；不接受外部命令。
+  说    明：只由匹配的RequestChoiceAction创建；不接受外部命令。
  ***************************************************************************/
 class MoveChosenCardsAction final : public GameAction {
  public:
   /***************************************************************************
-  函数名称：MoveChosenCardsAction
-  功    能：保存回应与去向。
-  输入参数：selection：已校验选择；destination：牌区。
-  返 回 值：无。
-  说    明：按值持有，避免悬空。
- ***************************************************************************/
+    函数名称：MoveChosenCardsAction
+    功    能：保存回应与去向。
+    输入参数：selection：已校验选择；destination：移动后的目标牌区。
+    返 回 值：无。
+    说    明：按值持有，避免悬空。
+   ***************************************************************************/
   MoveChosenCardsAction(ChoiceSelection selection, CardZone destination)
       : selection_(std::move(selection)), destination_(destination) {}
   /***************************************************************************
-  函数名称：advance
-  功    能：调用批量牌区移动规则。
-  输入参数：context：真实战斗；input：不使用。
-  返 回 值：完成或故障。
-  说    明：失败不继续后续效果。
- ***************************************************************************/
+    函数名称：advance
+    功    能：调用批量牌区移动规则。
+    输入参数：context：真实战斗；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：完成或故障。
+    说    明：失败不继续后续效果。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     if (BattleLifecycle::IsClosed(context.state())) return StepCancelChain{};
     auto& state = context.state();
@@ -70,7 +70,10 @@ class MoveChosenCardsAction final : public GameAction {
 /***************************************************************************
   函数名称：RequestChoiceAction::RequestChoiceAction
   功    能：保存参数。
-  输入参数：actor、rule、destination。
+  输入参数：actor：发起效果的实体编号；rule：限制候选和选择数量的规则；destination：移动后的目标牌区；
+            allowed_definitions：允许出现的卡牌定义集合；
+            allowed_instances：允许选择的实例集合；
+            exclude_deck_bound：是否排除绑定永久牌组的牌。
   返 回 值：无。
   说    明：候选到执行时才生成。
  ***************************************************************************/
@@ -90,7 +93,7 @@ RequestChoiceAction::RequestChoiceAction(
 /***************************************************************************
   函数名称：RequestChoiceAction::advance
   功    能：先请求，后恢复。
-  输入参数：context、input。
+  输入参数：context：当前行为访问状态及登记后续效果的上下文；input：首次执行标记、选择结果或跳过标记。
   返 回 值：等待、完成或故障。
   说    明：跳过标记不产生移牌，合法回应只生成一次移牌。
  ***************************************************************************/

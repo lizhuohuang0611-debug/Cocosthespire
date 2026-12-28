@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：AdventureContent.cpp
+  功    能：实现装配冒险遭遇并将战斗结果交回房间流程。
+  调用关系：BossTestConfig、AdventureRun、AdventureContentTests 引用本文件的实现，
+            主要使用 CardRewards、Dragon 中的声明。
+  说    明：对应 AdventureContent.h 的接口，文件内辅助逻辑服务于装配冒险遭遇并将战斗结果交回房间流程。
+ ***************************************************************************/
 #include "Content/AdventureContent.h"
 
 #include <algorithm>
@@ -9,6 +16,13 @@
 namespace cts::content {
 using namespace cts::battle;
 namespace {
+/***************************************************************************
+  函数名称：StageScaling
+  功    能：取得章节缩放。
+  输入参数：stage：当前章节；boss：是否当前首领，默认为 false。
+  返 回 值：敌人缩放档位，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<EnemyScalingProfile> StageScaling(int stage, bool boss = false) {
   switch (stage) {
     case 1:
@@ -24,6 +38,13 @@ std::optional<EnemyScalingProfile> StageScaling(int stage, bool boss = false) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：AdventureContent::PendingCardRewardGroup
+  功    能：取得待处理牌奖励分组。
+  输入参数：player：玩家身份。
+  返 回 值：数量，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<std::size_t> AdventureContent::PendingCardRewardGroup(
     PlayerId player) const {
   const auto seat = rewards_.find(player);
@@ -35,6 +56,13 @@ std::optional<std::size_t> AdventureContent::PendingCardRewardGroup(
   return std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：AdventureContent::RewardsComplete
+  功    能：奖励完成。
+  输入参数：无。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：由 AdventureContent 提供，使用当前实例的状态。
+ ***************************************************************************/
 bool AdventureContent::RewardsComplete() const {
   return std::none_of(rewards_.begin(), rewards_.end(),
                       [this](const auto& entry) {
@@ -42,6 +70,14 @@ bool AdventureContent::RewardsComplete() const {
                       });
 }
 
+/***************************************************************************
+  函数名称：AdventureContent::Start
+  功    能：根据遭遇类型装配并启动战斗。
+  输入参数：id：本次战斗的场次编号；seed：用于复现随机序列的种子；encounter：遭遇配置；
+            started：用于接收实际开场配置的可选输出指针。
+  返 回 值：配置错误或开场更新。
+  说    明：根据参战人数选择敌人定义，按需通过 started 返回实际配置。
+ ***************************************************************************/
 BattleStartResult AdventureContent::Start(BattleId id, std::uint64_t seed,
                                           BattleEncounter encounter,
                                           std::optional<BattleSetup>* started) {
@@ -75,6 +111,14 @@ BattleStartResult AdventureContent::Start(BattleId id, std::uint64_t seed,
   return StartLineup(id, seed, *group, std::nullopt, *scaling, started);
 }
 
+/***************************************************************************
+  函数名称：AdventureContent::StartEvent
+  功    能：根据事件房间的状态启动战斗。
+  输入参数：events：当前事件房间的流程状态；id：本次战斗的场次编号；seed：用于复现随机序列的种子；
+            started：用于接收实际开场配置的可选输出指针。
+  返 回 值：配置错误或开场更新。
+  说    明：先核对事件席位与当前玩家，按事件规则选择遭遇。
+ ***************************************************************************/
 BattleStartResult AdventureContent::StartEvent(
     EventRun& events, BattleId id, std::uint64_t seed,
     std::optional<BattleSetup>* started) {
@@ -114,6 +158,14 @@ BattleStartResult AdventureContent::StartEvent(
   return result;
 }
 
+/***************************************************************************
+  函数名称：AdventureContent::StartLineup
+  功    能：计算入场结果中的开始阵容。
+  输入参数：id：本次战斗的场次编号；seed：用于复现随机序列的种子；lineup：阵容；boss：当前首领；
+            scaling：缩放；started：用于接收实际开场配置的可选输出指针。
+  返 回 值：入场校验错误或开场更新。
+  说    明：处理过程中调用 RewardsComplete、game_.players、FindCharacterInfo。
+ ***************************************************************************/
 BattleStartResult AdventureContent::StartLineup(
     BattleId id, std::uint64_t seed, const EnemyLineup& lineup,
     std::optional<StageBoss> boss, EnemyScalingProfile scaling,
@@ -143,12 +195,26 @@ BattleStartResult AdventureContent::StartLineup(
   return result;
 }
 
+/***************************************************************************
+  函数名称：AdventureContent::Matches
+  功    能：匹配。
+  输入参数：events：当前事件房间的流程状态。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 events.Current。
+ ***************************************************************************/
 bool AdventureContent::Matches(const EventRun& events) const {
   const auto* room = events.Current();
   return event_ && room && room->id == event_->event &&
          room->battle == event_->battle && room->phase == EventPhase::Battle;
 }
 
+/***************************************************************************
+  函数名称：AdventureContent::CloseEvent
+  功    能：关闭事件。
+  输入参数：events：当前事件房间的流程状态。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 Matches、RewardsComplete、core_.snapshot。
+ ***************************************************************************/
 bool AdventureContent::CloseEvent(EventRun& events) {
   if (active_ || !Matches(events) || !RewardsComplete()) return false;
   const auto snapshot = core_.snapshot();
@@ -162,10 +228,10 @@ bool AdventureContent::CloseEvent(EventRun& events) {
 
 /***************************************************************************
   函数名称：AdventureContent::CancelEvent
-  功    能：取消事件战并恢复事件的待开战状态。
-  输入参数：events、id、update（可选停止更新输出）。
-  返 回 值：是否成功。
-  说    明：保留真实中断回执及清除选择的停止帧；不重复发奖励。
+  功    能：取消与事件房间关联的战斗。
+  输入参数：events：当前事件房间的流程状态；id：本次战斗的场次编号；update：本次处理产生的战斗更新。
+  返 回 值：取消成功时为 true，否则为 false。
+  说    明：核对事件、场次及终局状态，按需写出停止更新。
  ***************************************************************************/
 bool AdventureContent::CancelEvent(EventRun& events, BattleId id,
                                    BattleUpdate* update) {
@@ -182,10 +248,10 @@ bool AdventureContent::CancelEvent(EventRun& events, BattleId id,
 
 /***************************************************************************
   函数名称：AdventureContent::Cancel
-  功    能：取消普通战斗及局内临时 GameState。
-  输入参数：id、update（可选停止更新输出）。
-  返 回 值：是否成功。
-  说    明：成功时返回真实 Core 停止更新；此前技术停止时可能为空。
+  功    能：取消当前未结束的普通战斗。
+  输入参数：id：本次战斗的场次编号；update：本次处理产生的战斗更新。
+  返 回 值：取消成功时为 true，否则为 false。
+  说    明：排除事件战斗和已有终局的场次，按需写出停止更新。
  ***************************************************************************/
 bool AdventureContent::Cancel(BattleId id, BattleUpdate* update) {
   if (event_ || active_ != id || core_.snapshot().outcome) return false;
@@ -196,6 +262,13 @@ bool AdventureContent::Cancel(BattleId id, BattleUpdate* update) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：AdventureContent::Finish
+  功    能：读取终局并结算本场遭遇。
+  输入参数：无。
+  返 回 值：结算结果，没有匹配的终局时为空。
+  说    明：先核对场次及胜负，再计算相应的席位收益。
+ ***************************************************************************/
 std::optional<BattleSettlement> AdventureContent::Finish() {
   if (!active_) return std::nullopt;
   const auto snapshot = core_.snapshot();
@@ -231,6 +304,14 @@ std::optional<BattleSettlement> AdventureContent::Finish() {
   return result;
 }
 
+/***************************************************************************
+  函数名称：AdventureContent::OpenCards
+  功    能：计算冒险牌候选奖励中的打开卡牌。
+  输入参数：id：本次战斗的场次编号；player：玩家身份；random：用于候选抽取的随机源；
+            options：本次操作的可选设置。
+  返 回 值：冒险牌候选奖励指针。
+  说    明：处理过程中调用 OpenCards。
+ ***************************************************************************/
 const AdventureCardOffer* AdventureContent::OpenCards(BattleId id,
                                                       PlayerId player,
                                                       DecisionRandom& random,
@@ -238,6 +319,14 @@ const AdventureCardOffer* AdventureContent::OpenCards(BattleId id,
   return OpenCards(id, player, 0, random, options);
 }
 
+/***************************************************************************
+  函数名称：AdventureContent::OpenCards
+  功    能：计算冒险牌候选奖励中的打开卡牌。
+  输入参数：id：本次战斗的场次编号；player：玩家身份；group：当前处理的组号；random：用于候选抽取的随机源；
+            options：本次操作的可选设置。
+  返 回 值：冒险牌候选奖励指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 reward.offer->HasShortfall、options.bossHistory->Preview、PlayableRewardCards。
+ ***************************************************************************/
 const AdventureCardOffer* AdventureContent::OpenCards(BattleId id,
                                                       PlayerId player,
                                                       std::size_t group,
@@ -287,11 +376,25 @@ const AdventureCardOffer* AdventureContent::OpenCards(BattleId id,
   return &*reward.offer;
 }
 
+/***************************************************************************
+  函数名称：AdventureContent::ChooseCard
+  功    能：选择牌。
+  输入参数：id：本次战斗的场次编号；player：玩家身份；index：目标索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ChooseCard。
+ ***************************************************************************/
 bool AdventureContent::ChooseCard(BattleId id, PlayerId player,
                                   std::optional<std::size_t> index) {
   return ChooseCard(id, player, 0, index);
 }
 
+/***************************************************************************
+  函数名称：AdventureContent::ChooseCard
+  功    能：选择牌。
+  输入参数：id：本次战斗的场次编号；player：玩家身份；group：当前处理的组号；index：目标索引。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 game_.chooseCardReward、reward.offer.emplace。
+ ***************************************************************************/
 bool AdventureContent::ChooseCard(BattleId id, PlayerId player,
                                   std::size_t group,
                                   std::optional<std::size_t> index) {

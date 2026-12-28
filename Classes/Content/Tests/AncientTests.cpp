@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：AncientTests.cpp
+  功    能：验证先古遗物相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 AncientRelics、RelicCatalog 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <cstdint>
 #include <initializer_list>
@@ -13,6 +19,11 @@ namespace {
 using namespace cts::battle;
 using namespace cts::content;
 using namespace cts::content::ancient;
+/***************************************************************************
+  类型名称：Event
+  功    能：为事件定义类型别名。
+  说    明：对应 AncientEvent，用于测试中的事件。
+ ***************************************************************************/
 using Event = AncientEvent;
 constexpr auto Ironclad = CardPool::Ironclad;
 constexpr auto Silent = CardPool::Silent;
@@ -24,15 +35,48 @@ const std::vector<RegularRelicCandidate> regular{{r1, Rarity::Common},
                                                  {r3, Rarity::Uncommon},
                                                  {r4, Rarity::Rare}};
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
 // 未指定的抽取取首项；记录每次上界，检查随机时机和池大小。
+/***************************************************************************
+  类型名称：Rolls
+  功    能：保存随机抽取相关的values。
+  说    明：继承 DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 struct Rolls final : DecisionRandom {
   std::vector<std::uint32_t> values, bounds;
+  /***************************************************************************
+    函数名称：Rolls
+    功    能：初始化 Rolls 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：由编译器生成默认实现。
+   ***************************************************************************/
   Rolls() = default;
+  /***************************************************************************
+    函数名称：Rolls
+    功    能：初始化 Rolls 对象，接收初始化。
+    输入参数：init：初始化。
+    返 回 值：无。
+    说    明：由 Rolls 提供，使用当前实例的状态。
+   ***************************************************************************/
   Rolls(std::initializer_list<std::uint32_t> init) : values(init) {}
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：count：本次处理的数量。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：覆写基类的 uniformIndex 接口。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t count) override {
     const auto i = bounds.size();
     bounds.push_back(count);
@@ -40,6 +84,14 @@ struct Rolls final : DecisionRandom {
   }
 };
 
+/***************************************************************************
+  函数名称：Offer
+  功    能：取得候选奖励。
+  输入参数：id：遗物定义编号；character：角色定义编号，默认为 Ironclad；
+            multiplayer：是否为联机模式，默认为 false。
+  返 回 值：先古遗物候选奖励。
+  说    明：处理过程中调用 AncientOffer::Draw。
+ ***************************************************************************/
 AncientOffer Offer(RelicDefinitionId id, CardPool character = Ironclad,
                    bool multiplayer = false) {
   Rolls rolls{6, 0, 0};
@@ -48,16 +100,39 @@ AncientOffer Offer(RelicDefinitionId id, CardPool character = Ironclad,
   return AncientOffer::Draw(character, multiplayer, rolls, regular).value();
 }
 
+/***************************************************************************
+  函数名称：Choose
+  功    能：向被测流程提交选择结果。
+  输入参数：choice：本次选择；hp：当前生命值，默认为 80；maxHp：生命上限，默认为 80；
+            pool：可选条目的候选池，默认为 Ironclad。
+  返 回 值：先古遗物结果。
+  说    明：处理过程中调用 Offer。
+ ***************************************************************************/
 AncientResult Choose(AncientChoice choice, int hp = 80, int maxHp = 80,
                      CardPool pool = Ironclad) {
   Rolls random;
   return Offer(choice.id, pool).Confirm(choice, hp, maxHp, random).value();
 }
 
+/***************************************************************************
+  函数名称：SameCard
+  功    能：比较两个牌是否一致。
+  输入参数：a：第一个比较对象；b：第二个比较对象。
+  返 回 值：匹配时为 true，否则为 false。
+  说    明：以 a.definition == b.definition && a.upgraded == b.upgraded 为依据，
+            返回值随当前状态变化。
+ ***************************************************************************/
 bool SameCard(DeckEntry a, DeckEntry b) {
   return a.definition == b.definition && a.upgraded == b.upgraded;
 }
 
+/***************************************************************************
+  函数名称：CheckOffers
+  功    能：验证候选奖励的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 AncientPools、Require、AncientOffer::Draw。
+ ***************************************************************************/
 void CheckOffers() {
   std::set<RelicDefinitionId> ids;
   for (const auto& pool : AncientPools()) {
@@ -92,6 +167,13 @@ void CheckOffers() {
           "非法角色或随机下标未拒绝");
 }
 
+/***************************************************************************
+  函数名称：CheckPreview
+  功    能：验证预览的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Offer、offer.preview、Require。
+ ***************************************************************************/
 void CheckPreview() {
   for (auto id : {A01, A05}) {
     auto offer = Offer(id, Silent);
@@ -169,7 +251,19 @@ void CheckPreview() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckStarterDecks
+  功    能：验证初始牌组的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 StarterDeck、Choose、Require。
+ ***************************************************************************/
 void CheckStarterDecks() {
+  /***************************************************************************
+    类型名称：Example
+    功    能：保存示例相关的候选池、生命值、strikes。
+    说    明：包含 pool、hp、strikes 字段。
+   ***************************************************************************/
   struct Example {
     CardPool pool;
     int hp;
@@ -210,6 +304,13 @@ void CheckStarterDecks() {
   Require(Choose({A06}, 50).hp == 80, "A06 不是回满");
 }
 
+/***************************************************************************
+  函数名称：CheckTransforms
+  功    能：验证变换的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 StarterDeck、Offer、FindCardInfo。
+ ***************************************************************************/
 void CheckTransforms() {
   for (auto pool : {Ironclad, Silent, Ronin})
     for (bool multi : {false, true}) {
@@ -267,6 +368,13 @@ void CheckTransforms() {
   Require(Choose({A02}).gainedRelic == r1, "A02 应发放明示的原遗物");
 }
 
+/***************************************************************************
+  函数名称：CheckEdits
+  功    能：验证编辑的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Choose、Require、removed.HasPlayableDeck。
+ ***************************************************************************/
 void CheckEdits() {
   auto removed = Choose({B01, {11}}, 70, 70, Silent);
   Require(removed.deck.size() == 11 && removed.HasPlayableDeck() &&
@@ -303,6 +411,13 @@ void CheckEdits() {
           "自动效果不收下标，生命必须有效");
 }
 
+/***************************************************************************
+  函数名称：CheckEconomy
+  功    能：验证经济的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Require、Choose、AncientEventBonus。
+ ***************************************************************************/
 void CheckEconomy() {
   Require(99 + Choose({C01}).goldBonus == 249 &&
               AncientEventBonus(C02, Event::EliteVictory).gold == 50 &&
@@ -347,6 +462,13 @@ void CheckEconomy() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckNotes
+  功    能：验证备注的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、PrepareAncientReward、Require。
+ ***************************************************************************/
 void CheckNotes() {
   const std::vector<DeckEntry> cards{{CardId(Ironclad, 401)},
                                      {CardId(CardPool::Special, 7)}};
@@ -366,6 +488,13 @@ void CheckNotes() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行先古遗物相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckOffers();

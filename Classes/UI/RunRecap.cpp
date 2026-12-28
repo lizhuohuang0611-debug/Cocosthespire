@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：RunRecap.cpp
+  功    能：实现展示冒险统计和战斗记录。
+  调用关系：BattleScene、MainMenuScene、MapScene 引用本文件的实现，
+            主要使用 Constants、ReplayLocal、RunHistory 中的声明。
+  说    明：对应 RunRecap.h 的接口，文件内辅助逻辑服务于展示冒险统计和战斗记录。
+ ***************************************************************************/
 #include "UI/RunRecap.h"
 
 #include <algorithm>
@@ -39,12 +46,26 @@ constexpr float kCenter = kDesignWidth * 0.5f;
 constexpr float kLeft = kCenter - 490.0f;
 constexpr float kRight = kCenter + 490.0f;
 
+/***************************************************************************
+  函数名称：ResultName
+  功    能：取得结果名称。
+  输入参数：outcome：战斗胜负。
+  返 回 值：结果名称对应的文本指针。
+  说    明：用于界面控件中的展示冒险统计和战斗记录。
+ ***************************************************************************/
 const char* ResultName(std::optional<BattleOutcome> outcome) {
   return !outcome                             ? "进行中"
          : *outcome == BattleOutcome::Victory ? "胜利"
                                               : "失败";
 }
 
+/***************************************************************************
+  函数名称：RoomName
+  功    能：取得房间名称。
+  输入参数：room：房间标识。
+  返 回 值：房间名称对应的文本指针。
+  说    明：用于界面控件中的展示冒险统计和战斗记录。
+ ***************************************************************************/
 const char* RoomName(RoomType room) {
   switch (room) {
     case RoomType::Monster:
@@ -62,6 +83,13 @@ const char* RoomName(RoomType room) {
   }
 }
 
+/***************************************************************************
+  函数名称：CardName
+  功    能：取得牌名称。
+  输入参数：entry：当前记录。
+  返 回 值：牌名称对应的文本。
+  说    明：处理过程中调用 cts::content::FindCardInfo。
+ ***************************************************************************/
 std::string CardName(const cts::battle::DeckEntry& entry) {
   const auto* card = cts::content::FindCardInfo(entry.definition);
   std::string name = card ? std::string(card->name) : "未知卡牌";
@@ -69,6 +97,13 @@ std::string CardName(const cts::battle::DeckEntry& entry) {
   return name;
 }
 
+/***************************************************************************
+  函数名称：SeatName
+  功    能：取得席位名称。
+  输入参数：seat：当前席位；index：目标索引；count：本次处理的数量。
+  返 回 值：席位名称对应的文本。
+  说    明：处理过程中调用 cts::content::FindCharacterInfo。
+ ***************************************************************************/
 std::string SeatName(const SeatStatistics& seat, std::size_t index,
                      std::size_t count) {
   const auto* character = cts::content::FindCharacterInfo(seat.character);
@@ -77,6 +112,13 @@ std::string SeatName(const SeatStatistics& seat, std::size_t index,
   return name;
 }
 
+/***************************************************************************
+  函数名称：DateLabel
+  功    能：取得日期标签。
+  输入参数：started_at：开始位于。
+  返 回 值：日期标签对应的文本。
+  说    明：处理过程中调用 localtime_s、localtime_r。
+ ***************************************************************************/
 std::string DateLabel(std::uint64_t started_at) {
   if (started_at == 0 || started_at > 253402300799ULL) return "日期未知";
   const auto time = static_cast<std::time_t>(started_at);
@@ -93,6 +135,15 @@ std::string DateLabel(std::uint64_t started_at) {
              : "日期未知";
 }
 
+/***************************************************************************
+  函数名称：LabelAt
+  功    能：取得标签位于。
+  输入参数：parent：容纳控件的父节点；text：待处理的文本；x：横坐标；y：纵坐标；size：本次处理的大小，
+            默认为 18.0f；color：显示颜色，默认为 theme::kText；left：是否左侧输入，
+            默认为 false；width：宽度，默认为 0.0f。
+  返 回 值：标签指针。
+  说    明：处理过程中调用 theme::MakeLabel、label->setAnchorPoint、Vec2。
+ ***************************************************************************/
 Label* LabelAt(Node* parent, const std::string& text, float x, float y,
                float size = 18.0f, const Color3B& color = theme::kText,
                bool left = false, float width = 0.0f) {
@@ -106,6 +157,15 @@ Label* LabelAt(Node* parent, const std::string& text, float x, float y,
   return label;
 }
 
+/***************************************************************************
+  函数名称：ButtonAt
+  功    能：取得按钮位于。
+  输入参数：parent：容纳控件的父节点；text：待处理的文本；x：横坐标；y：纵坐标；width：宽度；
+            click：点击事件；enabled：是否启用，默认为 true；accent：是否强调，
+            默认为 false。
+  返 回 值：扁平按钮指针。
+  说    明：处理过程中调用 FlatButton::Create、Size、button->SetFontSize。
+ ***************************************************************************/
 FlatButton* ButtonAt(Node* parent, const std::string& text, float x, float y,
                      float width, const std::function<void()>& click,
                      bool enabled = true, bool accent = false) {
@@ -118,12 +178,26 @@ FlatButton* ButtonAt(Node* parent, const std::string& text, float x, float y,
   return button;
 }
 
+/***************************************************************************
+  函数名称：Rule
+  功    能：规则。
+  输入参数：parent：容纳控件的父节点；y：纵坐标。
+  返 回 值：无。
+  说    明：处理过程中调用 DrawNode::create、line->drawSegment、Vec2。
+ ***************************************************************************/
 void Rule(Node* parent, float y) {
   auto* line = DrawNode::create();
   line->drawSegment(Vec2(kLeft, y), Vec2(kRight, y), 0.5f, theme::kPanelBorder);
   parent->addChild(line);
 }
 
+/***************************************************************************
+  函数名称：Share
+  功    能：计算伤害量在总伤害中的占比。
+  输入参数：damage：本次伤害；total：总量。
+  返 回 值：共享对应的文本。
+  说    明：处理过程中调用 out.str。
+ ***************************************************************************/
 std::string Share(std::uint64_t damage, long double total) {
   if (total == 0.0L) return "—";
   std::ostringstream out;
@@ -134,6 +208,13 @@ std::string Share(std::uint64_t damage, long double total) {
 constexpr std::array<float, 8> kColumnX{
     {340, 470, 570, 676, 782, 878, 974, 1080}};
 
+/***************************************************************************
+  函数名称：ContributionHeader
+  功    能：贡献帧头。
+  输入参数：parent：容纳控件的父节点；y：纵坐标。
+  返 回 值：无。
+  说    明：处理过程中调用 LabelAt、Rule。
+ ***************************************************************************/
 void ContributionHeader(Node* parent, float y) {
   const std::array<const char*, 8> headers{{"伤害", "伤害占比", "削减敌盾",
                                             "有效格挡", "失去生命", "治疗",
@@ -144,6 +225,15 @@ void ContributionHeader(Node* parent, float y) {
   Rule(parent, y - 22.0f);
 }
 
+/***************************************************************************
+  函数名称：ContributionRow
+  功    能：贡献行。
+  输入参数：parent：容纳控件的父节点；y：纵坐标；name：标识对象的名称；row：行；total：总量；
+            unattributed：是否标志参数，默认为 false；color：显示颜色，
+            默认为 theme::kText。
+  返 回 值：无。
+  说    明：处理过程中调用 LabelAt、Share。
+ ***************************************************************************/
 void ContributionRow(Node* parent, float y, const std::string& name,
                      const Contribution& row, long double total,
                      bool unattributed = false,
@@ -161,6 +251,13 @@ void ContributionRow(Node* parent, float y, const std::string& name,
             kColumnX[i + 2], y, 18.0f, color, false, 87.0f);
 }
 
+/***************************************************************************
+  函数名称：FightName
+  功    能：取得战斗名称。
+  输入参数：index：目标索引；fight：关联的战斗记录；active：是否活跃。
+  返 回 值：战斗名称对应的文本。
+  说    明：处理过程中调用 RoomName、ResultName。
+ ***************************************************************************/
 std::string FightName(std::size_t index, const FightStatistics& fight,
                       bool active) {
   return "第 " + std::to_string(index + 1) + " 战  ·  阶段 " +
@@ -175,7 +272,17 @@ std::string FightName(std::size_t index, const FightStatistics& fight,
 
 }  // namespace
 
+/***************************************************************************
+  类型名称：RunRecap::Model
+  功    能：保存模型相关的当前、历史、历史选择结果。
+  说    明：通过 Selected 提供相关操作。
+ ***************************************************************************/
 struct RunRecap::Model {
+  /***************************************************************************
+    类型名称：Tab
+    功    能：区分标签页的取值。
+    说    明：取值包括 Totals、Fights、Usage、Deck。
+   ***************************************************************************/
   enum class Tab { Totals, Fights, Usage, Deck };
   std::optional<RunStatistics> current;
   std::vector<RunStatistics> history;
@@ -190,15 +297,43 @@ struct RunRecap::Model {
   int mode_filter = 0;
   int outcome_filter = 0;
 
+  /***************************************************************************
+    函数名称：Selected
+    功    能：计算整局冒险统计中的选中。
+    输入参数：无。
+    返 回 值：整局的统计信息指针。
+    说    明：由 RunRecap::Model 提供，使用当前实例的状态。
+   ***************************************************************************/
   const RunStatistics* Selected() const {
     if (current) return &*current;
     return history_selection ? &history[*history_selection] : nullptr;
   }
 };
 
+/***************************************************************************
+  函数名称：RunRecap::RunRecap
+  功    能：初始化 RunRecap 对象。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由编译器生成默认实现。
+ ***************************************************************************/
 RunRecap::RunRecap() = default;
+/***************************************************************************
+  函数名称：RunRecap::~RunRecap
+  功    能：结束 RunRecap 对象的生命周期。
+  输入参数：无。
+  返 回 值：无。
+  说    明：由编译器生成默认实现。
+ ***************************************************************************/
 RunRecap::~RunRecap() = default;
 
+/***************************************************************************
+  函数名称：RunRecap::Open
+  功    能：打开执行回顾。
+  输入参数：parent：容纳控件的父节点；statistics：本局统计信息；on_close：关闭时调用的回调。
+  返 回 值：执行回顾指针。
+  说    明：处理过程中调用 OpenPanel。
+ ***************************************************************************/
 RunRecap* RunRecap::Open(Node* parent, RunStatistics statistics,
                          OnClose on_close) {
   auto model = std::make_unique<Model>();
@@ -206,6 +341,13 @@ RunRecap* RunRecap::Open(Node* parent, RunStatistics statistics,
   return OpenPanel(parent, std::move(model), std::move(on_close));
 }
 
+/***************************************************************************
+  函数名称：RunRecap::OpenHistory
+  功    能：计算执行回顾中的打开历史。
+  输入参数：parent：容纳控件的父节点；on_close：关闭时调用的回调。
+  返 回 值：执行回顾指针。
+  说    明：处理过程中调用 RetryPendingRunHistory、LoadRunHistory、history.resize。
+ ***************************************************************************/
 RunRecap* RunRecap::OpenHistory(Node* parent, OnClose on_close) {
   (void)RetryPendingRunHistory();
   auto model = std::make_unique<Model>();
@@ -222,6 +364,13 @@ RunRecap* RunRecap::OpenHistory(Node* parent, OnClose on_close) {
   return OpenPanel(parent, std::move(model), std::move(on_close));
 }
 
+/***************************************************************************
+  函数名称：RunRecap::OpenPanel
+  功    能：计算执行回顾中的打开面板。
+  输入参数：parent：容纳控件的父节点；model：显示数据，按值移交所有权；on_close：关闭时调用的回调。
+  返 回 值：执行回顾指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 panel->Init、panel->autorelease、parent->addChild。
+ ***************************************************************************/
 RunRecap* RunRecap::OpenPanel(Node* parent, std::unique_ptr<Model> model,
                               OnClose on_close) {
   auto* panel = new (std::nothrow) RunRecap();
@@ -234,6 +383,13 @@ RunRecap* RunRecap::OpenPanel(Node* parent, std::unique_ptr<Model> model,
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：RunRecap::Init
+  功    能：初始化执行回顾的界面节点和交互状态。
+  输入参数：model：显示数据，按值移交所有权；on_close：关闭时调用的回调。
+  返 回 值：初始化成功时为 true，否则为 false。
+  说    明：处理过程中调用 Node::init、Node::create、addChild。
+ ***************************************************************************/
 bool RunRecap::Init(std::unique_ptr<Model> model, OnClose on_close) {
   if (!Node::init()) return false;
   model_ = std::move(model);
@@ -279,6 +435,13 @@ bool RunRecap::Init(std::unique_ptr<Model> model, OnClose on_close) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：RunRecap::Close
+  功    能：关闭执行回顾。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 setVisible、runAction、Sequence::create。
+ ***************************************************************************/
 void RunRecap::Close() {
   if (closed_) return;
   closed_ = true;
@@ -290,6 +453,13 @@ void RunRecap::Close() {
   if (callback) callback();
 }
 
+/***************************************************************************
+  函数名称：RunRecap::RequestRender
+  功    能：请求绘制。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 isScheduled、scheduleOnce。
+ ***************************************************************************/
 void RunRecap::RequestRender() {
   if (!closed_ && !isScheduled("run_recap_render")) {
     // 翻页控件也属于被替换的内容区域。
@@ -301,6 +471,13 @@ void RunRecap::RequestRender() {
   }
 }
 
+/***************************************************************************
+  函数名称：RunRecap::OpenFightReplay
+  功    能：打开战斗回放。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 m.Selected、cts::content::IsTerminalRun、cts::content::IsArchivedFight。
+ ***************************************************************************/
 void RunRecap::OpenFightReplay() {
   using cts::records::ReplayStatus;
   auto& m = *model_;
@@ -343,7 +520,19 @@ void RunRecap::OpenFightReplay() {
   RequestRender();
 }
 
+/***************************************************************************
+  函数名称：RunRecap::Render
+  功    能：渲染执行回顾。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 body_->removeAllChildren、m.Selected、LabelAt。
+ ***************************************************************************/
 void RunRecap::Render() {
+  /***************************************************************************
+    类型名称：Tab
+    功    能：为标签页定义类型别名。
+    说    明：对应 Model::Tab，用于界面控件中的标签页。
+   ***************************************************************************/
   using Tab = Model::Tab;
   auto& m = *model_;
   body_->removeAllChildren();
@@ -615,6 +804,11 @@ void RunRecap::Render() {
   }
   const auto& seat = run->seats[m.seat];
   const bool usage = m.tab == Tab::Usage;
+  /***************************************************************************
+    类型名称：CardRow
+    功    能：保存牌行相关的名称、数量。
+    说    明：包含 name、count 字段。
+   ***************************************************************************/
   struct CardRow {
     std::string name;
     std::uint64_t count;
@@ -629,6 +823,11 @@ void RunRecap::Render() {
         });
   } else {
     // 仅合并定义和升级状态均相同的牌。列表取自实际牌组，排除已移除的牌和战斗临时牌。
+    /***************************************************************************
+      类型名称：Key
+      功    能：为键定义类型别名。
+      说    明：对应 std::pair<std::uint32_t, bool>，用于界面控件中的键。
+     ***************************************************************************/
     using Key = std::pair<std::uint32_t, bool>;
     std::map<Key, std::size_t> positions;
     for (const auto& entry : seat.deck) {

@@ -1,8 +1,8 @@
 /***************************************************************************
   文件名称：P7SelectionTests.cpp
-  功    能：验证实际选牌结果、空结果和离手前下标。
-  调用关系：独立 CTest；使用真实 BattleSystem、真实挂起与恢复。
-  说    明：测试专用规则只读，不参与正式卡库或修改 Core 状态。
+  功    能：检查卡牌选择、回应及恢复。
+  调用关系：独立CTest；使用真实BattleSystem、真实挂起与恢复。
+  说    明：测试专用规则只读，不参与正式卡库或修改Core状态。
  ***************************************************************************/
 #include <algorithm>
 #include <iostream>
@@ -22,10 +22,10 @@ constexpr b::CardDefinitionId kEmpty{903};
 
 /***************************************************************************
   函数名称：Require
-  功    能：断言测试条件。
-  输入参数：ok、message。
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
   返 回 值：无。
-  说    明：Release 下也有效。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
  ***************************************************************************/
 void Require(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
@@ -34,8 +34,7 @@ void Require(bool ok, const char* message) {
 /***************************************************************************
   类型名称：ProbeRule
   功    能：通过格挡数值观测本次真实选择和手牌原下标。
-  说    明：参数 0 检查选择顺序；1 检查选零张；2 检查新链无旧结果；
-            3 检查无候选；每次执行都验证原下标。
+  说    明：参数0检查选择顺序；1检查选零张；2检查新链无旧结果；3检查无候选；每次执行都验证原下标。
  ***************************************************************************/
 class ProbeRule final : public b::IContentRule {
  public:
@@ -43,10 +42,10 @@ class ProbeRule final : public b::IContentRule {
 
   /***************************************************************************
     函数名称：evaluate
-    功    能：检查实际运行时只读数据，成功时给 1 格挡。
-    输入参数：view、args。
-    返 回 值：基础效果序列。
-    说    明：失败抛出，由真实 Core 转为故障，测试据此失败。
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
    ***************************************************************************/
   std::vector<b::PrimitiveEffectSpec> evaluate(
       const b::EffectReadView& view,
@@ -83,7 +82,7 @@ class ProbeRule final : public b::IContentRule {
 /***************************************************************************
   类型名称：Registry
   功    能：在已有事件夹具上加入三张测试牌与只读探针。
-  说    明：不继承 final 夹具，使用组合；正式定义仍由 B 维护。
+  说    明：不继承final夹具，使用组合；正式定义仍由B维护。
  ***************************************************************************/
 class Registry final : public b::ContentRegistry {
  public:
@@ -95,7 +94,7 @@ class Registry final : public b::ContentRegistry {
     功    能：构造选择、空候选和独立位置探针牌。
     输入参数：无。
     返 回 值：无。
-    说    明：选择以紧邻的 Request/Move 对表达。
+    说    明：选择以紧邻的Request/Move对表达。
    ***************************************************************************/
   Registry() {
     const auto choose = [](std::uint8_t min, std::uint8_t max) {
@@ -125,33 +124,75 @@ class Registry final : public b::ContentRegistry {
     base.cards.push_back(card);
   }
   // 测试注册表的值查询全部委托已有夹具，只有本测试规则独立提供。
+  /***************************************************************************
+    函数名称：findCard
+    功    能：按定义编号查找牌。
+    输入参数：id：卡牌定义编号。
+    返 回 值：指向对应牌的借用指针，未找到时返回 nullptr。
+    说    明：以 base.findCard(id) 为依据。
+   ***************************************************************************/
   const b::CardDefinition* findCard(b::CardDefinitionId id) const override {
     return base.findCard(id);
   }
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的b角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：以 base.findCharacter(id) 为依据。
+   ***************************************************************************/
   const b::CharacterDefinition* findCharacter(
       b::CharacterDefinitionId id) const override {
     return base.findCharacter(id);
   }
+  /***************************************************************************
+    函数名称：findRelic
+    功    能：按定义编号查找遗物。
+    输入参数：id：遗物定义编号。
+    返 回 值：指向对应遗物的借用指针，未找到时返回 nullptr。
+    说    明：以 base.findRelic(id) 为依据。
+   ***************************************************************************/
   const b::RelicDefinition* findRelic(b::RelicDefinitionId id) const override {
     return base.findRelic(id);
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的b敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const b::EnemyDefinition* findEnemy(b::EnemyDefinitionId id) const override {
     return base.findEnemy(id);
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的b敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：以 base.findEnemyPolicy(id) 为依据。
+   ***************************************************************************/
   const b::IEnemyPolicy* findEnemyPolicy(b::EnemyPolicyId id) const override {
     return base.findEnemyPolicy(id);
   }
+  /***************************************************************************
+    函数名称：findRule
+    功    能：按定义编号查找规则。
+    输入参数：id：待定位的b内容规则编号。
+    返 回 值：指向对应规则的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findRule 接口。
+   ***************************************************************************/
   const b::IContentRule* findRule(b::ContentRuleId id) const override {
     return id == kProbeRule ? &rule : nullptr;
   }
 };
 
 /***************************************************************************
-  函数名称：Submit / Play
-  功    能：通过真实公共命令入口推进战斗并检查错误。
-  输入参数：core、sequence、command 或手牌 ID。
-  返 回 值：权威更新。
-  说    明：不写入内部状态，序号和 ID 对应。
+  函数名称：Submit
+  功    能：向被测接口提交操作。
+  输入参数：core：执行战斗规则的核心对象；sequence：消息序号；command：待提交的战斗操作。
+  返 回 值：本次产生的命令回执及可选状态帧。
+  说    明：处理过程中调用 core.snapshot、core.submit。
  ***************************************************************************/
 b::BattleUpdate Submit(b::BattleSystem& core, std::uint64_t sequence,
                        b::BattleCommand command) {
@@ -159,6 +200,14 @@ b::BattleUpdate Submit(b::BattleSystem& core, std::uint64_t sequence,
   return core.submit(f::kA, {snap.stamp, f::kA, b::CommandId{sequence},
                              sequence, std::move(command)});
 }
+/***************************************************************************
+  函数名称：Play
+  功    能：在测试战斗中打出指定卡牌。
+  输入参数：core：执行战斗规则的核心对象；registry：供查找定义和规则的内容注册表；sequence：消息序号；
+            id：卡牌实例编号。
+  返 回 值：本次产生的命令回执及可选状态帧。
+  说    明：处理过程中调用 core.snapshot、Require、Submit。
+ ***************************************************************************/
 b::BattleUpdate Play(b::BattleSystem& core, Registry& registry,
                      std::uint64_t sequence, b::CardInstanceId id) {
   const auto snap = core.snapshot();
@@ -260,10 +309,10 @@ void CheckEmptyAndPosition() {
 
 /***************************************************************************
   函数名称：main
-  功    能：执行 P7 收尾验收。
+  功    能：检查卡牌选择、回应及恢复。
   输入参数：无。
-  返 回 值：成功 0，失败 1。
-  说    明：真实测试结果由本机构建后产生。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
  ***************************************************************************/
 int main() {
   try {

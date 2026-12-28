@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：ReplayAuthorityTests.cpp
+  功    能：验证回放权威相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 AdventureRun、AdventureSave 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <array>
 #include <iostream>
@@ -14,10 +20,22 @@ constexpr PlayerId kPlayer{1};
 constexpr BattleId kBattle{201}, kRetry{202};
 constexpr std::uint64_t kBattleSeed = 1;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  类型名称：Trace
+  功    能：保存跟踪相关的下一项键、begins、战斗。
+  说    明：包含 nextKey、begins、battle、seed、consistent 等字段。
+ ***************************************************************************/
 struct Trace {
   std::uint64_t nextKey = 0;
   unsigned begins = 0, frames = 0, aborts = 0, completes = 0;
@@ -28,10 +46,29 @@ struct Trace {
   std::optional<BattleOutcome> observedOutcome, completedOutcome;
 };
 
+/***************************************************************************
+  类型名称：Spy
+  功    能：组织观察器的开始、观察。
+  说    明：继承 ReplayCapture，实现 Begin、Observe、Complete。
+ ***************************************************************************/
 class Spy final : public ReplayCapture {
  public:
+  /***************************************************************************
+    函数名称：Spy
+    功    能：初始化 Spy 对象，接收跟踪。
+    输入参数：trace：跟踪。
+    返 回 值：无。
+    说    明：由 Spy 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit Spy(Trace& trace) : trace_(trace) {}
 
+  /***************************************************************************
+    函数名称：Begin
+    功    能：初始化当前测试场景。
+    输入参数：runId：本局冒险编号；fight：关联的战斗记录；setup：本场战斗的入场配置。
+    返 回 值：无。
+    说    明：覆写基类的 Begin 接口。
+   ***************************************************************************/
   void Begin(const std::string& runId, const FightStatistics& fight,
              const BattleSetup& setup) noexcept override {
     ++trace_.begins;
@@ -45,6 +82,13 @@ class Spy final : public ReplayCapture {
     trace_.observedOutcome.reset();
   }
 
+  /***************************************************************************
+    函数名称：Observe
+    功    能：记录测试接收到的战斗更新。
+    输入参数：frame：当前状态帧；accepted：本帧关联的已受理命令，可为空。
+    返 回 值：无。
+    说    明：覆写基类的 Observe 接口。
+   ***************************************************************************/
   void Observe(const BattleFrame& frame,
                const CommandEnvelope* accepted) noexcept override {
     trace_.consistent &=
@@ -58,6 +102,13 @@ class Spy final : public ReplayCapture {
     trace_.observedOutcome = frame.snapshot.outcome;
   }
 
+  /***************************************************************************
+    函数名称：Complete
+    功    能：结束测试记录并返回结果。
+    输入参数：outcome：战斗胜负。
+    返 回 值：完成。
+    说    明：覆写基类的 Complete 接口。
+   ***************************************************************************/
   std::uint64_t Complete(BattleOutcome outcome) noexcept override {
     ++trace_.completes;
     trace_.completedOutcome = outcome;
@@ -65,12 +116,26 @@ class Spy final : public ReplayCapture {
     return trace_.nextKey;
   }
 
+  /***************************************************************************
+    函数名称：Abort
+    功    能：中止当前测试记录。
+    输入参数：无。
+    返 回 值：无。
+    说    明：覆写基类的 Abort 接口。
+   ***************************************************************************/
   void Abort() noexcept override { ++trace_.aborts; }
 
  private:
   Trace& trace_;
 };
 
+/***************************************************************************
+  函数名称：BossRoute
+  功    能：取得首领路线。
+  输入参数：无。
+  返 回 值：本章地图及房间连接关系。
+  说    明：供回放权威相关用例使用。
+ ***************************************************************************/
 StageMap BossRoute() {
   StageMap map;
   map.stage = 1;
@@ -79,12 +144,26 @@ StageMap BossRoute() {
   return map;
 }
 
+/***************************************************************************
+  函数名称：Command
+  功    能：获取命令信息。
+  输入参数：run：所属的冒险会话；sequence：消息序号；move：移动。
+  返 回 值：命令及其序号。
+  说    明：处理过程中调用 run.Snapshot。
+ ***************************************************************************/
 CommandEnvelope Command(const AdventureRun& run, ClientSequence sequence,
                         BattleCommand move) {
   return {run.Snapshot().stamp, kPlayer, CommandId{sequence}, sequence,
           std::move(move)};
 }
 
+/***************************************************************************
+  函数名称：Receipt
+  功    能：获取回执信息。
+  输入参数：update：本次处理产生的战斗更新；id：待定位的命令编号。
+  返 回 值：命令状态，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<CommandState> Receipt(const BattleUpdate& update, CommandId id) {
   for (const auto& receipt : update.results) {
     if (receipt.key.id == id && receipt.key.player == kPlayer)
@@ -93,6 +172,13 @@ std::optional<CommandState> Receipt(const BattleUpdate& update, CommandId id) {
   return std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：CheckChoicesAndCancel
+  功    能：验证选择与取消的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BossRoute、run.SetReplayCapture、Check。
+ ***************************************************************************/
 void CheckChoicesAndCancel() {
   Trace trace{91};
   {
@@ -162,6 +248,13 @@ void CheckChoicesAndCancel() {
         "destroying a run must abort its live attempt once");
 }
 
+/***************************************************************************
+  函数名称：Restore
+  功    能：计算冒险检查点中的恢复。
+  输入参数：checkpoint：用于恢复进度的检查点。
+  返 回 值：恢复冒险所需的检查点。
+  说    明：处理过程中调用 DecodeAdventure、EncodeAdventure、Check。
+ ***************************************************************************/
 AdventureCheckpoint Restore(const AdventureCheckpoint& checkpoint) {
   auto saved = DecodeAdventure(EncodeAdventure(checkpoint));
   Check(saved.has_value(),
@@ -169,6 +262,13 @@ AdventureCheckpoint Restore(const AdventureCheckpoint& checkpoint) {
   return std::move(*saved);
 }
 
+/***************************************************************************
+  函数名称：CheckCheckpointBranches
+  功    能：验证检查点分支的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 CardId、BossRoute、Check。
+ ***************************************************************************/
 void CheckCheckpointBranches() {
   const AdventureSeat seat{
       kPlayer, kIroncladCharacter,
@@ -219,6 +319,13 @@ void CheckCheckpointBranches() {
       "rolling back to the original save picked up a later recording with the same battle ID");
 }
 
+/***************************************************************************
+  函数名称：CheckUnsupportedModesAndDebug
+  功    能：验证不支持模式与调试的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BossRoute、run.SetReplayCapture、Check。
+ ***************************************************************************/
 void CheckUnsupportedModesAndDebug() {
   for (const auto mode : {AdventureMode::Tutorial, AdventureMode::BattleTest}) {
     Trace trace{1};
@@ -255,6 +362,13 @@ void CheckUnsupportedModesAndDebug() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行回放权威相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     CheckChoicesAndCancel();

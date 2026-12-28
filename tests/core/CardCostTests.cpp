@@ -1,6 +1,9 @@
 /***************************************************************************
   文件名称：CardCostTests.cpp
-  功    能：直接验证战斗内报价、修饰期限、随机筛选、历史和实例隔离。
+  功    能：验证牌费用相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 CardCostSystem、CardMutationSystem、EventTestRegistry 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
  ***************************************************************************/
 #include <cstdint>
 #include <iostream>
@@ -18,20 +21,59 @@
 namespace {
 namespace b = cts::battle;
 namespace f = cts::test::event_fixture;
+/***************************************************************************
+  类型名称：Cost
+  功    能：为费用定义类型别名。
+  说    明：对应 b::CardCostSystem，用于测试中的费用。
+ ***************************************************************************/
 using Cost = b::CardCostSystem;
+/***************************************************************************
+  类型名称：Set
+  功    能：为集合定义类型别名。
+  说    明：对应 b::CardSet，用于测试中的集合。
+ ***************************************************************************/
 using Set = b::CardSet;
+/***************************************************************************
+  类型名称：Change
+  功    能：为变化定义类型别名。
+  说    明：对应 b::CardChange，用于测试中的变化。
+ ***************************************************************************/
 using Change = b::CardChange;
+/***************************************************************************
+  类型名称：Duration
+  功    能：为时长定义类型别名。
+  说    明：对应 b::ChangeDuration，用于测试中的时长。
+ ***************************************************************************/
 using Duration = b::ChangeDuration;
 constexpr b::EntityId kActor{101};
 constexpr b::CardDefinitionId kFixed{701}, kX{702}, kLocked{703}, kZero{704};
 
+/***************************************************************************
+  函数名称：Require
+  功    能：核对测试条件并报告失败信息。
+  输入参数：ok：本次检查是否通过；reason：触发处理的原因。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Require(bool ok, const char* reason) {
   if (!ok) throw std::runtime_error(reason);
 }
 
+/***************************************************************************
+  类型名称：Fixture
+  功    能：保存测试环境相关的注册表、状态。
+  说    明：通过 player、add、card 提供相关操作。
+ ***************************************************************************/
 struct Fixture {
   f::Registry registry;
   b::BattleState state;
+  /***************************************************************************
+    函数名称：Fixture
+    功    能：初始化 Fixture 对象。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 state.players.resize、player、registry.findCard。
+   ***************************************************************************/
   Fixture() {
     state.phase = b::BattlePhase::PlayerAction;
     state.players.resize(1);
@@ -56,7 +98,21 @@ struct Fixture {
     def.base.unplayable = true;
     registry.cards.push_back(def);
   }
+  /***************************************************************************
+    函数名称：player
+    功    能：获取玩家信息。
+    输入参数：无。
+    返 回 值：b玩家状态的引用。
+    说    明：以 state.players.front() 为依据。
+   ***************************************************************************/
   b::PlayerState& player() { return state.players.front(); }
+  /***************************************************************************
+    函数名称：add
+    功    能：获取添加信息。
+    输入参数：def：定义，默认为 kFixed；upgraded：是否使用升级形态，默认为 false。
+    返 回 值：对应的卡牌实例编号。
+    说    明：处理过程中调用 player。
+   ***************************************************************************/
   b::CardInstanceId add(b::CardDefinitionId def = kFixed,
                         bool upgraded = false) {
     const b::CardInstanceId id{state.nextCardInstanceId++};
@@ -64,17 +120,39 @@ struct Fixture {
     player().piles.hand.push_back(id);
     return id;
   }
+  /***************************************************************************
+    函数名称：card
+    功    能：获取牌信息。
+    输入参数：id：卡牌实例编号。
+    返 回 值：b牌实例的引用。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   b::CardInstance& card(b::CardInstanceId id) {
     for (auto& item : state.cardInstances)
       if (item.id == id) return item;
     throw std::runtime_error("missing card");
   }
+  /***************************************************************************
+    函数名称：quote
+    功    能：获取报价信息。
+    输入参数：id：卡牌实例编号。
+    返 回 值：报价。
+    说    明：处理过程中调用 card、registry.findCard、Cost::Quote。
+   ***************************************************************************/
   int quote(b::CardInstanceId id) {
     const auto& item = card(id);
     const auto& def = *registry.findCard(item.definition);
     return Cost::Quote(player(), item,
                        item.upgraded ? *def.upgraded : def.base);
   }
+  /***************************************************************************
+    函数名称：modify
+    功    能：修改。
+    输入参数：change：本次变化；duration：效果持续时间；amount：本次数值变化量，默认为 0；set：集合，
+              默认为 Set::Hand。
+    返 回 值：无。
+    说    明：处理过程中调用 Require、Cost::Modify。
+   ***************************************************************************/
   void modify(Change change, Duration duration, int amount = 0,
               Set set = Set::Hand) {
     Require(
@@ -83,6 +161,13 @@ struct Fixture {
   }
 };
 
+/***************************************************************************
+  函数名称：OrderedCosts
+  功    能：有序费用。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 a.add、b1.add、c.add。
+ ***************************************************************************/
 void OrderedCosts() {
   Fixture a, b1, c;
   const auto id = a.add();
@@ -120,6 +205,13 @@ void OrderedCosts() {
   Require(a.quote(id) == 0, "large reduction floors at zero");
 }
 
+/***************************************************************************
+  函数名称：DynamicCosts
+  功    能：动态费用。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 t.add、t.registry.findCard、t.player。
+ ***************************************************************************/
 void DynamicCosts() {
   Fixture t;
   const auto id = t.add();
@@ -151,6 +243,13 @@ void DynamicCosts() {
   Require(quote() == 0, "wide counts never wrap the price");
 }
 
+/***************************************************************************
+  函数名称：RandomPools
+  功    能：随机候选池。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 t.add、t.modify、t.player。
+ ***************************************************************************/
 void RandomPools() {
   Fixture t;
   const auto x = t.add(kX), locked = t.add(kLocked), zero = t.add(kZero);
@@ -191,6 +290,13 @@ void RandomPools() {
           "choose exactly one with the effect stream without moving it");
 }
 
+/***************************************************************************
+  函数名称：KeywordsAndIdentity
+  功    能：关键词与身份。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 t.add、t.player、t.modify。
+ ***************************************************************************/
 void KeywordsAndIdentity() {
   Fixture t;
   const auto id = t.add(), native = t.add(kFixed, true),
@@ -265,6 +371,13 @@ void KeywordsAndIdentity() {
           "replacement resets old modifiers");
 }
 
+/***************************************************************************
+  函数名称：EventsAndAtomicity
+  功    能：事件与原子性。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 t.add、t.player、t.card。
+ ***************************************************************************/
 void EventsAndAtomicity() {
   Fixture t;
   const auto first = t.add(), second = t.add();
@@ -323,6 +436,13 @@ void EventsAndAtomicity() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行牌费用相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     OrderedCosts();

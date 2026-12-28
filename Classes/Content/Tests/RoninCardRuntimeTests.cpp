@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：RoninCardRuntimeTests.cpp
+  功    能：验证浪人牌运行时相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 CardFight、ActionExecutor、DamageAction 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include "CardFight.h"
 
 #include <chrono>
@@ -23,6 +30,13 @@ using namespace cts::content;
 using namespace cts::content::card_test;
 namespace network = cts::network;
 namespace protocol = cts::protocol;
+/***************************************************************************
+  函数名称：R
+  功    能：将局部编号转换为浪人卡池中的定义编号。
+  输入参数：n：卡池内的局部编号。
+  返 回 值：对应的卡牌定义编号。
+  说    明：使用 CardId 拼接卡池和局部编号。
+ ***************************************************************************/
 constexpr CardDefinitionId R(std::uint16_t n) {
   return CardId(CardPool::Ronin, n);
 }
@@ -30,20 +44,53 @@ constexpr PlayerId kGuest{2};
 constexpr auto kRevival =
     static_cast<PotionDefinitionId>(PotionId::RevivalPotion);
 
+/***************************************************************************
+  函数名称：EnemyHit
+  功    能：取得敌人命中。
+  输入参数：amount：本次数值变化量。
+  返 回 值：待执行的效果规格。
+  说    明：供浪人牌运行时相关用例使用。
+ ***************************************************************************/
 EffectSpec EnemyHit(int amount) {
   return PrimitiveEffectSpec{TargetBinding::IntentTargets,
                              DealDamageSpec{amount}};
 }
 
+/***************************************************************************
+  类型名称：RoninRegistry
+  功    能：组织浪人注册表的查找遗物、查找规则。
+  说    明：继承 Registry，实现 findRelic、findRule。
+ ***************************************************************************/
 struct RoninRegistry : Registry {
+  /***************************************************************************
+    函数名称：findRelic
+    功    能：按定义编号查找遗物。
+    输入参数：id：遗物定义编号。
+    返 回 值：指向对应遗物的借用指针，未找到时返回 nullptr。
+    说    明：以 BattleContent().findRelic(id) 为依据。
+   ***************************************************************************/
   const RelicDefinition* findRelic(RelicDefinitionId id) const override {
     return BattleContent().findRelic(id);
   }
+  /***************************************************************************
+    函数名称：findRule
+    功    能：按定义编号查找规则。
+    输入参数：id：待定位的内容规则编号。
+    返 回 值：指向对应规则的借用指针，未找到时返回 nullptr。
+    说    明：以 BattleContent().findRule(id) 为依据。
+   ***************************************************************************/
   const IContentRule* findRule(ContentRuleId id) const override {
     return BattleContent().findRule(id);
   }
 };
 
+/***************************************************************************
+  函数名称：CheckAttack
+  功    能：验证攻击的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 R、fight.Play、Check。
+ ***************************************************************************/
 void CheckAttack(bool up) {
   Fight fight({{R(3)}, {R(104)}, {R(101), up}, {R(101), up}, {R(1)}}, {}, 10,
               2);
@@ -59,6 +106,14 @@ void CheckAttack(bool up) {
         "袈裟斩不能修改其他攻击的专注贡献");
 }
 
+/***************************************************************************
+  函数名称：ExpectAbility
+  功    能：预期能力。
+  输入参数：hero：角色节点；ability：能力；amount：本次数值变化量；remaining：尚未处理的数量，
+            默认为 std::nullopt；progress：进度，默认为 0。
+  返 回 值：无。
+  说    明：处理过程中调用 PlayerAbilityId、Check、StatusName。
+ ***************************************************************************/
 void ExpectAbility(const CombatantView& hero, PlayerAbility ability, int amount,
                    std::optional<std::uint32_t> remaining = std::nullopt,
                    std::uint32_t progress = 0) {
@@ -72,6 +127,13 @@ void ExpectAbility(const CombatantView& hero, PlayerAbility ability, int amount,
         "公开能力的数值或持续时间错误：" + StatusName(id));
 }
 
+/***************************************************************************
+  函数名称：CheckSkillAndPowerProjection
+  功    能：验证技能与能力投影的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 I、C、R。
+ ***************************************************************************/
 void CheckSkillAndPowerProjection() {
   const auto C = [](auto n) { return CardId(CardPool::Colorless, n); };
   Fight fight({{I(215)}, {C(9)}, {C(17)}, {C(67)}, {R(3)}}, Deck(10, {R(2)}),
@@ -126,6 +188,13 @@ void CheckSkillAndPowerProjection() {
                 std::nullopt, 5);
 }
 
+/***************************************************************************
+  函数名称：CheckTop
+  功    能：验证堆顶的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 R、Deck、fight.Card。
+ ***************************************************************************/
 void CheckTop(bool up) {
   Fight fight({{R(115), up}, {R(1)}, {R(2)}}, Deck(7, {R(2)}), 3);
   const auto selected = fight.Card(R(1)).id;
@@ -153,6 +222,13 @@ void CheckTop(bool up) {
   Check(empty.Player().energy == (up ? 5 : 4), "无手牌可置顶也应登记回能");
 }
 
+/***************************************************************************
+  函数名称：CheckFlow
+  功    能：验证流程的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 R、Deck、EnemyHit。
+ ***************************************************************************/
 void CheckFlow(bool up) {
   Fight game({{R(308), up}, {R(3)}, {R(3)}, {R(3)}}, Deck(10, {R(2)}), 10, 1,
              {EnemyHit(7), EnemyHit(1)});
@@ -188,6 +264,13 @@ void CheckFlow(bool up) {
         "不动心优先于心流");
 }
 
+/***************************************************************************
+  函数名称：CheckGuardPerAction
+  功    能：验证保护每行为的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 EnemyHit、battle.start、R。
+ ***************************************************************************/
 void CheckGuardPerAction() {
   RoninRegistry registry;
   registry.hero.drawPerTurn = 2;
@@ -253,6 +336,14 @@ void CheckGuardPerAction() {
   }
 }
 
+/***************************************************************************
+  函数名称：CheckDeferredHit
+  功    能：验证延迟命中的行为。
+  输入参数：originallyProtected：是否标志参数；originallyFlow：是否originally流程；
+            originalLimit：原始上限，默认为 std::nullopt。
+  返 回 值：无。
+  说    明：处理过程中调用 BattleContent、run、Check。
+ ***************************************************************************/
 void CheckDeferredHit(
     bool originallyProtected, bool originallyFlow,
     std::optional<StatusTypeId> originalLimit = std::nullopt) {
@@ -333,6 +424,13 @@ void CheckDeferredHit(
         "已到期的命中只结算一次，本轮的新命中继续等待");
 }
 
+/***************************************************************************
+  函数名称：CheckDeferredDefeat
+  功    能：验证延迟战败的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 R、Deck、EnemyHit。
+ ***************************************************************************/
 void CheckDeferredDefeat() {
   Fight fight({{R(310)}}, Deck(3, {R(1)}), 3, 1, {EnemyHit(8)}, 500, 5);
   fight.Play(R(310));
@@ -359,6 +457,13 @@ void CheckDeferredDefeat() {
         "无复生的致死延迟命中须在第二轮清手和敌人行动之前终结战斗");
 }
 
+/***************************************************************************
+  函数名称：CheckFeintWithoutAttack
+  功    能：验证佯攻缺少攻击的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：处理过程中调用 R、Deck、fight.Play。
+ ***************************************************************************/
 void CheckFeintWithoutAttack(bool up) {
   Fight fight({{R(227), up}, {R(2)}}, Deck(3, {R(2)}));
   fight.Play(R(227));
@@ -370,6 +475,13 @@ void CheckFeintWithoutAttack(bool up) {
         "没有合法攻击牌时跳过真假难辨，不暂停本轮也不变更技能");
 }
 
+/***************************************************************************
+  函数名称：CheckOnline
+  功    能：验证联机的行为。
+  输入参数：up：是否使用升级形态。
+  返 回 值：无。
+  说    明：异常分支抛出 std::runtime_error。
+ ***************************************************************************/
 void CheckOnline(bool up) {
   RoninRegistry registry;
   registry.hero.drawPerTurn = 4;
@@ -621,6 +733,13 @@ void CheckOnline(bool up) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行浪人牌运行时相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     for (const bool up : {false, true}) {

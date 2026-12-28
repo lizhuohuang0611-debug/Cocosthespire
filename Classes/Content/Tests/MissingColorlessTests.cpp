@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：MissingColorlessTests.cpp
+  功    能：验证缺失无色牌相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 ActionContext、ActionExecutor、CardCostSystem 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -28,20 +35,66 @@
 namespace {
 using namespace cts::battle;
 using namespace cts::content;
+/***************************************************************************
+  类型名称：Deck
+  功    能：为牌组定义类型别名。
+  说    明：对应 std::vector<DeckEntry>，用于测试中的牌组。
+ ***************************************************************************/
 using Deck = std::vector<DeckEntry>;
 constexpr PlayerId kA{1}, kB{2};
 constexpr EnemyDefinitionId kEnemy{1}, kOtherEnemy{2};
 constexpr auto kWaiting = CommandState::WaitingForInput;
 constexpr auto kRejected = CommandState::Rejected;
+/***************************************************************************
+  函数名称：C
+  功    能：获取C信息。
+  输入参数：n：数值参数。
+  返 回 值：自动。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 constexpr auto C(unsigned n) { return CardId(CardPool::Colorless, n); }
+/***************************************************************************
+  函数名称：I
+  功    能：获取I信息。
+  输入参数：n：数值参数。
+  返 回 值：自动。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 constexpr auto I(unsigned n) { return CardId(CardPool::Ironclad, n); }
+/***************************************************************************
+  函数名称：S
+  功    能：获取S信息。
+  输入参数：n：数值参数。
+  返 回 值：自动。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 constexpr auto S(unsigned n) { return CardId(CardPool::Silent, n); }
+/***************************************************************************
+  函数名称：Special
+  功    能：获取特殊信息。
+  输入参数：n：数值参数。
+  返 回 值：自动。
+  说    明：处理过程中调用 CardId。
+ ***************************************************************************/
 constexpr auto Special(unsigned n) { return CardId(CardPool::Special, n); }
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：condition：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  类型名称：Registry
+  功    能：保存注册表相关的角色、首个、第二。
+  说    明：继承 CardRegistry, IEnemyPolicy，
+            实现 findCard、findCharacter、findEnemy。
+ ***************************************************************************/
 struct Registry final : CardRegistry, IEnemyPolicy {
   std::array<CharacterDefinition, 2> heroes{
       {{kIroncladCharacter, 100, 15, 10, {}, {}},
@@ -49,36 +102,92 @@ struct Registry final : CardRegistry, IEnemyPolicy {
   EnemyDefinition first{kEnemy, 500, EnemyPolicyId{1}, {}};
   EnemyDefinition second{kOtherEnemy, 500, EnemyPolicyId{1}, {}};
   std::optional<CardDefinition> testCard;
+  /***************************************************************************
+    函数名称：findCard
+    功    能：按定义编号查找牌。
+    输入参数：id：卡牌定义编号。
+    返 回 值：指向对应牌的借用指针，未找到时返回 nullptr。
+    说    明：处理过程中调用 CardRegistry::findCard。
+   ***************************************************************************/
   const CardDefinition* findCard(CardDefinitionId id) const override {
     return testCard && testCard->id == id ? &*testCard
                                           : CardRegistry::findCard(id);
   }
+  /***************************************************************************
+    函数名称：findCharacter
+    功    能：按定义编号查找角色。
+    输入参数：id：待定位的角色定义编号。
+    返 回 值：指向对应角色的借用指针，未找到时返回 nullptr。
+    说    明：遇到不满足条件的输入时提前返回 nullptr。
+   ***************************************************************************/
   const CharacterDefinition* findCharacter(
       CharacterDefinitionId id) const override {
     for (const auto& hero : heroes)
       if (hero.id == id) return &hero;
     return nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemy
+    功    能：按定义编号查找敌人。
+    输入参数：id：待定位的敌人定义编号。
+    返 回 值：指向对应敌人的借用指针，未找到时返回 nullptr。
+    说    明：指针借用 enemies 中的元素，容器重新分配后须重新查找。
+   ***************************************************************************/
   const EnemyDefinition* findEnemy(EnemyDefinitionId id) const override {
     return id == first.id ? &first : id == second.id ? &second : nullptr;
   }
+  /***************************************************************************
+    函数名称：findEnemyPolicy
+    功    能：按定义编号查找敌人策略。
+    输入参数：id：待定位的敌人策略编号。
+    返 回 值：指向对应敌人策略的借用指针，未找到时返回 nullptr。
+    说    明：覆写基类的 findEnemyPolicy 接口。
+   ***************************************************************************/
   const IEnemyPolicy* findEnemyPolicy(EnemyPolicyId id) const override {
     return id == first.policy ? this : nullptr;
   }
+  /***************************************************************************
+    函数名称：findPotion
+    功    能：按定义编号查找药水。
+    输入参数：id：药水定义编号。
+    返 回 值：指向对应药水的借用指针，未找到时返回 nullptr。
+    说    明：以 BattleContent().findPotion(id) 为依据。
+   ***************************************************************************/
   const PotionDefinition* findPotion(PotionDefinitionId id) const override {
     return BattleContent().findPotion(id);
   }
+  /***************************************************************************
+    函数名称：plan
+    功    能：根据当前战斗信息生成敌人行动计划。
+    输入参数：未命名参数：用于规划的只读敌方决策视图；未命名参数：由核心提供的随机源。
+    返 回 值：包含招式和目标的敌方计划。
+    说    明：使用策略接收到的只读信息和随机源，核心负责验证计划。
+   ***************************************************************************/
   EnemyPlan plan(const EnemyDecisionView&, DecisionRandom&) const override {
     return {1, EnemyTargetPolicy::Fixed, {}, {}};
   }
 };
 
+/***************************************************************************
+  类型名称：Fight
+  功    能：保存战斗相关的注册表、战斗、状态帧。
+  说    明：通过 Start、Seat、Choice 提供相关操作。
+ ***************************************************************************/
 struct Fight {
   Registry registry;
   BattleSystem battle{registry};
   BattleFrame frame;
   std::array<ClientSequence, 2> sequence{};
 
+  /***************************************************************************
+    函数名称：Start
+    功    能：启动当前测试场景。
+    输入参数：a：牌组参数 a；b：牌组参数 b，默认为 {}；seed：用于复现随机序列的种子，默认为 0；
+              twoEnemies：是否双敌人，默认为 false；duplicate：是否重复，
+              默认为 false。
+    返 回 值：无。
+    说    明：处理过程中调用 battle.start、Check。
+   ***************************************************************************/
   void Start(const Deck& a, const Deck& b = {}, std::uint64_t seed = 0,
              bool twoEnemies = false, bool duplicate = false) {
     PlayerSetup setup{kA, kIroncladCharacter, 100, 100, a, {}};
@@ -98,12 +207,33 @@ struct Fight {
     frame = std::move(*started.update.frame);
   }
 
+  /***************************************************************************
+    函数名称：Seat
+    功    能：获取席位信息。
+    输入参数：id：玩家身份，默认为 kA。
+    返 回 值：玩家视图的引用。
+    说    明：由 Fight 提供，使用当前实例的状态。
+   ***************************************************************************/
   const PlayerView& Seat(PlayerId id = kA) const {
     return frame.snapshot.players.at(id == kA ? 0 : 1);
   }
+  /***************************************************************************
+    函数名称：Choice
+    功    能：获取选择信息。
+    输入参数：无。
+    返 回 值：选择视图的引用。
+    说    明：以 frame.snapshot.pendingChoice.value() 为依据。
+   ***************************************************************************/
   const ChoiceView& Choice() const {
     return frame.snapshot.pendingChoice.value();
   }
+  /***************************************************************************
+    函数名称：Find
+    功    能：获取卡牌控件。
+    输入参数：definition：卡牌定义编号；owner：玩家身份，默认为 kA。
+    返 回 值：供界面读取的卡牌视图。
+    说    明：处理过程中调用 Seat、Check。
+   ***************************************************************************/
   CardView Find(CardDefinitionId definition, PlayerId owner = kA) const {
     const auto& hand = Seat(owner).hand;
     const auto card =
@@ -113,6 +243,14 @@ struct Fight {
     return *card;
   }
 
+  /***************************************************************************
+    函数名称：Send
+    功    能：发送测试消息。
+    输入参数：p：玩家身份参数；command：待提交的战斗操作；expected：预期结果，
+              默认为 CommandState::Resolved。
+    返 回 值：无。
+    说    明：异常分支抛出 std::runtime_error。
+   ***************************************************************************/
   void Send(PlayerId p, BattleCommand command,
             CommandState expected = CommandState::Resolved) {
     const auto kind = command.index();
@@ -143,6 +281,14 @@ struct Fight {
     }
   }
 
+  /***************************************************************************
+    函数名称：Play
+    功    能：在测试战斗中打出指定卡牌。
+    输入参数：id：卡牌定义编号；player：玩家身份，默认为 kA；expected：预期结果，
+              默认为 CommandState::Resolved。
+    返 回 值：无。
+    说    明：处理过程中调用 Find、registry.findCard、Send。
+   ***************************************************************************/
   void Play(CardDefinitionId id, PlayerId player = kA,
             CommandState expected = CommandState::Resolved) {
     const auto card = Find(id, player);
@@ -154,6 +300,13 @@ struct Fight {
     Send(player, PlayCardCommand{card.id, std::move(targets)}, expected);
   }
 
+  /***************************************************************************
+    函数名称：Events
+    功    能：获取事件信息。
+    输入参数：无。
+    返 回 值：事件。
+    说    明：由 Fight 提供，使用当前实例的状态。
+   ***************************************************************************/
   template <typename Event>
   std::size_t Events() const {
     return std::count_if(frame.events.begin(), frame.events.end(),
@@ -163,6 +316,13 @@ struct Fight {
   }
 };
 
+/***************************************************************************
+  函数名称：Discovery
+  功    能：发现。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、DescribeCardChoice、C。
+ ***************************************************************************/
 void Discovery() {
   constexpr TargetRule generated{TargetDomain::GeneratedCards, 1, 1};
   constexpr TargetRule actualPile{TargetDomain::OwnDraw, 1, 1};
@@ -231,6 +391,13 @@ void Discovery() {
         "Discovery's free cost must expire after the current turn");
 }
 
+/***************************************************************************
+  函数名称：DiscoveryTcp
+  功    能：发现TCP。
+  输入参数：无。
+  返 回 值：无。
+  说    明：纯虚接口，具体行为由派生类提供。
+ ***************************************************************************/
 void DiscoveryTcp() {
   namespace net = cts::network;
   namespace protocol = cts::protocol;
@@ -498,6 +665,13 @@ void DiscoveryTcp() {
   }
 }
 
+/***************************************************************************
+  函数名称：ColorlessPoolAndReplacement
+  功    能：无色牌候选池与替代项。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BattleContent、registry.colorlessPool、Check。
+ ***************************************************************************/
 void ColorlessPoolAndReplacement() {
   const auto& registry = BattleContent();
   const auto pool = registry.colorlessPool(ColorlessPool::AllColorless,
@@ -553,6 +727,13 @@ void ColorlessPoolAndReplacement() {
       "Magnetism+ must generate exactly one base form at turn start, not draw it");
 }
 
+/***************************************************************************
+  函数名称：DamageBlock
+  功    能：伤害格挡。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 game.Start、C、game.Send。
+ ***************************************************************************/
 void DamageBlock() {
   for (const bool upgraded : {false, true}) {
     Fight game;
@@ -579,6 +760,13 @@ void DamageBlock() {
         "C040 must include fully blocked damage");
 }
 
+/***************************************************************************
+  函数名称：AttackPools
+  功    能：攻击候选池。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 calamity.Start、I、C。
+ ***************************************************************************/
 void AttackPools() {
   Fight calamity;
   calamity.Start({{I(1)}, {I(2)}}, {{C(59), true}, {S(1)}, {S(2)}});
@@ -643,6 +831,13 @@ void AttackPools() {
         "each real replayed attack must proc Calamity exactly once");
 }
 
+/***************************************************************************
+  函数名称：CalamityAutoplayReshuffle
+  功    能：灾厄自动出牌重洗。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 I、C、game.Start。
+ ***************************************************************************/
 void CalamityAutoplayReshuffle() {
   // 三个能力包括两次 C013 自动出牌和灾厄。首次耗尽抽牌堆，生成的攻击牌溢出，第二次补牌时再将其洗回。
   Deck deck(14, {I(1)});
@@ -685,8 +880,20 @@ void CalamityAutoplayReshuffle() {
   Check(false, "could not reproduce Calamity's hidden reshuffled acquisition");
 }
 
+/***************************************************************************
+  函数名称：Entropy
+  功    能：随机。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 BattleContent、registry.colorlessPool、Special。
+ ***************************************************************************/
 void Entropy() {
   const auto& registry = BattleContent();
+  /***************************************************************************
+    类型名称：Kind
+    功    能：为类别定义类型别名。
+    说    明：对应 ColorlessPool，用于测试中的类别。
+   ***************************************************************************/
   using Kind = ColorlessPool;
   const auto statuses = registry.colorlessPool(
       Kind::Transform, kIroncladCharacter, false, Special(4));
@@ -756,14 +963,33 @@ void Entropy() {
         "no legal Entropy candidate must skip without blocking the turn");
 }
 
+/***************************************************************************
+  类型名称：TurnStart
+  功    能：封装回合开始所需的参数和推进步骤。
+  说    明：执行器通过 advance 推进该行为，通过上下文访问当前战斗。
+ ***************************************************************************/
 class TurnStart final : public GameAction {
  public:
+  /***************************************************************************
+    函数名称：advance
+    功    能：推进回合开始的当前步骤。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
+    返 回 值：当前步骤的完成、等待、取消或故障结果。
+    说    明：处理过程中调用 QueueCardTriggers。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     QueueCardTriggers(context, EntityId{1}, CardTiming::TurnStart);
     return StepCompleted{};
   }
 };
 
+/***************************************************************************
+  函数名称：FullReturn
+  功    能：已满返回。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 C、BattleContent、I。
+ ***************************************************************************/
 void FullReturn() {
   for (const auto definition : {C(51), C(58)}) {
     for (const auto from :
@@ -806,6 +1032,13 @@ void FullReturn() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行缺失无色牌相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   const std::pair<const char*, void (*)()> tests[] = {
       {"Discovery", Discovery},

@@ -1,7 +1,7 @@
 ﻿/***************************************************************************
   文件名称：GroupEffectAction.h
-  功    能：在实际执行时展开存活目标，支持独立随机单敌。
-  调用关系：EffectResolver 创建，ActionExecutor 逐个执行子动作。
+  功    能：声明用于按目标集合展开一组关联效果的接口和数据类型。
+  调用关系：EffectResolver创建，ActionExecutor逐个执行子动作。
   说    明：只接受已校验基础规格，不允许递归解析或嵌套根链。
  ***************************************************************************/
 #ifndef COCOSTHESPIRE_CLASSES_BATTLE_ACTIONS_GROUP_EFFECT_ACTION_H_
@@ -18,11 +18,13 @@ namespace cts::battle {
 class GroupEffectAction final : public GameAction {
  public:
   /***************************************************************************
-    函数名称：GroupEffectAction / advance
-    功    能：保存值；实际展开并登记子行为。
-    输入参数：actor、spec、targets、card_modifier；context、input。
-    返 回 值：构造无；完成或故障。
-    说    明：不保存跨行为引用，不直接写伤害或状态。
+    函数名称：GroupEffectAction
+    功    能：初始化 GroupEffectAction 对象，接收施放者、规格、目标集合。
+    输入参数：actor：发起效果的实体编号；spec：待解释的效果规格；targets：按选择顺序提供的目标集合；
+              card_modifier：是否应用卡牌修正；card_attack：是否按卡牌攻击处理，
+              默认为 false。
+    返 回 值：无。
+    说    明：由 GroupEffectAction 提供，使用当前实例的状态。
    ***************************************************************************/
   GroupEffectAction(EntityId actor, PrimitiveEffectSpec spec,
                     std::vector<EntityId> targets, bool card_modifier,
@@ -32,6 +34,13 @@ class GroupEffectAction final : public GameAction {
         targets_(std::move(targets)),
         card_modifier_(card_modifier),
         card_attack_(card_attack) {}
+  /***************************************************************************
+    函数名称：advance
+    功    能：重新取得目标，登记有序基础动作。
+    输入参数：context：当前行为访问状态及登记后续效果的上下文；input：首次执行标记、选择结果或跳过标记。
+    返 回 值：完成、取消或内部故障。
+    说    明：覆写基类的 advance 接口。
+   ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput& input) override;
 
  private:

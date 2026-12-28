@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：DiscoveryTests.cpp
+  功    能：验证发现相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，
+            主要使用 FakeBattleCore、HostSession、OnlineBattleClient 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -24,16 +31,43 @@ namespace protocol = cts::protocol;
 
 constexpr protocol::RoomId kDiscoveryRoom{42};
 
+/***************************************************************************
+  类型名称：FakeClock
+  功    能：保存模拟时钟相关的当前时间。
+  说    明：通过 Fn、Advance 提供相关操作。
+ ***************************************************************************/
 struct FakeClock {
   DiscoveryTimePoint now = DiscoveryTimePoint(std::chrono::seconds(10000));
 
+  /***************************************************************************
+    函数名称：Fn
+    功    能：获取函数信息。
+    输入参数：无。
+    返 回 值：发现时钟。
+    说    明：由 FakeClock 提供，使用当前实例的状态。
+   ***************************************************************************/
   DiscoveryClock Fn() {
     return [this]() { return now; };
   }
 
+  /***************************************************************************
+    函数名称：Advance
+    功    能：推进当前测试流程。
+    输入参数：delta：变化量。
+    返 回 值：无。
+    说    明：由 FakeClock 提供，使用当前实例的状态。
+   ***************************************************************************/
   void Advance(std::chrono::milliseconds delta) { now += delta; }
 };
 
+/***************************************************************************
+  函数名称：MakeHost
+  功    能：计算房主会话对象中的构造房主。
+  输入参数：room：房间标识，默认为 kDiscoveryRoom；name：标识对象的名称，
+            默认为 "HostPlayer"。
+  返 回 值：由调用方独占的房主会话对象。
+  说    明：处理过程中调用 TcpSocket::Listen。
+ ***************************************************************************/
 std::unique_ptr<HostSession> MakeHost(protocol::RoomId room = kDiscoveryRoom,
                                       const std::string& name = "HostPlayer") {
   std::string error;
@@ -42,6 +76,13 @@ std::unique_ptr<HostSession> MakeHost(protocol::RoomId room = kDiscoveryRoom,
                                        std::make_unique<FakeBattleCore>());
 }
 
+/***************************************************************************
+  函数名称：LoopbackHostConfig
+  功    能：取得回环房主配置。
+  输入参数：port：通信端口。
+  返 回 值：房间发现配置。
+  说    明：供发现相关用例使用。
+ ***************************************************************************/
 RoomDiscoveryConfig LoopbackHostConfig(std::uint16_t port) {
   RoomDiscoveryConfig config;
   config.bindAddress = "127.0.0.1";
@@ -49,6 +90,13 @@ RoomDiscoveryConfig LoopbackHostConfig(std::uint16_t port) {
   return config;
 }
 
+/***************************************************************************
+  函数名称：LoopbackClientConfig
+  功    能：取得回环客户端配置。
+  输入参数：port：通信端口。
+  返 回 值：房间发现配置。
+  说    明：供发现相关用例使用。
+ ***************************************************************************/
 RoomDiscoveryConfig LoopbackClientConfig(std::uint16_t port) {
   RoomDiscoveryConfig config;
   config.bindAddress = "127.0.0.1";
@@ -57,6 +105,15 @@ RoomDiscoveryConfig LoopbackClientConfig(std::uint16_t port) {
   return config;
 }
 
+/***************************************************************************
+  函数名称：MakeReply
+  功    能：计算发现答复中的构造答复。
+  输入参数：queryId：发现请求的查询编号；roomId：当前房间编号；tcpPort：TCP端口；
+            playerCount：参与人数；phase：当前战斗阶段；roomName：房间名称；
+            hostName：房主显示名称。
+  返 回 值：发现答复。
+  说    明：供发现相关用例使用。
+ ***************************************************************************/
 protocol::DiscoveryReply MakeReply(std::uint64_t queryId, std::uint64_t roomId,
                                    std::uint16_t tcpPort,
                                    std::uint8_t playerCount,
@@ -75,6 +132,14 @@ protocol::DiscoveryReply MakeReply(std::uint64_t queryId, std::uint64_t roomId,
   return reply;
 }
 
+/***************************************************************************
+  函数名称：ReceiveQuery
+  功    能：接收查询。
+  输入参数：socket：本次连接使用的套接字；query：房间发现请求；sourceAddress：数据报来源地址；
+            sourcePort：数据报来源端口；timeoutMs：等待上限，单位为毫秒，默认为 2000。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 socket.ReceiveFrom、protocol::DecodeDiscoveryPacket。
+ ***************************************************************************/
 bool ReceiveQuery(UdpSocket& socket, protocol::DiscoveryQuery& query,
                   std::string& sourceAddress, std::uint16_t& sourcePort,
                   int timeoutMs = 2000) {
@@ -100,6 +165,13 @@ bool ReceiveQuery(UdpSocket& socket, protocol::DiscoveryQuery& query,
   return false;
 }
 
+/***************************************************************************
+  函数名称：ExpectNoPacket
+  功    能：预期无数据包。
+  输入参数：socket：本次连接使用的套接字；waitMs：等待Ms。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 socket.ReceiveFrom。
+ ***************************************************************************/
 bool ExpectNoPacket(UdpSocket& socket, int waitMs) {
   std::uint8_t buffer[1024] = {};
   const auto deadline =
@@ -121,6 +193,13 @@ bool ExpectNoPacket(UdpSocket& socket, int waitMs) {
   return true;
 }
 
+/***************************************************************************
+  函数名称：DrainPackets
+  功    能：取得排空数据包。
+  输入参数：socket：本次连接使用的套接字；timeoutMs：等待上限，单位为毫秒。
+  返 回 值：字节列表列表。
+  说    明：处理过程中调用 socket.ReceiveFrom。
+ ***************************************************************************/
 std::vector<std::vector<std::uint8_t>> DrainPackets(UdpSocket& socket,
                                                     int timeoutMs) {
   std::vector<std::vector<std::uint8_t>> packets;
@@ -147,6 +226,13 @@ std::vector<std::vector<std::uint8_t>> DrainPackets(UdpSocket& socket,
   return packets;
 }
 
+/***************************************************************************
+  函数名称：SendReply
+  功    能：发送答复。
+  输入参数：responder：响应方；address：对端地址；port：通信端口；reply：本次答复。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 protocol::EncodeDiscoveryReply、responder.SendTo。
+ ***************************************************************************/
 bool SendReply(UdpSocket& responder, const std::string& address,
                std::uint16_t port, const protocol::DiscoveryReply& reply) {
   std::vector<std::uint8_t> bytes;
@@ -158,6 +244,14 @@ bool SendReply(UdpSocket& responder, const std::string& address,
          static_cast<int>(bytes.size());
 }
 
+/***************************************************************************
+  函数名称：SendQueryPacket
+  功    能：发送查询数据包。
+  输入参数：socket：本次连接使用的套接字；address：对端地址；port：通信端口；
+            queryId：发现请求的查询编号。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 protocol::EncodeDiscoveryQuery、socket.SendTo。
+ ***************************************************************************/
 bool SendQueryPacket(UdpSocket& socket, const std::string& address,
                      std::uint16_t port, std::uint64_t queryId) {
   protocol::DiscoveryQuery query;
@@ -171,6 +265,14 @@ bool SendQueryPacket(UdpSocket& socket, const std::string& address,
          static_cast<int>(bytes.size());
 }
 
+/***************************************************************************
+  函数名称：PumpDiscovery
+  功    能：轮询发现。
+  输入参数：host：房主；client：客户端；done：是否已经完成；timeoutMs：等待上限，单位为毫秒，
+            默认为 2000。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 host.Poll、client.Poll、done。
+ ***************************************************************************/
 template <typename Done>
 bool PumpDiscovery(RoomDiscoveryHost& host, RoomDiscoveryClient& client,
                    Done done, int timeoutMs = 2000) {
@@ -189,6 +291,13 @@ bool PumpDiscovery(RoomDiscoveryHost& host, RoomDiscoveryClient& client,
   }
 }
 
+/***************************************************************************
+  函数名称：PumpClient
+  功    能：轮询客户端。
+  输入参数：client：客户端；done：是否已经完成；timeoutMs：等待上限，单位为毫秒，默认为 2000。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 client.Poll、done。
+ ***************************************************************************/
 template <typename Done>
 bool PumpClient(RoomDiscoveryClient& client, Done done, int timeoutMs = 2000) {
   const auto deadline =
@@ -205,6 +314,13 @@ bool PumpClient(RoomDiscoveryClient& client, Done done, int timeoutMs = 2000) {
   }
 }
 
+/***************************************************************************
+  函数名称：TestUdpSocketBasics
+  功    能：验证UDP套接字基础的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 UdpSocket::Bind、Check、receiver.IsValid。
+ ***************************************************************************/
 void TestUdpSocketBasics() {
   std::string error;
   UdpSocket receiver = UdpSocket::Bind("127.0.0.1", 0, false, &error);
@@ -259,6 +375,13 @@ void TestUdpSocketBasics() {
         "broadcast list starts with limited broadcast");
 }
 
+/***************************************************************************
+  函数名称：TestHostLifecycleAndPortConflict
+  功    能：验证房主生命周期与端口冲突的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 MakeHost、LoopbackHostConfig、Check。
+ ***************************************************************************/
 void TestHostLifecycleAndPortConflict() {
   std::unique_ptr<HostSession> session = MakeHost();
   RoomDiscoveryHost host(LoopbackHostConfig(0));
@@ -302,6 +425,13 @@ void TestHostLifecycleAndPortConflict() {
         "host start rejects session without TCP listener");
 }
 
+/***************************************************************************
+  函数名称：TestLiveHostAndClientDiscovery
+  功    能：验证存活房主与客户端发现的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 MakeHost、LoopbackHostConfig、Check。
+ ***************************************************************************/
 void TestLiveHostAndClientDiscovery() {
   std::unique_ptr<HostSession> session = MakeHost();
   RoomDiscoveryConfig hostConfig = LoopbackHostConfig(0);
@@ -402,6 +532,13 @@ void TestLiveHostAndClientDiscovery() {
   host.Stop();
 }
 
+/***************************************************************************
+  函数名称：TestScriptedResponderCacheAndDedupe
+  功    能：验证预设响应方缓存与去重的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 UdpSocket::Bind、Check、responder.IsValid。
+ ***************************************************************************/
 void TestScriptedResponderCacheAndDedupe() {
   std::string error;
   UdpSocket responder = UdpSocket::Bind("127.0.0.1", 0, false, &error);
@@ -507,6 +644,13 @@ void TestScriptedResponderCacheAndDedupe() {
   client.Stop();
 }
 
+/***************************************************************************
+  函数名称：TestMultipleClientsEphemeralPorts
+  功    能：验证多个客户端短暂端口的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 UdpSocket::Bind、Check、responder.IsValid。
+ ***************************************************************************/
 void TestMultipleClientsEphemeralPorts() {
   std::string error;
   UdpSocket responder = UdpSocket::Bind("127.0.0.1", 0, false, &error);
@@ -558,6 +702,13 @@ void TestMultipleClientsEphemeralPorts() {
   second.Stop();
 }
 
+/***************************************************************************
+  函数名称：TestAutoQueryRefreshThrottle
+  功    能：验证自动查询刷新限流的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 UdpSocket::Bind、LoopbackClientConfig、responder.LocalPort。
+ ***************************************************************************/
 void TestAutoQueryRefreshThrottle() {
   std::string error;
   UdpSocket responder = UdpSocket::Bind("127.0.0.1", 0, false, &error);
@@ -630,6 +781,13 @@ void TestAutoQueryRefreshThrottle() {
   client.Stop();
 }
 
+/***************************************************************************
+  函数名称：TestTtlAndDuplicateRefresh
+  功    能：验证生存时间与重复刷新的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 UdpSocket::Bind、LoopbackClientConfig、responder.LocalPort。
+ ***************************************************************************/
 void TestTtlAndDuplicateRefresh() {
   std::string error;
   UdpSocket responder = UdpSocket::Bind("127.0.0.1", 0, false, &error);
@@ -689,6 +847,13 @@ void TestTtlAndDuplicateRefresh() {
   client2.Stop();
 }
 
+/***************************************************************************
+  函数名称：TestOlderAndExpiredQueryReplies
+  功    能：验证较早与过期查询答复的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 UdpSocket::Bind、LoopbackClientConfig、responder.LocalPort。
+ ***************************************************************************/
 void TestOlderAndExpiredQueryReplies() {
   std::string error;
   UdpSocket responder = UdpSocket::Bind("127.0.0.1", 0, false, &error);
@@ -780,6 +945,13 @@ void TestOlderAndExpiredQueryReplies() {
   client2.Stop();
 }
 
+/***************************************************************************
+  函数名称：TestCacheCapacityAndEviction
+  功    能：验证缓存容量与移除的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 UdpSocket::Bind、LoopbackClientConfig、responder.LocalPort。
+ ***************************************************************************/
 void TestCacheCapacityAndEviction() {
   std::string error;
   UdpSocket responder = UdpSocket::Bind("127.0.0.1", 0, false, &error);
@@ -829,6 +1001,13 @@ void TestCacheCapacityAndEviction() {
   client.Stop();
 }
 
+/***************************************************************************
+  函数名称：TestMaxPacketsPerPoll
+  功    能：验证最大数据包每轮询的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 UdpSocket::Bind、LoopbackClientConfig、responder.LocalPort。
+ ***************************************************************************/
 void TestMaxPacketsPerPoll() {
   std::string error;
   UdpSocket responder = UdpSocket::Bind("127.0.0.1", 0, false, &error);
@@ -860,6 +1039,13 @@ void TestMaxPacketsPerPoll() {
   client.Stop();
 }
 
+/***************************************************************************
+  函数名称：TestHostRateLimitsAndMalformed
+  功    能：验证房主比率限制与格式错误的处理结果。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 MakeHost、LoopbackHostConfig、clock.Fn。
+ ***************************************************************************/
 void TestHostRateLimitsAndMalformed() {
   std::unique_ptr<HostSession> session = MakeHost();
   FakeClock clock;
@@ -960,6 +1146,13 @@ void TestHostRateLimitsAndMalformed() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：RunDiscoveryTests
+  功    能：执行发现测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 TestUdpSocketBasics、TestHostLifecycleAndPortConflict、TestLiveHostAndClientDiscovery。
+ ***************************************************************************/
 bool RunDiscoveryTests() {
   TestUdpSocketBasics();
   TestHostLifecycleAndPortConflict();

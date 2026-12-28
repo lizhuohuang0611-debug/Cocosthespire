@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：Ronin.cpp
+  功    能：实现构造浪人卡牌的专注、攻击和回合效果。
+  调用关系：由游戏内容模块编译，主要使用 Definitions 中的声明。
+  说    明：本文件属于游戏内容模块，负责构造浪人卡牌的专注、攻击和回合效果。
+ ***************************************************************************/
 #include "Content/Cards/Definitions.h"
 
 namespace cts::content::cards {
@@ -13,17 +19,39 @@ using battle::CardResponse;
 using battle::CardTiming;
 using battle::CardTriggerSpec;
 
+/***************************************************************************
+  函数名称：FocusHit
+  功    能：构造专注命中的效果规格。
+  输入参数：amount：本次数值变化量；multiplier：以十分之一为单位的倍率分子。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec FocusHit(int amount, int multiplier) {
   return {TargetBinding::CommandTargets,
           battle::DealDamageSpec{amount, multiplier}};
 }
 
+/***************************************************************************
+  函数名称：NextRoundEnergy
+  功    能：构造下一项轮次能量的效果规格。
+  输入参数：amount：本次数值变化量。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec NextRoundEnergy(int amount) {
   return {TargetBinding::Actor,
           CardTriggerSpec{CardTiming::TurnStart, CardResponse::Energy, amount,
                           battle::CardClass::Other, 1, 1, true}};
 }
 
+/***************************************************************************
+  函数名称：RoninPower
+  功    能：构造浪人能力的效果规格。
+  输入参数：response：触发后的响应方式；amount：本次数值变化量；upgraded：是否使用升级形态，
+            默认为 false。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec RoninPower(CardResponse response, int amount,
                                bool upgraded = false) {
   CardTriggerSpec spec{CardTiming::Immediate, response, amount};
@@ -33,6 +61,13 @@ PrimitiveEffectSpec RoninPower(CardResponse response, int amount,
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：Ronin
+  功    能：登记浪人的卡牌条目。
+  输入参数：cards：参与处理的卡牌集合。
+  返 回 值：无。
+  说    明：处理过程中调用 cards.Add、Enemy、Hit。
+ ***************************************************************************/
 void Ronin(Pool cards) {
   cards.Add(1, "打击", Attack, Basic, Enemy(1, {Hit(6)}), Enemy(1, {Hit(9)}));
   cards.Add(2, "防御", Skill, Basic, Self(1, {Block(5)}), Self(1, {Block(8)}));

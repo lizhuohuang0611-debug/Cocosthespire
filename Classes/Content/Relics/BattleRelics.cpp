@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：BattleRelics.cpp
+  功    能：实现查询可用于战斗的遗物定义及触发规则。
+  调用关系：BattleContent、RelicPool、BattleRelicTests 引用本文件的实现，
+            主要使用 CardCatalog、BossRewards、RelicCatalog 中的声明。
+  说    明：对应 BattleRelics.h 的接口，文件内辅助逻辑服务于查询可用于战斗的遗物定义及触发规则。
+ ***************************************************************************/
 #include "Content/Relics/BattleRelics.h"
 
 #include <cstdint>
@@ -19,7 +26,19 @@ constexpr ContentRuleId kWhiteRobe{5005}, kRampart{5006}, kNormalDraw{5007},
     kGiantPillow{5008};
 constexpr ContentRuleId kSnakeEye{5009}, kBell{5011};  // 5010 为初始遗物心眼。
 
+/***************************************************************************
+  类型名称：WhiteRobe
+  功    能：组织白色长袍的评估。
+  说    明：继承 IContentRule，实现 evaluate。
+ ***************************************************************************/
 struct WhiteRobe final : IContentRule {
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -30,7 +49,19 @@ struct WhiteRobe final : IContentRule {
   }
 };
 
+/***************************************************************************
+  类型名称：Rampart
+  功    能：组织壁垒的评估。
+  说    明：继承 IContentRule，实现 evaluate。
+ ***************************************************************************/
 struct Rampart final : IContentRule {
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -42,7 +73,19 @@ struct Rampart final : IContentRule {
   }
 };
 
+/***************************************************************************
+  类型名称：NormalDraw
+  功    能：组织常规抽牌的评估。
+  说    明：继承 IContentRule，实现 evaluate。
+ ***************************************************************************/
 struct NormalDraw final : IContentRule {
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -56,7 +99,19 @@ struct NormalDraw final : IContentRule {
   }
 };
 
+/***************************************************************************
+  类型名称：SnakeEye
+  功    能：组织蛇眼睛的评估。
+  说    明：继承 IContentRule，实现 evaluate。
+ ***************************************************************************/
 struct SnakeEye final : IContentRule {
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -68,7 +123,19 @@ struct SnakeEye final : IContentRule {
   }
 };
 
+/***************************************************************************
+  类型名称：Bell
+  功    能：组织铃铛的评估。
+  说    明：继承 IContentRule，实现 evaluate。
+ ***************************************************************************/
 struct Bell final : IContentRule {
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -79,7 +146,19 @@ struct Bell final : IContentRule {
   }
 };
 
+/***************************************************************************
+  类型名称：GiantPillow
+  功    能：组织巨人枕头的评估。
+  说    明：继承 IContentRule，实现 evaluate。
+ ***************************************************************************/
 struct GiantPillow final : IContentRule {
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -90,7 +169,19 @@ struct GiantPillow final : IContentRule {
   }
 };
 
+/***************************************************************************
+  类型名称：DrawOnEmpty
+  功    能：组织抽牌处理空的评估。
+  说    明：继承 IContentRule，实现 evaluate。
+ ***************************************************************************/
 struct DrawOnEmpty final : IContentRule {
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -102,11 +193,30 @@ struct DrawOnEmpty final : IContentRule {
   }
 };
 
+/***************************************************************************
+  函数名称：Enemies
+  功    能：获取敌人信息。
+  输入参数：status：状态效果；stacks：本次涉及的状态层数。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：用于游戏内容中的查询可用于战斗的遗物定义及触发规则。
+ ***************************************************************************/
 PrimitiveEffectSpec Enemies(StatusTypeId status, int stacks) {
   return {TargetBinding::AllLivingEnemies, ApplyStatusSpec{status, stacks}};
 }
 
+/***************************************************************************
+  类型名称：RoundBlock
+  功    能：组织轮次格挡的评估。
+  说    明：继承 IContentRule，实现 evaluate。
+ ***************************************************************************/
 struct RoundBlock final : IContentRule {
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -118,7 +228,19 @@ struct RoundBlock final : IContentRule {
   }
 };
 
+/***************************************************************************
+  类型名称：BlockIfNone
+  功    能：组织格挡在条件满足时无的评估。
+  说    明：继承 IContentRule，实现 evaluate。
+ ***************************************************************************/
 struct BlockIfNone final : IContentRule {
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -133,7 +255,19 @@ struct BlockIfNone final : IContentRule {
   }
 };
 
+/***************************************************************************
+  类型名称：HandBlock
+  功    能：组织手牌格挡的评估。
+  说    明：继承 IContentRule，实现 evaluate。
+ ***************************************************************************/
 struct HandBlock final : IContentRule {
+  /***************************************************************************
+    函数名称：evaluate
+    功    能：根据效果上下文计算基础效果序列。
+    输入参数：view：待补充的公开视图；args：32 位有符号整数列表参数。
+    返 回 值：按执行顺序组织的效果规格列表。
+    说    明：由调用方解释生成的规格并执行实际结算。
+   ***************************************************************************/
   std::vector<PrimitiveEffectSpec> evaluate(
       const EffectReadView& view,
       const std::vector<std::int32_t>& args) const override {
@@ -145,17 +279,38 @@ struct HandBlock final : IContentRule {
   }
 };
 
+/***************************************************************************
+  函数名称：On
+  功    能：获取处理信息。
+  输入参数：id：遗物定义编号；point：当前处理位置；effect：当前效果；priority：优先级，默认为 0。
+  返 回 值：遗物及其触发配置。
+  说    明：用 std::move 转移传入数据，避免复制。
+ ***************************************************************************/
 RelicDefinition On(RelicDefinitionId id, HookPoint point, EffectSpec effect,
                    int priority = 0) {
   return {id, {{point, priority, {std::move(effect)}}}};
 }
 
+/***************************************************************************
+  函数名称：BossEnergy
+  功    能：取得首领能量。
+  输入参数：number：池内编号。
+  返 回 值：遗物及其触发配置。
+  说    明：处理过程中调用 On、GeneralBossRelicId。
+ ***************************************************************************/
 RelicDefinition BossEnergy(std::uint8_t number) {
   return On(GeneralBossRelicId(number), HookPoint::TurnStarting,
             PrimitiveEffectSpec{TargetBinding::Actor, GainEnergySpec{1}});
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：FindBattleRelic
+  功    能：查找战斗遗物。
+  输入参数：id：遗物定义编号。
+  返 回 值：遗物及其触发配置指针，未找到时返回 nullptr。
+  说    明：处理过程中调用 On、CommonRelic、Enemies。
+ ***************************************************************************/
 const battle::RelicDefinition* FindBattleRelic(battle::RelicDefinitionId id) {
   static const RelicDefinition relics[] = {
       On(CommonRelic(1), HookPoint::TurnStarting,
@@ -232,6 +387,13 @@ const battle::RelicDefinition* FindBattleRelic(battle::RelicDefinitionId id) {
   return nullptr;
 }
 
+/***************************************************************************
+  函数名称：FindRelicRule
+  功    能：查找遗物规则。
+  输入参数：id：待定位的内容规则编号。
+  返 回 值：I内容规则指针，未找到时返回 nullptr。
+  说    明：遇到不满足条件的输入时提前返回 nullptr。
+ ***************************************************************************/
 const battle::IContentRule* FindRelicRule(battle::ContentRuleId id) {
   static const RoundBlock roundBlock;
   static const BlockIfNone blockIfNone;

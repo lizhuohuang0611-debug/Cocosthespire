@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：RunStatisticsCodecTests.cpp
+  功    能：验证执行统计编解码相关的行为和边界条件。
+  调用关系：由测试目标编译，通过用例调用被测接口，主要使用 RunStatistics 中的声明。
+  说    明：通过构造测试输入并核对结果检查测试用例。
+ ***************************************************************************/
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -8,10 +14,24 @@ namespace {
 using namespace cts::content;
 using namespace cts::battle;
 
+/***************************************************************************
+  函数名称：Check
+  功    能：核对测试条件并报告失败信息。
+  输入参数：condition：本次检查是否通过；message：用于定位测试用例的提示文本。
+  返 回 值：无。
+  说    明：断言失败时抛出异常，由测试入口报告失败。
+ ***************************************************************************/
 void Check(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
 
+/***************************************************************************
+  函数名称：Codec
+  功    能：编解码。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 EncodeRunStatistics、DecodeRunStatistics、Check。
+ ***************************************************************************/
 void Codec() {
   const DeckEntry strike{CardDefinitionId{65537}, true};
   RunStatistics recap;
@@ -106,6 +126,13 @@ void Codec() {
   recap.fights.push_back(recap.fights.front());
   Check(EncodeRunStatistics(recap).empty(), "duplicate fight IDs are rejected");
 }
+/***************************************************************************
+  函数名称：AbandonedCodec
+  功    能：已放弃编解码。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 Check、IsTerminalRun、EncodeRunStatistics。
+ ***************************************************************************/
 void AbandonedCodec() {
   RunStatistics recap;
   recap.id = "abandoned";
@@ -189,6 +216,13 @@ void AbandonedCodec() {
         "an abandoned run cannot still have an active fight");
 }
 
+/***************************************************************************
+  函数名称：LegacyCodec
+  功    能：旧版编解码。
+  输入参数：无。
+  返 回 值：无。
+  说    明：处理过程中调用 write、DecodeRunStatistics、Check。
+ ***************************************************************************/
 void LegacyCodec() {
   std::string old = "CTSREC1";
   const auto write = [&](std::uint64_t value, unsigned bytes) {
@@ -226,6 +260,13 @@ void LegacyCodec() {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：main
+  功    能：执行执行统计编解码相关的测试用例。
+  输入参数：无。
+  返 回 值：全部检查通过时返回零，失败时返回非零退出码。
+  说    明：由测试程序入口调用各组用例，进程退出码用于向 CTest 报告结果。
+ ***************************************************************************/
 int main() {
   try {
     Codec();

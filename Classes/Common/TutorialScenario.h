@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：TutorialScenario.h
+  功    能：提供教程路线与战斗配置。
+  调用关系：GameSession、SceneRouter、TutorialController 引用本文件的声明，
+            主要使用 EventCatalog、PotionCatalog 中的声明。
+  说    明：使用 EventCatalog、PotionCatalog 定义的类型表达应用公共层数据。
+ ***************************************************************************/
 #pragma once
 
 #include "Content/Events/EventCatalog.h"

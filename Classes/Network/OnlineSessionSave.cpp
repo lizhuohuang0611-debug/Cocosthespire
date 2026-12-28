@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：OnlineSessionSave.cpp
+  功    能：实现保存和恢复多人会话及访客重连信息。
+  调用关系：OnlineLobby、OnlineSessionSaveTests 引用本文件的实现，
+            主要使用 ReconnectCredential、Codec 中的声明。
+  说    明：对应 OnlineSessionSave.h 的接口，文件内辅助逻辑服务于保存和恢复多人会话及访客重连信息。
+ ***************************************************************************/
 #include "Network/OnlineSessionSave.h"
 
 #include <algorithm>
@@ -30,59 +37,160 @@ constexpr std::size_t kMaxCheckpointBytes = 4u * 1024u * 1024u;
 constexpr const char* kHostFileName = "cts_multi_host.dat";
 constexpr const char* kGuestFileName = "cts_multi_guest.dat";
 
+/***************************************************************************
+  类型名称：SaveWriter
+  功    能：保存存档写入器相关的字节。
+  说    明：通过 U8、U16、U32 提供相关操作。
+ ***************************************************************************/
 class SaveWriter {
  public:
+  /***************************************************************************
+    函数名称：U8
+    功    能：写入单字节整数。
+    输入参数：value：待处理的值。
+    返 回 值：无。
+    说    明：由 SaveWriter 提供，使用当前实例的状态。
+   ***************************************************************************/
   void U8(std::uint8_t value) { bytes_.push_back(value); }
 
+  /***************************************************************************
+    函数名称：U16
+    功    能：写入16 位无符号整数。
+    输入参数：value：待处理的值。
+    返 回 值：无。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   void U16(std::uint16_t value) {
     for (int i = 0; i < 2; ++i) {
       bytes_.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFu));
     }
   }
 
+  /***************************************************************************
+    函数名称：U32
+    功    能：写入32 位无符号整数。
+    输入参数：value：待处理的值。
+    返 回 值：无。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   void U32(std::uint32_t value) {
     for (int i = 0; i < 4; ++i) {
       bytes_.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFu));
     }
   }
 
+  /***************************************************************************
+    函数名称：U64
+    功    能：写入64 位无符号整数。
+    输入参数：value：待处理的值。
+    返 回 值：无。
+    说    明：按容器中的顺序逐项处理。
+   ***************************************************************************/
   void U64(std::uint64_t value) {
     for (int i = 0; i < 8; ++i) {
       bytes_.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFu));
     }
   }
 
+  /***************************************************************************
+    函数名称：Bool
+    功    能：写入布尔标记。
+    输入参数：value：是否待编码的布尔值。
+    返 回 值：无。
+    说    明：处理过程中调用 U8。
+   ***************************************************************************/
   void Bool(bool value) { U8(value ? 1 : 0); }
 
+  /***************************************************************************
+    函数名称：Text
+    功    能：写入文本。
+    输入参数：text：待处理的文本。
+    返 回 值：无。
+    说    明：处理过程中调用 U32、Raw。
+   ***************************************************************************/
   void Text(const std::string& text) {
     U32(static_cast<std::uint32_t>(text.size()));
     Raw(reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
   }
 
+  /***************************************************************************
+    函数名称：Raw
+    功    能：写入原始字节。
+    输入参数：data：输入字节缓冲区的起始地址；size：输入数据的字节数。
+    返 回 值：无。
+    说    明：由 SaveWriter 提供，使用当前实例的状态。
+   ***************************************************************************/
   void Raw(const std::uint8_t* data, std::size_t size) {
     bytes_.insert(bytes_.end(), data, data + size);
   }
 
+  /***************************************************************************
+    函数名称：Bytes
+    功    能：写入字节序列。
+    输入参数：data：输入字节缓冲区的起始地址。
+    返 回 值：无。
+    说    明：处理过程中调用 U32、Raw。
+   ***************************************************************************/
   void Bytes(const std::vector<std::uint8_t>& data) {
     U32(static_cast<std::uint32_t>(data.size()));
     Raw(data.data(), data.size());
   }
 
+  /***************************************************************************
+    函数名称：Take
+    功    能：移交已写入的存档数据。
+    输入参数：无。
+    返 回 值：字节列表。
+    说    明：以 std::move(bytes_) 为依据。
+   ***************************************************************************/
   std::vector<std::uint8_t> Take() { return std::move(bytes_); }
 
  private:
   std::vector<std::uint8_t> bytes_;
 };
 
+/***************************************************************************
+  类型名称：SaveReader
+  功    能：保存存档读取器相关的尺寸、pos、成功。
+  说    明：通过 Ok、Remaining、U8 提供相关操作。
+ ***************************************************************************/
 class SaveReader {
  public:
+  /***************************************************************************
+    函数名称：SaveReader
+    功    能：初始化 SaveReader 对象，接收数据、尺寸。
+    输入参数：data：输入字节缓冲区的起始地址；size：输入数据的字节数。
+    返 回 值：无。
+    说    明：由 SaveReader 提供，使用当前实例的状态。
+   ***************************************************************************/
   SaveReader(const std::uint8_t* data, std::size_t size)
       : data_(data), size_(size) {}
 
+  /***************************************************************************
+    函数名称：Ok
+    功    能：计算标志中的读取成功。
+    输入参数：无。
+    返 回 值：条件成立时为 true，否则为 false。
+    说    明：直接访问成员 ok_。
+   ***************************************************************************/
   bool Ok() const { return ok_; }
 
+  /***************************************************************************
+    函数名称：Remaining
+    功    能：查询存档中尚未读取的字节数。
+    输入参数：无。
+    返 回 值：剩余。
+    说    明：由 SaveReader 提供，使用当前实例的状态。
+   ***************************************************************************/
   std::size_t Remaining() const { return ok_ ? size_ - pos_ : 0; }
 
+  /***************************************************************************
+    函数名称：U8
+    功    能：读取单字节整数。
+    输入参数：无。
+    返 回 值：本次读取的单字节整数。
+    说    明：处理过程中调用 Require。
+   ***************************************************************************/
   std::uint8_t U8() {
     if (!Require(1)) {
       return 0;
@@ -90,6 +198,13 @@ class SaveReader {
     return data_[pos_++];
   }
 
+  /***************************************************************************
+    函数名称：U16
+    功    能：读取16 位无符号整数。
+    输入参数：无。
+    返 回 值：本次读取的16 位无符号整数。
+    说    明：处理过程中调用 Require。
+   ***************************************************************************/
   std::uint16_t U16() {
     if (!Require(2)) {
       return 0;
@@ -100,6 +215,13 @@ class SaveReader {
     return static_cast<std::uint16_t>(low | (high << 8));
   }
 
+  /***************************************************************************
+    函数名称：U32
+    功    能：读取32 位无符号整数。
+    输入参数：无。
+    返 回 值：本次读取的32 位无符号整数。
+    说    明：处理过程中调用 Require。
+   ***************************************************************************/
   std::uint32_t U32() {
     if (!Require(4)) {
       return 0;
@@ -114,6 +236,13 @@ class SaveReader {
     return value;
   }
 
+  /***************************************************************************
+    函数名称：U64
+    功    能：读取64 位无符号整数。
+    输入参数：无。
+    返 回 值：本次读取的64 位无符号整数。
+    说    明：处理过程中调用 Require。
+   ***************************************************************************/
   std::uint64_t U64() {
     if (!Require(8)) {
       return 0;
@@ -128,6 +257,13 @@ class SaveReader {
     return value;
   }
 
+  /***************************************************************************
+    函数名称：Bool
+    功    能：读取布尔标记。
+    输入参数：无。
+    返 回 值：本次读取的布尔标记。
+    说    明：以 raw == 1 为依据，返回值随当前状态变化。
+   ***************************************************************************/
   bool Bool() {
     const std::uint8_t raw = U8();
     if (raw > 1) {
@@ -136,6 +272,13 @@ class SaveReader {
     return raw == 1;
   }
 
+  /***************************************************************************
+    函数名称：Text
+    功    能：计算字符串中的读取文本。
+    输入参数：无。
+    返 回 值：本次读取的文本。
+    说    明：处理过程中调用 U32、Remaining。
+   ***************************************************************************/
   std::string Text() {
     const std::uint32_t length = U32();
     if (!ok_ || length > kMaxSaveStringBytes || length > Remaining()) {
@@ -147,6 +290,13 @@ class SaveReader {
     return text;
   }
 
+  /***************************************************************************
+    函数名称：Bytes
+    功    能：读取字节序列。
+    输入参数：maxBytes：最大字节。
+    返 回 值：本次读取的字节序列。
+    说    明：处理过程中调用 U32、Remaining。
+   ***************************************************************************/
   std::vector<std::uint8_t> Bytes(std::size_t maxBytes) {
     const std::uint32_t length = U32();
     if (!ok_ || length > maxBytes || length > Remaining()) {
@@ -159,6 +309,13 @@ class SaveReader {
   }
 
  private:
+  /***************************************************************************
+    函数名称：Require
+    功    能：要求。
+    输入参数：count：本次处理的数量。
+    返 回 值：操作成功时为 true，否则为 false。
+    说    明：遇到不满足条件的输入时提前返回 false。
+   ***************************************************************************/
   bool Require(std::size_t count) {
     if (!ok_ || count > size_ - pos_) {
       ok_ = false;
@@ -173,6 +330,13 @@ class SaveReader {
   bool ok_ = true;
 };
 
+/***************************************************************************
+  函数名称：Crc32
+  功    能：取得校验值32。
+  输入参数：data：输入字节缓冲区的起始地址；size：输入数据的字节数。
+  返 回 值：校验值32。
+  说    明：用于联机中的保存和恢复多人会话及访客重连信息。
+ ***************************************************************************/
 std::uint32_t Crc32(const std::uint8_t* data, std::size_t size) {
   std::uint32_t crc = 0xFFFFFFFFu;
   for (std::size_t i = 0; i < size; ++i) {
@@ -184,6 +348,13 @@ std::uint32_t Crc32(const std::uint8_t* data, std::size_t size) {
   return ~crc;
 }
 
+/***************************************************************************
+  函数名称：SetError
+  功    能：设置错误。
+  输入参数：error：错误信息的输出位置；message：错误提示或待处理的消息。
+  返 回 值：无。
+  说    明：用于联机中的保存和恢复多人会话及访客重连信息。
+ ***************************************************************************/
 void SetError(std::string* error, const std::string& message) {
   if (error != nullptr) {
     *error = message;
@@ -193,6 +364,13 @@ void SetError(std::string* error, const std::string& message) {
 // 此字段标识存档负载布局，v26 大厅握手不改变该布局。
 constexpr std::uint32_t kOnlineSavePayloadVersion = 25;
 
+/***************************************************************************
+  函数名称：WrapFile
+  功    能：取得封装文件。
+  输入参数：magic：文本参数；payload：待传输的消息内容。
+  返 回 值：字节列表。
+  说    明：处理过程中调用 writer.Raw、writer.U32、Crc32。
+ ***************************************************************************/
 std::vector<std::uint8_t> WrapFile(const char magic[8],
                                    const std::vector<std::uint8_t>& payload) {
   SaveWriter writer;
@@ -205,6 +383,14 @@ std::vector<std::uint8_t> WrapFile(const char magic[8],
   return writer.Take();
 }
 
+/***************************************************************************
+  函数名称：UnwrapFile
+  功    能：提取文件。
+  输入参数：bytes：待处理的字节序列；magic：文本参数；payload：待传输的消息内容；
+            error：错误信息的输出位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 SetError、reader.U32、reader.Ok。
+ ***************************************************************************/
 bool UnwrapFile(const std::vector<std::uint8_t>& bytes, const char magic[8],
                 std::vector<std::uint8_t>& payload, std::string* error) {
   if (bytes.size() < kFileHeaderBytes || bytes.size() > kMaxSaveFileBytes) {
@@ -241,6 +427,13 @@ bool UnwrapFile(const std::vector<std::uint8_t>& bytes, const char magic[8],
   return true;
 }
 
+/***************************************************************************
+  函数名称：ReadFileBytes
+  功    能：读取文件字节。
+  输入参数：path：目标文件路径；bytes：待处理的字节序列。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 bytes.assign、stream.bad。
+ ***************************************************************************/
 bool ReadFileBytes(const std::string& path, std::vector<std::uint8_t>& bytes) {
   const std::filesystem::path fsPath = std::filesystem::u8path(path);
   std::error_code ec;
@@ -256,6 +449,13 @@ bool ReadFileBytes(const std::string& path, std::vector<std::uint8_t>& bytes) {
   return !stream.bad();
 }
 
+/***************************************************************************
+  函数名称：WriteFileBytesDurable
+  功    能：写入文件字节持久化。
+  输入参数：path：目标文件路径；bytes：待处理的字节序列。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 CreateFileW、WriteFile、FlushFileBuffers。
+ ***************************************************************************/
 bool WriteFileBytesDurable(const std::filesystem::path& path,
                            const std::vector<std::uint8_t>& bytes) {
 #if defined(_WIN32)
@@ -295,6 +495,13 @@ bool WriteFileBytesDurable(const std::filesystem::path& path,
 #endif
 }
 
+/***************************************************************************
+  函数名称：ReplaceFileAtomically
+  功    能：替换文件原子写入。
+  输入参数：from：起始位置；to：目标位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 MoveFileExW。
+ ***************************************************************************/
 bool ReplaceFileAtomically(const std::filesystem::path& from,
                            const std::filesystem::path& to) {
 #if defined(_WIN32)
@@ -307,6 +514,13 @@ bool ReplaceFileAtomically(const std::filesystem::path& from,
 #endif
 }
 
+/***************************************************************************
+  函数名称：CopyFileBytes
+  功    能：复制文件字节。
+  输入参数：from：起始位置；to：目标位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ReadFileBytes、from.u8string、WriteFileBytesDurable。
+ ***************************************************************************/
 bool CopyFileBytes(const std::filesystem::path& from,
                    const std::filesystem::path& to) {
   std::vector<std::uint8_t> bytes;
@@ -316,26 +530,62 @@ bool CopyFileBytes(const std::filesystem::path& from,
   return WriteFileBytesDurable(to, bytes);
 }
 
+/***************************************************************************
+  函数名称：HostBytesValid
+  功    能：房主字节有效。
+  输入参数：bytes：待处理的字节序列。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 DecodeHostSaveFile。
+ ***************************************************************************/
 bool HostBytesValid(const std::vector<std::uint8_t>& bytes) {
   OnlineHostSave decoded;
   return DecodeHostSaveFile(bytes, decoded, nullptr);
 }
 
+/***************************************************************************
+  函数名称：GuestBytesValid
+  功    能：访客字节有效。
+  输入参数：bytes：待处理的字节序列。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 DecodeGuestSaveFile。
+ ***************************************************************************/
 bool GuestBytesValid(const std::vector<std::uint8_t>& bytes) {
   OnlineGuestSave decoded;
   return DecodeGuestSaveFile(bytes, decoded, nullptr);
 }
 
+/***************************************************************************
+  函数名称：HostFileValid
+  功    能：房主文件有效。
+  输入参数：path：目标文件路径。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ReadFileBytes、HostBytesValid。
+ ***************************************************************************/
 bool HostFileValid(const std::string& path) {
   std::vector<std::uint8_t> bytes;
   return ReadFileBytes(path, bytes) && HostBytesValid(bytes);
 }
 
+/***************************************************************************
+  函数名称：GuestFileValid
+  功    能：访客文件有效。
+  输入参数：path：目标文件路径。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 ReadFileBytes、GuestBytesValid。
+ ***************************************************************************/
 bool GuestFileValid(const std::string& path) {
   std::vector<std::uint8_t> bytes;
   return ReadFileBytes(path, bytes) && GuestBytesValid(bytes);
 }
 
+/***************************************************************************
+  函数名称：WriteAtomic
+  功    能：计算标志中的写入原子。
+  输入参数：path：目标文件路径；bytes：待处理的字节序列；fileValid：是否文件有效；
+            error：错误信息的输出位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 SetError、target.has_parent_path、target.parent_path。
+ ***************************************************************************/
 bool WriteAtomic(const std::string& path,
                  const std::vector<std::uint8_t>& bytes,
                  bool (*fileValid)(const std::string&), std::string* error) {
@@ -375,6 +625,13 @@ bool WriteAtomic(const std::string& path,
   return true;
 }
 
+/***************************************************************************
+  函数名称：RemoveSaveFiles
+  功    能：移除存档文件。
+  输入参数：path：目标文件路径。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：遇到不满足条件的输入时提前返回 false。
+ ***************************************************************************/
 bool RemoveSaveFiles(const std::string& path) {
   if (path.empty()) {
     return false;
@@ -390,6 +647,13 @@ bool RemoveSaveFiles(const std::string& path) {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：MultiplayerSaveDirectory
+  功    能：取得联机存档目录。
+  输入参数：无。
+  返 回 值：联机存档目录对应的文本。
+  说    明：处理过程中调用 GetEnvironmentVariableW、value.resize、path.is_absolute。
+ ***************************************************************************/
 std::string MultiplayerSaveDirectory() {
 #if defined(__ANDROID__)
   // 未取得应用私有目录时，沿用空路径的存档错误处理。
@@ -427,6 +691,13 @@ std::string MultiplayerSaveDirectory() {
 #endif
 }
 
+/***************************************************************************
+  函数名称：HostSavePath
+  功    能：取得房主存档路径。
+  输入参数：directory：存档目录。
+  返 回 值：房主存档路径对应的文本。
+  说    明：处理过程中调用 MultiplayerSaveDirectory。
+ ***************************************************************************/
 std::string HostSavePath(const std::string& directory) {
   const std::string base =
       directory.empty() ? MultiplayerSaveDirectory() : directory;
@@ -436,6 +707,13 @@ std::string HostSavePath(const std::string& directory) {
   return (std::filesystem::u8path(base) / kHostFileName).u8string();
 }
 
+/***************************************************************************
+  函数名称：GuestSavePath
+  功    能：取得访客存档路径。
+  输入参数：directory：存档目录。
+  返 回 值：访客存档路径对应的文本。
+  说    明：处理过程中调用 MultiplayerSaveDirectory。
+ ***************************************************************************/
 std::string GuestSavePath(const std::string& directory) {
   const std::string base =
       directory.empty() ? MultiplayerSaveDirectory() : directory;
@@ -445,6 +723,13 @@ std::string GuestSavePath(const std::string& directory) {
   return (std::filesystem::u8path(base) / kGuestFileName).u8string();
 }
 
+/***************************************************************************
+  函数名称：EncodeHostSaveFile
+  功    能：编码房主存档文件。
+  输入参数：save：待保存或读取的存档；out：接收字节列表的输出位置，通过引用传入；error：错误信息的输出位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 SetError、writer.U64、writer.Text。
+ ***************************************************************************/
 bool EncodeHostSaveFile(const OnlineHostSave& save,
                         std::vector<std::uint8_t>& out, std::string* error) {
   out.clear();
@@ -499,6 +784,13 @@ bool EncodeHostSaveFile(const OnlineHostSave& save,
   return true;
 }
 
+/***************************************************************************
+  函数名称：DecodeHostSaveFile
+  功    能：解码房主存档文件。
+  输入参数：bytes：待处理的字节序列；out：接收联机房主存档的输出位置，通过引用传入；error：错误信息的输出位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 UnwrapFile、reader.U64、reader.Text。
+ ***************************************************************************/
 bool DecodeHostSaveFile(const std::vector<std::uint8_t>& bytes,
                         OnlineHostSave& out, std::string* error) {
   std::vector<std::uint8_t> payload;
@@ -572,6 +864,13 @@ bool DecodeHostSaveFile(const std::vector<std::uint8_t>& bytes,
   return true;
 }
 
+/***************************************************************************
+  函数名称：EncodeGuestSaveFile
+  功    能：编码访客存档文件。
+  输入参数：save：待保存或读取的存档；out：接收字节列表的输出位置，通过引用传入；error：错误信息的输出位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 IsValidReconnectCredential、SetError、writer.U64。
+ ***************************************************************************/
 bool EncodeGuestSaveFile(const OnlineGuestSave& save,
                          std::vector<std::uint8_t>& out, std::string* error) {
   out.clear();
@@ -598,6 +897,13 @@ bool EncodeGuestSaveFile(const OnlineGuestSave& save,
   return true;
 }
 
+/***************************************************************************
+  函数名称：DecodeGuestSaveFile
+  功    能：解码访客存档文件。
+  输入参数：bytes：待处理的字节序列；out：接收联机访客存档的输出位置，通过引用传入；error：错误信息的输出位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 UnwrapFile、reader.U64、reader.Text。
+ ***************************************************************************/
 bool DecodeGuestSaveFile(const std::vector<std::uint8_t>& bytes,
                          OnlineGuestSave& out, std::string* error) {
   std::vector<std::uint8_t> payload;
@@ -629,6 +935,13 @@ bool DecodeGuestSaveFile(const std::vector<std::uint8_t>& bytes,
   return true;
 }
 
+/***************************************************************************
+  函数名称：WriteHostSave
+  功    能：写入房主存档。
+  输入参数：save：待保存或读取的存档；path：目标文件路径；error：错误信息的输出位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 EncodeHostSaveFile、WriteAtomic。
+ ***************************************************************************/
 bool WriteHostSave(const OnlineHostSave& save, const std::string& path,
                    std::string* error) {
   std::vector<std::uint8_t> bytes;
@@ -638,6 +951,13 @@ bool WriteHostSave(const OnlineHostSave& save, const std::string& path,
   return WriteAtomic(path, bytes, &HostFileValid, error);
 }
 
+/***************************************************************************
+  函数名称：WriteGuestSave
+  功    能：写入访客存档。
+  输入参数：save：待保存或读取的存档；path：目标文件路径；error：错误信息的输出位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 EncodeGuestSaveFile、WriteAtomic。
+ ***************************************************************************/
 bool WriteGuestSave(const OnlineGuestSave& save, const std::string& path,
                     std::string* error) {
   std::vector<std::uint8_t> bytes;
@@ -647,6 +967,13 @@ bool WriteGuestSave(const OnlineGuestSave& save, const std::string& path,
   return WriteAtomic(path, bytes, &GuestFileValid, error);
 }
 
+/***************************************************************************
+  函数名称：ReadHostSave
+  功    能：读取房主存档。
+  输入参数：out：接收联机房主存档的输出位置，通过引用传入；path：目标文件路径；error：错误信息的输出位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 SetError、ReadFileBytes、DecodeHostSaveFile。
+ ***************************************************************************/
 bool ReadHostSave(OnlineHostSave& out, const std::string& path,
                   std::string* error) {
   if (path.empty()) {
@@ -670,6 +997,13 @@ bool ReadHostSave(OnlineHostSave& out, const std::string& path,
   return false;
 }
 
+/***************************************************************************
+  函数名称：ReadGuestSave
+  功    能：读取访客存档。
+  输入参数：out：接收联机访客存档的输出位置，通过引用传入；path：目标文件路径；error：错误信息的输出位置。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 SetError、ReadFileBytes、DecodeGuestSaveFile。
+ ***************************************************************************/
 bool ReadGuestSave(OnlineGuestSave& out, const std::string& path,
                    std::string* error) {
   if (path.empty()) {
@@ -693,8 +1027,22 @@ bool ReadGuestSave(OnlineGuestSave& out, const std::string& path,
   return false;
 }
 
+/***************************************************************************
+  函数名称：DeleteHostSave
+  功    能：删除房主存档。
+  输入参数：path：目标文件路径。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 RemoveSaveFiles(path) 为依据，返回值随当前状态变化。
+ ***************************************************************************/
 bool DeleteHostSave(const std::string& path) { return RemoveSaveFiles(path); }
 
+/***************************************************************************
+  函数名称：DeleteGuestSave
+  功    能：删除访客存档。
+  输入参数：path：目标文件路径。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：以 RemoveSaveFiles(path) 为依据，返回值随当前状态变化。
+ ***************************************************************************/
 bool DeleteGuestSave(const std::string& path) { return RemoveSaveFiles(path); }
 
 }  // namespace cts::network

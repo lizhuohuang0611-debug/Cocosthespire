@@ -1,3 +1,10 @@
+/***************************************************************************
+  文件名称：AdvancedCards.cpp
+  功    能：实现汇集特殊卡牌的注册入口和说明接口。
+  调用关系：CardCatalog、CardDescriptions、AutoCards 引用本文件的实现，
+            主要使用 Definitions 中的声明。
+  说    明：对应 AdvancedCards.h 的接口，文件内辅助逻辑服务于汇集特殊卡牌的注册入口和说明接口。
+ ***************************************************************************/
 #include "Content/Cards/AdvancedCards.h"
 
 #include <map>
@@ -7,8 +14,29 @@
 #include "Content/Cards/Definitions.h"
 
 namespace cts::content::cards {
+/***************************************************************************
+  函数名称：RegisterAdvancedHeroes
+  功    能：登记高级角色的卡牌定义。
+  输入参数：entries：待登记的条目。
+  返 回 值：无。
+  说    明：用于游戏内容中的汇集特殊卡牌的注册入口和说明接口。
+ ***************************************************************************/
 void RegisterAdvancedHeroes(std::vector<CardInfo>& entries);
+/***************************************************************************
+  函数名称：DescribeAdvancedHero
+  功    能：生成高级角色的说明文本。
+  输入参数：id：卡牌定义编号；upgraded：是否使用升级形态。
+  返 回 值：用于界面展示的中文说明。
+  说    明：用于游戏内容中的汇集特殊卡牌的注册入口和说明接口。
+ ***************************************************************************/
 std::string DescribeAdvancedHero(battle::CardDefinitionId id, bool upgraded);
+/***************************************************************************
+  函数名称：AdvancedHeroChoice
+  功    能：高级角色选择。
+  输入参数：id：卡牌定义编号；upgraded：是否使用升级形态；index：目标索引。
+  返 回 值：高级角色选择对应的文本。
+  说    明：用于游戏内容中的汇集特殊卡牌的注册入口和说明接口。
+ ***************************************************************************/
 std::string AdvancedHeroChoice(battle::CardDefinitionId id, bool upgraded,
                                std::size_t index);
 
@@ -20,32 +48,86 @@ using battle::CardTriggerSpec;
 using battle::ChangeDuration;
 using battle::RepeatedAttackSpec;
 using battle::RepeatSource;
+/***************************************************************************
+  类型名称：Timing
+  功    能：为触发时机定义类型别名。
+  说    明：对应 battle::CardTiming，用于游戏内容中的触发时机。
+ ***************************************************************************/
 using Timing = battle::CardTiming;
+/***************************************************************************
+  类型名称：Response
+  功    能：为响应定义类型别名。
+  说    明：对应 battle::CardResponse，用于游戏内容中的响应。
+ ***************************************************************************/
 using Response = battle::CardResponse;
 using std::to_string;
 
+/***************************************************************************
+  函数名称：R
+  功    能：将局部编号转换为浪人卡池中的定义编号。
+  输入参数：n：卡池内的局部编号。
+  返 回 值：对应的卡牌定义编号。
+  说    明：使用 CardId 拼接卡池和局部编号。
+ ***************************************************************************/
 constexpr CardDefinitionId R(std::uint16_t n) {
   return CardId(CardPool::Ronin, n);
 }
+/***************************************************************************
+  函数名称：C
+  功    能：将局部编号转换为无色牌卡池中的定义编号。
+  输入参数：n：卡池内的局部编号。
+  返 回 值：对应的卡牌定义编号。
+  说    明：使用 CardId 拼接卡池和局部编号。
+ ***************************************************************************/
 constexpr CardDefinitionId C(std::uint16_t n) {
   return CardId(CardPool::Colorless, n);
 }
 
+/***************************************************************************
+  函数名称：Actor
+  功    能：构造施放者的效果规格。
+  输入参数：effect：当前效果。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec Actor(battle::PrimitiveEffect effect) {
   return {TargetBinding::Actor, std::move(effect)};
 }
 
+/***************************************************************************
+  函数名称：On
+  功    能：构造处理的效果规格。
+  输入参数：timing：触发时机；response：触发后的响应方式；amount：本次数值变化量，默认为 1；
+            filter：筛选，默认为 battle::CardClass::Other。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec On(Timing timing, Response response, int amount = 1,
                        battle::CardClass filter = battle::CardClass::Other) {
   return Actor(CardTriggerSpec{timing, response, amount, filter});
 }
 
+/***************************************************************************
+  函数名称：ThisTurn
+  功    能：构造当前回合的效果规格。
+  输入参数：timing：触发时机；response：触发后的响应方式；amount：本次数值变化量。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec ThisTurn(Timing timing, Response response, int amount) {
   CardTriggerSpec trigger{timing, response, amount};
   trigger.thisTurn = true;
   return Actor(trigger);
 }
 
+/***************************************************************************
+  函数名称：Once
+  功    能：构造一次的效果规格。
+  输入参数：timing：触发时机；response：触发后的响应方式；amount：本次数值变化量；
+            delay：启动前的延迟时间，单位为秒，默认为 0。
+  返 回 值：可由核心解释的基础效果规格。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 PrimitiveEffectSpec Once(Timing timing, Response response, int amount,
                          std::uint32_t delay = 0) {
   CardTriggerSpec trigger{timing, response, amount};
@@ -54,23 +136,61 @@ PrimitiveEffectSpec Once(Timing timing, Response response, int amount,
   return Actor(trigger);
 }
 
+/***************************************************************************
+  函数名称：DamageText
+  功    能：取得伤害文本。
+  输入参数：damage：本次伤害。
+  返 回 值：伤害文本对应的文本。
+  说    明：用于游戏内容中的汇集特殊卡牌的注册入口和说明接口。
+ ***************************************************************************/
 std::string DamageText(int damage) {
   return "造成" + to_string(damage) + "点伤害。";
 }
+/***************************************************************************
+  函数名称：BlockText
+  功    能：取得格挡文本。
+  输入参数：block：格挡值。
+  返 回 值：格挡文本对应的文本。
+  说    明：用于游戏内容中的汇集特殊卡牌的注册入口和说明接口。
+ ***************************************************************************/
 std::string BlockText(int block) {
   return "获得" + to_string(block) + "点格挡。";
 }
+/***************************************************************************
+  函数名称：DrawText
+  功    能：计算字符串中的抽牌文本。
+  输入参数：count：本次处理的数量。
+  返 回 值：抽牌文本对应的文本。
+  说    明：用于游戏内容中的汇集特殊卡牌的注册入口和说明接口。
+ ***************************************************************************/
 std::string DrawText(unsigned count) {
   return "抽" + to_string(count) + "张牌。";
 }
 
+/***************************************************************************
+  类型名称：AdvancedForm
+  功    能：保存高级卡牌形态相关的卡牌形态、文本。
+  说    明：包含 form、text 字段。
+ ***************************************************************************/
 struct AdvancedForm {
   CardForm form;
   std::string text;
 };
+/***************************************************************************
+  类型名称：Forms
+  功    能：为形态定义类型别名。
+  说    明：对应 std::map<CardDefinitionId, AdvancedForm>，用于游戏内容中的形态。
+ ***************************************************************************/
 using Forms = std::map<CardDefinitionId, AdvancedForm>;
 
 // 形态与说明共享参数。费用在发布时从 Pending 读取；这里不查询正在构建的目录。
+/***************************************************************************
+  函数名称：BuildForms
+  功    能：计算形态中的构造形态。
+  输入参数：up：是否使用升级形态。
+  返 回 值：形态。
+  说    明：处理过程中调用 add、R、Self。
+ ***************************************************************************/
 Forms BuildForms(bool up) {
   Forms forms;
   const auto add = [&](CardDefinitionId id, CardForm form, std::string text) {
@@ -387,12 +507,26 @@ Forms BuildForms(bool up) {
   return forms;
 }
 
+/***************************************************************************
+  函数名称：Templates
+  功    能：获取模板信息。
+  输入参数：upgraded：是否使用升级形态。
+  返 回 值：形态的引用。
+  说    明：处理过程中调用 BuildForms。
+ ***************************************************************************/
 const Forms& Templates(bool upgraded) {
   static const Forms base = BuildForms(false);
   static const Forms plus = BuildForms(true);
   return upgraded ? plus : base;
 }
 
+/***************************************************************************
+  函数名称：Priced
+  功    能：构造已定价的卡牌形态。
+  输入参数：form：卡牌当前形态；cost：本次所需的费用。
+  返 回 值：对应形态的费用和效果配置。
+  说    明：将参数写入内容定义，具体结算由战斗核心执行。
+ ***************************************************************************/
 CardForm Priced(CardForm form, int cost) {
   form.xCost = cost == kXCost;
   form.energyCost = form.xCost || form.unplayable ? 0 : cost;
@@ -400,6 +534,13 @@ CardForm Priced(CardForm form, int cost) {
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：RegisterAdvanced
+  功    能：登记高级的卡牌定义。
+  输入参数：entries：待登记的条目。
+  返 回 值：无。
+  说    明：处理过程中调用 RegisterAdvancedHeroes、Templates、Priced。
+ ***************************************************************************/
 void RegisterAdvanced(std::vector<CardInfo>& entries) {
   RegisterAdvancedHeroes(entries);
   const auto& base = Templates(false);
@@ -417,6 +558,13 @@ void RegisterAdvanced(std::vector<CardInfo>& entries) {
   }
 }
 
+/***************************************************************************
+  函数名称：DescribeAdvanced
+  功    能：生成高级的说明文本。
+  输入参数：id：卡牌定义编号；upgraded：是否使用升级形态。
+  返 回 值：用于界面展示的中文说明。
+  说    明：处理过程中调用 Templates、describe。
+ ***************************************************************************/
 std::string DescribeAdvanced(battle::CardDefinitionId id, bool upgraded) {
   const auto& forms = Templates(upgraded);
   const auto it = forms.find(id);
@@ -430,6 +578,13 @@ std::string DescribeAdvanced(battle::CardDefinitionId id, bool upgraded) {
   return {};
 }
 
+/***************************************************************************
+  函数名称：AdvancedChoice
+  功    能：计算字符串中的高级选择。
+  输入参数：id：卡牌定义编号；upgraded：是否使用升级形态；index：目标索引。
+  返 回 值：高级选择对应的文本。
+  说    明：处理过程中调用 choice。
+ ***************************************************************************/
 std::string AdvancedChoice(battle::CardDefinitionId id, bool upgraded,
                            std::size_t index) {
   // 计策由洗牌事件触发，不是打出这张能力牌时的选牌步骤。

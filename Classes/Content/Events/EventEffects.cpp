@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：EventEffects.cpp
+  功    能：实现校验事件选择并计算资源和牌组变化。
+  调用关系：由游戏内容模块编译，主要使用 EventRun、CardRewards、EventBenefits 中的声明。
+  说    明：本文件属于游戏内容模块，负责校验事件选择并计算资源和牌组变化。
+ ***************************************************************************/
 #include "Content/Events/EventRun.h"
 
 #include <algorithm>
@@ -10,11 +16,26 @@
 
 namespace cts::content {
 namespace {
+/***************************************************************************
+  类型名称：Id
+  功    能：为编号定义类型别名。
+  说    明：对应 EventId，用于游戏内容中的编号。
+ ***************************************************************************/
 using Id = EventId;
 using battle::DeckEntry;
+/***************************************************************************
+  类型名称：Random
+  功    能：为随机定义类型别名。
+  说    明：对应 map_detail::Random，用于游戏内容中的随机。
+ ***************************************************************************/
 using Random = map_detail::Random;
 
 // 事件直接选牌不经过战后奖励接口，也不消费本场的普通战利品。
+/***************************************************************************
+  类型名称：OfferRule
+  功    能：保存候选奖励规则相关的候选池、稀有度、升级。
+  说    明：包含 pool、rarity、upgraded、groups、kind 字段。
+ ***************************************************************************/
 struct OfferRule {
   CardPool pool;
   Rarity rarity;
@@ -23,6 +44,13 @@ struct OfferRule {
   std::optional<CardKind> kind;
 };
 
+/***************************************************************************
+  函数名称：OfferFor
+  功    能：取得候选奖励对应。
+  输入参数：id：待定位的编号；option：选项下标；pool：可选条目的候选池。
+  返 回 值：候选奖励规则，未取得结果时为空。
+  说    明：遇到不满足条件的输入时提前返回 std::nullopt。
+ ***************************************************************************/
 std::optional<OfferRule> OfferFor(Id id, std::size_t option, CardPool pool) {
   if ((id == Id::T03 && option == 1) || (id == Id::Y07 && option == 0)) {
     return OfferRule{pool, Rarity::Uncommon};
@@ -49,6 +77,13 @@ std::optional<OfferRule> OfferFor(Id id, std::size_t option, CardPool pool) {
   return std::nullopt;
 }
 
+/***************************************************************************
+  函数名称：Choices
+  功    能：获取选择信息。
+  输入参数：rule：限制候选和选择数量的规则；duo：是否双人。
+  返 回 值：牌组条目列表。
+  说    明：处理过程中调用 PlayableRewardCards。
+ ***************************************************************************/
 std::vector<DeckEntry> Choices(const OfferRule& rule, bool duo) {
   auto pool = PlayableRewardCards(rule.pool, duo, rule.rarity, rule.upgraded);
   if (rule.kind) {
@@ -62,9 +97,28 @@ std::vector<DeckEntry> Choices(const OfferRule& rule, bool duo) {
   return pool;
 }
 
+/***************************************************************************
+  类型名称：EventRandom
+  功    能：组织事件随机的均匀索引。
+  说    明：继承 battle::DecisionRandom，实现 uniformIndex。
+ ***************************************************************************/
 class EventRandom final : public battle::DecisionRandom {
  public:
+  /***************************************************************************
+    函数名称：EventRandom
+    功    能：初始化 EventRandom 对象，接收随机。
+    输入参数：random：用于候选抽取的随机源。
+    返 回 值：无。
+    说    明：由 EventRandom 提供，使用当前实例的状态。
+   ***************************************************************************/
   explicit EventRandom(Random& random) : random_(random) {}
+  /***************************************************************************
+    函数名称：uniformIndex
+    功    能：在指定范围内均匀抽取索引。
+    输入参数：n：32 位无符号整数参数。
+    返 回 值：大于等于零且小于 count 的索引。
+    说    明：以 random_.Below(static_cast<int>(n)) 为依据。
+   ***************************************************************************/
   std::uint32_t uniformIndex(std::uint32_t n) override {
     return random_.Below(static_cast<int>(n));
   }
@@ -73,6 +127,11 @@ class EventRandom final : public battle::DecisionRandom {
   Random& random_;
 };
 
+/***************************************************************************
+  类型名称：Edit
+  功    能：区分编辑的取值。
+  说    明：取值包括 None、Remove、RemoveCurse、Upgrade、Basic 等。
+ ***************************************************************************/
 enum class Edit {
   None,
   Remove,
@@ -89,6 +148,13 @@ enum class Edit {
   Sell
 };
 
+/***************************************************************************
+  函数名称：TargetFor
+  功    能：取得目标对应。
+  输入参数：id：待定位的编号；option：选项下标；round：当前轮次。
+  返 回 值：编辑。
+  说    明：用于游戏内容中的校验事件选择并计算资源和牌组变化。
+ ***************************************************************************/
 Edit TargetFor(Id id, std::size_t option, std::uint32_t round) {
   if (id == Id::T02 && option < 2)
     return option ? Edit::Transform : Edit::Basic;
@@ -125,6 +191,13 @@ Edit TargetFor(Id id, std::size_t option, std::uint32_t round) {
   }
 }
 
+/***************************************************************************
+  函数名称：Replacements
+  功    能：计算牌组条目列表中的替换项。
+  输入参数：card：牌组条目；duo：是否双人；upgraded：是否使用升级形态。
+  返 回 值：牌组条目列表。
+  说    明：处理过程中调用 TransformCandidates。
+ ***************************************************************************/
 std::vector<DeckEntry> Replacements(const DeckEntry& card, bool duo,
                                     bool upgraded) {
   auto pool = TransformCandidates(card.definition, duo);
@@ -139,6 +212,13 @@ std::vector<DeckEntry> Replacements(const DeckEntry& card, bool duo,
   return pool;
 }
 
+/***************************************************************************
+  函数名称：LegalTarget
+  功    能：合法目标。
+  输入参数：edit：编辑；p：玩家冒险数据参数；entry：当前记录；duo：是否双人。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 FindCardInfo、card->CanPlayForm、CanUpgradeEventCard。
+ ***************************************************************************/
 bool LegalTarget(Edit edit, const EventPlayer& p, const DeckEntry& entry,
                  bool duo) {
   const auto* card = FindCardInfo(entry.definition);
@@ -178,6 +258,14 @@ bool LegalTarget(Edit edit, const EventPlayer& p, const DeckEntry& entry,
   }
 }
 
+/***************************************************************************
+  函数名称：EditDeck
+  功    能：编辑牌组。
+  输入参数：room：房间标识；p：玩家冒险数据参数；duo：是否双人；indices：数量列表参数；rng：随机参数；
+            change：本次变化。
+  返 回 值：操作成功时为 true，否则为 false。
+  说    明：处理过程中调用 TargetFor、change.changedDeck.emplace、LegalTarget。
+ ***************************************************************************/
 bool EditDeck(const EventRoom& room, const EventPlayer& p, bool duo,
               const std::vector<std::size_t>& indices, Random& rng,
               EventChange& change) {
@@ -219,6 +307,13 @@ bool EditDeck(const EventRoom& room, const EventPlayer& p, bool duo,
 }
 
 // 只处理已确认的分支，随机结果不能在预览或投票时掷出。
+/***************************************************************************
+  函数名称：ApplyBranch
+  功    能：应用分支。
+  输入参数：room：房间标识；p：玩家冒险数据参数；rng：随机参数；c：事件变化参数。
+  返 回 值：无。
+  说    明：处理过程中调用 EventRelics、heal、grow。
+ ***************************************************************************/
 void ApplyBranch(const EventRoom& room, const EventPlayer& p, Random& rng,
                  EventChange& c) {
   const auto id = room.id;
@@ -434,6 +529,14 @@ void ApplyBranch(const EventRoom& room, const EventPlayer& p, Random& rng,
 }
 }  // namespace
 
+/***************************************************************************
+  函数名称：EventTargetRuleFor
+  功    能：取得事件目标规则对应。
+  输入参数：id：事件编号；option：选项下标；victoryRound：胜利轮次；player：玩家冒险数据；
+            duo：是否双人。
+  返 回 值：事件目标规则。
+  说    明：处理过程中调用 TargetFor。
+ ***************************************************************************/
 EventTargetRule EventTargetRuleFor(EventId id, std::size_t option,
                                    std::uint32_t victoryRound,
                                    const EventPlayer& player, bool duo) {
@@ -471,6 +574,14 @@ EventTargetRule EventTargetRuleFor(EventId id, std::size_t option,
   return rule;
 }
 
+/***************************************************************************
+  函数名称：LegalEventDeckTargets
+  功    能：取得合法事件牌组目标集合。
+  输入参数：id：事件编号；option：选项下标；victoryRound：胜利轮次；player：玩家冒险数据；
+            duo：是否双人。
+  返 回 值：数量列表。
+  说    明：处理过程中调用 TargetFor、LegalTarget。
+ ***************************************************************************/
 std::vector<std::size_t> LegalEventDeckTargets(EventId id, std::size_t option,
                                                std::uint32_t victoryRound,
                                                const EventPlayer& player,
@@ -484,6 +595,13 @@ std::vector<std::size_t> LegalEventDeckTargets(EventId id, std::size_t option,
   return result;
 }
 
+/***************************************************************************
+  函数名称：EventRun::ValidOption
+  功    能：检查选项是否合法。
+  输入参数：room：房间标识；option：选项下标；players：参与本局的玩家列表。
+  返 回 值：检查通过时为 true，否则为 false。
+  说    明：处理过程中调用 FindEvent、rooms_.Current、rooms_.Map。
+ ***************************************************************************/
 bool EventRun::ValidOption(const EventRoom& room, std::size_t option,
                            const std::vector<EventPlayer>& players) const {
   const auto id = room.id;
@@ -577,6 +695,14 @@ bool EventRun::ValidOption(const EventRoom& room, std::size_t option,
   return anyBenefit;
 }
 
+/***************************************************************************
+  函数名称：EventRun::ResolveEventEffects
+  功    能：结算事件效果。
+  输入参数：room：房间标识；players：参与本局的玩家列表；targets：按选择顺序提供的目标集合；
+            tradeIns：本次交易交出的遗物；random：用于候选抽取的随机源。
+  返 回 值：事件结果，未取得结果时为空。
+  说    明：处理过程中调用 CanTradeInRelic、EditDeck、OfferFor。
+ ***************************************************************************/
 std::optional<EventResult> EventRun::ResolveEventEffects(
     const EventRoom& room, const std::vector<EventPlayer>& players,
     const EventTargets& targets, const EventRelicTargets& tradeIns,

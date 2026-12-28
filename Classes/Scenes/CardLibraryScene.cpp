@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：CardLibraryScene.cpp
+  功    能：实现展示卡牌图鉴、筛选结果及升级前后对照。
+  调用关系：由游戏场景模块编译，主要使用 Scenes、MusicManager、Constants 中的声明。
+  说    明：本文件属于游戏场景模块，负责展示卡牌图鉴、筛选结果及升级前后对照。
+ ***************************************************************************/
 #include "Scenes/Scenes.h"
 
 #include <algorithm>
@@ -33,6 +39,13 @@ constexpr float kDetailUpgradeX = 540.0f;
 constexpr float kDetailTextX = 770.0f;
 constexpr float kDetailTextWidth = 410.0f;
 
+/***************************************************************************
+  函数名称：MakeLibraryCardView
+  功    能：构造图鉴牌视图。
+  输入参数：info：目录条目；upgraded：是否使用升级形态。
+  返 回 值：卡面数据。
+  说    明：处理过程中调用 CardLibraryCardIsPending、ToCardViewData、ToCardData。
+ ***************************************************************************/
 CardViewData MakeLibraryCardView(const cts::content::CardInfo& info,
                                  bool upgraded) {
   if (CardLibraryCardIsPending(info)) {
@@ -56,6 +69,13 @@ CardViewData MakeLibraryCardView(const cts::content::CardInfo& info,
   return ToCardViewData(ToCardData(info, upgraded));
 }
 
+/***************************************************************************
+  函数名称：LibraryDescription
+  功    能：取得图鉴描述。
+  输入参数：info：目录条目；upgraded：是否使用升级形态。
+  返 回 值：图鉴描述对应的文本。
+  说    明：处理过程中调用 cts::content::DescribeCard、CardLibraryCardIsPending。
+ ***************************************************************************/
 std::string LibraryDescription(const cts::content::CardInfo& info,
                                bool upgraded) {
   std::string text = cts::content::DescribeCard(info.id, upgraded);
@@ -68,6 +88,13 @@ std::string LibraryDescription(const cts::content::CardInfo& info,
   return text;
 }
 
+/***************************************************************************
+  函数名称：FitLabelWidth
+  功    能：适配标签宽度。
+  输入参数：label：待更新的标签；width：宽度。
+  返 回 值：无。
+  说    明：处理过程中调用 label->getContentSize、label->setScale。
+ ***************************************************************************/
 void FitLabelWidth(Label* label, float width) {
   if (label == nullptr) {
     return;
@@ -78,6 +105,13 @@ void FitLabelWidth(Label* label, float width) {
   }
 }
 
+/***************************************************************************
+  函数名称：CardRect
+  功    能：取得牌矩形。
+  输入参数：card：卡牌控件。
+  返 回 值：矩形。
+  说    明：处理过程中调用 card->getPosition、card->getScale、Rect。
+ ***************************************************************************/
 Rect CardRect(const CardView* card) {
   const Vec2 position = card->getPosition();
   const float scale = card->getScale();
@@ -93,8 +127,20 @@ const char* const kRarityLabels[] = {"全部", "基础", "普通", "罕见",
                                      "稀有", "先古", "特殊"};
 const char* const kMultiplayerLabels[] = {"全部", "非联机", "仅联机"};
 
+/***************************************************************************
+  类型名称：CardLibraryLayer
+  功    能：组织展示卡牌图鉴、筛选结果及升级前后对照所需的界面和事件处理。
+  说    明：继承 Cocos2d-x 的 Layer，通过场景树管理子节点。
+ ***************************************************************************/
 class CardLibraryLayer : public Layer {
  public:
+  /***************************************************************************
+    函数名称：Create
+    功    能：创建牌图鉴图层。
+    输入参数：on_close：关闭时调用的回调。
+    返 回 值：创建的牌图鉴图层节点指针，失败时返回 nullptr。
+    说    明：由场景树管理节点的生命周期。
+   ***************************************************************************/
   static CardLibraryLayer* Create(std::function<void()> on_close) {
     auto* layer = new (std::nothrow) CardLibraryLayer();
     if (layer != nullptr) {
@@ -108,6 +154,13 @@ class CardLibraryLayer : public Layer {
     return nullptr;
   }
 
+  /***************************************************************************
+    函数名称：init
+    功    能：初始化牌图鉴图层的界面节点和交互状态。
+    输入参数：无。
+    返 回 值：初始化成功时为 true，否则为 false。
+    说    明：处理过程中调用 Layer::init、theme::AddBackground、MusicManager::Get。
+   ***************************************************************************/
   bool init() override {
     if (!Layer::init()) {
       return false;
@@ -124,6 +177,13 @@ class CardLibraryLayer : public Layer {
     return true;
   }
 
+  /***************************************************************************
+    函数名称：onExit
+    功    能：离开场景树时处理牌图鉴图层的生命周期。
+    输入参数：无。
+    返 回 值：无。
+    说    明：由 Cocos2d-x 在节点退出场景树时调用。
+   ***************************************************************************/
   void onExit() override {
     if (keyboard_listener_ != nullptr) {
       _eventDispatcher->removeEventListener(keyboard_listener_);
@@ -137,6 +197,13 @@ class CardLibraryLayer : public Layer {
   }
 
  private:
+  /***************************************************************************
+    函数名称：BuildTopBar
+    功    能：组装堆顶栏区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 DrawNode::create、bar->drawSolidRect、Vec2。
+   ***************************************************************************/
   void BuildTopBar() {
     auto* bar = DrawNode::create();
     bar->drawSolidRect(Vec2(0, 660), Vec2(kDesignWidth, kDesignHeight),
@@ -167,6 +234,13 @@ class CardLibraryLayer : public Layer {
     addChild(summary, 1);
   }
 
+  /***************************************************************************
+    函数名称：BuildTabs
+    功    能：组装标签页区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CardLibraryTabs、CardLibraryTabName、CardLibraryCount。
+   ***************************************************************************/
   void BuildTabs() {
     tab_values_ = CardLibraryTabs();
     const int count = static_cast<int>(tab_values_.size());
@@ -185,6 +259,13 @@ class CardLibraryLayer : public Layer {
     RefreshTabButtons();
   }
 
+  /***************************************************************************
+    函数名称：BuildFilters
+    功    能：组装筛选条件区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 FlatButton::Create、Size、type_button_->SetFontSize。
+   ***************************************************************************/
   void BuildFilters() {
     type_button_ = FlatButton::Create("类型：全部", Size(220, 40),
                                       [this]() { CycleTypeFilter(); });
@@ -216,6 +297,13 @@ class CardLibraryLayer : public Layer {
     RefreshFilterButtons();
   }
 
+  /***************************************************************************
+    函数名称：BuildGrid
+    功    能：组装网格区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CardView::Create、card->setPosition、card->setScale。
+   ***************************************************************************/
   void BuildGrid() {
     for (int slot = 0; slot < kPageSize; ++slot) {
       const CardViewData placeholder;
@@ -273,6 +361,13 @@ class CardLibraryLayer : public Layer {
     addChild(empty_label_, 9);
   }
 
+  /***************************************************************************
+    函数名称：BuildPagination
+    功    能：组装分页区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 FlatButton::Create、Size、prev_button_->setPosition。
+   ***************************************************************************/
   void BuildPagination() {
     prev_button_ = FlatButton::Create("上一页", Size(140, 44),
                                       [this]() { ChangePage(-1); });
@@ -289,6 +384,13 @@ class CardLibraryLayer : public Layer {
     addChild(next_button_, 1);
   }
 
+  /***************************************************************************
+    函数名称：BuildListeners
+    功    能：组装监听器区域的控件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 EventListenerKeyboard::create、EventListenerMouse::create。
+   ***************************************************************************/
   void BuildListeners() {
     keyboard_listener_ = EventListenerKeyboard::create();
     keyboard_listener_->onKeyReleased = [this](EventKeyboard::KeyCode key,
@@ -332,6 +434,13 @@ class CardLibraryLayer : public Layer {
                                                              this);
   }
 
+  /***************************************************************************
+    函数名称：RefreshTabButtons
+    功    能：更新标签页按钮的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 button->SetText、CardLibraryTabName、CardLibraryCount。
+   ***************************************************************************/
   void RefreshTabButtons() {
     for (std::size_t i = 0; i < tab_buttons_.size() && i < tab_values_.size();
          ++i) {
@@ -346,6 +455,13 @@ class CardLibraryLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：RefreshFilterButtons
+    功    能：更新筛选按钮的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 type_button_->SetText、rarity_button_->SetText、multiplayer_button_->SetText。
+   ***************************************************************************/
   void RefreshFilterButtons() {
     if (type_button_ != nullptr) {
       type_button_->SetText(std::string("类型：") +
@@ -362,6 +478,13 @@ class CardLibraryLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：ApplyFilters
+    功    能：应用筛选条件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 RefreshFilterButtons、RebuildFilteredCards。
+   ***************************************************************************/
   void ApplyFilters() {
     filter_ = CardLibraryFilter{};
     if (type_filter_index_ > 0) {
@@ -382,6 +505,13 @@ class CardLibraryLayer : public Layer {
     RebuildFilteredCards();
   }
 
+  /***************************************************************************
+    函数名称：RebuildFilteredCards
+    功    能：重建筛选后的卡牌。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 CardLibraryCards、RefreshPage。
+   ***************************************************************************/
   void RebuildFilteredCards() {
     filtered_cards_ = CardLibraryCards(active_tab_, filter_);
     page_count_ = std::max<std::size_t>(
@@ -393,6 +523,13 @@ class CardLibraryLayer : public Layer {
     RefreshPage();
   }
 
+  /***************************************************************************
+    函数名称：RefreshPage
+    功    能：更新页面的显示状态。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 card->setVisible、card->SetData、MakeLibraryCardView。
+   ***************************************************************************/
   void RefreshPage() {
     const std::size_t start = page_ * static_cast<std::size_t>(kPageSize);
     for (int slot = 0; slot < kPageSize; ++slot) {
@@ -430,6 +567,13 @@ class CardLibraryLayer : public Layer {
     }
   }
 
+  /***************************************************************************
+    函数名称：SetTab
+    功    能：设置标签页。
+    输入参数：tab：当前标签页。
+    返 回 值：无。
+    说    明：处理过程中调用 RefreshTabButtons、RebuildFilteredCards。
+   ***************************************************************************/
   void SetTab(CardLibraryTab tab) {
     if (active_tab_ == tab) {
       return;
@@ -440,21 +584,49 @@ class CardLibraryLayer : public Layer {
     RebuildFilteredCards();
   }
 
+  /***************************************************************************
+    函数名称：CycleTypeFilter
+    功    能：循环类型筛选。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ApplyFilters。
+   ***************************************************************************/
   void CycleTypeFilter() {
     type_filter_index_ = (type_filter_index_ + 1) % 6;
     ApplyFilters();
   }
 
+  /***************************************************************************
+    函数名称：CycleRarityFilter
+    功    能：循环稀有度筛选。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ApplyFilters。
+   ***************************************************************************/
   void CycleRarityFilter() {
     rarity_filter_index_ = (rarity_filter_index_ + 1) % 7;
     ApplyFilters();
   }
 
+  /***************************************************************************
+    函数名称：CycleMultiplayerFilter
+    功    能：循环联机筛选。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ApplyFilters。
+   ***************************************************************************/
   void CycleMultiplayerFilter() {
     multiplayer_filter_index_ = (multiplayer_filter_index_ + 1) % 3;
     ApplyFilters();
   }
 
+  /***************************************************************************
+    函数名称：ClearFilters
+    功    能：清空筛选条件。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 ApplyFilters。
+   ***************************************************************************/
   void ClearFilters() {
     type_filter_index_ = 0;
     rarity_filter_index_ = 0;
@@ -462,6 +634,13 @@ class CardLibraryLayer : public Layer {
     ApplyFilters();
   }
 
+  /***************************************************************************
+    函数名称：ChangePage
+    功    能：变化页面。
+    输入参数：delta：变化量。
+    返 回 值：无。
+    说    明：处理过程中调用 RefreshPage。
+   ***************************************************************************/
   void ChangePage(int delta) {
     if (detail_panel_ != nullptr) {
       return;
@@ -474,6 +653,13 @@ class CardLibraryLayer : public Layer {
     RefreshPage();
   }
 
+  /***************************************************************************
+    函数名称：CardAtSlot
+    功    能：取得牌位于槽位。
+    输入参数：slot：目标槽位的索引。
+    返 回 值：卡牌目录条目指针，未找到时返回 nullptr。
+    说    明：遇到不满足条件的输入时提前返回 nullptr。
+   ***************************************************************************/
   const cts::content::CardInfo* CardAtSlot(int slot) const {
     if (slot < 0) {
       return nullptr;
@@ -486,6 +672,13 @@ class CardLibraryLayer : public Layer {
     return filtered_cards_[index];
   }
 
+  /***************************************************************************
+    函数名称：OpenDetail
+    功    能：打开详情。
+    输入参数：slot：目标槽位的索引。
+    返 回 值：无。
+    说    明：处理过程中调用 CardAtSlot、CloseDetail、Node::create。
+   ***************************************************************************/
   void OpenDetail(int slot) {
     const cts::content::CardInfo* info = CardAtSlot(slot);
     if (info == nullptr) {
@@ -686,6 +879,13 @@ class CardLibraryLayer : public Layer {
     detail_panel_->addChild(close, 4);
   }
 
+  /***************************************************************************
+    函数名称：CloseDetail
+    功    能：关闭详情。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 panel->setVisible、panel->runAction、Sequence::create。
+   ***************************************************************************/
   void CloseDetail() {
     if (detail_panel_ == nullptr) {
       return;
@@ -698,6 +898,13 @@ class CardLibraryLayer : public Layer {
                                       RemoveSelf::create(), nullptr));
   }
 
+  /***************************************************************************
+    函数名称：CloseLibrary
+    功    能：关闭图鉴。
+    输入参数：无。
+    返 回 值：无。
+    说    明：处理过程中调用 on_close_。
+   ***************************************************************************/
   void CloseLibrary() {
     if (closing_) {
       return;
@@ -737,6 +944,13 @@ class CardLibraryLayer : public Layer {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：CreateCardLibraryScene
+  功    能：创建卡牌图鉴场景。
+  输入参数：on_close：关闭时调用的回调。
+  返 回 值：创建的卡牌图鉴场景节点指针。
+  说    明：由场景树管理节点的生命周期。
+ ***************************************************************************/
 Scene* CreateCardLibraryScene(std::function<void()> on_close) {
   if (!on_close) {
     on_close = []() { SceneRouter::GoToMainMenu(); };

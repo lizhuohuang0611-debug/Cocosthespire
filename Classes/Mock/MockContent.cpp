@@ -1,3 +1,9 @@
+/***************************************************************************
+  文件名称：MockContent.cpp
+  功    能：实现提供模拟战斗所需的卡牌和敌人数据。
+  调用关系：MockBattleFacade 引用本文件的实现。
+  说    明：对应 MockContent.h 的接口，文件内辅助逻辑服务于提供模拟战斗所需的卡牌和敌人数据。
+ ***************************************************************************/
 #include "Mock/MockContent.h"
 
 #include <algorithm>
@@ -6,6 +12,14 @@ namespace cocosthespire {
 namespace mock {
 namespace {
 
+/***************************************************************************
+  函数名称：MakeCard
+  功    能：计算卡牌数据中的构造牌。
+  输入参数：id：待定位的字符串；name：标识对象的名称；desc：描述；cost：本次所需的费用；type：要处理的类别；
+            target：效果作用的目标；value：待处理的值；value2：数值2；rarity：稀有度。
+  返 回 值：供界面显示的卡牌数据。
+  说    明：用于模拟实现中的提供模拟战斗所需的卡牌和敌人数据。
+ ***************************************************************************/
 CardData MakeCard(const std::string& id, const std::string& name,
                   const std::string& desc, int cost, CardType type,
                   TargetType target, int value, int value2, CardRarity rarity) {
@@ -22,16 +36,37 @@ CardData MakeCard(const std::string& id, const std::string& name,
   return card;
 }
 
+/***************************************************************************
+  函数名称：Strike
+  功    能：构造模拟战斗的打击卡牌。
+  输入参数：无。
+  返 回 值：供界面显示的卡牌数据。
+  说    明：处理过程中调用 MakeCard。
+ ***************************************************************************/
 CardData Strike() {
   return MakeCard("strike", "打击", "造成 6 点伤害。", 1, CardType::kAttack,
                   TargetType::kSingleEnemy, 6, 0, CardRarity::kBasic);
 }
 
+/***************************************************************************
+  函数名称：Defend
+  功    能：构造模拟战斗的防御卡牌。
+  输入参数：无。
+  返 回 值：供界面显示的卡牌数据。
+  说    明：处理过程中调用 MakeCard。
+ ***************************************************************************/
 CardData Defend() {
   return MakeCard("defend", "防御", "获得 5 点护盾。", 1, CardType::kSkill,
                   TargetType::kSelf, 5, 0, CardRarity::kBasic);
 }
 
+/***************************************************************************
+  函数名称：BuildIronclad
+  功    能：计算角色信息中的构造战士。
+  输入参数：无。
+  返 回 值：角色信息。
+  说    明：处理过程中调用 Strike、Defend、MakeCard。
+ ***************************************************************************/
 CharacterData BuildIronclad() {
   CharacterData data;
   data.id = CharacterId::kIronclad;
@@ -52,6 +87,13 @@ CharacterData BuildIronclad() {
   return data;
 }
 
+/***************************************************************************
+  函数名称：BuildSilent
+  功    能：计算角色信息中的构造猎手。
+  输入参数：无。
+  返 回 值：角色信息。
+  说    明：处理过程中调用 Strike、Defend、MakeCard。
+ ***************************************************************************/
 CharacterData BuildSilent() {
   CharacterData data;
   data.id = CharacterId::kSilent;
@@ -77,17 +119,38 @@ CharacterData BuildSilent() {
 
 }  // namespace
 
+/***************************************************************************
+  函数名称：GetCharacter
+  功    能：计算角色信息中的读取角色。
+  输入参数：id：待定位的角色编号。
+  返 回 值：角色信息的引用。
+  说    明：处理过程中调用 BuildIronclad、BuildSilent。
+ ***************************************************************************/
 const CharacterData& GetCharacter(CharacterId id) {
   static const CharacterData ironclad = BuildIronclad();
   static const CharacterData silent = BuildSilent();
   return id == CharacterId::kSilent ? silent : ironclad;
 }
 
+/***************************************************************************
+  函数名称：AllCharacters
+  功    能：取得全部角色。
+  输入参数：无。
+  返 回 值：角色信息列表。
+  说    明：处理过程中调用 GetCharacter。
+ ***************************************************************************/
 std::vector<CharacterData> AllCharacters() {
   return {GetCharacter(CharacterId::kIronclad),
           GetCharacter(CharacterId::kSilent)};
 }
 
+/***************************************************************************
+  函数名称：BuildRewardChoices
+  功    能：构造奖励选择。
+  输入参数：id：待定位的角色编号；count：本次处理的数量。
+  返 回 值：卡牌数据列表。
+  说    明：处理过程中调用 MakeCard。
+ ***************************************************************************/
 std::vector<CardData> BuildRewardChoices(CharacterId id, int count) {
   std::vector<CardData> pool;
   pool.push_back(MakeCard("cleave", "顺劈斩", "对所有敌人造成 8 点伤害。", 1,
@@ -127,6 +190,13 @@ std::vector<CardData> BuildRewardChoices(CharacterId id, int count) {
   return result;
 }
 
+/***************************************************************************
+  函数名称：BuildEncounter
+  功    能：计算敌人规格列表中的构造遭遇。
+  输入参数：type：房间类型。
+  返 回 值：敌人规格列表。
+  说    明：用于模拟实现中的提供模拟战斗所需的卡牌和敌人数据。
+ ***************************************************************************/
 std::vector<EnemySpec> BuildEncounter(NodeType type) {
   std::vector<EnemySpec> enemies;
   switch (type) {
@@ -144,6 +214,13 @@ std::vector<EnemySpec> BuildEncounter(NodeType type) {
   return enemies;
 }
 
+/***************************************************************************
+  函数名称：RewardGold
+  功    能：取得奖励金币。
+  输入参数：type：房间类型。
+  返 回 值：奖励金币。
+  说    明：用于模拟实现中的提供模拟战斗所需的卡牌和敌人数据。
+ ***************************************************************************/
 int RewardGold(NodeType type) {
   switch (type) {
     case NodeType::kElite:
