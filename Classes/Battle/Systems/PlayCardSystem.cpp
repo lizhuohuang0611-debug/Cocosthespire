@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：PlayCardSystem.cpp
-  功    能：实现校验出牌、安排自动打出并恢复中途选择。
+  功    能：校验出牌、安排自动打出并恢复中途选择。
   调用关系：AutoPlaySystem、PotionEffectsRuntime、PotionSystem 引用本文件的实现，
             主要使用 ActionContext、ActionExecutor、PlayCardAction 中的声明。
-  说    明：对应 PlayCardSystem.h 的接口，文件内辅助逻辑服务于校验出牌、安排自动打出并恢复中途选择。
+  说    明：手动与自动出牌共用预检，重放时排除重复支付生命的效果。
  ***************************************************************************/
 #include "Battle/Systems/PlayCardSystem.h"
 
@@ -31,11 +31,11 @@ namespace {
 
 /***************************************************************************
   函数名称：CheckTargets
-  功    能：检查目标集合。
+  功    能：校验本次出牌的目标列表。
   输入参数：state：战斗状态；actor：发起效果的实体编号；rule：限制候选和选择数量的规则；
             targets：按选择顺序提供的目标集合。
   返 回 值：出牌是否结算、等待选择、被拒绝或发生故障。
-  说    明：处理过程中调用 state.findEnemy、enemy->canReceiveHostileTarget。
+  说    明：按目标域及数量限制核对命令，空目标规则要求列表为空。
  ***************************************************************************/
 PlayCardResult CheckTargets(const BattleState& state, EntityId actor,
                             const TargetRule& rule,
@@ -81,14 +81,14 @@ PlayCardResult CheckTargets(const BattleState& state, EntityId actor,
 using PreparedPlay = std::variant<PlayCardResult, std::unique_ptr<GameAction>>;
 /***************************************************************************
   函数名称：Prepare
-  功    能：准备战斗状态。
+  功    能：预检出牌并构造执行行为。
   输入参数：state：战斗状态；player：玩家状态；instance：实例；definition：卡牌定义；
             form：卡牌当前形态；targets：按选择顺序提供的目标集合；
             registry：供查找定义和规则的内容注册表；automatic_from：自动来源；
             force_exhaust：是否强制将牌移入消耗区；after_finish：结算完成后的处理，
             按值移交所有权，默认为 nullptr。
   返 回 值：已准备出牌。
-  说    明：处理过程中调用 CardCostSystem::Quote、CheckTargets、StatusSystem::Stacks。
+  说    明：核对费用和目标，整理重放效果并排除重复付血，按消耗规则确定归堆位置。
  ***************************************************************************/
 PreparedPlay Prepare(const BattleState& state, const PlayerState& player,
                      const CardInstance& instance,
@@ -188,10 +188,10 @@ PreparedPlay Prepare(const BattleState& state, const PlayerState& player,
 
 /***************************************************************************
   函数名称：HasFan
-  功    能：检查是否存在扇形。
+  功    能：判断小刀是否受刀扇影响。
   输入参数：state：战斗状态；actor：发起效果的实体编号；form：卡牌当前形态。
-  返 回 值：检查通过时为 true，否则为 false。
-  说    明：处理过程中调用 StatusSystem::Stacks。
+  返 回 值：两项均满足时为 true。
+  说    明：同时检查牌面小刀标签和行动者的刀扇层数。
  ***************************************************************************/
 bool HasFan(const BattleState& state, EntityId actor, const CardForm& form) {
   return form.shivTag &&
@@ -202,10 +202,10 @@ bool HasFan(const BattleState& state, EntityId actor, const CardForm& form) {
 // 真正的全体范围由小刀攻击动作在执行时读取。
 /***************************************************************************
   函数名称：FanBinding
-  功    能：取得扇形绑定。
+  功    能：为刀扇指定单体占位目标。
   输入参数：state：战斗状态。
-  返 回 值：实体编号列表。
-  说    明：处理过程中调用 enemy.canReceiveHostileTarget。
+  返 回 值：单个实体编号组成的列表，无可用目标时为空。
+  说    明：取首个可被选中的敌人，实际攻击范围在执行时确定。
  ***************************************************************************/
 std::vector<EntityId> FanBinding(const BattleState& state) {
   for (const auto& enemy : state.enemies)
@@ -215,11 +215,11 @@ std::vector<EntityId> FanBinding(const BattleState& state) {
 
 /***************************************************************************
   函数名称：AutoTargets
-  功    能：取得自动目标集合。
+  功    能：为自动出牌选择目标。
   输入参数：state：战斗状态；actor：发起效果的实体编号；domain：允许选择的目标范围；
             random：用于候选抽取的随机源。
   返 回 值：实体编号列表。
-  说    明：处理过程中调用 enemy.canReceiveHostileTarget、p.isAlive、card_detail::RandomIndex。
+  说    明：按目标域收集实际候选，无目标和自身目标直接处理。
  ***************************************************************************/
 std::vector<EntityId> AutoTargets(const BattleState& state, EntityId actor,
                                   TargetDomain domain,
@@ -248,11 +248,11 @@ std::vector<EntityId> AutoTargets(const BattleState& state, EntityId actor,
 
 /***************************************************************************
   函数名称：PlayCardSystem::QueueTopCard
-  功    能：队列堆顶牌。
+  功    能：安排自动打出抽牌堆顶的牌。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；owner：玩家身份；
             force_exhaust：是否强制将牌移入消耗区；registry：供查找定义和规则的内容注册表。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 context.state、state.findPlayer、QueueAutomatic。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：取当前堆顶实例并交给自动出牌流程，调用前须有可用牌。
  ***************************************************************************/
 StepResult PlayCardSystem::QueueTopCard(ActionContext& context, PlayerId owner,
                                         bool force_exhaust,
@@ -267,12 +267,12 @@ StepResult PlayCardSystem::QueueTopCard(ActionContext& context, PlayerId owner,
 
 /***************************************************************************
   函数名称：PlayCardSystem::QueueAutomatic
-  功    能：计算步骤结果中的队列自动。
+  功    能：安排指定实例自动打出。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；owner：玩家身份；card：卡牌实例编号；
             source：牌区；registry：供查找定义和规则的内容注册表；target：效果作用的目标；
             force_exhaust：是否强制将牌移入消耗区。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：依据来源牌区和合法目标构造零费用行为，保留父牌上下文。
  ***************************************************************************/
 StepResult PlayCardSystem::QueueAutomatic(ActionContext& context,
                                           PlayerId owner, CardInstanceId card,
@@ -345,13 +345,13 @@ StepResult PlayCardSystem::QueueAutomatic(ActionContext& context,
 
 /***************************************************************************
   函数名称：PlayCardSystem::TryPlay
-  功    能：计算出牌结果中的尝试出牌。
+  功    能：受理一次手动出牌。
   输入参数：executor：绑定当前战斗的行为执行器；player_id：玩家编号；card：卡牌实例编号；
             definition：卡牌定义；targets：按选择顺序提供的目标集合；
             registry：供查找定义和规则的内容注册表；after_finish：结算完成后的处理，
             按值移交所有权。
   返 回 值：出牌是否结算、等待选择、被拒绝或发生故障。
-  说    明：处理过程中调用 executor.lastFault、executor.canBegin、executor.state。
+  说    明：先检查执行器故障和忙碌状态，再验证牌面、支付条件和目标。
  ***************************************************************************/
 PlayCardResult PlayCardSystem::TryPlay(
     ActionExecutor& executor, PlayerId player_id, CardInstanceId card,

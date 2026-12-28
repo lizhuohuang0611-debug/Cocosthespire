@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：TurnManager.cpp
-  功    能：实现推进回合阶段并协调出牌、用药和敌方行动。
+  功    能：推进回合阶段并协调出牌、用药和敌方行动。
   调用关系：TurnManager作为可信入口；内部Action由同一执行器调度。
   说    明：此阶段使用固定攻击原型；正式敌人策略、状态触发、终局复活和事件发布留待后续。
  ***************************************************************************/
@@ -41,11 +41,10 @@
 namespace cts::battle {
 namespace {
 
-// 内部行为共享本场不可变配置，不复制整个卡库。
 /***************************************************************************
   类型名称：Config
-  功    能：为配置定义类型别名。
-  说    明：对应 std::shared_ptr<const TurnConfig>，用于战斗规则中的配置。
+  功    能：简写共享的回合配置类型。
+  说    明：各行为共享同一份只读配置，覆盖整个派生计划的生命周期。
  ***************************************************************************/
 using Config = std::shared_ptr<const TurnConfig>;
 
@@ -54,7 +53,7 @@ using Config = std::shared_ptr<const TurnConfig>;
   功    能：共享TurnConfig内的钩子列表。
   输入参数：config：本场只读配置。
   返 回 值：共享只读钩子列表。
-  说    明：用于战斗规则中的推进回合阶段并协调出牌、用药和敌方行动。
+  说    明：使用共享指针的别名构造保留配置所有权，避免复制钩子列表。
  ***************************************************************************/
 std::shared_ptr<const std::vector<RegisteredHook>> Hooks(const Config& config) {
   return std::shared_ptr<const std::vector<RegisteredHook>>(config,
@@ -64,9 +63,9 @@ std::shared_ptr<const std::vector<RegisteredHook>> Hooks(const Config& config) {
 /***************************************************************************
   函数名称：FindUnique
   功    能：从配置或实例列表中按键找唯一元素。
-  输入参数：items：按顺序写入的元素列表；key：查找条目使用的键；未命名参数：键。
+  输入参数：items：待查找的元素列表；key：查找条目使用的键；member：用于比较的成员指针。
   返 回 值：唯一匹配的地址，否则nullptr。
-  说    明：仅在当前调用中读取返回地址；重复键视为无效。
+  说    明：返回值借用列表元素，重复键视为无效。
  ***************************************************************************/
 template <typename T, typename Key>
 const T* FindUnique(const std::vector<T>& items, Key key, Key T::* member) {
@@ -325,17 +324,17 @@ class DiscardHandAction final : public GameAction {
 
 /***************************************************************************
   类型名称：EndHandEffects
-  功    能：在已安装的结束效果之后、清手之前逐张结算留手惩罚。
-  说    明：非攻击伤害由统一伤害行为扣除，终局时取消剩余步骤。
+  功    能：保存轮末手牌效果的结算参数。
+  说    明：共享待施加的易伤列表，供后续步骤读取。
  ***************************************************************************/
 class EndHandEffects final : public GameAction {
  public:
   /***************************************************************************
     函数名称：EndHandEffects
-    功    能：初始化 EndHandEffects 对象，接收玩家、配置、易伤。
+    功    能：保存轮末手牌效果的结算参数。
     输入参数：player：玩家身份；config：本次操作的配置；vulnerable：易伤。
     返 回 值：无。
-    说    明：由 EndHandEffects 提供，使用当前实例的状态。
+    说    明：共享待施加的易伤列表，供后续步骤读取。
    ***************************************************************************/
   EndHandEffects(PlayerId player, Config config,
                  std::shared_ptr<std::vector<int>> vulnerable)
@@ -344,10 +343,10 @@ class EndHandEffects final : public GameAction {
         vulnerable_(std::move(vulnerable)) {}
   /***************************************************************************
     函数名称：advance
-    功    能：推进结束手牌效果的当前步骤。
+    功    能：处理轮末留在手中的卡牌效果。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、state.findPlayer、Fault。
+    返 回 值：完成或故障。
+    说    明：按存活席位的当前手牌安排伤害和易伤。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -379,27 +378,27 @@ class EndHandEffects final : public GameAction {
 
 /***************************************************************************
   类型名称：ApplyEndHandVulnerable
-  功    能：封装应用结束手牌易伤所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存玩家、amounts。
+  功    能：处理手牌引起的轮末易伤。
+  说    明：按已收集的数值安排状态施加。
  ***************************************************************************/
 class ApplyEndHandVulnerable final : public GameAction {
  public:
   /***************************************************************************
     函数名称：ApplyEndHandVulnerable
-    功    能：初始化 ApplyEndHandVulnerable 对象，接收玩家、amounts。
+    功    能：保存目标和待处理的易伤数值。
     输入参数：player：实体编号；amounts：共享的const列表int对象参数。
     返 回 值：无。
-    说    明：由 ApplyEndHandVulnerable 提供，使用当前实例的状态。
+    说    明：共享只读列表，避免复制前一步收集的数据。
    ***************************************************************************/
   ApplyEndHandVulnerable(EntityId player,
                          std::shared_ptr<const std::vector<int>> amounts)
       : player_(player), amounts_(std::move(amounts)) {}
   /***************************************************************************
     函数名称：advance
-    功    能：推进应用结束手牌易伤的当前步骤。
+    功    能：登记手牌造成的轮末易伤。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.scheduleFollowUp。
+    返 回 值：登记后返回完成。
+    说    明：按保存的数值顺序逐项登记状态施加行为。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     // 各牌独立施加，人工制品每次只抵消一张；不能让本轮衰减立即消掉新层数。
@@ -478,25 +477,25 @@ class EndPlayerTurnAction final : public GameAction {
 
 /***************************************************************************
   类型名称：NormalDrawAction
-  功    能：按轮初钩子调整后的数量登记常规抽牌。
-  说    明：只处理当前席位，额外抽牌使用其他入口。
+  功    能：保存待执行常规抽牌的席位。
+  说    明：轮初修正结束后读取最终请求量。
  ***************************************************************************/
 class NormalDrawAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：NormalDrawAction
-    功    能：初始化 NormalDrawAction 对象，接收玩家。
+    功    能：保存待执行常规抽牌的席位。
     输入参数：player：玩家身份。
     返 回 值：无。
-    说    明：由 NormalDrawAction 提供，使用当前实例的状态。
+    说    明：轮初修正结束后读取最终请求量。
    ***************************************************************************/
   explicit NormalDrawAction(PlayerId player) : player_(player) {}
   /***************************************************************************
     函数名称：advance
-    功    能：推进常规抽牌的当前步骤。
+    功    能：执行轮初的常规抽牌。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+    返 回 值：完成、取消或故障。
+    说    明：读取已修正的抽牌请求，按实际张数安排后续抽牌行为。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -532,8 +531,8 @@ class NormalDrawAction final : public GameAction {
 
 /***************************************************************************
   类型名称：FinishStartPlayerTurnAction
-  功    能：封装结束开始玩家回合所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存玩家、配置。
+  功    能：完成单个席位的轮初准备。
+  说    明：毒伤结算后检查存活状态，再安排轮初钩子及抽牌。
  ***************************************************************************/
 class FinishStartPlayerTurnAction final : public GameAction {
  public:
@@ -596,26 +595,26 @@ class FinishStartPlayerTurnAction final : public GameAction {
 
 /***************************************************************************
   类型名称：DecayIntangibleAction
-  功    能：玩家轮初减少1层无实体。
-  说    明：无实体覆盖其后的敌方行动；敌方行动结束、新轮开始时才衰减，不能沿用回合末衰减导致刚获得的1层立刻消失。
+  功    能：保存无实体状态的衰减目标。
+  说    明：执行时分别处理普通状态和卡牌来源状态。
  ***************************************************************************/
 class DecayIntangibleAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：DecayIntangibleAction
-    功    能：初始化 DecayIntangibleAction 对象，接收目标。
+    功    能：保存无实体状态的衰减目标。
     输入参数：target：实体编号。
     返 回 值：无。
-    说    明：由 DecayIntangibleAction 提供，使用当前实例的状态。
+    说    明：执行时分别处理普通状态和卡牌来源状态。
    ***************************************************************************/
   explicit DecayIntangibleAction(EntityId target) : target_(target) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进衰减无实体的当前步骤。
+    功    能：衰减无实体状态。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、StatusSystem::Stacks。
+    返 回 值：完成、取消或故障。
+    说    明：在对应实体的行动起点检查状态，终局时取消。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -857,17 +856,17 @@ class BeginBattleHooksAction final : public GameAction {
 // 招式的作用域覆盖其排队中的攻击段及后续响应。
 /***************************************************************************
   类型名称：FinishEnemyMove
-  功    能：封装结束敌人移动所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，通过上下文访问当前战斗。
+  功    能：清理当前敌人行动的标记。
+  说    明：正常结束和取消均释放行动者身份。
  ***************************************************************************/
 class FinishEnemyMove final : public ActionFinalizer {
  public:
   /***************************************************************************
     函数名称：advance
-    功    能：推进结束敌人移动的当前步骤。
+    功    能：清除当前行动中的敌人标记。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state。
+    返 回 值：清理成功后返回完成。
+    说    明：敌人招式完成后释放行动者身份。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     context.state().actingEnemy.reset();
@@ -876,10 +875,10 @@ class FinishEnemyMove final : public ActionFinalizer {
 
   /***************************************************************************
     函数名称：cancel
-    功    能：计算取消结果中的取消。
+    功    能：清理被取消的敌人行动。
     输入参数：state：战斗状态，通过引用传入。
-    返 回 值：取消结果。
-    说    明：以 CancelResult::Unwind 为依据。
+    返 回 值：继续向外取消。
+    说    明：清除当前行动者标记，让执行器继续处理外层收尾。
    ***************************************************************************/
   CancelResult cancel(BattleState& state) override {
     state.actingEnemy.reset();
@@ -909,7 +908,7 @@ class PerformEnemyAttackAction final : public GameAction {
     功    能：检查存活、选择目标、清格挡并登记伤害。
     输入参数：context：执行环境；未命名的恢复输入：本步不读取选择结果。
     返 回 值：完成、取消或故障。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findEnemy。
+    说    明：按当前存活名单重选目标，清除格挡后登记攻击行为。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -1310,10 +1309,10 @@ TurnResult TurnManager::EndTurn(PlayerId player) {
 
 /***************************************************************************
   函数名称：TurnManager::CancelEndTurn
-  功    能：撤销本人的Ready。
+  功    能：撤销当前席位的就绪状态。
   输入参数：player：已认证玩家。
   返 回 值：Applied或明确拒绝。
-  说    明：处理过程中调用 CheckEntry、executor_.state、owner->isAlive。
+  说    明：只在玩家行动阶段受理，先检查执行器状态及席位资格。
  ***************************************************************************/
 TurnResult TurnManager::CancelEndTurn(PlayerId player) {
   const auto entry = CheckEntry(executor_, BattlePhase::PlayerAction);

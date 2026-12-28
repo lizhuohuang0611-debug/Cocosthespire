@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：CardTriggers.cpp
-  功    能：实现安装、匹配及清理卡牌触发器，登记延迟效果。
+  功    能：安装、匹配及清理卡牌触发器，登记延迟效果。
   调用关系：ChoiceActions、DamageAction、DrawCardsAction 引用本文件的实现，
             主要使用 MissingColorless、ActionContext、ActionExecutor 中的声明。
-  说    明：对应 CardTriggers.h 的接口，文件内辅助逻辑服务于安装、匹配及清理卡牌触发器，登记延迟效果。
+  说    明：同一事件依次匹配已安装规则，延迟响应由后续行为执行。
  ***************************************************************************/
 #include "Battle/Systems/CardTriggers.h"
 #include "Battle/Systems/MissingColorless.h"
@@ -37,23 +37,23 @@ namespace cts::battle {
 namespace {
 /***************************************************************************
   类型名称：When
-  功    能：为时机定义类型别名。
-  说    明：对应 CardTiming，用于战斗规则中的时机。
+  功    能：简写卡牌触发时机类型。
+  说    明：按实际发生的事件筛选已安装规则。
  ***************************************************************************/
 using When = CardTiming;
 /***************************************************************************
   类型名称：Response
-  功    能：为响应定义类型别名。
-  说    明：对应 CardResponse，用于战斗规则中的响应。
+  功    能：简写触发响应类型。
+  说    明：用于校验响应参数和分派效果。
  ***************************************************************************/
 using Response = CardResponse;
 
 /***************************************************************************
   函数名称：Owner
-  功    能：取得持有者。
+  功    能：按实体编号查找玩家。
   输入参数：state：战斗状态，通过引用传入；id：实体编号。
   返 回 值：玩家状态指针，未找到时返回 nullptr。
-  说    明：遇到不满足条件的输入时提前返回 nullptr。
+  说    明：返回值借用战斗席位，未找到时为空指针。
  ***************************************************************************/
 PlayerState* Owner(BattleState& state, EntityId id) {
   for (auto& p : state.players)
@@ -63,10 +63,10 @@ PlayerState* Owner(BattleState& state, EntityId id) {
 
 /***************************************************************************
   函数名称：Form
-  功    能：取得卡牌形态。
+  功    能：读取实例的当前卡面。
   输入参数：state：战斗状态；id：卡牌实例编号。
   返 回 值：对应形态的费用和效果配置指针，未找到时返回 nullptr。
-  说    明：处理过程中调用 state.content->findCard。
+  说    明：按实例的升级状态选择形态，内容库或定义缺失时返回空指针。
  ***************************************************************************/
 const CardForm* Form(const BattleState& state, CardInstanceId id) {
   if (!state.content) return nullptr;
@@ -82,10 +82,10 @@ const CardForm* Form(const BattleState& state, CardInstanceId id) {
 
 /***************************************************************************
   函数名称：Increase
-  功    能：增加。
+  功    能：安全累加非负增量。
   输入参数：value：待处理的值，通过引用传入；amount：本次数值变化量。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：遇到不满足条件的输入时提前返回 false。
+  返 回 值：成功写入时为 true。
+  说    明：先检查增量和整数上限，校验失败时保持原值。
  ***************************************************************************/
 bool Increase(int& value, int amount) {
   if (amount < 0 || value > std::numeric_limits<int>::max() - amount)
@@ -96,10 +96,10 @@ bool Increase(int& value, int amount) {
 
 /***************************************************************************
   函数名称：Valid
-  功    能：检查是否合法。
+  功    能：校验卡牌触发规格。
   输入参数：spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
   返 回 值：检查通过时为 true，否则为 false。
-  说    明：处理过程中调用 RoninCardRuntime::ValidTrigger、ValidColorlessTrigger、ValidGeneration。
+  说    明：检查时机、响应、筛选条件及各响应允许的参数组合。
  ***************************************************************************/
 bool Valid(const CardTriggerSpec& spec, const ContentRegistry& registry) {
   if (spec.timing < When::Immediate || spec.timing > When::AllyAttackSegment ||
@@ -173,27 +173,27 @@ bool Valid(const CardTriggerSpec& spec, const ContentRegistry& registry) {
 // 洗牌检索有自己的选择组。即使等待过玩家输入，也只恢复外层选择，不回滚牌区。
 /***************************************************************************
   类型名称：RestoreSelection
-  功    能：封装恢复选择结果所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存持有者、选择结果。
+  功    能：恢复子行为之前的选牌记录。
+  说    明：仅在原席位仍存活时写回。
  ***************************************************************************/
 class RestoreSelection final : public GameAction {
  public:
   /***************************************************************************
     函数名称：RestoreSelection
-    功    能：初始化 RestoreSelection 对象，接收玩家。
+    功    能：接管玩家的原选择记录。
     输入参数：player：玩家状态，通过引用传入。
     返 回 值：无。
-    说    明：由 RestoreSelection 提供，使用当前实例的状态。
+    说    明：暂存记录，避免子行为的选择覆盖原上下文。
    ***************************************************************************/
   explicit RestoreSelection(PlayerState& player)
       : owner_(player.player), selection_(std::move(player.lastSelection)) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进恢复选择结果的当前步骤。
+    功    能：恢复原选择记录。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、player->isAlive。
+    返 回 值：完成或席位缺失故障。
+    说    明：只为仍存活的玩家恢复，席位缺失时报告故障。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto* player = context.state().findPlayer(owner_);
@@ -210,17 +210,17 @@ class RestoreSelection final : public GameAction {
 // 洗牌奖励可插入原抽牌动作的两次实抽之间；只恢复原抽牌记录，不回滚实际抽牌。
 /***************************************************************************
   类型名称：RestoreDraw
-  功    能：封装恢复抽牌所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存持有者、卡牌、views。
+  功    能：恢复子行为之前的抽牌记录。
+  说    明：正常完成和取消均执行恢复。
  ***************************************************************************/
 class RestoreDraw final : public ActionFinalizer {
  public:
   /***************************************************************************
     函数名称：RestoreDraw
-    功    能：初始化 RestoreDraw 对象，接收玩家。
+    功    能：暂存最近抽牌数据。
     输入参数：player：玩家状态，通过引用传入。
     返 回 值：无。
-    说    明：由 RestoreDraw 提供，使用当前实例的状态。
+    说    明：移交实例列表和变牌前视图，供子行为结束后恢复。
    ***************************************************************************/
   explicit RestoreDraw(PlayerState& player)
       : owner_(player.player),
@@ -229,10 +229,10 @@ class RestoreDraw final : public ActionFinalizer {
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进恢复抽牌的当前步骤。
+    功    能：恢复原抽牌记录。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 Restore、context.state。
+    返 回 值：完成或恢复故障。
+    说    明：子行为结束后恢复先前的抽牌上下文。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     if (!Restore(context.state()))
@@ -242,10 +242,10 @@ class RestoreDraw final : public ActionFinalizer {
 
   /***************************************************************************
     函数名称：cancel
-    功    能：计算取消结果中的取消。
+    功    能：取消子行为时恢复抽牌记录。
     输入参数：state：战斗状态，通过引用传入。
     返 回 值：取消结果。
-    说    明：处理过程中调用 Restore。
+    说    明：恢复成功后继续向外取消，失败时报告故障。
    ***************************************************************************/
   CancelResult cancel(BattleState& state) override {
     return Restore(state) ? CancelResult::Unwind : CancelResult::Fault;
@@ -254,10 +254,10 @@ class RestoreDraw final : public ActionFinalizer {
  private:
   /***************************************************************************
     函数名称：Restore
-    功    能：恢复。
+    功    能：还原玩家的最近抽牌数据。
     输入参数：state：战斗状态，通过引用传入。
-    返 回 值：操作成功时为 true，否则为 false。
-    说    明：处理过程中调用 state.findPlayer、player->isAlive。
+    返 回 值：找到持有者时为 true，席位缺失时为 false。
+    说    明：过滤已移除的实例，跳过死亡玩家。
    ***************************************************************************/
   bool Restore(BattleState& state) {
     auto* player = state.findPlayer(owner_);
@@ -289,18 +289,18 @@ class RestoreDraw final : public ActionFinalizer {
 // 子链新增的能力不能追溯触发父事件；本轮次数和一次性资格在入队前消费。
 /***************************************************************************
   类型名称：Respond
-  功    能：封装回应所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存持有者、规格、来源。
+  功    能：执行已匹配的卡牌响应。
+  说    明：保留触发来源与关联实体，供响应定位目标。
  ***************************************************************************/
 class Respond final : public GameAction {
  public:
   /***************************************************************************
     函数名称：Respond
-    功    能：初始化 Respond 对象，接收持有者、规格、来源。
+    功    能：保存触发规则和来源。
     输入参数：owner：实体编号；spec：待解释的效果规格；source：卡牌实例编号；other：参与操作的另一个对象，
               默认为 {}。
     返 回 值：无。
-    说    明：由 Respond 提供，使用当前实例的状态。
+    说    明：关联实体按事件类型提供，缺省时使用空编号。
    ***************************************************************************/
   Respond(EntityId owner, CardTriggerSpec spec, CardInstanceId source,
           EntityId other = {})
@@ -308,10 +308,10 @@ class Respond final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进回应的当前步骤。
+    功    能：处理已匹配的触发响应。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、Owner。
+    返 回 值：完成、取消当前链或内部故障。
+    说    明：执行时重新核对战斗阶段和持有者存活状态。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();
@@ -650,25 +650,25 @@ class Respond final : public GameAction {
 
 /***************************************************************************
   类型名称：PaidFixedCard
-  功    能：封装已支付固定牌所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存施放者。
+  功    能：处理固定费用出牌后的触发。
+  说    明：在出牌结算后检查已安装规则。
  ***************************************************************************/
 class PaidFixedCard final : public GameAction {
  public:
   /***************************************************************************
     函数名称：PaidFixedCard
-    功    能：初始化 PaidFixedCard 对象，接收施放者。
+    功    能：保存支付费用的行动者。
     输入参数：actor：发起效果的实体编号。
     返 回 值：无。
-    说    明：由 PaidFixedCard 提供，使用当前实例的状态。
+    说    明：触发条件由出牌流程确认。
    ***************************************************************************/
   explicit PaidFixedCard(EntityId actor) : actor_(actor) {}
   /***************************************************************************
     函数名称：advance
-    功    能：推进已支付固定牌的当前步骤。
+    功    能：登记固定费用出牌后的触发器。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 QueueCardTriggers。
+    返 回 值：登记后返回完成。
+    说    明：由支付流程确认条件后通知对应时机。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     QueueCardTriggers(context, actor_, When::PaidFixedCard);
@@ -681,26 +681,26 @@ class PaidFixedCard final : public GameAction {
 
 /***************************************************************************
   类型名称：Played
-  功    能：封装已打出的牌所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存施放者、类别、牌。
+  功    能：处理出牌时的卡牌触发。
+  说    明：根据执行实例和牌型匹配已安装规则。
  ***************************************************************************/
 class Played final : public GameAction {
  public:
   /***************************************************************************
     函数名称：Played
-    功    能：初始化 Played 对象，接收施放者、类别、牌。
+    功    能：保存本次出牌的身份和类别。
     输入参数：actor：发起效果的实体编号；kind：本次操作的类别；card：卡牌实例编号。
     返 回 值：无。
-    说    明：由 Played 提供，使用当前实例的状态。
+    说    明：执行时用实际牌型和实例匹配触发器。
    ***************************************************************************/
   Played(EntityId actor, CardClass kind, CardInstanceId card)
       : actor_(actor), kind_(kind), card_(card) {}
   /***************************************************************************
     函数名称：advance
-    功    能：推进已打出的牌的当前步骤。
+    功    能：登记出牌触发器。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 QueueCardTriggers。
+    返 回 值：登记后返回完成。
+    说    明：按实际执行的牌型和实例匹配响应。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     QueueCardTriggers(context, actor_, When::Played, {}, kind_, card_);
@@ -715,18 +715,18 @@ class Played final : public GameAction {
 
 /***************************************************************************
   类型名称：CardRuleAction
-  功    能：封装牌规则所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存施放者、效果。
+  功    能：执行卡牌规则中的基础效果。
+  说    明：按效果类别安排后续行为或更新状态。
  ***************************************************************************/
 class CardRuleAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：CardRuleAction
-    功    能：初始化 CardRuleAction 对象，接收施放者、目标、效果。
+    功    能：保存卡牌规则的执行参数。
     输入参数：actor：发起效果的实体编号；target：实体编号；effect：当前效果；
               registry：供查找定义和规则的内容注册表。
     返 回 值：无。
-    说    明：由 CardRuleAction 提供，使用当前实例的状态。
+    说    明：借用内容库，执行时核对行动者及目标。
    ***************************************************************************/
   CardRuleAction(EntityId actor, EntityId target, PrimitiveEffect effect,
                  const ContentRegistry& registry)
@@ -736,10 +736,10 @@ class CardRuleAction final : public GameAction {
         registry_(registry) {}
   /***************************************************************************
     函数名称：advance
-    功    能：推进牌规则的当前步骤。
+    功    能：处理卡牌规则行为。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、Owner。
+    返 回 值：完成、取消或故障。
+    说    明：在实时状态中核对持有者及效果参数后执行。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();

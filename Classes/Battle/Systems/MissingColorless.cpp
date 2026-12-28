@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：MissingColorless.cpp
-  功    能：实现处理无色牌的特殊操作和触发条件。
+  功    能：处理无色牌的特殊操作和触发条件。
   调用关系：CardTriggers、RuntimeEffectSystem 引用本文件的实现，
             主要使用 ActionContext、GainBlockAction、BattleLifecycle 中的声明。
-  说    明：对应 MissingColorless.h 的接口，文件内辅助逻辑服务于处理无色牌的特殊操作和触发条件。
+  说    明：发现候选由内容库提供，恢复时仅接受原请求中的选择。
  ***************************************************************************/
 #include "Battle/Systems/MissingColorless.h"
 
@@ -23,26 +23,26 @@ namespace cts::battle {
 namespace {
 /***************************************************************************
   类型名称：Op
-  功    能：为操作定义类型别名。
-  说    明：对应 ColorlessOperation，用于战斗规则中的操作。
+  功    能：简写无色牌操作类型。
+  说    明：用于区分发现、生成和伤害转格挡等操作。
  ***************************************************************************/
 using Op = ColorlessOperation;
 /***************************************************************************
   类型名称：Pool
-  功    能：为候选池定义类型别名。
-  说    明：对应 ColorlessPool，用于战斗规则中的候选池。
+  功    能：简写无色牌候选池类型。
+  说    明：选择内容库提供的候选范围。
  ***************************************************************************/
 using Pool = ColorlessPool;
 /***************************************************************************
   类型名称：Response
-  功    能：为响应定义类型别名。
-  说    明：对应 CardResponse，用于战斗规则中的响应。
+  功    能：简写触发响应类型。
+  说    明：区分无色牌的特殊响应。
  ***************************************************************************/
 using Response = CardResponse;
 /***************************************************************************
   类型名称：Timing
-  功    能：为触发时机定义类型别名。
-  说    明：对应 CardTiming，用于战斗规则中的触发时机。
+  功    能：简写触发时机类型。
+  说    明：用于核对响应允许的触发时机。
  ***************************************************************************/
 using Timing = CardTiming;
 
@@ -60,7 +60,7 @@ constexpr auto kBadContinuation =
   输入参数：state：战斗状态；player：玩家状态；registry：供查找定义和规则的内容注册表；
             source：操作来源；original：变换前的原始条目，默认为 {}。
   返 回 值：牌生成条目列表。
-  说    明：处理过程中调用 registry.colorlessPool。
+  说    明：按角色、人数及原定义取候选，变牌时进一步过滤。
  ***************************************************************************/
 std::vector<CardGenerationEntry> Candidates(const BattleState& state,
                                             const PlayerState& player,
@@ -83,12 +83,12 @@ std::vector<CardGenerationEntry> Candidates(const BattleState& state,
 
 /***************************************************************************
   函数名称：Generate
-  功    能：生成战斗状态。
+  功    能：从指定候选池生成卡牌。
   输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入；
             registry：供查找定义和规则的内容注册表；source：操作来源；count：本次处理的数量；
             upgraded：是否使用升级形态，默认为 false。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 Candidates、CardMutationSystem::Generate。
+  返 回 值：完成、等待选择、取消当前链或内部故障。
+  说    明：完整无色牌池须满足规定数量，空候选时跳过。
  ***************************************************************************/
 StepResult Generate(BattleState& state, PlayerState& player,
                     const ContentRegistry& registry, Pool source,
@@ -118,11 +118,11 @@ StepResult Generate(BattleState& state, PlayerState& player,
 
 /***************************************************************************
   函数名称：Selected
-  功    能：计算卡牌实例编号中的选中。
+  功    能：读取合法答复中的所选实例编号。
   输入参数：state：战斗状态；player：玩家状态；domain：允许选择的目标范围；
             input：首次执行标记、选择结果或跳过标记。
   返 回 值：对应的卡牌实例编号指针，未找到时返回 nullptr。
-  说    明：遇到不满足条件的输入时提前返回 nullptr。
+  说    明：检查场次、席位和选择内容，拒绝不匹配的恢复输入。
  ***************************************************************************/
 const CardInstanceId* Selected(const BattleState& state,
                                const PlayerState& player, TargetDomain domain,
@@ -139,18 +139,18 @@ const CardInstanceId* Selected(const BattleState& state,
 
 /***************************************************************************
   类型名称：ColorlessAction
-  功    能：封装无色牌所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存施放者、规格、发现。
+  功    能：处理无色牌的特殊效果。
+  说    明：保存发现候选，支持选择后继续结算。
  ***************************************************************************/
 class ColorlessAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：ColorlessAction
-    功    能：初始化 ColorlessAction 对象，接收施放者、目标、规格。
+    功    能：保存操作参数并借用内容库。
     输入参数：actor：发起效果的实体编号；target：实体编号；spec：待解释的效果规格；
               registry：供查找定义和规则的内容注册表。
     返 回 值：无。
-    说    明：由 ColorlessAction 提供，使用当前实例的状态。
+    说    明：按实际操作解释目标及升级标记。
    ***************************************************************************/
   ColorlessAction(EntityId actor, EntityId target, ColorlessOperationSpec spec,
                   const ContentRegistry& registry)
@@ -158,10 +158,10 @@ class ColorlessAction final : public GameAction {
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进无色牌的当前步骤。
+    功    能：执行无色牌的特殊操作。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；input：首次执行标记、选择结果或跳过标记。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、seat->isAlive。
+    返 回 值：完成、等待选择、取消当前链或内部故障。
+    说    明：按操作类型分派发现、随机生成或依据命中结果计算格挡。
    ***************************************************************************/
   StepResult advance(ActionContext& context,
                      const ResumeInput& input) override {
@@ -207,10 +207,10 @@ class ColorlessAction final : public GameAction {
  private:
   /***************************************************************************
     函数名称：Discover
-    功    能：获取发现信息。
+    功    能：处理发现候选与选牌答复。
     输入参数：state：战斗状态，通过引用传入；seat：当前席位；input：首次执行标记、选择结果或跳过标记。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 Candidates、ValidGeneration、card_detail::RandomIndex。
+    返 回 值：完成、等待选择、取消当前链或内部故障。
+    说    明：首次执行时抽取候选并挂起，恢复时仅允许生成原候选中的所选牌。
    ***************************************************************************/
   StepResult Discover(BattleState& state, PlayerState& seat,
                       const ResumeInput& input) {
@@ -257,26 +257,26 @@ class ColorlessAction final : public GameAction {
 
 /***************************************************************************
   类型名称：EntropyChoice
-  功    能：封装随机选择所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存持有者、请求。
+  功    能：处理无色牌的随机选择行为。
+  说    明：保留候选数据供恢复时核对。
  ***************************************************************************/
 class EntropyChoice final : public GameAction {
  public:
   /***************************************************************************
     函数名称：EntropyChoice
-    功    能：初始化 EntropyChoice 对象，接收持有者。
+    功    能：保存待发起选择的席位。
     输入参数：owner：玩家身份。
     返 回 值：无。
-    说    明：由 EntropyChoice 提供，使用当前实例的状态。
+    说    明：首次执行时再读取当前牌区。
    ***************************************************************************/
   explicit EntropyChoice(PlayerId owner) : owner_(owner) {}
 
   /***************************************************************************
     函数名称：advance
-    功    能：推进随机选择的当前步骤。
+    功    能：处理随机选牌行为。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；input：首次执行标记、选择结果或跳过标记。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、state.findPlayer。
+    返 回 值：完成、等待选择、取消当前链或内部故障。
+    说    明：执行时检查持有者和内容库，首次执行与恢复答复分开校验。
    ***************************************************************************/
   StepResult advance(ActionContext& context,
                      const ResumeInput& input) override {
@@ -343,11 +343,11 @@ class EntropyChoice final : public GameAction {
 
 /***************************************************************************
   函数名称：MakeColorlessOperation
-  功    能：构造无色牌操作。
+  功    能：构造无色牌特殊操作行为。
   输入参数：actor：发起效果的实体编号；targets：按选择顺序提供的目标集合；spec：待解释的效果规格；
             registry：供查找定义和规则的内容注册表。
   返 回 值：由调用方独占的战斗行为对象，无法构造时返回 nullptr。
-  说    明：遇到不满足条件的输入时提前返回 nullptr。
+  说    明：按操作校验目标、数值和升级标记，非法组合返回空指针。
  ***************************************************************************/
 std::unique_ptr<GameAction> MakeColorlessOperation(
     EntityId actor, const std::vector<EntityId>& targets,
@@ -379,10 +379,10 @@ std::unique_ptr<GameAction> MakeColorlessOperation(
 
 /***************************************************************************
   函数名称：ValidColorlessTrigger
-  功    能：检查无色牌触发器是否合法。
+  功    能：校验无色牌触发规则。
   输入参数：spec：待解释的效果规格。
-  返 回 值：检查通过时为 true，否则为 false。
-  说    明：遇到不满足条件的输入时提前返回 false。
+  返 回 值：支持该组合时为 true。
+  说    明：限制触发时机、响应类型及规格参数。
  ***************************************************************************/
 bool ValidColorlessTrigger(const CardTriggerSpec& spec) {
   if (spec.amount != 1 || spec.interval != 1 || spec.delay || spec.once ||
@@ -406,11 +406,11 @@ bool ValidColorlessTrigger(const CardTriggerSpec& spec) {
 
 /***************************************************************************
   函数名称：RunColorlessTrigger
-  功    能：执行无色牌触发器。
+  功    能：执行无色牌触发响应。
   输入参数：context：当前行为访问状态及登记后续效果的上下文；player：玩家状态，通过引用传入；
             spec：待解释的效果规格。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 context.state、BattleLifecycle::IsClosed、player.isAlive。
+  返 回 值：完成、等待选择、取消当前链或内部故障。
+  说    明：先检查终局、持有者和规格，再安排相应效果。
  ***************************************************************************/
 StepResult RunColorlessTrigger(ActionContext& context, PlayerState& player,
                                const CardTriggerSpec& spec) {

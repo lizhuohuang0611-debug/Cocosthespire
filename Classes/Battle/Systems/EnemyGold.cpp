@@ -1,9 +1,9 @@
 /***************************************************************************
   文件名称：EnemyGold.cpp
-  功    能：实现记录各席位的金币、偷取、返还和逃跑损失。
+  功    能：记录各席位的金币、偷取、返还和逃跑损失。
   调用关系：EnemyGoldTests、BattleState 引用本文件的实现，
             主要使用 BattleLifecycle、EnemyReactions、BattleState 中的声明。
-  说    明：对应 EnemyGold.h 的接口，文件内辅助逻辑服务于记录各席位的金币、偷取、返还和逃跑损失。
+  说    明：按偷取者和原属席位分别登记托管金额，退场原因决定款项去向。
  ***************************************************************************/
 #include "Battle/Systems/EnemyGold.h"
 
@@ -18,10 +18,10 @@
 namespace cts::battle {
 /***************************************************************************
   函数名称：EnemyGold::AddSeat
-  功    能：添加席位。
-  输入参数：player：玩家身份；balance：奖励的数值配置。
+  功    能：登记席位的开战余额。
+  输入参数：player：玩家身份；balance：开战时的金币余额。
   返 回 值：无。
-  说    明：异常分支抛出 std::invalid_argument。
+  说    明：将初始金币同时记为总额和可用余额，重复席位或负值抛出 std::invalid_argument。
  ***************************************************************************/
 void EnemyGold::AddSeat(PlayerId player, int balance) {
   if (balance < 0 ||
@@ -32,10 +32,10 @@ void EnemyGold::AddSeat(PlayerId player, int balance) {
 
 /***************************************************************************
   函数名称：EnemyGold::AddGold
-  功    能：添加金币。
+  功    能：增加指定席位的金币。
   输入参数：player：玩家身份；amount：增减的金币数量。
   返 回 值：无。
-  说    明：在不满足处理条件时提前返回。
+  说    明：忽略无效席位及非正增量，按总额上限截取实际增量。
  ***************************************************************************/
 void EnemyGold::AddGold(PlayerId player, int amount) {
   const auto found = seats_.find(player);
@@ -67,10 +67,10 @@ int EnemyGold::Steal(EntityId thief, PlayerId owner, int amount) {
 
 /***************************************************************************
   函数名称：EnemyGold::Resolve
-  功    能：记录各席位的金币、偷取、返还和逃跑损失。
+  功    能：结算指定敌人托管的金币。
   输入参数：thief：偷取金币的敌人；escaped：是否逃跑损失。
   返 回 值：无。
-  说    明：在不满足处理条件时提前返回。
+  说    明：按原属席位返还余额或计入逃跑损失，随后删除托管记录。
  ***************************************************************************/
 void EnemyGold::Resolve(EntityId thief, bool escaped) {
   const auto found = escrow_.find(thief);
@@ -114,10 +114,10 @@ int EnemyGold::EscapedLoss(PlayerId owner) const {
 
 /***************************************************************************
   函数名称：EscapeWithGold
-  功    能：取得逃跑带有金币。
+  功    能：处理敌人携带金币逃跑。
   输入参数：state：战斗状态，通过引用传入；thief：偷取金币的敌人。
-  返 回 值：当前步骤的完成、等待、取消或故障结果。
-  说    明：处理过程中调用 BattleLifecycle::IsClosed、state.findEnemy、enemy->isAlive。
+  返 回 值：完成、取消当前链或内部故障。
+  说    明：登记损失并清理敌人状态及意图，再检查终局和存活敌人的计划。
  ***************************************************************************/
 StepResult EscapeWithGold(BattleState& state, EntityId thief) {
   if (BattleLifecycle::IsClosed(state)) return StepCancelChain{};

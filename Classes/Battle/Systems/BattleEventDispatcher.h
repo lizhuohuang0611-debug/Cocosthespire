@@ -40,10 +40,10 @@ class BattleEventDispatcher {
   void Record(BattleEventData data);
   /***************************************************************************
     函数名称：RecordCardChange
-    功    能：记录牌变化。
+    功    能：记录实例变化及其可见性。
     输入参数：data：待处理的数据；reportHidden：是否报告隐藏牌区的变化。
     返 回 值：无。
-    说    明：由 BattleEventDispatcher 实现，调用方按当前会话状态调用。
+    说    明：待发布时再判断该实例能否公开。
    ***************************************************************************/
   void RecordCardChange(CardChangedEvent data, bool reportHidden);
 
@@ -53,7 +53,7 @@ class BattleEventDispatcher {
     输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号；from：起始位置；to：目标位置；
               draw_event：是否记录抽牌事件，默认为 true。
     返 回 值：无。
-    说    明：由 BattleEventDispatcher 实现，调用方按当前会话状态调用。
+    说    明：抽牌与普通移动分别记录，出牌时的离手由出牌事件表示。
    ***************************************************************************/
   void RecordCardMove(const BattleState& state, PlayerId owner,
                       CardInstanceId id, CardZone from, CardZone to,
@@ -68,10 +68,10 @@ class BattleEventDispatcher {
   void RecordChoiceRequested(const BattleState& state, ChoiceView choice);
   /***************************************************************************
     函数名称：RecordCardPlayed
-    功    能：记录牌已打出的牌。
+    功    能：记录出牌实例和实际费用。
     输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号；cost：本次所需的费用。
     返 回 值：无。
-    说    明：由 BattleEventDispatcher 实现，调用方按当前会话状态调用。
+    说    明：牌面按当前实例生成，费用以本次实际支付为准。
    ***************************************************************************/
   void RecordCardPlayed(const BattleState& state, PlayerId owner,
                         CardInstanceId id, int cost);
@@ -105,18 +105,18 @@ class BattleEventDispatcher {
 
   /***************************************************************************
     函数名称：Discard
-    功    能：丢弃尚未发布事件；查询最后已发布序号。
+    功    能：丢弃尚未发布的事件。
     输入参数：无。
     返 回 值：无。
-    说    明：由 BattleEventDispatcher 实现，调用方按当前会话状态调用。
+    说    明：保留已发布序号，后续批次继续编号。
    ***************************************************************************/
   void Discard() noexcept;
   /***************************************************************************
     函数名称：lastPublished
-    功    能：读取上一次已发布。
+    功    能：查询最后发布的事件序号。
     输入参数：无。
     返 回 值：事件序号。
-    说    明：直接访问成员 last_published_。
+    说    明：尚未发布事件时为零，丢弃待发事件不影响此值。
    ***************************************************************************/
   EventSequence lastPublished() const noexcept { return last_published_; }
 
@@ -125,8 +125,8 @@ class BattleEventDispatcher {
   EventSequence last_published_ = 0;
   /***************************************************************************
     类型名称：PendingEvent
-    功    能：记录待处理时产生的战斗事件。
-    说    明：包含 data、reportHiddenCardChange 字段。
+    功    能：暂存待发布的事件及隐藏标记。
+    说    明：发布前按最终牌区处理受保护的卡牌变化。
    ***************************************************************************/
   struct PendingEvent {
     BattleEventData data;

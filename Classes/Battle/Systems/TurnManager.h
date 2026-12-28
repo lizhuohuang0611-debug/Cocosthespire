@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：TurnManager.h
-  功    能：声明用于推进回合阶段并协调出牌、用药和敌方行动的接口和数据类型。
+  功    能：推进回合阶段并协调出牌、用药和敌方行动。
   调用关系：可信的Core装配者创建；
             通过StartFirstRound、TryPlay、EndTurn、CancelEndTurn推进。
   说    明：不接受客户端提供的配置；后续BattleSystem将接入真正的ContentRegistry和AI。
@@ -157,7 +157,7 @@ class TurnManager {
     功    能：使用可信配置查卡牌并调用已有PlayCardSystem，再检查回合门槛。
     输入参数：player：玩家身份；card：卡牌实例编号；targets：玩家选择的实体。
     返 回 值：原PlayCardResult，或后续回合终局/故障结果。
-    说    明：查询 TurnManager 当前保存的数据。
+    说    明：仅在出牌最终完成后检查回合切换，等待选择时保留当前行为链。
    ***************************************************************************/
   PlayCardResult TryPlay(PlayerId player, CardInstanceId card,
                          const std::vector<EntityId>& targets);
@@ -179,7 +179,7 @@ class TurnManager {
     功    能：通过原出牌入口恢复并处理结算后的门槛。
     输入参数：battle：战斗场次；request：选择请求编号；owner：玩家身份；values：按选择顺序提交的选项。
     返 回 值：回应和出牌状态。
-    说    明：查询 TurnManager 当前保存的数据。
+    说    明：继续原行为链，若仍待选择则保持暂停，结束后再检查就绪状态。
    ***************************************************************************/
   PlayResumeResult ResumePlay(BattleId battle, ChoiceRequestId request,
                               PlayerId owner,

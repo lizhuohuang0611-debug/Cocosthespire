@@ -88,9 +88,11 @@ struct PlayerState {
   std::mt19937_64 shuffleRandom{};
   // 效果随机独立于洗牌及敌人决策，房主按席位派生。
   std::mt19937_64 effectRandom{};
+  // 轮初将本轮记录转存为上一轮记录，整场累计值跨轮保留。
   EffectHistory roundHistory;
   EffectHistory previousRoundHistory;
   EffectHistory battleHistory;
+  // 当前结算的实例与实付能量供效果读取，自动出牌时随子牌切换。
   std::optional<CardInstanceId> resolvingCard;
   std::int32_t paidEnergy = 0;
   std::vector<CardInstanceId> lastDrawn;
@@ -98,7 +100,7 @@ struct PlayerState {
 
   // 本实体的状态记录；由 StatusSystem 统一维护。
   StatusEffects statuses;
-  // 本次出牌上下文；追加字段保持现有聚合初始化兼容。
+  // 记录出牌前的手牌位置及本次选择，供后续效果定位原实例。
   std::optional<std::size_t> resolvingHandIndex;
   std::optional<CardSelectionRecord> lastSelection;
   // 变牌前的实际抽牌卡面；新抽牌请求开始或轮次清理时复位。
@@ -106,10 +108,13 @@ struct PlayerState {
   int xValue = 0;
   std::uint64_t executionNumber =
       0;  // 本次执行的序号；自动打出子牌返回时恢复父序号。
+  // 按牌型记录待重放次数，首张攻击和药水赋予的重放另行跟踪。
   int replayAttacks = 0, replaySkills = 0;
   bool replayFirstAttack = false;
   int potionNextCardReplays = 0;
+  // 依次记录接下来三次常规抽牌后的追加张数，每次结算后向前移动一格。
   std::array<std::uint32_t, 3> potionDrawAfterNormal{};
+  // 药水保留手牌的剩余轮数，回合结束时递减。
   std::uint32_t potionRetainRounds = 0;
   CharacterDefinitionId potionCharacter{};
   std::vector<PotionDefinitionId> potions;
@@ -121,11 +126,14 @@ struct PlayerState {
   std::mt19937_64 potionRandom{};
   EventRelicState eventRelics;
   int freeAttacks = 0, freeSkills = 0;
+  // 当前出牌产生的伤害记录在出牌链结束时清空。
   std::vector<DamageReadResult> playDamage;
   std::vector<ActiveCardTrigger> triggers;
+  // 以轮号标记本轮生效的规则，零表示尚未设置。
   std::uint32_t keepHandRound = 0, keepBlockRound = 0, noDrawRound = 0;
   std::uint32_t protectFocusRound = 0, doubleBlockRound = 0,
                 attackBoostRound = 0;
+  // 禁止卡牌提供格挡的最后一轮，包含该轮。
   std::uint32_t noCardBlockUntil = 0;
   // 斩杀收益仅由房主在真实胜利后领取一次；中止、失败均不提交。
   int earnedMaxHp = 0, nextBattleEnergy = 0, nextBattleDraw = 0,

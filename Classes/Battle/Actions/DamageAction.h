@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：DamageAction.h
-  功    能：声明用于按伤害请求逐次结算命中、触发反应和死亡处理的接口和数据类型。
+  功    能：按伤害请求逐次结算命中、触发反应和死亡处理。
   调用关系：EffectResolver或核心测试创建；ActionExecutor调用advance。
   说    明：实际伤害由DamageResolver计算，死亡和终局由BattleLifecycle处理。
  ***************************************************************************/
@@ -26,19 +26,19 @@ class DamageAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：DamageAction
-    功    能：初始化伤害请求。
+    功    能：保存已构造的伤害请求。
     输入参数：request：本次请求。
     返 回 值：无。
-    说    明：不立即扣血，默认类别为普通攻击。
+    说    明：按值保存来源、目标及伤害类别，执行时重新定位实体。
    ***************************************************************************/
   explicit DamageAction(DamageRequest request) : request_(request) {}
   /***************************************************************************
     函数名称：DamageAction
-    功    能：初始化 DamageAction 对象，接收来源、目标、数值。
+    功    能：构造一次带来源的伤害请求。
     输入参数：source：操作来源；target：实体编号；amount：本次数值变化量；kind：本次操作的类别，
               默认为 DamageKind::Attack。
     返 回 值：无。
-    说    明：由 DamageAction 实现，调用方按当前会话状态调用。
+    说    明：来源可为空，结算时按伤害类别应用对应规则。
    ***************************************************************************/
   DamageAction(std::optional<EntityId> source, EntityId target, int amount,
                DamageKind kind = DamageKind::Attack);
@@ -56,10 +56,10 @@ class DamageAction final : public GameAction {
   friend class EnemyDefeat;
   /***************************************************************************
     函数名称：ResolveHit
-    功    能：计算步骤结果中的结算命中。
+    功    能：结算一次命中并登记后续响应。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；request：本次请求。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：查询 DamageAction 当前保存的数据。
+    返 回 值：完成、取消当前链或内部故障。
+    说    明：普通伤害和桶怪爆炸共用结算路径。
    ***************************************************************************/
   static StepResult ResolveHit(ActionContext& context,
                                const DamageRequest& request);

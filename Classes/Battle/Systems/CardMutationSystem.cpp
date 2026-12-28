@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：CardMutationSystem.cpp
-  功    能：实现生成、复制和变换本场卡牌实例。
+  功    能：生成、复制和变换本场卡牌实例。
   调用关系：由RuntimeEffectSystem的行为在真实执行时调用。
   说    明：所有写入先在战斗副本完成，成功才提交实例、牌区、随机流等相关字段。
  ***************************************************************************/
@@ -24,10 +24,10 @@ constexpr std::size_t kMaxBatch = 128;
 
 /***************************************************************************
   函数名称：ValidDestination
-  功    能：检查去向是否合法。
+  功    能：检查造牌或复制的目标牌区。
   输入参数：zone：指定的牌区。
-  返 回 值：检查通过时为 true，否则为 false。
-  说    明：用于战斗规则中的生成、复制和变换本场卡牌实例。
+  返 回 值：手牌、抽牌堆或弃牌堆为 true。
+  说    明：结算区和消耗区不能直接接收新实例。
  ***************************************************************************/
 bool ValidDestination(CardZone zone) {
   return zone == CardZone::Hand || zone == CardZone::Draw ||
@@ -38,7 +38,7 @@ bool ValidDestination(CardZone zone) {
   功    能：查找对应的卡牌定义。
   输入参数：registry：供查找定义和规则的内容注册表；entry：当前记录。
   返 回 值：包含费用、目标规则和效果的卡牌定义指针。
-  说    明：处理过程中调用 registry.findCard。
+  说    明：检查定义编号和所需升级形态，结果由注册表持有。
  ***************************************************************************/
 const CardDefinition* Definition(const ContentRegistry& registry,
                                  const CardGenerationEntry& entry) {
@@ -50,10 +50,10 @@ const CardDefinition* Definition(const ContentRegistry& registry,
 }
 /***************************************************************************
   函数名称：Form
-  功    能：取得卡牌形态。
+  功    能：取得指定形态的牌面。
   输入参数：def：定义；upgraded：是否使用升级形态。
   返 回 值：对应形态的费用和效果配置的引用。
-  说    明：用于战斗规则中的生成、复制和变换本场卡牌实例。
+  说    明：调用者须先确认所请求的升级形态存在。
  ***************************************************************************/
 const CardForm& Form(const CardDefinition& def, bool upgraded) {
   return upgraded ? *def.upgraded : def.base;
@@ -85,12 +85,12 @@ const CardDefinition* RegisterDefinition(BattleState& state,
 
 /***************************************************************************
   函数名称：RecordCardChange
-  功    能：记录牌变化。
+  功    能：记录实例的牌面变化。
   输入参数：staged：暂存的结算数据；player：玩家状态；card：卡牌实例；form：卡牌当前形态；
             zone：指定的牌区；reportHidden：是否报告隐藏牌区的变化；previous：上一，
             默认为 std::nullopt。
   返 回 值：无。
-  说    明：处理过程中调用 CardCostSystem::Project、CardCostSystem::Quote、staged.events.RecordCardChange。
+  说    明：忽略未变化的形态，抽牌堆中的变化仅在要求报告隐藏结果时记录。
  ***************************************************************************/
 void RecordCardChange(BattleState& staged, const PlayerState& player,
                       const CardInstance& card, const CardForm& form,
@@ -110,10 +110,10 @@ void RecordCardChange(BattleState& staged, const PlayerState& player,
 
 /***************************************************************************
   函数名称：PublicZone
-  功    能：取得公开牌区。
+  功    能：定位已验证实例所在的牌区。
   输入参数：piles：玩家各牌区中的实例列表；id：卡牌实例编号。
   返 回 值：牌区。
-  说    明：处理过程中调用 contains。
+  说    明：调用方已排除结算区，未在手牌、弃牌或消耗区找到时视为抽牌堆。
  ***************************************************************************/
 CardZone PublicZone(const CardPiles& piles, CardInstanceId id) {
   const auto contains = [id](const auto& zone) {
@@ -128,11 +128,11 @@ CardZone PublicZone(const CardPiles& piles, CardInstanceId id) {
 
 /***************************************************************************
   函数名称：ReplaceInstance
-  功    能：替换实例。
+  功    能：原位替换实例的卡牌定义。
   输入参数：staged：暂存的结算数据；player：玩家状态；card：卡牌实例；replacement：用于替换的条目；
-            upgraded：是否使用升级形态；targeted：是否标志参数。
+            upgraded：是否使用升级形态；targeted：是否向拥有者报告隐藏牌面变化。
   返 回 值：无。
-  说    明：处理过程中调用 PublicZone、RecordCardChange、Form。
+  说    明：保留编号、归属和感染值，清除旧形态修正后记录变化。
  ***************************************************************************/
 void ReplaceInstance(BattleState& staged, const PlayerState& player,
                      CardInstance& card, const CardDefinition& replacement,
@@ -149,10 +149,10 @@ void ReplaceInstance(BattleState& staged, const PlayerState& player,
 
 /***************************************************************************
   函数名称：FindOwned
-  功    能：查找持有的。
+  功    能：查找指定席位持有的唯一实例。
   输入参数：state：战斗状态；owner：玩家身份；id：卡牌实例编号。
   返 回 值：卡牌实例指针，未找到时返回 nullptr。
-  说    明：处理过程中调用 zone->begin、zone->end。
+  说    明：校验实例及牌区归属，返回的指针借用实例表。
  ***************************************************************************/
 const CardInstance* FindOwned(const BattleState& state, PlayerId owner,
                               CardInstanceId id) {
@@ -176,11 +176,11 @@ const CardInstance* FindOwned(const BattleState& state, PlayerId owner,
 }
 /***************************************************************************
   函数名称：ReadCards
-  功    能：计算标志中的读取卡牌。
+  功    能：读取历史中的卡牌视图。
   输入参数：state：战斗状态；registry：供查找定义和规则的内容注册表；player：玩家状态；
             ids：待处理的标识集合；drawn：是否已抽到的牌；output：输出。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 FindOwned、Definition、Form。
+  返 回 值：全部实例及形态有效时为 true，否则为 false。
+  说    明：逐个验证实例归属和形态，按原编号顺序保存牌面。
  ***************************************************************************/
 bool ReadCards(const BattleState& state, const ContentRegistry& registry,
                const PlayerState& player,
@@ -206,7 +206,7 @@ bool ReadCards(const BattleState& state, const ContentRegistry& registry,
   功    能：分配本场单调递增ID并将新牌放入指定牌区。
   输入参数：state：战斗状态，通过引用传入；player：玩家状态，通过引用传入；definition：卡牌定义；
             upgraded：是否使用升级形态；zone：指定的牌区；randomPosition：是否随机位置；
-            inky：是否标志参数；modifier：修正；reportHidden：是否报告隐藏牌区的变化，
+            inky：是否附加墨迹标记；modifier：修正；reportHidden：是否报告隐藏牌区的变化，
             默认为 false。
   返 回 值：成功为true。
   说    明：满手分流至弃牌堆；不经过普通Draw或Move，不增加抽弃消耗统计。
@@ -238,8 +238,8 @@ bool AddInstance(BattleState& state, PlayerState& player,
   card.inky = inky;
   /***************************************************************************
     类型名称：Modifier
-    功    能：为修正定义类型别名。
-    说    明：对应 CardMutationSystem::GeneratedModifier，用于战斗规则中的修正。
+    功    能：简写新实例的附加修正类型。
+    说    明：用于构造带额外标记的卡牌。
    ***************************************************************************/
   using Modifier = CardMutationSystem::GeneratedModifier;
   if (modifier == Modifier::FreeThisTurn) {
@@ -267,10 +267,10 @@ namespace card_detail {
 // 先读完两组旧卡面再提交；已在抽牌、选牌时冻结的历史不会被覆盖。
 /***************************************************************************
   函数名称：FreezeHistory
-  功    能：冻结历史。
+  功    能：保存变牌前的历史牌面。
   输入参数：state：战斗状态；player：玩家状态，通过引用传入；registry：供查找定义和规则的内容注册表。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 ReadCards。
+  返 回 值：所需历史已冻结或无需冻结时为 true。
+  说    明：只冻结仍缺少快照的选择记录和最近抽牌记录。
  ***************************************************************************/
 bool FreezeHistory(const BattleState& state, PlayerState& player,
                    const ContentRegistry& registry) {
@@ -401,7 +401,7 @@ bool ValidCopy(const CopyCardsSpec& spec) {
   功    能：检查变化目标对应的可信定义。
   输入参数：spec：待解释的效果规格；registry：供查找定义和规则的内容注册表。
   返 回 值：合法为true。
-  说    明：实际源实例到执行时检查。
+  说    明：检查替换形态是否存在，排除战斗专用和牌组绑定定义。
  ***************************************************************************/
 bool ValidTransform(const TransformSelectedCardsSpec& spec,
                     const ContentRegistry& registry) {
@@ -565,11 +565,11 @@ bool CardMutationSystem::Transform(BattleState& state,
 }
 /***************************************************************************
   函数名称：CardMutationSystem::ReplaceInPiles
-  功    能：替换中的牌堆。
+  功    能：批量移除或替换指定定义的卡牌。
   输入参数：state：战斗状态，通过引用传入；registry：供查找定义和规则的内容注册表；owner：玩家身份；
             from：起始位置；to：目标位置；removeFirst：移除首个。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：处理过程中调用 Definition、BattleLifecycle::IsClosed、state.findPlayer。
+  返 回 值：处理成功或无匹配时为 true，状态或定义无效时为 false。
+  说    明：依次检查手牌、抽牌堆和弃牌堆，先移除指定数量，其余实例保留身份并替换定义。
  ***************************************************************************/
 bool CardMutationSystem::ReplaceInPiles(BattleState& state,
                                         const ContentRegistry& registry,

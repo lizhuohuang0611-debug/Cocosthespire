@@ -1,6 +1,6 @@
 /***************************************************************************
   文件名称：RuntimeEffectSystem.cpp
-  功    能：实现根据运行时状态解析效果并构造后续行为。
+  功    能：根据运行时状态解析效果并构造后续行为。
   调用关系：出牌和钩子入口准备行为，执行器推进内部CustomRuleAction。
   说    明：不引入全局上下文；规则不可直接获得BattleState或ActionContext。
  ***************************************************************************/
@@ -37,8 +37,8 @@ constexpr std::size_t kMaxRuleArguments = 128;
   函数名称：SafeHookPrimitive
   功    能：验证钩子中允许的基础效果。
   输入参数：spec：基础规格；point：当前处理位置。
-  返 回 值：允许则true。
-  说    明：用于战斗规则中的根据运行时状态解析效果并构造后续行为。
+  返 回 值：符合钩子约束时为 true。
+  说    明：按钩子时机、目标绑定和效果类别限制可执行操作。
  ***************************************************************************/
 bool SafeHookPrimitive(const PrimitiveEffectSpec& spec, HookPoint point) {
   if (point == HookPoint::BattleStarted &&
@@ -409,26 +409,26 @@ class CardMutationAction final : public GameAction {
 
 /***************************************************************************
   类型名称：GeneratePotionAction
-  功    能：封装生成药水所需的参数和推进步骤。
-  说    明：执行器通过 advance 推进该行为，成员保存施放者、葡萄酒。
+  功    能：处理战斗内药水生成。
+  说    明：在执行时查找实际持有者并检查生成条件。
  ***************************************************************************/
 class GeneratePotionAction final : public GameAction {
  public:
   /***************************************************************************
     函数名称：GeneratePotionAction
-    功    能：初始化 GeneratePotionAction 对象，接收施放者、葡萄酒。
+    功    能：保存药水生成者和来源标记。
     输入参数：actor：发起效果的实体编号；wine：是否葡萄酒。
     返 回 值：无。
-    说    明：由 GeneratePotionAction 提供，使用当前实例的状态。
+    说    明：葡萄酒标记决定是否使用角色专属药水。
    ***************************************************************************/
   GeneratePotionAction(EntityId actor, bool wine)
       : actor_(actor), wine_(wine) {}
   /***************************************************************************
     函数名称：advance
-    功    能：推进生成药水的当前步骤。
+    功    能：为行动者生成药水。
     输入参数：context：当前行为访问状态及登记后续效果的上下文；未命名的恢复输入：本步不读取选择结果。
-    返 回 值：当前步骤的完成、等待、取消或故障结果。
-    说    明：处理过程中调用 context.state、PotionSystem::Generate。
+    返 回 值：完成或生成故障。
+    说    明：按实体编号查找席位，再按药水来源规则生成并校验库存。
    ***************************************************************************/
   StepResult advance(ActionContext& context, const ResumeInput&) override {
     auto& state = context.state();

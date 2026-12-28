@@ -61,10 +61,10 @@ inline constexpr StatusTypeId kDragonTransitionGuardViewStatus{40};
 // 有符号属性可能有相互抵消的来源；快照按需携带沉睡时仍生效的正向值。
 /***************************************************************************
   函数名称：SleepStatPreviewStatus
-  功    能：取得睡眠属性预览状态。
+  功    能：为沉睡期间仍生效的正向属性生成预览编号。
   输入参数：type：状态类型编号。
-  返 回 值：状态类型编号。
-  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+  返 回 值：对应预览编号，其他类型返回零。
+  说    明：力量、临时力量、敏捷和临时敏捷分别映射到 41 至 44。
  ***************************************************************************/
 inline constexpr StatusTypeId SleepStatPreviewStatus(StatusTypeId type) {
   if (type == kStrengthStatus) return StatusTypeId{41};
@@ -75,10 +75,10 @@ inline constexpr StatusTypeId SleepStatPreviewStatus(StatusTypeId type) {
 }
 /***************************************************************************
   函数名称：IsSleepStatPreviewStatus
-  功    能：判断是否睡眠属性预览状态。
+  功    能：判断编号是否属于沉睡属性预览。
   输入参数：type：状态类型编号。
-  返 回 值：条件成立时为 true，否则为 false。
-  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+  返 回 值：编号在 41 至 44 之间时为 true。
+  说    明：预览编号只用于快照展示。
  ***************************************************************************/
 inline constexpr bool IsSleepStatPreviewStatus(StatusTypeId type) {
   return type >= StatusTypeId{41} && type <= StatusTypeId{44};
@@ -194,10 +194,10 @@ static_assert(static_cast<std::uint32_t>(PlayerAbility::Count) < 100);
 // stacks 仍是数值或次数，remainingTurns 仍是轮数；不增加协议字段。
 /***************************************************************************
   函数名称：PlayerAbilityId
-  功    能：玩家能力编号。
-  输入参数：ability：能力；untilTrigger：直到触发器，默认为 0。
-  返 回 值：状态类型编号。
-  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+  功    能：将玩家能力及触发进度编码为状态编号。
+  输入参数：ability：能力类型；untilTrigger：距触发还需的事件数，默认为零。
+  返 回 值：带进度的能力状态编号。
+  说    明：相对基址的低两位标识能力，每增加一百表示还需一次事件。
  ***************************************************************************/
 inline constexpr StatusTypeId PlayerAbilityId(PlayerAbility ability,
                                               std::uint32_t untilTrigger = 0) {
@@ -206,10 +206,10 @@ inline constexpr StatusTypeId PlayerAbilityId(PlayerAbility ability,
 }
 /***************************************************************************
   函数名称：IsPlayerAbilityStatus
-  功    能：判断是否玩家能力状态。
+  功    能：校验玩家能力编号及触发进度。
   输入参数：id：状态类型编号。
-  返 回 值：条件成立时为 true，否则为 false。
-  说    明：遇到不满足条件的输入时提前返回 false。
+  返 回 值：能力存在且进度在允许范围内时为 true。
+  说    明：只有每五次伤害和每十次抽牌的能力允许非零进度。
  ***************************************************************************/
 inline constexpr bool IsPlayerAbilityStatus(StatusTypeId id) {
   const auto value = static_cast<std::uint32_t>(id);
@@ -223,10 +223,10 @@ inline constexpr bool IsPlayerAbilityStatus(StatusTypeId id) {
 }
 /***************************************************************************
   函数名称：BasePlayerAbilityId
-  功    能：取得基础值玩家能力编号。
+  功    能：去除能力编号中的触发进度。
   输入参数：id：状态类型编号。
-  返 回 值：状态类型编号。
-  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+  返 回 值：对应的基础能力编号。
+  说    明：调用前须确认编号属于玩家能力。
  ***************************************************************************/
 inline constexpr StatusTypeId BasePlayerAbilityId(StatusTypeId id) {
   return StatusTypeId{
@@ -235,10 +235,10 @@ inline constexpr StatusTypeId BasePlayerAbilityId(StatusTypeId id) {
 }
 /***************************************************************************
   函数名称：PlayerAbilityUntilTrigger
-  功    能：玩家能力直到触发器。
+  功    能：读取触发能力还需的事件数。
   输入参数：id：状态类型编号。
-  返 回 值：玩家能力直到触发器。
-  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+  返 回 值：剩余事件数，未编码进度时为零。
+  说    明：对合法能力编号减去基址后整除一百。
  ***************************************************************************/
 inline constexpr std::uint32_t PlayerAbilityUntilTrigger(StatusTypeId id) {
   return (static_cast<std::uint32_t>(id) - kPlayerAbilityStatusBase) / 100;
@@ -248,9 +248,8 @@ inline constexpr std::uint32_t PlayerAbilityUntilTrigger(StatusTypeId id) {
   函数名称：IsSleepStatus
   功    能：判断是否睡眠状态。
   输入参数：type：状态类型编号。
-  返 回 值：条件成立时为 true，否则为 false。
-  说    明：以 type == kSleepingStatus || type == kDormantStatus 为依据，
-            返回值随当前状态变化。
+  返 回 值：沉睡或休眠状态为 true，其余为 false。
+  说    明：两种睡眠标记都参与减益暂停判断。
  ***************************************************************************/
 inline constexpr bool IsSleepStatus(StatusTypeId type) {
   return type == kSleepingStatus || type == kDormantStatus;
@@ -259,10 +258,10 @@ inline constexpr bool IsSleepStatus(StatusTypeId type) {
 // 沉睡只暂停减益效果，不修改状态记录或施加规则。
 /***************************************************************************
   函数名称：SuppressedBySleep
-  功    能：抑制按睡眠。
+  功    能：判断沉睡是否暂停指定状态的效果。
   输入参数：type：状态类型编号；stacks：本次涉及的状态层数。
-  返 回 值：操作成功时为 true，否则为 false。
-  说    明：用于核心契约中的约定状态编号与玩家能力标记之间的转换规则。
+  返 回 值：命中暂停规则时为 true，零层或其他状态为 false。
+  说    明：负力量与负敏捷及其临时值暂停，其他减益仅在正层数时暂停。
  ***************************************************************************/
 inline constexpr bool SuppressedBySleep(StatusTypeId type,
                                         std::int32_t stacks) {
